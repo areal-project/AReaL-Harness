@@ -185,7 +185,6 @@ pub(crate) fn verify_offline_dispatches(
         storage::check_private_dir(&host.join(name))?;
     }
     schedules::Schedules::verify_offline_idle(&host, &id.executable_version)?;
-    let registry = crate::source_registry::SourceRegistry::reader(home);
     let mut dispatches = Vec::new();
     let mut matched = false;
     let mut refused = false;
@@ -221,7 +220,7 @@ pub(crate) fn verify_offline_dispatches(
         ensure!(
             op.historical_owner(id, &reg).is_some()
                 && op.evidence["stage"] == "dispatchStarted"
-                && !registry.unpublished_reserved(project)?,
+                && !crate::workbench_cutover::unpublished_reserved(home, project)?,
             "unresolved project operation"
         );
         let instance = Host::service_id(&reg);

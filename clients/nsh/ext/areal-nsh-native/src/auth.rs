@@ -67,7 +67,18 @@ fn endpoint() -> Result<Value> {
         }
     }
     let dir = home.canonicalize()?.join("host");
-    let desc = read(&dir.join("host.json"))?;
+    let binding = read(&dir.join("auth-binding.json"))?;
+    let desc = &binding["identity"];
+    let lock = fs::symlink_metadata(home.join("host.lock"))?;
+    let token = read(&dir.join("auth.json"))?;
+    if !lock.is_file()
+        || !private(&lock)
+        || binding["uid"] != unsafe { libc::geteuid() }
+        || binding["lock"] != json!([lock.dev(), lock.ino()])
+        || binding["tokenDigest"] != format!("{:x}", Sha256::digest(token.as_str().ok_or("auth")?))
+    {
+        return Err("invalid binding".into());
+    }
     let auth = dir.join("auth.json");
     let mut path = dir.join("control.sock");
     if path.as_os_str().as_encoded_bytes().len() >= 104 {
@@ -108,8 +119,8 @@ fn endpoint() -> Result<Value> {
         let result = &frame["result"];
         if frame["version"] != 1
             || frame["id"] != method
-            || field(result, "hostId")? != field(&desc, "hostId")?
-            || field(result, "generation")? != field(&desc, "generation")?
+            || field(result, "hostId")? != field(desc, "hostId")?
+            || field(result, "generation")? != field(desc, "generation")?
         {
             return Err("identity".into());
         }
@@ -117,7 +128,7 @@ fn endpoint() -> Result<Value> {
     };
     call(
         "hello",
-        json!({"protocolVersions":[1],"capabilities":["projects"],"authToken":read(&auth)?}),
+        json!({"protocolVersions":[1],"capabilities":["projects"],"authToken":token}),
     )?;
     let ep = call("web.endpoint", json!({}))?;
     let origin = field(&ep, "origin")?;

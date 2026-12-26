@@ -1,4 +1,4 @@
-//! 显式离线作业。启动路径不选择来源，也不切换桌面写入目标。
+//! 持有 Host 锁、尚未发布控制端点时执行一次；已提交的启动只校验 Host 内部回执。
 use crate::{ProjectRegistration, ProjectSource};
 use anyhow::{Context, Result, bail, ensure};
 use areal_local_service::storage;
@@ -222,7 +222,54 @@ pub fn offline(
     if list {
         return inventory::list(home, roots);
     }
-    let mut locks = disk::Locks::host(home)?;
+    execute(home, roots, selection, disk::Locks::host(home)?)
+}
+
+pub fn profile_roots(home: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let declared = std::env::var_os("AREAL_GUI_USER_DATA").map(PathBuf::from);
+    let default = std::env::home_dir()
+        .filter(|p| {
+            storage::canonical_pending(&p.join(".areal"))
+                .ok()
+                .as_deref()
+                == Some(home)
+        })
+        .map(|p| p.join("Library/Application Support/AReaL Harness GUI"));
+    let mut roots = Vec::new();
+    for profile in declared.iter().chain(default.iter()) {
+        let p = storage::canonical_pending(profile)?;
+        roots.push((p.clone(), p.join("areal-core")));
+    }
+    if let Some(core) = std::env::var_os("AREAL_CORE_HOME") {
+        let root = storage::canonical_pending(Path::new(&core))?;
+        let profile = roots
+            .first()
+            .map(|r| r.0.clone())
+            .unwrap_or_else(|| root.join(".profile"));
+        roots.push((profile, root));
+    }
+    Ok(roots)
+}
+
+pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
+    if !home.join(DONE).try_exists()? {
+        let roots = if home.join(PLAN).try_exists()? {
+            Vec::new()
+        } else {
+            profile_roots(home)?
+        };
+        execute(home, &roots, None, disk::Locks::startup(home, lock)?)?;
+    }
+    startup(home)?;
+    Ok(())
+}
+
+fn execute(
+    home: &Path,
+    roots: &[(PathBuf, PathBuf)],
+    selection: Option<&str>,
+    mut locks: disk::Locks,
+) -> Result<Value> {
     let path = home.join(PLAN);
     let mut plan = if let Some(p) = disk::read::<Plan>(&path)? {
         ensure!(
@@ -261,14 +308,37 @@ pub fn offline(
 pub(crate) fn startup(
     home: &Path,
 ) -> Result<BTreeMap<String, (ProjectRegistration, ProjectRegistration)>> {
-    let mut routes = BTreeMap::new();
     if !home.join(PLAN).try_exists()? {
         ensure!(!home.join(DONE).try_exists()?, "cutover plan missing");
-        return Ok(routes);
+        return Ok(BTreeMap::new());
     }
     let done = disk::read::<Value>(&home.join(DONE))?
         .context("migrationPending: resume offline workbench cutover")?;
     schedules::check_job(home, done["job"].as_str().context("missing job")?)?;
+    routes(home)
+}
+pub(crate) fn routes(
+    home: &Path,
+) -> Result<BTreeMap<String, (ProjectRegistration, ProjectRegistration)>> {
+    Ok(read_routes(home)?
+        .into_iter()
+        .map(|(id, (old, new, _))| (id, (old, new)))
+        .collect())
+}
+
+pub(crate) fn remote_aliases(
+    home: &Path,
+) -> Result<BTreeMap<String, (ProjectRegistration, String)>> {
+    Ok(read_routes(home)?
+        .into_iter()
+        .filter_map(|(id, (_, new, alias))| Some((id, (new, alias?))))
+        .collect())
+}
+
+type RouteIdentity = (ProjectRegistration, ProjectRegistration, Option<String>);
+fn read_routes(home: &Path) -> Result<BTreeMap<String, RouteIdentity>> {
+    let mut routes = BTreeMap::new();
+    let done = disk::read::<Value>(&home.join(DONE))?.context("missing workbench receipt")?;
     let map = disk::read::<Value>(&home.join("host/workbench-identities-v2.json"))?
         .context("missing workbench identities")?;
     ensure!(
@@ -295,7 +365,12 @@ pub(crate) fn startup(
             "invalid workbench route"
         );
         ensure!(
-            routes.insert(old.project_id.clone(), (old, new)).is_none(),
+            routes
+                .insert(
+                    old.project_id.clone(),
+                    (old, new, serde_json::from_value(pair["old_alias"].clone())?)
+                )
+                .is_none(),
             "duplicate route"
         );
     }
@@ -334,4 +409,9 @@ pub(crate) fn quarantined(home: &Path) -> Result<BTreeSet<String>> {
     Ok(serde_json::from_value(
         done["quarantine"]["projects"].clone(),
     )?)
+}
+
+// 停机恢复须先排除尚未发布的旧登记，不能仅凭项目文件认领。
+pub(crate) fn unpublished_reserved(home: &Path, project: &str) -> Result<bool> {
+    crate::workbench_owner::WorkbenchOwner::reader(home).import_reserved(project)
 }

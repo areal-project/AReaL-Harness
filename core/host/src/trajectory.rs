@@ -617,14 +617,14 @@ mod tests {
 
     async fn host_with_source(base: &Path, config_body: &str) -> (Rc<Host>, String, PathBuf) {
         let mut host = crate::server::schedules::tests::fixture(base);
-        let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+        let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(&host.home);
         let core = base.join("core");
         let profile = base.join("profile");
         storage::private_dir(&core).unwrap();
         storage::private_dir(&profile).unwrap();
 
-        let source_desc = crate::source_registry::Source {
+        let source_desc = crate::workbench_owner::Source {
             profile: profile.clone(),
             core_home: core.clone(),
             // 过渡：到 0.2.0 删；登记夹具保留来源身份字段。

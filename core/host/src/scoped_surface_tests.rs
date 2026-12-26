@@ -30,7 +30,7 @@ async fn parent(f: &Fixture, scopes: &[&str]) -> (ClientSocket, String) {
 async fn local_parent(f: &Fixture, writable: bool) -> (ClientSocket, Value) {
     f.host.gateway.workbench.test_source("host");
     let endpoint = f.host.loopback.endpoint().unwrap();
-    let ticket = f.client().await.web_ticket(&endpoint.origin).await.unwrap();
+    let ticket = f.local_ticket(&endpoint.origin).unwrap();
     let mut socket = connect(&ticket, &ticket.origin).await;
     let mut message = hello(&ticket);
     message["params"]["capabilities"] = if writable {
@@ -881,7 +881,7 @@ fn settings_source(f: &Fixture) -> String {
     for path in [&profile, &core] {
         storage::private_dir(path).unwrap();
     }
-    let desc = crate::source_registry::Source {
+    let desc = crate::workbench_owner::Source {
         profile: profile.clone(),
         core_home: core.clone(),
         // 过渡：到 0.2.0 删；沿用迁移夹具的来源字段。

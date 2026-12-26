@@ -40,7 +40,7 @@ impl Plan {
         json!({"requestId":self.request_id,"migrationId":self.migration_id,"planId":self.plan_id,"state":if self.completed {"completed"} else {"applying"},"next":null})
     }
 }
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(crate) fn source_credential_metadata(&self, source: &str) -> Result<Value> {
         if self.native_owner()?.as_deref() == Some(source) {
             return Ok(
@@ -148,6 +148,28 @@ impl SourceRegistry {
     }
     pub(crate) fn subscription_retired(&self, source_id: &str, migration_id: &str) -> Result<()> {
         wire::request_id(source_id)?;
+        if self.committed_owner()?.as_deref() == Some(source_id) {
+            ensure!(
+                self.source_migration_id(source_id)? == migration_id,
+                "sourceNotFound"
+            );
+            if source_id == migration_id {
+                return Ok(());
+            }
+            let record = self.read(migration_id)?;
+            ensure!(
+                crate::workbench_cutover::owner(&self.home)?
+                    .is_some_and(|(old, new)| old == record.source_id && new == source_id)
+                    && self.source_ready(&record)?,
+                "sourceNotFound"
+            );
+            ensure!(
+                record.phase == Phase::Registered
+                    || self.retirement_status(migration_id)?["state"] == "completed",
+                "migrationPending"
+            );
+            return Ok(());
+        }
         let record = self.read(migration_id)?;
         ensure!(
             record.source_id == source_id && self.source_ready(&record)?,
@@ -286,6 +308,9 @@ impl SourceRegistry {
         {
             return Ok(Some(owner));
         }
+        if self.committed_owner()?.is_some() {
+            return Ok(None);
+        }
         if let Some(source) = self.explicit_project_source(project)? {
             return Ok(Some(source));
         }
@@ -320,6 +345,9 @@ impl SourceRegistry {
         if self.native_owner()?.as_deref() == Some(source) {
             return Ok(true);
         }
+        if self.committed_owner()?.is_some() {
+            return Ok(false);
+        }
         if let Some(bound) = self.explicit_project_source(project)? {
             return Ok(bound == source);
         }
@@ -348,6 +376,9 @@ impl SourceRegistry {
         })
     }
     pub(super) fn ready_sources(&self) -> Result<BTreeSet<String>> {
+        if let Some(owner) = self.committed_owner()? {
+            return Ok(BTreeSet::from([owner]));
+        }
         let mut sources = BTreeSet::new();
         for record in self.records()? {
             if self.source_ready(&record)? {

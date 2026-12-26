@@ -112,7 +112,7 @@ pub(super) async fn saved_key(
     let Some(reference) = provider["apiKeyEnv"].as_str() else {
         return Ok(String::new());
     };
-    if crate::source_registry::setup::setup_id(reference).is_some() {
+    if crate::workbench_owner::setup::setup_id(reference).is_some() {
         let options = host.gateway.workbench.utility_options(source)?;
         let inputs = super::workbench_utility::inputs(&options)?;
         let view = host.registry.provider_bindings(&inputs, Some(source))?;

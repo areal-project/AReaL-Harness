@@ -40,7 +40,7 @@ export async function deploy(binary, home, registration) {
     headed: true,
     ephemeral: true,
     generation,
-    hostGeneration: () => read("host.json").generation,
+    hostGeneration: () => read("auth-binding.json").identity.generation,
     controlPorts: () => [read("web-bind.json").port],
     principal: "nsh-guest",
     projectId,

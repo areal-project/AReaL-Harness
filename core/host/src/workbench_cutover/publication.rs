@@ -10,7 +10,7 @@ struct Publication {
     project_id: Option<String>,
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(super) fn source_digest(&self, r: &Record) -> Result<String> {
         Ok(storage::digest(&serde_json::to_vec(&json!({
             "source":r.source,"sourceId":r.source_id,"manifestDigest":r.manifest_digest,
@@ -170,5 +170,11 @@ impl SourceRegistry {
                 Ok(Some(serde_json::from_slice(&bytes)?))
             }
         }
+    }
+}
+
+impl Record {
+    fn registration_receipt(&self, id: &str) -> Option<Value> {
+        (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
     }
 }

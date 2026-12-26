@@ -29,7 +29,7 @@ impl Fixture {
         let workspace = base.join("checkout");
         disk::mkdir(&workspace)?;
         disk::mkdir(&data)?;
-        let registry = crate::source_registry::SourceRegistry::new(&home)?;
+        let registry = crate::workbench_owner::WorkbenchOwner::new(&home)?;
         let id = Uuid::new_v4().to_string();
         // 过渡：到 0.2.0 删。构造 V1 来源。
         let source=registry.register_source(serde_json::from_value(json!({"requestId":id,"expectedGeneration":"test","source":{"profile":profile,"coreHome":root,"legacyServiceHome":base.join("old")}}))?)?["sourceId"].as_str().unwrap().to_owned();
@@ -464,7 +464,7 @@ fn catalog_and_grants_do_not_capture_canonical_twin() -> Result<()> {
         .into_values()
         .map(|(_, r)| r)
         .collect::<Vec<_>>();
-    let registry = crate::source_registry::SourceRegistry::reader(&f.home);
+    let registry = crate::workbench_owner::WorkbenchOwner::reader(&f.home);
     let remote = registry.remote_bindings(owner, &registrations)?;
     assert!(
         remote
@@ -495,7 +495,7 @@ fn materialized_revocation_beats_seed_and_pending_does_not_read_secret() -> Resu
     let slot = crate::vault::Slot::SubscriptionTransport {
         source_id: owner.into(),
     };
-    let registry = crate::source_registry::SourceRegistry::reader(&f.home);
+    let registry = crate::workbench_owner::WorkbenchOwner::reader(&f.home);
     assert!(registry.vault_seed(&slot)?.is_none());
     assert!(!registry.vault.bound_offline(&slot, None)?);
     assert!(
@@ -600,7 +600,7 @@ fn committed_import_with_fencing_record_keeps_explicit_cli_alias() -> Result<()>
     let home = base.join("home");
     let profile = base.join("desktop");
     let root = profile.join("areal-core");
-    let source = crate::source_registry::Source {
+    let source = crate::workbench_owner::Source {
         profile,
         core_home: root.clone(),
         // 过渡：到 0.2.0 删。复现旧导入的独立提交回执。
@@ -618,7 +618,7 @@ fn committed_import_with_fencing_record_keeps_explicit_cli_alias() -> Result<()>
         &root.join("projects.json"),
         &json!([{"id":"imported","root":registration.workspace}]),
     )?;
-    let registry = crate::source_registry::SourceRegistry::new(&home)?;
+    let registry = crate::workbench_owner::WorkbenchOwner::new(&home)?;
     let id = registry.publication_fixture(&source, std::slice::from_ref(&registration), true);
     assert!(offline(&home, &[], root.to_str(), false).is_err());
     registry.commit_fixture(&id);

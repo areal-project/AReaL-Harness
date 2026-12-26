@@ -20,8 +20,6 @@ export function readHostBootstrap(value: unknown): HostBootstrap {
     typeof value.ticket !== "string" ||
     !value.ticket ||
     value.ticket.length > 1024 ||
-    (value.preferredSourceId !== undefined &&
-      (typeof value.preferredSourceId !== "string" || !value.preferredSourceId)) ||
     typeof value.expiresAt !== "number" ||
     !Number.isSafeInteger(value.expiresAt) ||
     value.expiresAt <= Date.now()
@@ -68,7 +66,6 @@ export function readScopedV2Bootstrap(value: unknown, expectedPageOrigin: string
           "generation",
           "origin",
           "websocketUrl",
-          "preferredSourceId",
           "expiresAt",
           "surfaceProtocol",
           "pageOrigin",

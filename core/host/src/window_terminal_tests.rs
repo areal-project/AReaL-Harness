@@ -77,17 +77,12 @@ impl Core {
 }
 
 async fn window(f: &Fixture, profile: &Path, client: &str, epoch: u64) -> ClientSocket {
-    let ticket = f
-        .host
-        .loopback
-        .ticket(LocalWebTicketParams {
-            origin: ELECTRON_ORIGIN.into(),
-            expected_generation: f.host.identity.generation.clone(),
-            profile: Some(profile.display().to_string()),
-            client_instance_id: Some(client.into()),
-            window_epoch: Some(epoch),
-        })
-        .unwrap();
+    let project=f.host.slots.borrow().values().find(|slot|matches!(&slot.registration.source,crate::ProjectSource::Gui{profile:p,..} if p==profile)).unwrap().registration.project_id.clone();
+    f.host.gateway.workbench.desktop.connect("window-parent");
+    let ticket=serde_json::from_value(crate::server::native_desktop::request(&f.host,"window-parent","web.ticket",json!({
+        "ownerNonce":"window-parent","expectedGeneration":f.host.identity.generation,
+        "origin":ELECTRON_ORIGIN,"clientInstanceId":client,"windowEpoch":epoch,"projectId":project
+    }),&mut None).await.unwrap()).unwrap();
     let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
     let mut greeting = hello(&ticket);
     greeting["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1"]);
@@ -131,31 +126,26 @@ async fn assert_desktop_process_routes_forbidden(
 
 #[tokio::test(flavor = "current_thread")]
 async fn desktop_command_forbids_all_process_operations_even_for_current_window() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let f = Fixture::start().await;
-            let (_, profile, _, alias) = project_inputs(&f).await;
-            let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
-            assert_desktop_process_routes_forbidden(
-                &mut socket,
-                &alias,
-                &uuid::Uuid::new_v4().to_string(),
-            )
-            .await;
-        })
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
+        let f = Fixture::start().await;
+        let (_, profile, _, alias) = project_inputs(&f).await;
+        let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
+        assert_desktop_process_routes_forbidden(
+            &mut socket,
+            &alias,
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .await;
+    }))
+    .await;
 }
 #[tokio::test(flavor = "current_thread")]
 async fn ticket_window_reconnect_grace_expiry_and_concurrent_start_settlement() {
-    tokio::task::LocalSet::new()
-        .run_until(check_windows(false))
-        .await;
+    Box::pin(tokio::task::LocalSet::new().run_until(check_windows(false))).await;
 }
 #[tokio::test(flavor = "current_thread")]
 async fn native_v2_window_lifecycle_and_project_scope() {
-    tokio::task::LocalSet::new()
-        .run_until(check_windows(true))
-        .await;
+    Box::pin(tokio::task::LocalSet::new().run_until(check_windows(true))).await;
 }
 async fn check_windows(native: bool) {
     let mut f = Fixture::start().await;

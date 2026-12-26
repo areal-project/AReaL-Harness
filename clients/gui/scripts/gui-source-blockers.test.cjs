@@ -4,43 +4,124 @@ const { test } = require("node:test");
 const { mkdtemp, mkdir, realpath, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
-const { GuiSourceSession } = require("node:module").createRequire(
-  require.resolve("../app/package.json"),
-)("@areal/client/desktop-source");
+const { connectNativeParent } = require("../app/src/core/generated/native-parent.cjs");
+const { readShellPreferences } = require("../app/src/core/generated/shell-prefs.cjs");
+const { readFile, stat, symlink } = require("node:fs/promises");
 
-test("native source preparation sends only configured environment credentials without starting Node", async () => {
-  const owner = new GuiSourceSession({
-    binary: "/unused",
-    home: "/unused",
-    singletonHeld: true,
-    source: { profile: "/profile", coreHome: "/core", legacyServiceHome: "/legacy" },
+test("the native parent seeds only bootstrap preferences and overlays only requested names", async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), "shell-prefs-"));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const file = join(profile, "electron-shell-prefs.json");
+  const cold = readShellPreferences(profile);
+  assert.equal(cold.hardwareAcceleration, true);
+  assert.equal(cold.httpProxy, "");
+  const generation = "first",
+    events = [],
+    requests = [];
+  let snapshot = {
+    generation,
+    revision: 1,
+    hardwareAcceleration: false,
+    networkSettings: {
+      httpProxy: "http://proxy.invalid:3128",
+      httpProxyNoProxy: "localhost",
+      httpProxyCaCertPath: "/ca.pem",
+    },
+  };
+  const client = {
+    generation,
+    close() {},
+    async request(method, params) {
+      requests.push({ method, params });
+      if (method === "host.shellSettings.read") return snapshot;
+      if (method === "host.sessionEnv.names") return { names: ["FIXTURE_KEY", "FIXTURE_HEADERS"] };
+      assert.equal(method, "host.sessionEnv.replace");
+      return {};
+    },
+  };
+  const env = {
+    FIXTURE_KEY: "synthetic",
+    FIXTURE_HEADERS: "fixture-header",
+    FIXTURE_OTHER: "ignored",
+  };
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
-  const calls = [];
-  owner.client.request = async (method, params) => {
-    calls.push({ method, params });
-    if (method === "backend.credentialNames") return { names: ["FIXTURE_KEY"] };
-    return { identity: "owner" };
-  };
-  const options = { guiProfile: "/profile" };
-  const prepared = await owner.prepareNative(options, { FIXTURE_KEY: "secret", OTHER: "hidden" });
-  assert.deepEqual(prepared.environmentCredentials, { FIXTURE_KEY: "secret" });
+  const parent = await connectNativeParent({
+    profile,
+    client,
+    onClosed() {
+      events.push("closed");
+    },
+    onNotice: (n) => events.push(n),
+    onNetworkSettings: (s) => events.push(s.httpProxy),
+  });
   assert.deepEqual(
-    calls.map((call) => call.method),
-    ["backend.credentialNames"],
+    requests.map((r) => r.method),
+    ["host.shellSettings.read", "host.sessionEnv.names", "host.sessionEnv.replace"],
   );
-  calls.length = 0;
-  owner.client.request = async (method, params) => {
-    calls.push({ method, params });
-    return method === "backend.credentialNames"
-      ? { names: [], configurationError: true }
-      : { identity: "owner" };
+  assert.deepEqual(requests[2].params.credentials, {
+    FIXTURE_KEY: "synthetic",
+    FIXTURE_HEADERS: "fixture-header",
+  });
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(readShellPreferences(profile).hardwareAcceleration, false);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
+    hardwareAcceleration: false,
+    networkSettings: snapshot.networkSettings,
+  });
+  client.shellEvent({ method: "host.notice", params: { generation, notice: "done" } });
+  snapshot = { ...snapshot, revision: 2, hardwareAcceleration: true };
+  client.shellEvent({ method: "host.shellSettings.changed", params: snapshot });
+  assert.equal(readShellPreferences(profile).hardwareAcceleration, true);
+  snapshot = {
+    ...snapshot,
+    revision: 5,
+    networkSettings: { ...snapshot.networkSettings, httpProxy: "http://changed.invalid:3128" },
   };
-  const invalid = await owner.prepareNative(options, { FIXTURE_KEY: "secret" });
-  assert.equal("environmentCredentials" in invalid, false);
-  assert.deepEqual(
-    calls.map((call) => call.method),
-    ["backend.credentialNames"],
-  );
+  client.shellEvent({ method: "host.shellSettings.changed", params: { generation, revision: 4 } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.at(-1).method, "host.shellSettings.read");
+  assert.equal(readShellPreferences(profile).httpProxy, snapshot.networkSettings.httpProxy);
+  assert.deepEqual(events, [
+    "http://proxy.invalid:3128",
+    "done",
+    "http://proxy.invalid:3128",
+    "http://changed.invalid:3128",
+  ]);
+  let unblock;
+  let reads = 0;
+  client.request = async (method) => {
+    assert.equal(method, "host.shellSettings.read");
+    if (++reads === 1)
+      await new Promise((resolve) => {
+        unblock = resolve;
+      });
+    return { ...snapshot, revision: reads === 1 ? 7 : 9, hardwareAcceleration: reads === 1 };
+  };
+  for (const revision of [7, 9]) {
+    client.shellEvent({ method: "host.shellSettings.changed", params: { generation, revision } });
+  }
+  unblock();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 2);
+  assert.equal(readShellPreferences(profile).hardwareAcceleration, false);
+  client.shellEvent({
+    method: "host.shellSettings.changed",
+    params: { ...snapshot, generation: "stale" },
+  });
+  assert.equal(parent.closed, true);
+  assert.equal(events.at(-1), "closed");
+  await writeFile(file, "{");
+  assert.throws(() => readShellPreferences(profile));
+  await rm(file);
+  await symlink(join(profile, "missing"), file);
+  assert.throws(() => readShellPreferences(profile));
 });
 
 test("native source preparation uses the attached staged Host executable", async (t) => {
@@ -87,90 +168,4 @@ test("native source preparation uses the attached staged Host executable", async
   await assert.rejects(legacyOwner.authoritativeExecutable(packagedBinary), {
     code: "HOST_IDENTITY_CHANGED",
   });
-
-  const session = new GuiSourceSession({
-    // 模拟已附着 Host 的 dir_A 权威可执行文件，prepareNative 请求仍携带 Electron 的 dir_B 路径。
-    binary: canonicalStagedBinary,
-    home: join(root, "home"),
-    singletonHeld: true,
-    source: { profile: "/profile", coreHome: "/core", legacyServiceHome: "/legacy" },
-  });
-  let request;
-  session.client.request = async (method, params) => {
-    request = { method, params };
-    return { names: [] };
-  };
-  await session.prepareNative({ binary: packagedBinary, guiProfile: "/profile" }, {});
-  assert.equal(request.method, "backend.credentialNames");
-  assert.equal(request.params.options.binary, canonicalStagedBinary);
-});
-
-test("unmanaged detached Host omits a packaged binary after identity verification", async (t) => {
-  const { createHash } = require("node:crypto");
-  const { DesktopHostOwner } = require("@areal/client/node");
-  const root = await mkdtemp(join(tmpdir(), "areal-detached-binary-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const hostBinary = join(root, "dir-a/bin/areal");
-  const packagedBinary = join(root, "dir-b/bin/areal");
-  await mkdir(join(root, "dir-a/bin"), { recursive: true, mode: 0o700 });
-  await mkdir(join(root, "dir-b/bin"), { recursive: true, mode: 0o700 });
-  await writeFile(hostBinary, "same-core", { mode: 0o700 });
-  await writeFile(packagedBinary, "same-core", { mode: 0o700 });
-  const digest = createHash("sha256").update("same-core").digest("hex");
-  const owner = new DesktopHostOwner();
-  owner.target = {
-    home: root,
-    hostId: "detached-host",
-    generation: "detached-generation",
-    pid: 42,
-    managed: false,
-    version: "0.1.33",
-    runtimeMetadata: true,
-    executableDigest: digest,
-  };
-  assert.equal(await owner.authoritativeExecutable(packagedBinary), undefined);
-
-  const session = new GuiSourceSession({
-    home: join(root, "host"),
-    singletonHeld: true,
-    source: { profile: "/profile", coreHome: "/core", legacyServiceHome: "/legacy" },
-  });
-  let request;
-  session.client.request = async (method, params) => {
-    request = { method, params };
-    return { names: [] };
-  };
-  await session.prepareNative({ binary: packagedBinary, guiProfile: "/profile" }, {});
-  assert.equal(request.method, "backend.credentialNames");
-  assert.equal("binary" in request.params.options, false);
-});
-
-test("native GUI source session publishes the original source without project projections", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "areal-native-source-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const owner = new GuiSourceSession({
-    binary: "/unused",
-    home: join(root, "host"),
-    singletonHeld: true,
-    source: {
-      profile: join(root, "profile"),
-      coreHome: join(root, "core"),
-      legacyServiceHome: join(root, "legacy"),
-    },
-  });
-  const state = {
-    sourceId: "source",
-    migrationId: "original-migration",
-    migration: { state: "pending" },
-  };
-  owner.client.connectOrStart = async () => {};
-  owner.client.requireCapability = () => {};
-  owner.client.sourceState = async () => state;
-  owner.client.listProjects = async () =>
-    assert.fail("native source cannot build a Node project projection");
-  t.after(() => owner.close());
-  owner.client.request = async (method) => assert.fail(`unexpected write to ${method}`);
-  await owner.publish();
-  assert.equal(owner.sourceId, "source");
-  assert.deepEqual(owner.state, state);
 });

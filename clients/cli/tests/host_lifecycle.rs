@@ -3,7 +3,7 @@ use areal_local_service::storage;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
     process::Command,
     sync::{Arc, Mutex},
@@ -115,8 +115,8 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn current_host_attaches_with_source_registration_only() {
-    detached_host_handshake("0.1.36", "guiSourceV1").await;
+async fn current_host_attaches_with_native_desktop() {
+    detached_host_handshake("0.1.36", "nativeDesktopV2").await;
 }
 
 async fn detached_host_handshake(version: &'static str, source_capability: &'static str) {
@@ -133,7 +133,31 @@ async fn detached_host_handshake(version: &'static str, source_capability: &'sta
     let generation = Uuid::new_v4();
     let identity = json!({"hostId":host,"generation":generation,"version":1,"pid":std::process::id(),
         "executableVersion":version,"socketPath":socket,"authFile":dir.join("auth.json")});
-    storage::write(&dir.join("host.json"), &identity).unwrap();
+    let inode = |file: &fs::File| {
+        let m = file.metadata().unwrap();
+        [m.dev(), m.ino()]
+    };
+    #[cfg(target_os = "macos")]
+    let boot = String::from_utf8(
+        Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.bootsessionuuid"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    #[cfg(not(target_os = "macos"))]
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    storage::write(
+        &dir.join("auth-binding.json"),
+        &json!({
+            "identity":identity,"bootUUID":Uuid::parse_str(boot.trim()).unwrap(),
+            "uid":lock.metadata().unwrap().uid(),"lock":inode(&lock),
+            "executable":inode(&fs::File::open(std::env::current_exe().unwrap()).unwrap()),
+            "tokenDigest":storage::digest(b"fixture")
+        }),
+    )
+    .unwrap();
     storage::write(&dir.join("identity.json"), &host).unwrap();
     storage::write(&dir.join("auth.json"), &"fixture").unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -199,7 +223,7 @@ async fn detached_host_handshake(version: &'static str, source_capability: &'sta
     assert_eq!(start["outcome"], "attached", "{start}");
     assert_eq!(start["target"]["version"], version, "{start}");
     assert_eq!(start["target"]["generation"], generation.to_string());
-    if source_capability == "guiSourceV1" {
+    if source_capability == "nativeDesktopV2" {
         server.abort();
         return;
     }

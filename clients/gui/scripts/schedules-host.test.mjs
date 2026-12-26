@@ -7,7 +7,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { on, once } from "node:events";
 import { createInterface } from "node:readline";
-import { randomUUID } from "node:crypto";
+import { seedHostPublication } from "./support/host-publication.mjs";
+import { randomUUID, createHash } from "node:crypto";
 import {
   mkdtempSync,
   readFileSync,
@@ -41,7 +42,7 @@ const env = {
   PATH: "/usr/bin:/bin",
   AREAL_HARNESS_HOME: tmp + "/config",
   AREAL_HARNESS_SERVICE_HOME: home,
-  AREAL_CORE_HOME: tmp + "/core",
+  AREAL_CORE_HOME: tmp + "/gui/areal-core",
   AREAL_CORE_USER_HOME: tmp + "/user",
   AREAL_GUI_USER_DATA: tmp + "/gui",
   AREAL_HOST_WEBSOCKET: "1",
@@ -122,7 +123,26 @@ const shutdown = async () => {
 try {
   assert.match(cli("list").stderr, /HOST_OFFLINE/);
   assert.ok(!existsSync(home + "/host/schedules.db"));
-  let identity, lines;
+  let identity, lines, ownerNonce;
+  const source = {
+    profile: env.AREAL_GUI_USER_DATA,
+    coreHome: env.AREAL_GUI_USER_DATA + "/areal-core",
+    legacyServiceHome: tmp + "/previous",
+  };
+  for (const path of Object.values(source)) mkdirSync(path, { recursive: true, mode: 0o700 });
+  const gui = { id: randomUUID().replaceAll("-", "").slice(0, 24), hostProjectId: randomUUID() };
+  const workspace = tmp + "/gui-project";
+  mkdirSync(workspace);
+  await seedHostPublication(home, source, [
+    { projectId: gui.hostProjectId, aliasId: gui.id, workspace },
+  ]);
+  mkdirSync(source.coreHome + "/" + gui.id + "/state", { recursive: true, mode: 0o700 });
+  writeFileSync(
+    source.coreHome + "/projects.json",
+    JSON.stringify([{ id: gui.id, root: workspace }]),
+    { mode: 0o600 },
+  );
+
   let frames = 0,
     seq = 0;
   const call = async (method, params) => {
@@ -158,22 +178,23 @@ try {
     for (
       let i = 0;
       i < 300 &&
-      (!existsSync(home + "/host/host.json") || read(home + "/host/host.json").pid !== child.pid) &&
+      (!existsSync(home + "/host/auth-binding.json") ||
+        read(home + "/host/auth-binding.json").identity.pid !== child.pid) &&
       child.exitCode === null;
       i++
     )
       await sleep(50);
-    identity = read(home + "/host/host.json");
+    identity = read(home + "/host/auth-binding.json").identity;
     assert.equal(identity.pid, child.pid);
     socket = createConnection(identity.socketPath);
     socket.setTimeout(15000, () => socket.destroy());
     await once(socket, "connect");
     lines = createInterface({ input: socket })[Symbol.asyncIterator]();
-    await call("hello", {
+    ({ ownerNonce } = await call("hello", {
       authToken: read(identity.authFile),
       protocolVersions: [1],
-      capabilities: ["schedulesV2"],
-    });
+      capabilities: ["schedulesV2", "nativeDesktopV2"],
+    }));
   };
   await start();
   await call("projects.register", {
@@ -187,35 +208,18 @@ try {
       defaultBinding: true,
     },
   });
-  const source = {
-    profile: tmp + "/gui",
-    coreHome: tmp + "/gui-core",
-    legacyServiceHome: tmp + "/previous",
-  };
-  for (const path of Object.values(source)) mkdirSync(path, { recursive: true, mode: 0o700 });
-  await call("gui.registerSource", {
-    requestId: randomUUID(),
-    expectedGeneration: identity.generation,
-    source,
-  });
-  const gui = { id: randomUUID().replaceAll("-", "").slice(0, 24), hostProjectId: randomUUID() };
-  const workspace = tmp + "/gui-project";
-  mkdirSync(workspace);
-  const registration = await call("projects.register", {
-    requestId: randomUUID(),
-    expectedGeneration: identity.generation,
-    registration: {
-      projectId: gui.hostProjectId,
-      workspace,
-      dataDir: source.coreHome + "/" + gui.id + "/state",
-      source: { kind: "gui", profile: source.profile, legacyProjectId: gui.id },
-      defaultBinding: true,
-    },
-  });
-  assert.equal(registration.registration.source.legacyProjectId, gui.id);
+  const registered = (await call("projects.list", {})).projects.find(
+    (row) => row.projectId === gui.hostProjectId,
+  );
+  assert.equal(registered.workspace, workspace);
+  assert.equal(
+    registered.dataDir,
+    home + "/projects/" + createHash("sha256").update(gui.hostProjectId).digest("hex") + "/state",
+  );
   assert.notEqual(gui.id, gui.hostProjectId);
   const ticket = await call("web.ticket", {
     origin: "areal-ui://app",
+    ownerNonce,
     expectedGeneration: identity.generation,
   });
   const desktop = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });

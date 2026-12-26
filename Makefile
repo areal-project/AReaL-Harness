@@ -384,7 +384,8 @@ desktop-schema-check: ## 临时生成并规范化比较三份桌面 schema，不
 
 .PHONY: host-protocol-fast host-protocol-check
 host-protocol-fast: ## 秒级检查 A0 协议生成物一致性与桌面契约类型/运行时校验
-	diff -qr core/host/assets clients/gui/packages/workbench/assets
+	diff -qr core/host/assets/builtin-skills clients/gui/packages/workbench/assets/builtin-skills
+	test -f core/host/assets/desktop-profile.json
 	python3 scripts/generate-host-protocol.py --check
 	cd clients/gui && node scripts/desktop-contract-types.test.cjs
 

@@ -1,6 +1,6 @@
 use crate::{
-    source_registry::SourceRegistry,
     wire::{self, error},
+    workbench_owner::WorkbenchOwner,
 };
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
@@ -333,20 +333,20 @@ pub(crate) trait Credentials {
     fn vault(&self) -> &crate::vault::Vault;
     fn remote_seed(&self) -> Result<Seed>;
 }
-impl Credentials for SourceRegistry {
+impl Credentials for WorkbenchOwner {
     fn vault(&self) -> &crate::vault::Vault {
         &self.vault
     }
     fn remote_seed(&self) -> Result<Seed> {
-        SourceRegistry::remote_seed(self)
+        WorkbenchOwner::remote_seed(self)
     }
 }
-impl Credentials for std::rc::Rc<SourceRegistry> {
+impl Credentials for std::rc::Rc<WorkbenchOwner> {
     fn vault(&self) -> &crate::vault::Vault {
         &self.vault
     }
     fn remote_seed(&self) -> Result<Seed> {
-        SourceRegistry::remote_seed(self)
+        WorkbenchOwner::remote_seed(self)
     }
 }
 struct CredentialSnapshot {
@@ -382,11 +382,11 @@ pub(crate) struct RemoteState {
 impl RemoteState {
     async fn run<T: Send + 'static>(
         &self,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         request_id: Option<String>,
         work: impl FnOnce(Self, CredentialSnapshot) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        // 只复制已提交的迁移种子；SourceRegistry 的源锁与租约仍由 Host 持有。
+        // 只复制已提交的迁移种子；WorkbenchOwner 的源锁与租约仍由 Host 持有。
         let seed = registry.remote_seed()?;
         let remote = self.clone();
         registry
@@ -404,7 +404,7 @@ impl RemoteState {
         params: Value,
         connection: &str,
         generation: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         projects: &[String],
     ) -> Result<Value> {
         self.dispatch_async_fenced(
@@ -419,7 +419,7 @@ impl RemoteState {
         params: Value,
         connection: &str,
         generation: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         projects: &[String],
         auth_fence: Option<crate::server::bots::AuthEpochFence>,
     ) -> Result<Value> {
@@ -441,7 +441,7 @@ impl RemoteState {
         })
         .await
     }
-    pub(crate) async fn snapshot_async(&self, registry: &SourceRegistry) -> Result<Value> {
+    pub(crate) async fn snapshot_async(&self, registry: &WorkbenchOwner) -> Result<Value> {
         if let Ok(snapshot) = self.snapshot(registry) {
             return Ok(snapshot);
         }
@@ -459,7 +459,7 @@ impl RemoteState {
         &self,
         params: Value,
         identity: &crate::HostIdentity,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Value> {
         let request = params["requestId"].as_str().map(str::to_owned);
         let identity = identity.clone();
@@ -471,7 +471,7 @@ impl RemoteState {
     pub(crate) async fn operation_async(
         &self,
         id: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Option<Value>> {
         let (Some(receipt), recoverable) = self.operation_snapshot(id)? else {
             return Ok(None);
@@ -1435,7 +1435,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn upgrade_v17_remote_state_invalid_json_disables_grants_across_restart() {
         let root = tempfile::tempdir().unwrap();
-        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        let mut registry = WorkbenchOwner::new(root.path()).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         storage::write_bytes(&remote.path(), b"{broken").unwrap();
@@ -1465,7 +1465,7 @@ mod tests {
     async fn upgrade_v17_remote_bad_secrets_preserve_other_slots_and_receipts() {
         for fault in ["stateVersion", "envelopeVersion", "json"] {
             let root = tempfile::tempdir().unwrap();
-            let mut registry = SourceRegistry::new(root.path()).unwrap();
+            let mut registry = WorkbenchOwner::new(root.path()).unwrap();
             registry.vault = crate::vault::Vault::isolated_files(root.path());
             let remote = RemoteState::new(root.path());
             let request = uuid::Uuid::new_v4().to_string();
@@ -1544,7 +1544,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn upgrade_v17_remote_unknown_replace_cannot_recover_as_a_fresh_write() {
         let root = tempfile::tempdir().unwrap();
-        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        let mut registry = WorkbenchOwner::new(root.path()).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         let request = uuid::Uuid::new_v4().to_string();
@@ -1589,7 +1589,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn upgrade_v17_remote_receipts_fence_source_and_revision() {
         let root = tempfile::tempdir().unwrap();
-        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        let mut registry = WorkbenchOwner::new(root.path()).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         let record = |source: &str, revision: u64| json!({"requestId":uuid::Uuid::new_v4().to_string(),"method":"remote.replace","state":"completed","sourceId":source,"revision":revision});
@@ -1657,7 +1657,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn committed_projection_requires_cold_load_and_rejects_unpublished_state() {
         let root = tempfile::tempdir().unwrap();
-        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        let mut registry = WorkbenchOwner::new(root.path()).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         let config = json!({"identity":"synthetic","deviceGrants":[{"devicePeerId":"a","status":"active","revision":1}]});
@@ -1714,7 +1714,7 @@ mod tests {
     fn fresh_configuration_requires_one_executor_and_preserves_identity() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
-        let mut registry = SourceRegistry::new(home).unwrap();
+        let mut registry = WorkbenchOwner::new(home).unwrap();
         let remote = RemoteState::new(home);
         let read = remote
             .dispatch(
@@ -1812,7 +1812,7 @@ mod tests {
         for after_vault in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let home = root.path();
-            let mut registry = SourceRegistry::new(home).unwrap();
+            let mut registry = WorkbenchOwner::new(home).unwrap();
             registry.vault = crate::vault::Vault::isolated_files(home);
             let remote = RemoteState::new(home);
             let request_id = uuid::Uuid::new_v4().to_string();
@@ -1866,7 +1866,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let home = root.path();
             storage::private_dir(&home.join("host")).unwrap();
-            let mut registry = SourceRegistry::new(home).unwrap();
+            let mut registry = WorkbenchOwner::new(home).unwrap();
             registry.vault = crate::vault::Vault::isolated_files(home);
             let remote = RemoteState::new(home);
             let original_entry = uuid::Uuid::new_v4().to_string();
@@ -2055,7 +2055,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
-        let mut registry = SourceRegistry::new(home).unwrap();
+        let mut registry = WorkbenchOwner::new(home).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(home);
         let vault_writes = Arc::new(AtomicUsize::new(0));
         let counter = vault_writes.clone();
@@ -2182,7 +2182,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         storage::private_dir(&home.join("host")).unwrap();
-        let mut registry = SourceRegistry::new(home).unwrap();
+        let mut registry = WorkbenchOwner::new(home).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(home);
         let prior_entry = uuid::Uuid::new_v4().to_string();
         let prior_config = json!({
@@ -2298,7 +2298,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let home = root.path();
             storage::private_dir(&home.join("host")).unwrap();
-            let mut registry = SourceRegistry::new(home).unwrap();
+            let mut registry = WorkbenchOwner::new(home).unwrap();
             registry.vault = crate::vault::Vault::isolated_files(home);
             let remote = RemoteState::new(home);
             let big_commands: Vec<Value> = (0..2200)
@@ -2399,7 +2399,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         storage::private_dir(&home.join("host")).unwrap();
-        let mut registry = SourceRegistry::new(home).unwrap();
+        let mut registry = WorkbenchOwner::new(home).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(home);
         let prior_entry = uuid::Uuid::new_v4().to_string();
         let prior_config = json!({

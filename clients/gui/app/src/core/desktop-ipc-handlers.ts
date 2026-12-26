@@ -29,7 +29,6 @@ export interface DesktopIpcHandlerDeps {
   app: App;
   shell: Shell;
   nativeTheme: NativeTheme;
-  cfg: typeof import("./service-config.cjs");
   diagnostics: typeof import("@areal/workbench/node/diagnostics");
   handleDesktopIpc: typeof import("./desktop-ipc.cjs").handleDesktopIpc;
   onDesktopIpc: typeof import("./desktop-ipc.cjs").onDesktopIpc;
@@ -64,7 +63,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     app,
     shell,
     nativeTheme,
-    cfg,
     diagnostics,
     handleDesktopIpc,
     onDesktopIpc,
@@ -98,12 +96,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
   handleDesktopIpc("areal-core:notification-consumed", (event, id) => {
     trusted(event);
     consumeNotificationTarget(id);
-  });
-
-  handleDesktopIpc("areal-core:archive-gui-data", async (event, ...args) => {
-    trusted(event);
-    if (args.length) throw new Error("Unexpected archive arguments");
-    await serviceBackend.archiveGuiData();
   });
 
   handleDesktopIpc("areal-core:install-command-line-tools", async (event) => {
@@ -276,9 +268,7 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
         require("../../ipc/generated/provider-key.cjs") as typeof import("../ipc/provider-key.js")
       ).revealProviderKey(
         {
-          home: cfg.serviceOptions(app).hostHome,
-          assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
-          profile: app.getPath("userData"),
+          client: serviceBackend.nativeParent(),
           trusted: authorize,
         },
         params,

@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::Message;
 fn test_host(root: &Path) -> (Rc<Host>, String, String, PathBuf) {
     let mut host = crate::server::schedules::tests::fixture(root);
     host.bin = root.join("target/debug");
-    let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+    let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();
     registry.vault = crate::vault::Vault::isolated_files(&host.home);
     host.registry = registry.into();
     let config_home = root.join("config-home");
@@ -25,7 +25,7 @@ fn test_host(root: &Path) -> (Rc<Host>, String, String, PathBuf) {
     ] {
         areal_local_service::storage::private_dir(dir).unwrap();
     }
-    let source = crate::source_registry::Source {
+    let source = crate::workbench_owner::Source {
         profile: root.join("profile"),
         core_home: root.join("data"),
         legacy_service_home: root.join("legacy"),

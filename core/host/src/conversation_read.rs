@@ -1701,7 +1701,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let host = super::super::schedules::tests::fixture(&root);
-        let source = crate::source_registry::Source {
+        let source = crate::workbench_owner::Source {
             profile: root.join("profile"),
             core_home: root.join("old-core"),
             // 过渡：到 0.2.0 删；旧版服务目录一次性导入测试。
@@ -1765,7 +1765,7 @@ mod tests {
         .unwrap();
         host.registry.publication_fixture(
             &source,
-            &[crate::source_registry::tests::gui_registration(
+            &[crate::workbench_owner::tests::gui_registration(
                 &source, &project, &workspace,
             )],
             false,

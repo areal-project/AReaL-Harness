@@ -1,4 +1,4 @@
-//! Host 的来源登记和项目别名。历史发布证据只读，未发布的 Store 仍保留原占用。
+//! Host 工作台持有凭据和项目映射。旧登记只作为迁移证据，不再接收客户端登记。
 use crate::{
     ProjectRegistration, ProjectSource, vault,
     wire::{self, error},
@@ -15,11 +15,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+use fixtures::RegisterSource;
 mod bindings;
 mod credentials;
+#[path = "workbench_cutover/publication.rs"]
 mod publication;
 mod scheduling;
 pub use bindings::*;
+#[path = "workbench_owner/provider_setup.rs"]
 pub(crate) mod setup;
 pub use setup::{setup_shared_config, setup_versions};
 #[cfg(test)]
@@ -33,33 +39,6 @@ pub(crate) struct Source {
     pub core_home: PathBuf,
     // 过渡：到 0.2.0 删。原服务目录参与已发布来源的身份与摘要。
     pub legacy_service_home: PathBuf,
-}
-impl Source {
-    fn canonical(mut self) -> Result<Self> {
-        let mut homes = BTreeSet::new();
-        for path in [
-            &mut self.profile,
-            &mut self.core_home,
-            // 过渡：到 0.2.0 删。三个路径均须规范化后比较。
-            &mut self.legacy_service_home,
-        ] {
-            if !path.is_absolute() {
-                return Err(error("invalidRequest", "source paths must be absolute"));
-            }
-            *path = storage::canonical_pending(path)?;
-            ensure!(
-                homes.insert(path.clone()),
-                "GUI source homes must be distinct"
-            );
-        }
-        if std::fs::symlink_metadata(self.core_home.join(".areal-test-copy.json")).is_ok() {
-            return Err(error(
-                "testCopySource",
-                "development test copies cannot register as GUI sources",
-            ));
-        }
-        Ok(self)
-    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -154,6 +133,7 @@ struct Record {
     prior_boot_adoptions: Vec<Value>,
 }
 impl Record {
+    #[cfg(test)]
     fn new(request_id: String, source: Source, phase: Phase) -> Self {
         Self {
             request_id,
@@ -227,24 +207,12 @@ impl Record {
             .map(|r| r.project_id.clone())
             .collect()
     }
-
-    fn registration_receipt(&self, id: &str) -> Option<Value> {
-        (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
-    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Commit {
     bundle_digest: String,
     receipt: Value,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct RegisterSource {
-    pub request_id: String,
-    #[serde(rename = "expectedGeneration")]
-    _expected_generation: String,
-    source: Source,
 }
 #[derive(Default)]
 struct SourceViews {
@@ -256,7 +224,7 @@ struct SourceViews {
         Vec<crate::shell::NavigationSource>,
     )>,
 }
-pub(crate) struct SourceRegistry {
+pub(crate) struct WorkbenchOwner {
     views: RefCell<SourceViews>,
     #[cfg(test)]
     pub(crate) record_scans: std::cell::Cell<usize>,
@@ -273,7 +241,7 @@ fn workbench_fallback_id(registration: &ProjectRegistration) -> String {
         ProjectSource::Gui { .. } => remote_fallback_id(registration),
     }
 }
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(crate) fn operation_offline(home: &Path, id: &str) -> Result<Option<Value>> {
         wire::request_id(id)?;
         if !home.join("host/imports").try_exists()? {
@@ -305,9 +273,6 @@ impl SourceRegistry {
         storage::read_json(&self.directory(id)?.join("record.json"))?
             .ok_or_else(|| error("migrationNotFound", "unknown migrationId"))
     }
-    fn save(&self, r: &Record) -> Result<()> {
-        storage::write(&self.directory(&r.request_id)?.join("record.json"), r)
-    }
     fn records(&self) -> Result<Vec<Record>> {
         #[cfg(test)]
         self.record_scans.set(self.record_scans.get() + 1);
@@ -322,7 +287,7 @@ impl SourceRegistry {
         }
         Ok(records)
     }
-    pub(crate) fn native_owner(&self) -> Result<Option<String>> {
+    fn committed_owner(&self) -> Result<Option<String>> {
         if let Some(done) =
             storage::read_optional::<Value>(&self.home.join("host/cutover-v2.json"))?
         {
@@ -333,6 +298,12 @@ impl SourceRegistry {
             let owner = done["host_owner_id"].as_str().context("missing owner")?;
             crate::wire::request_id(owner)?;
             return Ok(Some(owner.into()));
+        }
+        Ok(None)
+    }
+    pub(crate) fn native_owner(&self) -> Result<Option<String>> {
+        if let Some(id) = self.committed_owner()? {
+            return Ok(Some(id));
         }
         if self.records()?.is_empty() {
             return storage::read_optional(&self.home.join("host/identity.json"));
@@ -346,6 +317,12 @@ impl SourceRegistry {
         Ok(record.phase == Phase::Registered || self.committed(&record)?.is_some())
     }
     pub fn published(&self) -> Result<Vec<ProjectRegistration>> {
+        if self.committed_owner()?.is_some() {
+            return Ok(crate::workbench_cutover::routes(&self.home)?
+                .into_values()
+                .map(|(_, new)| new)
+                .collect());
+        }
         let mut output = Vec::new();
         for r in self.records()? {
             for binding in &r.bindings {
@@ -370,6 +347,11 @@ impl SourceRegistry {
     }
     fn source_files(&self) -> Result<crate::file_inputs::FileInputs> {
         let mut files = crate::file_inputs::FileInputs::default();
+        if self.committed_owner()?.is_some() {
+            files.watch(self.home.join("host/cutover-v2.json"))?;
+            files.watch(self.home.join("workbench/native/projects.json"))?;
+            return Ok(files);
+        }
         let imports = self.home.join("host/imports");
         files.watch(imports.clone())?;
         for entry in std::fs::read_dir(imports)? {
@@ -393,6 +375,9 @@ impl SourceRegistry {
         Ok(files)
     }
     pub(crate) fn pending_projects(&self) -> Result<Vec<(ProjectRegistration, String)>> {
+        if self.committed_owner()?.is_some() {
+            return Ok(Vec::new());
+        }
         self.source_revision();
         if let Some(pending) = &self.views.borrow().pending {
             return Ok(pending.clone());
@@ -427,157 +412,6 @@ impl SourceRegistry {
         }
         selected.ok_or_else(|| error("sourceNotFound", "GUI profile has no committed source"))
     }
-    pub fn register_source(&self, input: RegisterSource) -> Result<Value> {
-        let source = input.source.canonical()?;
-        ensure!(
-            source.profile.is_dir() && source.core_home.is_dir(),
-            "missing GUI source directory"
-        );
-        for record in self.records()? {
-            if record.source == source
-                && record.phase == Phase::Registered
-                && record.request_id == input.request_id
-            {
-                return Ok(json!({"sourceId":record.source_id}));
-            }
-            ensure!(
-                record.request_id != input.request_id
-                    && record.source.profile != source.profile
-                    && record.source.core_home != source.core_home,
-                error(
-                    "sourceConflict",
-                    "source or request already registered; query the original source"
-                )
-            );
-        }
-        // 已有旧数据时不能将该目录当作空来源，保留原件供用户离线处理。
-        for name in [
-            "projects.json",
-            "provider-credentials.json",
-            "providers.json",
-            "openai-subscription.json",
-            "subscription-transport.json",
-            "remote.json",
-            "projectless-drafts.json",
-            "library.json",
-            "relay-service/local",
-        ] {
-            ensure!(
-                !source.core_home.join(name).try_exists()?,
-                error(
-                    "migrationPending",
-                    "existing GUI data requires offline recovery"
-                )
-            );
-        }
-        for name in [
-            "worktree-requests",
-            "thread-owners",
-            "task-owners",
-            "lifecycle-operations",
-        ] {
-            let directory = source.core_home.join(name);
-            if !directory.try_exists()? {
-                continue;
-            }
-            let metadata = std::fs::symlink_metadata(&directory)?;
-            ensure!(
-                metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() },
-                "invalid source metadata directory"
-            );
-            for entry in std::fs::read_dir(directory)? {
-                ensure!(
-                    entry?.path().extension().is_none_or(|ext| ext != "json"),
-                    error(
-                        "migrationPending",
-                        "existing GUI data requires offline recovery"
-                    )
-                );
-            }
-        }
-        let directory = self.directory(&input.request_id)?;
-        storage::private_dir(&directory)?;
-        File::open(directory.parent().context("missing imports directory")?)?.sync_all()?;
-        let record = Record::new(input.request_id, source, Phase::Registered);
-        self.save(&record)?;
-        Ok(json!({"sourceId":record.source_id}))
-    }
-    pub fn source(&self, source: Source, current: &[ProjectRegistration]) -> Result<Value> {
-        let source = source.canonical()?;
-        let mut selected = None;
-        let mut matching_profiles = 0;
-        for record in self.records()? {
-            if record.source.profile == source.profile && self.source_ready(&record)? {
-                matching_profiles += 1;
-                if record.source == source {
-                    selected = Some(record);
-                }
-            }
-        }
-        let Some(record) = selected else {
-            return Ok(Value::Null);
-        };
-        if matching_profiles != 1 {
-            return Err(error(
-                "sourceConflict",
-                "GUI profile has multiple committed sources",
-            ));
-        }
-        let credentials = self.credential_metadata(&record)?;
-        let pending_projects = record
-            .bindings
-            .iter()
-            .filter_map(|binding| match self.project_ready(&record, binding) {
-                Ok(false) => Some(Ok(binding.project_id.clone())),
-                Ok(true) => None,
-                Err(error) => Some(Err(error)),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let progress = json!({"state":if record.phase == Phase::Registered || self.committed(&record)?.is_some(){"completed"}else{"pending"},"pendingProjects":pending_projects});
-        let mut bindings = record.bindings;
-        for binding in &mut bindings {
-            if let Some(registration) = current.iter().find(|r| r.project_id == binding.project_id)
-            {
-                binding.default_binding = registration.default_binding;
-                binding.registration = registration.clone();
-            }
-        }
-        for registration in current {
-            let profile = &source.profile;
-            let Some(alias) = gui_alias(registration, profile) else {
-                continue;
-            };
-            if let Some(binding) = bindings.iter().find(|b| b.alias.project_id == *alias) {
-                ensure!(
-                    binding.project_id == registration.project_id,
-                    "sourceConflict: GUI alias has another project binding"
-                );
-                continue;
-            }
-            bindings.push(Binding {
-                alias: Alias {
-                    profile: profile.clone(),
-                    project_id: alias.clone(),
-                },
-                project_id: registration.project_id.clone(),
-                workspace: registration.workspace.clone(),
-                data_dir: registration.data_dir.clone(),
-                scratch_dir: storage::canonical_pending(
-                    &source.core_home.join(alias).join("scratch"),
-                )?,
-                default_binding: registration.default_binding,
-                logical_alias: None,
-                worktree_request_id: None,
-                projectless_request_id: None,
-                registration: registration.clone(),
-            });
-        }
-        let mut result = json!({"sourceId":record.source_id,"source":source,"bindings":bindings,"credentials":credentials,"migration":progress});
-        if record.phase != Phase::Registered {
-            result["migrationId"] = json!(record.request_id);
-        }
-        Ok(result)
-    }
     pub fn validate_registration(
         &self,
         registration: &mut ProjectRegistration,
@@ -595,6 +429,10 @@ impl SourceRegistry {
             profile.is_absolute() && valid_alias(alias),
             "invalidRequest: invalid GUI profile or project alias"
         );
+        if self.committed_owner()?.is_some() {
+            ensure!(current.iter().any(|r| r == registration), "FORBIDDEN");
+            return Ok(());
+        }
         *profile = storage::canonical_pending(profile)?;
         let record = self.profile_source(profile)?;
         let original = record
@@ -626,6 +464,12 @@ impl SourceRegistry {
         Ok(())
     }
     pub fn unpublished_reserved(&self, project: &str) -> Result<bool> {
+        if self.committed_owner()?.is_some() {
+            return Ok(crate::workbench_cutover::quarantined(&self.home)?.contains(project));
+        }
+        self.import_reserved(project)
+    }
+    pub(crate) fn import_reserved(&self, project: &str) -> Result<bool> {
         for record in self.records()? {
             if let Some(binding) = record.bindings.iter().find(|b| b.project_id == project)
                 && !self.project_ready(&record, binding)?
@@ -640,6 +484,13 @@ impl SourceRegistry {
         registration: &ProjectRegistration,
         current: impl Iterator<Item = &'a ProjectRegistration> + Clone,
     ) -> Result<()> {
+        if self.committed_owner()?.is_some() {
+            ensure!(
+                !self.unpublished_reserved(&registration.project_id)?,
+                "migrationConflict"
+            );
+            return Ok(());
+        }
         for record in self.records()? {
             if record.bindings.iter().any(|b| {
                 b.project_id == registration.project_id || b.data_dir == registration.data_dir
@@ -687,6 +538,15 @@ impl SourceRegistry {
             .collect())
     }
     pub(crate) fn source_migration_id(&self, source_id: &str) -> Result<String> {
+        if let Some(owner) = self.committed_owner()? {
+            ensure!(owner == source_id, "sourceNotFound");
+            let marker: Value = storage::read(&self.home.join("host/cutover-v2.json"))?;
+            return Ok(marker["source"]["record"]
+                .as_str()
+                .and_then(|p| Path::new(p).parent()?.file_name()?.to_str())
+                .unwrap_or(source_id)
+                .to_owned());
+        }
         for record in self.records()? {
             if record.source_id == source_id && self.source_ready(&record)? {
                 return Ok(record.request_id);
@@ -699,6 +559,12 @@ impl SourceRegistry {
         source_id: &str,
     ) -> Result<BTreeMap<String, Vec<Value>>> {
         let mut projects = BTreeMap::new();
+        let owner = crate::workbench_cutover::owner(&self.home)?;
+        let source_id = match &owner {
+            Some((old, new)) if source_id == new => old.as_str(),
+            Some(_) => anyhow::bail!("sourceNotFound"),
+            None => source_id,
+        };
         for record in self.records()? {
             if record.source_id != source_id || !self.source_ready(&record)? {
                 continue;
@@ -745,6 +611,7 @@ impl SourceRegistry {
                 .map(|r| (r.project_id.clone(), r.project_id.clone()))
                 .collect());
         }
+        ensure!(self.committed_owner()?.is_none(), "sourceNotFound");
         self.source_bindings(source_id, current, false)
     }
     pub(crate) fn remote_bindings(
@@ -752,9 +619,27 @@ impl SourceRegistry {
         source_id: &str,
         current: &[ProjectRegistration],
     ) -> Result<Vec<(String, String)>> {
-        if self.native_owner()?.as_deref() == Some(source_id)
-            && crate::workbench_cutover::owner(&self.home)?.is_none()
-        {
+        if let Some(owner) = self.committed_owner()? {
+            ensure!(owner == source_id, "sourceNotFound");
+            if crate::workbench_cutover::owner(&self.home)?.is_some() {
+                let aliases = crate::workbench_cutover::remote_aliases(&self.home)?;
+                let mut seen = BTreeSet::new();
+                return current
+                    .iter()
+                    .map(|r| {
+                        let alias = if let Some((registered, alias)) = aliases.get(&r.project_id) {
+                            ensure!(registered == r, "Remote project binding changed");
+                            alias.clone()
+                        } else {
+                            remote_fallback_id(r)
+                        };
+                        ensure!(seen.insert(alias.clone()), "Host project alias collision");
+                        Ok((r.project_id.clone(), alias))
+                    })
+                    .collect();
+            }
+        }
+        if self.native_owner()?.as_deref() == Some(source_id) {
             return Ok(current
                 .iter()
                 .map(|p| (p.project_id.clone(), p.project_id.clone()))
@@ -768,11 +653,6 @@ impl SourceRegistry {
         current: &[ProjectRegistration],
         remote: bool,
     ) -> Result<Vec<(String, String)>> {
-        let owner = crate::workbench_cutover::owner(&self.home)?;
-        let source_id = owner
-            .as_ref()
-            .filter(|(_, new)| new == source_id)
-            .map_or(source_id, |(old, _)| old);
         let mut selected = None;
         for record in self.records()? {
             if record.source_id == source_id && self.source_ready(&record)? {
@@ -783,10 +663,6 @@ impl SourceRegistry {
         let record =
             selected.ok_or_else(|| error("sourceNotFound", "Remote source is not published"))?;
         let mut bindings = record.explicit_bindings(current);
-        if owner.is_some() {
-            let blocked = crate::workbench_cutover::quarantined(&self.home)?;
-            bindings.retain(|(id, _)| !blocked.contains(id));
-        }
         let conflicts = if remote {
             BTreeSet::new()
         } else {
@@ -818,6 +694,32 @@ impl SourceRegistry {
         current: &[ProjectRegistration],
     ) -> Result<Vec<crate::shell::NavigationSource>> {
         use crate::shell::{NavigationBinding, NavigationSource};
+        if let Some(source_id) = self.committed_owner()? {
+            let core_home = self.home.join("workbench/native");
+            let rows: Vec<Value> =
+                storage::read_optional(&core_home.join("projects.json"))?.unwrap_or_default();
+            let bindings = current
+                .iter()
+                .map(|r| {
+                    let row = rows.iter().find(|v| v["id"] == r.project_id);
+                    NavigationBinding {
+                        project_id: r.project_id.clone(),
+                        alias: r.project_id.clone(),
+                        owned: row.is_some(),
+                        logical_project_id: row
+                            .and_then(|v| v["logicalProjectId"].as_str())
+                            .map(String::from),
+                        projectless: row.is_some_and(|v| v["projectless"] == true),
+                    }
+                })
+                .collect();
+            return Ok(vec![NavigationSource {
+                source_id,
+                core_home,
+                bindings,
+                conflicting_aliases: BTreeSet::new(),
+            }]);
+        }
         self.source_revision();
         if let Some((registrations, sources)) = &self.views.borrow().navigation
             && registrations == current
@@ -902,6 +804,12 @@ impl SourceRegistry {
         Ok(sources)
     }
     pub fn power_sources(&self) -> Result<BTreeMap<String, PathBuf>> {
+        if let Some(owner) = self.committed_owner()? {
+            return Ok(BTreeMap::from([(
+                owner,
+                self.home.join("workbench/native"),
+            )]));
+        }
         let mut sources = BTreeMap::new();
         for record in self.records()? {
             if self.source_ready(&record)? {
@@ -911,6 +819,15 @@ impl SourceRegistry {
         Ok(sources)
     }
     pub(crate) fn source_profile(&self, source: &str) -> Result<PathBuf> {
+        if let Some(owner) = self.committed_owner()? {
+            ensure!(source == owner, "sourceNotFound");
+            let done: Value = storage::read(&self.home.join("host/cutover-v2.json"))?;
+            return Ok(PathBuf::from(
+                done["source"]["profile"]
+                    .as_str()
+                    .context("sourceNotFound")?,
+            ));
+        }
         let mut selected = None;
         for record in self.records()? {
             if record.source_id != source || !self.source_ready(&record)? {
@@ -925,6 +842,10 @@ impl SourceRegistry {
         selected.context("sourceConflict: committed source profile missing")
     }
     pub(crate) fn navigation_source_id(&self, profile: &Path) -> Result<Option<String>> {
+        if let Some(owner) = self.committed_owner()? {
+            let done: Value = storage::read(&self.home.join("host/cutover-v2.json"))?;
+            return Ok((done["source"]["profile"] == json!(profile)).then_some(owner));
+        }
         let mut selected = None;
         for record in self.records()? {
             if record.source.profile == profile && self.source_ready(&record)? {
@@ -948,6 +869,18 @@ impl SourceRegistry {
             .map_or(source, |(old, _)| old);
         if let Some(owner) = crate::local_relay::takeover::completed_source(&self.home, source)? {
             return Ok(Some(owner));
+        }
+        if self.committed_owner()?.is_some() {
+            let marker: Value = storage::read(&self.home.join("host/cutover-v2.json"))?;
+            ensure!(
+                !marker["blockedDeletion"]
+                    .as_array()
+                    .is_some_and(|paths| paths.iter().any(|v| v
+                        .as_str()
+                        .is_some_and(|p| Path::new(p).ends_with("relay-service/local")))),
+                "migrationPending: Relay ownership unresolved"
+            );
+            return Ok(None);
         }
         for record in self.records()? {
             if record.source_id != source || !self.source_ready(&record)? {

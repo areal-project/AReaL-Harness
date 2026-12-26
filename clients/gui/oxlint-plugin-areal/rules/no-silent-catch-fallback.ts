@@ -9,7 +9,7 @@ const baseline = new Map<string, number>([
   ["app/src/core/host-prerequisites.cjs", 2],
   ["app/src/core/main.cjs", 4],
   ["app/src/core/preload.cjs", 1],
-  ["app/src/core/service-client.cjs", 6],
+  ["app/src/core/service-client.cjs", 3],
   ["app/src/core/snapshots/DesktopSnapShots.ts", 4],
   ["app/src/core/snapshots/SnapShotAccessibility.ts", 4],
   ["app/src/core/snapshots/SnapShotAccessibilityWorker.ts", 1],

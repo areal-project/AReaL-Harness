@@ -230,7 +230,14 @@ impl NativeSession<'_> {
             self.host
                 .gateway
                 .workbench
-                .prepare_execution(&self.host, &self.connection, &id, method, native.clone())
+                .prepare_observed_execution(
+                    &self.host,
+                    &self.connection,
+                    &id,
+                    method,
+                    native.clone(),
+                    Some(&observed["thread"]),
+                )
                 .await?
         } else {
             None

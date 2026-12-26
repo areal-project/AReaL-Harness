@@ -21,7 +21,7 @@ const binary = process.env.AREAL_TEST_BIN_DIR
   ? resolve(process.env.AREAL_TEST_BIN_DIR, "areal")
   : process.env.AREAL_CORE_BIN || join(repository, ".local/shared-host-bin/areal");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const host = new HostClient();
+const host = new HostClient({ nativeDesktop: true });
 const coreClients = [];
 let modelFailure;
 let linkedSkillRead = false;
@@ -197,7 +197,9 @@ async function until(check, label, timeout = 60000) {
 async function startHost() {
   await host.connectOrStart(home, binary);
   host.requireCapability("scheduledActivation");
-  const identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+  const identity = JSON.parse(
+    await readFile(join(home, "host/auth-binding.json"), "utf8"),
+  ).identity;
   evidence.hosts.push(identity);
   return identity;
 }
@@ -215,7 +217,9 @@ async function waitExit(pid) {
   }
 }
 async function stopHost() {
-  const identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+  const identity = JSON.parse(
+    await readFile(join(home, "host/auth-binding.json"), "utf8"),
+  ).identity;
   const receipt = await host.stop(randomUUID(), host.generation, "ifIdle");
   assert.equal(receipt.state, "completed", JSON.stringify(receipt));
   host.close();
@@ -401,7 +405,7 @@ export async function serveSmokeBrowser({ core, home, registration }) {
     ...pins,
     runtime: runtime.path,
     generation,
-    hostGeneration: () => read("host.json").generation,
+    hostGeneration: () => read("auth-binding.json").identity.generation,
     controlPorts: () => [read("web-bind.json").port],
     principal,
     projectId,
@@ -704,6 +708,7 @@ async function browserCandidate({
     }
     const identity = await startHost();
     const ticket = await host.request("web.ticket", {
+      ownerNonce: host.hello.ownerNonce,
       origin: "areal-ui://app",
       expectedGeneration: host.generation,
     });
@@ -823,31 +828,12 @@ async function browserCandidate({
     };
     let threadId;
     if (interactive) {
-      const { GuiSourceSession } = createRequire(
+      const { HostClient } = createRequire(
         new URL("../clients/gui/app/package.json", import.meta.url),
-      )("@areal/client/desktop-source");
-      source = new GuiSourceSession({ binary, home, source: paths, singletonHeld: true });
-      await source.publish();
-      const launch = await source.prepareNative(
-        {
-          binary,
-          home: paths.coreHome,
-          guiProfile: paths.profile,
-          hostHome: home,
-          harnessHome: paths.legacyServiceHome,
-          config: configPath,
-          configHome: user,
-          userHome: user,
-          sandboxProfile: "native",
-        },
-        {},
-      );
-      source.client.desktopCoreEvent = () => {};
-      await source.client.request("desktop.core.subscribe", {
-        sourceId: source.sourceId,
-        options: launch.options,
-        environmentCredentials: launch.environmentCredentials,
-      });
+      )("@areal/client/node");
+      source = new HostClient({ nativeDesktop: true });
+      await source.connect(home);
+      await source.request("host.shellSettings.read", { expectedGeneration: source.generation });
       const createId = randomUUID();
       const created = await request(
         "session.create",
@@ -1382,6 +1368,7 @@ async function browserCandidate({
         calls,
         bootstrap: () =>
           host.request("web.ticket", {
+            ownerNonce: host.hello.ownerNonce,
             origin: "areal-ui://app",
             expectedGeneration: host.generation,
           }),
@@ -1689,11 +1676,439 @@ async function otherSchedules() {
   assert.equal(hash(await readFile(binary)), evidence.binarySha256, "fixed binary unchanged");
   assert(evidence.modelRequests.length > 0, "real Core used local deterministic model");
 }
+async function cutover() {
+  const { spawn } = await import("node:child_process");
+  const { once } = await import("node:events");
+  const { access, chmod } = await import("node:fs/promises");
+  const { dirname } = await import("node:path");
+  const { DatabaseSync } = await import("node:sqlite");
+  const {
+    connectNativeParent,
+  } = require("../clients/gui/app/src/core/generated/native-parent.cjs");
+  const { readShellPreferences } = require("../clients/gui/app/src/core/generated/shell-prefs.cjs");
+  const WS = createRequire(new URL("../clients/gui/app/package.json", import.meta.url))("ws");
+  const profile = join(root, "old-profile"),
+    coreHome = join(profile, "areal-core");
+  const shell = join(root, "electron"),
+    workspace = join(root, "checkout"),
+    aliasId = "aaaaaaaaaaaaaaaaaaaaaaaa";
+  const projectId = "upgraded",
+    dataDir = join(coreHome, aliasId, "state"),
+    scratch = join(coreHome, aliasId, "scratch");
+  Object.assign(process.env, {
+    HOME: user,
+    AREAL_HARNESS_HOME: home,
+    AREAL_HARNESS_SERVICE_HOME: home,
+    AREAL_GUI_USER_DATA: profile,
+    AREAL_CORE_HOME: coreHome,
+    AREAL_CORE_USER_HOME: user,
+  });
+  for (const path of [
+    workspace,
+    coreHome,
+    scratch,
+    dataDir,
+    shell,
+    join(home, "host", "launch", hash(projectId)),
+  ])
+    await mkdir(path, { recursive: true, mode: 0o700 });
+  const save = (path, value) => writeFile(path, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+  // 从未登记的非空根须明确选择，不能把“没有导入记录”视为空安装。
+  const unknownProfile = join(root, "unpublished");
+  const unknownRoot = join(unknownProfile, "areal-core");
+  const unknownHome = join(root, "unpublished-host");
+  await mkdir(unknownRoot, { recursive: true, mode: 0o700 });
+  await mkdir(unknownHome, { mode: 0o700 });
+  const library = { settings: { hardwareAcceleration: false } };
+  await save(join(unknownRoot, "library.json"), library);
+  const run = (...args) =>
+    execFileSync(binary, ["host", ...args], {
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout: 20000,
+      env: {
+        ...process.env,
+        AREAL_HARNESS_HOME: unknownHome,
+        AREAL_HARNESS_SERVICE_HOME: unknownHome,
+        AREAL_GUI_USER_DATA: unknownProfile,
+        AREAL_CORE_HOME: unknownRoot,
+      },
+    });
+  assert.throws(
+    () => run("run", "--managed"),
+    (error) => error.status !== 0 && error.signal === null && /migrationPending/.test(error.stderr),
+  );
+  await assert.rejects(access(join(unknownHome, "host/cutover-v2.json")), { code: "ENOENT" });
+  const inventory = JSON.parse(run("cutover-workbench", "--list", "--json"));
+  assert.equal(inventory.selectionRequired, true);
+  assert.equal(inventory.sources.length, 1);
+  assert.equal(inventory.sources[0].id, null);
+  assert.equal(inventory.sources[0].root, unknownRoot);
+  const selected = JSON.parse(
+    run("cutover-workbench", "--source", unknownRoot, "--confirm", "--json"),
+  );
+  assert.equal(selected.phase, "committed");
+  assert.deepEqual(
+    JSON.parse(await readFile(join(unknownHome, "workbench/native/library.json"))),
+    library,
+  );
+  evidence.checks.push(
+    "Zero-import root blocked as migrationPending, then selected and committed offline",
+  );
+  await seedHostPublication(home, { coreHome, profile, legacyServiceHome: join(root, "prior") }, [
+    { projectId, workspace, aliasId },
+  ]);
+  // 旧 GUI 别名也是另一个 CLI 项目的规范 ID。子工作树的逻辑父项仅由旧别名确定。
+  const twin = join(root, "external-store"),
+    childId = "c".repeat(24),
+    checkout = join(root, "child-checkout");
+  const childStore = join(coreHome, childId, "state"),
+    creation = randomUUID();
+  for (const path of [
+    twin,
+    checkout,
+    childStore,
+    join(coreHome, "worktree-requests"),
+    join(home, "host/projects"),
+  ])
+    await mkdir(path, { recursive: true, mode: 0o700 });
+  await save(join(home, "host/projects", hash(aliasId) + ".json"), {
+    projectId: aliasId,
+    workspace,
+    dataDir: twin,
+    source: { kind: "cli" },
+    defaultBinding: false,
+  });
+  await save(join(twin, "service-workspace"), workspace);
+  await save(join(childStore, "service-workspace"), checkout);
+  await save(join(coreHome, "projects.json"), [
+    { id: aliasId, root: workspace },
+    { id: childId, root: checkout, logicalProjectId: aliasId, worktreeRequestId: creation },
+  ]);
+  await save(join(coreHome, "worktree-requests", creation + ".json"), {
+    requestId: creation,
+    projectId: aliasId,
+    executionProjectId: childId,
+    state: "ready",
+    threadId: "child",
+    record: { directory: checkout, branch: "child", base: "main", target: checkout },
+  });
+  const blob = Buffer.from("child store " + randomUUID());
+  await writeFile(join(childStore, "fixture.blob"), blob, { mode: 0o600, flag: "wx" });
+  await save(join(coreHome, "library.json"), {
+    settings: {
+      hardwareAcceleration: false,
+      httpProxy: "http://proxy.invalid:3128",
+      httpProxyNoProxy: "localhost,127.0.0.1",
+    },
+  });
+  const launch = {
+    workspace,
+    cwd: workspace,
+    configHome: user,
+    homedir: user,
+    configPath,
+    environment: { PATH: process.env.PATH, NO_PROXY: "127.0.0.1,localhost,::1" },
+    credentialNames: [],
+    options: {
+      workspace,
+      data_dir: dataDir,
+      scratch,
+      allow_write: true,
+      allow_network: false,
+      allow_concurrent_writes: false,
+      read_only_path: [],
+      task_credential_command: [],
+      no_deployment_mcp: false,
+      sandbox_profile: "native",
+    },
+  };
+  await save(join(home, "host", "launch", hash(projectId), "inputs.json"), launch);
+  const at = Math.floor(Date.now() / 1000) + 60;
+  const task = {
+    id: randomUUID(),
+    revision: 1,
+    channelSequence: 0,
+    owner: "owner",
+    mode: "scheduled",
+    interactionMode: "interactive",
+    objective: "HOST_SCHEDULE_upgraded",
+    threadId: null,
+    schedule: { at },
+    nextRunAt: at,
+    paused: false,
+    cancelled: false,
+    tokenBudget: 100000,
+    maxTurns: null,
+    maxActiveSeconds: null,
+    runs: [],
+    messages: [],
+  };
+  await mkdir(join(dataDir, "desktop"), { mode: 0o700 });
+  await save(join(dataDir, "service-workspace"), workspace);
+  await save(join(dataDir, "desktop/task-mode.json"), {
+    version: 3,
+    tasks: { [task.id]: task },
+    receipts: [],
+  });
+  async function seedThread(store, tools) {
+    const ready = join(root, "ready-" + randomUUID());
+    const child = spawn(
+      binary,
+      [
+        "app-server",
+        "--config",
+        configPath,
+        "--listen",
+        "127.0.0.1:0",
+        "--data-dir",
+        store,
+        "--ready-file",
+        ready,
+        "--runtime",
+        join(dirname(binary), "areal-runtime"),
+        "--workspace",
+        workspace,
+        "--allow-write",
+      ],
+      { stdio: ["ignore", "ignore", "inherit"] },
+    );
+
+    try {
+      const endpoint = await until(async () => {
+        assert.equal(child.exitCode, null);
+        assert.equal(child.signalCode, null);
+        return readFile(ready, "utf8").catch(() => null);
+      }, "seed Core");
+      const core = await connect(endpoint, join(store, "security", "auth.json"));
+      coreClients.push(core);
+      const { thread } = await core.call("areal/thread/start", {
+        requestId: randomUUID(),
+        cwd: workspace,
+        dynamicTools: tools,
+      });
+      await core.close();
+      return thread;
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exit = once(child, "exit");
+        child.kill("SIGTERM");
+        await exit;
+      }
+    }
+  }
+  const original = await seedThread(dataDir, [
+    {
+      name: "browser_v1",
+      description:
+        "Inspect and navigate authorized pages in this desktop thread. Call describe first; page changes require Core approval.",
+      inputSchema: {
+        type: "object",
+        properties: { operation: { type: "string" }, parameters: { type: "object" } },
+        required: ["operation", "parameters"],
+        additionalProperties: false,
+      },
+    },
+  ]);
+  assert.equal(original.dynamicTools[0].name, "browser_v1");
+  const threadId = original.id;
+  const twinThreadId = (await seedThread(twin, [])).id;
+  assert.notEqual(threadId, twinThreadId);
+  const twinHistory = await readFile(join(twin, twinThreadId + ".json"));
+  const originalDigest = hash(await readFile(join(dataDir, threadId + ".json")));
+  const first = await startHost();
+  const marker = JSON.parse(await readFile(join(home, "host/cutover-v2.json"), "utf8"));
+  assert.equal(marker.phase, "committed");
+  assert.equal(marker.deletionEligible, true);
+  assert.equal(marker.source.profile, profile);
+  assert.equal(marker.source.root, coreHome);
+  const registration = (await host.listProjects()).projects.find((r) => r.projectId === projectId);
+  assert.equal(registration.dataDir, join(home, "projects", hash(projectId), "state"));
+  const verifyStores = async () => {
+    const { projects } = await host.listProjects();
+    const twinRow = projects.find((row) => row.projectId === aliasId);
+    const childRow = projects.find((row) => row.workspace === checkout);
+    assert.equal(twinRow.dataDir, twin);
+    assert.equal(twinRow.defaultBinding, false);
+    assert.equal(childRow.dataDir, join(home, "projects", hash(childRow.projectId), "state"));
+    assert.equal(hash(await readFile(join(childRow.dataDir, "fixture.blob"))), hash(blob));
+    assert.equal(hash(await readFile(join(twin, twinThreadId + ".json"))), hash(twinHistory));
+    await assert.rejects(access(join(twin, threadId + ".json")), { code: "ENOENT" });
+    await assert.rejects(access(join(registration.dataDir, twinThreadId + ".json")), {
+      code: "ENOENT",
+    });
+    const link = JSON.parse(
+      await readFile(join(home, "workbench/native/worktree-requests", creation + ".json")),
+    );
+    assert.equal(link.projectId, projectId);
+    assert.equal(link.executionProjectId, childRow.projectId);
+  };
+  await verifyStores();
+  assert.equal(
+    hash(await readFile(join(registration.dataDir, threadId + ".json"))),
+    originalDigest,
+  );
+  const openShell = async () => {
+    const client = new HostClient({ nativeDesktop: true });
+    await client.connect(home);
+    return connectNativeParent({ client, profile: shell, onClosed() {}, onNetworkSettings() {} });
+  };
+  await chmod(coreHome, 0o500);
+  const db = new DatabaseSync(join(home, "host/schedules.db"), { readOnly: true });
+  try {
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM scheduled_tasks WHERE task_id=?").get(task.id).n,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+  const parent = await openShell();
+  assert.equal(readShellPreferences(shell).hardwareAcceleration, false);
+  assert.equal(readShellPreferences(shell).httpProxy, "http://proxy.invalid:3128");
+  for (const [key, value] of [
+    ["hardwareAcceleration", true],
+    ["httpProxy", "http://changed.invalid:8118"],
+  ]) {
+    const result = await host.request("library.command", {
+      expectedGeneration: host.generation,
+      commandId: randomUUID(),
+      operation: "settings",
+      key,
+      value,
+    });
+    assert.equal(result.submissionUnknown, false);
+    await until(() => readShellPreferences(shell)[key] === value, "shell settings event");
+  }
+  parent.close();
+  await stopHost();
+  await chmod(coreHome, 0o700);
+  assert.equal(await realpath(profile), join(root, "old-profile"));
+  assert.equal(dirname(profile), root);
+  execFileSync("rm", ["-rf", "--", profile]);
+  const absent = () => assert.rejects(access(profile), { code: "ENOENT" });
+  await absent();
+  evidence.checks.push(
+    "External CLI twin, worktree child, original browser thread, future slot, read-only source, native settings and verified profile removal",
+  );
+  const generations = new Set([first.generation]);
+  for (let round = 0; round < 2; round++) {
+    const prefs = readShellPreferences(shell);
+    assert.equal(prefs.hardwareAcceleration, true);
+    assert.equal(prefs.httpProxy, "http://changed.invalid:8118");
+    const restarted = await startHost();
+    assert.equal(restarted.hostId, first.hostId);
+    generations.add(restarted.generation);
+    await verifyStores();
+    const newParent = await openShell();
+    assert.equal(readShellPreferences(shell).httpProxy, prefs.httpProxy);
+    if (round === 1) {
+      const service = (await host.ensureProject(randomUUID(), projectId)).service;
+      const ticket = await host.request("web.ticket", {
+        origin: "areal-ui://app",
+        ownerNonce: host.hello.ownerNonce,
+        expectedGeneration: host.generation,
+      });
+      const ws = new WS(ticket.websocketUrl, { origin: ticket.origin, followRedirects: false });
+      await once(ws, "open");
+      try {
+        const responses = new Map();
+        ws.on("message", (bytes) => {
+          const frame = JSON.parse(bytes);
+          if (frame.id) responses.set(frame.id, frame);
+        });
+        const request = async (method, params, extra = {}) => {
+          const id = randomUUID();
+          ws.send(JSON.stringify({ version: 1, id, method, params, ...extra }));
+          const frame = await until(() => {
+            assert.equal(ws.readyState, WS.OPEN, method + " connection lost");
+            return responses.get(id);
+          }, method);
+          assert(!frame.error, method + " " + JSON.stringify(frame.error));
+          return frame.result;
+        };
+        await request("hello", {
+          protocolVersions: [1],
+          capabilities: ["gui-read-v1", "gui-write-v1"],
+          ticket: ticket.ticket,
+          expectedGeneration: host.generation,
+        });
+        const context = {
+          projectId,
+          serviceGeneration: service.generation,
+          gatewayGeneration: host.generation,
+          grantRevision: 0,
+        };
+        const opened = await request(
+          "session.open",
+          { threadId, view: "conversation" },
+          { context: { projectId, serviceGeneration: service.generation } },
+        );
+        assert.equal(opened.projectId, projectId);
+        assert.equal(opened.threadId, threadId);
+        assert.equal(opened.serviceGeneration, service.generation);
+        const commandId = randomUUID();
+        const send = () =>
+          request(
+            "session.send",
+            { threadId, text: "Resume a stored conversation", expectedConfigRevision: 1 },
+            { context, commandId },
+          );
+        const sent = await send();
+        assert.equal(sent.admissionState, "accepted");
+        assert.equal((await send()).turnId, sent.turnId);
+        const core = await connect(service.endpoint, service.authFile);
+        coreClients.push(core);
+        await until(async () => {
+          const { thread } = await core.call("thread/read", { threadId, includeTurns: true });
+          assert.equal(thread.turns.length, 1);
+          assert.equal(thread.dynamicTools?.length ?? 0, 0);
+          return thread.turns[0].status === "completed";
+        }, "ordinary text on restored browser thread");
+        await core.close();
+      } finally {
+        ws.close();
+      }
+      await until(
+        () => {
+          const db = new DatabaseSync(join(home, "host/schedules.db"), { readOnly: true });
+          try {
+            const rows = db
+              .prepare("SELECT status FROM scheduled_task_runs WHERE task_id=?")
+              .all(task.id);
+            assert(rows.length <= 1, "duplicate schedule slot");
+            return rows.length === 1 && rows[0].status === "completed";
+          } finally {
+            db.close();
+          }
+        },
+        "one completed scheduled run",
+        90000,
+      );
+    }
+    newParent.close();
+    await stopHost();
+    await absent();
+  }
+  assert.equal(generations.size, 3);
+  const diagnostics = await readFile(join(home, "host.log"), "utf8");
+  for (const code of ["INVALID_PARAMS", "COMMAND_FAILED"]) {
+    const count = diagnostics.split(code).length - 1;
+    assert.equal(count, 0, code);
+    evidence[code] = count;
+  }
+  evidence.generations = generations.size;
+  evidence.checks.push(
+    "Two cold restarts, single text turn, single completed SQLite run and no old tree recreation",
+  );
+}
+
 async function execute(options) {
   await setup(options?.electronCandidate);
   let failure;
   try {
-    await browserCandidate(options);
+    if (options?.cutover) await cutover();
+    else await browserCandidate(options);
     browserModel = undefined;
     if (!options) await otherSchedules();
   } catch (error) {
@@ -1706,7 +2121,9 @@ async function execute(options) {
     let cleanupIdentity;
     try {
       await cleanup.connect(home);
-      const identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+      const identity = JSON.parse(
+        await readFile(join(home, "host/auth-binding.json"), "utf8"),
+      ).identity;
       assert.equal(identity.hostId, cleanup.hostId);
       assert.equal(identity.generation, cleanup.generation);
       cleanupIdentity = identity;
@@ -1720,7 +2137,9 @@ async function execute(options) {
         evidence.cleanup.push({ error: error.message });
         failure ??= error;
         if (cleanupIdentity) {
-          const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+          const current = JSON.parse(
+            await readFile(join(home, "host/auth-binding.json"), "utf8"),
+          ).identity;
           assert.deepEqual(
             current,
             cleanupIdentity,
@@ -1761,7 +2180,8 @@ export async function withBrowserCandidate(options) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.includes("--tool-audit")) await execute({ audit: true });
+  if (process.argv.includes("--cutover")) await execute({ cutover: true });
+  else if (process.argv.includes("--tool-audit")) await execute({ audit: true });
   else if (process.argv.includes("--headed")) await execute({ headed: true });
   else {
     // 每次启动独立 Host、项目、模型及站点，避免跨用例复用调度或审批。

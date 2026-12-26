@@ -33,14 +33,14 @@ async function clientModule() {
 
 // 独立观察原 Host，不经过 Renderer 故障代理；界面可见性仍由调用方的 DOM 断言证明。
 export async function nativeRecoverySnapshot(env, target = {}) {
-  const local = new LocalHostClient();
+  const local = new LocalHostClient({ nativeDesktop: true });
   let reads;
   try {
     await local.connect(env.AREAL_HARNESS_SERVICE_HOME);
     const bootstrap = await local.request("web.ticket", {
       origin: "areal-ui://app",
       expectedGeneration: local.generation,
-      profile: env.AREAL_GUI_USER_DATA,
+      ownerNonce: local.hello.ownerNonce,
     });
     const { HostClient, connectWebSocket } = await clientModule();
     const options = { origin: "areal-ui://app", bootstrap: async () => bootstrap };
@@ -62,7 +62,7 @@ export async function nativeRecoverySnapshot(env, target = {}) {
     if (target.shell)
       return { ...shell.value.snapshot, hostId: local.hostId, generation: local.generation };
     const projects = shell.value.snapshot.projects
-      .filter((entry) => entry.alias?.sourceId === bootstrap.preferredSourceId)
+      .filter((entry) => entry.alias?.projectId === entry.projectId)
       .map((entry) => ({
         id: entry.alias.projectId,
         hostProjectId: entry.projectId,

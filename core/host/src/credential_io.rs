@@ -897,7 +897,7 @@ pub(crate) fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
             };
             let owned = if directory == "provider-setups" {
                 path.file_stem().and_then(|v| v.to_str()).is_some_and(|id| {
-                    crate::source_registry::setup::setup_owns_entry(home, id, entry)
+                    crate::workbench_owner::setup::setup_owns_entry(home, id, entry)
                 })
             } else if directory == "imports" {
                 record["vaultReceipts"].as_array().is_some_and(|receipts| {

@@ -262,7 +262,7 @@ pub fn setup_versions(
     Ok((document.revision, revision))
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     fn setup_scope(&self, chosen: Option<&str>) -> Result<Option<String>> {
         let ids = self.ready_sources()?;
         if let Some(id) = chosen {
@@ -517,7 +517,7 @@ impl ProviderBindings {
     }
     pub(crate) fn references(
         &self,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         source: Option<&str>,
     ) -> Result<Vec<String>> {
         let mut refs = source
@@ -530,7 +530,7 @@ impl ProviderBindings {
     }
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(crate) fn provider_bindings(
         &self,
         inputs: &ConfigInputs,
@@ -627,4 +627,5 @@ impl SourceRegistry {
 }
 
 #[cfg(test)]
+#[path = "setup/tests.rs"]
 pub(crate) mod tests;

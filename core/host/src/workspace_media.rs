@@ -73,16 +73,17 @@ async fn read(host: &Rc<Host>, endpoint: &LoopbackEndpoint, req: Request<Incomin
         .loopback
         .consume(token, ELECTRON_ORIGIN, &endpoint.generation)
         .map_err(|_| DENIED)?;
-    if !matches!(ticket.desktop, Some(DesktopTicketKind::Electron)) || ticket.device_id.is_some() {
+    let Some(DesktopTicketKind::Native {
+        desktop: true,
+        parent,
+    }) = ticket.desktop
+    else {
+        return Err(DENIED);
+    };
+    if ticket.device_id.is_some() || !host.gateway.workbench.desktop.parent(&parent) {
         return Err(DENIED);
     }
-    let profile = ticket.profile.ok_or(DENIED)?;
-    let source = host
-        .registry
-        .navigation_source_id(Path::new(&profile))
-        .ok()
-        .flatten()
-        .ok_or(DENIED)?;
+    let source = crate::server::native_desktop::source(host).map_err(|_| DENIED)?;
     let body = Limited::new(req.into_body(), 32768)
         .collect()
         .await

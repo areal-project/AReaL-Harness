@@ -29,6 +29,7 @@ pub(crate) struct Publication {
     parent: File,
     bound: Option<(u64, u64)>,
     descriptor: Option<(u64, u64)>,
+    binding: Option<(u64, u64)>,
     armed: bool,
 }
 
@@ -55,6 +56,7 @@ impl Publication {
             socket,
             bound: None,
             descriptor: None,
+            binding: None,
             armed: true,
         };
         this.check()?;
@@ -73,6 +75,12 @@ impl Publication {
             ensure!(
                 socket_identity(&self.socket)? == bound,
                 "Host socket displaced"
+            );
+        }
+        if let Some(id) = self.binding {
+            ensure!(
+                socket_identity(&self.home.join("host/auth-binding.json"))? == id,
+                "Host authentication displaced"
             );
         }
         if let Some(id) = self.descriptor {
@@ -197,6 +205,10 @@ impl Publication {
         }
         result
     }
+    pub fn authenticate(&mut self, binding: &crate::auth_binding::Binding) -> Result<()> {
+        self.binding = Some(self.write("auth-binding.json", binding)?);
+        self.check()
+    }
     pub fn publish(&mut self, identity: &crate::HostIdentity) -> Result<()> {
         self.descriptor = Some(self.write("host.json", identity)?);
         self.check()
@@ -216,6 +228,12 @@ impl Publication {
             Ok(true)
         };
         matches(&self.socket, self.bound)?;
+        let binding = self.home.join("host/auth-binding.json");
+        matches(&descriptor, self.descriptor)?;
+        if matches(&binding, self.binding)? {
+            fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
+        }
+        self.binding = None;
         if matches(&descriptor, self.descriptor)? {
             fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
         }

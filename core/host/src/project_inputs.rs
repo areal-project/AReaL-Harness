@@ -20,8 +20,8 @@ pub(super) fn default_source(host: &Host) -> Result<String> {
         return Ok(id);
     }
     let sources = host.registry.power_sources()?;
-    ensure!(sources.len() == 1, "GUI_SOURCE_PENDING");
-    sources.into_keys().next().context("GUI_SOURCE_PENDING")
+    ensure!(sources.len() == 1, "RESOURCE_UNAVAILABLE");
+    sources.into_keys().next().context("RESOURCE_UNAVAILABLE")
 }
 pub(super) fn directory(host: &Host, project: &str) -> PathBuf {
     host.home
@@ -73,7 +73,7 @@ pub(super) async fn initialize(
     if storage::read_optional::<LaunchInputs>(&path)?.is_some() {
         return Ok(());
     }
-    let options = initial_options(host, source).await?;
+    let options = options(host, source)?;
     let inputs = prepare(host, source, project, &options).await?;
     ensure!(self::options(host, source)? == options, "RESYNC_REQUIRED");
     launch::write_initial(&host.home, project, &inputs)
@@ -88,9 +88,9 @@ pub(super) async fn missing_inputs(
     } else {
         host.registry
             .credential_source(project)?
-            .context("GUI_SOURCE_PENDING")?
+            .context("RESOURCE_UNAVAILABLE")?
     };
-    let original = initial_options(host, &source).await?;
+    let original = options(host, &source)?;
     let prepared = prepare(host, &source, project, &original).await?;
     ensure!(options(host, &source)? == original, "RESYNC_REQUIRED");
     Ok(prepared)
@@ -280,59 +280,37 @@ pub(super) async fn recover_schedule_preparation(
 
 pub(super) fn options(host: &Host, source: &str) -> Result<Value> {
     if host.registry.native_owner()?.as_deref() == Some(source) {
-        return Ok(
-            json!({"home":host.home.join("workbench/native"),"configHome":host.home,"desktopProcesses":true}),
-        );
-    }
-    host.schedules
-        .connections
-        .frontend_launch_options(source)
-        .map(Ok)
-        .unwrap_or_else(|| {
-            host.gateway.workbench.restore_source(host)?;
-            host.gateway.workbench.utility_options(source)
-        })
-}
-
-async fn initial_options(host: &Host, source: &str) -> Result<Value> {
-    if let Ok(options) = options(host, source) {
+        let mut options = json!({"home":host.home.join("workbench/native"),"configHome":host.home,"desktopProcesses":true});
+        for (key, name) in [
+            ("configHome", "AREAL_CORE_CONFIG_HOME"),
+            ("userHome", "AREAL_CORE_USER_HOME"),
+            ("config", "AREAL_HARNESS_CONFIG"),
+            ("config", "AREAL_CORE_CONFIG"),
+            ("toolExtensions", "AREAL_HARNESS_TOOL_EXTENSIONS"),
+            ("desktopConfig", "AREAL_CORE_DESKTOP_CONFIG"),
+            ("sandboxProfile", "AREAL_CORE_SANDBOX_PROFILE"),
+            ("workgroupPolicy", "AREAL_CORE_WORKGROUP_POLICY"),
+            ("workgroupToolchain", "AREAL_CORE_WORKGROUP_TOOLCHAIN"),
+        ] {
+            if let Ok(value) = std::env::var(name)
+                && !value.is_empty()
+            {
+                options[key] = json!(value);
+            }
+        }
         return Ok(options);
     }
-    let mut changes = host.changes.subscribe();
-    // 来源可先于Main附件公开；首次启动等待同来源的配置事件，不扩大到其它后台。
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
-        loop {
-            host.admission()?;
-            host.registry.source_profile(source)?;
-            if let Ok(options) = options(host, source) {
-                return Ok::<_, anyhow::Error>(options);
-            }
-            changes.changed().await.context("GUI_SOURCE_PENDING")?;
-        }
-    })
-    .await
-    .map_err(|_| crate::wire::error("GUI_SOURCE_PENDING", "原生启动配置尚未就绪"))?
+    host.gateway.workbench.restore_source(host)?;
+    host.gateway.workbench.utility_options(source)
 }
 
-pub(super) fn managed(host: &Host, options: &Value) -> Result<bool> {
+pub(super) fn managed(_host: &Host, options: &Value) -> Result<bool> {
     let Some(path) = options["desktopConfig"].as_str() else {
         return Ok(true);
     };
     let requested = Path::new(path);
     ensure!(requested.is_absolute(), "INVALID_PARAMS");
-    // 过渡：到 0.2.0 删。旧 Main 传入包内路径时仍使用 Host 编译时资源。
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = requested == root.join("assets/desktop-profile.json")
-        || root.parent().and_then(Path::parent).is_some_and(|repo| {
-            requested == repo.join("clients/gui/packages/workbench/assets/desktop-profile.json")
-        });
-    let packaged = host
-        .bin
-        .join("../../app.asar")
-        .canonicalize()
-        .ok()
-        .map(|path| path.join("node_modules/@areal/workbench/assets/desktop-profile.json"));
-    Ok(source || packaged.as_deref() == Some(requested))
+    Ok(requested == Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/desktop-profile.json"))
 }
 
 /// 工作树复制资源到自身路径；技能按内容寻址版本身份、钩子与证书按内容比较。
@@ -376,7 +354,7 @@ pub(super) async fn refresh_inputs(
     let source = host
         .registry
         .credential_source(project)?
-        .context("GUI_SOURCE_PENDING")?;
+        .context("RESOURCE_UNAVAILABLE")?;
     let options = self::options(host, &source)?;
     let mut candidate = prepare(host, &source, project, &options).await?;
     if matches!(

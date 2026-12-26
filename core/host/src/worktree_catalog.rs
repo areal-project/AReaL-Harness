@@ -319,7 +319,21 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
     } else {
         Some(host.registry.source_profile(source)?)
     };
-    let project_id = stable_id(&format!("{source}:{alias}"));
+    // 已迁移的 GUI 项目沿用原登记 ID。相同目录下的 CLI 副本不能被误认成工作台项目。
+    let existing = if native {
+        let rows: Vec<Value> =
+            storage::read_optional(&home.join("projects.json"))?.unwrap_or_default();
+        let mut candidates = rows
+            .iter()
+            .filter(|row| row["root"] == json!(root))
+            .filter_map(|row| row["id"].as_str());
+        let first = candidates.next().map(String::from);
+        ensure!(candidates.next().is_none(), "ambiguous project root");
+        first
+    } else {
+        None
+    };
+    let project_id = existing.unwrap_or_else(|| stable_id(&format!("{source}:{alias}")));
     let alias = if native { project_id.clone() } else { alias };
     let mut row = json!({"id":alias,"root":root});
     for field in ["worktreeResources", "projectlessRequestId"] {
@@ -1661,6 +1675,11 @@ async fn register_target(
         workspace: root.clone(),
         data_dir,
         source: match &source_project.source {
+            ProjectSource::Gui { .. }
+                if host.registry.native_owner()?.as_deref() == Some(source) =>
+            {
+                ProjectSource::Cli
+            }
             ProjectSource::Gui { profile, .. } => ProjectSource::Gui {
                 profile: profile.clone(),
                 legacy_project_id: execution_alias.clone(),

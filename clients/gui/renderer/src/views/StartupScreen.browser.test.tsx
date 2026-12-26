@@ -13,28 +13,21 @@ vi.mock("../state/toastBus.js", () => ({ toast: vi.fn(), dismissToast: vi.fn() }
 const connection = {
   state: "unavailable",
   code: "migrationPending",
-  recovery: "archiveGuiData",
+  recovery: "reconnect",
 } as const;
 
 vi.mock("./LazyWorkbenchSettings.js", () => ({ preloadWorkbenchSettings: () => {} }));
 
-test("archive stays busy until the desktop responds and enables retry on failure", async () => {
+test("pending migration never offers destructive desktop recovery", async () => {
   const host = document.createElement("main");
   document.body.append(host);
   const root = createRoot(host);
-  let fail!: (error: Error) => void;
-  const archiveGuiData = vi.fn(
-    () =>
-      new Promise<void>((_, reject) => {
-        fail = reject;
-      }),
-  );
   try {
     root.render(
       <ApplicationIntlProvider>
         <QuitProgressProvider quitting={false}>
           <StartupScreen
-            services={{ archiveGuiData } as never}
+            services={{} as never}
             state={{
               connection,
               lifecycle: undefined,
@@ -52,21 +45,8 @@ test("archive stays busy until the desktop responds and enables retry on failure
         </QuitProgressProvider>
       </ApplicationIntlProvider>,
     );
-    const button = page.getByRole("button", {
-      name: /备份旧数据并全新开始|Back up old data & start fresh/,
-    });
-    await button.click();
-    expect(archiveGuiData).toHaveBeenCalledExactlyOnceWith();
-    await expect
-      .element(page.getByRole("button", { name: /正在备份并启动|Backing up and starting/ }))
-      .toBeDisabled();
-    await expect.element(page.getByRole("button", { name: /退出应用|Quit app/ })).toBeDisabled();
-    fail(new Error("EACCES"));
-    await expect.element(page.getByRole("alert")).toBeVisible();
-    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(
-      /未能完成备份|Couldn’t finish backing up/,
-    );
-    await expect.element(button).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: /退出应用|Quit app/ })).toBeEnabled();
+    expect(host.textContent).not.toMatch(/备份旧数据并全新开始|Back up old data & start fresh/);
   } finally {
     root.unmount();
     host.remove();

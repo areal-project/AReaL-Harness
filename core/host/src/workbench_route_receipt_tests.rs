@@ -18,7 +18,7 @@ where
     for dir in [&host.bin, &base.join("profile"), &base.join("data")] {
         areal_local_service::storage::private_dir(dir).unwrap();
     }
-    let source = crate::source_registry::Source {
+    let source = crate::workbench_owner::Source {
         profile: base.join("profile"),
         core_home: base.join("data"),
         legacy_service_home: base.join("legacy"),
@@ -377,109 +377,23 @@ async fn lost_library_preference_reply_is_not_replayed() {
     }).await;
 }
 
-fn layout(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    let contents = root.join("Contents/Resources");
-    let bin = contents.join("areal-core/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("areal"), b"").unwrap();
-    std::fs::write(contents.join("app.asar"), b"fixture").unwrap();
-    std::fs::create_dir_all(root.join("profile")).unwrap();
-    std::fs::create_dir_all(root.join("profile/areal-core")).unwrap();
-    std::fs::create_dir_all(root.join("host")).unwrap();
-    (bin, root.join("profile"), root.join("host"))
-}
-
-fn options(root: &Path, bin: &Path) -> Value {
-    json!({
-        "binary": bin.join("areal"),
-        "home": root.join("profile/areal-core"),
-        "guiProfile": root.join("profile"),
-        "hostHome": root.join("host"),
-    })
-}
-
-fn code(result: Result<(String, Launch)>) -> String {
-    let error = result.err().unwrap();
-    error
-        .downcast_ref::<crate::wire::Error>()
-        .map(|error| error.code.to_owned())
-        .unwrap_or_else(|| error.to_string())
-}
-
 #[test]
-fn launch_validation_uses_the_gui_profile_and_host_core_without_an_app_archive() {
-    let root = tempfile::tempdir().unwrap();
-    let (bin, profile, host_home) = layout(root.path());
-    let app = root.path().join("Contents/Resources/app.asar");
-    std::fs::remove_file(app).unwrap();
-    let accepted = launch_at(
-        &bin,
-        &host_home,
-        Ensure {
-            profile: profile.clone(),
-            options: options(root.path(), &bin),
-            environment_credentials: Default::default(),
-        },
-    )
-    .unwrap();
-    let mut expected_options = options(root.path(), &bin);
-    expected_options["binary"] = json!(bin.join("areal").canonicalize().unwrap());
-    assert_eq!(
-        serde_json::from_str::<Value>(&accepted.0).unwrap(),
-        expected_options
-    );
-    assert_eq!(accepted.1.options, expected_options);
-
-    let mut omitted_binary = options(root.path(), &bin);
-    omitted_binary.as_object_mut().unwrap().remove("binary");
-    let accepted_omitted = launch_at(
-        &bin,
-        &host_home,
-        Ensure {
-            profile: profile.clone(),
-            options: omitted_binary,
-            environment_credentials: Default::default(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        accepted_omitted.1.options["binary"],
-        json!(bin.join("areal").canonicalize().unwrap())
-    );
-
-    let mut other_core = options(root.path(), &bin);
-    other_core["binary"] = json!(root.path().join("other/bin/areal"));
-    std::fs::create_dir_all(root.path().join("other/bin")).unwrap();
-    std::fs::write(root.path().join("other/bin/areal"), b"").unwrap();
-    assert_eq!(
-        code(launch_at(
-            &bin,
-            &host_home,
-            Ensure {
-                profile: profile.clone(),
-                options: other_core,
-                environment_credentials: Default::default(),
-            },
-        )),
-        "invalidRequest"
-    );
-
-    let mut other_host = options(root.path(), &bin);
-    other_host["hostHome"] = json!(root.path().join("profile"));
-    assert_eq!(
-        code(launch_at(
-            &bin,
-            &host_home,
-            Ensure {
-                profile,
-                options: other_host,
-                environment_credentials: Default::default(),
-            },
-        )),
-        "invalidRequest"
-    );
+fn ticket_rejects_client_launch_paths() {
+    for key in [
+        "profile",
+        "binary",
+        "hostHome",
+        "guiProfile",
+        "options",
+        "home",
+    ] {
+        let mut request = json!({"origin":"areal-ui://app","expectedGeneration":"generation","ownerNonce":"parent"});
+        request[key] = json!("/untrusted");
+        assert!(
+            serde_json::from_value::<areal_protocol::host::NativeTicketParams>(request).is_err()
+        );
+    }
 }
-
 #[tokio::test(flavor = "current_thread")]
 async fn omitted_backend_binary_deserializes_and_saved_launch_uses_host_core() {
     tokio::task::LocalSet::new()
@@ -492,16 +406,9 @@ async fn omitted_backend_binary_deserializes_and_saved_launch_uses_host_core() {
                 "hostHome": base.join("host"),
                 "harnessHome": base.join("legacy"),
             });
-            let backend: areal_protocol::host::LocalBackendEnsureParams = serde_json::from_value(
-                json!({"profile": base.join("profile"), "options": options}),
-            )
-            .unwrap();
-            assert_eq!(backend.options.binary, None);
-            let subscribe: areal_protocol::host::LocalDesktopCoreSubscribeParams =
-                serde_json::from_value(json!({"sourceId":"source", "options": backend.options}))
-                    .unwrap();
-            assert_eq!(subscribe.options.binary, None);
-
+            assert!(serde_json::from_value::<areal_protocol::host::LocalWebTicketParams>(
+                json!({"profile":base.join("profile"),"options":options,"origin":"areal-ui://app","expectedGeneration":"generation"})
+            ).is_err());
             let (host, source, server, close) =
                 setup_archive_fixture(root.path(), |_, _| Some(json!({"result": {}}))).await;
             std::fs::write(host.bin.join("areal"), b"host-core").unwrap();
@@ -511,13 +418,12 @@ async fn omitted_backend_binary_deserializes_and_saved_launch_uses_host_core() {
                 "hostHome": host.home.clone(),
                 "harnessHome": base.join("legacy"),
             });
-            let returned = frontend_options(&host, &source, input, None).unwrap();
+            let returned = fixture_options(&host, &source, input, None).unwrap();
             assert_eq!(
                 returned["binary"],
                 json!(host.bin.join("areal").canonicalize().unwrap())
             );
-            let saved = saved_launch(&host).unwrap().unwrap();
-            assert_eq!(saved.options["binary"], returned["binary"]);
+            assert_eq!(host.gateway.workbench.utility_options(&source).unwrap()["binary"], returned["binary"]);
             close();
             server.abort();
         })

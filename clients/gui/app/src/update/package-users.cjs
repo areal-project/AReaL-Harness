@@ -29,7 +29,6 @@ async function releasePackageForInstall({ backend, offline = false, ...options }
       backend.nativeHostEpoch !== epoch ||
       backend.connecting ||
       backend.initializing ||
-      backend.archiving ||
       backend.hostStopInFlight ||
       backend.restarting ||
       backend.lifecyclePending)

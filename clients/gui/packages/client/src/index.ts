@@ -69,7 +69,6 @@ export type ReadConnectionIdentity = {
   hostGeneration: string;
   connectionId: string;
   gatewayGeneration: string;
-  preferredSourceId?: string;
   persistedHistory?: boolean;
   persistedWatch?: boolean;
   sessionOpenAuto?: boolean;

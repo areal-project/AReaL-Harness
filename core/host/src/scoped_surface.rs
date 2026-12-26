@@ -326,7 +326,6 @@ impl Loopback {
             websocket_url: endpoint.websocket_url,
             scoped_ws_ticket: secret,
             expires_at: expires_at()?,
-            preferred_source_id: p.source.clone(),
         })?)
     }
 }

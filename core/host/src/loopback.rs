@@ -208,7 +208,6 @@ fn random_secret() -> Result<String> {
 
 struct Ticket {
     window: Option<super::window_terminals::Key>,
-    profile: Option<String>,
     desktop: Option<DesktopTicketKind>,
     device_id: Option<String>,
     origin: String,
@@ -313,6 +312,7 @@ pub(super) struct Loopback {
     slots: [Rc<std::cell::Cell<usize>>; 3],
 }
 impl Loopback {
+    #[cfg(test)]
     pub(super) fn ticket(&self, input: LocalWebTicketParams) -> Result<LocalWebTicketResult> {
         self.mint_ticket(input, None)
     }
@@ -327,7 +327,6 @@ impl Loopback {
                 window_epoch: None,
                 origin: NSH_ORIGIN.into(),
                 expected_generation: generation,
-                profile: None,
             },
             None,
             Some(DesktopTicketKind::Native {
@@ -342,8 +341,7 @@ impl Loopback {
         input: LocalWebTicketParams,
     ) -> Result<LocalWebTicketResult> {
         ensure!(
-            input.profile.is_none()
-                && matches!(input.origin.as_str(), ELECTRON_ORIGIN | NSH_ORIGIN),
+            matches!(input.origin.as_str(), ELECTRON_ORIGIN | NSH_ORIGIN),
             "FORBIDDEN"
         );
         self.issue(
@@ -406,13 +404,10 @@ impl Loopback {
         let window = match (input.client_instance_id.as_deref(), input.window_epoch) {
             (None, None) => None,
             (Some(client), Some(epoch))
-                if (matches!(desktop, Some(DesktopTicketKind::Electron))
-                    && input.profile.is_some()
-                    || matches!(
-                        desktop,
-                        Some(DesktopTicketKind::Native { desktop: true, .. })
-                    ))
-                    && device_id.is_none() =>
+                if (matches!(
+                    desktop,
+                    Some(DesktopTicketKind::Native { desktop: true, .. })
+                )) && device_id.is_none() =>
             {
                 Some(super::window_terminals::Key::new(client, epoch)?)
             }
@@ -429,7 +424,6 @@ impl Loopback {
             storage::digest(ticket.as_bytes()),
             Ticket {
                 window,
-                profile: input.profile,
                 desktop,
                 device_id,
                 origin: input.origin.clone(),
@@ -445,7 +439,6 @@ impl Loopback {
             websocket_url: endpoint.websocket_url.clone(),
             ticket,
             expires_at: (SystemTime::now().duration_since(UNIX_EPOCH)? + TTL).as_millis() as u64,
-            preferred_source_id: None,
         })
     }
     pub(super) fn endpoint(&self) -> Result<LoopbackEndpoint> {
@@ -1002,7 +995,6 @@ async fn connection(
         device_id,
         desktop,
         window,
-        profile,
         ..
     } = host
         .loopback
@@ -1051,6 +1043,7 @@ async fn connection(
         && hello.capabilities.iter().any(|c| c == "gui-write-v1")
         && device_id.is_none()
         && !cookie
+        && origin == NSH_ORIGIN
         && hello.capabilities.iter().any(|c| c == "surfaceV2")
         && matches!(&desktop,Some(DesktopTicketKind::Native{parent,..}) if host.clients.borrow().contains_key(parent));
     if let Some(DesktopTicketKind::Native { parent, .. }) = &desktop {
@@ -1110,12 +1103,6 @@ async fn connection(
             }) => {
                 windows.check_connection(key, parent)?;
                 super::native_desktop::source(&host)?
-            }
-            Some(DesktopTicketKind::Electron) => {
-                windows.check_v1(key)?;
-                host.registry
-                    .navigation_source_id(Path::new(profile.as_deref().context("FORBIDDEN")?))?
-                    .context("FORBIDDEN")?
             }
             _ => anyhow::bail!("FORBIDDEN"),
         };

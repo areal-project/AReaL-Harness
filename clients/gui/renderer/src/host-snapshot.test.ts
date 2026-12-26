@@ -215,7 +215,6 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
           hostGeneration: "gen-1",
           connectionId: "conn-1",
           gatewayGeneration: "gw-1",
-          preferredSourceId: "src-1",
         },
       }),
       readsSnapshot: () => ({
@@ -227,7 +226,7 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
     const projector = createHostSnapshotProjector(
       client,
       undefined,
-      { origin: "areal-ui://app", preferredSourceId: "src-1", bootstrap: async () => ({}) },
+      { origin: "areal-ui://app", bootstrap: async () => ({}) },
       new Map(),
       new Map(),
       new Map(),
@@ -253,7 +252,7 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
       message: "source import required",
     };
     for (const desktopConnection of [
-      { ...connection, recovery: "archiveGuiData" as const },
+      { ...connection, recovery: "reconnect" as const },
       { state: "connecting" as const, stage: "host" },
       { state: "ready" as const },
     ]) {
@@ -473,7 +472,6 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
           hostGeneration: "gen-1",
           connectionId: "conn-1",
           gatewayGeneration: "gw-1",
-          preferredSourceId: "src-1",
         },
       }),
       readsSnapshot: () => ({
@@ -501,7 +499,7 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
     const projector = createHostSnapshotProjector(
       client,
       undefined,
-      { origin: "areal-ui://app", preferredSourceId: "src-1", bootstrap: async () => ({}) },
+      { origin: "areal-ui://app", bootstrap: async () => ({}) },
       new Map(),
       new Map(),
       new Map(),

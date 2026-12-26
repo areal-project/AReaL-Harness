@@ -101,7 +101,7 @@ impl Plan {
     }
     fn suppressions(&mut self, source: &Source) -> Result<()> {
         if let Some(id) = &source.id {
-            let registry = crate::source_registry::SourceRegistry::reader(&self.home);
+            let registry = crate::workbench_owner::WorkbenchOwner::reader(&self.home);
             let projects = self
                 .routes
                 .iter()

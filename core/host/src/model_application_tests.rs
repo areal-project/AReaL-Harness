@@ -38,7 +38,7 @@ impl Fixture {
         let mut base = crate::server::schedules::tests::fixture(&directory);
         Rc::get_mut(&mut base.registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&base.home);
-        let source = crate::source_registry::Source {
+        let source = crate::workbench_owner::Source {
             profile: directory.join("profile"),
             core_home: directory.join("data"),
             legacy_service_home: directory.join("legacy"),
@@ -522,7 +522,7 @@ impl Fixture {
         f
     }
     async fn add_setup(&self, provider: &str, source: Option<String>) {
-        let mut op = crate::source_registry::setup::tests::commit(&self.host.registry);
+        let mut op = crate::workbench_owner::setup::tests::commit(&self.host.registry);
         op.provider_id = provider.into();
         op.source_id = source;
         self.host.registry.commit_setup(op).await.unwrap();
@@ -545,7 +545,7 @@ async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
         .run_until(async {
             let mut f = Fixture::with_setup().await;
             let b = desired(&f.host, &f.session).unwrap().unwrap().source;
-            let a = crate::source_registry::setup::tests::source(&f.host.registry);
+            let a = crate::workbench_owner::setup::tests::source(&f.host.registry);
             f.add_setup("prov_a", Some(a)).await;
             f.add_setup("unused", Some(b.clone())).await;
             f.add_setup("prov_b", Some(b)).await;

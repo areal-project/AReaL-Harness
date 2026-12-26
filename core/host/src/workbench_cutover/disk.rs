@@ -241,14 +241,22 @@ impl Locks {
     pub fn host(home: &Path) -> Result<Self> {
         mkdir(home)?;
         let mut locks = Self::default();
-        for path in [
-            "host.lock",
-            "host/local-relay/writer.lock",
-            "host/vault-master.lock",
-        ] {
-            locks.acquire(home.join(path))?;
-        }
+        locks.acquire(home.join("host.lock"))?;
+        locks.owners(home)?;
         Ok(locks)
+    }
+    pub fn startup(home: &Path, lock: &File) -> Result<Self> {
+        storage::check_lock_identity(lock, &home.join("host.lock"))?;
+        let mut locks = Self::default();
+        locks.0.insert(home.join("host.lock"), lock.try_clone()?);
+        locks.owners(home)?;
+        Ok(locks)
+    }
+    fn owners(&mut self, home: &Path) -> Result<()> {
+        for path in ["host/local-relay/writer.lock", "host/vault-master.lock"] {
+            self.acquire(home.join(path))?;
+        }
+        Ok(())
     }
     pub fn project(&mut self, home: &Path, r: &ProjectRegistration) -> Result<()> {
         let id = service(&r.data_dir);

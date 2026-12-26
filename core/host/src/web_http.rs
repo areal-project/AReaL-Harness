@@ -251,18 +251,15 @@ pub(super) async fn request(
                         .as_mut()
                         .context("authentication unavailable")?
                         .authenticate(&endpoint.origin, &params)?;
-                    let mut ticket = host.loopback.mint_ticket(
+                    let ticket = host.loopback.mint_ticket(
                         LocalWebTicketParams {
                             client_instance_id: None,
                             window_epoch: None,
                             origin: endpoint.origin.clone(),
                             expected_generation: host.identity.generation.clone(),
-                            profile: None,
                         },
                         Some(device_id),
                     )?;
-                    ticket.preferred_source_id =
-                        crate::remote_state::RemoteState::selected_source(&host.home)?;
                     Ok(serde_json::to_value(ticket)?)
                 }
                 _ => anyhow::bail!("unknown authentication route"),

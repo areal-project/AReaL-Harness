@@ -106,6 +106,7 @@ async fn summaries(host: &Host, project: &str) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
+#[cfg(test)]
 const NATIVE_SETTINGS: [&str; 9] = [
     "showInMenuBar",
     "betaUpdates",
@@ -237,16 +238,6 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         let value = library_store::change(host, source, |state| {
             library_commands::apply(state, &params, &ContextView::default())
         })?;
-        if params["key"].as_str().is_some_and(|key| {
-            matches!(
-                key,
-                "httpProxy" | "httpProxyNoProxy" | "httpProxyCaCertPath"
-            ) || NATIVE_SETTINGS.contains(&key)
-        }) {
-            host.schedules
-                .connections
-                .frontend_network_settings(source, desktop_network_settings(&value));
-        }
         return Ok(visible_library(value, &isolation.aliases));
     }
     let home = library_store::source_home(host, source)?;

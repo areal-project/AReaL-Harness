@@ -16,6 +16,43 @@ fn action(host: &Host, method: &str, id: &str, revision: i64) -> Result<Value> {
     )
 }
 
+#[tokio::test]
+async fn cold_checkout_peer_requires_exclusive_proof_of_empty_catalog() -> Result<()> {
+    use fs2::FileExt;
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    let registration = host.registrations().remove(0);
+    let data = &registration.data_dir;
+    storage::private_dir(data)?;
+    storage::write(&data.join("service-workspace"), &registration.workspace)?;
+    host.cutover(&registration)?;
+    let query = json!({"limit":100,"after":null});
+    let first = || host.cold_peer_catalog("project", "areal/task/list", &query);
+    assert_eq!(
+        first().await?,
+        Some(json!({"data":[],"nextCursor":null,"hasMore":false}))
+    );
+    assert!(
+        host.cold_peer_catalog(
+            "project",
+            "areal/task/list",
+            &json!({"limit":100,"after":"cursor"})
+        )
+        .await?
+        .is_none()
+    );
+    let writer = storage::open_private(&data.join("owner.lock"), false)?;
+    writer.try_lock_exclusive()?;
+    assert!(first().await.is_err());
+    drop(writer);
+    storage::private_dir(&data.join("desktop"))?;
+    storage::write(&data.join("desktop/task-mode.json"), &json!({"version":3}))?;
+    assert!(first().await?.is_none());
+    std::fs::write(data.join("desktop/task-mode.json"), b"invalid")?;
+    assert!(first().await.is_err());
+    Ok(())
+}
+
 #[test]
 fn rejected_create_receipt_and_clock_isolation() -> Result<()> {
     let dir = tempfile::tempdir()?;

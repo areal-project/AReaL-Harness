@@ -31,8 +31,73 @@ fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
 }
 
 impl Host {
+    // 同一检出的别名项目可能未启动。只在三把锁内证明整个任务根为空时，
+    // 才可回答第一页。非空、无法核实或换代时仍须由该项目的 Core 核对。
+    pub(in crate::server) async fn cold_peer_catalog(
+        &self,
+        id: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Option<Value>> {
+        if method != "areal/task/list"
+            || params != &json!({"limit":100,"after":null})
+            || self.schedules.connections.shared_identity(self, id).is_ok()
+            || self.schedules.import_blocked(id)
+        {
+            return Ok(None);
+        }
+        let gate = self.gate(id)?;
+        let Ok(_guard) = gate.try_read() else {
+            return Ok(None);
+        };
+        let Some(registration) = self
+            .slots
+            .borrow()
+            .get(id)
+            .filter(|slot| {
+                slot.service.is_none() && !slot.uncertain_start && slot.live_ensure.is_none()
+            })
+            .map(|slot| slot.registration.clone())
+        else {
+            return Ok(None);
+        };
+        let home = self.home.clone();
+        let empty = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let dir = storage::registry(&home, &Host::service_id(&registration))?;
+            let data = &registration.data_dir;
+            ensure!(data.canonicalize()? == *data && dir.canonicalize()? == dir);
+            let mut locks = Vec::new();
+            for path in [
+                dir.join("start.lock"),
+                data.join("service.lock"),
+                data.join("owner.lock"),
+            ] {
+                let file = storage::open_private(&path, false)?;
+                file.try_lock_exclusive()?;
+                storage::check_lock_identity(&file, &path)?;
+                locks.push((file, path));
+            }
+            verify_source(&dir, &registration)?;
+            let workspace: std::path::PathBuf = storage::read(&data.join("service-workspace"))?;
+            ensure!(workspace == registration.workspace);
+            let empty = matches!(
+                areal_engine::read_published_task_catalog(data, None, 1)?,
+                areal_engine::PublishedTaskCatalog::Empty
+            );
+            for (file, path) in &locks {
+                storage::check_lock_identity(file, path)?;
+            }
+            verify_source(&dir, &registration)?;
+            Ok(empty)
+        })
+        .await??;
+        Ok(empty.then(|| json!({"data":[],"nextCursor":null,"hasMore":false})))
+    }
+
     pub(in crate::server) fn import_schedules(&self, rs: &[ProjectRegistration]) -> Result<()> {
-        self.schedules.import(&self.registry, rs)?;
+        if !self.home.join("host/cutover-v2.json").try_exists()? {
+            self.schedules.import(&self.registry, rs)?;
+        }
         for r in rs {
             let reason = self.cutover(r).err().map(|e| {
                 if e.to_string() == "RequiresCore" {

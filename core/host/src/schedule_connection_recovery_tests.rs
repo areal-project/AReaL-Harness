@@ -392,7 +392,7 @@ async fn ready_cli_launch_reuses_fingerprint_after_gui_attaches() {
                 environment:Default::default(),credential_names:vec![],options:Default::default(),
             };
             let (spec, _) = crate::launch::prepare(&host.home,&host.bin,&registration,&cli,&Default::default()).unwrap();
-            host.schedules.connections.frontend_subscribe(host,"attached",source["sourceId"].as_str().unwrap(),
+            crate::server::workbench_route::fixture_options(host,source["sourceId"].as_str().unwrap(),
                 json!({"binary":host.bin.join("areal"),"home":home,"guiProfile":profile,"hostHome":host.home,"userHome":host.home,"configHome":host.home.join(".areal")}),None).unwrap();
             host.schedules.suppress("project",false).unwrap();
             Some(spec)

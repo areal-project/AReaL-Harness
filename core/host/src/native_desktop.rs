@@ -124,14 +124,6 @@ pub(super) fn source(host: &Host) -> Result<String> {
     host.gateway.workbench.native_source(host)
 }
 
-pub(super) fn handles(method: &str, params: &Value) -> bool {
-    NATIVE_METHODS.contains(&method)
-        || (matches!(
-            method,
-            "web.ticket" | "providers.revealKey" | "lifecycle.read"
-        ) && params.get("profile").is_none())
-}
-
 pub(super) async fn request(
     host: &Rc<Host>,
     parent: &str,
@@ -143,10 +135,20 @@ pub(super) async fn request(
     ensure!(wb.desktop.parent(parent), "FORBIDDEN");
     host.generation(p["expectedGeneration"].as_str().context("INVALID_PARAMS")?)?;
     host.admission()?;
-    let source = source(host)?;
     let params = p.as_object_mut().context("INVALID_PARAMS")?;
     params.remove("expectedGeneration");
-    ensure!(!params.contains_key("sourceId"), "FORBIDDEN");
+    ensure!(
+        !params.contains_key("sourceId") && !params.contains_key("profile"),
+        "FORBIDDEN"
+    );
+    let source = if matches!(
+        method,
+        "web.ticket" | "terminals.settle" | "web.nativeRevoke"
+    ) {
+        String::new()
+    } else {
+        source(host)?
+    };
     match method {
         "host.shellSettings.read" => {
             ensure!(params.is_empty(), "INVALID_PARAMS");
@@ -212,12 +214,12 @@ pub(super) async fn request(
                 project.as_deref().context("INVALID_PARAMS")?,
             )?;
         }
-        let mut result = host.loopback.desktop_ticket(parent, input)?;
+        let result = host.loopback.desktop_ticket(parent, input)?;
         if let Some(key) = key {
             wb.windows
                 .reserve(key, parent, project.context("INVALID_PARAMS")?);
         }
-        result.preferred_source_id = Some(source);
+        host.retain_for_gui()?;
         return Ok(serde_json::to_value(result)?);
     }
     if method == "providers.revealKey" {
@@ -394,12 +396,15 @@ pub(super) async fn gateway(
             .and_then(Value::as_str)
             .context("INVALID_PARAMS")?;
         wire::request_id(id)?;
-        let pending = json!({"commandId":id,"method":method,"submissionUnknown":true,"semanticDigest":digest,"admissionState":"accepted"});
+        let pending = workbench_route::workbench_outcome(id, method, &digest, None);
         if let Some(mut original) = host
             .journal
             .native_admit_workbench(&scope, id, method, pending)?
         {
             ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
+            if let Some(code) = original["settledFailure"].as_str() {
+                anyhow::bail!("{code}");
+            }
             original.as_object_mut().unwrap().remove("semanticDigest");
             return Ok(original);
         }
@@ -407,7 +412,7 @@ pub(super) async fn gateway(
     } else {
         None
     };
-    let result = match method {
+    let outcome: Result<Value> = async { Ok(match method {
         "workspace.command" => wb.workspace_ops.execute(host, &source, &p).await?,
         "resources.command" | "resources.status" => wb.resources.command(host, &source, &p).await?,
         "resources.prepareCreator" => wb.resources.prepare_creator(host, &source, &p).await?,
@@ -427,14 +432,27 @@ pub(super) async fn gateway(
         "remote.control" => wb.remote_commands.command(host, &source, &p).await?,
         "workbench.utility" => workbench_utility::execute(host, &source, p).await?,
         _ => anyhow::bail!("INVALID_PARAMS"),
-    };
+    }) }.await;
     if let Some(id) = id {
-        let receipt = json!({"commandId":id,"method":method,"submissionUnknown":false,"semanticDigest":digest,"admissionState":"accepted","receipt":result});
+        let result = match outcome {
+            Ok(value) => value,
+            Err(error) => {
+                let code = error.to_string();
+                if gateway_owner::settled_failure(&code) {
+                    let rejected =
+                        workbench_route::settled_rejection(id, method, &source, &digest, &code);
+                    host.journal
+                        .native_settle_workbench(&scope, id, method, &digest, rejected)?;
+                }
+                return Err(error);
+            }
+        };
+        let receipt = workbench_route::workbench_outcome(id, method, &digest, Some(result));
         let mut settled = host
             .journal
             .native_settle_workbench(&scope, id, method, &digest, receipt)?;
         settled.as_object_mut().unwrap().remove("semanticDigest");
         return Ok(settled);
     }
-    Ok(result)
+    outcome
 }

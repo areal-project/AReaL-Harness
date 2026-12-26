@@ -112,7 +112,10 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     let generation = &client.identity().generation;
     assert!(home.join("host/auth-binding.json").is_file());
     assert!(home.join("host/host.json").is_file());
-    assert!(!home.join("host/cutover-v2.json").exists());
+    let marker: Value = storage::read(&home.join("host/cutover-v2.json")).unwrap();
+    assert_eq!(marker["phase"], "committed");
+    assert_eq!(marker["empty"], true);
+    assert!(!home.join("workbench/backend-launch.json").exists());
     let path = home.join("host/host.json");
     let old = std::fs::read(&path).unwrap();
     // 只替换隔离夹具的描述内容，保留 V1 发布者持有的 inode，退出时仍检验同一个文件。

@@ -40,7 +40,12 @@ test("a late event from an old Host socket does not close the new connection", a
             id: request.id,
             result:
               request.method === "hello"
-                ? { version: 1, hostId: "host", generation: "generation", capabilities: [] }
+                ? {
+                    version: 1,
+                    hostId: "host",
+                    generation: "generation",
+                    capabilities: [],
+                  }
                 : { state: "ready" },
           }) + "\n",
         );
@@ -50,15 +55,23 @@ test("a late event from an old Host socket does not close the new connection", a
   listener.listen(socketPath);
   await once(listener, "listening");
   await chmod(socketPath, 0o600);
+  await writeFile(join(home, "host.lock"), "", { mode: 0o600 });
+  const lock = await lstat(join(home, "host.lock"));
   await writeFile(
-    join(directory, "host.json"),
+    join(directory, "auth-binding.json"),
     JSON.stringify({
-      version: 1,
-      hostId: "host",
-      generation: "generation",
-      pid: process.pid,
-      socketPath,
-      authFile: join(directory, "auth.json"),
+      uid: lock.uid,
+      lock: [lock.dev, lock.ino],
+      bootUUID: require("node:crypto").randomUUID(),
+      tokenDigest: require("node:crypto").createHash("sha256").update("token").digest("hex"),
+      identity: {
+        version: 1,
+        hostId: "host",
+        generation: "generation",
+        pid: process.pid,
+        socketPath,
+        authFile: join(directory, "auth.json"),
+      },
     }),
     { mode: 0o600 },
   );

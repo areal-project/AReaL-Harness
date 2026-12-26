@@ -33,6 +33,10 @@ impl Inventory {
             if path.extension().is_none_or(|x| x != "json") {
                 continue;
             }
+            // 与 Host 目录扫描一致，FIFO 等特殊文件不是登记，不得打开或等待写端。
+            if std::os::unix::fs::FileTypeExt::is_fifo(&path.symlink_metadata()?.file_type()) {
+                continue;
+            }
             let r: ProjectRegistration = disk::read(&path)?.context("missing registration")?;
             ensure!(
                 path.file_stem().unwrap() == storage::digest(r.project_id.as_bytes()).as_str(),
@@ -73,7 +77,7 @@ impl Inventory {
                 inv.files.insert(commit, stamp);
             }
             let pending =
-                !crate::source_registry::SourceRegistry::reader(home).cutover_ready(request, &v)?;
+                !crate::workbench_owner::WorkbenchOwner::reader(home).cutover_ready(request, &v)?;
             for b in v["bindings"].as_array().context("invalid bindings")? {
                 let r: ProjectRegistration = serde_json::from_value(b["registration"].clone())?;
                 ensure!(
@@ -158,6 +162,9 @@ pub(super) fn plan(
                 "ambiguous or missing source"
             );
             Some(selected)
+        }
+        None if inv.sources.len() == 1 && inv.sources[0].live && inv.sources[0].id.is_some() => {
+            Some(inv.sources[0].clone())
         }
         None => {
             ensure!(

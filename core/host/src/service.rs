@@ -246,10 +246,10 @@ impl ServiceInstallation {
             );
             Ok(())
         };
-        if let Some(identity) =
-            storage::read_optional::<crate::HostIdentity>(&self.home.join("host/host.json"))?
-        {
-            check(&identity.executable_version)?;
+        if let Some(identity) = storage::read_optional::<crate::auth_binding::Binding>(
+            &self.home.join("host/auth-binding.json"),
+        )? {
+            check(&identity.identity.executable_version)?;
         }
         if let Some(previous) =
             storage::read_optional::<Self>(&self.home.join("host/service-install.json"))?
@@ -529,7 +529,12 @@ mod tests {
             executable_version: "9.0.0".into(),
             executable_digest: None,
         };
-        storage::write(&service.home.join("host/host.json"), &identity).unwrap();
+        let lock = storage::open_private(&service.home.join("host.lock"), true).unwrap();
+        storage::write(
+            &service.home.join("host/auth-binding.json"),
+            &crate::auth_binding::Binding::new(&identity, &lock, "fixture").unwrap(),
+        )
+        .unwrap();
         assert!(
             service
                 .install()

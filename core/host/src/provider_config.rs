@@ -8,29 +8,12 @@ use serde_json::{Value, json};
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RevealKey {
-    profile: Option<std::path::PathBuf>,
     expected_generation: String,
     id: String,
     expected_revision: String,
 }
 
 /// 仅本机认证连接可显式查看一个供应商的密钥，秘密不进入命令 journal。
-pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
-    host.generation(&input.expected_generation)?;
-    ensure!(
-        input.profile.as_ref().is_some_and(|p| p.is_absolute())
-            && !input.id.is_empty()
-            && input.id.len() <= 128,
-        "INVALID_PARAMS"
-    );
-    let profile = storage::canonical_pending(input.profile.as_ref().context("FORBIDDEN")?)?;
-    let source = host
-        .registry
-        .navigation_source_id(&profile)?
-        .context("GUI_SOURCE_PENDING")?;
-    reveal_native(host, &source, input).await
-}
-
 pub(super) async fn reveal_native(host: &Host, source: &str, input: RevealKey) -> Result<Value> {
     host.generation(&input.expected_generation)?;
     ensure!(
@@ -54,14 +37,7 @@ pub(super) async fn reveal_native(host: &Host, source: &str, input: RevealKey) -
     let key = super::provider_probe::saved_key(host, source, provider, true).await?;
     ensure!(!key.is_empty(), "RESOURCE_UNAVAILABLE");
     ensure!(
-        host.gateway.workbench.backend_has_source(source)
-            && input.profile.as_ref().is_none_or(|profile| host
-                .registry
-                .navigation_source_id(profile)
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some(source)),
+        host.gateway.workbench.backend_has_source(source),
         "TARGET_CHANGED"
     );
     let latest_options = host.gateway.workbench.utility_options(source)?;
@@ -418,7 +394,7 @@ pub(super) async fn write(
                 && previous.api_key_env == reference
                 && reference
                     .as_deref()
-                    .and_then(crate::source_registry::setup::setup_id)
+                    .and_then(crate::workbench_owner::setup::setup_id)
                     .is_some()
             {
                 ensure!(

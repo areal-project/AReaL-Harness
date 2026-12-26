@@ -4,7 +4,7 @@ mod login;
 #[cfg(test)]
 mod tests;
 
-use crate::{source_registry::SourceRegistry, vault::Vault};
+use crate::{vault::Vault, workbench_owner::WorkbenchOwner};
 use account::AccountDirectory;
 use anyhow::Result;
 use serde_json::Value;
@@ -18,7 +18,7 @@ struct SourceAccounts {
 }
 
 impl SourceAccounts {
-    fn read(vault: &Vault, source: &str, registry: &SourceRegistry) -> Result<Self> {
+    fn read(vault: &Vault, source: &str, registry: &WorkbenchOwner) -> Result<Self> {
         let (revision, value) = vault.subscription_account(source, registry)?;
         Ok(Self {
             revision: VaultRevision(revision),
@@ -30,7 +30,7 @@ impl SourceAccounts {
         })
     }
 
-    async fn read_async(vault: &Vault, source: &str, registry: &SourceRegistry) -> Result<Self> {
+    async fn read_async(vault: &Vault, source: &str, registry: &WorkbenchOwner) -> Result<Self> {
         let (revision, value) = vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionAccount {
@@ -94,7 +94,7 @@ struct Runtime {
     affinity: affinity::Affinity,
 }
 pub(crate) struct SourceSubscription {
-    registry: Rc<SourceRegistry>,
+    registry: Rc<WorkbenchOwner>,
     source: String,
     network: RefCell<Network>,
     oauth: RefCell<Rc<oauth::OAuth>>,
@@ -112,7 +112,7 @@ pub(crate) struct SourceSubscription {
 impl SourceSubscription {
     #[cfg(test)]
     pub(crate) fn load(
-        registry: Rc<SourceRegistry>,
+        registry: Rc<WorkbenchOwner>,
         source: String,
         network: Network,
     ) -> network::Result<Rc<Self>> {
@@ -120,7 +120,7 @@ impl SourceSubscription {
         Ok(Self::loaded(registry, source, network))
     }
     pub(crate) async fn load_async(
-        registry: Rc<SourceRegistry>,
+        registry: Rc<WorkbenchOwner>,
         source: String,
         network: Network,
     ) -> network::Result<Rc<Self>> {
@@ -129,7 +129,7 @@ impl SourceSubscription {
             .map_err(Failure::storage)?;
         Ok(Self::loaded(registry, source, network))
     }
-    fn loaded(registry: Rc<SourceRegistry>, source: String, network: Network) -> Rc<Self> {
+    fn loaded(registry: Rc<WorkbenchOwner>, source: String, network: Network) -> Rc<Self> {
         Rc::new(Self {
             registry,
             source,

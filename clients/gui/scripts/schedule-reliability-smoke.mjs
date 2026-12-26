@@ -184,10 +184,10 @@ ${
     ? `const {Notification}=require("electron");
 const nativeShow=Notification.prototype.show;
 Notification.prototype.show=function(){record("native_show",{title:this.title,body:this.body});return nativeShow.call(this);};
-const transportPath=require.resolve(${JSON.stringify(join(gui, "app/src/core/generated/native-host-transport.cjs"))});
+const transportPath=require.resolve(${JSON.stringify(join(gui, "app/src/core/generated/native-parent.cjs"))});
 const transport=require(transportPath);
-require.cache[transportPath].exports={...transport,createNativeHostTransport(options){
- return transport.createNativeHostTransport({...options,onNotice(notice){
+require.cache[transportPath].exports={...transport,connectNativeParent(options){
+ return transport.connectNativeParent({...options,onNotice(notice){
   record("notice_publish",{notice});
   return options.onNotice?.(notice);
  }});

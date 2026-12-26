@@ -3073,7 +3073,7 @@ mod tests {
         storage::private_dir(&host.bin).unwrap();
         storage::private_dir(&root.join("profile")).unwrap();
         storage::private_dir(&root.join("data")).unwrap();
-        let source = crate::source_registry::Source {
+        let source = crate::workbench_owner::Source {
             profile: root.join("profile"),
             core_home: root.join("data"),
             // 过渡：到 0.2.0 删；导入夹具沿用迁移来源字段。

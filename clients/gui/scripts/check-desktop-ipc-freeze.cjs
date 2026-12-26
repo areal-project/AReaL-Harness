@@ -97,12 +97,12 @@ function main() {
       "utf8",
     );
     if (contract.includes("areal-core:terminal-process")) added.push("retired terminal IPC");
-    const nativePath = path.join(root, "clients/gui/app/src/core/native-host-transport.ts");
+    const nativePath = path.join(root, "clients/gui/app/src/core/native-parent.ts");
     if (fs.existsSync(nativePath)) {
       const native = fs.readFileSync(nativePath, "utf8");
-      // 一个事件订阅和一个逐请求创建、finally 关闭的客户端。
+      // 父连接复用已有客户端，只有原请求回执核对能新建连接。
       if (
-        (native.match(/new +HostClient *[(]/g) ?? []).length > 2 ||
+        (native.match(/new +HostClient *[(]/g) ?? []).length > 1 ||
         /desktop[.]core[.]callback|onCallback|shell[.]subscribe|ShellView/.test(native)
       )
         added.push("retired native callback or duplicate Host transport");

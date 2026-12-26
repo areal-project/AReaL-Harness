@@ -32,8 +32,8 @@ mod file_inputs;
 mod launch;
 pub mod lifecycle;
 mod local_relay;
-mod source_registry;
-pub use source_registry::{
+mod workbench_owner;
+pub use workbench_owner::{
     CredentialBinding, OfflineBindings, setup_shared_config, setup_versions,
 };
 mod network;
@@ -81,7 +81,6 @@ pub const CAPABILITIES: &[&str] = &[
     "stopStateV1",
     "subscriptions",
     "legacyMigration",
-    "guiSourceV1",
     "submissionJournal",
     "credentialVault",
     "credentialVaultNoninteractiveV1",
@@ -285,7 +284,7 @@ pub fn operation_offline(
         };
         return Ok(Some(restore_host_stop(record["receipt"].clone(), snapshot)));
     }
-    if let Some(receipt) = source_registry::SourceRegistry::operation_offline(home, request_id)? {
+    if let Some(receipt) = workbench_owner::WorkbenchOwner::operation_offline(home, request_id)? {
         return Ok(Some(receipt));
     }
     if let Some(receipt) = journal::Journal::operation_offline(home, request_id)? {

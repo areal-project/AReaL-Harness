@@ -21,7 +21,6 @@ import { createIdentity } from "../packages/remote/src/channel.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { HostClient } = require("@areal/client/node");
-const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
 const {
   isRemoteRequest,
   isRemoteStatus,
@@ -203,25 +202,15 @@ export async function nativeHostFixture(
   const home = join(root, "registry");
   await mkdir(home, { mode: 0o700 });
   if (testHost) await mkdir(join(root, "certs"), { mode: 0o700 });
-  const host = new HostClient();
-  const source = new GuiSourceSession({
-    binary,
-    requireAttached: true,
-    home,
-    singletonHeld: true,
-    source: {
-      profile: join(root, "profile"),
-      coreHome: join(root, "core"),
-      legacyServiceHome: join(root, "legacy"),
-    },
-  });
+  const host = new HostClient({ nativeDesktop: true });
+  const source = { sourceId: undefined };
   const register = async (requestId, project) => {
     const { projects } = await host.listProjects();
     return host.registerProject(requestId, {
-      projectId: requestIdFor(`${source.sourceId}:${project.id}`),
+      projectId: project.id,
       workspace: project.root,
-      dataDir: join(source.source.coreHome, project.id, "state"),
-      source: { kind: "gui", profile: source.source.profile, legacyProjectId: project.id },
+      dataDir: join(home, "projects", digest(project.id), "state"),
+      source: { kind: "cli" },
       defaultBinding: !projects.some(
         (item) => item.workspace === project.root && item.defaultBinding,
       ),
@@ -264,7 +253,6 @@ export async function nativeHostFixture(
     let phase = "remote-close";
     try {
       await Promise.all(instances.map((remote) => remote.close()));
-      source.close();
       phase = "restart-receipt";
       if (restartReference) {
         const receipt = readHostReceipt(
@@ -280,7 +268,9 @@ export async function nativeHostFixture(
       }
       phase = "successor-identity";
       if (!identity && evidence.restarts?.length && child.exitCode === null) {
-        const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+        const current = JSON.parse(
+          await readFile(join(home, "host/auth-binding.json"), "utf8"),
+        ).identity;
         assert.equal(current.pid, child.pid);
         assert.equal(current.hostId, restartReference.hostId);
         host.close();
@@ -291,7 +281,9 @@ export async function nativeHostFixture(
         evidence.host = current;
       }
       if (!identity && evidence.crashes?.length && !crashStopped && child.exitCode === null) {
-        const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+        const current = JSON.parse(
+          await readFile(join(home, "host/auth-binding.json"), "utf8"),
+        ).identity;
         const previous = evidence.crashes.at(-1).before;
         assert.equal(current.pid, child.pid);
         assert.equal(current.hostId, previous.hostId);
@@ -387,7 +379,9 @@ export async function nativeHostFixture(
           assert.equal(receipt.projects[0].receipt.lifecycle.settled.allowed, false);
           for (const pid of [service.hostPid, service.corePid])
             assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-          const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+          const current = JSON.parse(
+            await readFile(join(home, "host/auth-binding.json"), "utf8"),
+          ).identity;
           assert.deepEqual(current, identity);
           const command = spawnSync("/bin/ps", ["-p", String(child.pid), "-o", "command="], {
             encoding: "utf8",
@@ -470,7 +464,6 @@ export async function nativeHostFixture(
       throw error;
     } finally {
       for (const remote of instances) await remote.close();
-      source.close();
       host.close();
       if (child.exitCode === null && child.signalCode === null) {
         evidence.cleanupRequired =
@@ -493,13 +486,14 @@ export async function nativeHostFixture(
       return false;
     }
   }, "owned Host authenticated startup");
-  identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+  identity = JSON.parse(await readFile(join(home, "host/auth-binding.json"), "utf8")).identity;
   assert.equal(identity.pid, child.pid);
   assert.equal(identity.executableDigest, evidence.hostSha256);
   evidence.host = identity;
-  await source.client.connect(home);
-  assert.equal(source.client.generation, identity.generation);
-  await source.publish();
+  assert.equal(host.generation, identity.generation);
+  source.sourceId = (
+    await host.request("host.shellSettings.read", { expectedGeneration: host.generation })
+  ).sourceId;
   const make = async () => {
     const remote = await connectNativeRemote({
       home,
@@ -563,7 +557,7 @@ export async function nativeHostFixture(
         return false;
       }
     }, "restarted Host authenticated startup");
-    identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+    identity = JSON.parse(await readFile(join(home, "host/auth-binding.json"), "utf8")).identity;
     assert.equal(identity.hostId, previous.hostId);
     assert.notEqual(identity.generation, previous.generation);
     assert.notEqual(identity.pid, previous.pid);
@@ -580,7 +574,9 @@ export async function nativeHostFixture(
   ) => {
     const previous = structuredClone(identity);
     assert.equal(child.pid, previous.pid);
-    const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+    const current = JSON.parse(
+      await readFile(join(home, "host/auth-binding.json"), "utf8"),
+    ).identity;
     assert.deepEqual(current, previous);
     await terminate(child.pid);
     await until(() => child.exitCode !== null || child.signalCode !== null, "crashed Host exit");
@@ -609,7 +605,7 @@ export async function nativeHostFixture(
         return false;
       }
     }, "crash successor authenticated startup");
-    identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+    identity = JSON.parse(await readFile(join(home, "host/auth-binding.json"), "utf8")).identity;
     assert.equal(identity.hostId, previous.hostId);
     assert.notEqual(identity.generation, previous.generation);
     assert.equal(identity.pid, child.pid);
@@ -620,7 +616,9 @@ export async function nativeHostFixture(
   const resumeOwnedHost = async (pid) => {
     assert.equal(child.pid, pid);
     if (child.exitCode !== null || child.signalCode !== null) return;
-    const current = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+    const current = JSON.parse(
+      await readFile(join(home, "host/auth-binding.json"), "utf8"),
+    ).identity;
     assert.deepEqual(current, identity);
     assert.equal(child.kill("SIGCONT"), true);
   };

@@ -195,7 +195,7 @@ impl Schedules {
     }
     pub fn import(
         &self,
-        registry: &crate::source_registry::SourceRegistry,
+        registry: &crate::workbench_owner::WorkbenchOwner,
         projects: &[ProjectRegistration],
     ) -> Result<()> {
         let imported = self.state.borrow().imported_sources.clone();
@@ -470,7 +470,7 @@ pub(super) mod tests {
             clients: Default::default(),
             changes,
             exit: Notify::new(),
-            registry: crate::source_registry::SourceRegistry::new(&home)
+            registry: crate::workbench_owner::WorkbenchOwner::new(&home)
                 .unwrap()
                 .into(),
             gateway: super::gateway_owner::Gateway::default(),
@@ -645,7 +645,7 @@ pub(super) mod tests {
         let host = fixture(directory.path());
         let core = directory.path().join("legacy-core");
         storage::private_dir(&core).unwrap();
-        let source = crate::source_registry::Source {
+        let source = crate::workbench_owner::Source {
             profile: directory.path().join("profile"),
             core_home: core.clone(),
             legacy_service_home: directory.path().join("legacy-services"),
@@ -655,7 +655,7 @@ pub(super) mod tests {
         host.registry.publication_fixture(
             &source,
             &ids.each_ref().map(|id| {
-                crate::source_registry::tests::gui_registration(
+                crate::workbench_owner::tests::gui_registration(
                     &source,
                     id,
                     &directory.path().join("workspace"),

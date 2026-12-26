@@ -113,9 +113,7 @@ export function disposeHostReadServices(services: PlatformServices | undefined) 
 
 export function createHostReadServices(
   desktop: NativeServices | undefined,
-  options: Omit<HostClientOptions, "writes"> & {
-    preferredSourceId?: string;
-  },
+  options: Omit<HostClientOptions, "writes"> & {},
 ): PlatformServices {
   const runtime = new BrowserRuntime();
   const resolveRuntime = (projectId?: string, threadId?: string) => {

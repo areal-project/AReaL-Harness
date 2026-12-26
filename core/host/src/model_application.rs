@@ -129,7 +129,7 @@ pub(super) fn intent(
 
 struct Desired {
     source: String,
-    providers: crate::source_registry::setup::ProviderBindings,
+    providers: crate::workbench_owner::setup::ProviderBindings,
     document: areal_config::models::ModelConfiguration,
     stamp: Value,
 }

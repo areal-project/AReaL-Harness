@@ -72,10 +72,6 @@ impl Registry {
             .borrow_mut()
             .insert(key, (parent.into(), project));
     }
-    pub(super) fn check_v1(&self, key: Key) -> Result<()> {
-        ensure!(!self.parents.borrow().contains_key(&key), "FORBIDDEN");
-        Ok(())
-    }
     pub(super) fn check_parent(&self, key: Key, parent: &str, project: Option<&str>) -> Result<()> {
         self.check_connection(key, parent)?;
         ensure!(

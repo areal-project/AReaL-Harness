@@ -37,7 +37,8 @@ const { normalizeNativeImage, exportDiagnostics: saveDiagnostics } = require("./
 const diagnostics = require("@areal/workbench/node/diagnostics");
 const { startSnapShots } = require("./snapshots/host.cjs");
 const cfg = require("./service-config.cjs");
-const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
+/** @type {typeof import("./shell-prefs")} */
+const { readShellPreferences } = require("./generated/shell-prefs.cjs");
 const { createDesktopNetworkPolicyCoordinator } = require("@areal/workbench/node/desktop-network");
 const { SharedCoreBackend } = require("./service-client.cjs");
 const { nativeText } = require("@areal/workbench/node/native-i18n");
@@ -71,12 +72,12 @@ function startDesktop() {
   cfg.configureUserData(app);
   const applicationOwner = createOwner(app.getPath("userData"));
   app.setPath("userData", applicationOwner.profile);
-  /** @type {ReturnType<typeof readLibraryStartupSettings>|undefined} */
+  /** @type {ReturnType<typeof readShellPreferences>|undefined} */
   let startupSettings;
   /** @type {unknown} */
   let settingsError;
   try {
-    startupSettings = readLibraryStartupSettings(cfg.serviceHome(app));
+    startupSettings = readShellPreferences(app.getPath("userData"));
     if (startupSettings.hardwareAcceleration === false) app.disableHardwareAcceleration();
   } catch (error) {
     settingsError = error;
@@ -304,7 +305,7 @@ function startDesktop() {
     },
   );
   /**
-   * @param {ReturnType<typeof readLibraryStartupSettings>|Record<string, unknown>|undefined} nextSettings
+   * @param {ReturnType<typeof readShellPreferences>|Record<string, unknown>|undefined} nextSettings
    * @param {{configUnreadable?: boolean, unreadableMessage?: string}} [meta]
    */
   async function syncDesktopNetworkPolicies(nextSettings, meta) {
@@ -313,10 +314,10 @@ function startDesktop() {
     return pending;
   }
   async function retryDesktopNetworkPolicies() {
-    // 优先直接重读磁盘上的 library.json（支持用户就地修复配置文件或 CA 证书后立刻生效），
+    // 优先重读本机启动偏好（支持用户就地修复配置文件或 CA 证书后立刻生效），
     // 若磁盘文件仍不可读，仅当 Host 已返回经验证的权威网络配置时才允许放行。
     try {
-      const diskSettings = readLibraryStartupSettings(cfg.serviceHome(app));
+      const diskSettings = readShellPreferences(app.getPath("userData"));
       settingsError = undefined;
       appliedNetworkPolicyKey = JSON.stringify({
         httpProxy: diskSettings?.httpProxy ?? "",
@@ -347,7 +348,7 @@ function startDesktop() {
         {
           configUnreadable: true,
           unreadableMessage:
-            "桌面配置文件（library.json）仍不可读，已保持拦截外部连接；请先修复后再重试。",
+            "桌面启动偏好（electron-shell-prefs.json）仍不可读，已保持拦截外部连接；请先修复后再重试。",
         },
       );
       publish();
@@ -484,14 +485,14 @@ function startDesktop() {
           });
           startupTraceMain.advance("network_policy");
           if (settingsError) {
-            // library.json 损坏时保持网络策略降级（阻断外部连接），避免未校验配置放行外连。
+            // 启动偏好损坏时保持网络策略降级（阻断外部连接），避免未校验配置放行外连。
             appliedNetworkPolicyKey = "__unreadable__";
             await syncDesktopNetworkPolicies(
               {},
               {
                 configUnreadable: true,
                 unreadableMessage:
-                  "桌面配置文件（library.json）损坏或不可读，已阻断外部连接；请先在设置中修复后再重试。",
+                  "桌面启动偏好（electron-shell-prefs.json）损坏或不可读，已阻断外部连接；请先在设置中修复后再重试。",
               },
             );
           } else {
@@ -507,8 +508,7 @@ function startDesktop() {
             require("../ipc/generated/host-ticket.cjs")
           );
           const windowLeases = registerHostTicket({
-            home: serviceOptions.hostHome,
-            profile: app.getPath("userData"),
+            parent: () => serviceBackend.nativeParent(),
             waitForOwner: () => serviceBackend.waitForHostTicketOwner(),
             assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
             trusted: windowController.trusted,
@@ -631,7 +631,6 @@ function startDesktop() {
             app,
             shell,
             nativeTheme,
-            cfg,
             diagnostics,
             handleDesktopIpc,
             onDesktopIpc,

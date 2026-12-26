@@ -19,8 +19,16 @@ function readOptionalJson(path) {
     });
 }
 
-export function readFixtureHost(env) {
-  return readOptionalJson(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "host.json"));
+export async function readFixtureHost(env) {
+  const binding = await readOptionalJson(
+    join(env.AREAL_HARNESS_SERVICE_HOME, "host", "auth-binding.json"),
+  );
+  if (!binding) return null;
+  assert.ok(
+    binding.identity?.hostId && binding.identity?.generation,
+    "fixture Host binding missing identity",
+  );
+  return binding.identity;
 }
 
 export async function settleFixtureHostAfterQuit(binary, env, evidence, { host, pid }) {
@@ -82,12 +90,7 @@ export async function makeFixtureDirectoriesWritable(directory, { chmodDirectory
 }
 
 export async function stopFixtureHost(binary, home, evidence) {
-  const descriptor = await readFile(join(home, "host", "host.json"), "utf8")
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+  const descriptor = await readFixtureHost({ AREAL_HARNESS_SERVICE_HOME: home });
   if (!descriptor) return null;
   const { HostClient } = require("@areal/client/node");
   const {
@@ -158,15 +161,7 @@ export async function stopFixtureHost(binary, home, evidence) {
 }
 
 export async function stopAndAssertFixtureHost(binary, env, evidence, metadata) {
-  const descriptor = await readFile(
-    join(env.AREAL_HARNESS_SERVICE_HOME, "host", "host.json"),
-    "utf8",
-  )
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+  const descriptor = await readFixtureHost(env);
   const receipt = await stopFixtureHost(binary, env.AREAL_HARNESS_SERVICE_HOME, evidence);
   assert.ok(receipt, "the original fixture Host stop is confirmed");
   assert.ok(

@@ -3497,7 +3497,7 @@ describe("Host renderer read authority", () => {
       disposeHostReadServices(second);
     }
   });
-  it("uses the requested GUI source instead of another source's preferences", async () => {
+  it("uses the single Host navigation and refuses ambiguous preferences", async () => {
     const other = {
       ...navigation,
       sourceId: "other",
@@ -3507,10 +3507,11 @@ describe("Host renderer read authority", () => {
       projects: [project],
       navigation: [other, navigation],
     });
-    const services = createHostReadServices(undefined, {
-      ...options(wire.factory),
-      preferredSourceId: "source",
+    const single = transport(observation, undefined, {
+      projects: [project],
+      navigation: [navigation],
     });
+    const services = createHostReadServices(undefined, options(single.factory));
     await until(services);
     expect((await services.snapshot()).library?.projects.alias.title).toBe("Host project title");
     const unknown = createHostReadServices(undefined, options(wire.factory));
@@ -4837,7 +4838,6 @@ it("retains loaded Cloud history as stale on disconnect and skips model catalog 
         ...identity,
         hostId: "host",
         hostGeneration: identity.gatewayGeneration,
-        preferredSourceId: "source",
         persistedHistory: true,
         sessionOpenAuto: true,
         writeMethods: ["project.models", "project.activate"],
@@ -4968,7 +4968,6 @@ it("keeps queue projection during transient Host WebSocket reconnect on the same
         ...identity,
         hostId: "host",
         hostGeneration: identity.gatewayGeneration,
-        preferredSourceId: "source",
         persistedHistory: true,
         sessionOpenAuto: true,
         writeMethods: ["project.models", "project.activate"],
@@ -5054,7 +5053,6 @@ it("suppresses stale queues and interactions on same-generation cached display p
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
       persistedHistory: true,
     },
     transport: {
@@ -5177,7 +5175,6 @@ it("synchronously hits cached persisted history on revisit without flashing load
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
       persistedHistory: true,
     },
     transport: {
@@ -5266,7 +5263,6 @@ it("applies async loadSession cache hit while Host open is in flight and rejects
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
     },
     transport: {
       close() {},
@@ -5441,7 +5437,6 @@ it("keeps previous thread body intact during holdPrevious cold switch without pu
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
     },
     transport: {
       close() {},
@@ -5555,7 +5550,6 @@ it("preserves mid-thread reading anchor, loaded page, and cursor ownership on A 
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
     },
     transport: {
       close() {},
@@ -5731,7 +5725,6 @@ it("does not let a late loadSession cache hit clear an authoritative Host open e
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
       persistedHistory: true,
     },
     transport: {
@@ -5841,7 +5834,6 @@ it("refreshes a persisted session opened during stopping once shell transitions 
         ...identity,
         hostId: "host",
         hostGeneration: identity.gatewayGeneration,
-        preferredSourceId: "source",
         persistedHistory: true,
       },
       transport: {
@@ -5975,7 +5967,6 @@ it("discards in-flight stopping open when valid stopped delta arrives before V1 
         ...identity,
         hostId: "host",
         hostGeneration: identity.gatewayGeneration,
-        preferredSourceId: "source",
         persistedHistory: true,
       },
       transport: {
@@ -6140,7 +6131,6 @@ it("clears cached body and evicts cache when Host reports PERSISTED_HISTORY_UNAV
         ...identity,
         hostId: "host",
         hostGeneration: identity.gatewayGeneration,
-        preferredSourceId: "source",
         persistedHistory: true,
       },
       transport: {
@@ -6272,7 +6262,6 @@ it("watched sessions reuse sanitized display cache immediately on reopen and evi
       ...identity,
       hostId: "host",
       hostGeneration: identity.gatewayGeneration,
-      preferredSourceId: "source",
     },
     transport: {
       close() {},
@@ -6431,7 +6420,6 @@ it("retains authorized Web capabilities across transient disconnect and updates 
         ...base,
         identity: {
           ...base.identity,
-          preferredSourceId: "source",
           writeMethods,
         },
         transport: {

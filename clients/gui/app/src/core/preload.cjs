@@ -134,7 +134,7 @@ const desktopBridge = {
 
   /** @param {File} file */
   droppedFilePath: (file) => webUtils.getPathForFile(file),
-  getHostTicket: () => ipcRenderer.invoke("areal-native:host-ticket"),
+  getHostTicket: (...args) => ipcRenderer.invoke("areal-native:host-ticket", ...args),
   /** @param {unknown} locale */
   setInterfaceLocale: (locale) => sendDesktop("areal-core:interface-locale", locale),
   /** @param {unknown} record */
@@ -142,7 +142,6 @@ const desktopBridge = {
   /** @returns {Promise<unknown>} */
   presentReady: () => invokeDesktop("areal-core:present-ready"),
   /** @returns {Promise<unknown>} */
-  archiveGuiData: () => invokeDesktop("areal-core:archive-gui-data"),
   installCommandLineTools: () => invokeDesktop("areal-core:install-command-line-tools"),
   /** @param {(progress:QuitProgress)=>void} listener */
   onQuitProgress: (listener) => {

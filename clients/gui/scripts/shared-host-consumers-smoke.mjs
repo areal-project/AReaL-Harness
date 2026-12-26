@@ -12,7 +12,6 @@ import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceSession } = require("@areal/client/desktop-source");
 const { HostClient } = require("@areal/client/node");
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -39,6 +38,7 @@ for (const key of Object.keys(process.env)) {
     delete process.env[key];
 }
 Object.assign(process.env, {
+  HOME: user,
   AREAL_HARNESS_HOME: user,
   AREAL_HARNESS_SERVICE_HOME: home,
   AREAL_CORE_HOME: source.coreHome,
@@ -64,13 +64,13 @@ const model = createServer(async (request, response) => {
   }
 });
 const cli = new HostClient();
-const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
+const owner = new HostClient({ nativeDesktop: true });
 let hostPid, core, failure;
 
 try {
   model.listen(0, "127.0.0.1");
   await once(model, "listening");
-  const config = join(user, "config.toml");
+  const config = join(home, "config.toml");
   const endpoint = `http://127.0.0.1:${model.address().port}/v1/chat/completions`;
   await writeFile(
     config,
@@ -82,6 +82,12 @@ try {
   await seedHostPublication(home, source, [
     { projectId: "original-cli-project", workspace, aliasId },
   ]);
+  await mkdir(cliData, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(source.coreHome, "projects.json"),
+    JSON.stringify([{ id: aliasId, root: workspace }]),
+    { mode: 0o600 },
+  );
   await cli.connectOrStart(home, binary);
   hostPid = cli.identity.pid;
   assert.deepEqual(
@@ -115,32 +121,22 @@ try {
       sandbox_profile: "native",
     },
   });
-  await owner.publish();
-  const launch = await owner.prepareNative(
-    {
-      binary,
-      home: source.coreHome,
-      guiProfile: source.profile,
-      hostHome: home,
-      harnessHome: source.legacyServiceHome,
-      config,
-      configHome: user,
-      userHome: user,
-    },
-    { FIXTURE_API_KEY: credential },
-  );
-  assert.deepEqual(launch.environmentCredentials, { FIXTURE_API_KEY: credential });
-  assert.equal(JSON.stringify(launch.options).includes(credential), false);
-  owner.client.desktopCoreEvent = () => {};
-  const { attachmentId } = await owner.client.request("desktop.core.subscribe", {
-    sourceId: owner.sourceId,
-    options: launch.options,
-    environmentCredentials: launch.environmentCredentials,
+  await owner.connect(home);
+  const expectedGeneration = owner.generation;
+  owner.shellEvent = () => {};
+  await owner.request("host.shellSettings.read", { expectedGeneration });
+  const { names } = await owner.request("host.sessionEnv.names", { expectedGeneration });
+  assert.deepEqual(names, ["FIXTURE_API_KEY"]);
+  await owner.request("host.sessionEnv.replace", {
+    expectedGeneration,
+    credentials: { FIXTURE_API_KEY: credential },
   });
-  const { projectId: alias } = await owner.client.request("desktop.core.call", {
-    attachmentId,
-    call: "worktree.project.add",
-    params: { root: guiWorkspace },
+  const {
+    receipt: { projectId: alias },
+  } = await owner.request("worktree.project.add", {
+    commandId: randomUUID(),
+    expectedGeneration,
+    root: guiWorkspace,
   });
   const snapshot = await nativeRecoverySnapshot(
     { AREAL_HARNESS_SERVICE_HOME: home, AREAL_GUI_USER_DATA: source.profile },
@@ -150,13 +146,13 @@ try {
   assert.equal(snapshot.generation, cli.generation);
   const foreign = snapshot.projects.find((project) => project.workspace === workspace);
   assert.equal(foreign?.projectId, "original-cli-project");
-  assert.equal(foreign.alias?.projectId, aliasId);
+  assert.equal(foreign.alias?.projectId, "original-cli-project");
   assert.equal(foreign.serviceGeneration, cliStarted.service.generation);
   const gui = snapshot.projects.find(
     (project) => project.workspace === guiWorkspace && project.alias?.projectId === alias,
   );
   assert.ok(gui);
-  const guiStarted = await owner.client.ensureProject(randomUUID(), gui.projectId);
+  const guiStarted = await owner.ensureProject(randomUUID(), gui.projectId);
   assert.equal(guiStarted.project.state, "ready");
   const launchPath = (id) =>
     join(home, "host", "launch", createHash("sha256").update(id).digest("hex"), "inputs.json");

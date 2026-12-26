@@ -356,7 +356,7 @@ struct Host {
     stop_admission: StopAdmission,
     changes: watch::Sender<u64>,
     exit: Notify,
-    registry: Rc<crate::source_registry::SourceRegistry>,
+    registry: Rc<crate::workbench_owner::WorkbenchOwner>,
     journal: crate::journal::Journal,
     remote: crate::remote_state::RemoteState,
     gateway: gateway_owner::Gateway,
@@ -410,10 +410,6 @@ impl Drop for ConnectionGuard {
         self.host.browsers().router.disconnect(&self.id);
         self.host.clients.borrow_mut().remove(&self.id);
         self.host.changed();
-        self.host
-            .schedules
-            .connections
-            .frontend_disconnect(&self.id);
         self.host
             .gateway
             .workbench
@@ -693,7 +689,7 @@ async fn run_local_mode_inner(
         return Ok(HostExit::AlreadyRunning);
     };
     let lock = Arc::new(lock);
-    let relocation = crate::workbench_cutover::startup(&home)?;
+    crate::workbench_cutover::activate(&home, &lock)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = crate::staged_runtime::activate(&home, managed)?;
     let directory = home.join("host");
@@ -738,10 +734,6 @@ async fn run_local_mode_inner(
         executable_digest: Some(storage::digest(&std::fs::read(std::env::current_exe()?)?)),
     };
     discovery_guard.write("auth.json", &token)?;
-    discovery_guard.write(
-        "auth-binding.json",
-        &crate::auth_binding::Binding::new(&identity, &lock, &token)?,
-    )?;
     let mut slots = BTreeMap::new();
     for path in storage::json_records(&directory.join("projects"), true)? {
         let registration: ProjectRegistration = match storage::read(&path) {
@@ -770,7 +762,7 @@ async fn run_local_mode_inner(
             Slot::imported(registration),
         );
     }
-    let mut registry = crate::source_registry::SourceRegistry::new(&home)?;
+    let mut registry = crate::workbench_owner::WorkbenchOwner::new(&home)?;
     #[cfg(test)]
     if tests::SETUP_VAULT
         .try_with(|root| root == &home)
@@ -787,28 +779,6 @@ async fn run_local_mode_inner(
             "setup",
             true,
         );
-    }
-    for mut registration in registry.published()? {
-        if quarantined.contains(&registration.project_id) {
-            continue;
-        }
-        if let Some((old, new)) = relocation.get(&registration.project_id)
-            && old == &registration
-        {
-            registration = new.clone();
-        }
-        if slots
-            .get(&registration.project_id)
-            .is_some_and(|s| s.registration != registration)
-        {
-            return Err(error(
-                "migrationConflict",
-                "committed import conflicts with project registry",
-            ));
-        }
-        slots
-            .entry(registration.project_id.clone())
-            .or_insert_with(|| Slot::imported(registration));
     }
     let journal = crate::journal::Journal::new(&home)?;
     let remote = crate::remote_state::RemoteState::new(&home);
@@ -999,6 +969,11 @@ async fn run_local_mode_inner(
             .try_into()?,
     );
     discovery_guard.publish(&host.identity)?;
+    discovery_guard.authenticate(&crate::auth_binding::Binding::new(
+        &host.identity,
+        &lock,
+        &host.token,
+    )?)?;
     host.settle_update_start()?;
     host.refresh_update_stop_reservation();
     let active_stop_id = host
@@ -1356,6 +1331,9 @@ pub(super) fn prune_expired_operations(
 }
 
 const NATIVE_METHODS: &[&str] = &[
+    "web.ticket",
+    "providers.revealKey",
+    "lifecycle.read",
     "host.shellSettings.read",
     "host.sessionEnv.replace",
     "host.sessionEnv.names",
@@ -1405,10 +1383,7 @@ const MAX_CONCURRENT_LOCAL_REQUESTS: usize = 64;
 fn is_concurrent_local_method(method: &str) -> bool {
     matches!(
         method,
-        "desktop.core.call"
-            | "desktop.command"
-            | "host.status"
-            | "lifecycle.read"
+        "host.status"
             | "tasks.read"
             | "tasks.command"
             | "worktree.read"
@@ -1471,12 +1446,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
-    if hello.capabilities.iter().any(|v| v == "workbenchSourceV1")
-        && let Some(caps) = response["result"]["capabilities"].as_array_mut()
-    {
-        let state = host.gateway.workbench.source_status(&host);
-        caps.push(json!(format!("workbenchSourceV1/{state}")));
-    }
     if v2 && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.extend([
             json!("nativeDesktopV2"),
@@ -1522,11 +1491,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     if !hello.protocol_versions.contains(&VERSION) {
         return Ok(());
     }
-    let desktop_core = hello
-        .capabilities
-        .iter()
-        .any(|capability| capability == "desktopCore");
-    let frame_limit = if desktop_core {
+    let frame_limit = if v2 {
         DESKTOP_CORE_MAX_FRAME
     } else {
         wire::MAX_FRAME
@@ -1552,7 +1517,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut previous = Value::Null;
     let mut gateway_subscription: Option<(String, String, u64, Value)> = None;
-    let mut frontend_events: Option<tokio::sync::mpsc::Receiver<Value>> = None;
     let mut frame_bytes = Vec::new();
     let (local_results, mut local_responses) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let mut local_in_flight = 0usize;
@@ -1591,7 +1555,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
                 // 仅此入口具有经 peer_cred 和令牌认证的控制连接身份，不能经网关转发。
-                if v2 && native_desktop::handles(&request.method,&request.params){
+                if v2 && NATIVE_METHODS.contains(&request.method.as_str()){
                     let result=if request.version==VERSION && !request.id.is_empty(){
                         Box::pin(native_desktop::request(&host,&connection.id,&request.method,request.params,&mut shell_events)).await
                     }else{Err(error("invalidRequest","invalid native envelope"))};
@@ -1724,14 +1688,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                         gateway_subscription=Some((input.source_id,id.clone(),0,state.clone()));
                         Ok(json!({"subscriptionId":id,"generation":host.identity.generation,"sequence":0,"state":state}))
                     }.await
-                } else if request.method=="desktop.core.subscribe" {
-                    ensure!(frontend_events.is_none(),error("invalidRequest","desktop attachment already exists"));
-                    let input:areal_protocol::host::LocalDesktopCoreSubscribeParams=serde_json::from_value(request.params)?;
-                    let (result,events)=host.schedules.connections.frontend_subscribe(&host,&connection.id,&input.source_id,serde_json::to_value(input.options)?,input.environment_credentials.map(|values|values.additional_properties))?;
-                    frontend_events=Some(events);
-                    let projects=host.slots.borrow().iter().filter(|(_,slot)|slot.state=="ready").map(|(id,_)|id.clone()).collect::<Vec<_>>();
-                    for project in projects {host.schedules.connections.frontend_project_ready(&host,&project);}
-                    Ok(result)
                 } else {host.dispatch_connection(&request.method,request.params,&connection).await};
                 let result = activation_recovery::stop_projection(&request.method, stop_blockers, result);
                 let result = if diagnostics {result.and_then(|value|host.project_stop_diagnostic(&request.method,value))} else {result};
@@ -1739,10 +1695,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let sent=write_local_frame(&mut writer,&response,frame_limit).await;
                 if host.stop.borrow().as_ref().is_some_and(|v| ReceiptState::is(v, ReceiptState::Completed)) {host.exit.notify_one();}
                 sent?;
-            },
-            event=async {frontend_events.as_mut().unwrap().recv().await}, if frontend_events.is_some()=> {
-                let event=event.context("desktop attachment closed")?;
-                write_local_frame(&mut writer,&json!({"version":VERSION,"method":"desktop.core.event","params":event}),frame_limit).await?;
             },
             _=changes.changed()=>{for event in host.schedule_events(&connection.id)? {write_local_frame(&mut writer,&json!({"version":VERSION,"method":"schedules.changed","params":event}),frame_limit).await?;} refresh_subscription = subscription.is_some() || gateway_subscription.is_some();},
             _=tick.tick(),if subscription.is_some() || gateway_subscription.is_some()=>{refresh_subscription = true;}
@@ -1874,22 +1826,6 @@ impl Host {
     ) -> Result<Value> {
         self.validate_client_state(method, &params)?;
         match method {
-            "gui.registerSource" => {
-                let input: crate::source_registry::RegisterSource = serde_json::from_value(params)?;
-                let result = self.registry.register_source(input)?;
-                self.changed();
-                Ok(result)
-            }
-            "gui.source" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Query {
-                    source: crate::source_registry::Source,
-                }
-                let input: Query = serde_json::from_value(params)?;
-                let registrations = self.registrations();
-                self.registry.source(input.source, &registrations)
-            }
             "journal.read" | "journal.prepare" | "journal.commit" => {
                 let project = if method == "journal.commit" {
                     self.journal.project_for_slot(
@@ -2272,7 +2208,7 @@ impl Host {
             inputs.options.config.as_deref(),
         ]
         .into_iter()
-        .all(|path| crate::source_registry::shared_config(&self.home, &inputs.config_home, path))
+        .all(|path| crate::workbench_owner::shared_config(&self.home, &inputs.config_home, path))
     }
     fn project_uses_shared_config(&self, registration: &ProjectRegistration) -> bool {
         use std::os::unix::fs::MetadataExt;
@@ -2493,31 +2429,8 @@ impl Host {
         {
             return self.schedule_rpc(&connection.id, method, &params);
         }
-        if method == "desktop.core.terminals.settle" {
-            let input: areal_protocol::host::LocalDesktopCoreTerminalsSettleParams =
-                serde_json::from_value(params).context("INVALID_PARAMS")?;
-            ensure!(
-                input.expected_generation == self.identity.generation,
-                "GENERATION_MISMATCH"
-            );
-            let key = window_terminals::Key::new(&input.client_instance_id, input.window_epoch)?;
-            self.gateway.workbench.windows.check_v1(key)?;
-            return self.gateway.workbench.windows.settle(self, key).await;
-        }
-        if method == "desktop.core.callback" {
-            return self.schedules.connections.frontend_reply(&params);
-        }
         if bots::METHODS.contains(&method) {
             return bots::request(self, method, &params).await;
-        }
-        if method == "backend.credentialNames" {
-            serde_json::from_value::<areal_protocol::host::LocalBackendEnsureParams>(
-                params.clone(),
-            )?;
-            return self
-                .gateway
-                .workbench
-                .credential_names(self, serde_json::from_value(params)?);
         }
         if method == "backend.status" {
             serde_json::from_value::<Empty>(params)?;
@@ -2528,25 +2441,6 @@ impl Host {
                 "owned": false,
                 "service": null,
             }));
-        }
-        if method == "web.ticket" {
-            let input: areal_protocol::host::LocalWebTicketParams = serde_json::from_value(params)?;
-            let gui = input.origin == "areal-ui://app" && input.profile.is_some();
-            let preferred = input
-                .profile
-                .as_deref()
-                .map(|profile| {
-                    self.registry
-                        .navigation_source_id(std::path::Path::new(profile))
-                })
-                .transpose()?
-                .flatten();
-            let mut ticket = self.loopback.ticket(input)?;
-            if gui {
-                self.retain_for_gui()?;
-            }
-            ticket.preferred_source_id = preferred;
-            return Ok(serde_json::to_value(ticket)?);
         }
         if method == "web.endpoint" {
             ensure!(
@@ -2623,8 +2517,7 @@ impl Host {
                 .dispatch_async(method, params, &self.identity.generation, &self.registry)
                 .await;
         }
-        if method.starts_with("gui.")
-            || method.starts_with("journal.")
+        if method.starts_with("journal.")
             || method.starts_with("vault.")
             || method.starts_with("remote.")
         {
@@ -2637,35 +2530,6 @@ impl Host {
         method: &str,
         params: Value,
     ) -> Result<Value> {
-        if method == "lifecycle.read" {
-            let input: areal_protocol::host::LocalLifecycleReadParams =
-                serde_json::from_value(params.clone()).context("INVALID_PARAMS")?;
-            let profile = std::fs::canonicalize(&input.profile)?;
-            let source = self
-                .registry
-                .navigation_source_id(&profile)?
-                .context("FORBIDDEN")?;
-            let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
-            return Box::pin(workbench_lifecycle::read_request(
-                self, &source, operation, &params,
-            ))
-            .await;
-        }
-        if method == "desktop.core.call" {
-            return self
-                .schedules
-                .connections
-                .frontend_call(self, &params)
-                .await;
-        }
-        if method == "desktop.command" {
-            let input = serde_json::from_value(params).context("INVALID_PARAMS")?;
-            return self
-                .schedules
-                .connections
-                .frontend_desktop_command(self, input)
-                .await;
-        }
         if method == "tasks.read" {
             serde_json::from_value::<areal_protocol::host::LocalTasksReadParams>(params.clone())?;
             return task_catalog::read(self, "local", &params).await;
@@ -2740,9 +2604,6 @@ impl Host {
     }
     async fn dispatch_inner(&self, method: &str, params: Value) -> Result<Value> {
         match method {
-            "providers.revealKey" => {
-                provider_config::reveal_key(self, serde_json::from_value(params)?).await
-            }
             "host.status" => {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.status().await)?)

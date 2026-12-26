@@ -5,8 +5,7 @@ const { defaultMainOsSettings } = require("@areal/workbench/desktop-contract/lib
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const timers = require("node:timers");
 const { randomUUID } = require("node:crypto");
-const { join, resolve, sep } = require("node:path");
-const { lstat, mkdir, readdir, realpath, rename } = require("node:fs/promises");
+const { realpath } = require("node:fs/promises");
 const {
   DesktopHostOwner,
   HostClient,
@@ -14,11 +13,8 @@ const {
   hostLifecycle,
   hostEnvironment,
 } = require("@areal/client/node");
-/** @type {typeof import("./native-host-transport")} */
-const {
-  createNativeHostTransport,
-  previousHostExited,
-} = require("./generated/native-host-transport.cjs");
+/** @type {typeof import("./native-parent")} */
+const { connectNativeParent, previousHostExited } = require("./generated/native-parent.cjs");
 const { checkHostPrerequisites } = require("./host-prerequisites.cjs");
 // 仅限安装前的只读探测。已提交的停机操作必须按原请求核实，不能用超时作离线授权。
 /** @template T @param {Promise<T>} read */
@@ -36,16 +32,6 @@ async function installRead(read) {
     return await Promise.race([read, timeout]);
   } finally {
     clearTimeout(timer);
-  }
-}
-/** @param {string} path */
-async function pathExists(path) {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if (record(error) && error.code === "ENOENT") return false;
-    throw error;
   }
 }
 /** @param {unknown} error */
@@ -95,9 +81,9 @@ class SharedCoreBackend {
     this.lifecycleError = undefined;
     /** @type {Promise<void>|undefined} */
     this.shutdownPromise = undefined;
-    /** @type {Awaited<ReturnType<typeof createNativeHostTransport>>|undefined} */
+    /** @type {Awaited<ReturnType<typeof connectNativeParent>>|undefined} */
     this.nativeHost = undefined;
-    /** @type {ReturnType<typeof createNativeHostTransport>|undefined} */
+    /** @type {ReturnType<typeof connectNativeParent>|undefined} */
     this.nativeHostConnecting = undefined;
     /** @type {AbortController|undefined} */
     this.nativeHostAbort = undefined;
@@ -105,8 +91,6 @@ class SharedCoreBackend {
     this.nativeHostEpoch = undefined;
     /** @type {string|undefined} */
     this.nativeHostGeneration = undefined;
-    /** @type {string|undefined} */
-    this.nativeHostSource = undefined;
     /** @type {import("@areal/workbench/desktop-contract/library-media").MainOsSettings} */
     this.nativeNetworkSettings = defaultMainOsSettings;
     this.nativeNetworkSettingsVerified = false;
@@ -135,19 +119,15 @@ class SharedCoreBackend {
     /** @type {{version:string,digest:string,target:import("@areal/client/node").HostTarget}|undefined} */
     this.runtimeUpdate = undefined;
     this.initializing = false;
-    /** @type {Promise<void>|undefined} */
-    this.archiving = undefined;
-    /** @type {import("node:fs").Stats|undefined} */
-    this.pendingGuiHome = undefined;
     // 只保留界面投影与本次连接资源。跨进程恢复始终查询 Rust 持有的原意图。
     /** @type {Map<string, LifecycleReply>} */
     this.lifecycleViews = new Map();
-    /** @type {Map<string,Awaited<ReturnType<typeof createNativeHostTransport>>|undefined>} */
+    /** @type {Map<string,Awaited<ReturnType<typeof connectNativeParent>>|undefined>} */
     this.hostStopResources = new Map();
     /** @type {Promise<HostLifecycleResult>|undefined} */
     this.hostStopInFlight = undefined;
   }
-  /** @param {"workspace.resolve"|"worktree.project.add"|"resources.command"} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
+  /** @param {"workspace.resolve"|"worktree.project.add"|"resources.command"|"resources.status"} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
   async nativeHostCall(method, params) {
     const epoch = this.nativeHostEpoch;
     const transport = this.nativeHost ?? (await this.nativeHostConnecting);
@@ -160,7 +140,11 @@ class SharedCoreBackend {
   async resolveWorkspace(projectId, threadId, canonical = false) {
     const epoch = this.nativeHostEpoch;
     if (!epoch || !this.status.connected || this.disposed) throw new Error("请先打开项目");
-    const info = await this.nativeHostCall("workspace.resolve", { projectId, threadId, canonical });
+    const info = await this.nativeHostCall("workspace.resolve", {
+      projectId,
+      threadId,
+      canonical,
+    });
     if (
       epoch !== this.nativeHostEpoch ||
       this.disposed ||
@@ -183,7 +167,6 @@ class SharedCoreBackend {
   closeNativeHost() {
     this.verifiedDesktopHost = undefined;
     this.nativeHostEpoch = undefined;
-    this.nativeHostSource = undefined;
     this.nativeNetworkSettings = defaultMainOsSettings;
     this.nativeNetworkSettingsVerified = false;
     const original = this.nativeHost;
@@ -193,26 +176,29 @@ class SharedCoreBackend {
     this.nativeHostAbort = undefined;
     original?.close();
   }
+  nativeParent() {
+    const parent = this.nativeHost;
+    if (!parent || parent.closed || !parent.client.hello?.ownerNonce)
+      throw new Error("Host parent unavailable");
+    this.desktopOwner.assertOwned(parent.client);
+    return parent.client;
+  }
   /**
-   * @param {InstanceType<typeof import('@areal/client/desktop-source').GuiSourceSession>} source
-   * @param {Record<string,unknown>} options
+   * @param {InstanceType<typeof HostClient>} client
+   * @param {string} profile
    * @param {import('@areal/client/node').HostTarget|undefined} previousTarget
    */
-  async connectNativeHost(source, options, previousTarget) {
+  async connectNativeHost(client, profile, previousTarget) {
     const previousGeneration = this.nativeHostGeneration;
     const originalTarget = previousTarget ?? this.desktopOwner.target;
     this.closeNativeHost();
     const epoch = {};
     this.nativeHostEpoch = epoch;
-    this.nativeHostSource = source.sourceId;
     this.nativeHostAbort = new AbortController();
-    this.nativeHostConnecting = createNativeHostTransport({
+    this.nativeHostConnecting = connectNativeParent({
       signal: this.nativeHostAbort.signal,
-      home: source.home,
-      assertOwned: (client) => this.desktopOwner.assertOwned(client),
-      sourceId: source.sourceId,
-      launch: { ...options, applicationOwner: undefined },
-      environmentCredentials: source.environmentCredentials,
+      client,
+      profile,
       onNotice: (notice) => {
         if (this.nativeHostEpoch === epoch && this.status.connected) this.onNotification?.(notice);
       },
@@ -240,7 +226,9 @@ class SharedCoreBackend {
       previousGeneration !== transport.generation &&
       !previousHostExited(originalTarget, transport)
     )
-      throw Object.assign(new Error("旧 Host 代际退出未确认"), { code: "LIFECYCLE_INCOMPLETE" });
+      throw Object.assign(new Error("旧 Host 代际退出未确认"), {
+        code: "LIFECYCLE_INCOMPLETE",
+      });
     this.nativeHostGeneration = transport.generation;
     this.verifiedDesktopHost = { hostId: transport.hostId, generation: transport.generation };
     this.identity = `${transport.hostId}:${transport.generation}`;
@@ -321,7 +309,10 @@ class SharedCoreBackend {
           /** @param {unknown} error */ (error) => {
             this.reconnectBlocked = true;
             if (this.connectionState.state !== "unavailable")
-              this.connectionState = { state: "unavailable", message: desktopError(error).message };
+              this.connectionState = {
+                state: "unavailable",
+                message: desktopError(error).message,
+              };
             this.onChange();
           },
         )
@@ -331,69 +322,8 @@ class SharedCoreBackend {
     }, delay);
     this.reconnectTimer.unref?.();
   }
-  /** @param {import("node:fs").Stats} pending */
-  async safeGuiArchiveHome(pending) {
-    const { guiProfile, home } = this.options;
-    if (!guiProfile || resolve(home) !== resolve(guiProfile, "areal-core")) return false;
-    // 登记失败与真正备份之间目录可能被替换，两次都核对路径和目录身份。
-    const profile = await realpath(guiProfile);
-    const current = await lstat(home);
-    return (
-      this.home === join(profile, "areal-core") &&
-      current.isDirectory() &&
-      current.dev === pending.dev &&
-      current.ino === pending.ino &&
-      !this.home.split(sep).includes(".areal") &&
-      !(await pathExists(join(home, ".git"))) &&
-      // 备份后新建的空目录即使再次收到同一错误，也没有可供备份的数据。
-      (await readdir(home)).length > 0
-    );
-  }
-  async archiveGuiData() {
-    if (
-      !this.pendingGuiHome ||
-      this.archiving ||
-      this.connecting ||
-      this.disposed ||
-      this.status.connected ||
-      this.hostStopInFlight ||
-      this.lifecyclePending ||
-      this.connectionState.state !== "unavailable" ||
-      this.connectionState.recovery !== "archiveGuiData"
-    )
-      throw new Error("GUI archive unavailable");
-    this.archiving = this.archiveAndReconnect(this.pendingGuiHome);
-    return this.archiving;
-  }
-  /** @param {import("node:fs").Stats} pending */
-  async archiveAndReconnect(pending) {
-    try {
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
-      const base = this.home + ".backup-" + stamp;
-      let backup = base;
-      for (let index = 1; await pathExists(backup); index++) {
-        if (index > 1000) throw new Error("No available GUI backup name");
-        backup = base + "-" + index;
-      }
-      if (!(await this.safeGuiArchiveHome(pending))) throw new Error("Unsafe GUI archive location");
-      if (
-        this.disposed ||
-        this.pendingGuiHome !== pending ||
-        this.hostStopInFlight ||
-        this.connectionState.recovery !== "archiveGuiData" ||
-        this.connectionState.state !== "unavailable"
-      )
-        throw new Error("GUI archive canceled");
-      await rename(this.home, backup);
-      this.pendingGuiHome = undefined;
-    } finally {
-      this.archiving = undefined;
-    }
-    await this.init();
-  }
   /** @param {{automatic?:boolean}} [options] @returns {Promise<void>} */
   async init({ automatic = false } = {}) {
-    if (this.archiving) throw new Error("GUI archive in progress");
     if (this.disposed) throw new Error("GUI 连接已关闭");
     if (this.hostStopInFlight || this.restarting)
       throw Object.assign(new Error("Host 停止操作仍在处理中，请完成后重新连接"), {
@@ -406,7 +336,6 @@ class SharedCoreBackend {
         if (this.status.connected && !this.lifecyclePending) return;
         this.clearReconnect();
         this.initializing = true;
-        this.pendingGuiHome = undefined;
         this.verifiedDesktopHost = undefined;
         this.connectionState = { state: "connecting" };
         this.onChange();
@@ -440,9 +369,6 @@ class SharedCoreBackend {
                 ? nativeText("host.identityChanged")
                 : failure.message,
             ...(typeof failure.code === "string" ? { code: failure.code } : {}),
-            ...(this.pendingGuiHome && !this.lifecyclePending
-              ? { recovery: "archiveGuiData" }
-              : {}),
             ...(record(error) && error.prerequisite ? { prerequisite: error.prerequisite } : {}),
           };
           if (
@@ -466,9 +392,6 @@ class SharedCoreBackend {
   async initialize({ recover = false } = {}) {
     const trace = startupTrace("service.initialize");
     try {
-      trace.advance("prepare_dir");
-      await mkdir(this.home, { recursive: true, mode: 0o700 });
-      this.home = await realpath(this.home);
       if (this.disposed) throw new Error("GUI 连接已关闭");
       await this.initializeHostBackend({ recover, trace });
       trace.finish("ok");
@@ -484,55 +407,29 @@ class SharedCoreBackend {
       home: this.home,
       userHome: this.options.userHome ?? this.app.getPath("home"),
     };
-    if (!options.binary || !options.hostHome || !options.guiProfile || !options.harnessHome)
+    if (!options.binary || !options.hostHome || !options.guiProfile)
       throw new Error("Host 后台启动配置不完整");
     const binary = options.binary;
     if (!recover) {
       this.setStartupStage("prerequisites");
       await this.prerequisiteCheck({ app: { isPackaged: this.app.isPackaged === true } });
     }
-    const { GuiSourceSession } = require("@areal/client/desktop-source");
-    const rawSource = {
-      profile: options.guiProfile,
-      coreHome: this.home,
-      legacyServiceHome: options.harnessHome,
-    };
-    const source = new GuiSourceSession({
-      binary,
-      home: options.hostHome,
-      source: rawSource,
-      singletonHeld: true,
-      requireAttached: true,
-    });
+    const client = new HostClient({ nativeDesktop: true });
     const previousHostTarget = this.desktopOwner.target;
     try {
       this.setStartupStage("host");
       trace?.advance("ensure_host");
-      await this.desktopOwner.connect(source.client, options.hostHome, binary, {
+      await this.desktopOwner.connect(client, options.hostHome, binary, {
         profile: options.guiProfile,
+        configHome: options.configHome,
+        config: options.config,
         automatic: recover,
         signal: this.lifecycleAbort.signal,
       });
-      // 先附着的 Host 对 Core 可执行文件拥有权威。打包应用路径可能与暂存 Host 不同。
-      // 在发出任何 workbench 请求前核验暂存和旧版 Host 身份。
-      // 无法安全映射到应用包路径时省略 binary，由已附着的 Host 使用自身 Core。
-      source.options.binary = await this.desktopOwner.authoritativeExecutable(binary);
-      try {
-        await source.publish();
-      } catch (error) {
-        if (desktopError(error).code === "migrationPending") {
-          const pending = await lstat(this.home).catch(() => undefined);
-          if (pending && (await this.safeGuiArchiveHome(pending).catch(() => false)))
-            this.pendingGuiHome = pending;
-        }
-        throw error;
-      }
-      this.setStartupStage("workbench");
-      const prepared = await source.prepareNative(options, process.env);
       if (this.disposed) throw new Error("GUI 连接已关闭");
       this.setStartupStage("attach");
-      await this.connectNativeHost(source, prepared.options, previousHostTarget);
-      this.desktopOwner.assertOwned(source.client);
+      await this.connectNativeHost(client, options.guiProfile, previousHostTarget);
+      this.desktopOwner.assertOwned(client);
       this.status = { connected: true };
       this.connectionState = { state: "ready" };
       this.clearReconnect();
@@ -540,28 +437,22 @@ class SharedCoreBackend {
       this.lifecycleError = null;
     } catch (error) {
       this.closeNativeHost();
+      client.close();
       this.desktopOwner.target = previousHostTarget;
       this.status.connected = false;
       throw error;
     } finally {
       this.setStartupStage(undefined);
-      source.close();
     }
   }
   /** @param {string} path @returns {Promise<unknown>} */
   async addProject(path) {
     if (!this.nativeHostEpoch) await this.init();
-    const epoch = this.nativeHostEpoch;
     const result = await this.nativeHostCall("worktree.project.add", { root: path });
-    if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
-      throw Object.assign(new Error("Project source changed; read the original registration"), {
-        code: "RESYNC_REQUIRED",
-        submissionUnknown: false,
-      });
     if (
       !record(result) ||
       typeof result.projectId !== "string" ||
-      !/^[a-f0-9]{24}$/.test(result.projectId)
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(result.projectId)
     )
       throw new Error("Invalid native project registration");
     return result.projectId;
@@ -587,23 +478,25 @@ class SharedCoreBackend {
     const { guiOwned: _guiOwned, ...params } = request;
     const semantics = commandSemantics(name, params);
     const epoch = this.nativeHostEpoch;
-    const source = this.nativeHostSource;
     const transport = this.nativeHost;
     if (!epoch || !transport || transport.closed)
       throw Object.assign(new Error("Host 操作入口尚未就绪，请重新连接"), {
         code: "CAPABILITY_UNAVAILABLE",
+        requestId: request.requestId,
         outcome: { kind: "noMutation" },
         submissionUnknown: false,
       });
     if (semantics.requestId) params[semantics.requestId] ??= randomUUID();
     try {
-      const value = await transport.command(name, params);
-      if (this.disposed || this.nativeHostEpoch !== epoch || this.nativeHostSource !== source)
-        throw Object.assign(new Error("Original native source changed"), {
+      const result = await transport.call(
+        name === "manage" ? "plugins.importArchive" : "projectless.command",
+        params,
+      );
+      if (this.nativeHostEpoch !== epoch || transport !== this.nativeHost)
+        throw Object.assign(new Error("Host 连接已切换，请核对原操作"), {
           code: "RESYNC_REQUIRED",
-          submissionUnknown: semantics.effect === "mutation",
         });
-      return value;
+      return result;
     } catch (error) {
       if (semantics.effect === "mutation" && record(error)) {
         if (semantics.requestId) error.requestId ??= params[semantics.requestId];
@@ -625,9 +518,11 @@ class SharedCoreBackend {
   async serviceStatus() {
     if (!this.status.connected) throw new Error("后台尚未连接");
     const epoch = this.nativeHostEpoch;
-    const value = await this.nativeHostCall("resources.command", { operation: "status" });
+    const value = await this.nativeHostCall("resources.status", {});
     if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
-      throw Object.assign(new Error("Original native source changed"), { code: "RESYNC_REQUIRED" });
+      throw Object.assign(new Error("Original native source changed"), {
+        code: "RESYNC_REQUIRED",
+      });
     /** @type {typeof import('@areal/workbench/desktop-contract/desktop-control').validateResponse} */
     const validate = require("@areal/workbench/desktop-contract/desktop-control").validateResponse;
     validate("serviceStatus", {}, value);
@@ -720,11 +615,7 @@ class SharedCoreBackend {
   /** @returns {Promise<"ready"|"offline"|"blocked">} */
   async installReadiness() {
     const changing = () =>
-      this.connecting ||
-      this.initializing ||
-      this.archiving ||
-      this.hostStopInFlight ||
-      this.restarting;
+      this.connecting || this.initializing || this.hostStopInFlight || this.restarting;
     if (changing()) return "blocked";
     if (this.serviceExited) return "ready";
     if (this.lifecyclePending) return "blocked";
@@ -974,7 +865,7 @@ class SharedCoreBackend {
   }
   /** @param {{strategy:'ifIdle'|'cancel',requestId?:string,expectedTarget?:Target,install?:boolean}} options @returns {Promise<HostLifecycleResult>} */
   async requestHostStop({ strategy, requestId, expectedTarget, install = false }) {
-    if (this.initializing || this.connecting || this.archiving || this.restarting || this.disposed)
+    if (this.initializing || this.connecting || this.restarting || this.disposed)
       throw Object.assign(new Error("后台连接或更新仍在处理中，请完成后停止 Host"), {
         code: "LIFECYCLE_BLOCKED",
       });
@@ -1055,11 +946,12 @@ class SharedCoreBackend {
       this.lifecyclePending
     ) {
       const { nativeText } = require("@areal/workbench/node/native-i18n");
-      throw Object.assign(new Error(nativeText("host.notReady")), { code: "SERVICE_NOT_READY" });
+      throw Object.assign(new Error(nativeText("host.notReady")), {
+        code: "SERVICE_NOT_READY",
+      });
     }
   }
   async waitForApplicationReady() {
-    if (this.archiving) await this.archiving.catch(() => {});
     if (this.connecting) await this.connecting.catch(() => {});
   }
   async prepareQuit() {

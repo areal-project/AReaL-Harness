@@ -28,7 +28,7 @@
 
 `desktop.command` 的预测建议请求与取消按只读查询准入，使用有界查询队列，不占普通命令队列。项目连接正在恢复时，依赖 Core 的普通工作区与会话命令返回 `RECONNECTING`；明确连接、核对与中断入口保留。恢复不会重放未决写入。
 
-当前实现提供认证后的项目管理、停止回执、状态订阅、旧服务迁移、来源登记、提交 journal 和固定凭据槽。Remote Gateway、定时激活与准备、provider subscription transport 和防休眠由 Host 持有；GUI 通过 Host 使用这些服务。`hello` 声明 `projects`、`stopOperations`、`subscriptions`、`legacyMigration`、`guiSourceV1`、`submissionJournal`、`credentialVault`、`remoteState`、`remoteGatewayV1`、`subscriptionOwnerV1`、`activity`、`scheduledActivation`、`scheduledPreparation`、`powerV1` 和 `updates`。客户端按能力协商，开发布局仍可对受控更新返回 `updateUnavailable`。系统服务安装和受控更新接口已实现，完整 H0–H4 验收仍未完成；协议定义不代表真机、真实登录或签名安装包验收通过。另见[实施规格](../development/shared-host-spec.md)、[所有权决策](../adr/0016-shared-host.md)与[每项目服务契约](local-service.md)。
+当前实现提供认证后的项目管理、停止回执、状态订阅、旧服务迁移、原生工作台激活、提交 journal 和固定凭据槽。Remote Gateway、定时激活与准备、provider subscription transport 和防休眠由 Host 持有；GUI 通过 Host 使用这些服务。`hello` 声明 `projects`、`stopOperations`、`subscriptions`、`legacyMigration`、`nativeDesktopV2`、`submissionJournal`、`credentialVault`、`remoteState`、`remoteGatewayV1`、`subscriptionOwnerV1`、`activity`、`scheduledActivation`、`scheduledPreparation`、`powerV1` 和 `updates`。客户端按能力协商，开发布局仍可对受控更新返回 `updateUnavailable`。系统服务安装和受控更新接口已实现，完整 H0–H4 验收仍未完成；协议定义不代表真机、真实登录或签名安装包验收通过。另见[实施规格](../development/shared-host-spec.md)、[所有权决策](../adr/0016-shared-host.md)与[每项目服务契约](local-service.md)。
 
 ## 传输与认证
 
@@ -38,7 +38,7 @@ Host 启动初始化兼容旧配置创建的 0755 home：只对当前用户拥�
 
 本机 Unix domain socket 使用逐行 UTF-8 JSON，每帧一个请求，最大 1 MiB。分发前校验 peer UID 与 Host UID 相同，并核对 `hello.params.authToken` 与当前认证文件秘密。认证失败关闭连接。token 不进入命令行参数、URL、日志、状态事件或 Remote 响应。认证前只接受 `hello`，重连重新握手。认证 token 随 Host generation 轮换。本契约授予可信本机用户访问权，不隔离该用户自己的进程。
 
-正常停止在释放 `host.lock` 前移除本代运行描述 `host/host.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。
+正常停止在释放 `host.lock` 前移除本代运行描述 `host/auth-binding.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。
 
 Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均被拒绝且 inode 不变的旧 socket 可回收。短临时名和终点在同一目录，编码长度均小于 104 字节。先设置权限再发布 socket，轮换认证文件，最后发布发现描述。清理和写入干净退出证明前重新核对 home、发布目录与锁的文件身份。目录被替换时，原代不得清理新代。
 
@@ -52,7 +52,7 @@ Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均�
 
 ### 本机原生桌面连接
 
-在同 UID 且令牌已验证的 Unix 连接上，客户端用 `hello` 协商 `nativeDesktopV2`。返回的 `ownerNonce` 只对这条父连接有效。后续原生请求携带 `expectedGeneration`，不传 GUI 路径或来源。Host 每代持锁原子发布 `host/auth-binding.json`，凭据助手核对启动 UUID、锁、进程、可执行文件和令牌。该文件只用于认证。升级期间继续发布 `host/host.json`，旧客户端可使用原有 profile 接口。
+在同 UID 且令牌已验证的 Unix 连接上，客户端用 `hello` 协商 `nativeDesktopV2`。返回的 `ownerNonce` 只对这条父连接有效。后续原生请求携带 `expectedGeneration`，不传 GUI 路径或来源。Host 每代持锁原子发布 `host/auth-binding.json`，凭据助手核对启动 UUID、锁、进程、可执行文件和令牌。本机客户端以此绑定发现 Host。Host 内部的后继与看门狗检查暂时保留 `host/host.json`。
 
 - `web.ticket` 绑定父连接、允许的原生 Origin 和一次性票据。窗口另绑定 `clientInstanceId`、`windowEpoch` 和规范 `projectId`。重连替换窗口连接，`terminals.settle` 等待原进程清理证明。断线宽限期内可以重新连接。父连接断开或 `web.nativeRevoke` 撤销子票据。嵌入页用 `web.mintSurfaceBootstrap` 指定 `pageOrigin`，再由同一父连接兑换。子页只获限定页面与操作，拒绝 Cookie 和跨 Origin 使用。
 - `providers.revealKey` 校验连接 nonce、供应商 ID 和读取前后的配置版本。生命周期快照用同一连接的 `lifecycle.read` 获取，后续按请求 ID 与桌面代次核对。网页、配对设备和远程网关不能获得这些本机权限。
@@ -88,7 +88,7 @@ Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后
 
 `desktop.command` 的 `connect` 由 Host 按逻辑项目和 Thread 解析执行工作区。显式 `resumeScheduling:true` 复用原 `project.ensure` 受理记录清除调度停止意图；遇到未决启动时只核对原回执，返回原 `activationId`，不会重发启动。结果使用原生激活状态，客户端重读共享投影并校验 Core 代际。
 
-本机控制连接在 `hello` 请求 `workbenchSourceV1` 时，Host 在能力列表中返回 `workbenchSourceV1/<状态>`。状态为 `ready`、`none`、`invalid`、`ambiguous` 或 `shutdownBlocked`，分别表示来源可用、缺少启动记录、记录无效、多个来源无法选择或关停受阻。该探测不授予权限。已连接的桌面来源优先。离线恢复只使用 Host 同包的 Core，并核对已登记的 profile、Core 目录及 Host 目录，不执行旧记录中的程序。
+Host 在启动锁内清点旧安装并提交 `workbench/native/` 原生工作台。多个候选来源会阻止自动选择。后续启动使用已提交的状态，删除旧目录不会触发再次导入。
 
 本机 WebSocket 协商 `persistedHistoryV1` 后，可对已登记且未运行的项目调用 `session.openPersisted`。Host 核对旧服务身份并取得启动、服务和 Store 锁，生成有大小上限的固定只读快照，不启动 Core 或 Runtime；响应标记 `access.readOnly` 和快照摘要，不改变项目状态或旧回执。历史分页及内容寻址附件绑定该订阅；不支持的继承视图和缺失资源明确返回错误。连接关闭、订阅关闭或项目归属改变后快照失效。此能力不授予发送、任务控制或项目接管权限。已发布导入但从未建立服务的项目，可在完整登记与迁移记录一致、无服务绑定且未指定执行代际时取得同样的锁读取历史；其 `persisted:<snapshotId>` 身份只用于只读订阅，不能充当执行代际。
 
@@ -202,13 +202,13 @@ Host 为 `project.ensure` 先持久化 `preparing` 和调用来源。迁移排�
 
 Host 内部共享 Core 连接的监督器在状态探测暂时失败后，仍按原退避重新探测当前 Host 持有生命周期且启动结果已确定的服务，即使项目的定时激活已被抑制。恢复前重新核验服务身份与 owner；探测不调用 `project.ensure`，不启动新 Core，也不解除停止意图。已停止、失去生命周期持有权、owner 不匹配或启动结果未确定的项目不通过这条重试路径恢复。
 
-Main 默认启动先准备来源和配置，再连接原生附件与 Host 外壳快照，不启动 Node 工作台或读取其项目投影；重新连接也重新核对原来源。外壳订阅失败会撤销本次原生附件。来源公开不代表启动配置已经就绪，首次项目激活等待同来源的原生配置后继续原请求。
+Main 每次建立父连接时调用 `host.shellSettings.read`，订阅 `host.shellSettings.changed` 和 `host.notice`，版本不连续时重读快照。
 
-本机 Main 用 `desktop.core.subscribe` 绑定来源和已校验的启动选项。可选的 `environmentCredentials` 只携带配置名称，值保留在 Host 内存中。原生附件不持有浏览器回调权限。
+临时环境变量仅使用 `host.sessionEnv.names` 指定的名称，通过 `host.sessionEnv.replace` 传入，随连接释放。
 
-原生附件的订阅结果及 `host.networkSettings` 事件向当前本机来源提供 HTTP 代理、排除列表和 CA 路径。Host 保存有效变更后发布新值，拒绝旧资料库中带用户信息的代理 URL。浏览器共享快照继续屏蔽这三个字段。订阅和推送还携带菜单栏、更新通道、SnapShots、文件打开方式及通知偏好（任务、回合、权限、提问和声音）。Main 在没有页面订阅时也应用已验证的设置。Main 的本地 `desktop.command` 使用当前附件标识，Host 从附件获取来源和所属连接，再交给桌面命令的同一 Rust 分发器。
+Main 将硬件加速和早期网络策略缓存到 `<userData>/electron-shell-prefs.json`，供 Electron 就绪前及修复模式使用。Host 持有权威设置。
 
-Main 在已附接的窗口通过 `desktop.core.call` 调用 `lifecycle.read`。冷启动核查通过已运行 Host 的认证 Unix 连接直接调用 `lifecycle.read`，由 Host 按已登记的 GUI `profile` 找到来源，无需启动桌面工作台。两种入口均按原 `requestId`、`desktopGeneration` 查找回执。核对只推进由 Rust Host 持有的回执，旧 Node 回执及其 UNKNOWN 状态原样保留。
+使用原请求身份调用 `lifecycle.read`。原生写入丢失响应时，以原 `commandId` 查询 `native.receipt`，无法确认的结果保留 UNKNOWN。
 
 同一网关连接最多同时接收 4 个未完成的 `attachment.upload`。每个 `uploadId` 绑定原项目、线程、服务代际、云端租约（如适用）、MIME 与文件大小。Core 确认保存后，Host 保留最近 64 份成功回执。重发已确认的末块，或从头重传并核对完整文件摘要，可取回原回执；目标或内容冲突时不能取得回执。交付仍需当前提交授权和原服务身份。健康状态暂不可确认时，Host 可以重新观察原服务，但回执本身不证明服务已就绪。只有确认服务已换代或租约已更换，才释放旧上传占用的名额。
 
@@ -226,7 +226,7 @@ GUI 来源的新项目登记由 Host 生成首次 `LaunchInputs`，不等待 Nod
 
 Electron Main 为每个 WebContents 分配正整数 `windowEpoch`，与本次应用实例的随机 `clientInstanceId` 一起绑定到一次性 `web.ticket`。Host 从认证票据取得这两个字段。Renderer 通过带 `guiOwned: true` 的 `manage.command` 和 `manage.read` 操作终端。已登记的 Thread 决定执行工作区。Host 按窗口和项目独占 Core 连接。启动响应丢失时，用原请求 ID 查询 `processSubmission`。其他窗口可核对已清理的历史回执，不能接管运行中的句柄。
 
-隐藏窗口保留连接。最后一条连接断开后，原窗口可在 30 秒内重领取租约。销毁或退出时，经 Unix 控制连接以原 Host 代际和窗口身份调用 `desktop.core.terminals.settle`。Host 关闭该窗口代际的新准入，等待在途启动完成，同时释放专用连接，再核对 Core 清理回执。只有 `cleanupConfirmed: true` 才能确认成功。取消式 Host 停机仍需独立核对项目退出回执。
+隐藏窗口保留连接。最后一条连接断开后，原窗口可在 30 秒内重领取租约。销毁或退出时，经 Unix 控制连接以原 Host 代际和窗口身份调用 `terminals.settle`。Host 关闭该窗口代际的新准入，等待在途启动完成，同时释放专用连接，再核对 Core 清理回执。只有 `cleanupConfirmed: true` 才能确认成功。取消式 Host 停机仍需独立核对项目退出回执。
 
 显式新建终端可按需唤醒空闲休眠的项目，保留手动停止状态。创建尚未发出时，关闭标签会取消启动。已发出但结果未知时，须先查原请求。
 
@@ -234,7 +234,7 @@ Electron Main 为每个 WebContents 分配正整数 `windowEpoch`，与本次应
 
 远程设置的 `desktop.command(remoteControl)` 直接复用 Host Gateway 状态与控制回执。未启用时读取状态不创建身份或凭据；首次控制才准备身份并交接所有权。旧调用方的未决引用按原来源和回执核对，未知写入不重放，也不阻塞状态读取。配对结果返回 payload，由共享客户端生成二维码。
 
-Cloud 会话由 Rust Host 管理原来源的 `cloud-sessions.json` 绑定，并复用原生提交 journal。`desktop.core.call` 的 `cloud.session` 与 `desktop.command` 的 `cloudSession` 进入同一所有者。Shell 使用 `cloud-session:<sourceId>:<recordId>` 作为逻辑项目下的执行子项目，显式标记 `kind:"cloud"` 与 `cloud.connectionState`（`connected`/`connecting`/`disconnected`/`error`）及脱敏 `lastError`。协商 `sessionOpenAutoV1` 后，`session.open` 支持可选 `mode:"auto"` 与 `reconnect:true`（回环与远程网关均在可取消任务上非阻塞执行，并在端到端预算内结算）：复用已建立的健康 Cloud 租约只需 `observe` 权限，新建或重置租约在回环与远程网关上均要求 `submit` 权限；本地会话由 Host 原子决定实时观察或持久化历史回退；连接断开时客户端保留已读正文为 `stale`（且不投影过期队列与交互），绝不误入本地 `session.openPersisted`。远程授权只继承原来源和逻辑项目的 grant。凭据修订变化使旧观察与媒体失效；没有原创建受理证据的历史记录保持 UNKNOWN，不重新创建。Cloud 连接归 Host 生命周期，Node 投影退出不关闭它。所有回环与远程错误对象保留脱敏的 `stage`、`detail`、`diagnosticId` 与 `retryable`，并写入脱敏 Host 诊断日志，不再把 Cloud 鉴权/过期/超时/网关错误统一压成 `CORE_UNAVAILABLE`。
+Cloud 会话由 Rust Host 管理原来源的 `cloud-sessions.json` 绑定，并复用原生提交 journal。Shell 使用 `cloud-session:<sourceId>:<recordId>` 作为逻辑项目下的执行子项目，显式标记 `kind:"cloud"` 与 `cloud.connectionState`（`connected`/`connecting`/`disconnected`/`error`）及脱敏 `lastError`。协商 `sessionOpenAutoV1` 后，`session.open` 支持可选 `mode:"auto"` 与 `reconnect:true`（回环与远程网关均在可取消任务上非阻塞执行，并在端到端预算内结算）：复用已建立的健康 Cloud 租约只需 `observe` 权限，新建或重置租约在回环与远程网关上均要求 `submit` 权限；本地会话由 Host 原子决定实时观察或持久化历史回退；连接断开时客户端保留已读正文为 `stale`（且不投影过期队列与交互），绝不误入本地 `session.openPersisted`。远程授权只继承原来源和逻辑项目的 grant。凭据修订变化使旧观察与媒体失效；没有原创建受理证据的历史记录保持 UNKNOWN，不重新创建。Cloud 连接归 Host 生命周期，Node 投影退出不关闭它。所有回环与远程错误对象保留脱敏的 `stage`、`detail`、`diagnosticId` 与 `retryable`，并写入脱敏 Host 诊断日志，不再把 Cloud 鉴权/过期/超时/网关错误统一压成 `CORE_UNAVAILABLE`。
 
 ## 定时项目激活与准备
 
@@ -317,16 +317,12 @@ Host 持久保存已发布的 `(profile,legacyProjectId) -> projectId` 映射、
 
 Host 监督身份与 Remote Noise 身份相互独立。保留原设备 pin、授权、撤销记录和 journal 关联，不能合并不同的 Noise 身份。
 
-## GUI 来源与提交 journal 接口
+## 提交 journal 与 Remote 接口
 
-仅允许已认证的本机客户端调用。Host 用规范绝对路径 `profile`、`coreHome` 和 `legacyServiceHome` 共同识别 `GuiSource`。桌面端取得单实例锁后先查询来源，仅在没有现有登记时申请注册。
-
-当前 Host 声明 `guiSourceV1`。仍在运行的旧 Host 若声明 `guiImport`，客户端也可附着并使用相同的查询与登记接口。两项能力均缺失时拒绝附着。
+仅允许已认证的本机客户端调用。Host 通过自身目录确定项目身份。
 
 | 方法               | 请求 params                                                                   | result                                                                            |
 | ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `gui.registerSource` | `{requestId,expectedGeneration,source:GuiSource}` | 为新 profile 持久登记 `sourceId`。重试使用原请求 ID 和来源。 |
-| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId?,source,bindings,credentials,migration?}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
 | `journal.read`     | `{projectId}`                                                                 | `{projectId,revision,sha256,byteLength,snapshotPath}`。固定私有槽位中的完整快照。 |
 | `journal.prepare`  | `{requestId,expectedGeneration,projectId,expectedRevision,sha256,byteLength}` | `{requestId,state:"prepared",slotId,writePath}` 或 blocked 回执。                 |
 | `journal.commit`   | `{requestId,expectedGeneration,slotId}`                                       | 原提交的 completed 或 blocked 回执。必须使用 prepare 的连接与 requestId。         |
@@ -336,11 +332,9 @@ Host 监督身份与 Remote Noise 身份相互独立。保留原设备 pin、授
 
 每个 journal 范围（项目、工作台命令、任务）的待决与已结算记录合计上限 4096 条，满额拒绝新准入。超过 3072 条时，Host 在读取或写入快照时按结算时间从旧到新回收已结算回执，降到 2048 条；结算不满 24 小时、仍被待决记录引用，或作为 Goal 控制授权依据的 `goalCreate` 回执不回收。回收后的 `commandId` 重新提交会被当作新命令，因此客户端只应在 24 小时内用原 ID 恢复。
 
-已登记来源和历史发布记录继续存放在 `host/imports`。Host 复核原提交摘要（含已有的 `priorBootAdoptions`）或逐项发布证明。未发布项目仍保留项目 ID 和 Store 占用，禁止激活、访问 journal 和调度，包括复用 CLI 登记的项目。已发布的其他项目仍可使用。
+历史登记和发布记录继续存放在 `host/imports`。Host 复核原提交摘要（含已有的 `priorBootAdoptions`）或逐项发布证明。未发布项目仍保留项目 ID 和 Store 占用，禁止激活、访问 journal 和调度，包括复用 CLI 登记的项目。已发布的其他项目仍可使用。
 
 Host 或项目监督进程崩溃后，`project.ensure` 等待该项目的执行租约和 Store 写锁释放。其他项目可同时启动。启动方在 `start.lock` 内复核原服务身份，再启动后继。恢复保留用户显式暂停的调度意图。服务不可用或 owner 已换代时，冷读历史继续避开 SQLite WAL。
-
-`gui.source` 按规范化的完整 `GuiSource` 查询，返回已发布来源。可选 `migration` 包含整体 state 与尚未发布的 pendingProjects，旧 committed 来源等价于全部完成。同一 profile 对应多个已提交来源时返回 `sourceConflict`，不混合新登记的别名。查询不读取凭据值或创建目录。`bindings` 中保留导入时复用的 CLI 项目别名，并加入该 profile 的新 GUI 登记。新绑定的 scratch 路径为 `<coreHome>/<legacyProjectId>/scratch`。Host 重启后从原导入回执和现有项目登记重建结果。
 
 GUI 初始化或重连 Host 后，为 `ready` 的外来项目建立只观察连接并加载会话目录。发现项目不启动已停止的 Core，也不覆盖 CLI 的配置。同代际重发现保留正在建立的观察连接。历史配置解码接受 Core 的 `automaticSessionName` 字段；GUI 创建命令的输入字段限制不因此扩展。
 

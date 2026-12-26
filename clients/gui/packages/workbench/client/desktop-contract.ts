@@ -37,7 +37,6 @@ export type DesktopInvokeArguments = {
   "areal-core:choose-task-directory": [];
   "areal-core:file-open": [request: unknown];
   "areal-core:open-external": [url: unknown];
-  "areal-core:archive-gui-data": [];
   "areal-core:install-command-line-tools": [];
   "areal-core:notification-consumed": [id: unknown];
   "areal-core:notification-target": [];
@@ -114,9 +113,8 @@ export type DesktopBridge = {
   onSnapShotEvent?: (listener: (event: unknown) => void) => () => void;
   browserPrefetchAllowed?: boolean;
   presentReady: BridgeInvoke<"areal-core:present-ready">;
-  archiveGuiData: BridgeInvoke<"areal-core:archive-gui-data">;
   installCommandLineTools: BridgeInvoke<"areal-core:install-command-line-tools">;
-  getHostTicket?: () => Promise<unknown>;
+  getHostTicket?: (projectId?: string, threadId?: string) => Promise<unknown>;
   chooseProjectDirectory: BridgeInvoke<"areal-core:choose-project-directory">;
   chooseTaskDirectory: BridgeInvoke<"areal-core:choose-task-directory">;
   chooseProjectlessDirectory: BridgeInvoke<"areal-core:choose-projectless-directory">;

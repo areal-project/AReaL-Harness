@@ -304,7 +304,7 @@ const assert = require("node:assert/strict");
 assert.equal(typeof stagedRequire("@areal/workbench/desktop-contract").desktopError, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").HostClient, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").DesktopHostOwner, "function");
-assert.equal(typeof stagedRequire("@areal/client/desktop-source").GuiSourceSession, "function");
+assert.equal(typeof stagedRequire("./src/core/generated/shell-prefs.cjs").readShellPreferences, "function");
 const {validToolInput,describeCommands} = stagedRequire("@areal/browser-automation/host-tool");
 const command = method=>({operation:"command",parameters:{pageId:"a".repeat(36),command:{method}}});
 assert.ok(validToolInput(command("list")));
@@ -312,8 +312,8 @@ assert.ok(!validToolInput(command("invalid")));
 assert.ok(describeCommands("command.navigate").commandSchema);
 assert.equal(typeof stagedRequire("@areal/workbench/history-projection").mergeHistory, "function");
 assert.equal(typeof stagedRequire("@areal/workbench/model-selection").resolveModelEffort, "function");
-const native = stagedRequire("./src/core/generated/native-host-transport.cjs");
-if (typeof native.createNativeHostTransport !== "function") throw new Error("Native Host transport unavailable");`,
+const native = stagedRequire("./src/core/generated/native-parent.cjs");
+if (typeof native.connectNativeParent !== "function") throw new Error("Native Host transport unavailable");`,
       join(appRoot, "package.json"),
     ],
     { stdio: "inherit", timeout: 30000 },

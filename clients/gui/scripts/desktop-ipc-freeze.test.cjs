@@ -41,7 +41,7 @@ test("desktop IPC freeze compares the actual base registry", (t) => {
     spawnSync(process.execPath, [script, "--base", revision], { cwd: root, encoding: "utf8" });
   const baseline = check();
   assert.equal(baseline.status, 0, baseline.stderr);
-  const native = path.join(root, "clients/gui/app/src/core/native-host-transport.ts");
+  const native = path.join(root, "clients/gui/app/src/core/native-parent.ts");
   fs.mkdirSync(path.dirname(native), { recursive: true });
   for (const source of [
     'replies.request("desktop.core.callback", {})',
