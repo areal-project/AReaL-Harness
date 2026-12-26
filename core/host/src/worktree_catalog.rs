@@ -2247,24 +2247,25 @@ pub(super) async fn bind_thread_target_with_lease(
     let mut config_revision = reply["thread"]["desktop"]["configuration"]["revision"]
         .as_u64()
         .or_else(|| reply["configRevision"].as_u64())
-        .or_else(|| reply["result"]["configRevision"].as_u64());
+        .or_else(|| reply["result"]["configRevision"].as_u64())
+        .or_else(|| value["configRevision"].as_u64());
     if recovered && config_revision.is_none() {
         // 丢失 start 响应后经 areal/request/read 恢复时，若回执仅含 threadId/turnId，
-        // 从权威 thread/read 补回 configuration.revision。
-        let supports_read = super::session_commands::core_capabilities(host, &execution.project_id)
-            .await
-            .ok()
-            .is_some_and(|caps| super::session_commands::has_method(&caps, "thread/read"));
-        if supports_read
-            && let Ok(read) = request(
+        // 从权威 thread/read 补回 configuration.revision；拉取失败或缺失时保持可重试状态，绝不无 revision 封口。
+        let caps = super::session_commands::core_capabilities(host, &execution.project_id).await?;
+        if super::session_commands::has_method(&caps, "thread/read") {
+            let read = request(
                 host,
                 &execution.project_id,
                 "thread/read",
                 json!({"threadId": thread, "includeTurns": false}),
             )
-            .await
-        {
-            config_revision = read["thread"]["desktop"]["configuration"]["revision"].as_u64();
+            .await?;
+            config_revision = Some(
+                read["thread"]["desktop"]["configuration"]["revision"]
+                    .as_u64()
+                    .context("INVALID_RESPONSE")?,
+            );
         }
     }
     if let Some(revision) = config_revision {

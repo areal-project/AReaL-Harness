@@ -2785,3 +2785,262 @@ async fn pending_creation_idle_submit_after_first_turn_settles_returns_turn_id()
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn transient_thread_read_failure_does_not_permanently_lose_config_revision() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let engine = Engine::open(
+                dir.path(),
+                Arc::new(ConfigurableHeld(tx)),
+                Limits::default(),
+            )
+            .unwrap();
+            let mut caps = real_engine_creation_caps(&engine).await;
+            caps["methods"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("thread/read"));
+            let tool_host: Arc<dyn areal_engine::tools::DynamicToolHost> =
+                Arc::new(NoopDynamicToolHost);
+            let context = json!({
+                "projectId": "project",
+                "gatewayGeneration": f.host.identity.generation,
+                "grantRevision": 0,
+                "serviceGeneration": "core-generation"
+            });
+
+            // 1. 本机工作台 1-RTT 路径：start 响应丢失后，前两次 command.read 分别遇到 thread/read 瞬断和缺少 revision，
+            //    绝不能无 configRevision 封口；第三次 thread/read 恢复后必须完整回填 configRevision。
+            let local_cmd = uuid::Uuid::new_v4().to_string();
+            let mut local_create = f.request(
+                "session.create",
+                json!({
+                    "requestId": local_cmd,
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {"text": "transient local thread/read"}
+                }),
+                Some(&local_cmd),
+            );
+            local_create["context"] = context.clone();
+            let local_creating = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-transient-0".into()).unwrap(),
+                local_create,
+            );
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"acceptingWork": true}));
+            f.call("areal/capabilities").await.reply(caps.clone());
+            let start_call = f.call("areal/thread/start").await;
+            let local_thread = execute_real_engine_thread_start(
+                &engine,
+                &start_call.request["params"],
+                tool_host.clone(),
+            )
+            .await;
+            let local_turn = local_thread.turns[0].id.clone();
+            let local_rev = local_thread
+                .desktop
+                .as_ref()
+                .unwrap()
+                .configuration
+                .revision;
+            // 模拟 start 响应丢失且首次内部对账 thread/read 瞬断。
+            start_call.invalid("transport lost");
+            let read_during_create = f.call("areal/request/read").await;
+            let req_id = read_during_create.request["params"]["requestId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            read_during_create.reply(engine.find_request("owner", &req_id).await.unwrap());
+            f.call("thread/read")
+                .await
+                .invalid("transient thread/read error during create");
+            let (_, local_unknown_1) = local_creating.await.unwrap();
+            assert_eq!(local_unknown_1.unwrap()["admissionState"], "unknown");
+
+            // 第一次显式 command.read：thread/read 返回缺少 desktop.configuration.revision 的响应，仍不得封口。
+            let mut local_read_req =
+                f.request("command.read", json!({"commandId": local_cmd}), None);
+            local_read_req["context"] = json!({"projectId": "project"});
+            let mut reading_missing = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-transient-read-1".into()).unwrap(),
+                local_read_req.clone(),
+            );
+            let mut res_missing = None;
+            while res_missing.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/request/read" => {
+                                let rid = call.request["params"]["requestId"].as_str().unwrap();
+                                let receipts = engine.find_request("owner", rid).await.unwrap();
+                                call.reply(receipts);
+                            }
+                            "thread/read" => {
+                                call.reply(json!({"thread": {"id": local_thread.id}}));
+                            }
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut reading_missing => res_missing = Some(r.unwrap().1.unwrap()),
+                }
+            }
+            assert_eq!(res_missing.unwrap()["admissionState"], "unknown");
+
+            // 第二次显式 command.read：thread/read 恢复正常，返回 accepted 且带权威 configRevision。
+            let mut reading_ok = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-transient-read-2".into()).unwrap(),
+                local_read_req,
+            );
+            let mut res_ok = None;
+            while res_ok.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/request/read" => {
+                                let rid = call.request["params"]["requestId"].as_str().unwrap();
+                                let receipts = engine.find_request("owner", rid).await.unwrap();
+                                call.reply(receipts);
+                            }
+                            "thread/read" => {
+                                call.reply(json!({"thread": local_thread}));
+                            }
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut reading_ok => res_ok = Some(r.unwrap().1.unwrap()),
+                }
+            }
+            let local_recovered = res_ok.unwrap();
+            assert_eq!(local_recovered["admissionState"], "accepted");
+            assert_eq!(local_recovered["threadId"], local_thread.id);
+            assert_eq!(local_recovered["turnId"], local_turn);
+            assert_eq!(local_recovered["configRevision"], local_rev);
+            assert_eq!(local_recovered["receipt"]["configRevision"], local_rev);
+            assert_eq!(
+                local_recovered["receipt"]["result"]["configRevision"],
+                local_rev
+            );
+            let (_, rel1) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            rel1.send(()).unwrap();
+
+            // 2. 配对 1-RTT 路径（areal/thread/start 直接对账）：thread/read 瞬断与缺失 revision 均保持 pending，
+            //    待 thread/read 恢复后在 command.read 中成功回填 configRevision 并封口。
+            let mut paired = f.session("a");
+            paired.gui_write = true;
+            let paired_cmd = uuid::Uuid::new_v4().to_string();
+            let paired_req = f.request(
+                "session.create",
+                json!({
+                    "requestId": paired_cmd,
+                    "firstMessage": {"text": "transient paired thread/read"}
+                }),
+                Some(&paired_cmd),
+            );
+            let paired_creating = Fixture::dispatch(paired, paired_req);
+            let paired_start = f.call("areal/thread/start").await;
+            let paired_thread = execute_real_engine_thread_start(
+                &engine,
+                &paired_start.request["params"],
+                tool_host,
+            )
+            .await;
+            let paired_turn = paired_thread.turns[0].id.clone();
+            let paired_rev = paired_thread
+                .desktop
+                .as_ref()
+                .unwrap()
+                .configuration
+                .revision;
+            paired_start.invalid("transport lost");
+            let (_, paired_unknown) = paired_creating.await.unwrap();
+            assert_eq!(paired_unknown.unwrap()["admissionState"], "unknown");
+            let (_, pending_snapshot) = f.host.journal.native_snapshot("project").unwrap();
+            let paired_native_digest = pending_snapshot["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["remote"]["commandId"] == paired_cmd)
+                .unwrap()["nativeDigest"]
+                .clone();
+
+            for attempt in 0..3 {
+                let mut paired_reader = f.session("a");
+                paired_reader.gui_write = true;
+                let mut paired_reading = Fixture::dispatch(
+                    paired_reader,
+                    f.request("command.read", json!({"commandId": paired_cmd}), None),
+                );
+                let mut paired_result = None;
+                while paired_result.is_none() {
+                    tokio::select! {
+                        call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                            let call = call.unwrap().unwrap();
+                            match call.request["method"].as_str().unwrap() {
+                                "areal/capabilities" => call.reply(caps.clone()),
+                                "areal/request/read" => {
+                                    let rid = call.request["params"]["requestId"].as_str().unwrap();
+                                    let mut receipts = engine.find_request("owner", rid).await.unwrap();
+                                    if let Some(rows) = receipts["data"].as_array_mut() {
+                                        for row in rows {
+                                            if row["method"] == "areal/thread/start" {
+                                                row["digest"] = paired_native_digest.clone();
+                                            }
+                                        }
+                                    }
+                                    call.reply(receipts);
+                                }
+                                "thread/read" => match attempt {
+                                    0 => call.invalid("transient paired thread/read failure"),
+                                    1 => call.reply(json!({"thread": {"id": paired_thread.id}})),
+                                    _ => call.reply(json!({"thread": paired_thread})),
+                                },
+                                other => panic!("unexpected rpc {other}"),
+                            }
+                        }
+                        r = &mut paired_reading => paired_result = Some(r.unwrap().1.unwrap()),
+                    }
+                }
+                let paired_result = paired_result.unwrap();
+                if attempt < 2 {
+                    assert_eq!(paired_result["admissionState"], "unknown");
+                    let (_, snap) = f.host.journal.native_snapshot("project").unwrap();
+                    assert!(
+                        snap["pending"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|row| row["remote"]["commandId"] == paired_cmd),
+                        "attempt {attempt}: command must stay pending until configRevision is hydrated"
+                    );
+                } else {
+                    assert_eq!(paired_result["admissionState"], "accepted");
+                    assert_eq!(paired_result["threadId"], paired_thread.id);
+                    assert_eq!(paired_result["turnId"], paired_turn);
+                    assert_eq!(paired_result["configRevision"], paired_rev);
+                    assert_eq!(paired_result["receipt"]["configRevision"], paired_rev);
+                    assert_eq!(
+                        paired_result["receipt"]["result"]["configRevision"],
+                        paired_rev
+                    );
+                }
+            }
+            let (_, rel2) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            rel2.send(()).unwrap();
+            engine.shutdown().await;
+        })
+        .await;
+}

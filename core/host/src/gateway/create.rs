@@ -1089,7 +1089,8 @@ impl NativeSession<'_> {
             .as_array()
             .is_some_and(|methods| methods.iter().any(|method| method == "thread/read"));
         if config_revision.is_none() && supports_thread_read {
-            // 丢失 start 响应后若 Core 回执仅含 threadId/turnId，向同一在线连接补读权威 configuration.revision。
+            // 丢失 start 响应后若 Core 回执仅含 threadId/turnId，向同一在线连接补读权威 configuration.revision；
+            // 补读失败或缺少 revision 时保持未封口状态，由后续 command.read 重试。
             let read = self
                 .host
                 .schedules
@@ -1113,9 +1114,14 @@ impl NativeSession<'_> {
             {
                 return Ok(record.clone());
             }
-            if let Ok(read) = read {
-                config_revision = read["thread"]["desktop"]["configuration"]["revision"].as_u64();
-            }
+            let Ok(read) = read else {
+                return Ok(record.clone());
+            };
+            let Some(revision) = read["thread"]["desktop"]["configuration"]["revision"].as_u64()
+            else {
+                return Ok(record.clone());
+            };
+            config_revision = Some(revision);
         }
         if let Some(revision) = config_revision {
             Self::creation_config_revision(&mut settled, revision);

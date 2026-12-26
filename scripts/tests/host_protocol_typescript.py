@@ -32,7 +32,7 @@ class HostProtocolTypeScriptTests(unittest.TestCase):
             shutil.copyfile(ROOT / GEN.OUTPUTS[1], root / "host-protocol.d.ts")
             (
                 root / "consumer.ts"
-            ).write_text("""import type { LocalHelloParams, RemoteProjectListResult, RemoteSessionControlParams, RemoteSessionSendParams, WorkbenchManagedServerResult } from './host-protocol';
+            ).write_text("""import type { LocalHelloParams, RemoteProjectListResult, RemoteSessionControlParams, RemoteSessionCreateParams, RemoteSessionSendParams, WorkbenchManagedServerResult } from './host-protocol';
 type ServerResource = WorkbenchManagedServerResult['resources'][number];
 const preparing: ServerResource = {kind:'taskPreparation',state:'running',count:2,futureExtension:true};
 const named: ServerResource = {kind:'taskPreparation',state:'running',preparationId:'00000000-0000-4000-a000-000000000000',count:1};
@@ -50,6 +50,13 @@ const sendByThread: RemoteSessionSendParams = {threadId:'t', expectedConfigRevis
 const sendByCreation: RemoteSessionSendParams = {creationCommandId:'00000000-0000-4000-a000-000000000000', text:'hello'};
 // @ts-expect-error session.send requires either threadId or creationCommandId.
 const sendNeither: RemoteSessionSendParams = {text:'hello'};
+const createOk: RemoteSessionCreateParams = {worktree:{mode:'source'}, model:null, firstMessage:{text:'hello'}};
+// @ts-expect-error duplicate null model across top-level and firstMessage is rejected.
+const createDupModel: RemoteSessionCreateParams = {model:null, firstMessage:{text:'hello', model:null}};
+// @ts-expect-error permissionPreset cannot be combined with draft worktree options.
+const createMixedDraft: RemoteSessionCreateParams = {permissionPreset:'ask', worktree:{mode:'source'}, firstMessage:{text:'hello'}};
+// @ts-expect-error source worktree cannot specify environmentId.
+const createBadWorktree: RemoteSessionCreateParams = {worktree:{mode:'source', environmentId:'env-1'}, firstMessage:{text:'hello'}};
 function inspect(control: RemoteSessionControlParams) {
   if (control.operation === 'goalCreate') {
     control.values.objective.toUpperCase();

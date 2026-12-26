@@ -143,7 +143,12 @@ enum CapabilitiesCacheEntry {
 }
 
 fn is_valid_capabilities(value: &Value) -> bool {
-    value["methods"].is_array() && value["features"].is_object()
+    value["features"].is_object()
+        && value["methods"].as_array().is_some_and(|methods| {
+            methods
+                .iter()
+                .all(|method| method.as_str().is_some_and(|name| !name.is_empty()))
+        })
 }
 
 /// 同一 `(project_id, service_id, generation, connection_id)` 内单飞合并并缓存能力快照；
@@ -1914,21 +1919,32 @@ mod local_relay_tests {
                 let key2 = CapabilitiesCacheKey::new("proj", "svc", "gen2", "conn2");
                 let valid_caps = json!({"methods": ["areal/thread/start"], "features": {"threadStartFirstInput": true}});
 
-                // 1. 畸形 {} 能力响应绝不能写入缓存；下一次调用重新拉取并缓存合法响应。
+                // 1. 畸形能力响应（缺字段、methods 含 null/空串/非字符串）绝不能写入缓存；下一次调用重新拉取并缓存合法响应。
                 let calls = Rc::new(std::cell::Cell::new(0usize));
-                let c = calls.clone();
-                let bad = cache
-                    .get_or_fetch(key1.clone(), move || {
-                        let c = c.clone();
-                        async move {
-                            c.set(c.get() + 1);
-                            Ok(json!({}))
-                        }
-                    })
-                    .await
-                    .unwrap();
-                assert_eq!(bad, json!({}));
-                assert_eq!(calls.get(), 1);
+                for malformed in [
+                    json!({}),
+                    json!({"methods": [null], "features": {}}),
+                    json!({"methods": [""], "features": {}}),
+                    json!({"methods": ["areal/thread/start", 42], "features": {}}),
+                ] {
+                    let expected_calls = calls.get() + 1;
+                    let c = calls.clone();
+                    let payload = malformed.clone();
+                    let bad = cache
+                        .get_or_fetch(key1.clone(), move || {
+                            let c = c.clone();
+                            let payload = payload.clone();
+                            async move {
+                                c.set(c.get() + 1);
+                                Ok(payload)
+                            }
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(bad, malformed);
+                    assert_eq!(calls.get(), expected_calls);
+                }
+                let after_malformed = calls.get();
 
                 let c = calls.clone();
                 let vc = valid_caps.clone();
@@ -1944,7 +1960,7 @@ mod local_relay_tests {
                     .await
                     .unwrap();
                 assert_eq!(good1, valid_caps);
-                assert_eq!(calls.get(), 2);
+                assert_eq!(calls.get(), after_malformed + 1);
 
                 let c = calls.clone();
                 let good2 = cache
@@ -1958,7 +1974,11 @@ mod local_relay_tests {
                     .await
                     .unwrap();
                 assert_eq!(good2, valid_caps);
-                assert_eq!(calls.get(), 2, "valid capabilities must hit cache");
+                assert_eq!(
+                    calls.get(),
+                    after_malformed + 1,
+                    "valid capabilities must hit cache"
+                );
 
                 // 显式失效（同连接刷新）清除缓存并触发重新拉取。
                 cache.invalidate_project("proj");
@@ -1976,7 +1996,7 @@ mod local_relay_tests {
                     .await
                     .unwrap();
                 assert_eq!(refreshed, valid_caps);
-                assert_eq!(calls.get(), 3);
+                assert_eq!(calls.get(), after_malformed + 2);
 
                 // 2. 陈旧等待者被换代失效唤醒后，绝不能回环驱逐新代际正在进行的单飞拉取。
                 cache.invalidate_project("proj");
