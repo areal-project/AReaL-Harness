@@ -5,8 +5,41 @@ import { taskUserState } from "../state/userStates.js";
 import { hasUnsettledWorkers } from "../ScheduledTasks.js";
 import { scheduleProject, scheduleProjectId } from "./scheduleProject.js";
 
+const ACTIVE_RUN_STATUSES = new Set([
+  "pending",
+  "queued",
+  "held",
+  "dispatching",
+  "running",
+  "waitingForInput",
+  "waiting_for_input",
+  "waitingForAgents",
+  "waiting_for_agents",
+  "cancelling",
+  "canceling",
+  "unknown_live",
+]);
+
 export const terminal = (run?: Data) =>
-  !!run && ["completed", "failed", "cancelled"].includes(run.status);
+  !!run &&
+  [
+    "completed",
+    "failed",
+    "cancelled",
+    "canceled",
+    "missed",
+    "skipped",
+    "skipped_overlap",
+    "superseded",
+    "unknown_historical",
+  ].includes(run.status);
+
+/** 判断任务当前是否存在在途运行（含待派发、等待与状态待确认）。 */
+export function hasActiveRun(task: Data): boolean {
+  if (task.activeRun && ACTIVE_RUN_STATUSES.has(task.activeRun.status)) return true;
+  if (task.latestRun && ACTIVE_RUN_STATUSES.has(task.latestRun.status)) return true;
+  return dataItems(task.runs).some((run: Data) => ACTIVE_RUN_STATUSES.has(run.status));
+}
 const missedOnce = (task: Data) =>
   task.lastTriggerDecision?.outcome?.kind === "missedWindow" &&
   task.nextRunAt == null &&
@@ -87,14 +120,15 @@ export function formatWarningReason(reason: string | null | undefined, t: Transl
   }
 }
 
-/** 仅处于启用状态且未结束、未删除的定时任务会受项目调度暂停影响。 */
+/** 仅存在未来自动触发时间或在途运行、且未暂停/未取消/未删除的定时任务会受项目调度暂停影响。 */
 export function isActiveScheduledTask(task: Data): boolean {
   return (
     task.mode === "scheduled" &&
     task.deletedAt == null &&
+    !task.deleteRequested &&
     !task.cancelled &&
     !task.paused &&
-    !finished(task)
+    (task.nextRunAt != null || hasActiveRun(task))
   );
 }
 

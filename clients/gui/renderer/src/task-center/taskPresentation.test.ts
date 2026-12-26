@@ -2,6 +2,7 @@ import { createIntl } from "react-intl";
 import { describe, expect, it } from "vite-plus/test";
 import { catalogs } from "../i18n/messages.js";
 import type { Translate } from "../i18n/IntlProvider.js";
+import { scheduleRow } from "./scheduleClient.js";
 import {
   budgetUsageState,
   displayTaskTitle,
@@ -244,5 +245,94 @@ describe("Scheduled tasks presentation formatting", () => {
       { projectId: "proj-zero", reason: "importBlocked" },
       { projectId: "proj-zero", reason: "workspace_missing" },
     ]);
+  });
+
+  it("treats Host-shaped missed/skipped_overlap/unknown_historical one-offs without nextRunAt as inactive while keeping recurring and active-run tasks active", () => {
+    const projects = [
+      { id: "p-missed", scheduling: { suppressed: true } },
+      { id: "p-overlap", scheduling: { suppressed: true } },
+      { id: "p-hist", scheduling: { suppressed: true } },
+      { id: "p-recurring-missed", scheduling: { suppressed: true } },
+      { id: "p-running-once", scheduling: { suppressed: true } },
+    ];
+    const missedOnceTask = scheduleRow(
+      {
+        taskId: "t-missed-once",
+        projectId: "p-missed",
+        title: "Missed one-off",
+        objective: "Missed one-off",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r-m", status: "missed", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    );
+    const overlapOnceTask = scheduleRow(
+      {
+        taskId: "t-overlap-once",
+        projectId: "p-overlap",
+        title: "Skipped overlap one-off",
+        objective: "Skipped overlap one-off",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r-o", status: "skipped_overlap", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    );
+    const historicalOnceTask = scheduleRow(
+      {
+        taskId: "t-hist-once",
+        projectId: "p-hist",
+        title: "Historical unknown one-off",
+        objective: "Historical unknown one-off",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r-h", status: "unknown_historical", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    );
+    const recurringMissedTask = scheduleRow(
+      {
+        taskId: "t-recurring-missed",
+        projectId: "p-recurring-missed",
+        title: "Recurring with missed latest run",
+        objective: "Recurring with missed latest run",
+        paused: false,
+        nextRunAt: 2_000_000_000,
+        runs: [{ runId: "r-rm", status: "missed", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    );
+    const runningOnceTask = scheduleRow(
+      {
+        taskId: "t-running-once",
+        projectId: "p-running-once",
+        title: "One-off currently running",
+        objective: "One-off currently running",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r-run", status: "running", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    );
+    const tasks = [
+      missedOnceTask,
+      overlapOnceTask,
+      historicalOnceTask,
+      recurringMissedTask,
+      runningOnceTask,
+    ];
+
+    expect(isActiveScheduledTask(missedOnceTask)).toBe(false);
+    expect(isActiveScheduledTask(overlapOnceTask)).toBe(false);
+    expect(isActiveScheduledTask(historicalOnceTask)).toBe(false);
+    expect(isActiveScheduledTask(recurringMissedTask)).toBe(true);
+    expect(isActiveScheduledTask(runningOnceTask)).toBe(true);
+
+    expect(projectHasActiveSchedules({ id: "p-missed" }, tasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "p-overlap" }, tasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "p-hist" }, tasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "p-recurring-missed" }, tasks)).toBe(true);
+    expect(projectHasActiveSchedules({ id: "p-running-once" }, tasks)).toBe(true);
   });
 });

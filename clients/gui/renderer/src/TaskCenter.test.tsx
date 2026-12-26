@@ -510,6 +510,120 @@ it("suppresses paused-scheduling notices for zero-schedule or non-active project
   expect(noticeSection).not.toContain("PausedTaskProj");
 });
 
+it("does not raise top paused-project warnings for Host-shaped missed or terminal one-offs without nextRunAt", async () => {
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const { scheduleRow } = await import("./task-center/scheduleClient.js");
+  const projects = [
+    {
+      id: "missed-once",
+      name: "MissedOnceProj",
+      root: "/workspace/MissedOnceProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "overlap-once",
+      name: "OverlapOnceProj",
+      root: "/workspace/OverlapOnceProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "hist-once",
+      name: "HistOnceProj",
+      root: "/workspace/HistOnceProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "missed-recurring",
+      name: "MissedRecurringProj",
+      root: "/workspace/MissedRecurringProj",
+      scheduling: { suppressed: true },
+    },
+  ];
+  const listed = [
+    scheduleRow(
+      {
+        taskId: "t-missed-once",
+        projectId: "missed-once",
+        title: "Missed once",
+        objective: "Missed once",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r1", status: "missed", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+    scheduleRow(
+      {
+        taskId: "t-overlap-once",
+        projectId: "overlap-once",
+        title: "Skipped overlap once",
+        objective: "Skipped overlap once",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r2", status: "skipped_overlap", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+    scheduleRow(
+      {
+        taskId: "t-hist-once",
+        projectId: "hist-once",
+        title: "Historical unknown once",
+        objective: "Historical unknown once",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r3", status: "unknown_historical", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+    scheduleRow(
+      {
+        taskId: "t-missed-recurring",
+        projectId: "missed-recurring",
+        title: "Missed recurring",
+        objective: "Missed recurring",
+        paused: false,
+        nextRunAt: 2_000_000_000,
+        runs: [{ runId: "r4", status: "missed", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+  ];
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={projects}
+      catalog={{}}
+      projection={{
+        listed,
+        listedTask: undefined,
+        catalogSupported: true,
+        failedProjects: [],
+        loading: false,
+        initialLoading: false,
+        fresh: true,
+        moreAvailable: false,
+      }}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  const noticeSection = html.match(
+    /<section[^>]*data-testid="task-paused-notices"[^>]*>[\s\S]*?<\/section>/,
+  )?.[0];
+  expect(noticeSection).toBeTruthy();
+  expect(noticeSection?.match(/task-paused-project-notice/g)).toHaveLength(1);
+  expect(noticeSection).toContain("MissedRecurringProj");
+  expect(noticeSection).not.toContain("MissedOnceProj");
+  expect(noticeSection).not.toContain("OverlapOnceProj");
+  expect(noticeSection).not.toContain("HistOnceProj");
+});
+
 it("localizes run history statuses without leaking snake_case enum strings", async () => {
   const { RunHistory } = await import("./task-center/RunHistory.js");
   const html = renderToStaticMarkup(

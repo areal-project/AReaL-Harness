@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { safeReadString, safeWritePreference } from "../resilience/safeStorage.js";
 import { Fragment, useLayoutEffect, useState, useRef, type ReactNode } from "react";
 import type { Data } from "../services.js";
@@ -112,6 +113,7 @@ export function TaskCenterWorkspace({
   const [selected, select] = useState(target?.taskId ?? "");
   const [draft, setDraft] = useState<{ text: string; task?: Data; openAdvanced?: boolean }>();
   const [busyTaskId, setBusyTaskId] = useState("");
+  const [resumingProjectId, setResumingProjectId] = useState("");
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
@@ -156,8 +158,19 @@ export function TaskCenterWorkspace({
         expectedRevision: base?.revision ?? 0,
         ...(base ? { taskId: base.id } : {}),
       });
-      if (result.status !== "completed")
+      if (result.status !== "completed") {
+        const baseProject = base ? projects.find((p) => p.id === base.projectId) : undefined;
+        if (
+          method === "runNow" &&
+          result.error === "blocked" &&
+          baseProject?.scheduling?.suppressed === true
+        ) {
+          throw new UiMessageError({
+            id: "operations.schedules.runBlockedProjectSuppressed",
+          });
+        }
         throw new Error(result.error ?? t("operations.schedules.unknown"));
+      }
       if (method === "create") select(result.taskId);
       if (method === "delete") {
         setConfirmDelete(false);
@@ -172,9 +185,33 @@ export function TaskCenterWorkspace({
     void mutate(method, params, base).catch((e) => setError(errorText(t, e)));
   const run = (method: string, params: Data = {}) => runFor(task, method, params);
 
+  const resumeProjectScheduling = async (id: string) => {
+    if (!connected || resumingProjectId) return;
+    setResumingProjectId(id);
+    setError("");
+    try {
+      await action("connect", { projectId: id, resumeScheduling: true });
+      await refresh();
+    } catch (e) {
+      setError(errorText(t, e));
+    } finally {
+      setResumingProjectId("");
+    }
+  };
+
   const taskProject = task ? projects.find((p) => p.id === task.projectId) : undefined;
+  const isGlobal = task?.scopeKind === "global_internal";
+  const projectSuppressed = Boolean(
+    task && !isGlobal && taskProject?.scheduling?.suppressed === true && !task.deleteRequested,
+  );
   const detailWarnings = task
     ? warnings.filter((w) => {
+        if (
+          projectSuppressed &&
+          (w.reason === "suppressed" || w.reason === "scheduling_suppressed")
+        ) {
+          return false;
+        }
         const mapped = scheduleProject(projects, w.projectId);
         return mapped?.id === task.projectId || w.projectId === task.projectId;
       })
@@ -188,7 +225,6 @@ export function TaskCenterWorkspace({
     (usage.overBudget || usage.exhausted || task.remainingBudget === 0),
   );
   const objectiveText = String(task?.objective ?? "");
-  const isGlobal = task?.scopeKind === "global_internal";
   const runsDescending = task && Array.isArray(task.runs) ? [...task.runs].reverse() : [];
   const lastRun = runsDescending[0] ?? task?.latestRun;
   const latestThreadRun = runsDescending.find((entry: Data) => Boolean(entry.threadId));
@@ -252,14 +288,7 @@ export function TaskCenterWorkspace({
             newTaskButton={button}
             connected={connected}
             beginCreate={async (text = "") => setDraft({ text })}
-            resumeScheduling={async (id) => {
-              try {
-                await action("connect", { projectId: id, resumeScheduling: true });
-                await refresh();
-              } catch (e) {
-                setError(errorText(t, e));
-              }
-            }}
+            resumeScheduling={resumeProjectScheduling}
             projects={projects}
             projectTitles={projectTitles}
             catalog={{}}
@@ -403,6 +432,37 @@ export function TaskCenterWorkspace({
                     </p>
                   ) : (
                     <>
+                      {projectSuppressed && taskProject && (
+                        <div
+                          className="task-calm-notice"
+                          role="status"
+                          data-testid="task-project-suppressed-notice"
+                        >
+                          <div className="task-calm-notice-left">
+                            <span className="task-warnings-dot" aria-hidden="true" />
+                            <span className="task-calm-notice-copy">
+                              {t("operations.schedules.inspectorProjectSuppressedNotice")}
+                            </span>
+                          </div>
+                          {!readOnly && (
+                            <div className="task-calm-notice-action">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                disabled={
+                                  !connected || busy || resumingProjectId === taskProject.id
+                                }
+                                data-testid="task-project-suppressed-resume"
+                                onClick={() => void resumeProjectScheduling(taskProject.id)}
+                              >
+                                {t("recovery.resumeScheduling")}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {showBudgetNotice && usage && (
                         <div
                           className="task-calm-notice"

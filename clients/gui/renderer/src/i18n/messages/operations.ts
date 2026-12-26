@@ -654,6 +654,14 @@ export const operationMessages = {
     "zh-CN": "项目调度已暂停，定时任务不会执行",
     en: "Project scheduling is paused. Scheduled tasks will not run.",
   },
+  "operations.schedules.inspectorProjectSuppressedNotice": {
+    "zh-CN": "项目调度已暂停，自动与手动运行均已阻止",
+    en: "Project scheduling is paused; automatic and manual runs are blocked.",
+  },
+  "operations.schedules.runBlockedProjectSuppressed": {
+    "zh-CN": "项目调度已暂停，请先恢复调度后再运行",
+    en: "Project scheduling is paused. Resume scheduling before running this task.",
+  },
   "operations.schedules.reasonActivation": {
     "zh-CN": "后台没能启动：{error}",
     en: "The backend could not start: {error}",
