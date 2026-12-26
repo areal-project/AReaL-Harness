@@ -269,10 +269,12 @@ pub(super) async fn resolve_project_scope(
     })
 }
 
+pub(super) fn thread_owner_file(home: &Path, alias: &str) -> PathBuf {
+    home.join("thread-owners")
+        .join(format!("{}.json", storage::digest(alias.as_bytes())))
+}
+
 pub(super) fn record_thread_owner(home: &Path, alias: &str, thread_id: &str) {
-    if alias.len() != 24 || !alias.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return;
-    }
     if !home.join("projects.json").exists() {
         return;
     }
@@ -280,7 +282,7 @@ pub(super) fn record_thread_owner(home: &Path, alias: &str, thread_id: &str) {
     if storage::private_dir(&dir).is_err() {
         return;
     }
-    let path = dir.join(format!("{alias}.json"));
+    let path = thread_owner_file(home, alias);
     let mut ids: Vec<String> = storage::read_optional(&path)
         .ok()
         .flatten()

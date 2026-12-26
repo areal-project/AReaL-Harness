@@ -2226,8 +2226,12 @@ async fn project_inner(
         session.require_current(&host)?;
         let capabilities = session.request("areal/capabilities", json!({})).await?;
         session.require_current(&host)?;
-        let mut ready = if matches!(&registration.source, crate::ProjectSource::Gui { .. })
-            && capabilities["features"]["taskPrepareCreate"] == true
+        let mut ready = if capabilities["features"]["taskPrepareCreate"] == true
+            && !matches!(
+                registration.source,
+                crate::ProjectSource::InternalGlobal { .. }
+            )
+            && host.registry.scheduling_metadata(&registration)?.is_some()
         {
             json!({"prepareCreate":true})
         } else {

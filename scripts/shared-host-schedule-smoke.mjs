@@ -1802,6 +1802,9 @@ async function cutover() {
       httpProxyNoProxy: "localhost,127.0.0.1",
     },
   });
+  const upgraded = readShellPreferences(profile, home);
+  assert.equal(upgraded.hardwareAcceleration, false);
+  assert.equal(upgraded.httpProxy, "http://proxy.invalid:3128");
   const launch = {
     workspace,
     cwd: workspace,
@@ -1963,6 +1966,10 @@ async function cutover() {
   } finally {
     db.close();
   }
+  const beforeReady = readShellPreferences(shell, home);
+  assert.equal(beforeReady.hardwareAcceleration, false);
+  assert.equal(beforeReady.httpProxy, "http://proxy.invalid:3128");
+  assert.equal(beforeReady.httpProxyNoProxy, "localhost,127.0.0.1");
   const parent = await openShell();
   assert.equal(readShellPreferences(shell).hardwareAcceleration, false);
   assert.equal(readShellPreferences(shell).httpProxy, "http://proxy.invalid:3128");

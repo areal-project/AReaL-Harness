@@ -11,6 +11,7 @@ export const hostTicketSchema = {
 } as const;
 
 type Lease = {
+  route: string;
   parent: HostClient;
   key: { clientInstanceId: string; windowEpoch: number; projectId: string };
   pending?: Promise<void>;
@@ -46,7 +47,7 @@ export function registerHostTicket(options: {
       [...leases.values()].map((lease) => {
         lease.pending ??= settle(lease).then(
           () => {
-            if (leases.get(lease.key.projectId) === lease) leases.delete(lease.key.projectId);
+            if (leases.get(lease.route) === lease) leases.delete(lease.route);
           },
           (error) => {
             lease.pending = undefined;
@@ -89,15 +90,17 @@ export function registerHostTicket(options: {
           void release(sender).catch(() => console.warn("Window terminal cleanup unconfirmed"));
         });
       }
-      lease = leases.get(projectId);
+      const route = JSON.stringify([projectId, target, threadId]);
+      lease = leases.get(route);
       if (lease?.pending) throw new Error("Window is closing");
       // 父连接断开即由 Host 撤销旧租约，新父连接不能代替旧连接结算。
       if (!lease || lease.parent !== parent) {
         lease = {
+          route,
           parent,
           key: { projectId, clientInstanceId: randomUUID(), windowEpoch: ++epoch },
         };
-        leases.set(projectId, lease);
+        leases.set(route, lease);
       }
     }
     const value = readHostBootstrap(
@@ -112,7 +115,7 @@ export function registerHostTicket(options: {
     options.assertOwned(parent);
     if (
       parent !== options.parent() ||
-      (lease && (windows.get(sender)?.get(lease.key.projectId) !== lease || lease.pending)) ||
+      (lease && (windows.get(sender)?.get(lease.route) !== lease || lease.pending)) ||
       value.hostId !== parent.hostId ||
       value.generation !== parent.generation
     )

@@ -874,7 +874,12 @@ test("Main keeps one authenticated parent for events, workspace resolution and w
     assert.equal(socket, events);
     assert.equal(request.params.expectedGeneration, parent.generation);
     if (request.method === "workspace.resolve")
-      return { root: f.root, executionProjectId: "project" };
+      return {
+        root: f.root,
+        projectId: "project",
+        executionProjectId: "project",
+        generation: f.generation,
+      };
     assert.equal(request.method, "projectless.command");
     return {
       commandId: request.params.commandId,
@@ -1123,7 +1128,12 @@ test("a selected plugin archive imports through a one-shot RPC without Node", as
   f.setHandler(async (frame) => {
     if (frame.method === "workspace.resolve") {
       assert.equal(frame.params.projectId, "project");
-      return { root: f.root, executionProjectId: "project" };
+      return {
+        root: f.root,
+        projectId: "project",
+        executionProjectId: "project",
+        generation: f.generation,
+      };
     }
     assert.equal(frame.method, "plugins.importArchive");
     assert.deepEqual(frame.params, {
@@ -2763,6 +2773,26 @@ async function windowTickets(f) {
     },
   };
 }
+
+test("one window keeps distinct live terminal routes across T1, T2 and T1", async (t) => {
+  const f = await fixture(t);
+  const { ticket, leases, issued, settled } = await windowTickets(f);
+  const sender = new (require("node:events").EventEmitter)();
+  for (const id of ["T1", "T2", "T1"]) await ticket({ sender }, "project", id);
+  assert.deepEqual(
+    issued.map((row) => row.projectId),
+    ["project", "project", "project"],
+  );
+  assert.deepEqual(
+    issued.map((row) => row.windowEpoch),
+    [1, 2, 1],
+  );
+  assert.equal(issued[0].clientInstanceId, issued[2].clientInstanceId);
+  assert.notEqual(issued[0].clientInstanceId, issued[1].clientInstanceId);
+  sender.emit("destroyed");
+  await leases.settle();
+  assert.deepEqual(settled.sort(), [1, 2]);
+});
 
 test("Main binds tickets to WebContents across hide and reload, then settles only destroyed epochs", async (t) => {
   const f = await fixture(t);

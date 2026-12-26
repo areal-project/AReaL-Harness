@@ -28,7 +28,7 @@ const {
 const { readHostReceipt, readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 let isolatedHost;
-async function buildIsolatedHost() {
+export async function buildIsolatedHost() {
   // 只接受本次 Cargo 返回的测试产物。构建失败时禁止退回系统凭据后端。
   const { stdout } = await promisify(execFile)(
     "cargo",
@@ -662,7 +662,7 @@ export async function nativeCoreProject(
   if (effectModel || stopModel || taskModel)
     await mkdir(join(workspace, "effects"), { mode: 0o700 });
   const projectId = randomUUID();
-  const alias = digest(`host:${projectId}`).slice(0, 24);
+  const alias = projectId;
   const binding = { projectId, dataDir: join(root, "state") };
   await fixture.client.registerProject(randomUUID(), {
     projectId,

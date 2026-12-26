@@ -408,6 +408,10 @@ export function backendUnavailable(message: string) {
   });
 }
 
+function validProjectId(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && new TextEncoder().encode(id).length <= 256;
+}
+
 /** 系统选择框和网页路径输入共用同一 Host 登记及回执核对。 */
 export async function chooseHostProject(
   client: HostClient,
@@ -474,11 +478,7 @@ export async function chooseHostProject(
               .map((binding) => binding.alias),
           ]);
           const [id] = ids;
-          if (
-            ids.size === 1 &&
-            /^[a-f0-9]{24}$/.test(id) &&
-            sourceNav.projects?.[id]?.hidden !== true
-          ) {
+          if (ids.size === 1 && validProjectId(id) && sourceNav.projects?.[id]?.hidden !== true) {
             return id;
           }
         }
@@ -486,12 +486,7 @@ export async function chooseHostProject(
       throw error;
     }
     original();
-    if (
-      !object(reply) ||
-      typeof reply.projectId !== "string" ||
-      !/^[a-f0-9]{24}$/.test(reply.projectId)
-    )
-      throw new Error("项目登记结果无效");
+    if (!object(reply) || !validProjectId(reply.projectId)) throw new Error("项目登记结果无效");
     await client.refreshShell();
     original();
     return reply.projectId;

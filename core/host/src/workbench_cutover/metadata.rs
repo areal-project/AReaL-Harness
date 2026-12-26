@@ -241,6 +241,8 @@ impl Plan {
                         | "cloud-sessions.json"
                         | "model-selection.json"
                         | "thread-owners"
+                        | "schedule-authors"
+                        | "workspace-authors"
                         | "task-owners"
                         | "model-config-migrations.json"
                         | "builtin-skills"

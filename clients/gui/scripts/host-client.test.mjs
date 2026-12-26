@@ -24,7 +24,7 @@ const { HostClient, readHostBootstrap, beginSessionLoad, sessionLoadTiming } = a
 test("native desktop negotiated frames accept fragmented history while ordinary Host frames stay bounded", () => {
   const result = "x".repeat(1024 * 1024 + 256);
   const bytes = Buffer.from(JSON.stringify({ version: 1, id: "large", result }) + "\n");
-  const native = new NativeHostClient({ desktopCore: true });
+  const native = new NativeHostClient({ nativeDesktop: true });
   let received;
   native.pending.set("large", {
     resolve: (value) => {
@@ -2706,6 +2706,7 @@ test("hostEnvironment forwards non-secret shell, SSH agent and unrestricted runt
     OPENAI_API_KEY: "sk-secret-must-not-leak",
     ANTHROPIC_API_KEY: "sk-ant-secret",
     GITHUB_TOKEN: "ghp_secret",
+    AREAL_CORE_CONFIG_HOME: "/tmp/config-home",
     AREAL_HARNESS_CONFIG: "/tmp/override.toml",
     AREAL_HARNESS_HOME: "/tmp/ignored-home",
     AREAL_STAGED_RUNTIME_CACHE: "/tmp/runtime",
@@ -2714,6 +2715,7 @@ test("hostEnvironment forwards non-secret shell, SSH agent and unrestricted runt
   };
   const env = hostEnvironment("/home/dev/.areal", sourceEnv);
 
+  assert.equal(env.AREAL_CORE_CONFIG_HOME, "/tmp/config-home");
   assert.equal(env.AREAL_STAGED_RUNTIME_CHANNEL, "beta");
   assert.equal(env.AREAL_STAGED_RUNTIME_CACHE, "/tmp/runtime");
   assert.equal(env.AREAL_HARNESS_HOME, "/home/dev/.areal");

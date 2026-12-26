@@ -201,15 +201,13 @@ fn slot_matches_source(
     source: &str,
     registration: &crate::ProjectRegistration,
 ) -> bool {
-    let crate::ProjectSource::Gui { profile, .. } = &registration.source else {
-        return false;
-    };
     host.registry
-        .navigation_source_id(profile)
-        .ok()
-        .flatten()
-        .as_deref()
-        == Some(source)
+        .project_uses_source(
+            registration,
+            host.project_uses_shared_config(registration),
+            source,
+        )
+        .unwrap_or(false)
 }
 
 fn prune_pending(host: &Host, pending: &mut BTreeMap<String, String>) {
@@ -615,6 +613,37 @@ impl Trajectory {
 mod tests {
     use super::*;
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn native_trajectory_tracks_shared_cli_registrations() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let host = crate::server::schedules::tests::fixture(dir.path());
+        let r = host.slots.borrow()["project"].registration.clone();
+        let source = &host.identity.host_id;
+        storage::write(&host.home.join("host/identity.json"), source)?;
+        let launch = host
+            .home
+            .join("host/launch")
+            .join(storage::digest(r.project_id.as_bytes()));
+        storage::private_dir(&launch)?;
+        storage::write(
+            &launch.join("inputs.json"),
+            &crate::LaunchInputs {
+                workspace: r.workspace.clone(),
+                cwd: r.workspace.clone(),
+                config_home: host.home.clone(),
+                homedir: None,
+                config_path: None,
+                deployment_path: None,
+                schedule_preparation: None,
+                environment: BTreeMap::new(),
+                credential_names: vec![],
+                options: Default::default(),
+            },
+        )?;
+        assert!(slot_matches_source(&host, source, &r));
+        assert!(!slot_matches_source(&host, "other", &r));
+        Ok(())
+    }
     async fn host_with_source(base: &Path, config_body: &str) -> (Rc<Host>, String, PathBuf) {
         let mut host = crate::server::schedules::tests::fixture(base);
         let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();

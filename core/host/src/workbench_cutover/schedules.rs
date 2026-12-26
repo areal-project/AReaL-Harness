@@ -53,6 +53,13 @@ fn route(tx: &Transaction<'_>, r: &Route) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn record_job(tx: &Transaction<'_>, job: &str) -> Result<()> {
+    tx.execute_batch(
+        "PRAGMA user_version=2; UPDATE meta SET value='2' WHERE key='schema_version';",
+    )?;
+    put(tx, "workbench-cutover", job)
+}
+
 pub(super) fn migrate(plan: &Plan) -> Result<()> {
     let host = plan.home.join("host");
     let mut store = crate::schedule_store::ScheduleStore::open(&host, plan.job.clone())?;
@@ -63,7 +70,7 @@ pub(super) fn migrate(plan: &Plan) -> Result<()> {
         ensure!(job == plan.job, "different schedule cutover");
         return Ok(());
     }
-    tx.execute_batch("PRAGMA defer_foreign_keys=ON; PRAGMA user_version=2; UPDATE meta SET value='2' WHERE key='schema_version';")?;
+    tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
     let mut controls: Value = match get(&tx, "controls")? {
         Some(raw) => serde_json::from_str(&raw)?,
         None => disk::read(&host.join("scheduling.json"))?
@@ -111,7 +118,7 @@ pub(super) fn migrate(plan: &Plan) -> Result<()> {
         tx.execute("INSERT INTO project_schedule_controls VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET suppressed=excluded.suppressed, import_blocked=excluded.import_blocked,pending_request_id=excluded.pending_request_id,updated_at_ms=excluded.updated_at_ms",params![id,p["suppressed"].as_bool(),p["importBlocked"]==true||p["cutoverBlocked"]==true,p["requestId"].as_str(),now])?;
     }
     put(&tx, "controls", &controls.to_string())?;
-    put(&tx, "workbench-cutover", &plan.job)?;
+    record_job(&tx, &plan.job)?;
     checkpoint("before-sql");
     crate::schedule_store::commit(tx)?;
     checkpoint("after-sql");
@@ -170,6 +177,7 @@ pub(super) fn verify(plan: &Plan) -> Result<disk::Pin> {
 
 pub(super) fn check_job(home: &Path, job: &str) -> Result<()> {
     use rusqlite::{Connection, OpenFlags};
+    crate::schedule_store::ScheduleStore::check_headers(&home.join("host"))?;
     let path = home.join("host/schedules.db");
     let db = Connection::open_with_flags(
         &path,

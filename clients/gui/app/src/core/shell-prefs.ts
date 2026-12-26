@@ -20,24 +20,19 @@ import {
 const filename = "electron-shell-prefs.json";
 const limit = 96 * 1024;
 
-// 只有缺少缓存时使用冷启动默认值，损坏的代理策略须进入修复流程。
-export function readShellPreferences(profile: string) {
+function readPrivateJson(path: string, maxBytes: number): unknown {
   let fd: number;
   try {
-    fd = openSync(
-      join(profile, filename),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return { ...defaultMainOsSettings, hardwareAcceleration: true };
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   }
   try {
     const stat = fstatSync(fd);
     if (
       !stat.isFile() ||
-      stat.size > limit ||
+      stat.size > maxBytes ||
       stat.uid !== process.getuid?.() ||
       (stat.mode & 0o077) !== 0
     )
@@ -45,21 +40,49 @@ export function readShellPreferences(profile: string) {
     const data = Buffer.alloc(stat.size + 1);
     if (readSync(fd, data, 0, data.length, 0) !== stat.size)
       throw new Error("Shell preferences changed");
-    const raw: unknown = JSON.parse(data.toString("utf8", 0, stat.size));
-    if (
-      raw &&
-      typeof raw === "object" &&
-      "hardwareAcceleration" in raw &&
-      typeof raw.hardwareAcceleration === "boolean" &&
-      "networkSettings" in raw
-    ) {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(data.subarray(0, stat.size)),
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+// 仅在首次升级时读旧库。已有来源不可读时交给修复流程，不能绕过代理策略。
+export function readShellPreferences(profile: string, hostHome?: string) {
+  const raw = readPrivateJson(join(profile, filename), limit);
+  if (raw !== undefined) {
+    if (record(raw) && typeof raw.hardwareAcceleration === "boolean") {
       const settings = readMainOsSettings(raw.networkSettings);
       if (settings) return { ...settings, hardwareAcceleration: raw.hardwareAcceleration };
     }
     throw new Error("Invalid shell preferences");
-  } finally {
-    closeSync(fd);
   }
+  const roots = hostHome ? [join(hostHome, "workbench", "native")] : [];
+  roots.push(join(profile, "areal-core"));
+  for (const root of roots) {
+    const library = readPrivateJson(join(root, "library.json"), 32 * 1024 * 1024);
+    if (library === undefined) continue;
+    if (!record(library)) throw new Error("Invalid settings library");
+    const values = library.settings === undefined ? {} : library.settings;
+    if (!record(values)) throw new Error("Invalid settings library");
+    const {
+      hardwareAcceleration = true,
+      httpProxy = "",
+      httpProxyNoProxy = "",
+      httpProxyCaCertPath = "",
+    } = values;
+    const settings = readMainOsSettings({ httpProxy, httpProxyNoProxy, httpProxyCaCertPath });
+    if (!settings || typeof hardwareAcceleration !== "boolean")
+      throw new Error("Invalid shell settings in library");
+    writeShellPreferences(profile, settings, hardwareAcceleration);
+    return { ...settings, hardwareAcceleration };
+  }
+  return { ...defaultMainOsSettings, hardwareAcceleration: true };
 }
 
 export function writeShellPreferences(

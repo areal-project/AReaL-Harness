@@ -136,8 +136,8 @@ async function finish(
           if (hostStopError) throw Error(hostStopError);
           return { state: hostStop };
         },
+        close() {},
       },
-      close() {},
     },
     hostPid: undefined,
     cleanupSyntheticHostKeychain: async () => [],

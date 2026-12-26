@@ -5354,23 +5354,28 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
             assert_eq!(v2_call(&mut a,host,replace,json!({"credentials":{(name):"forbidden"}})).await["error"]["code"],"INVALID_PARAMS");
         }
         let env=json!({"credentials":{"FIXTURE_MODEL_API_KEY":"isolated-session-secret","FIXTURE_FEEDBACK_HEADERS":"session-headers"}});
-        assert_eq!(v2_call(&mut a,host,replace,env.clone()).await["result"]["accepted"],true);
-        assert_eq!(v2_call(&mut b,host,replace,env).await["error"]["code"],"FORBIDDEN");
+        assert_eq!(v2_call(&mut a,host,replace,env).await["result"]["accepted"],true);
+        let second=json!({"credentials":{"FIXTURE_MODEL_API_KEY":"second-parent-secret"}});
+        assert_eq!(v2_call(&mut b,host,replace,second).await["result"]["accepted"],true);
         let wb=&host.gateway.workbench;
         let source=&host.identity.host_id;
+        assert_eq!(wb.environment_credentials(source)["FIXTURE_MODEL_API_KEY"],"isolated-session-secret");
         assert_eq!(wb.environment_credentials(source)["FIXTURE_FEEDBACK_HEADERS"],"session-headers");
         assert!(wb.environment_credentials("other").is_empty());
         let stale=v2_call(&mut a,host,"providers.revealKey",json!({"ownerNonce":nonce,"id":"ordinary","expectedRevision":"stale"})).await;
         assert_eq!(stale["error"]["code"],"TARGET_CHANGED","{stale}");
         drop(a);
         tokio::time::timeout(Duration::from_secs(2),async{while wb.desktop.parent(&nonce){tokio::task::yield_now().await;}}).await.unwrap();
+        assert_eq!(wb.environment_credentials(source),std::collections::BTreeMap::from([("FIXTURE_MODEL_API_KEY".into(),"second-parent-secret".into())]));
+        drop(b);
+        tokio::time::timeout(Duration::from_secs(2),async{while wb.desktop.parent(&other){tokio::task::yield_now().await;}}).await.unwrap();
         assert!(wb.environment_credentials(source).is_empty());
         fn check(path:&Path){
             for entry in std::fs::read_dir(path).unwrap(){
                 let path=entry.unwrap().path();
                 if path.is_dir(){check(&path);}else if path.is_file(){
                     let data=std::fs::read(path).unwrap();
-                    for secret in ["isolated-session-secret","session-headers"]{
+                    for secret in ["isolated-session-secret","session-headers","second-parent-secret"]{
                         assert!(!data.windows(secret.len()).any(|v| v==secret.as_bytes()));
                     }
                 }

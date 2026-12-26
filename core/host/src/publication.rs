@@ -168,6 +168,15 @@ impl Publication {
                     "invalid previous Host auth file"
                 );
             }
+            if let Some(meta) = metadata(&self.home.join("host/auth-binding.json"))? {
+                ensure!(
+                    meta.is_file()
+                        && meta.uid() == unsafe { libc::geteuid() }
+                        && meta.mode() & 0o077 == 0,
+                    "invalid previous Host authentication binding"
+                );
+                fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
+            }
             let descriptor = self.home.join("host/host.json");
             if let Some(meta) = metadata(&descriptor)? {
                 ensure!(
@@ -294,6 +303,25 @@ mod tests {
                         .unwrap()["active"],
                     false
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_binding_is_cleared_before_publication() {
+        for tampered in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut p = owner(dir.path()).await;
+            let path = dir.path().join("host/auth-binding.json");
+            storage::write(&path, &"stale").unwrap();
+            if tampered {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+                assert!(p.bind().await.is_err());
+                assert!(!p.socket.exists());
+                assert!(path.exists());
+            } else {
+                let (_listener, _) = p.bind().await.unwrap();
+                assert!(!path.exists());
             }
         }
     }

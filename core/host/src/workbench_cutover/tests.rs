@@ -407,7 +407,8 @@ fn selection_survives_two_roots_and_rejects_replaced_source() -> Result<()> {
 fn enospc_conflict_and_pending_never_publish() -> Result<()> {
     let f = Fixture::new()?;
     let large = f.r.data_dir.join("sparse");
-    let size = fs2::available_space(&f.home)? + 1024 * 1024;
+    // 并行构建会在盘点前释放空间。稀疏文件须大于卷的总容量，才能稳定命中预检。
+    let size = fs2::total_space(&f.home)?.checked_add(1).unwrap();
     fs::File::create(&large)?.set_len(size)?;
     let err = f.run().unwrap_err();
     assert!(err.to_string().contains("ENOSPC"), "{err:#}");
@@ -707,7 +708,15 @@ fn quarantine_excludes_both_aliases_and_descendants_but_keeps_cli_twin_and_clean
         &remote,
         &json!({"sourceId":f.source,"settings":{"deviceGrants":[{"projectIds":["twin","child","grand","ok"]}]},"allowedProjects":["twin","child","grand","ok"]}),
     )?;
+    disk::save(
+        &f.root.join("library.json"),
+        &json!({"sidebarThreadOrder":["twin:t","child:t","grand:t","ok:t"]}),
+    )?;
     let receipt = f.run()?;
+    assert_eq!(
+        storage::read::<Value>(&f.home.join("workbench/native/library.json"))?["sidebarThreadOrder"],
+        json!(["healthy:t"])
+    );
     assert_eq!(receipt["deletionEligible"], false);
     assert_eq!(
         quarantined(&f.home)?,
@@ -790,6 +799,95 @@ fn managed_skills_and_schedule_inputs_share_the_relocated_scope() -> Result<()> 
     assert_eq!(
         storage::read::<Value>(&project_managed_skills_root.join("b/descriptor.json"))?,
         "skill"
+    );
+    Ok(())
+}
+
+#[test]
+fn native_cutover_rekeys_authors_and_threads() -> Result<()> {
+    let f = Fixture::new()?;
+    let id = &f.r.project_id;
+    let digest = storage::digest(id.as_bytes());
+    let key = format!("{id}:thread:1");
+    disk::save(
+        &f.root.join("library.json"),
+        &json!({"threads":{"twin:thread:1":{"title":"kept","projectId":"twin"}},"sidebarThreadOrder":["twin:thread:1"]}),
+    )?;
+    disk::save(
+        &f.root.join("thread-owners/twin.json"),
+        &json!(["thread:1"]),
+    )?;
+    let token = |project: &str| {
+        format!(
+            "schedule:{}",
+            storage::digest(&serde_json::to_vec(&json!([project, "request", "create"])).unwrap())
+        )
+    };
+    let owner = format!(
+        "workspace-authors/{}.json",
+        storage::digest(f.r.workspace.as_os_str().as_encoded_bytes())
+    );
+    disk::save(
+        &f.root.join(&owner),
+        &json!({"version":1,"projectId":"twin","root":f.r.workspace,"sessionId":token("twin")}),
+    )?;
+    disk::save(
+        &f.root.join("schedule-authors/twin.json"),
+        &json!({"version":1,"projectId":"twin","root":f.r.workspace,"cwd":f.r.workspace,"allocationId":"a","taskRequestId":"create","family":{"kind":"request","id":"create"},"token":token("twin")}),
+    )?;
+    f.run()?;
+    let native = f.home.join("workbench/native");
+    let lib: Value = storage::read(&native.join("library.json"))?;
+    assert_eq!(lib["sidebarThreadOrder"], json!([key]));
+    assert_eq!(lib["threads"][&key], json!({"title":"kept","projectId":id}));
+    assert_eq!(
+        storage::read::<Value>(&native.join(format!("thread-owners/{digest}.json")))?,
+        json!(["thread:1"])
+    );
+    let claim: Value = storage::read(&native.join(owner))?;
+    assert_eq!(claim["projectId"], *id);
+    assert_eq!(claim["sessionId"], token(id));
+    let reservation: Value =
+        storage::read(&native.join(format!("schedule-authors/{digest}.json")))?;
+    assert_eq!(reservation["projectId"], *id);
+    assert_eq!(reservation["token"], token(id));
+    Ok(())
+}
+
+#[test]
+fn native_cutover_rejects_conflicting_thread_keys() -> Result<()> {
+    let f = Fixture::new()?;
+    disk::save(
+        &f.root.join("library.json"),
+        &json!({"threads":{"twin:t":{},(format!("{}:t",f.r.project_id)):{}}}),
+    )?;
+    assert!(f.run().is_err());
+    assert!(!f.home.join(DONE).exists());
+    Ok(())
+}
+
+#[test]
+fn native_cutover_accepts_only_unopened_catalog_stores() -> Result<()> {
+    let f = Fixture::new()?;
+    disk::save(
+        &f.root.join("projects.json"),
+        &json!([{"id":"unopened","root":f.r.workspace}]),
+    )?;
+    f.run()?;
+    let routes = startup(&f.home)?;
+    assert!(
+        routes
+            .values()
+            .any(|(old, new)| old.data_dir == f.root.join("unopened/state")
+                && new.data_dir.starts_with(f.home.join("projects")))
+    );
+    let f = Fixture::new()?;
+    fs::rename(&f.r.data_dir, f.root.join("removed"))?;
+    assert!(
+        f.run()
+            .unwrap_err()
+            .to_string()
+            .contains("missing source Store")
     );
     Ok(())
 }

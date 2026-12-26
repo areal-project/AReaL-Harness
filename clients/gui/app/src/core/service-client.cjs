@@ -140,9 +140,11 @@ class SharedCoreBackend {
   async resolveWorkspace(projectId, threadId, canonical = false) {
     const epoch = this.nativeHostEpoch;
     if (!epoch || !this.status.connected || this.disposed) throw new Error("请先打开项目");
+    if (!projectId || (threadId !== undefined && (typeof threadId !== "string" || !threadId)))
+      throw new Error("工作树绑定尚未确认");
     const info = await this.nativeHostCall("workspace.resolve", {
       projectId,
-      threadId,
+      ...(threadId === undefined ? {} : { threadId }),
       canonical,
     });
     if (
@@ -154,7 +156,15 @@ class SharedCoreBackend {
       typeof info.root !== "string" ||
       !require("node:path").isAbsolute(info.root) ||
       !("executionProjectId" in info) ||
-      typeof info.executionProjectId !== "string"
+      typeof info.executionProjectId !== "string" ||
+      !info.executionProjectId ||
+      !("projectId" in info) ||
+      info.projectId !== projectId ||
+      !("generation" in info) ||
+      info.generation !== this.nativeHost?.generation ||
+      (canonical && info.executionProjectId !== projectId) ||
+      ("projectName" in info && typeof info.projectName !== "string") ||
+      ("hidden" in info && typeof info.hidden !== "boolean")
     )
       throw new Error("工作树绑定尚未确认");
     return {

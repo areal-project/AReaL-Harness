@@ -192,6 +192,7 @@ pub(super) fn plan(
             blocked.insert(other.root.clone());
         }
     }
+    let mut catalog_only = BTreeSet::new();
     let owner = Uuid::new_v4().to_string();
     if let Some(src) = &source {
         ensure!(
@@ -229,6 +230,7 @@ pub(super) fn plan(
                     }
                 } else {
                     let project_id = storage::digest(&serde_json::to_vec(&(&src.root, alias))?);
+                    catalog_only.insert(project_id.clone());
                     let source = ProjectSource::Gui {
                         profile: src.profile.clone(),
                         // 过渡：到 0.2.0 删。补录只有 GUI 目录的项目。
@@ -339,7 +341,7 @@ pub(super) fn plan(
             Some(stores::Tree::scan(&old.data_dir)?)
         } else {
             ensure!(
-                old == new,
+                old == new || catalog_only.contains(&old.project_id),
                 "missing source Store {}",
                 old.data_dir.display()
             );

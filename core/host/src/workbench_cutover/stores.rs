@@ -72,6 +72,12 @@ impl Route {
                 "Store changed {}",
                 self.old.data_dir.display()
             );
+        } else if self.old.data_dir != self.new.data_dir {
+            ensure!(
+                disk::directory(&self.old.data_dir)?.is_none()
+                    && disk::directory(&self.new.data_dir)?.is_none(),
+                "unopened Store appeared during cutover"
+            );
         }
         Ok(())
     }

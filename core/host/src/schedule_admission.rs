@@ -148,12 +148,6 @@ impl CreationClaim<'_> {
 }
 
 fn scratch_root(project: &AdmissionProject) -> Result<Option<PathBuf>> {
-    if !matches!(
-        project.registration.source,
-        crate::ProjectSource::Gui { .. }
-    ) {
-        return Ok(None);
-    }
     let projects =
         read_optional::<Vec<SavedProject>>(&project.metadata_home.join("projects.json"))?
             .unwrap_or_default();
@@ -229,26 +223,27 @@ fn read_optional<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 }
 fn reservation_file(project: &AdmissionProject) -> Result<PathBuf> {
     let id = &project.legacy_project_id;
-    let valid = match project.registration.source {
+    let canonical = id == &project.registration.project_id;
+    let owned = match &project.registration.source {
         crate::ProjectSource::InternalGlobal { .. } => false,
-        crate::ProjectSource::Cli => {
-            identifier(id)
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        }
-        crate::ProjectSource::Gui { .. } => {
-            id.len() == 24
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        }
+        crate::ProjectSource::Cli => canonical,
+        // 过渡：到 0.2.0 删。切换前仅允许登记绑定的原别名。
+        crate::ProjectSource::Gui {
+            legacy_project_id, ..
+        } => canonical || legacy_project_id == id,
     };
-    ensure!(valid, reject("定时任务工作区身份无效"));
+    ensure!(owned && identifier(id), reject("定时任务工作区身份无效"));
     Ok(project
         .metadata_home
         .join("schedule-authors")
-        .join(format!("{id}.json")))
+        .join(format!("{}.json", storage::digest(id.as_bytes()))))
+}
+
+pub(crate) fn reservation_token(project: &str, kind: &str, family: &str) -> Result<String> {
+    Ok(format!(
+        "schedule:{}",
+        storage::digest(&serde_json::to_vec(&json!([project, kind, family]))?)
+    ))
 }
 fn reservation(project: &AdmissionProject) -> Result<Option<Reservation>> {
     let path = reservation_file(project)?;
@@ -257,14 +252,11 @@ fn reservation(project: &AdmissionProject) -> Result<Option<Reservation>> {
     else {
         return Ok(None);
     };
-    let token = format!(
-        "schedule:{}",
-        storage::digest(&serde_json::to_vec(&json!([
-            project.legacy_project_id,
-            value.family.kind,
-            value.family.id
-        ]))?)
-    );
+    let token = reservation_token(
+        &project.legacy_project_id,
+        &value.family.kind,
+        &value.family.id,
+    )?;
     ensure!(
         value.version == 1
             && value.project_id == project.legacy_project_id
@@ -1853,14 +1845,7 @@ async fn prepare_create<R: AdmissionRpc>(
         kind: "request".into(),
         id: request_id.into(),
     };
-    let token = format!(
-        "schedule:{}",
-        storage::digest(&serde_json::to_vec(&json!([
-            project.legacy_project_id,
-            family.kind,
-            family.id
-        ]))?)
-    );
+    let token = reservation_token(&project.legacy_project_id, &family.kind, &family.id)?;
     let candidate = Reservation {
         version: 1,
         project_id: project.legacy_project_id.clone(),
@@ -1971,6 +1956,30 @@ mod tests {
         let mut status = idle_status();
         status["resources"] = json!([{"kind":"taskPreparation","state":"running","count":1,"preparationId":params["preparationId"]}]);
         status
+    }
+    #[test]
+    fn native_admission_uses_opaque_identity_and_catalog_scratch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut project, _) = fixture(dir.path());
+        // 过渡：到 0.2.0 删。模拟旧 GUI 登记切换到规范项目 ID。
+        project.legacy_project_id = project.registration.project_id.clone();
+        assert_eq!(
+            reservation_file(&project).unwrap(),
+            project.metadata_home.join("schedule-authors").join(format!(
+                "{}.json",
+                storage::digest(project.registration.project_id.as_bytes())
+            ))
+        );
+        project.registration.source = ProjectSource::Cli;
+        let root = &project.registration.workspace;
+        storage::write(&project.metadata_home.join("projects.json"), &json!([{"id":project.registration.project_id,"root":root,"projectless":true,"projectlessRequestId":SCRATCH_ID}])).unwrap();
+        assert!(scratch_root(&project).is_err());
+        storage::write(
+            &project.metadata_home.join("projectless-drafts.json"),
+            &json!({(SCRATCH_ID):{"root":root}}),
+        )
+        .unwrap();
+        assert_eq!(scratch_root(&project).unwrap().as_ref(), Some(root));
     }
     fn fixture(base: &Path) -> (AdmissionProject, Rpc) {
         let workspace = base.join("workspace");

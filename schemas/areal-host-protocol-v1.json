@@ -44938,9 +44938,8 @@
       "properties": {
         "projectId": {
           "type": "string",
-          "pattern": "^[a-f0-9]{24}$",
-          "minLength": 24,
-          "maxLength": 24
+          "minLength": 1,
+          "x-maxUtf8Bytes": 256
         }
       },
       "required": [
@@ -62239,6 +62238,9 @@
     "NativeSessionNames": {
       "type": "object",
       "properties": {
+        "configurationError": {
+          "type": "boolean"
+        },
         "names": {
           "type": "array",
           "items": {
@@ -62277,6 +62279,13 @@
     "NativeResolvedWorkspace": {
       "type": "object",
       "properties": {
+        "projectName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hidden": {
+          "type": "boolean"
+        },
         "projectId": {
           "type": "string",
           "minLength": 1
@@ -65969,6 +65978,9 @@
     "NativeWorkspaceResolveParams": {
       "type": "object",
       "properties": {
+        "canonical": {
+          "type": "boolean"
+        },
         "expectedGeneration": {
           "type": "string",
           "minLength": 1

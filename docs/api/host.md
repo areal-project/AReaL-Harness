@@ -52,13 +52,13 @@ Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均�
 
 ### 本机原生桌面连接
 
-在同 UID 且令牌已验证的 Unix 连接上，客户端用 `hello` 协商 `nativeDesktopV2`。返回的 `ownerNonce` 只对这条父连接有效。后续原生请求携带 `expectedGeneration`，不传 GUI 路径或来源。Host 每代持锁原子发布 `host/auth-binding.json`，凭据助手核对启动 UUID、锁、进程、可执行文件和令牌。本机客户端以此绑定发现 Host。Host 内部的后继与看门狗检查暂时保留 `host/host.json`。
+在同 UID 且令牌已验证的 Unix 连接上，客户端用 `hello` 协商 `nativeDesktopV2`。返回的 `ownerNonce` 只对这条父连接有效。后续原生请求携带 `expectedGeneration`，不传 GUI 路径或来源。Host 每代持锁原子发布 `host/auth-binding.json`，凭据助手核对启动 UUID、锁、进程、可执行文件和令牌。本机客户端以此绑定发现 Host。检查存活状态时以操作系统的锁和进程身份为准。
 
-- `web.ticket` 绑定父连接、允许的原生 Origin 和一次性票据。窗口另绑定 `clientInstanceId`、`windowEpoch` 和规范 `projectId`。重连替换窗口连接，`terminals.settle` 等待原进程清理证明。断线宽限期内可以重新连接。父连接断开或 `web.nativeRevoke` 撤销子票据。嵌入页用 `web.mintSurfaceBootstrap` 指定 `pageOrigin`，再由同一父连接兑换。子页只获限定页面与操作，拒绝 Cookie 和跨 Origin 使用。
+- `web.ticket` 绑定父连接、允许的原生 Origin 和一次性票据。窗口另绑定 `clientInstanceId`、`windowEpoch` 和规范 `projectId`。同窗不同线程各有独立租约，重连只替换原路由的连接。`terminals.settle` 等待原进程清理证明。断线宽限期内可以重新连接。父连接断开或 `web.nativeRevoke` 撤销子票据。嵌入页用 `web.mintSurfaceBootstrap` 指定 `pageOrigin`，再由同一父连接兑换。子页只获限定页面与操作，拒绝 Cookie 和跨 Origin 使用。
 - `providers.revealKey` 校验连接 nonce、供应商 ID 和读取前后的配置版本。生命周期快照用同一连接的 `lifecycle.read` 获取，后续按请求 ID 与桌面代次核对。网页、配对设备和远程网关不能获得这些本机权限。
-- `host.sessionEnv.names` 返回配置引用的环境变量名。用 `host.sessionEnv.replace` 的 `credentials` 一次替换当前连接的内存值，空对象清除，断开即失效。绑定或已撤销的 Vault 槽优先。显式外部配置不继承共享凭据。
-- `host.shellSettings.read` 返回初始快照并订阅本连接。按 generation、revision 消费 `host.shellSettings.changed` 中的 `networkSettings` 和 `hardwareAcceleration`。遇到缺口或重连时重新读取，慢读者可能直接收到带 `resync` 的完整快照。`host.notice` 只投递实时通知。现有 Electron 继续读写原资料库，自动迁移保持关闭。
-- `workspace.resolve` 接收规范项目和可选线程，返回实际执行项目与根目录。窗口侧使用 `side.*`、`workspace.command` 等专用接口。项目登记、资源修改、归档导入和项目外目录写带 `commandId`，丢失响应时用 `native.receipt` 查询原操作，未知结果不可重放。
+- `host.sessionEnv.names` 返回配置引用的环境变量名。解析配置失败时返回空列表和 `configurationError: true`，客户端跳过替换，仍可查看历史并修复设置。多个父连接提供同名变量时，先提供且仍在线的连接优先。用 `host.sessionEnv.replace` 的 `credentials` 一次替换当前连接的内存值，空对象清除，断开即失效。绑定或已撤销的 Vault 槽优先。显式外部配置不继承共享凭据。
+- `host.shellSettings.read` 返回初始快照并订阅本连接。按 generation、revision 消费 `host.shellSettings.changed` 中的 `networkSettings` 和 `hardwareAcceleration`。遇到缺口或重连时重新读取，慢读者可能直接收到带 `resync` 的完整快照。`host.notice` 只投递实时通知。Electron 首次启动缺少 `electron-shell-prefs.json` 时，在窗口创建前从原生工作台资料库读取硬件加速与代理设置。原生资料库不存在时才读取旧资料库，损坏时进入修复流程。
+- `workspace.resolve` 接收规范项目和可选线程，返回实际执行项目与根目录。默认要求目录存在。指定 `canonical: true` 时执行项目必须与请求一致，返回 `hidden` 及可用的 `projectName`，允许目录暂时离线。窗口侧使用 `side.*`、`workspace.command` 等专用接口。项目登记、资源修改、归档导入和项目外目录写带 `commandId`，丢失响应时用 `native.receipt` 查询原操作，未知结果不可重放。
 
 ## 回环 WebSocket 与共享读路径
 
@@ -148,7 +148,7 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 
 `ProjectRegistration` 独立于运行服务描述持久化。字段为 `projectId`、规范绝对路径 `workspace` 与 `dataDir`、`source`、`defaultBinding`。`source` 为 `{kind:"cli"}` 或 `{kind:"gui",profile,legacyProjectId}`。`defaultBinding` 是布尔值，为工作区选择默认登记。`projectId` 是稳定不透明标识，不等同于工作区路径。服务描述保留 service-v1 既有字段，仅在协商后的 Host-aware 契约中增加 Host owner。
 
-普通 GUI 登记要求 `profile` 对应唯一已提交来源，`legacyProjectId` 为 24 位小写十六进制别名。新 GUI 项目的 `dataDir` 必须为该来源的 `<coreHome>/<legacyProjectId>/state`。原导入绑定保留原 Store 路径。同一来源别名不能改绑另一个 Host 项目。Host 在现有项目登记文件中保存新别名，不改原导入 manifest。未知或歧义来源分别返回 `sourceNotFound` 或 `sourceConflict`。
+原生工作台新增项目使用 `cli` 登记和规范项目 ID。状态目录为 `<hostHome>/projects/<sha256(projectId)>/state`。一次性迁移将旧 GUI 来源的 24 位十六进制别名映射到规范 ID，保留已登记的身份。同一来源别名不能改绑其他项目。
 
 `ProjectStatus` 包含 `registration`、`state`、可选 `service` 和 `migration`。可选 `usesSharedModelConfig:boolean` 表示 Host 确认项目使用共享模型配置，客户端读取旧回复时缺省为 false。状态为 `stopped`、`starting`、`ready`、`stopping`、`unavailable` 或 `legacyPending`。迁移记录包含原 `serviceId`、`generation`、存在时的 owner、来源 profile 与阶段。`legacyPending` 不制造 Host owner，也不签发声称受 Host 监督的描述。等待迁移时，客户端原有旧连接可以继续运行。
 

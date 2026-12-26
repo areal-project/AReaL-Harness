@@ -123,6 +123,17 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     let current = Client::connect_at(home.clone()).await.unwrap();
     std::fs::write(&path, &old).unwrap();
     let mut socket = connect(&current).await;
+    let config = home.join("config.toml");
+    let prior = std::fs::read(&config).unwrap();
+    std::fs::write(&config, "[broken").unwrap();
+    let degraded = call(
+        &mut socket,
+        "host.sessionEnv.names",
+        json!({"expectedGeneration":generation}),
+    )
+    .await;
+    assert_eq!(degraded, json!({"names":[],"configurationError":true}));
+    std::fs::write(&config, prior).unwrap();
     let workspace = root.join("workspace");
     std::fs::create_dir(&workspace).unwrap();
     let id = uuid::Uuid::new_v4();
@@ -151,6 +162,14 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     )
     .await;
     assert_eq!(scope["root"], json!(workspace));
+    let canonical = call(
+        &mut socket,
+        "workspace.resolve",
+        json!({"expectedGeneration":generation,"projectId":project,"canonical":true}),
+    )
+    .await;
+    assert_eq!(canonical["hidden"], false);
+    assert_eq!(canonical["projectName"], "workspace");
     let data = call(
         &mut socket,
         "workspace.command",
@@ -221,7 +240,14 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     let active = call(&mut socket, "providers.read", list.clone()).await;
     assert_eq!(active["credentialStates"]["ordinary"], "available");
     assert!(!active.to_string().contains(&secret));
+    let mut second = connect(&client).await;
+    assert_eq!(call(&mut second,"host.sessionEnv.replace",json!({"expectedGeneration":generation,"credentials":{"FIXTURE_MODEL_API_KEY":"second"}})).await["accepted"],true);
     drop(overlay);
+    assert_eq!(
+        call(&mut second, "providers.read", list.clone()).await["credentialStates"]["ordinary"],
+        "available"
+    );
+    drop(second);
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let current = call(&mut socket, "providers.read", list.clone()).await;

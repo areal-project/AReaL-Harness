@@ -317,6 +317,20 @@ pub(crate) fn startup(
     schedules::check_job(home, done["job"].as_str().context("missing job")?)?;
     routes(home)
 }
+// 仅供已核对摘要并持有全部离线锁的显式重置调用。普通启动不能为丢失的数据库补回执。
+pub(crate) fn record_repaired_schedule(home: &Path, db: &mut rusqlite::Connection) -> Result<()> {
+    if !home.join(PLAN).try_exists()? {
+        ensure!(!home.join(DONE).try_exists()?, "cutover plan missing");
+        return Ok(());
+    }
+    read_routes(home)?;
+    let done = disk::read::<Value>(&home.join(DONE))?.context("missing workbench receipt")?;
+    let tx = db.transaction()?;
+    schedules::record_job(&tx, done["job"].as_str().context("missing job")?)?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub(crate) fn routes(
     home: &Path,
 ) -> Result<BTreeMap<String, (ProjectRegistration, ProjectRegistration)>> {

@@ -109,13 +109,13 @@ export async function connectNativeParent(options: {
       }
     };
     await read();
-    const { names } = await client.request("host.sessionEnv.names", {
+    const { names, configurationError } = await client.request("host.sessionEnv.names", {
       expectedGeneration: generation,
     });
     const credentials = Object.fromEntries(
       names.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])),
     );
-    if (Object.keys(credentials).length)
+    if (!configurationError && Object.keys(credentials).length)
       await client.request("host.sessionEnv.replace", {
         expectedGeneration: generation,
         credentials,

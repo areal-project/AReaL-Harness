@@ -166,6 +166,8 @@ impl Projectless {
                 "directory belongs to an existing project"
             );
             allocations.insert(id.into(), Allocation { root, existing });
+            // 首次启动时，草稿预约可能是原生工作台的第一笔写入。
+            storage::private_dir(&home)?;
             storage::write(&path, &allocations)?;
         }
         let allocation = &allocations[id];

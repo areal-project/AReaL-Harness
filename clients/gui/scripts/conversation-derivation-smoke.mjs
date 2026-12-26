@@ -487,7 +487,16 @@ async function readCoreThread(threadId) {
   });
 }
 async function storedThreadIds() {
-  return (await readdir(join(scratch, "core", projectId, "state")))
+  return (
+    await readdir(
+      join(
+        serviceRegistry,
+        "projects",
+        createHash("sha256").update(projectId).digest("hex"),
+        "state",
+      ),
+    )
+  )
     .filter((name) => /^[a-f0-9-]{36}\.json$/i.test(name))
     .map((name) => name.slice(0, -5))
     .sort();

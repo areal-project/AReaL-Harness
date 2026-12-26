@@ -81,6 +81,39 @@ pub(crate) fn commit(tx: Transaction<'_>) -> Result<()> {
 }
 
 impl ScheduleStore {
+    pub(crate) fn check_headers(host_dir: &Path) -> Result<()> {
+        ensure!(
+            !host_dir.join("schedule-repair.pending").try_exists()?,
+            "unfinished schedule repair"
+        );
+        // SQLite 即使只执行 PRAGMA 也可能回收旧 WAL，先排除明显损坏的文件头。
+        for (name, wal) in [("schedules.db", false), ("schedules.db-wal", true)] {
+            let path = host_dir.join(name);
+            if path.try_exists()? && path.metadata()?.len() > 0 {
+                use std::io::Read;
+                let mut header = [0; 32];
+                let mut raw = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(path)?;
+                ensure!(raw.metadata()?.is_file(), "unsafe schedule database");
+                raw.read_exact(&mut header)?;
+                ensure!(
+                    if wal {
+                        matches!(
+                            u32::from_be_bytes(header[..4].try_into()?),
+                            0x377f0682 | 0x377f0683
+                        )
+                    } else {
+                        header.starts_with(b"SQLite format 3\0")
+                    },
+                    "invalid schedule database header"
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn check_files(host_dir: &Path) -> Result<()> {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             match host_dir
@@ -182,35 +215,7 @@ impl ScheduleStore {
             &host_dir.join("schedules.init.lock"),
         )?;
         remaining()?;
-        ensure!(
-            !host_dir.join("schedule-repair.pending").try_exists()?,
-            "unfinished schedule repair"
-        );
-        // SQLite 即使只执行 PRAGMA 也可能回收旧 WAL，先排除明显损坏的文件头。
-        for (name, wal) in [("schedules.db", false), ("schedules.db-wal", true)] {
-            let path = host_dir.join(name);
-            if path.try_exists()? && path.metadata()?.len() > 0 {
-                use std::io::Read;
-                let mut header = [0; 32];
-                let mut raw = fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    .open(path)?;
-                ensure!(raw.metadata()?.is_file(), "unsafe schedule database");
-                raw.read_exact(&mut header)?;
-                ensure!(
-                    if wal {
-                        matches!(
-                            u32::from_be_bytes(header[..4].try_into()?),
-                            0x377f0682 | 0x377f0683
-                        )
-                    } else {
-                        header.starts_with(b"SQLite format 3\0")
-                    },
-                    "invalid schedule database header"
-                );
-            }
-        }
+        Self::check_headers(host_dir)?;
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)

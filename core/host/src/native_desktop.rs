@@ -7,7 +7,7 @@ use tokio::sync::broadcast;
 pub(super) struct Desktop {
     parents: RefCell<BTreeSet<String>>,
     lifecycle: RefCell<BTreeMap<String, (String, Value)>>,
-    overlay: RefCell<Option<Overlay>>,
+    overlays: RefCell<Vec<Overlay>>,
     events: RefCell<Option<broadcast::Sender<Value>>>,
     revision: Cell<u64>,
     snapshot: RefCell<Option<Value>>,
@@ -27,15 +27,21 @@ impl Desktop {
     pub(super) fn disconnect(&self, id: &str) {
         self.parents.borrow_mut().remove(id);
         self.lifecycle.borrow_mut().remove(id);
-        self.overlay.borrow_mut().take_if(|v| v.owner == id);
+        self.overlays.borrow_mut().retain(|v| v.owner != id);
     }
     pub(super) fn credentials(&self, source: &str) -> BTreeMap<String, String> {
-        self.overlay
+        // 同名变量沿用首个仍在线的提供方，断开后才切换到下一位。
+        let mut merged = BTreeMap::new();
+        for overlay in self
+            .overlays
             .borrow()
-            .as_ref()
-            .filter(|v| v.source == source && self.parent(&v.owner))
-            .map(|v| v.values.clone())
-            .unwrap_or_default()
+            .iter()
+            .rev()
+            .filter(|v| v.source == source)
+        {
+            merged.extend(overlay.values.clone());
+        }
+        merged
     }
     fn replace(&self, host: &Host, owner: &str, source: &str, params: &Value) -> Result<Value> {
         ensure!(self.parent(owner), "FORBIDDEN");
@@ -51,16 +57,22 @@ impl Desktop {
                 && !v.contains('\0')),
             "INVALID_PARAMS"
         );
-        let mut overlay = self.overlay.borrow_mut();
-        ensure!(
-            overlay.as_ref().is_none_or(|v| v.owner == owner),
-            "FORBIDDEN"
-        );
-        *overlay = (!values.is_empty()).then(|| Overlay {
-            owner: owner.into(),
-            source: source.into(),
-            values,
-        });
+        let mut overlays = self.overlays.borrow_mut();
+        if values.is_empty() {
+            overlays.retain(|v| v.owner != owner);
+        } else {
+            let next = Overlay {
+                owner: owner.into(),
+                source: source.into(),
+                values,
+            };
+            if let Some(current) = overlays.iter_mut().find(|v| v.owner == owner) {
+                *current = next;
+            } else {
+                overlays.push(next);
+            }
+        }
+        drop(overlays);
         host.changed();
         Ok(json!({"accepted":true}))
     }
@@ -157,7 +169,18 @@ pub(super) async fn request(
             return Ok(snapshot);
         }
         "host.sessionEnv.names" => {
-            return Ok(json!({"names":overlay_names(&project_inputs::options(host,&source)?)?}));
+            ensure!(params.is_empty(), "INVALID_PARAMS");
+            return match overlay_names(&project_inputs::options(host, &source)?) {
+                Ok(names) => Ok(json!({"names":names})),
+                Err(error)
+                    if error
+                        .downcast_ref::<areal_config::ConfigError>()
+                        .is_some_and(|e| e.kind != areal_config::ConfigErrorKind::Io) =>
+                {
+                    Ok(json!({"names":[],"configurationError":true}))
+                }
+                Err(error) => Err(error),
+            };
         }
         "host.sessionEnv.replace" => {
             ensure!(params.len() == 1, "INVALID_PARAMS");
@@ -261,6 +284,49 @@ pub(super) async fn gateway(
     let source = source(host)?;
     let wb = &host.gateway.workbench;
     ensure!(p.is_object() && p.get("sourceId").is_none(), "FORBIDDEN");
+    if method == "workspace.resolve" {
+        // 两个入口都已核验并剥离代际，在转换别名前按同一线协议拒绝多余字段。
+        p["expectedGeneration"] = json!(host.identity.generation);
+        let input: areal_protocol::host::NativeWorkspaceResolveParams =
+            serde_json::from_value(p).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
+        ensure!(
+            !input.project_id.is_empty() && input.thread_id.as_ref().is_none_or(|s| !s.is_empty()),
+            "INVALID_PARAMS"
+        );
+        let alias = workbench_route::backend_project_alias(host, &source, &input.project_id)?;
+        let mut request = json!({"projectId":alias});
+        if let Some(thread) = input.thread_id {
+            request["threadId"] = json!(thread);
+        }
+        let scope =
+            session_commands::resolve_project_scope(host, &source, &request, true, false).await?;
+        let mut result = json!({"root":scope.workspace,"projectId":input.project_id,"executionProjectId":scope.canonical_id,"generation":host.identity.generation});
+        if input.canonical == Some(true) {
+            ensure!(scope.canonical_id == input.project_id, "FORBIDDEN");
+            let library = library_store::read_source(host, &source)?;
+            let item = &library["projects"][&alias];
+            result["hidden"] = json!(item["hidden"] == true);
+            if let Some(title) = item["title"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .or_else(|| {
+                    scope
+                        .workspace
+                        .file_name()?
+                        .to_str()
+                        .filter(|v| !v.is_empty())
+                })
+            {
+                result["projectName"] = json!(title);
+            }
+        } else {
+            ensure!(
+                tokio::fs::metadata(&scope.workspace).await?.is_dir(),
+                "RESOURCE_UNAVAILABLE"
+            );
+        }
+        return Ok(result);
+    }
     let command = p.as_object_mut().unwrap().remove("commandId");
     if method == "native.receipt" {
         let id = command
@@ -290,17 +356,6 @@ pub(super) async fn gateway(
         if let Some(id) = p[key].as_str() {
             p[key] = json!(workbench_route::backend_project_alias(host, &source, id)?);
         }
-    }
-    if method == "workspace.resolve" {
-        ensure!(
-            p.get("threadId")
-                .is_none_or(|v| v.as_str().is_some_and(|s| !s.is_empty())),
-            "INVALID_PARAMS"
-        );
-        let scope = session_commands::resolve_project_scope(host, &source, &p, true, false).await?;
-        return Ok(
-            json!({"root":scope.workspace,"projectId":target,"executionProjectId":scope.canonical_id,"generation":host.identity.generation}),
-        );
     }
     if let Some(op) = method.strip_prefix("side.") {
         ensure!(

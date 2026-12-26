@@ -889,3 +889,49 @@ fn offline_cutover_requires_confirmation_and_never_starts_host() {
     assert!(!home.join("host/host.json").exists());
     assert!(core.join("library.json").exists());
 }
+
+#[test]
+fn native_cutover_isolates_home_and_canonicalizes_profile() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().canonicalize().unwrap();
+    let link = root.join("tmp");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    let profile = root.join("selected");
+    let fake = root.join("user");
+    for dir in [
+        profile.clone(),
+        fake.join("Library/Application Support/AReaL Harness GUI"),
+    ] {
+        let core = dir.join("areal-core");
+        storage::private_dir(&core).unwrap();
+        storage::write(&core.join("library.json"), &json!({"settings":{}})).unwrap();
+    }
+    let home = link.join("isolated");
+    storage::private_dir(&root.join("isolated")).unwrap();
+    let invoke = |args: &[&str]| {
+        let output = host_command(&home)
+            .env("HOME", &fake)
+            .env_remove("AREAL_CORE_HOME")
+            .env_remove("AREAL_GUI_USER_DATA")
+            .arg("cutover-workbench")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(invoke(&["--list"])["sources"], json!([]));
+    let result = invoke(&[
+        "--source",
+        link.join("selected").to_str().unwrap(),
+        "--confirm",
+    ]);
+    assert_eq!(result["phase"], "committed");
+    assert_eq!(result["deletionEligible"], true);
+    assert!(home.join("workbench/native/library.json").is_file());
+}

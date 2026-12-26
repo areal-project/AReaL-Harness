@@ -841,6 +841,7 @@ impl WorkbenchOwner {
         }
         selected.context("sourceConflict: committed source profile missing")
     }
+    #[cfg(test)]
     pub(crate) fn navigation_source_id(&self, profile: &Path) -> Result<Option<String>> {
         if let Some(owner) = self.committed_owner()? {
             let done: Value = storage::read(&self.home.join("host/cutover-v2.json"))?;

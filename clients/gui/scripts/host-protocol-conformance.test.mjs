@@ -263,6 +263,22 @@ test("local native notice has a bounded logical target and body", () => {
   conforms(ref, envelope({ ...notice, requestBody: "private" }), false);
 });
 
+test("workspace resolution and degraded configuration follow the native wire contract", () => {
+  const params = { expectedGeneration: randomUUID(), projectId: "project", canonical: true };
+  conforms("#/$defs/NativeWorkspaceResolveParams", params);
+  conforms("#/$defs/NativeWorkspaceResolveParams", { ...params, canonical: "true" }, false);
+  conforms("#/$defs/NativeWorkspaceResolveParams", { ...params, extra: true }, false);
+  conforms("#/$defs/NativeResolvedWorkspace", {
+    projectId: "project",
+    executionProjectId: "project",
+    generation: params.expectedGeneration,
+    root: "/checkout",
+    projectName: "Custom",
+    hidden: true,
+  });
+  conforms("#/$defs/NativeSessionNames", { names: [], configurationError: true });
+});
+
 if (!process.env.RC12_TLS_HOME) {
   test("Host protocol conformance uses isolated Relay TLS roots", async () => {
     await runWithIsolatedCA(import.meta.filename);

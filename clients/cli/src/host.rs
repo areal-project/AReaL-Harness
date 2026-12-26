@@ -1,5 +1,5 @@
 mod paths;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use areal_host::lifecycle::{self, Command, Intent};
 use areal_host::{Client, ResolveProject, StopStrategy};
 use clap::{Subcommand, ValueEnum};
@@ -689,29 +689,27 @@ fn stop_client(client: Client) -> Client {
 }
 
 fn cutover(list: bool, source: Option<String>) -> Result<serde_json::Value> {
-    use std::path::PathBuf;
-    let home = areal_local_service::home()?;
-    let mut roots = vec![];
-    let declared = std::env::var_os("AREAL_GUI_USER_DATA").map(PathBuf::from);
-    let default =
-        std::env::home_dir().map(|h| h.join("Library/Application Support/AReaL Harness GUI"));
-    for profile in declared.iter().chain(default.iter()) {
-        roots.push((profile.clone(), profile.join("areal-core")));
-    }
-    if let Some(core) = std::env::var_os("AREAL_CORE_HOME").map(PathBuf::from) {
-        let profile = declared
-            .or(default)
-            .unwrap_or_else(|| core.join(".profile"));
-        roots.push((profile, core));
-    }
-    let source = source.inspect(|s| {
-        let path = PathBuf::from(s);
-        if path.is_absolute()
-            && path.file_name().is_some_and(|name| name == "areal-core")
-            && let Some(profile) = path.parent()
-        {
-            roots.push((profile.to_owned(), path.clone()));
+    use areal_local_service::storage::canonical_pending;
+    let home = canonical_pending(&areal_local_service::home()?)?;
+    let mut roots = areal_host::workbench_cutover::profile_roots(&home)?;
+    let mut source = source;
+    if let Some(value) = &mut source {
+        let path = std::path::Path::new(value);
+        if path.is_absolute() {
+            let path = canonical_pending(path)?;
+            if !roots
+                .iter()
+                .any(|(profile, root)| *profile == path || *root == path)
+            {
+                let profile = if path.file_name().is_some_and(|name| name == "areal-core") {
+                    path.parent().context("missing GUI profile")?
+                } else {
+                    &path
+                };
+                roots.push((profile.to_owned(), profile.join("areal-core")));
+            }
+            *value = path.to_str().context("invalid cutover source")?.into();
         }
-    });
+    }
     areal_host::workbench_cutover::offline(&home, &roots, source.as_deref(), list)
 }

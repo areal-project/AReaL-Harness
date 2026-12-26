@@ -114,6 +114,16 @@ impl Plan {
         ensure!(found.next().is_none(), "ambiguous alias {id}");
         Ok(r.new.project_id.clone())
     }
+    fn thread_key(&self, key: &str) -> Result<Option<String>> {
+        let Some((alias, rest)) = key.split_once(':') else {
+            return Ok(Some(key.into()));
+        };
+        if self.quarantine.aliases.contains(alias) {
+            return Ok(None);
+        }
+        Ok(Some(format!("{}:{rest}", self.canonical(alias)?)))
+    }
+
     fn project_fields(&self, row: &mut Value, keys: &[&str]) -> Result<()> {
         for key in keys {
             if let Some(id) = row[*key].as_str() {
@@ -130,6 +140,96 @@ impl Plan {
             return Ok(false);
         };
         let blocked = |name: &str| self.quarantine.aliases.contains(name);
+        if rel.extension().is_some_and(|e| e == "json")
+            && let Some(dir @ ("schedule-authors" | "workspace-authors" | "thread-owners")) =
+                rel.parent().and_then(Path::to_str)
+        {
+            let mut row: Value = disk::read(src)?.context("missing owner")?;
+            let stem = rel
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .context("invalid owner name")?;
+            let alias = if dir == "thread-owners" {
+                stem
+            } else {
+                row["projectId"].as_str().context("missing owner project")?
+            };
+            if blocked(alias) {
+                return Ok(true);
+            }
+            let id = self.canonical(alias)?;
+            let target = if dir == "workspace-authors" {
+                // 目录索引按真实路径散列。独占家庭的 sessionId 必须和迁移后的预约令牌一致。
+                if let Some(token) = row["sessionId"]
+                    .as_str()
+                    .filter(|s| s.starts_with("schedule:"))
+                {
+                    ensure!(
+                        Path::new(alias).file_name().and_then(|s| s.to_str()) == Some(alias),
+                        "invalid author alias"
+                    );
+                    let file = source
+                        .root
+                        .join("schedule-authors")
+                        .join(format!("{alias}.json"));
+                    let reservation = disk::read::<Value>(&file)?.unwrap_or_default();
+                    let (kind, family) = if reservation.is_null() {
+                        (
+                            "request",
+                            row["requestId"]
+                                .as_str()
+                                .context("missing author request")?,
+                        )
+                    } else {
+                        ensure!(
+                            reservation["projectId"] == alias && reservation["token"] == token,
+                            "inconsistent schedule author"
+                        );
+                        (
+                            reservation["family"]["kind"]
+                                .as_str()
+                                .context("missing family kind")?,
+                            reservation["family"]["id"]
+                                .as_str()
+                                .context("missing family id")?,
+                        )
+                    };
+                    ensure!(
+                        crate::schedule_admission::reservation_token(alias, kind, family)? == token,
+                        "invalid author token"
+                    );
+                    row["sessionId"] = json!(crate::schedule_admission::reservation_token(
+                        &id, kind, family
+                    )?);
+                }
+                dst.to_owned()
+            } else {
+                if dir == "schedule-authors" {
+                    ensure!(stem == alias, "invalid reservation owner");
+                    let kind = row["family"]["kind"]
+                        .as_str()
+                        .context("missing family kind")?;
+                    let family = row["family"]["id"].as_str().context("missing family id")?;
+                    ensure!(
+                        row["token"]
+                            == crate::schedule_admission::reservation_token(alias, kind, family)?,
+                        "invalid reservation token"
+                    );
+                    row["token"] = json!(crate::schedule_admission::reservation_token(
+                        &id, kind, family
+                    )?);
+                }
+                dst.with_file_name(format!("{}.json", storage::digest(id.as_bytes())))
+            };
+            if dir != "thread-owners" {
+                row["projectId"] = json!(id);
+            }
+            if disk::read::<Value>(&target)?.is_some_and(|existing| existing != row) {
+                self.conflicts.insert(target.clone());
+            }
+            self.edit(target, Some(row), "catalog")?;
+            return Ok(true);
+        }
         if ["thread-owners", "task-owners"]
             .iter()
             .any(|dir| rel.parent() == Some(Path::new(dir)))
@@ -203,14 +303,33 @@ impl Plan {
                 }
             }
             if let Some(threads) = v.get_mut("threads").and_then(Value::as_object_mut) {
-                threads.retain(|key, row| {
-                    !blocked(key.split(':').next().unwrap_or(key)) && !depends(row)
-                });
-                for row in threads.values_mut() {
+                for (key, mut row) in std::mem::take(threads) {
+                    let Some(key) = self.thread_key(&key)? else {
+                        continue;
+                    };
+                    if depends(&row) {
+                        continue;
+                    }
                     self.project_fields(
-                        row,
+                        &mut row,
                         &["projectId", "executionProjectId", "logicalProjectId"],
                     )?;
+                    ensure!(
+                        threads.insert(key, row).is_none(),
+                        "conflicting thread entries"
+                    );
+                }
+            }
+            if let Some(order) = v
+                .get_mut("sidebarThreadOrder")
+                .and_then(Value::as_array_mut)
+            {
+                for key in std::mem::take(order) {
+                    if let Some(key) =
+                        self.thread_key(key.as_str().context("invalid thread order")?)?
+                    {
+                        order.push(json!(key));
+                    }
                 }
             }
         }

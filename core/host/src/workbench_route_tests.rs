@@ -3037,7 +3037,7 @@ async fn native_gui_terminal_uses_its_window_and_original_process_receipt() {
         storage::write(&service.auth_file,&json!({"principals":[{"id":"desktop-owner","token":"synthetic-terminal-token"}]})).unwrap();
         {let mut slots=host.slots.borrow_mut();let slot=slots.get_mut(&registration.project_id).unwrap();slot.state="ready".into();slot.service=Some(service.clone());let(writer,lifetime)=areal_local_service::OwnerLifetime::pair().unwrap();slot.writer=Some(writer);slot.lifetime=Some(Rc::new(lifetime));}
         let home=super::super::library_store::source_home(&host,&source).unwrap();
-        storage::private_dir(&home.join("thread-owners")).unwrap();storage::write(&home.join("thread-owners").join(format!("{alias}.json")),&json!(["terminal-thread"])).unwrap();
+        storage::private_dir(&home.join("thread-owners")).unwrap();storage::write(&super::super::session_commands::thread_owner_file(&home,&alias),&json!(["terminal-thread"])).unwrap();
 
         let calls=Rc::new(RefCell::new(Vec::<Value>::new()));let recorded=calls.clone();let remote_cwd=workspace.clone();
         let core=tokio::task::spawn_local(async move {

@@ -450,14 +450,10 @@ pub(super) async fn thread_project(
     let shell = host.read_models.shell(host).await?;
     for row in &rows {
         let alias = row["id"].as_str().unwrap();
-        let indexed = if alias.len() == 24 && alias.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            storage::read_optional::<Vec<String>>(
-                &home.join("thread-owners").join(format!("{alias}.json")),
-            )?
-            .is_some_and(|ids| ids.iter().any(|id| id == thread))
-        } else {
-            false
-        };
+        let indexed = storage::read_optional::<Vec<String>>(
+            &super::session_commands::thread_owner_file(&home, alias),
+        )?
+        .is_some_and(|ids| ids.iter().any(|id| id == thread));
         let cached = library["projects"][alias]["navigationSummaries"]
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item["id"] == thread));

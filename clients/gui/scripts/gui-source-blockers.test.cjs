@@ -28,6 +28,23 @@ test("the native parent seeds only bootstrap preferences and overlays only reque
       httpProxyCaCertPath: "/ca.pem",
     },
   };
+  const old = join(profile, "areal-core");
+  await mkdir(old);
+  await writeFile(
+    join(old, "library.json"),
+    JSON.stringify({
+      settings: { hardwareAcceleration: false, ...snapshot.networkSettings, unrelated: "discard" },
+    }),
+    { mode: 0o600 },
+  );
+  const seeded = readShellPreferences(profile);
+  assert.equal(seeded.hardwareAcceleration, false);
+  assert.equal(seeded.httpProxy, snapshot.networkSettings.httpProxy);
+  assert.equal(seeded.httpProxyCaCertPath, "/ca.pem");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), {
+    hardwareAcceleration: false,
+    networkSettings: snapshot.networkSettings,
+  });
   const client = {
     generation,
     close() {},
@@ -168,4 +185,30 @@ test("native source preparation uses the attached staged Host executable", async
   await assert.rejects(legacyOwner.authoritativeExecutable(packagedBinary), {
     code: "HOST_IDENTITY_CHANGED",
   });
+});
+
+test("pre-ready bootstrap prefers native, rejects unreadable sources and seeds only once", async (t) => {
+  const profile = await mkdtemp(join(tmpdir(), "shell-bootstrap-"));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const home = join(profile, "host");
+  const native = join(home, "workbench", "native");
+  const old = join(profile, "areal-core");
+  await mkdir(native, { recursive: true });
+  await mkdir(old);
+  const file = join(native, "library.json");
+  await writeFile(join(old, "library.json"), "{}", { mode: 0o600 });
+  await symlink(join(old, "library.json"), file);
+  assert.throws(() => readShellPreferences(profile, home));
+  await rm(file);
+  await writeFile(file, "{", { mode: 0o600 });
+  assert.throws(() => readShellPreferences(profile, home));
+  await writeFile(
+    file,
+    JSON.stringify({
+      settings: { hardwareAcceleration: false, httpProxy: "http://native.invalid:8080" },
+    }),
+  );
+  assert.equal(readShellPreferences(profile, home).hardwareAcceleration, false);
+  await writeFile(file, "{");
+  assert.equal(readShellPreferences(profile, home).httpProxy, "http://native.invalid:8080");
 });

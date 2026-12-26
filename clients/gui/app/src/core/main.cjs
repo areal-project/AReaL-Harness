@@ -77,7 +77,7 @@ function startDesktop() {
   /** @type {unknown} */
   let settingsError;
   try {
-    startupSettings = readShellPreferences(app.getPath("userData"));
+    startupSettings = readShellPreferences(app.getPath("userData"), cfg.hostHome(app));
     if (startupSettings.hardwareAcceleration === false) app.disableHardwareAcceleration();
   } catch (error) {
     settingsError = error;
@@ -317,7 +317,7 @@ function startDesktop() {
     // 优先重读本机启动偏好（支持用户就地修复配置文件或 CA 证书后立刻生效），
     // 若磁盘文件仍不可读，仅当 Host 已返回经验证的权威网络配置时才允许放行。
     try {
-      const diskSettings = readShellPreferences(app.getPath("userData"));
+      const diskSettings = readShellPreferences(app.getPath("userData"), cfg.hostHome(app));
       settingsError = undefined;
       appliedNetworkPolicyKey = JSON.stringify({
         httpProxy: diskSettings?.httpProxy ?? "",

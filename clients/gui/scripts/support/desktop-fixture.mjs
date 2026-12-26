@@ -115,7 +115,8 @@ export async function chooseFixtureProject(page) {
   const root = await page.evaluate(() => window.arealDesktop.chooseProjectDirectory());
   assert.ok(root, "Expected a selected project directory");
   const { projectId } = await fixtureWorkbench(page, "worktree.project.add", { root });
-  assert.match(projectId, /^[a-f0-9]{24}$/);
+  assert.equal(typeof projectId, "string");
+  assert.ok(projectId.length > 0 && Buffer.byteLength(projectId) <= 256);
   return projectId;
 }
 
