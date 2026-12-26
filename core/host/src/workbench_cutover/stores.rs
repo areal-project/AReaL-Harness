@@ -75,7 +75,8 @@ impl Route {
         } else if self.old.data_dir != self.new.data_dir {
             ensure!(
                 disk::directory(&self.old.data_dir)?.is_none()
-                    && disk::directory(&self.new.data_dir)?.is_none(),
+                    && disk::directory(&self.new.data_dir)?
+                        .is_none_or(|pin| Some(pin) == self.staged),
                 "unopened Store appeared during cutover"
             );
         }
@@ -99,7 +100,8 @@ impl Plan {
         for i in 0..self.routes.len() {
             let r = &self.routes[i];
             r.source_valid()?;
-            if r.store.is_none() {
+            // 已跟踪的目录须在登记发布前固定未打开项目的锁，沿用相同的暂存与切换流程。
+            if r.store.is_none() && !manifest::tracked(&self.home)? {
                 continue;
             }
             if r.old.data_dir == r.new.data_dir {
@@ -133,7 +135,9 @@ impl Plan {
                 self.save()?;
                 checkpoint("copying");
                 let r = &self.routes[i];
-                if let Err(e) = r.store.as_ref().unwrap().copy(&r.old.data_dir, &stage) {
+                if let Some(tree) = &r.store
+                    && let Err(e) = tree.copy(&r.old.data_dir, &stage)
+                {
                     if disk::directory(&stage)? == Some(pin) {
                         disk::clean(&stage)?;
                     }
@@ -179,7 +183,7 @@ impl Plan {
     pub(super) fn switch(&mut self, locks: &mut disk::Locks) -> Result<()> {
         for r in &self.routes {
             r.source_valid()?;
-            if r.store.is_some() && r.old.data_dir != r.new.data_dir {
+            if r.staged.is_some() && r.old.data_dir != r.new.data_dir {
                 let path = r.target()?;
                 if path != r.new.data_dir {
                     locks.verify()?;

@@ -1,7 +1,7 @@
 //! 持有 Host 锁、尚未发布控制端点时执行一次；已提交的启动只校验 Host 内部回执。
 use crate::{ProjectRegistration, ProjectSource};
 use anyhow::{Context, Result, bail, ensure};
-use areal_local_service::storage;
+use areal_local_service::{inventory as manifest, storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -200,7 +200,20 @@ impl Plan {
         schedules::verify(self)?;
         self.switch(&mut locks)?;
         self.check(&locks)?;
-        self.publish(true)?;
+        let update = |v: &mut manifest::Inventory| self.update_inventory(v);
+        if self.phase == Phase::StoresSwitched && manifest::pending_matches(&self.home, update)? {
+            self.publish(true)?;
+            manifest::recover(&self.home)?;
+        } else {
+            manifest::change(&self.home, update, || self.publish(true))?;
+        }
+        if manifest::tracked(&self.home)? {
+            let loaded = manifest::load(&self.home)?;
+            for r in &self.routes {
+                loaded.verify_registration(&json!(r.new))?;
+            }
+        }
+        checkpoint("inventory-published");
         self.check(&locks)?;
         schedules::verify(self)?;
         self.advance(Phase::Committed)?;
@@ -222,7 +235,26 @@ pub fn offline(
     if list {
         return inventory::list(home, roots);
     }
-    execute(home, roots, selection, disk::Locks::host(home)?)
+    let locks = disk::Locks::host(home)?;
+    check_inventory(home).context("inventoryUnverifiable")?;
+    execute(home, roots, selection, locks)
+}
+
+// 部分登记已写入时两代清单都不匹配磁盘。仅允许原作业在重新取得全部锁后续写。
+pub(crate) fn check_inventory(home: &Path) -> Result<()> {
+    if manifest::tracked(home)? {
+        if !home.join(DONE).try_exists()?
+            && let Some(plan) = disk::read::<Plan>(&home.join(PLAN))?
+            && plan.home == home
+            && plan.phase == Phase::StoresSwitched
+            && manifest::pending_matches(home, |v| plan.update_inventory(v))?
+        {
+            return Ok(());
+        }
+        manifest::recover(home)?;
+        manifest::load(home)?;
+    }
+    Ok(())
 }
 
 pub fn profile_roots(home: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {

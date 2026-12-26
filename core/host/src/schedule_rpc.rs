@@ -170,7 +170,8 @@ impl Host {
                     let r = &slots.get(&project).context("FORBIDDEN")?.registration;
                     (r.data_dir.clone(), r.workspace.clone())
                 };
-                let history = areal_engine::PersistedConversation::read(&data, &work, &thread)?;
+                let history =
+                    areal_engine::PersistedConversation::read_live(&data, &work, &thread)?;
                 // 只投影本次 Goal 的公开回答，不能泄漏同线程其他运行、推理或配置。
                 let mut messages = Vec::new();
                 for turn in &history.thread().turns {

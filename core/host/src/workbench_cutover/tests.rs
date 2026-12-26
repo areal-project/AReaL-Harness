@@ -312,7 +312,7 @@ fn crash_resume() -> Result<()> {
         )?;
         bail!("boundary not reached")
     }
-    for point in [
+    for (point, tracked) in [
         "before-plan",
         "Planned",
         "copying",
@@ -351,8 +351,48 @@ fn crash_resume() -> Result<()> {
         "Committed",
         "before-marker",
         "marker",
-    ] {
+    ]
+    .into_iter()
+    .map(|p| (p, false))
+    .chain(
+        [
+            "StoresSwitched",
+            "before-registration",
+            "registration",
+            "inventory-published",
+            "Committed",
+        ]
+        .into_iter()
+        .map(|p| (p, true)),
+    ) {
         let f = Fixture::new()?;
+        let manifest_path = f.home.join("host/inventory-manifest.json");
+        let mut before = Value::Null;
+        if tracked {
+            let _locks = disk::Locks::host(&f.home)?;
+            disk::save(
+                &f.root.join("projects.json"),
+                &json!([{"id":"unopened","root":f.r.workspace}]),
+            )?;
+            disk::save(
+                &f.home.join("host/stop.json"),
+                &json!({"requestId":"stop","state":"completed"}),
+            )?;
+            disk::save(
+                &f.home.join("host/service-run.json"),
+                &json!({"acknowledgedStopRequestId":"prior","crashLoopStopped":true}),
+            )?;
+            disk::save(
+                &f.home.join("runtime-selector.json"),
+                &json!({"channel":"test"}),
+            )?;
+            let records = storage::json_records(&f.home.join("host/projects"), false)?
+                .iter()
+                .map(|p| Ok((storage::read(p)?, true)))
+                .collect::<Result<Vec<_>>>()?;
+            manifest::initialize(&f.home, &records)?;
+            before = storage::read(&manifest_path)?;
+        }
         let output = Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
@@ -369,7 +409,30 @@ fn crash_resume() -> Result<()> {
             "{point} {err}"
         );
         assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+        if tracked && point == "registration" {
+            let lock = storage::open_private(&f.home.join("host.lock"), false)?;
+            fs2::FileExt::try_lock_exclusive(&lock)?;
+            assert!(manifest::load(&f.home).is_err());
+            assert!(manifest::recover(&f.home).is_err());
+            check_inventory(&f.home)?;
+            activate(&f.home, &lock)?;
+        }
         f.verify().with_context(|| format!("resume {point}"))?;
+        if tracked {
+            let loaded = manifest::load(&f.home)?;
+            assert_eq!(loaded.publication_generation, 2);
+            assert_eq!(loaded.count(), 3);
+            let after: Value = storage::read(&manifest_path)?;
+            for field in [
+                "completed_stop",
+                "acknowledged_stop",
+                "crash_loop_stopped",
+                "selector_digest",
+            ] {
+                assert!(!before[field].is_null());
+                assert_eq!(before[field], after[field]);
+            }
+        }
     }
     Ok(())
 }

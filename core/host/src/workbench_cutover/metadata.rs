@@ -221,6 +221,16 @@ impl Plan {
         }
         self.edit(launch, Some(v), "launch")
     }
+    pub(super) fn update_inventory(&self, inventory: &mut manifest::Inventory) -> Result<()> {
+        for id in &self.quarantine.projects {
+            inventory.quarantine_project(id);
+        }
+        for r in &self.routes {
+            inventory.cutover_project(&self.home, &json!(r.old), &json!(r.new))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare(&mut self) -> Result<()> {
         if let Some(src) = self.source.clone() {
             for path in disk::entries(&src.root)? {
@@ -264,6 +274,21 @@ impl Plan {
             }
             self.suppressions(&src)?;
             self.ownership(&src)?;
+        }
+        // 先持久保存原登记供审计，再随同批登记退出活动目录。两步都由计划校验并可续写。
+        for id in self.quarantine.projects.clone() {
+            let name = format!("{}.json", storage::digest(id.as_bytes()));
+            let path = self.home.join("host/projects").join(&name);
+            if let Some(record) = disk::read::<Value>(&path)? {
+                ensure!(record["projectId"] == id);
+                let archive = self.home.join("host/quarantined-projects").join(name);
+                ensure!(
+                    disk::stamp(&archive)?.is_none(),
+                    "existing quarantine record"
+                );
+                self.edit(archive, Some(record), "quarantine")?;
+                self.edit(path, None, "registration")?;
+            }
         }
         let mut identities = vec![];
         for i in 0..self.routes.len() {

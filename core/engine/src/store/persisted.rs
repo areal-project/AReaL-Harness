@@ -15,6 +15,10 @@ use std::{
 
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 
+#[derive(Debug, thiserror::Error)]
+#[error("snapshot changed during read")]
+struct SnapshotChanged;
+
 pub struct PersistedConversation {
     thread: Thread,
     digest: String,
@@ -71,7 +75,7 @@ pub(super) fn read_file(root: &Path, relative: &Path, maximum: usize) -> Result<
         bytes.len() <= maximum
             && stamp(&file.metadata()?) == stamp(&before)
             && stamp(&std::fs::symlink_metadata(&path)?) == stamp(&before),
-        "snapshot changed during read"
+        SnapshotChanged
     );
     Ok(bytes)
 }
@@ -98,6 +102,17 @@ pub(crate) fn canonical_history_workspace(path: &Path) -> Result<PathBuf> {
 }
 
 impl PersistedConversation {
+    /// 活跃线程可能正在原子替换快照。仅在文件印记变化时从头重读，仍逐次校验路径和归属。
+    pub fn read_live(root: &Path, workspace: &Path, id: &str) -> Result<Self> {
+        for _ in 0..2 {
+            match Self::read(root, workspace, id) {
+                Err(e) if e.is::<SnapshotChanged>() => continue,
+                result => return result,
+            }
+        }
+        Self::read(root, workspace, id)
+    }
+
     pub fn read(root: &Path, workspace: &Path, id: &str) -> Result<Self> {
         ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
         let bytes = read_file(root, Path::new(&format!("{id}.json")), MAX_BYTES)?;
