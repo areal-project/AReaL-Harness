@@ -173,6 +173,7 @@ export async function nativeHostFixture(
   {
     config,
     deferNative = false,
+    isolateUserSkills = false,
     expectedUnknownSettlement,
     caseRoot,
     tlsHome = process.env.RC12_TLS_HOME,
@@ -239,6 +240,7 @@ export async function nativeHostFixture(
           ? { TMPDIR: root, AREAL_CORE_BIN: binary, SSL_CERT_DIR: join(root, "certs") }
           : {}),
         ...(tlsHome ? { SSL_CERT_FILE: join(tlsHome, "ca.pem") } : {}),
+        ...(isolateUserSkills ? { AREAL_CORE_USER_HOME: root } : {}),
         AREAL_HARNESS_HOME: home,
         AREAL_HARNESS_SERVICE_HOME: home,
       },
