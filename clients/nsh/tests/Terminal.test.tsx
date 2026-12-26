@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { WindowFocusGuard } from "../app-shell/focusGuard";
+import { WindowFocusGuard } from "../shared/focusGuard";
 import {
     InputQueue,
     Output,

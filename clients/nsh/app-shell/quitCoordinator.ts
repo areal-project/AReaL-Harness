@@ -1,5 +1,6 @@
 // 共享 4,000ms 退出协调器：暂停并落盘草稿、900ms 有界排空 window_terminals、100% 保留独立 areal-host，并协商 stopDiagnosticsV1。
-import { restartDiagnostic, type StopDiagnostic } from "./hostRestart";
+import { restartDiagnostic, type StopDiagnostic } from "../shared/stopDiagnostic";
+import { drainAppTerminals } from "../shared/terminalDrain";
 
 export const QUIT_TOTAL_BUDGET_MS = 4000;
 export const TERMINAL_DRAIN_BUDGET_MS = 900;
@@ -195,19 +196,11 @@ export function createQuitCoordinator(deps: QuitCoordinatorDeps = {}) {
 
 // 进程级共享注册表，供 App.tsx 退出协调器与 AppShell/TerminalPane/Composer 协作。
 const globalDraftFlushers = new Set<() => Promise<void> | void>();
-const globalTerminalDrainers = new Set<() => Promise<void> | void>();
 
 export function registerAppDraftFlusher(fn: () => Promise<void> | void): () => void {
   globalDraftFlushers.add(fn);
   return () => {
     globalDraftFlushers.delete(fn);
-  };
-}
-
-export function registerAppTerminalDrain(fn: () => Promise<void> | void): () => void {
-  globalTerminalDrainers.add(fn);
-  return () => {
-    globalTerminalDrainers.delete(fn);
   };
 }
 
@@ -218,8 +211,6 @@ export function createAppQuitCoordinator(deps: QuitCoordinatorDeps = {}) {
       await Promise.resolve(flush());
     }
   });
-  coordinator.registerTerminalDrain(async () => {
-    await Promise.all([...globalTerminalDrainers].map((drain) => Promise.resolve(drain())));
-  });
+  coordinator.registerTerminalDrain(drainAppTerminals);
   return coordinator;
 }

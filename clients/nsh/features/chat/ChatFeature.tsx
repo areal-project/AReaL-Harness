@@ -84,7 +84,7 @@ import { useLayerEntry } from "../../ui-kit/layerStack";
 import type { ClipboardWriter } from "./copy";
 import type { Anchor } from "./rows";
 import type { Attachment, Permission, ShellHostAdapter, Upload } from "./types";
-import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../app-shell/focusGuard";
+import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../shared/focusGuard";
 import { Icon } from "nsh-icon";
 import { ArrowUp, Send, Square, X } from "nsh-icon-lucide";
 import { batch, computed, effect, type InputRef, Text, View, type ViewRef, cleanup, colorScheme, signal } from "nsh";

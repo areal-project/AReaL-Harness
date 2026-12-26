@@ -1,5 +1,5 @@
 import { uiLocale } from "../shared/i18n";
-import { restartDiagnostic, restartMessage } from "../app-shell/hostRestart";
+import { restartDiagnostic, restartMessage } from "../shared/stopDiagnostic";
 import surfaceVectors from "../../../schemas/surface-v2-contract-vectors.json";
 import { expect, open, test } from "nsh/test";
 import type { ModeAPolicy } from "../ext/areal-nsh-native/modeA";
@@ -37,7 +37,7 @@ import {
   resolveOpenSourceHint,
   type WorkspaceSurfaceOwner,
 } from "../features/surfaces/WorkspaceSlot";
-import { WindowFocusGuard } from "../app-shell/focusGuard";
+import { WindowFocusGuard } from "../shared/focusGuard";
 import { createOrdinaryHostWsAdapter } from "../transports/localHostTransport";
 
 const ORIGIN = "http://127.0.0.1:41234";

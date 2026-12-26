@@ -1,5 +1,5 @@
 import type { ShellHostAdapter } from "../chat/types";
-import { registerAppTerminalDrain } from "../../app-shell/quitCoordinator";
+import { registerAppTerminalDrain } from "../../shared/terminalDrain";
 
 // UI 的字节水位与 Core 的不透明游标分开保存。一次面板只允许启动一次。
 export function windowChannel(
@@ -11,7 +11,7 @@ export function windowChannel(
   if (!connection || !host.workbenchRead || !host.workbenchWrite)
     throw Error("Terminal unavailable");
   const current = () => connection === host.connectionIdentity?.()?.connectionId;
-  let window: import("../../transports/windowTerminal").TerminalWindow | undefined;
+  let window: ReturnType<NonNullable<ShellHostAdapter["openTerminalWindow"]>> | undefined;
   const read = <T = Record<string, unknown>>(
     _method: "manage.read",
     params: Record<string, unknown>,

@@ -1,7 +1,7 @@
 import { mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { RestartNotice } from "../features/sidebar/Sidebar";
-import { restartMessage, type StopDiagnostic } from "../app-shell/hostRestart";
+import { restartMessage, type StopDiagnostic } from "../shared/stopDiagnostic";
 
 const categories: StopDiagnostic["category"][] = [
   "activeWork", "unresolvedStartup", "missingCleanupProof", "globalStopPending", "legacyUnknown",

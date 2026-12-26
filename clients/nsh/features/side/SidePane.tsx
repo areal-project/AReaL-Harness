@@ -35,7 +35,7 @@ import {
   EmptyTitle,
   Tooltip,
 } from "nsh-longbridge";
-import type { FirstResponderKind } from "../../app-shell/focusGuard";
+import type { FirstResponderKind } from "../../shared/focusGuard";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import {
   TITLE_BAR_HEIGHT,

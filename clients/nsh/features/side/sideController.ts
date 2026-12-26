@@ -1,11 +1,8 @@
 import { tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
 import { Storage } from "nsh";
-import {
-  isNotDispatchedError,
-  preDispatchError,
-  validateSideDesktopCommand,
-} from "../../transports/localHostTransport";
+import { isNotDispatchedError, preDispatchError } from "../../shared/hostRpcError";
+import { validateSideDesktopCommand } from "./command";
 import type {
   OpenSessionResult,
   ShellHostAdapter,

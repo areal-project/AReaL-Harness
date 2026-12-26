@@ -760,7 +760,7 @@ export function ComposerPermissionTrigger(props: {
             labelStyle={{ fontSize: tokens.typography.meta, color: palette.muted }}
           >
             <Icon icon={permissionIcon(preset)} size={15} class={iconClassFor(scheme, "muted")} />
-            {m.lockedReadOnly ? tr("Read-only") : label}
+            {m.lockedReadOnly ? tr("Read-only") : preset === "unsupported" ? tr("Unsupported") : label}
             <Icon icon={ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
           </Button>
         );

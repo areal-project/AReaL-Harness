@@ -1,5 +1,5 @@
 import type { NativeMutationReceipt } from "../../gui/packages/client/generated/host-protocol";
-import { preDispatchError } from "./hostRpcError";
+import { preDispatchError } from "../shared/hostRpcError";
 
 type Fields = Record<string, unknown>;
 type Rpc = <T>(method: string, params: Fields) => Promise<T>;

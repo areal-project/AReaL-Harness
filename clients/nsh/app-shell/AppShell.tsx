@@ -1,5 +1,6 @@
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
-import { restartConnectedHost, type StopDiagnostic } from "./hostRestart";
+import { restartConnectedHost } from "./hostRestart";
+import type { StopDiagnostic } from "../shared/stopDiagnostic";
 import { BrowserPane, type BrowserPaneObserver } from "../features/browser/BrowserPane";
 import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
 import type { ThreadDraftMutation } from "../features/chat/types";
@@ -61,7 +62,7 @@ import {
 import { installActions, shellActions } from "./actions";
 import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
-import { WindowFocusGuard, type FocusRequest, type FocusToken } from "./focusGuard";
+import { WindowFocusGuard, type FocusRequest, type FocusToken } from "../shared/focusGuard";
 import { NotificationDispatcher, notificationThreadKey } from "./notifications";
 import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
 import {

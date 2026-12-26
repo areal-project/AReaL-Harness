@@ -337,6 +337,9 @@ for (const [label, width, height] of [
       expect(codeRow.x + codeRow.width <= list.x + list.width + 1).toBe(true);
       const composerCard = app.layout("id:composer.card")!;
       expect(composerCard.width <= 768 + 1).toBe(true);
+      const permission = app.layout("id:composer.permissionMenu")!;
+      const model = app.layout("id:composer.modelMenu")!;
+      expect(permission.x + permission.width <= model.x).toBe(true);
       const sendBtn = app.layout("id:composer.send")!;
       expect(sendBtn.width <= 36 && sendBtn.height <= 36).toBe(true);
       await app.screenshot(".nsh/visual/capture/" + name + ".png");

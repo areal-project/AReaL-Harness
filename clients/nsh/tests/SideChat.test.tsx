@@ -1,12 +1,12 @@
 import { expect, open, test } from "nsh/test";
 import { hostDiagnosticText, uiLocale } from "../shared/i18n";
+import { validateSideDesktopCommand } from "../features/side/command";
 import { restartConnectedHost } from "../app-shell/hostRestart";
-import { WindowFocusGuard } from "../app-shell/focusGuard";
+import { WindowFocusGuard } from "../shared/focusGuard";
 import {
   createOrdinaryHostWsAdapter,
   preDispatchError,
   hostRpcError,
-  validateSideDesktopCommand,
   type LocalTicket,
 } from "../transports/localHostTransport";
 import {

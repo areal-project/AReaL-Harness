@@ -1,4 +1,4 @@
-import { restartMessage } from "../../app-shell/hostRestart";
+import { restartMessage } from "../../shared/stopDiagnostic";
 import { tr, statusText } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, signal } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
@@ -753,7 +753,7 @@ export function RestartNotice(props: {
   demo: boolean;
   message: string;
   projectName?: string;
-  detail?: import("../../app-shell/hostRestart").StopDiagnostic;
+  detail?: import("../../shared/stopDiagnostic").StopDiagnostic;
   busy: boolean;
   retry?: () => void;
 }) {

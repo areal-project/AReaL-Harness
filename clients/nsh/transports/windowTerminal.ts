@@ -4,7 +4,7 @@ import type {
   LoopbackHelloResult,
 } from "../../gui/packages/client/generated/host-protocol";
 import type { connect } from "websocket";
-import { hostRpcError, preDispatchError } from "./hostRpcError";
+import { hostRpcError, preDispatchError } from "../shared/hostRpcError";
 
 type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
 type Fields = Record<string, unknown>;
@@ -15,7 +15,6 @@ type Parent = {
   current(): boolean;
   localCall<T>(method: string, params: Fields): Promise<T>;
 };
-export type TerminalWindow = ReturnType<typeof terminalWindow>;
 
 // 一个终端面板独占一个窗口身份。断线后换票保留身份，只有查询可以重发。
 export function terminalWindow(

@@ -1,5 +1,6 @@
 import type {
   LocalSchedulesChanged,
+  NativeTerminalsSettleResult,
   RemoteMethodMap,
   RemoteCommandResult,
   RemoteTaskQuestionReadParams,
@@ -482,7 +483,12 @@ export type ScheduleApi = {
 export type ShellHostAdapter = ChatHostAdapter & {
   schedules?: ScheduleApi;
   readNativeReceipt?(commandId:string, method:string, connectionId:string): Promise<WorkbenchCommandReceipt>;
-  openTerminalWindow?(projectId:string):import("../../transports/windowTerminal").TerminalWindow;
+  openTerminalWindow?(projectId: string): {
+    reconnect(): Promise<void>;
+    read<T = Record<string, unknown>>(params: Record<string, unknown>): Promise<T>;
+    write(params: Record<string, unknown>): Promise<Record<string, unknown>>;
+    settle(): Promise<NativeTerminalsSettleResult | undefined>;
+  };
   composerModels?(projectId: string, serviceGeneration: string): Promise<Catalog>;
   composerLive?(identity: OpenSessionResult["identity"]): boolean;
   composerSend?(

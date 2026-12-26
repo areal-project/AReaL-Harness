@@ -4,7 +4,7 @@ import { Terminal, type TerminalRef } from "nsh/base";
 import { Icon } from "nsh-icon";
 import { Eraser, Terminal as TerminalIcon, X } from "nsh-icon-lucide";
 import { Button, Tooltip } from "nsh-longbridge";
-import type { WindowFocusGuard } from "../../app-shell/focusGuard";
+import type { WindowFocusGuard } from "../../shared/focusGuard";
 import { calmNoticeColors, iconClassFor, statusDotColors } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { Session, StartRejected, reconcile } from "./session";

@@ -1,7 +1,7 @@
 import { tr } from "../shared/i18n";
 import { cleanup, effect, keymap } from "nsh";
 import { Menu, Window } from "nsh/desktop";
-import type { ShellActionId, WindowFocusGuard } from "./focusGuard";
+import type { ShellActionId, WindowFocusGuard } from "../shared/focusGuard";
 
 export type ShellAction = {
   id: ShellActionId;

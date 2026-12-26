@@ -2,7 +2,7 @@ import manifest from "../nsh.json";
 import { expect, open, test } from "nsh/test";
 import { canFitSidebarWithInspector } from "../app-shell/AppShell";
 import { installActions, shellActions } from "../app-shell/actions";
-import { WindowFocusGuard } from "../app-shell/focusGuard";
+import { WindowFocusGuard } from "../shared/focusGuard";
 import { NotificationDispatcher, notificationThreadKey } from "../app-shell/notifications";
 import { CopyFeedbackController, copyToClipboard, type CopyFeedbackState } from "../features/chat/copy";
 import {
