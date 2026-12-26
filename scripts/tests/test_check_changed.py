@@ -92,7 +92,7 @@ class ChangedChecks(unittest.TestCase):
         )
 
     def test_clean_push_receipt_reuses_only_complete_current_success(self):
-        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        self.enterContext(patch.dict(os.environ, {"CI": "1", "GITHUB_ACTIONS": ""}))
         self.enterContext(patch.object(checks, "ROOT", self.root))
         self.enterContext(patch.object(checks, "ShadowReceipts", return_value=None))
         for name in checks.PUSH_SCRIPTS:
@@ -131,6 +131,11 @@ class ChangedChecks(unittest.TestCase):
                 (receipt.resolve(), self.base, len(original["passed_checks"])),
             )
             self.assertIsNone(checks.verified_push(self.root, original["head_sha"], "HEAD^"))
+            for flag in ("CI", "GITHUB_ACTIONS"):
+                with patch.dict(os.environ, {flag: "true"}):
+                    self.assertIsNone(
+                        checks.verified_push(self.root, original["head_sha"], self.base)
+                    )
             runner.assert_called_once()
             runner.reset_mock()
             for change in [

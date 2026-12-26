@@ -11,7 +11,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 
@@ -900,8 +899,7 @@ PUSH_RECEIPT_TTL = 24 * 60 * 60
 def push_identity(root, plan):
     source = plan["source"]
     if (
-        os.environ.get("CI")
-        or os.environ.get("GITHUB_ACTIONS")
+        schemas.in_ci()
         or plan.get("selectionFallback")
         or plan.get("selectionMode") != "diff"
         or source["headRevision"] != source["sourceRevision"]
@@ -975,14 +973,8 @@ def save_push_receipt(path, identity, base, passed):
     data = dict(
         **identity, base_ref=base, passed_checks=sorted(passed), created_at=int(time.time())
     )
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as stream:
-        temporary = Path(stream.name)
-        try:
-            json.dump(data, stream, sort_keys=True)
-            stream.flush()
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+    with schemas.atomic_output(path) as temporary:
+        temporary.write_text(json.dumps(data, sort_keys=True) + "\n")
     print(f"Verified push receipt written: {path} ({len(passed)} checks)", flush=True)
 
 
