@@ -8,6 +8,10 @@ export type TaskDirectoryState = {
   committedBindings?: Map<string, string>;
   /** 在途读请求期间发生别名改绑的项目集合，避免在途旧请求把旧别名任务写入当前目录。 */
   supersededBindings?: Set<string>;
+  /** 在途读被别名改绑取代而丢弃响应的项目集合，保持脏标记直到一次未被取代的补读完成。 */
+  dirtyReads?: Set<string>;
+  /** 别名改绑后仅合并过失败或截断响应的项目集合，保留改绑来源直到完整成功响应替换目录。 */
+  rebindPending?: Set<string>;
   /** 单飞标记：任务目录读请求在途时合并后续修订/绑定变化，完成后至多补读一次。 */
   inFlight?: boolean;
   pendingRefresh?: boolean;
@@ -51,14 +55,22 @@ export function refreshTaskDirectory(
   // 断连不等于删除。保留目录快照，直到项目移除或新目录覆盖。
   const registered = new Set(projects.map((p) => p.projectId));
   for (const id of tasks.keys()) {
-    if (!registered.has(id)) {
-      tasks.delete(id);
-      state.committedBindings?.delete(id);
+    if (!registered.has(id)) tasks.delete(id);
+  }
+  for (const tracked of [
+    state.committedBindings,
+    state.supersededBindings,
+    state.dirtyReads,
+    state.rebindPending,
+  ]) {
+    if (!tracked) continue;
+    for (const id of tracked.keys()) {
+      if (!registered.has(id)) tracked.delete(id);
     }
   }
   if (state.retryAt !== undefined && Date.now() < state.retryAt) return;
   // 冷启动失败或休眠的项目没有实时修订号。用一次被动目录读取取得已发布的任务，
-  // 后续只有进入实时新代次或移除项目才使这次读取失效。
+  // 后续只有进入实时新代次、被改绑取代待补读或移除项目才使这次读取失效。
   const revisions = new Map<string, string>();
   for (const project of projects) {
     if (project.kind === "cloud" || project.projectId.startsWith("cloud-session:")) continue;
@@ -66,7 +78,9 @@ export function refreshTaskDirectory(
       revisions.set(project.projectId, project.taskRevision);
     else if (
       project.state !== "ready" &&
-      (!tasks.has(project.projectId) || taskReads.get(project.projectId) === "published")
+      (!tasks.has(project.projectId) ||
+        taskReads.get(project.projectId) === "published" ||
+        state.dirtyReads?.has(project.projectId))
     )
       revisions.set(project.projectId, "published");
   }
@@ -74,7 +88,8 @@ export function refreshTaskDirectory(
     (project) =>
       revisions.has(project.projectId) &&
       (taskReads.get(project.projectId) !== revisions.get(project.projectId) ||
-        state.bindings?.get(project.projectId) !== ids.get(project.projectId)),
+        state.bindings?.get(project.projectId) !== ids.get(project.projectId) ||
+        state.dirtyReads?.has(project.projectId)),
   );
   if (!changed.length && revisions.size === taskReads.size) return;
   if (state.inFlight) {
@@ -82,6 +97,7 @@ export function refreshTaskDirectory(
     for (const project of changed) {
       if (state.bindings?.get(project.projectId) !== ids.get(project.projectId)) {
         (state.supersededBindings ??= new Set()).add(project.projectId);
+        (state.dirtyReads ??= new Set()).add(project.projectId);
       }
     }
     return;
@@ -131,12 +147,18 @@ export function refreshTaskDirectory(
       for (const project of projects) {
         const projectId = project.projectId;
         if (!revisions.has(projectId)) continue;
-        // 若在途期间该项目已改绑别名，忽略本次旧别名响应，等待 finally 触发的新别名补读落定。
-        if (state.supersededBindings?.has(projectId)) continue;
+        // 若在途期间该项目已改绑别名，忽略本次旧别名响应并保持脏标记，等待 finally 触发的新别名补读落定。
+        if (state.supersededBindings?.has(projectId)) {
+          (state.dirtyReads ??= new Set()).add(projectId);
+          state.pendingRefresh = true;
+          continue;
+        }
+        state.dirtyReads?.delete(projectId);
         const owner = project.logicalProjectId ?? projectId;
         const directory = taskDirectory(rows.get(projectId) ?? []);
         const alias = bindings.get(projectId) ?? "";
         const rebound =
+          Boolean(state.rebindPending?.has(projectId)) ||
           (committedBindings.has(projectId) && committedBindings.get(projectId) !== alias) ||
           (previousBindings !== undefined &&
             previousBindings.get(projectId) !== bindings.get(projectId));
@@ -147,20 +169,30 @@ export function refreshTaskDirectory(
           value.hasMore ||
           (revisions.get(projectId) === "published" && !rebound)
         ) {
+          if (rebound) {
+            (state.rebindPending ??= new Set()).add(projectId);
+          }
           if (rows.has(projectId)) {
             tasks.set(projectId, { ...tasks.get(projectId), ...directory });
-            committedBindings.set(projectId, alias);
+            // 改绑后的部分/截断合并仍可能残留旧别名任务，不得提前覆盖已提交别名来源。
+            if (!rebound && !committedBindings.has(projectId)) {
+              committedBindings.set(projectId, alias);
+            }
           }
         } else {
           tasks.set(projectId, directory);
           committedBindings.set(projectId, alias);
+          state.rebindPending?.delete(projectId);
         }
       }
       publish();
       if (typeof window === "undefined") return;
       const changedOwners = new Set(
         changed
-          .filter((project) => previous.has(project.projectId))
+          .filter(
+            (project) =>
+              previous.has(project.projectId) && !state.supersededBindings?.has(project.projectId),
+          )
           .map((project) => project.logicalProjectId ?? project.projectId),
       );
       for (const owner of changedOwners)
@@ -178,6 +210,7 @@ export function refreshTaskDirectory(
     })
     .finally(() => {
       state.inFlight = false;
+      state.supersededBindings?.clear();
       if (state.pendingRefresh) {
         state.pendingRefresh = false;
         publish();

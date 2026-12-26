@@ -212,9 +212,16 @@ export function refreshModelCatalogs(
       previous.state !== "ready" &&
       project.state === "ready";
     if (previous?.identity === identity && !retryOnReady && !previous.retryDue) {
-      if (previous.revisionTimer !== undefined) {
-        clearTimeout(previous.revisionTimer);
-        previous.revisionTimer = undefined;
+      if (
+        previous.revisionTimer !== undefined ||
+        previous.revisionDue ||
+        previous.revisionCoalesceStartedAt !== undefined ||
+        previous.pendingIdentity !== undefined
+      ) {
+        if (previous.revisionTimer !== undefined) {
+          clearTimeout(previous.revisionTimer);
+          previous.revisionTimer = undefined;
+        }
         previous.revisionDue = false;
         previous.revisionCoalesceStartedAt = undefined;
         previous.pendingIdentity = undefined;
@@ -255,7 +262,6 @@ export function refreshModelCatalogs(
           }
           previous.pendingIdentity = identity;
           previous.revisionDue = true;
-          previous.revisionCoalesceStartedAt = undefined;
         } else {
           previous.revisionCoalesceStartedAt = startedAt;
           previous.pendingIdentity = identity;
@@ -269,8 +275,8 @@ export function refreshModelCatalogs(
               catalogFlights.get(client) !== flights
             )
               return;
+            // 保留 revisionCoalesceStartedAt 直到真正派发新请求，避免异步 scheduleAuxRefresh 前新修订重置 maxWait。
             previous.revisionDue = true;
-            previous.revisionCoalesceStartedAt = undefined;
             publish();
           }, delay);
           continue;

@@ -855,3 +855,62 @@ it("does not starve a pending revision read under continuous identical notificat
   }
   expect(query).toHaveBeenCalledTimes(3);
 });
+
+it("preserves maxWait deadline until async scheduled publish actually dispatches under 100ms advancing shell events", async () => {
+  vi.useFakeTimers();
+  const callTimes: number[] = [];
+  const start = Date.now();
+  const query = vi.fn(async () => {
+    callTimes.push(Date.now() - start);
+    return {
+      models: [{ providerId: "fixture", modelId: "m1", available: true }],
+      features: { conversation: true },
+    };
+  });
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "c1" } }),
+    query,
+  } as unknown as HostClient;
+  const catalogs = new Map();
+  let revision = "r0";
+  let auxRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  // 模拟 host-services.ts scheduleAuxRefresh 的 setTimeout(..., 0) 异步派发。
+  const schedulePublish = () => {
+    if (auxRefreshTimer !== undefined) return;
+    auxRefreshTimer = setTimeout(() => {
+      auxRefreshTimer = undefined;
+      refreshModelCatalogs(
+        client,
+        [
+          {
+            projectId: "demo",
+            state: "ready",
+            serviceGeneration: "gen-1",
+            modelCatalogRevision: revision,
+          },
+        ],
+        catalogs,
+        schedulePublish,
+        "prov-1",
+        "demo",
+      );
+    }, 0);
+  };
+
+  // t=0 首次加载立即完成。
+  schedulePublish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(callTimes).toEqual([0]);
+
+  // 每 100ms 持续推进修订直到 t=3000ms（共 30 次壳层事件），模拟异步派发前新修订撞车；
+  // maxWait 截止时间不得在真正派发前被重置，必须在约 1100ms、2200ms 处按上界派发而非拖到 3400ms。
+  for (let step = 1; step <= 30; step += 1) {
+    await vi.advanceTimersByTimeAsync(100);
+    revision = `r${step}`;
+    schedulePublish();
+  }
+  await vi.advanceTimersByTimeAsync(500);
+  expect(callTimes.length).toBeGreaterThanOrEqual(3);
+  expect(callTimes[1]).toBeLessThanOrEqual(1150);
+  expect(callTimes[2]).toBeLessThanOrEqual(2250);
+});
