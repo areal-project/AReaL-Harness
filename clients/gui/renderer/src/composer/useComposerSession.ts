@@ -1,4 +1,4 @@
-import { useOutbox } from "./outbox.js";
+import { nextUnknownDraftRequestId, updateDraft, useOutbox } from "./outbox.js";
 import { useReadOnly, useConversationSubmitReadOnly } from "../PlatformReadContext.js";
 import { uploadComposerFiles } from "../ComposerUploads.js";
 import { pendingMessageProjected, usePendingMessage } from "../pendingMessage.js";
@@ -41,6 +41,7 @@ export function useComposerSession({
   action,
   readAction,
   executionBlocked,
+  persistentEditor,
 }: ComposerContext) {
   const readOnly = useReadOnly();
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -61,17 +62,27 @@ export function useComposerSession({
     configuration.requestId ?? null,
   );
   const pendingMessage = usePendingMessage(key);
-  // 有轮次回执即可投递后续消息，选择器则要等投影接管，避免短暂开放配置。
-  const awaitingProjection =
+  // 仅用于锁定模型/权限选择器避免回合中途抖动；绝不阻塞后续消息提交或队列出队。
+  const projectionPending =
     pendingMessage?.accepted === true && !pendingMessageProjected(thread.turns, pendingMessage);
   const outgoing = busy && !activeDraft ? pendingMessage : undefined;
   // 配置请求也占用提交锁，但不应刷新消息草稿。
   const sendingMessage = busy && !configuring && !activeDraft;
-  const draft = useComposerDraft(key, project, thread, sendingMessage, outgoing, t);
+  const draft = useComposerDraft(
+    key,
+    project,
+    thread,
+    sendingMessage,
+    outgoing,
+    t,
+    persistentEditor,
+  );
   const { api, input } = draft;
   const readUnknown = () => {
     const requestId = safeReadString(`${key}:pending`);
-    return isLocalSend(key, requestId) ? null : requestId;
+    if (requestId) return isLocalSend(key, requestId) ? null : requestId;
+    const pipelined = nextUnknownDraftRequestId(key);
+    return pipelined && !isLocalSend(key, pipelined) ? pipelined : null;
   };
   const [storedUnknown, setUnknown] = useState(readUnknown);
   const unknown = storedUnknown ?? configuration.unknownId ?? null;
@@ -134,7 +145,8 @@ export function useComposerSession({
     threadId: thread.id,
     text: draft.text,
     action: readAction,
-    enabled: !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud,
+    enabled:
+      !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
   const connectionUnavailable =
     (!project.state?.connected &&
@@ -169,8 +181,8 @@ export function useComposerSession({
     !wakeable &&
     !silentWarming;
   // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
-  const controlsDisabled =
-    editorDisabled || executionBlocked || localExecutionBlocked || compacting || stopping;
+  // 上下文压缩期间保持输入可提交并平滑降级为 Queue，不再禁用发送。
+  const controlsDisabled = editorDisabled || executionBlocked || localExecutionBlocked || stopping;
   const disabled = controlsDisabled || configuring;
   const compatibilityDescription = useId();
   const desktopUnsupported =
@@ -238,6 +250,7 @@ export function useComposerSession({
     eligible:
       (ordinary || thread.conversation?.policy?.kind === "sideExecutableV2") &&
       !controlsDisabled &&
+      !compacting &&
       !running &&
       !questions.length &&
       !approvals.length &&
@@ -251,7 +264,12 @@ export function useComposerSession({
     !draft.references.length &&
     !draft.annotationEditing;
   const canContinue =
-    !readOnly && !!interrupted && emptyDraft && !draft.creatingGoal && !queueEditor.edit;
+    !readOnly &&
+    !compacting &&
+    !!interrupted &&
+    emptyDraft &&
+    !draft.creatingGoal &&
+    !queueEditor.edit;
   const permission = config ? permissionMode(config) : undefined;
   const planActive = permission === "plan";
   const executionPermission = planActive
@@ -281,7 +299,28 @@ export function useComposerSession({
   useEffect(() => {
     // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
     setUnknown(readUnknown());
-  }, [key, busy, sendingMessage]);
+  }, [key, busy, sendingMessage, outbox]);
+  const serverQueueItems = dataItems(project.state?.queues?.[thread.id]?.items);
+  useEffect(() => {
+    for (const row of outbox) {
+      if (row.status !== "queued" || !row.queueItemId) continue;
+      const inQueue = serverQueueItems.some((item: Data) => item.id === row.queueItemId);
+      const inHistory = dataItems(thread.turns).some(
+        (turn: Data) =>
+          turn.queueItemId === row.queueItemId ||
+          (row.requestId &&
+            (turn.commandId === row.requestId || turn.requestId === row.requestId)) ||
+          dataItems(turn.items).some(
+            (item: Data) =>
+              item.id === row.queueItemId ||
+              item.queueItemId === row.queueItemId ||
+              (row.requestId &&
+                (item.commandId === row.requestId || item.requestId === row.requestId)),
+          ),
+      );
+      if (inQueue || inHistory) updateDraft(key, row.id);
+    }
+  }, [key, outbox, serverQueueItems, thread.turns]);
   useComposerDraftRestoration(key, sendingMessage, draft);
   return {
     draft,
@@ -297,7 +336,8 @@ export function useComposerSession({
     configuration,
     configuring,
     pending,
-    awaitingProjection: awaitingProjection && !pendingMessage?.turnId,
+    // 严格按 commandId/operationId/turnId 对账后不再用 awaitingProjection 二次锁死提交与出队。
+    awaitingProjection: false,
     outgoing,
     sendingMessage,
     unknown,
@@ -327,7 +367,8 @@ export function useComposerSession({
     controlsDisabled,
     selectorsLocked:
       !!activeDraft ||
-      awaitingProjection ||
+      projectionPending ||
+      compacting ||
       !!running ||
       !!queueEditor.edit ||
       thread.persistedHistory === true ||

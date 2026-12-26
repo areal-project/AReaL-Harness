@@ -4,8 +4,8 @@ import type { DraftComposerProps } from "../draftComposerTypes.js";
 import { resolveDraftProfile } from "../ProfileDetails.js";
 import { modelValue } from "../lib/draftModelSelection.js";
 import { permissionOptions, planModeOptions, type PermissionPreset } from "../permissions.js";
-import { revalidateComposerPlugins } from "../ComposerPlugins.js";
-import { draftSkillsAvailable, readComposerSkills } from "../ComposerSkills.js";
+import { revalidateComposerPlugins, type ComposerPluginSelection } from "../ComposerPlugins.js";
+import { draftSkillsAvailable, readComposerSkills, type ComposerSkill } from "../ComposerSkills.js";
 import type { Data } from "../services.js";
 import type { Translate } from "../i18n/uiMessage.js";
 
@@ -121,6 +121,7 @@ export async function validateDraftReferences(
   profileSelection: string,
   selection: DraftComposerProps["worktree"],
   t: Translate,
+  captured?: { skills: ComposerSkill[]; plugins: ComposerPluginSelection[] },
 ) {
   const profile = resolveDraftProfile(owner, profileSelection);
   await revalidateComposerPlugins(
@@ -135,8 +136,9 @@ export async function validateDraftReferences(
     key,
     text,
     t("chat.composer.pluginReferenceUnavailable"),
+    captured?.plugins,
   );
-  const selectedSkills = readComposerSkills(key);
+  const selectedSkills = captured?.skills ?? readComposerSkills(key);
   if (
     selectedSkills.length &&
     !(await draftSkillsAvailable(

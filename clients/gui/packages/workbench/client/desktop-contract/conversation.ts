@@ -202,7 +202,6 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
       "open",
       "history",
       "prediction",
-      "send",
       "editMessage",
       "continue",
       "stop",
@@ -214,6 +213,8 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
     ].includes(name) &&
     !identifier(value.threadId)
   )
+    return false;
+  if (name === "send" && !identifier(value.threadId) && !uuid(value.creationCommandId))
     return false;
   if (
     ["create", "configure", "fork", "continue", "send", "queueEdit", "steer"].includes(name) &&
@@ -317,7 +318,10 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
         only(value, ["projectId", "threadId", "sourceTurnId", "operation"])
       );
     case "send":
-      return true;
+      return (
+        (value.creationCommandId === undefined || uuid(value.creationCommandId)) &&
+        !(value.threadId !== undefined && value.creationCommandId !== undefined)
+      );
     case "editMessage":
       return (
         identifier(value.expectedTurnId) &&
@@ -519,10 +523,18 @@ function submissionRead(value: unknown): value is SubmissionRead {
   );
 }
 function response(name: Name, request: Record<string, unknown>, value: unknown) {
-  if (
-    ["connect", "list", "open", "configure", "respond", "steer", "dismissRecovery"].includes(name)
-  )
+  if (["connect", "list", "open", "configure", "respond", "dismissRecovery"].includes(name))
     return isDesktopSnapshot(value);
+  if (name === "steer")
+    return (
+      isDesktopSnapshot(value) ||
+      (modelRecord(value) &&
+        typeof value.threadId === "string" &&
+        ((value.queued === true &&
+          (value.queueItemId === undefined || typeof value.queueItemId === "string")) ||
+          (value.queued === undefined && typeof value.turnId === "string")) &&
+        (value.operationId === undefined || typeof value.operationId === "string"))
+    );
   if (name === "stop")
     return (
       modelRecord(value) &&

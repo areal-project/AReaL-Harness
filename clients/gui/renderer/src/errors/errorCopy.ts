@@ -77,6 +77,7 @@ export const ERROR_CODES = {
   NOT_FOUND: { action: "refresh", retryable: false },
   PROJECT_NOT_FOUND: { message: "errors.NOT_FOUND", action: "refresh", retryable: false },
   TARGET_CHANGED: { action: "refresh", retryable: false },
+  CREATION_FAILED: { message: "recovery.creationNotAdmitted", action: "retry", retryable: true },
   TURN_BUSY: { action: "none", retryable: false },
   SUBMISSION_UNKNOWN: { action: "refresh", retryable: false },
   SUBMISSION_PENDING: { action: "refresh", retryable: false },

@@ -89,6 +89,67 @@ impl Session {
         )
     }
 }
+struct PendingCreationGuard {
+    entry: Rc<gateway_owner::PendingCreationEntry>,
+    settled: bool,
+}
+impl PendingCreationGuard {
+    fn new(entry: Rc<gateway_owner::PendingCreationEntry>) -> Self {
+        Self {
+            entry,
+            settled: false,
+        }
+    }
+    fn settle(&mut self, outcome: gateway_owner::PendingCreationOutcome) {
+        if !self.settled {
+            *self.entry.outcome.borrow_mut() = outcome;
+            self.settled = true;
+            self.entry.notify.notify_waiters();
+        }
+    }
+    fn settle_from_record(&mut self, project: &str, record: &Value) {
+        match record["admissionState"].as_str() {
+            Some("accepted") => {
+                if let Some(thread_id) = record["threadId"].as_str().filter(|id| !id.is_empty()) {
+                    let execution_project = record["receipt"]["result"]["executionProjectId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or(project)
+                        .to_owned();
+                    self.settle(gateway_owner::PendingCreationOutcome::Accepted {
+                        thread_id: thread_id.to_owned(),
+                        execution_project,
+                    });
+                } else {
+                    self.settle(gateway_owner::PendingCreationOutcome::Unknown);
+                }
+            }
+            Some("rejected") => {
+                let code = record["error"]["code"]
+                    .as_str()
+                    .unwrap_or("CREATION_FAILED")
+                    .to_owned();
+                let message = record["error"]["message"]
+                    .as_str()
+                    .unwrap_or("会话创建失败，待发消息已保留。")
+                    .to_owned();
+                self.settle(gateway_owner::PendingCreationOutcome::Rejected { code, message });
+            }
+            _ => {
+                self.settle(gateway_owner::PendingCreationOutcome::Unknown);
+            }
+        }
+    }
+}
+impl Drop for PendingCreationGuard {
+    fn drop(&mut self) {
+        if !self.settled {
+            *self.entry.outcome.borrow_mut() = gateway_owner::PendingCreationOutcome::Unknown;
+            self.entry.notify.notify_waiters();
+        }
+    }
+}
+
 impl NativeSession<'_> {
     async fn prepare_creation_scope(
         &self,
@@ -246,6 +307,49 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)?;
         ensure!(scope.1 == generation, "RESYNC_REQUIRED");
+        let mut pending_guard =
+            PendingCreationGuard::new(self.host.gateway.register_pending_creation(
+                &self.host_peer,
+                &self.peer,
+                project,
+                &command,
+            ));
+        let outcome = self
+            .create_session_inner(
+                project, &id, scope, generation, request, params, first, draft, &command, &digest,
+            )
+            .await;
+        match &outcome {
+            Ok(view) => pending_guard.settle_from_record(project, view),
+            Err(error) => {
+                let code = error_code(&error.to_string()).to_owned();
+                if gateway_owner::settled_failure(&code) {
+                    pending_guard.settle(gateway_owner::PendingCreationOutcome::Rejected {
+                        code,
+                        message: error.to_string(),
+                    });
+                } else {
+                    pending_guard.settle(gateway_owner::PendingCreationOutcome::Unknown);
+                }
+            }
+        }
+        outcome
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn create_session_inner(
+        &self,
+        project: &str,
+        id: &str,
+        scope: (String, String, String),
+        _generation: &str,
+        _request: &Value,
+        params: &Value,
+        first: Option<FirstMessage>,
+        draft: bool,
+        command: &str,
+        digest: &str,
+    ) -> Result<Value> {
+        let id = id.to_owned();
         if draft && self.local {
             ensure!(
                 self.gui_write
@@ -257,18 +361,18 @@ impl NativeSession<'_> {
                 .get("requestId")
                 .map(|value| value.as_str().context("INVALID_PARAMS"))
                 .transpose()?
-                .unwrap_or(&command)
+                .unwrap_or(command)
                 .to_owned();
             uuid::Uuid::parse_str(&operation).map_err(|_| fail("INVALID_PARAMS"))?;
             let mut original = params.clone();
             original["requestId"] = json!(operation);
             let scope = self.prepare_creation_scope(project, &id, &scope).await?;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, command)? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
                 );
-                return self.command_result(project, Some(&record), &command).await;
+                return self.command_result(project, Some(&record), command).await;
             }
             let mut execution = self
                 .host
@@ -301,12 +405,12 @@ impl NativeSession<'_> {
             self.authorize(Some(project), "submit")?;
             self.authorize_permission_options(project, &params["options"])?;
             self.authorize_permission_options(project, &params["firstMessage"]["options"])?;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, command)? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
                 );
-                return self.command_result(project, Some(&record), &command).await;
+                return self.command_result(project, Some(&record), command).await;
             }
             ensure!(
                 self.host
@@ -351,7 +455,7 @@ impl NativeSession<'_> {
                 self.reconcile_creation(project, &record).await?
             };
             self.authorize(Some(project), "submit")?;
-            return Ok(Session::command_view(Some(&settled), &command));
+            return Ok(Session::command_view(Some(&settled), command));
         }
         let scope = if self.uses_workbench_execution() {
             self.prepare_creation_scope(project, &id, &scope).await?
@@ -359,22 +463,22 @@ impl NativeSession<'_> {
             scope
         };
         let generation = scope.1.as_str();
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, command)? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
             );
-            return self.command_result(project, Some(&record), &command).await;
+            return self.command_result(project, Some(&record), command).await;
         }
         let caps = self
             .rpc(project, generation, "areal/capabilities", json!({}))
             .await?;
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, command)? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
             );
-            return self.command_result(project, Some(&record), &command).await;
+            return self.command_result(project, Some(&record), command).await;
         }
         let configured = crate::launch::remote_profile(
             &crate::server::schedule_connection::inputs(&self.host, &id)?,
@@ -391,12 +495,12 @@ impl NativeSession<'_> {
         } else {
             None
         };
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, command)? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
             );
-            return self.command_result(project, Some(&record), &command).await;
+            return self.command_result(project, Some(&record), command).await;
         }
         if let (Some(profile), Some(profiles)) = (&profile, profiles) {
             let profiles = profiles?;
@@ -530,12 +634,12 @@ impl NativeSession<'_> {
         self.authorize_permission_options(project, params)?;
         self.authorize_permission_options(project, &params["options"])?;
         self.authorize_permission_options(project, &params["firstMessage"]["options"])?;
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, command)? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
             );
-            return self.command_result(project, Some(&record), &command).await;
+            return self.command_result(project, Some(&record), command).await;
         }
         let record = json!({"method":"areal/thread/start","operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2},"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.create","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":if exact(params, &[]) || params.get("firstMessage").is_some() {json!({})} else {params.clone()}}});
         ensure!(
@@ -584,13 +688,13 @@ impl NativeSession<'_> {
                     .filter(|thread| !thread.is_empty())
                 else {
                     self.authorize(Some(project), "submit")?;
-                    return Ok(Session::command_view(Some(&record), &command));
+                    return Ok(Session::command_view(Some(&record), command));
                 };
                 settled["threadId"] = json!(thread);
                 if original.get("firstInput").is_some() {
                     let Some(turn) = value["turn"]["id"].as_str().filter(|id| !id.is_empty())
                     else {
-                        return Ok(Session::command_view(Some(&record), &command));
+                        return Ok(Session::command_view(Some(&record), command));
                     };
                     settled["turnId"] = json!(turn);
                 }
@@ -609,7 +713,7 @@ impl NativeSession<'_> {
                     });
                 let Some(rejected) = rejected else {
                     self.authorize(Some(project), "submit")?;
-                    return Ok(Session::command_view(Some(&record), &command));
+                    return Ok(Session::command_view(Some(&record), command));
                 };
                 settled["admissionState"] = json!("rejected");
                 settled["error"] = if rejected.0["code"] == -32602
@@ -629,7 +733,7 @@ impl NativeSession<'_> {
                 if error.is::<OutcomeWrite>()
                     && error.downcast_ref::<std::io::Error>().is_some() =>
             {
-                match self.command_record(project, &command) {
+                match self.command_record(project, command) {
                     Ok(Some(pending)) if pending == record => pending,
                     _ => return Err(error),
                 }
@@ -637,7 +741,7 @@ impl NativeSession<'_> {
             Err(error) => return Err(error),
         };
         self.authorize(Some(project), "submit")?;
-        Ok(Session::command_view(Some(&settled), &command))
+        Ok(Session::command_view(Some(&settled), command))
     }
     fn creation_receipt(operation: &str, thread: &str) -> Value {
         json!({"requestId":operation,"method":"areal/thread/start","status":"completed","accepted":true,"threadId":thread,"result":{"threadId":thread},"operation":{"requestId":operation,"method":"areal/thread/start","target":{"kind":"thread","threadId":thread}}})
@@ -717,7 +821,17 @@ impl NativeSession<'_> {
                 return Ok(record.clone());
             }
             self.authorize(Some(project), "submit")?;
-            return self.settle_command(&id, settled);
+            let settled = self.settle_command(&id, settled)?;
+            if let Some(command_id) = settled["remote"]["commandId"].as_str() {
+                self.host.gateway.resolve_pending_creation_from_record(
+                    &self.host_peer,
+                    &self.peer,
+                    project,
+                    command_id,
+                    &settled,
+                );
+            }
+            return Ok(settled);
         }
         let Ok((service, generation, connection)) = self
             .host
@@ -822,7 +936,17 @@ impl NativeSession<'_> {
         {
             let mut settled = record.clone();
             settled["admissionState"] = json!("rejected");
-            return self.settle_command(&id, settled);
+            let settled = self.settle_command(&id, settled)?;
+            if let Some(command_id) = settled["remote"]["commandId"].as_str() {
+                self.host.gateway.resolve_pending_creation_from_record(
+                    &self.host_peer,
+                    &self.peer,
+                    project,
+                    command_id,
+                    &settled,
+                );
+            }
+            return Ok(settled);
         }
         let Some(receipt) = candidate else {
             return Ok(record.clone());
@@ -857,6 +981,16 @@ impl NativeSession<'_> {
         settled["receipt"] = Self::creation_receipt(operation, thread);
         Self::creation_turn_receipt(&mut settled);
         settled["admissionState"] = json!("accepted");
-        self.settle_command(&id, settled)
+        let settled = self.settle_command(&id, settled)?;
+        if let Some(command_id) = settled["remote"]["commandId"].as_str() {
+            self.host.gateway.resolve_pending_creation_from_record(
+                &self.host_peer,
+                &self.peer,
+                project,
+                command_id,
+                &settled,
+            );
+        }
+        Ok(settled)
     }
 }

@@ -1,12 +1,29 @@
-import { expect, it } from "vite-plus/test";
-import { enqueueDraft, retryDraft, takeDraft, updateDraft } from "./outbox.js";
+import { expect, it, vi } from "vite-plus/test";
+import {
+  enqueueDraft,
+  failDraftsForCreation,
+  forgetPendingDraft,
+  nextUnknownDraftRequestId,
+  popLastWaitingDraft,
+  popWaitingDraftById,
+  readOutbox,
+  recoverPendingDraft,
+  retryDraft,
+  savePipelinedPendingDraft,
+  takeDraft,
+  transferOutbox,
+  transferPipelinedPendingDrafts,
+  updateDraft,
+  upsertDraft,
+} from "./outbox.js";
 
-function add(key: string, id: string) {
+function add(key: string, id: string, creationCommandId?: string) {
   enqueueDraft(key, {
     id,
     text: id,
     files: [],
     steer: id === "2",
+    creationCommandId,
     context: { comments: [], references: [], skills: [], plugins: [] },
     status: "waiting",
   });
@@ -41,4 +58,98 @@ it("never replays an unknown send or lets another send overwrite its receipt ide
   updateDraft("held", "1");
   expect(takeDraft("held")?.text).toBe("2");
   updateDraft("held", "2");
+});
+
+it("transfers queued drafts from draft key to thread key in FIFO order and recalls last waiting item", () => {
+  add("draft-slot", "first-follow");
+  add("draft-slot", "second-follow");
+  transferOutbox("draft-slot", "thread-slot");
+  expect(takeDraft("draft-slot")).toBeUndefined();
+  const recalled = popLastWaitingDraft("thread-slot");
+  expect(recalled?.text).toBe("second-follow");
+  expect(takeDraft("thread-slot")?.text).toBe("first-follow");
+  updateDraft("thread-slot", "first-follow");
+  expect(takeDraft("thread-slot")).toBeUndefined();
+});
+
+it("settles dependent drafts on creation failure and scopes transferOutbox strictly to succeeded creationCommandId", () => {
+  add("draft-scoped", "follow-c0", "c0");
+  failDraftsForCreation("draft-scoped", "c0", "create rejected");
+  add("draft-scoped", "follow-c1", "c1");
+  transferOutbox("draft-scoped", "thread-c1", "c1");
+  expect(readOutbox("thread-c1").map((row) => row.id)).toEqual(["follow-c1"]);
+  expect(readOutbox("draft-scoped")).toEqual([
+    expect.objectContaining({ id: "follow-c0", status: "failed", creationCommandId: "c0" }),
+  ]);
+  updateDraft("draft-scoped", "follow-c0");
+  updateDraft("thread-c1", "follow-c1");
+});
+
+it("atomically replaces an active row on explicit rejection without leaving a ghost active row", () => {
+  const active = {
+    id: "first-turn",
+    text: "hello",
+    files: [],
+    steer: false,
+    context: { comments: [], references: [], skills: [], plugins: [] },
+    status: "active" as const,
+  };
+  upsertDraft("atomic-slot", active);
+  add("atomic-slot", "next-turn");
+  upsertDraft("atomic-slot", { ...active, status: "failed", reason: "rejected" });
+  expect(readOutbox("atomic-slot").filter((row) => row.id === "first-turn")).toHaveLength(1);
+  expect(takeDraft("atomic-slot")?.id).toBe("next-turn");
+  updateDraft("atomic-slot", "next-turn");
+  retryDraft("atomic-slot", "first-turn");
+  expect(takeDraft("atomic-slot")?.id).toBe("first-turn");
+  updateDraft("atomic-slot", "first-turn");
+});
+
+it("persists, transfers, and recovers pipelined unknown drafts across reload and allows queued status without blocking takeDraft", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  });
+  try {
+    const follow = {
+      id: "pipe-2",
+      text: "pipelined follow-up",
+      files: [],
+      steer: false,
+      creationCommandId: "create-1",
+      context: { comments: [], references: [], skills: [], plugins: [] },
+      status: "unknown" as const,
+      requestId: "req-pipe-2",
+    };
+    expect(savePipelinedPendingDraft("pipe-draft", "req-pipe-2", follow)).toBe(true);
+    transferPipelinedPendingDrafts("pipe-draft", "pipe-thread", "create-1");
+    expect(nextUnknownDraftRequestId("pipe-draft")).toBeNull();
+    expect(nextUnknownDraftRequestId("pipe-thread")).toBe("req-pipe-2");
+    const recovered = recoverPendingDraft("pipe-thread", "req-pipe-2");
+    expect(recovered).toMatchObject({
+      id: "pipe-2",
+      text: "pipelined follow-up",
+      status: "unknown",
+      requestId: "req-pipe-2",
+    });
+    forgetPendingDraft("pipe-thread", "req-pipe-2");
+    updateDraft("pipe-thread", "pipe-2");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  add("queued-slot", "q1");
+  add("queued-slot", "q2");
+  expect(takeDraft("queued-slot")?.id).toBe("q1");
+  updateDraft("queued-slot", "q1", { status: "queued", queueItemId: "server-q1" });
+  expect(takeDraft("queued-slot")?.id).toBe("q2");
+  expect(popWaitingDraftById("queued-slot", "q1")).toBeUndefined();
+  updateDraft("queued-slot", "q1");
+  updateDraft("queued-slot", "q2");
 });

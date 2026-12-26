@@ -10,3 +10,6 @@ export const PROGRAMMATIC_UPDATE_TAG = "areal-programmatic";
  * 使用独立标记后，SlashCommandPlugin 可精确跳过历史回填更新，不影响用户手输 / 时的正常面板行为。
  */
 export const HISTORY_NAVIGATION_UPDATE_TAG = "areal-history-navigation";
+
+/** 常驻编辑器切换会话所有者时同步草稿专用标记：仅对齐 Lexical 内部文本与基线，不触发跨会话 onChange。 */
+export const SILENT_SYNC_UPDATE_TAG = "areal-silent-sync";

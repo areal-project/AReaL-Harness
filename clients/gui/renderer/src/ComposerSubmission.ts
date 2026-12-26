@@ -48,8 +48,7 @@ export function persistComposerSend(draftKey: string, requestId: string) {
   trackLocalSend(draftKey, requestId);
 }
 
-export function captureMessageContext(projectId: string, threadId: string) {
-  const key = "areal-gui:draft:" + projectId + ":" + threadId;
+export function captureMessageContextForKey(key: string, projectId: string, threadId: string) {
   return {
     comments: attachedReviewComments(readReviewComments(reviewCommentKey(projectId, threadId))),
     references: readConversationSelections(conversationSelectionScope(projectId, threadId)),
@@ -58,43 +57,96 @@ export function captureMessageContext(projectId: string, threadId: string) {
   };
 }
 
+export function captureMessageContext(projectId: string, threadId: string) {
+  return captureMessageContextForKey(
+    "areal-gui:draft:" + projectId + ":" + threadId,
+    projectId,
+    threadId,
+  );
+}
+
 // 仅在新输入仍为空且原评论未被编辑时放回附件上下文，否则整份保留在失败行。
-export function restoreMessageContext(
+export function restoreMessageContextForKey(
+  key: string,
   projectId: string,
   threadId: string,
   context: ReturnType<typeof captureMessageContext>,
+  options: { merge?: boolean } = {},
 ) {
-  const key = "areal-gui:draft:" + projectId + ":" + threadId;
   try {
-    const current = captureMessageContext(projectId, threadId);
-    if (Object.values(current).some((entries) => entries.length)) return false;
+    const current = captureMessageContextForKey(key, projectId, threadId);
+    if (!options.merge && Object.values(current).some((entries) => entries.length)) return false;
     const reviewKey = reviewCommentKey(projectId, threadId);
     const review = readReviewComments(reviewKey);
     if (
-      review.editing ||
-      context.comments.some(
-        (comment) =>
-          !review.comments.some(
-            (row) => row.id === comment.id && JSON.stringify(row) === JSON.stringify(comment),
-          ),
-      )
+      !options.merge &&
+      (review.editing ||
+        context.comments.some(
+          (comment) =>
+            !review.comments.some(
+              (row) => row.id === comment.id && JSON.stringify(row) === JSON.stringify(comment),
+            ),
+        ))
     )
       return false;
-    if (context.comments.length)
+    if (context.comments.length) {
+      const mergedComments = [...review.comments];
+      for (const comment of context.comments) {
+        if (!mergedComments.some((row) => row.id === comment.id)) mergedComments.push(comment);
+      }
+      const attachedIds = Array.from(
+        new Set([...(review.attachedIds ?? []), ...context.comments.map((c) => c.id)]),
+      );
       writeReviewComments(reviewKey, {
         ...review,
-        attachedIds: context.comments.map((comment) => comment.id),
+        comments: mergedComments,
+        attachedIds,
       });
-    if (context.skills.length)
-      composerDraftStorage.setItem(key + ":skills", JSON.stringify(context.skills));
-    if (context.plugins.length)
-      composerDraftStorage.setItem(key + ":plugins", JSON.stringify(context.plugins));
+    }
+    if (context.skills.length) {
+      const mergedSkills = options.merge
+        ? [
+            ...context.skills,
+            ...current.skills.filter(
+              (skill) =>
+                !context.skills.some(
+                  (item) => item.id === skill.id && item.revision === skill.revision,
+                ),
+            ),
+          ]
+        : context.skills;
+      composerDraftStorage.setItem(key + ":skills", JSON.stringify(mergedSkills));
+    }
+    if (context.plugins.length) {
+      const mergedPlugins = options.merge
+        ? [
+            ...context.plugins,
+            ...current.plugins.filter(
+              (plugin) => !context.plugins.some((item) => item.id === plugin.id),
+            ),
+          ]
+        : context.plugins;
+      composerDraftStorage.setItem(key + ":plugins", JSON.stringify(mergedPlugins));
+    }
     for (const reference of context.references)
       addConversationSelection(conversationSelectionScope(projectId, threadId), reference);
     return true;
   } catch {
     return false;
   }
+}
+
+export function restoreMessageContext(
+  projectId: string,
+  threadId: string,
+  context: ReturnType<typeof captureMessageContext>,
+) {
+  return restoreMessageContextForKey(
+    "areal-gui:draft:" + projectId + ":" + threadId,
+    projectId,
+    threadId,
+    context,
+  );
 }
 
 // Both the first message and later turns use the same attachment and admission path.
@@ -231,6 +283,26 @@ export async function submitMessage(
     turnId:
       sent && typeof sent === "object" && "turnId" in sent && typeof sent.turnId === "string"
         ? sent.turnId
+        : undefined,
+    commandId:
+      sent && typeof sent === "object" && "commandId" in sent && typeof sent.commandId === "string"
+        ? sent.commandId
+        : typeof options.requestId === "string"
+          ? options.requestId
+          : undefined,
+    operationId:
+      sent &&
+      typeof sent === "object" &&
+      "operationId" in sent &&
+      typeof sent.operationId === "string"
+        ? sent.operationId
+        : undefined,
+    queueItemId:
+      sent &&
+      typeof sent === "object" &&
+      "queueItemId" in sent &&
+      typeof sent.queueItemId === "string"
+        ? sent.queueItemId
         : undefined,
     queued: !!sent && typeof sent === "object" && "queued" in sent && sent.queued === true,
   };

@@ -46,6 +46,10 @@ const result: RemoteProjectListResult = {projects:[{projectId:'p', name:'P', con
 const incomplete: RemoteProjectListResult = {projects:[{projectId:'p', name:'P', connectionState:'offline'}], nextCursor:null};
 // @ts-expect-error optional enqueue does not accept explicit null.
 const send: RemoteSessionSendParams = {threadId:'t', expectedConfigRevision:1, text:'hello', enqueue:null};
+const sendByThread: RemoteSessionSendParams = {threadId:'t', expectedConfigRevision:1, text:'hello'};
+const sendByCreation: RemoteSessionSendParams = {creationCommandId:'00000000-0000-4000-a000-000000000000', text:'hello'};
+// @ts-expect-error session.send requires either threadId or creationCommandId.
+const sendNeither: RemoteSessionSendParams = {text:'hello'};
 function inspect(control: RemoteSessionControlParams) {
   if (control.operation === 'goalCreate') {
     control.values.objective.toUpperCase();

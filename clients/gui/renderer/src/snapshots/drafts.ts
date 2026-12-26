@@ -116,13 +116,18 @@ export async function acceptSnapShot(capture: DesktopSnapShot) {
 }
 export async function moveSnapShotDraft(from: string, to: string) {
   if (from === to) return;
-  const ids = new Set([...targets].filter(([, key]) => key === from).map(([id]) => id));
+  const ids = new Set(
+    [...targets].filter(([id, key]) => key === from && !removed.has(id)).map(([id]) => id),
+  );
+  if (!ids.size) return;
   ids.forEach((id) => targets.set(id, to));
   const moved = await transaction<DraftRecord[]>((store, set) => {
     const request = store.getAll();
     request.onsuccess = () => {
       const records = (request.result as DraftRecord[])
-        .filter((record) => ids.has(record.id) && record.state !== "removed")
+        .filter(
+          (record) => ids.has(record.id) && !removed.has(record.id) && record.state !== "removed",
+        )
         .map((record) => ({ ...record, draftKey: to }));
       for (const record of records) store.put(record);
       set(records);
@@ -136,7 +141,10 @@ export async function moveSnapShotDraft(from: string, to: string) {
 export async function consumeSnapShotFiles(files: readonly File[]) {
   const ids = new Set(files.flatMap((file) => snapShotFile(file)?.id ?? []));
   if (!ids.size) return;
-  ids.forEach((id) => removed.add(id));
+  ids.forEach((id) => {
+    removed.add(id);
+    targets.delete(id);
+  });
   await transaction<void>((store) => {
     const request = store.getAll();
     request.onsuccess = () => {

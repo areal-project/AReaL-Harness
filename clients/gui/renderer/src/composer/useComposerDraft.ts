@@ -20,6 +20,7 @@ import { imageAnnotationBlocked, useImageAnnotationRevision } from "../imageAnno
 import { browserAnnotation, useBrowserAnnotationEditing } from "../browserAnnotations.js";
 import { attachedReviewComments, reviewCommentKey, useReviewComments } from "../reviewComments.js";
 import type { LexicalChatInputHandle } from "../LexicalChatInput.js";
+import type { PersistentEditorBridge } from "../prompt-editor/PersistentEditorBridge.js";
 import type { Data } from "../services.js";
 import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.js";
 import { attachmentDrafts } from "../composerDraftAttachments.js";
@@ -34,6 +35,7 @@ export function useComposerDraft(
   sendingMessage: boolean,
   outgoing: PendingMessage | undefined,
   t: Translate,
+  persistentEditor?: PersistentEditorBridge,
 ) {
   useEffect(() => flushComposerDrafts, [key]);
   useSnapShotDraft(key);
@@ -43,10 +45,24 @@ export function useComposerDraft(
   const reviewKey = reviewCommentKey(project.id, thread.id);
   const reviewDraft = useReviewComments(reviewKey);
   const comments = attachedReviewComments(reviewDraft.draft);
-  const api = useRef<LexicalChatInputHandle | null>(null);
+  const localApi = useRef<LexicalChatInputHandle | null>(null);
+  const api = persistentEditor?.apiRef ?? localApi;
+  const activeKeyRef = useRef(key);
+  activeKeyRef.current = key;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const ownsSharedEditor = () =>
+    mountedRef.current &&
+    activeKeyRef.current === key &&
+    (!persistentEditor || persistentEditor.isOwnedBy(key));
   useEffect(() => {
     // 待提交预览只清空现有编辑器，保留 Enter 发送时的焦点与选区所有权。
-    if (outgoing && !outgoing.firstTurn) api.current?.clear();
+    if (outgoing && !outgoing.firstTurn && ownsSharedEditor()) api.current?.clear();
   }, [outgoing]);
   const clearingPending = useRef(false);
   const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
@@ -60,8 +76,10 @@ export function useComposerDraft(
   useEffect(() => {
     const focus = transferredFocus.current;
     transferredFocus.current = false;
-    if (outgoing?.firstTurn && text) api.current?.setText(text, !focus);
-    if (focus) api.current?.focus();
+    if (ownsSharedEditor()) {
+      if (outgoing?.firstTurn && text) api.current?.setText(text, !focus);
+      if (focus) api.current?.focus();
+    }
   }, [key]);
   const [goalMode, setGoalMode] = useState(
     () => composerDraftStorage.getItem(`${key}:goal`) === "true",
@@ -70,11 +88,13 @@ export function useComposerDraft(
   const isSide = thread.conversation?.kind === "side";
   const creatingGoal = !isSide && goalMode && !thread.goals?.goal;
   const changeGoalMode = (enabled: boolean) => {
-    setGoalMode(enabled);
-    setGoalError("");
     if (enabled) composerDraftStorage.setItem(`${key}:goal`, "true");
     else composerDraftStorage.removeItem(`${key}:goal`);
-    api.current?.focus();
+    if (mountedRef.current && activeKeyRef.current === key) {
+      setGoalMode(enabled);
+      setGoalError("");
+    }
+    if (ownsSharedEditor()) api.current?.focus();
   };
   const [files, setFiles] = useState<ComposerDraftAttachment[]>(
     () => attachmentDrafts.get(key) ?? [],
@@ -111,18 +131,21 @@ export function useComposerDraft(
   sendingMessageRef.current = sendingMessage;
   const messageSendingRef = useRef(false);
   const clearText = () => {
-    api.current?.clear();
-    setText("");
-    const remaining = files.filter((file) => !("kind" in file && file.kind === "pasted-text"));
-    setFiles(remaining);
-    attachmentDrafts.set(key, remaining);
+    if (ownsSharedEditor()) api.current?.clear();
+    const remaining = (attachmentDrafts.get(key) ?? files).filter(
+      (file) => !("kind" in file && file.kind === "pasted-text"),
+    );
+    if (remaining.length) attachmentDrafts.set(key, remaining);
+    else attachmentDrafts.delete(key);
     composerDraftStorage.removeItem(key);
+    if (mountedRef.current && activeKeyRef.current === key) {
+      setText("");
+      setFiles(remaining);
+    }
   };
   const clear = (clearCatalog: () => void) => {
-    api.current?.clear();
-    setText("");
+    if (ownsSharedEditor()) api.current?.clear();
     const remaining = (attachmentDrafts.get(key) ?? []).filter((file) => !files.includes(file));
-    setFiles(remaining);
     // 后续消费操作会同步通知草稿监听器，先完成存储结算以免读回已发送内容。
     if (remaining.length) attachmentDrafts.set(key, remaining);
     else attachmentDrafts.delete(key);
@@ -132,7 +155,11 @@ export function useComposerDraft(
     clearCatalog();
     consumeConversationSelections(selectionScope, references);
     void consumeSnapShotFiles(files.filter(isComposerFile));
-    setAdmissionError("");
+    if (mountedRef.current && activeKeyRef.current === key) {
+      setText("");
+      setFiles(remaining);
+      setAdmissionError("");
+    }
   };
   const onTextChange = (value: string) => {
     if (clearingPending.current && !value) {
@@ -153,6 +180,7 @@ export function useComposerDraft(
     setFiles((current) => [...current, ...added]);
   return {
     api,
+    ownsSharedEditor,
     upload,
     uploadOwner,
     selectionScope,
@@ -197,6 +225,7 @@ export function useComposerDraftRestoration(
 ) {
   const {
     api,
+    ownsSharedEditor,
     setGoalMode,
     setText,
     setFiles,
@@ -210,7 +239,8 @@ export function useComposerDraftRestoration(
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
     if (!sendingMessage) {
       const draft = composerDraftStorage.getItem(key) ?? "";
-      if (api.current && api.current.getMarkdown() !== draft) api.current.setText(draft);
+      if (ownsSharedEditor() && api.current && api.current.getMarkdown() !== draft)
+        api.current.syncText(draft);
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
       setAdmissionError(attachmentErrors.get(key) ?? "");
@@ -225,10 +255,12 @@ export function useComposerDraftRestoration(
       )
         return;
       const draft = composerDraftStorage.getItem(key) ?? "";
-      api.current?.setText(draft);
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
-      api.current?.focus();
+      if (ownsSharedEditor()) {
+        api.current?.setText(draft);
+        api.current?.focus();
+      }
     };
     window.addEventListener("areal-draft-change", refreshDraft);
     return () => window.removeEventListener("areal-draft-change", refreshDraft);

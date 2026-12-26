@@ -51,15 +51,22 @@ export function commandOutcome(
         ? result.target.threadId
         : undefined;
   const method =
-    result.method === "session.send"
-      ? "turn/start"
-      : result.method === "turn.stop"
-        ? "turn/interrupt"
-        : result.method === "session.control" &&
-            object(result.target) &&
-            result.target.operation === "steer"
-          ? "turn/steer"
-          : undefined;
+    result.method === "session.create"
+      ? "areal/thread/start"
+      : result.method === "session.send"
+        ? "turn/start"
+        : result.method === "turn.stop"
+          ? "turn/interrupt"
+          : result.method === "session.control" &&
+              object(result.target) &&
+              result.target.operation === "steer"
+            ? "turn/steer"
+            : undefined;
+  const operationTarget = threadId
+    ? { kind: "thread", threadId }
+    : method === "areal/thread/start" || method === "turn/start"
+      ? { kind: "project" }
+      : undefined;
   return {
     outcome: {
       admissionState: result.admissionState,
@@ -67,12 +74,12 @@ export function commandOutcome(
       ...(rejectedMessage ? { message: rejectedMessage } : {}),
       ...(threadId ? { threadId } : {}),
       ...(typeof result.turnId === "string" ? { turnId: result.turnId } : {}),
-      ...(method && threadId
+      ...(method && operationTarget
         ? {
             operation: {
               method,
               requestId,
-              target: { kind: "thread", threadId },
+              target: operationTarget,
             },
           }
         : {}),

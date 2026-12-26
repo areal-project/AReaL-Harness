@@ -6691,3 +6691,125 @@ it.each([false, true])(
     }
   },
 );
+
+it("preserves degraded-to-queue queueItemId on both send and steer receipts", async () => {
+  const wire = transport({
+    ...observation,
+    thread: { ...observation.thread, desktop: { configuration: { revision: 7 } } },
+  });
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const opened = await wire.factory(lifecycle);
+      return {
+        ...opened,
+        identity: {
+          ...opened.identity,
+          writeMethods: ["session.send", "session.control"],
+        },
+        transport: {
+          ...opened.transport,
+          write: async (
+            method: string,
+            _params: unknown,
+            _context: unknown,
+            commandId?: string,
+          ) => ({
+            admissionState: "accepted",
+            commandId,
+            method,
+            target: { threadId: "thread" },
+            threadId: "thread",
+            queued: true,
+            receipt: { queueItemId: method === "session.control" ? "q-steer-1" : "q-send-1" },
+          }),
+        },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+    const { call } = await import("./services.js");
+    const sendReceipt = await call(services, "send", {
+      projectId: "alias",
+      threadId: "thread",
+      text: "queued send",
+      requestId: "55555555-5555-4555-8555-555555555555",
+    });
+    expect(sendReceipt).toEqual({
+      threadId: "thread",
+      queued: true,
+      queueItemId: "q-send-1",
+    });
+    const steerReceipt = await call(services, "steer", {
+      projectId: "alias",
+      threadId: "thread",
+      text: "degraded steer",
+      expectedTurnId: "turn-1",
+      requestId: "66666666-6666-4666-8666-666666666666",
+    });
+    expect(steerReceipt).toEqual({
+      threadId: "thread",
+      queued: true,
+      queueItemId: "q-steer-1",
+    });
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
+it("preserves degraded idle turnId on steer receipt when Host starts a new turn", async () => {
+  const wire = transport({
+    ...observation,
+    thread: { ...observation.thread, desktop: { configuration: { revision: 7 } } },
+  });
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const opened = await wire.factory(lifecycle);
+      return {
+        ...opened,
+        identity: {
+          ...opened.identity,
+          writeMethods: ["session.send", "session.control"],
+        },
+        transport: {
+          ...opened.transport,
+          write: async (
+            method: string,
+            _params: unknown,
+            _context: unknown,
+            commandId?: string,
+          ) => ({
+            admissionState: "accepted",
+            commandId,
+            method,
+            target: { threadId: "thread" },
+            threadId: "thread",
+            turnId: "turn-degraded-idle-1",
+            receipt: { turnId: "turn-degraded-idle-1", degradedToQueue: true },
+          }),
+        },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+    const { call } = await import("./services.js");
+    const steerReceipt = await call(services, "steer", {
+      projectId: "alias",
+      threadId: "thread",
+      text: "degraded idle steer",
+      expectedTurnId: "turn-ended",
+      requestId: "77777777-7777-4777-8777-777777777777",
+    });
+    expect(steerReceipt).toEqual({
+      threadId: "thread",
+      turnId: "turn-degraded-idle-1",
+    });
+  } finally {
+    disposeHostReadServices(services);
+  }
+});

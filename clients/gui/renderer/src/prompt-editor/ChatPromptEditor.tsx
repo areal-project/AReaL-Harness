@@ -14,7 +14,7 @@ import type {
   MutableRefObject,
   ReactNode,
 } from "react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ComposerSurface, ComposerToolbar } from "./ComposerSurface.js";
 const TID_CHAT_SEND_BUTTON = "chat-send-button";
 import { AskPermissionIcon as Hand } from "../permissionIcons.js";
@@ -22,7 +22,6 @@ import { DismissIcon as XIcon } from "../interfaceIcons.js";
 import { SendMessageIcon } from "@/interfaceIcons.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@areal/ui-web";
-import { Spinner } from "@areal/ui-web";
 import { cn } from "@/components/lib/utils.js";
 import {
   LexicalChatInput,
@@ -58,6 +57,7 @@ export function ChatPromptEditor({
   workspacePath,
   workspaceIdentity,
   referenceScope = "",
+  editorOwnerKey,
   taskId,
   skillCatalogSessionId,
   initialValue,
@@ -103,6 +103,7 @@ export function ChatPromptEditor({
   onModeSwitchContainerChange,
   triggerPanelContainer,
   promptHistory,
+  onRecallQueued,
   className,
   shellClassName,
   surfaceLayout = "default",
@@ -126,6 +127,8 @@ export function ChatPromptEditor({
   workspacePath: string;
   workspaceIdentity?: string;
   referenceScope?: string;
+  /** 常驻编辑器复用场景下用于区分当前所有者（如草稿键 / 会话键），切换时重新同步 initialValue。 */
+  editorOwnerKey?: string;
   taskId: string | null;
   /** 仅供 Composer Skill catalog；可为草稿的 prewarm Session。 */
   skillCatalogSessionId?: string | null;
@@ -179,6 +182,7 @@ export function ChatPromptEditor({
   triggerPanelContainer?: HTMLElement | null;
   nextPrompt?: string;
   promptHistory?: readonly string[];
+  onRecallQueued?: () => boolean;
   className?: string;
   shellClassName?: string;
   surfaceLayout?: "default" | "compact" | "decision";
@@ -211,18 +215,8 @@ export function ChatPromptEditor({
   const submitBlockedReason = submitDisabled
     ? (submitDisabledReason ?? (blockedAttempt ? blockedSubmitMessage : undefined))
     : undefined;
-  // 本地提交通常在数十毫秒内完成；延迟 150ms 显示旋转态，避免发送按钮短闪加载圈后再切停止图标。
-  const [showSpinner, setShowSpinner] = useState(false);
-  useEffect(() => {
-    if (!submitting) {
-      setShowSpinner(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowSpinner(true), 150);
-    return () => clearTimeout(timer);
-  }, [submitting]);
   const toolbarRef = useComposerToolbarFit();
-  const guardSendClick = useSendClickGuard();
+  const sendClickGuard = useSendClickGuard(toolbarRef, submitControl);
   const internalInputApiRef = useRef<LexicalChatInputHandle | null>(null);
   const resolvedInputApiRef = inputApiRef ?? internalInputApiRef;
   const catalogSelection = useRef<ReturnType<LexicalChatInputHandle["getEditorState"]> | undefined>(
@@ -236,7 +230,7 @@ export function ChatPromptEditor({
   const [dropError, setDropError] = useState("");
   const [pendingReferences, setPendingReferences] = useState(0);
   const pendingReferencesRef = useRef(0);
-  const inputScope = `${workspaceFiles?.owner ?? ""}\n${workspacePath}\n${workspaceIdentity ?? ""}\n${taskId ?? ""}\n${referenceScope}`;
+  const inputScope = `${editorOwnerKey ?? ""}\n${workspaceFiles?.owner ?? ""}\n${workspacePath}\n${workspaceIdentity ?? ""}\n${taskId ?? ""}\n${referenceScope}`;
   const scopeRef = useRef({ key: inputScope });
   if (scopeRef.current.key !== inputScope) {
     pendingReferencesRef.current = 0;
@@ -257,7 +251,7 @@ export function ChatPromptEditor({
     [],
   );
 
-  const hasSyncedInitialValueRef = useRef(false);
+  const syncedScopeRef = useRef<string | null>(null);
   const userEditedSinceMount = useRef(false);
   const {
     externalFileDragging,
@@ -279,6 +273,22 @@ export function ChatPromptEditor({
   const hasActionMenu =
     Boolean(attachmentAction) || !!menuActions?.length || showMentionButton || showSlashButton;
 
+  // 常驻编辑器切换会话/回到新草稿时同步新所有者的 initialValue，防止残留上一会话的 Lexical 文本。
+  useLayoutEffect(() => {
+    if (!syncInitialValueOnMount || initialValue === undefined) {
+      return;
+    }
+    if (syncedScopeRef.current === null || syncedScopeRef.current === inputScope) {
+      return;
+    }
+    syncedScopeRef.current = inputScope;
+    userEditedSinceMount.current = false;
+    latestTextRef.current = initialValue;
+    if (resolvedInputApiRef.current && resolvedInputApiRef.current.getMarkdown() !== initialValue) {
+      resolvedInputApiRef.current.syncText(initialValue);
+    }
+  }, [inputScope, initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
+
   useEffect(() => {
     if (!syncInitialValueOnMount) {
       return;
@@ -286,10 +296,11 @@ export function ChatPromptEditor({
     if (initialValue === undefined) {
       return;
     }
-    if (hasSyncedInitialValueRef.current) {
+    if (syncedScopeRef.current === inputScope) {
       return;
     }
-    hasSyncedInitialValueRef.current = true;
+    syncedScopeRef.current = inputScope;
+    userEditedSinceMount.current = false;
 
     latestTextRef.current = initialValue;
     let disposed = false;
@@ -300,12 +311,12 @@ export function ChatPromptEditor({
       if (resolvedInputApiRef.current?.getMarkdown() === initialValue) {
         return;
       }
-      resolvedInputApiRef.current?.setText(initialValue);
+      resolvedInputApiRef.current?.setText(initialValue, !resolvedInputApiRef.current.isFocused());
     });
     return () => {
       disposed = true;
     };
-  }, [initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
+  }, [inputScope, initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
 
   const handleTextChange = useCallback(
     (value: string) => {
@@ -579,6 +590,7 @@ export function ChatPromptEditor({
       ref={formRef}
       onInputCapture={() => {
         userEditedSinceMount.current = true;
+        sendClickGuard.reset();
       }}
       onSubmit={handleSubmit}
       onKeyDown={handleKeyDown}
@@ -663,6 +675,7 @@ export function ChatPromptEditor({
             inputTestId={inputTestId}
             editorApiRef={resolvedInputApiRef}
             promptHistory={promptHistory}
+            onRecallQueued={onRecallQueued}
             compactPlaceholder={compactPlaceholder}
             onWhiteboardMentionSelected={onWhiteboardMentionSelected}
             onPaste={handlePaste}
@@ -682,6 +695,7 @@ export function ChatPromptEditor({
                 event.button === 0 &&
                 event.target instanceof Element &&
                 (event.target === event.currentTarget ||
+                  event.target.closest("button") ||
                   event.target.matches(
                     "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions], .composer-model-controls",
                   ))
@@ -689,7 +703,7 @@ export function ChatPromptEditor({
                 event.preventDefault();
               }
             }}
-            onClickCapture={guardSendClick}
+            onClickCapture={sendClickGuard.onClickCapture}
             leading={
               <>
                 {composerCatalog ? (
@@ -773,11 +787,7 @@ export function ChatPromptEditor({
                         aria-label={submitLabel}
                         aria-describedby={submitBlockedReason ? submitDescriptionId : undefined}
                       >
-                        {showSpinner ? (
-                          <Spinner className="size-4" />
-                        ) : (
-                          <SendMessageIcon className="size-5" />
-                        )}
+                        <SendMessageIcon className="size-5" />
                         <span className="sr-only">{submitLabel}</span>
                       </ComposerActionButton>
                     </span>

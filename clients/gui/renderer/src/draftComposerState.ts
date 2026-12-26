@@ -2,7 +2,9 @@ import type { PermissionPreset } from "./permissions.js";
 import { useEffect, useState, useRef, type RefObject } from "react";
 import { composerDraftStorage, flushComposerDrafts } from "./composerDraftStorage.js";
 import { sending, attachmentDrafts } from "./Composer.js";
+import { getPendingMessage } from "./pendingMessage.js";
 import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
+import type { PersistentEditorBridge } from "./prompt-editor/PersistentEditorBridge.js";
 import type { ComposerDraftAttachment } from "./ComposerAttachments.js";
 import {
   safeReadPreferenceJson,
@@ -36,6 +38,7 @@ export function useDraftComposerState(
   defaultPermission: PermissionPreset,
   connected = false,
   restorationBanner?: string,
+  persistentEditor?: PersistentEditorBridge,
 ) {
   const [profileSelection, setProfileSelection] = useState(
     () => safeReadString(`${key}:profile`) ?? "",
@@ -52,17 +55,25 @@ export function useDraftComposerState(
   }, [connected, draftError, restorationBanner]);
   useEffect(() => {
     const refreshDraft = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== key || sending.has(key)) return;
-      const draft = composerDraftStorage.getItem(key) ?? "";
-      setProfileSelection(safeReadString(`${key}:profile`) ?? "");
-      api.current?.setText(draft);
+      if ((event as CustomEvent<string>).detail !== key) return;
+      const pending = getPendingMessage(key);
+      if (sending.has(key) && !pending?.firstTurn) return;
+      const draftKeyForText = pending?.firstTurn ? pending.firstTurn.nextKey : key;
+      const draft = composerDraftStorage.getItem(draftKeyForText) ?? "";
+      if (!pending?.firstTurn) {
+        setProfileSelection(safeReadString(`${key}:profile`) ?? "");
+      }
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
-      api.current?.focus();
+      if (mounted.current && (!persistentEditor || persistentEditor.isOwnedBy(key))) {
+        if (api.current && api.current.getMarkdown() !== draft)
+          api.current.setText(draft, !api.current.isFocused());
+        if (!sending.has(key) && api.current?.isFocused()) api.current.focus();
+      }
     };
     window.addEventListener("areal-draft-change", refreshDraft);
     return () => window.removeEventListener("areal-draft-change", refreshDraft);
-  }, [key]);
+  }, [key, persistentEditor]);
   const [files, setFiles] = useState<ComposerDraftAttachment[]>(
     () => attachmentDrafts.get(key) ?? [],
   );

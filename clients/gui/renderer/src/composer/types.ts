@@ -1,5 +1,6 @@
 import type { ConversationReference } from "../ConversationReferences.js";
 import type { ImageAnnotationTarget } from "../imageAnnotations.js";
+import type { PersistentEditorBridge } from "../prompt-editor/PersistentEditorBridge.js";
 import type { Data, Action, PlatformServices } from "../services.js";
 
 export interface ComposerProps {
@@ -19,6 +20,7 @@ export interface ComposerProps {
   onSide?: (draft: string) => Promise<void>;
   conversationReferences?: readonly ConversationReference[];
   onAnnotate?: (target: ImageAnnotationTarget) => void;
+  persistentEditor?: PersistentEditorBridge;
 }
 export type ComposerContext = ComposerProps & { readAction: Action };
 

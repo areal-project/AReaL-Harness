@@ -9,6 +9,7 @@ import {
   enqueueDraft,
   failWaitingDrafts,
   forgetPendingDraft,
+  readOutbox,
   savePendingDraft,
   updateDraft,
   type OutgoingDraft,
@@ -80,6 +81,13 @@ export function Composer(props: ComposerProps) {
   const commands = useComposerCommands(context, session);
   const catalogs = useComposerCatalog(context, session, commands);
   const worker = useWorkerRunFooter(context, session.t);
+  if (worker && context.persistentEditor) {
+    // 切到 nativeTaskAgent+goalOwner 等非输入分支时立即清空常驻编辑器槽，防止旧会话表单和提交句柄继续响应按键。
+    context.persistentEditor.publish(null, null, null);
+  }
+  useLayoutEffect(() => {
+    if (worker) context.persistentEditor?.notifyIfDirty();
+  });
   if (worker) return worker;
   const editor = renderComposerEditor({
     context,
@@ -127,7 +135,6 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       session.controlsDisabled ||
       // Esc 与发送可在 React 提交禁用状态之前连续触发。
       turnStoppingSnapshot(project, thread.id, running) ||
-      session.awaitingProjection ||
       draft.annotationEditing ||
       draft.invalidAnnotation ||
       (sending.has(key) && !session.activeDraft && !session.configuring)
@@ -151,13 +158,17 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       return;
     if (
       approvePlan &&
-      (!session.planReady ||
+      (session.compacting ||
+        !session.planReady ||
         draft.input.text.trim() ||
         draft.input.files.length ||
         draft.comments.length)
     )
       return;
-    if (draft.creatingGoal && (running || thread.parentThreadId || !submittedInput.text.trim()))
+    if (
+      draft.creatingGoal &&
+      (running || session.compacting || thread.parentThreadId || !submittedInput.text.trim())
+    )
       return;
     if (!running && session.inspection.request()) return;
     const sideCommand = parseSideSlashCommand(
@@ -171,15 +182,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         !matchMedia("(max-width: 640px)").matches,
       [],
     );
-    if (
-      !sideCommand &&
-      !approvePlan &&
-      !draft.creatingGoal &&
-      !session.taskManagement &&
-      project.state?.connected &&
-      !thread.persistedHistory &&
-      !thread.staleHistory
-    ) {
+    if (!sideCommand && !approvePlan && !draft.creatingGoal && !session.taskManagement) {
       let captured: ReturnType<typeof captureMessageContext>;
       try {
         captured = captureMessageContext(project.id, thread.id);
@@ -187,6 +190,26 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         session.showDeliveryNotice(cause);
         return;
       }
+      const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
+      const prior = getPendingMessage(key);
+      const acceptedTurn =
+        prior?.accepted &&
+        prior.turnId &&
+        !thread.turns?.some((turn: Data) => turn.id === prior.turnId)
+          ? prior.turnId
+          : undefined;
+      const capturedTurnId = running?.id ?? acceptedTurn;
+      // 同一连发突发中，若尚无服务器轮次但本地已有未完成的起轮草稿，只绑定该起轮草稿 ID，绝不放开通配 steer。
+      const priorDraftTargetId = !capturedTurnId
+        ? readOutbox(key).find(
+            (item) => (item.status === "active" || item.status === "waiting") && !item.steer,
+          )?.id
+        : undefined;
+      const wantSteer =
+        Boolean(capturedTurnId || priorDraftTargetId) &&
+        !session.compacting &&
+        !isSlashCommand &&
+        shouldSteer(session.prefs.followUp, invert);
       // Lexical 与 React 都会延迟提交清空，先同步消费这一版输入（含纯附件和引用）。
       consumed.current = draft;
       enqueueDraft(key, {
@@ -194,7 +217,9 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         text: value,
         files: [...draft.files],
         context: captured,
-        steer: shouldSteer(session.prefs.followUp, invert),
+        steer: wantSteer,
+        expectedTurnId: wantSteer ? capturedTurnId : undefined,
+        steerTargetDraftId: wantSteer && !capturedTurnId ? priorDraftTargetId : undefined,
         status: "waiting",
       });
       // 输入区立即移交给下一份草稿。上传、回执、重试均只使用点击时的副本。
@@ -216,7 +241,6 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   const drain = async () => {
     if (
       disabled ||
-      session.awaitingProjection ||
       sending.has(key) ||
       queueEditor.edit ||
       session.desktopUnsupported ||
@@ -228,15 +252,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   useLayoutEffect(() => bindOutbox(key, drain));
   useEffect(() => {
     void drain();
-  }, [
-    key,
-    session.outbox,
-    disabled,
-    session.awaitingProjection,
-    session.busy,
-    queueEditor.edit,
-    session.desktopUnsupported,
-  ]);
+  }, [key, session.outbox, disabled, session.busy, queueEditor.edit, session.desktopUnsupported]);
   const deliver = async (
     value: string,
     invert: boolean,
@@ -267,11 +283,23 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     let configurationRequestId: string | undefined;
     let submissionPrepared = false;
     let sendStarted = false;
+    const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
+    // 仅当 steer 意图显式锁定了具体目标轮次（或同一连发中绑定了刚起轮的草稿所产出的 acceptedTurn）且当前活动轮未切换时允许引导；绝不以缺失 target 充当通配 steer。
+    const resolvedPinnedTurnId = job
+      ? (job.expectedTurnId ??
+        (job.steerTargetDraftId && prior?.draftId === job.steerTargetDraftId
+          ? acceptedTurn
+          : undefined))
+      : turnId;
+    const pinnedTurnMatches = Boolean(resolvedPinnedTurnId && resolvedPinnedTurnId === turnId);
     const steer =
       !session.taskManagement &&
       !!turnId &&
+      !session.compacting &&
+      !isSlashCommand &&
+      pinnedTurnMatches &&
       (job?.steer ?? shouldSteer(session.prefs.followUp, invert));
-    const enqueue = !session.taskManagement && !!turnId && !steer;
+    const enqueue = !session.taskManagement && (!!turnId || session.compacting) && !steer;
     const turnStart =
       !sideCommand && (job || !draft.creatingGoal) && !steer && !enqueue
         ? requestTurnStart(project.id, thread.id, thread.turns?.at(-1)?.id)
@@ -295,6 +323,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     if (ownsPreview) {
       setPendingMessage(key, {
         draftId: job?.id,
+        steer,
         text: submittedInput.text,
         files: submittedInput.files,
         previousUserIds: userMessageIds(thread.turns),
@@ -318,7 +347,12 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     try {
       if (sideCommand && onSide) {
         await onSide(sideCommand.text);
-        if (draft.api.current?.getMarkdown() === value) draft.clearText();
+        if (
+          (draft.ownsSharedEditor()
+            ? draft.api.current?.getMarkdown()
+            : composerDraftStorage.getItem(key)) === value
+        )
+          draft.clearText();
         return;
       }
       if (!job && draft.creatingGoal) {
@@ -358,7 +392,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         if (!persistedConfigure.ok) {
           setPendingMessage(key);
           cancelTurnStart(turnStart);
-          if (!enqueue && value) draft.api.current?.setText(value);
+          if (!enqueue && value && draft.ownsSharedEditor()) draft.api.current?.setText(value);
           draft.setAdmissionError(
             "本地存储已满或不可用，无法安全记录本次配置切换身份，已阻止发送。",
           );
@@ -396,9 +430,10 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         sendStarted = true;
         cancelTimeout?.();
         const preview = getPendingMessage(key);
-        if (ownsPreview && preview?.cancel)
+        if (ownsPreview && preview)
           setPendingMessage(key, {
             ...preview,
+            commandId: sendRequestId,
             cancel: undefined,
             previousUserIds,
           });
@@ -424,7 +459,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         },
         uploadOwner: draft.uploadOwner,
         steer,
-        expectedTurnId: turnId,
+        expectedTurnId: steer ? resolvedPinnedTurnId : turnId,
         enqueue,
         skillAction: readAction,
         pluginContext: session.pluginContext,
@@ -452,22 +487,39 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       safeRemoveItem(`${key}:pending-draft-version`);
       preDispatchPendingId = undefined;
       if (job) {
-        forgetPendingDraft(key);
-        updateDraft(key, job.id);
+        forgetPendingDraft(key, sendRequestId);
+        if (sent?.queued && sent.queueItemId) {
+          // 保留本地排队占位行直至服务端队列或历史投影反映同一 queueItemId，避免回执到投影之间闪烁消失。
+          updateDraft(key, job.id, {
+            status: "queued",
+            queueItemId: sent.queueItemId,
+            requestId: sent.commandId ?? sendRequestId,
+          });
+        } else {
+          updateDraft(key, job.id);
+        }
       } else if (draftVersion() === submittedDraftVersion) session.clear();
       if (sent?.queued) {
         if (ownsPreview) setPendingMessage(key);
         cancelTurnStart(turnStart);
-      } else if (ownsPreview) acceptPendingMessage(key, sent.turnId ?? turnId);
+      } else if (ownsPreview)
+        acceptPendingMessage(key, {
+          commandId: sent.commandId ?? sendRequestId,
+          operationId: sent.operationId,
+          turnId: sent.turnId ?? turnId,
+          queueItemId: sent.queueItemId,
+        });
     } catch (e) {
       if (ownsPreview) setPendingMessage(key);
       if (
         !job &&
+        isCurrent() &&
         !sideCommand &&
         !draft.creatingGoal &&
         !enqueue &&
         value &&
-        draftVersion() === submittedDraftVersion
+        draftVersion() === submittedDraftVersion &&
+        draft.ownsSharedEditor()
       )
         draft.api.current?.setText(value);
       const error = e as RecoveryFailure;
@@ -476,30 +528,50 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       const resolvedRequestId = preDispatchPendingId
         ? (error.requestId ?? preDispatchPendingId)
         : undefined;
-      if (job && !(isUnknown && resolvedRequestId)) forgetPendingDraft(key);
+      if (job && !(isUnknown && resolvedRequestId)) forgetPendingDraft(key, preDispatchPendingId);
       if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       const unsupportedEffort =
         !isUnknown && errorCode(error) === "MODEL_REASONING_EFFORT_UNSUPPORTED";
+      const preDispatchAbortOrBlock =
+        !isUnknown &&
+        ((!sendStarted &&
+          (Boolean(controller?.signal.aborted) ||
+            submissionPrepared ||
+            error.activationIntent === "submit")) ||
+          errorCode(error) === "ACTIVATION_BLOCKED");
       if (
         job &&
-        (unsupportedEffort || (!sendStarted && files.length)) &&
+        (unsupportedEffort || preDispatchAbortOrBlock || (!sendStarted && files.length)) &&
         isCurrent() &&
         draftVersion() === submittedDraftVersion &&
         !composerDraftStorage.getItem(key) &&
         !attachmentDrafts.get(key)?.some((file) => !files.includes(file)) &&
         restoreMessageContext(project.id, thread.id, job.context)
       ) {
-        // 强度被明确拒绝时允许改选后重发。和附件准备失败一样，只能恢复到未被编辑的新草稿。
+        // 派发前取消/超时/唤醒受阻或强度被拒绝时恢复到未编辑的草稿，不丢用户输入。
         updateDraft(key, job.id);
         composerDraftStorage.setItem(key, value);
         attachmentDrafts.set(key, files);
         draft.setFiles(files);
         draft.setText(value);
-        draft.api.current?.setText(value);
+        if (draft.ownsSharedEditor()) draft.api.current?.setText(value);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
         if (unsupportedEffort) session.showDeliveryNotice(error);
-        else draft.setAdmissionError(draft.admissionText(error, job.files));
+        else if (preDispatchAbortOrBlock) {
+          if (
+            !wasReported(error) &&
+            (!controller?.signal.aborted || controller.signal.reason?.name === "TimeoutError")
+          ) {
+            const presented = presentError(t, error);
+            setDeliveryNotice({
+              inline: true,
+              message:
+                error instanceof UiMessageError ? presented.message : t("chat.submission.retained"),
+              detail: presented.detail,
+            });
+          }
+        } else draft.setAdmissionError(draft.admissionText(error, job.files));
       } else if (job) {
         updateDraft(
           key,

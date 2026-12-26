@@ -141,3 +141,23 @@ it("moves only captures pinned in that generation when a reusable new-chat draft
   expect(snapShotFile(attachmentDrafts.get("thread:first")?.[0] as File)?.id).toBe(first.id);
   expect(snapShotFile(attachmentDrafts.get("thread:second")?.[0] as File)?.id).toBe(second.id);
 });
+
+it("never reattaches consumed submitted snapshots into the next draft on moveSnapShotDraft", async () => {
+  const submitted = capture();
+  const nextDraft = capture();
+  const fromKey = `new:${crypto.randomUUID()}`;
+  const toKey = `thread:${crypto.randomUUID()}`;
+  await pinSnapShot(submitted.id, fromKey);
+  await acceptSnapShot(submitted);
+  const submittedFiles = [...(attachmentDrafts.get(fromKey) ?? [])] as File[];
+  attachmentDrafts.delete(fromKey);
+  // 提交时同步消费已发送截图，随后为下一条草稿附加新截图并触发 handoff 迁移。
+  const consuming = consumeSnapShotFiles(submittedFiles);
+  await pinSnapShot(nextDraft.id, fromKey);
+  await acceptSnapShot(nextDraft);
+  await moveSnapShotDraft(fromKey, toKey);
+  await consuming;
+  const moved = (attachmentDrafts.get(toKey) ?? []) as File[];
+  expect(moved).toHaveLength(1);
+  expect(snapShotFile(moved[0])?.id).toBe(nextDraft.id);
+});

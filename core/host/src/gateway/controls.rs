@@ -15,6 +15,75 @@ struct Semantic<'a> {
     #[serde(flatten)]
     params: &'a Message,
 }
+fn is_slash_command_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with('/')
+        && trimmed[1..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+}
+
+fn is_thread_mutating_slash_command_text(text: &str) -> bool {
+    let Some(rest) = text.trim_start().strip_prefix('/') else {
+        return false;
+    };
+    let command = rest
+        .split(|ch: char| ch.is_whitespace())
+        .next()
+        .unwrap_or_default();
+    command.eq_ignore_ascii_case("compact")
+        || command.eq_ignore_ascii_case("clear")
+        || command.eq_ignore_ascii_case("fork")
+}
+
+fn queue_item_is_thread_mutating_slash_command(
+    thread: &Value,
+    state: &Value,
+    queue_item_id: &str,
+) -> bool {
+    let item = thread["desktop"]["queue"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == queue_item_id))
+        .or_else(|| {
+            state["queue"]["items"]
+                .as_array()
+                .and_then(|items| items.iter().find(|item| item["id"] == queue_item_id))
+        });
+    let Some(item) = item else {
+        return false;
+    };
+    item["input"]
+        .as_array()
+        .and_then(|parts| {
+            parts.iter().find_map(|part| {
+                (part["type"] == "text")
+                    .then(|| part["text"].as_str())
+                    .flatten()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+            })
+        })
+        .is_some_and(is_thread_mutating_slash_command_text)
+}
+
+fn thread_is_compacting(thread: &Value) -> bool {
+    // 真实压缩标记由 Engine 写入 turn.trace.activities（自动压缩挂在活动轮，手动压缩挂在最后一轮）。
+    thread["turns"].as_array().is_some_and(|turns| {
+        turns.iter().any(|turn| {
+            turn["trace"]["activities"]
+                .as_array()
+                .is_some_and(|activities| {
+                    activities.iter().any(|activity| {
+                        activity["kind"] == "compaction"
+                            && activity["status"] == "running"
+                            && activity.get("completedAtMs").is_none_or(Value::is_null)
+                    })
+                })
+        })
+    })
+}
+
 fn validate(params: &Message, text_bytes: usize, gui_write: bool) -> Result<()> {
     ensure!(
         !params.thread_id.is_empty()
@@ -359,15 +428,50 @@ impl Session {
                 "TARGET_CHANGED"
             );
         }
-        if matches!(params.operation.as_str(), "steer" | "queueSteer") {
+        let compacting = thread_is_compacting(&native["thread"]);
+        let can_degrade_steer_to_queue = params.operation == "steer"
+            && caps["features"]["ordinaryTurnSubmit"] == true
+            && caps["methods"]
+                .as_array()
+                .is_some_and(|methods| methods.iter().any(|m| m == "areal/turn/submit"));
+        let steer_text = params.values["text"].as_str().unwrap_or_default();
+        let degrade_steer = can_degrade_steer_to_queue
+            && (state["activeTurnId"].is_null()
+                || state["activeTurnId"] != params.values["expectedTurnId"]
+                || compacting
+                || is_slash_command_text(steer_text));
+        if degrade_steer {
             ensure!(
-                state["activeTurnId"] == params.values["expectedTurnId"]
-                    || (params.operation == "queueSteer"
-                        && params.values["expectedTurnId"]
-                            == areal_engine::desktop::IDLE_QUEUE_TARGET
-                        && state["activeTurnId"].is_null()),
+                state["configRevision"] == params.expected_revision,
                 "TARGET_CHANGED"
             );
+        } else if matches!(params.operation.as_str(), "steer" | "queueSteer") {
+            let idle_queue_target = params.operation == "queueSteer"
+                && params.values["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET;
+            ensure!(
+                state["activeTurnId"] == params.values["expectedTurnId"]
+                    || (idle_queue_target && state["activeTurnId"].is_null()),
+                "TARGET_CHANGED"
+            );
+            // 压缩进行中禁止直接向活动轮注入；会改写线程结构的斜杠命令也绝不能以普通文本注入活动轮。
+            if !idle_queue_target {
+                ensure!(!compacting, "TARGET_CHANGED");
+                if params.operation == "steer" {
+                    ensure!(
+                        !is_thread_mutating_slash_command_text(steer_text),
+                        "TARGET_CHANGED"
+                    );
+                } else {
+                    ensure!(
+                        !queue_item_is_thread_mutating_slash_command(
+                            &native["thread"],
+                            &state,
+                            params.values["queueItemId"].as_str().unwrap_or_default(),
+                        ),
+                        "TARGET_CHANGED"
+                    );
+                }
+            }
         }
         if params.operation == "queueUpdate" {
             let item = state["queue"]["items"]
@@ -399,8 +503,22 @@ impl Session {
                 "TARGET_CHANGED"
             );
         }
+        let method = if degrade_steer {
+            "areal/turn/submit"
+        } else {
+            method
+        };
         let operation = uuid::Uuid::new_v4().to_string();
-        let mut native = if params.operation == "steer" {
+        let mut native = if degrade_steer {
+            let input = super::send::rich_message_input(steer_text, &params.values)?;
+            let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
+                "requestId": operation,
+                "threadId": params.thread_id,
+                "expectedConfigRevision": params.expected_revision,
+                "intent": { "type": "message", "input": input, "command": Value::Null },
+            }))?;
+            serde_json::to_value(&typed)?
+        } else if params.operation == "steer" {
             let input = super::send::rich_message_input(
                 params.values["text"].as_str().unwrap_or_default(),
                 &params.values,
@@ -589,6 +707,9 @@ pub(crate) fn native_digest(method: &str, params: &Value) -> Result<Option<Strin
         "areal/queue/steer" => serde_json::to_vec(&serde_json::from_value::<
             areal_protocol::desktop::QueueSteer,
         >(params.clone())?)?,
+        "areal/turn/submit" => serde_json::to_vec(&serde_json::from_value::<
+            areal_protocol::desktop::TurnSubmit,
+        >(params.clone())?)?,
         "areal/queue/update"
         | "areal/queue/remove"
         | "areal/queue/reorder"
@@ -678,12 +799,30 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
         Some("turn/steer") => {
             result["turnId"].is_string() && result["turnId"] == params["expectedTurnId"]
         }
+        Some("areal/turn/submit") => {
+            if result["turn"].is_null() {
+                result["queueItemId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+            } else {
+                result["turn"]["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+            }
+        }
         _ => false,
     };
     if !valid {
         return false;
     }
-    if record["method"] == "areal/queue/steer"
+    if record["method"] == "areal/turn/submit" {
+        if let Some(queue_id) = result["queueItemId"].as_str().filter(|id| !id.is_empty()) {
+            record["receipt"] = json!({"queueItemId":queue_id,"degradedToQueue":true});
+        } else if let Some(turn_id) = result["turn"]["id"].as_str().filter(|id| !id.is_empty()) {
+            record["turnId"] = json!(turn_id);
+            record["receipt"] = json!({"turnId":turn_id,"degradedToQueue":true});
+        }
+    } else if record["method"] == "areal/queue/steer"
         && params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
     {
         record["turnId"] = result["turnId"].clone();

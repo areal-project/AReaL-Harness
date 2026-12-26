@@ -1621,16 +1621,25 @@ export function createHostReadServices(
               code: "RESYNC_REQUIRED",
             });
         }
+        const owner = client.snapshot();
+        if (owner.connection !== "ready") throw new Error("Host unavailable");
         const { projectId: _projectId, ...input } = params;
         const commandId =
           typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
-        const result = admitted(
+        const result = commands.admitTracked(
+          owner.identity.hostId,
+          project.hostProjectId,
           await client.command(
             "session.create",
             project.hostProjectId,
             jsonObject(input),
             commandId,
           ),
+          {
+            method: "areal/thread/start",
+            requestId: commandId,
+            target: { kind: "project" },
+          },
         );
         if (typeof result.threadId !== "string")
           throw Object.assign(new Error("创建结果尚未确认，草稿已保留。"), {
@@ -1655,6 +1664,74 @@ export function createHostReadServices(
         return {
           routed: true,
           value: { threadId: result.threadId, requestId: result.nativeRequestId ?? commandId },
+        };
+      }
+      if (
+        project &&
+        name === "send" &&
+        typeof params.creationCommandId === "string" &&
+        params.creationCommandId &&
+        client.writable("session.send")
+      ) {
+        const owner = client.snapshot();
+        if (owner.connection !== "ready") throw new Error("Host unavailable");
+        if (!project.state?.connected) {
+          await activateProject(project.hostProjectId, "connect");
+        }
+        const input = jsonObject({
+          creationCommandId: params.creationCommandId,
+          text: params.text ?? "",
+          ...(params.attachments !== undefined ? { attachments: params.attachments } : {}),
+          ...(params.conversationQuotes !== undefined
+            ? { conversationQuotes: params.conversationQuotes }
+            : {}),
+          ...(params.mcpContent !== undefined ? { mcpContent: params.mcpContent } : {}),
+          ...(params.contextParts !== undefined ? { contextParts: params.contextParts } : {}),
+          ...(params.command !== undefined ? { command: params.command } : {}),
+        });
+        const commandId =
+          typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
+        const command = await client.command(
+          "session.send",
+          project.hostProjectId,
+          input,
+          commandId,
+        );
+        const boundThreadId =
+          "threadId" in command && typeof command.threadId === "string"
+            ? command.threadId
+            : undefined;
+        const result = commands.admitTracked(
+          owner.identity.hostId,
+          project.hostProjectId,
+          command,
+          {
+            method: "turn/start",
+            requestId: commandId,
+            target: boundThreadId
+              ? { kind: "thread", threadId: boundThreadId }
+              : { kind: "project" },
+          },
+        );
+        const queueItemId =
+          typeof result.queueItemId === "string"
+            ? result.queueItemId
+            : object(result.receipt) && typeof result.receipt.queueItemId === "string"
+              ? result.receipt.queueItemId
+              : undefined;
+        return {
+          routed: true,
+          value: {
+            ...(typeof result.threadId === "string" ? { threadId: result.threadId } : {}),
+            ...(typeof result.turnId === "string"
+              ? { turnId: result.turnId }
+              : {
+                  queued: true,
+                  ...(queueItemId ? { queueItemId } : {}),
+                }),
+            commandId,
+            ...(typeof result.operationId === "string" ? { operationId: result.operationId } : {}),
+          },
         };
       }
       if (
@@ -2007,12 +2084,46 @@ export function createHostReadServices(
               target: { kind: "thread", threadId: target.threadId },
             },
           );
-          if (name === "steer") return { routed: true };
+          const queueItemId =
+            typeof result.queueItemId === "string"
+              ? result.queueItemId
+              : object(result.receipt) && typeof result.receipt.queueItemId === "string"
+                ? result.receipt.queueItemId
+                : undefined;
+          const isQueued =
+            result.queued === true ||
+            (object(result.receipt) && result.receipt.queued === true) ||
+            (name === "send" && typeof result.turnId !== "string") ||
+            Boolean(queueItemId);
+          if (name === "steer") {
+            const turnId =
+              typeof result.turnId === "string"
+                ? result.turnId
+                : object(result.receipt) && typeof result.receipt.turnId === "string"
+                  ? result.receipt.turnId
+                  : undefined;
+            if (!isQueued && !turnId) return { routed: true };
+            return {
+              routed: true,
+              value: {
+                threadId: target.threadId,
+                ...(typeof result.operationId === "string"
+                  ? { operationId: result.operationId }
+                  : {}),
+                ...(turnId && !isQueued ? { turnId } : {}),
+                ...(isQueued ? { queued: true, ...(queueItemId ? { queueItemId } : {}) } : {}),
+              },
+            };
+          }
           return {
             routed: true,
             value: {
               threadId: target.threadId,
-              ...(typeof result.turnId === "string" ? { turnId: result.turnId } : { queued: true }),
+              ...(typeof result.operationId === "string"
+                ? { operationId: result.operationId }
+                : {}),
+              ...(typeof result.turnId === "string" && !isQueued ? { turnId: result.turnId } : {}),
+              ...(isQueued ? { queued: true, ...(queueItemId ? { queueItemId } : {}) } : {}),
             },
           };
         }

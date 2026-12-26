@@ -354,10 +354,21 @@ describe("Composer reading intent across unknown boundaries", () => {
         resume();
         await vi.advanceTimersByTimeAsync(1);
         expect(release).toHaveBeenCalledOnce();
-        expect(sent).toHaveBeenCalledTimes(outcome === "unknown" ? 1 : 0);
-        expect(localStorage.getItem(f.key)).toBe(outcome === "new draft" ? "new" : text);
+        // 持久化会话统一走 outbox：已捕获的首条消息不因用户继续输入新草稿而被取消；仅 cancel/timeout 会中止派发。
+        expect(sent).toHaveBeenCalledTimes(
+          outcome === "unknown" || outcome === "new draft" ? 1 : 0,
+        );
+        if (outcome === "cancel" || outcome === "timeout") {
+          expect(localStorage.getItem(f.key)).toBe(text);
+        } else if (outcome === "new draft") {
+          expect(localStorage.getItem(f.key)).toBe("new");
+        } else {
+          expect(JSON.parse(localStorage.getItem(f.key + ":pending-outbox") ?? "{}").text).toBe(
+            text,
+          );
+        }
         expect(localStorage.getItem(f.key + ":pending")).toBe(
-          outcome === "unknown" ? commandId : null,
+          outcome === "unknown" || outcome === "new draft" ? commandId : null,
         );
         if (outcome === "unknown") {
           expect(prior).toEqual(["prior"]);
@@ -625,21 +636,33 @@ describe("Composer receipt before history projection", () => {
     expect(localStorage.getItem(`${f.key}:pending`)).toEqual(requestId);
   });
 
-  it("waits for the accepted turn projection before choosing the follow-up destination", async () => {
+  it("keeps model selector locked during projection lag while preserving accepted turn binding for follow-up submit", async () => {
     const f = fixture(false, false, false, true);
-    f.action.mockReset().mockResolvedValue({ threadId: "thread" });
+    f.action
+      .mockReset()
+      .mockResolvedValueOnce({ threadId: "thread", turnId: "accepted-turn" })
+      .mockResolvedValueOnce({ threadId: "thread", queued: true, queueItemId: "q-1" })
+      .mockResolvedValueOnce({ threadId: "thread", queued: true, queueItemId: "q-2" });
     observed.submit!("first message");
     await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
     localStorage.setItem(f.key, "follow-up message");
     f.render();
     expect(observed.composer?.disabled).toBe(false);
-    expect(observed.composer?.submitDisabled).toBe(true);
+    // 严格按回执身份对账后不再由 awaitingProjection 二次锁死后续发送；模型选择器仍锁定直至投影接管。
+    expect(observed.composer?.submitDisabled).toBe(false);
     expect(observed.composer?.modelDisabled).toBe(true);
+    // 延迟投影期间的追发必须沿用已接受轮次的 turnId 入队，不得退化为无目标发送。
     await observed.submit!("follow-up message");
+    await vi.waitFor(() => expect(f.action).toHaveBeenCalledTimes(2));
+    expect(f.action.mock.calls[1][0]).toBe("send");
+    expect(f.action.mock.calls[1][1]).toMatchObject({
+      text: "follow-up message",
+      enqueue: true,
+      expectedTurnId: "accepted-turn",
+    });
     await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
-    expect(f.action).toHaveBeenCalledOnce();
-    // 对话列表未挂载、用户消息以历史占位出现时，投影本身也要解锁输入框。
+    // 对话列表未挂载、用户消息以历史占位出现时，投影接管后追发仍严格绑定同一轮次。
     const deferred = {
       id: "accepted-user",
       type: "historyDeferred",
@@ -652,11 +675,15 @@ describe("Composer receipt before history projection", () => {
       configuration: { revision: 1, options: planModeOptions(false) },
       items: [deferred],
     });
+    localStorage.setItem(f.key, "second follow-up");
     f.render();
     expect(observed.composer?.submitDisabled).toBe(false);
-    await observed.submit!("follow-up message");
-    await vi.waitFor(() => expect(f.action).toHaveBeenCalledTimes(2));
-    expect(f.action.mock.calls[1][1]).toMatchObject({
+    expect(observed.composer?.modelDisabled).toBe(true);
+    await observed.submit!("second follow-up");
+    await vi.waitFor(() => expect(f.action).toHaveBeenCalledTimes(3));
+    expect(f.action.mock.calls[2][0]).toBe("send");
+    expect(f.action.mock.calls[2][1]).toMatchObject({
+      text: "second follow-up",
       enqueue: true,
       expectedTurnId: "accepted-turn",
     });

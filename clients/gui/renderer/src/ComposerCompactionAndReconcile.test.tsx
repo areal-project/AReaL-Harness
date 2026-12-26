@@ -262,22 +262,30 @@ afterEach(() => {
 });
 
 describe("Composer compaction gating and manual compaction feedback", () => {
-  it("blocks send and disables /compact while Core reports a running compaction activity", async () => {
+  it("keeps composer submittable via Queue and disables /compact while Core reports a running compaction activity", async () => {
     const h = createHarness({ compactionRunning: true, draftText: "message while compacting" });
     expect(observed.composer?.disabled).toBe(false);
-    expect(observed.composer?.submitDisabled).toBe(true);
+    expect(observed.composer?.submitDisabled).toBe(false);
+    expect(observed.composer?.modelDisabled).toBe(true);
     expect(observed.composer?.submitDisabledReason).toBeUndefined();
     const compactEntry = observed.composer?.composerCatalog?.entries.find(
       (entry) => entry.value === "compact",
     );
     expect(compactEntry?.disabled).toBe(true);
     await observed.composer?.onSubmit?.("message while compacting");
-    await Promise.resolve();
-    expect(h.action).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(h.action).toHaveBeenCalledWith(
+        "send",
+        expect.objectContaining({
+          text: "message while compacting",
+          enqueue: true,
+        }),
+      ),
+    );
     readingViews.delete(h.owner);
   });
 
-  it("locks sending while /compact is in flight and surfaces completion, no-op, and error feedback", async () => {
+  it("degrades sending to Queue while /compact is in flight and surfaces completion, no-op, and error feedback", async () => {
     const h = createHarness({ compactions: 0, draftText: "draft" });
     let resolveCompact!: (value: Data) => void;
     h.action.mockImplementationOnce(
@@ -297,7 +305,8 @@ describe("Composer compaction gating and manual compaction feedback", () => {
       threadId: h.threadId,
       operation: "contextCompact",
     });
-    expect(observed.composer?.submitDisabled).toBe(true);
+    expect(observed.composer?.submitDisabled).toBe(false);
+    expect(observed.composer?.modelDisabled).toBe(true);
     expect(observed.composer?.submitDisabledReason).toBeUndefined();
     expect(
       observed.composer?.composerCatalog?.entries.find((entry) => entry.value === "compact")

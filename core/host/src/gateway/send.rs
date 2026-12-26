@@ -4,8 +4,12 @@ use serde::Deserialize;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Message {
-    thread_id: String,
-    expected_config_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    creation_command_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_config_revision: Option<u64>,
     text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     enqueue: Option<bool>,
@@ -21,6 +25,21 @@ struct Message {
     context_parts: Option<Vec<areal_protocol::ContextPart>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     command: Option<Value>,
+}
+
+struct FifoSlotGuard {
+    entry: Rc<gateway_owner::PendingCreationEntry>,
+    command: String,
+}
+impl Drop for FifoSlotGuard {
+    fn drop(&mut self) {
+        let mut fifo = self.entry.fifo.borrow_mut();
+        if let Some(pos) = fifo.iter().position(|(id, _)| id == &self.command) {
+            fifo.remove(pos);
+        }
+        drop(fifo);
+        self.entry.fifo_notify.notify_waiters();
+    }
 }
 #[derive(Serialize)]
 struct Semantic<'a> {
@@ -71,15 +90,33 @@ impl NativeSession<'_> {
             );
             crate::server::session_commands::validate_plugin_command(reference)?;
         }
+        if let Some(creation_id) = params.creation_command_id.as_mut() {
+            *creation_id = creation_id.to_ascii_lowercase();
+            ensure!(
+                creation_id.len() == 36
+                    && uuid::Uuid::parse_str(creation_id).is_ok()
+                    && params.thread_id.is_none()
+                    && params.expected_config_revision.is_none(),
+                "INVALID_PARAMS"
+            );
+        } else {
+            ensure!(
+                params
+                    .thread_id
+                    .as_deref()
+                    .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+                    && params
+                        .expected_config_revision
+                        .is_some_and(|rev| rev <= 9_007_199_254_740_991),
+                "INVALID_PARAMS"
+            );
+        }
         ensure!(
-            !params.thread_id.is_empty()
-                && params.thread_id.len() <= 128
-                && params.expected_config_revision <= 9_007_199_254_740_991
-                && (self.gui_write
-                    || (params.attachments.is_none()
-                        && params.conversation_quotes.is_none()
-                        && params.mcp_content.is_none()
-                        && !params.text.trim().is_empty()))
+            (self.gui_write
+                || (params.attachments.is_none()
+                    && params.conversation_quotes.is_none()
+                    && params.mcp_content.is_none()
+                    && !params.text.trim().is_empty()))
                 && params.text.len() <= 64 * 1024
                 && params
                     .expected_turn_id
@@ -106,9 +143,21 @@ impl NativeSession<'_> {
             );
             return self.command_result(project, Some(&record), &command).await;
         }
-        let result = self
-            .admit_send(project, generation, request, &params, &command, &digest)
-            .await;
+        let result = if let Some(creation_id) = params.creation_command_id.clone() {
+            self.admit_send_bound_to_creation(
+                project,
+                generation,
+                request,
+                &params,
+                &creation_id,
+                &command,
+                &digest,
+            )
+            .await
+        } else {
+            self.admit_send(project, generation, request, &params, &command, &digest)
+                .await
+        };
         if result.is_err() {
             self.authorize(Some(project), "submit")?;
             if let Some(record) = self.command_record(project, &command)? {
@@ -121,12 +170,14 @@ impl NativeSession<'_> {
         }
         result
     }
-    async fn admit_send(
+    #[allow(clippy::too_many_arguments)]
+    async fn admit_send_bound_to_creation(
         &self,
         project: &str,
         generation: &str,
         request: &Value,
         params: &Message,
+        creation_id: &str,
         command: &str,
         digest: &str,
     ) -> Result<Value> {
@@ -136,12 +187,244 @@ impl NativeSession<'_> {
                 && request["context"]["serviceGeneration"] == generation,
             "RESYNC_REQUIRED"
         );
-        let (id, _) = self.project(project)?;
+        if let Some(entry) = self.host.gateway.get_pending_creation(
+            &self.host_peer,
+            &self.peer,
+            project,
+            creation_id,
+        ) {
+            ensure!(
+                entry.host_peer == self.host_peer && entry.device_peer == self.peer,
+                "FORBIDDEN"
+            );
+            // 并发重试同一 commandId：先校验摘要，不重复入队，等队内原槽结算后回读权威回执。
+            let already_queued = {
+                let mut fifo = entry.fifo.borrow_mut();
+                if let Some((_, existing_digest)) = fifo.iter().find(|(id, _)| id == command) {
+                    ensure!(existing_digest == digest, "COMMAND_CONFLICT");
+                    true
+                } else {
+                    fifo.push_back((command.to_owned(), digest.to_owned()));
+                    false
+                }
+            };
+            if already_queued {
+                loop {
+                    let notified = entry.fifo_notify.notified();
+                    if !entry.fifo.borrow().iter().any(|(id, _)| id == command) {
+                        break;
+                    }
+                    notified.await;
+                }
+                if let Some(record) = self.command_record(project, command)? {
+                    ensure!(
+                        record["remote"]["method"] == "session.send"
+                            && record["remote"]["semanticDigest"] == digest,
+                        "COMMAND_CONFLICT"
+                    );
+                    return self.command_result(project, Some(&record), command).await;
+                }
+                // 首个并发请求在未落盘前失败，按创建结果继续结算。
+            }
+            let _slot = (!already_queued).then(|| FifoSlotGuard {
+                entry: entry.clone(),
+                command: command.to_owned(),
+            });
+            // 等待绑定的 session.create 结算（接受 / 明确拒绝 / 未知）。
+            let outcome = loop {
+                let notified = entry.notify.notified();
+                let current = entry.outcome.borrow().clone();
+                if !matches!(current, gateway_owner::PendingCreationOutcome::InFlight) {
+                    break current;
+                }
+                notified.await;
+            };
+            let resolved_creation = match outcome {
+                gateway_owner::PendingCreationOutcome::Accepted {
+                    thread_id,
+                    execution_project,
+                } => Some((thread_id, execution_project)),
+                gateway_owner::PendingCreationOutcome::Rejected { .. } => {
+                    // 建会已明确拒绝，本次 send 尚未派发给 Core，返回确定性 CREATION_FAILED。
+                    anyhow::bail!("CREATION_FAILED");
+                }
+                gateway_owner::PendingCreationOutcome::Unknown
+                | gateway_owner::PendingCreationOutcome::InFlight => {
+                    // 建会结果未知时不可毒化为终态失败，优先查持久日志并尝试对账；
+                    // 本次 send 尚未派发给 Core，若原建会仍未确认则返回确定性 SUBMISSION_PENDING。
+                    let Some(creation) = self.command_record(project, creation_id)? else {
+                        anyhow::bail!("SUBMISSION_PENDING");
+                    };
+                    ensure!(
+                        creation["remote"]["method"] == "session.create",
+                        "TARGET_CHANGED"
+                    );
+                    let reconciled = if creation.get("admissionState").is_none() {
+                        self.reconcile_creation(project, &creation).await?
+                    } else {
+                        creation
+                    };
+                    self.host.gateway.resolve_pending_creation_from_record(
+                        &self.host_peer,
+                        &self.peer,
+                        project,
+                        creation_id,
+                        &reconciled,
+                    );
+                    match reconciled["admissionState"].as_str() {
+                        Some("accepted") => {
+                            let thread_id = reconciled["threadId"]
+                                .as_str()
+                                .filter(|id| !id.is_empty())
+                                .context("SUBMISSION_PENDING")?
+                                .to_owned();
+                            let execution_project =
+                                reconciled["receipt"]["result"]["executionProjectId"]
+                                    .as_str()
+                                    .filter(|id| !id.is_empty())
+                                    .unwrap_or(project)
+                                    .to_owned();
+                            Some((thread_id, execution_project))
+                        }
+                        Some("rejected") => anyhow::bail!("CREATION_FAILED"),
+                        _ => anyhow::bail!("SUBMISSION_PENDING"),
+                    }
+                }
+            };
+            if let Some((thread_id, execution_project)) = resolved_creation {
+                // 严格 FIFO：依次等待成为队首后再向 Core 提交，确保 turnId 与 queueItemId 顺序确定。
+                if _slot.is_some() {
+                    loop {
+                        let notified = entry.fifo_notify.notified();
+                        if entry
+                            .fifo
+                            .borrow()
+                            .front()
+                            .is_none_or(|(head, _)| head == command)
+                        {
+                            break;
+                        }
+                        notified.await;
+                    }
+                }
+                // 等待建会或 FIFO 排队期间服务或网关代际发生漂移时，必须拒绝陈旧请求，不得切到新代际派发。
+                self.authorize(Some(project), "submit")?;
+                let (_, current_project_generation) = self.project(project)?;
+                ensure!(current_project_generation == generation, "RESYNC_REQUIRED");
+                let target_project = if execution_project.is_empty() {
+                    project
+                } else {
+                    execution_project.as_str()
+                };
+                if let Some(record) = self.command_record(target_project, command)? {
+                    ensure!(
+                        record["remote"]["method"] == "session.send"
+                            && record["remote"]["semanticDigest"] == digest,
+                        "COMMAND_CONFLICT"
+                    );
+                    return self
+                        .command_result(target_project, Some(&record), command)
+                        .await;
+                }
+                let target_generation = if target_project == project {
+                    generation.to_owned()
+                } else {
+                    self.authorize(Some(target_project), "submit")?;
+                    self.project(target_project)?.1
+                };
+                let mut resolved = params.clone();
+                resolved.thread_id = Some(thread_id);
+                return self
+                    .admit_send(
+                        target_project,
+                        &target_generation,
+                        request,
+                        &resolved,
+                        command,
+                        digest,
+                    )
+                    .await;
+            }
+        }
+        // 已完成的 session.create 不在内存表时，从持久化命令日志核对原创建结果。
+        let Some(creation) = self.command_record(project, creation_id)? else {
+            anyhow::bail!("TARGET_CHANGED");
+        };
+        ensure!(
+            creation["remote"]["method"] == "session.create",
+            "TARGET_CHANGED"
+        );
+        let creation = if creation.get("admissionState").is_none() {
+            self.reconcile_creation(project, &creation).await?
+        } else {
+            creation
+        };
+        match creation["admissionState"].as_str() {
+            Some("accepted") => {
+                let thread_id = creation["threadId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .context("SUBMISSION_PENDING")?
+                    .to_owned();
+                self.authorize(Some(project), "submit")?;
+                let (_, current_project_generation) = self.project(project)?;
+                ensure!(current_project_generation == generation, "RESYNC_REQUIRED");
+                let target_project = creation["receipt"]["result"]["executionProjectId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or(project);
+                let target_generation = if target_project == project {
+                    generation.to_owned()
+                } else {
+                    self.authorize(Some(target_project), "submit")?;
+                    self.project(target_project)?.1
+                };
+                let mut resolved = params.clone();
+                resolved.thread_id = Some(thread_id);
+                self.admit_send(
+                    target_project,
+                    &target_generation,
+                    request,
+                    &resolved,
+                    command,
+                    digest,
+                )
+                .await
+            }
+            Some("rejected") => {
+                anyhow::bail!("CREATION_FAILED");
+            }
+            _ => {
+                anyhow::bail!("SUBMISSION_PENDING");
+            }
+        }
+    }
+    async fn admit_send(
+        &self,
+        project: &str,
+        generation: &str,
+        request: &Value,
+        params: &Message,
+        command: &str,
+        digest: &str,
+    ) -> Result<Value> {
+        let thread_id = params.thread_id.as_deref().context("INVALID_PARAMS")?;
+        ensure!(
+            request["context"]["gatewayGeneration"] == self.generation
+                && request["context"]["grantRevision"] == self.grant["revision"]
+                && (request["context"]["serviceGeneration"] == generation
+                    || (params.creation_command_id.is_some()
+                        && request["context"]["projectId"] != project)),
+            "RESYNC_REQUIRED"
+        );
+        let (id, current_generation) = self.project(project)?;
+        ensure!(current_generation == generation, "RESYNC_REQUIRED");
         let scope = self
             .host
             .schedules
             .connections
             .shared_identity(&self.host, &id)?;
+        ensure!(scope.1 == generation, "RESYNC_REQUIRED");
         let caps = self
             .rpc(project, generation, "areal/capabilities", json!({}))
             .await?;
@@ -154,8 +437,7 @@ impl NativeSession<'_> {
                 .pending_read(&id)?
                 .into_iter()
                 .find(|row| {
-                    row["method"] == "areal/queue/steer"
-                        && row["params"]["threadId"] == params.thread_id
+                    row["method"] == "areal/queue/steer" && row["params"]["threadId"] == thread_id
                 })
         } else {
             None
@@ -165,7 +447,7 @@ impl NativeSession<'_> {
             .host
             .schedules
             .connections
-            .remote_observe(&self.host, &id, generation, &params.thread_id)
+            .remote_observe(&self.host, &id, generation, thread_id)
             .await?;
         let state = projection::snapshot(
             &observed["thread"],
@@ -174,10 +456,14 @@ impl NativeSession<'_> {
                 project.to_owned(),
                 scope.0.clone(),
                 scope.1.clone(),
-                params.thread_id.clone(),
+                thread_id.to_owned(),
             ],
             &caps["features"],
         )?;
+        let expected_config_revision = match params.expected_config_revision {
+            Some(revision) => revision,
+            None => state["configRevision"].as_u64().unwrap_or(0),
+        };
         let active = state["activeTurnId"].as_str();
         let enqueue = !submit && params.enqueue.unwrap_or(active.is_some());
         let expected_turn = if params.enqueue.is_some() {
@@ -207,20 +493,20 @@ impl NativeSession<'_> {
         let input = message_input(params)?;
         let (native, native_bytes) = if submit {
             let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
-                "requestId":operation,"threadId":params.thread_id,
-                "expectedConfigRevision":params.expected_config_revision,
+                "requestId":operation,"threadId":thread_id,
+                "expectedConfigRevision":expected_config_revision,
                 "intent":{"type":"message","input":input,"command":params.command},
             }))?;
             (serde_json::to_value(&typed)?, serde_json::to_vec(&typed)?)
         } else {
             let mut guard =
-                json!({"ordinarySession":true,"configRevision":params.expected_config_revision});
+                json!({"ordinarySession":true,"configRevision":expected_config_revision});
             if enqueue {
                 guard["expectedTurnId"] = json!(expected_turn);
             }
             let typed: areal_protocol::desktop::TurnStart = serde_json::from_value(json!({
-                "requestId":operation,"threadId":params.thread_id,"input":input,
-                "expectedConfigRevision":params.expected_config_revision,"admissionGuard":guard,
+                "requestId":operation,"threadId":thread_id,"input":input,
+                "expectedConfigRevision":expected_config_revision,"admissionGuard":guard,
             }))?;
             (serde_json::to_value(&typed)?, serde_json::to_vec(&typed)?)
         };
@@ -279,11 +565,15 @@ impl NativeSession<'_> {
             }
         }
         ensure!(
-            state["configRevision"] == params.expected_config_revision,
+            if params.creation_command_id.is_some() {
+                state["configRevision"].as_u64().unwrap_or(0) == expected_config_revision
+            } else {
+                state["configRevision"] == expected_config_revision
+            },
             "TARGET_CHANGED"
         );
         let native_digest = areal_local_service::storage::digest(&native_bytes);
-        let mut record = json!({"method":method,"operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2,"storeBinding":caps["features"]["threadCreationJournal"]["binding"]},"threadId":params.thread_id,"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.send","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":{"threadId":params.thread_id,"expectedConfigRevision":params.expected_config_revision}}});
+        let mut record = json!({"method":method,"operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2,"storeBinding":caps["features"]["threadCreationJournal"]["binding"]},"threadId":thread_id,"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.send","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":{"threadId":thread_id,"expectedConfigRevision":expected_config_revision}}});
         if let Some(steer) = prior_steer
             && (state["status"] == "idle" || active.is_some())
             && steer["params"]["expectedTurnId"] != state["activeTurnId"]
@@ -547,8 +837,9 @@ pub(crate) fn rich_message_input_with_command(
     ensure!(text.len() <= 64 * 1024, "INVALID_PARAMS");
     message_input_with_empty(
         &Message {
-            thread_id: String::new(),
-            expected_config_revision: 0,
+            thread_id: Some(String::new()),
+            creation_command_id: None,
+            expected_config_revision: Some(0),
             text: text.to_owned(),
             enqueue: None,
             expected_turn_id: None,

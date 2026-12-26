@@ -2,7 +2,11 @@ import { isImeEvent } from "./shortcuts/bindings.js";
 import { useImeEnterGuard } from "./prompt-editor/useImeEnterGuard.js";
 import { useComposerFocus } from "./prompt-editor/useComposerFocus.js";
 import type { ComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
-import { HISTORY_NAVIGATION_UPDATE_TAG, PROGRAMMATIC_UPDATE_TAG } from "./lib/editorUpdateTags.js";
+import {
+  HISTORY_NAVIGATION_UPDATE_TAG,
+  PROGRAMMATIC_UPDATE_TAG,
+  SILENT_SYNC_UPDATE_TAG,
+} from "./lib/editorUpdateTags.js";
 import {
   shouldSubmitLexicalEnter,
   shouldSubmitLexicalModifiedEnter,
@@ -112,6 +116,8 @@ export interface LexicalChatInputHandle {
   setMention: (mention: ComposerMentionPrefill, trailingText?: string) => void;
   insertMention: (mention: ComposerMentionPrefill, selectionState?: EditorState) => void;
   setText: (text: string, preserveFocus?: boolean) => void;
+  /** 静默同步常驻编辑器内容到新所有者草稿，不触发跨会话 onChange。 */
+  syncText: (text: string) => void;
   setTextWithPluginMentions: (text: string) => void;
   setEditorStateJson: (editorStateJson: string) => void;
   setSkillMention: (skillName: string, markdown?: string, trailingText?: string) => void;
@@ -144,7 +150,12 @@ function replaceEditorText(editor: LexicalEditor, text: string) {
   editor.update(() => replacePlainTextRoot(text), { tag: PROGRAMMATIC_UPDATE_TAG });
 }
 
-function replaceEditorTextWithMentions(editor: LexicalEditor, text: string, preserveFocus = false) {
+function replaceEditorTextWithMentions(
+  editor: LexicalEditor,
+  text: string,
+  preserveFocus = false,
+  silent = false,
+) {
   editor.update(
     () => {
       const paragraph = $createPromptParagraph(text);
@@ -152,9 +163,12 @@ function replaceEditorTextWithMentions(editor: LexicalEditor, text: string, pres
       paragraph.selectEnd();
     },
     {
-      tag: preserveFocus
-        ? [PROGRAMMATIC_UPDATE_TAG, SKIP_DOM_SELECTION_TAG]
-        : PROGRAMMATIC_UPDATE_TAG,
+      ...(silent ? { discrete: true as const } : {}),
+      tag: silent
+        ? [PROGRAMMATIC_UPDATE_TAG, SKIP_DOM_SELECTION_TAG, SILENT_SYNC_UPDATE_TAG]
+        : preserveFocus
+          ? [PROGRAMMATIC_UPDATE_TAG, SKIP_DOM_SELECTION_TAG]
+          : PROGRAMMATIC_UPDATE_TAG,
     },
   );
 }
@@ -449,6 +463,33 @@ function KeyboardPlugin({
   };
 
   useEffect(() => {
+    let composing = false;
+    let compositionEndedRecently = false;
+    let clearEndedRaf = 0;
+    const onCompositionStart = () => {
+      composing = true;
+      compositionEndedRecently = false;
+      if (clearEndedRaf) {
+        cancelAnimationFrame(clearEndedRaf);
+        clearEndedRaf = 0;
+      }
+    };
+    const onCompositionEnd = () => {
+      composing = false;
+      // macOS 中文输入法在 compositionend 同 tick / 同帧派发的 Enter 必须拦截，防止候选确认误发。
+      compositionEndedRecently = true;
+      if (clearEndedRaf) cancelAnimationFrame(clearEndedRaf);
+      clearEndedRaf = requestAnimationFrame(() => {
+        compositionEndedRecently = false;
+        clearEndedRaf = 0;
+      });
+    };
+    const unregisterCompositionRoot = editor.registerRootListener((root, prev) => {
+      prev?.removeEventListener("compositionstart", onCompositionStart, true);
+      prev?.removeEventListener("compositionend", onCompositionEnd, true);
+      root?.addEventListener("compositionstart", onCompositionStart, true);
+      root?.addEventListener("compositionend", onCompositionEnd, true);
+    });
     const unregisterEnter = editor.registerCommand(
       KEY_ENTER_COMMAND,
       (event: KeyboardEvent | null) => {
@@ -459,8 +500,10 @@ function KeyboardPlugin({
           return true;
         }
 
-        // 留给输入法确认候选，不让后续 Lexical 命令插入换行。
-        if (isImeEvent(event)) return true;
+        // 留给输入法确认候选，不让后续 Lexical 命令插入换行或误触发发送。
+        if (isImeEvent(event) || composing || compositionEndedRecently || editor.isComposing()) {
+          return true;
+        }
 
         const text = getEditorMarkdown(editor.getEditorState());
 
@@ -485,7 +528,13 @@ function KeyboardPlugin({
             // 与主链裸 Enter 等价的门禁：无修饰组合受 submitDisabled / 手机视口 enterSubmits；
             // 带修饰组合不受视口门禁（与主链 onModifiedSubmit 路径一致）。
             if (!modifiedScopedEnter && !enterSubmits) return false;
-            if (submitDisabled) return explainBlockedSubmit();
+            if (submitDisabled) {
+              if (!modifiedScopedEnter && !text.trim()) {
+                event.preventDefault();
+                return true;
+              }
+              return explainBlockedSubmit();
+            }
             event.preventDefault();
             if (
               shouldSubmitLexicalEnter({
@@ -543,7 +592,14 @@ function KeyboardPlugin({
         // 之前把状态直接映射成 disabled，导致输入和联想面板一起失效；如果只去掉 disabled，
         // Enter 又会误触发 submit 并清空草稿。这里在 submitDisabled 时把 Enter 退回给 Lexical 处理换行。
         if (!enterSubmits) return false;
-        if (submitDisabled) return explainBlockedSubmit();
+        if (submitDisabled) {
+          // 空输入框按裸 Enter 不得插空行污染草稿恢复存储（换行使用 Shift+Enter）。
+          if (!text.trim()) {
+            event.preventDefault();
+            return true;
+          }
+          return explainBlockedSubmit();
+        }
 
         event.preventDefault();
 
@@ -696,6 +752,10 @@ function KeyboardPlugin({
     );
 
     return () => {
+      unregisterCompositionRoot();
+      if (clearEndedRaf) cancelAnimationFrame(clearEndedRaf);
+      editor.getRootElement()?.removeEventListener("compositionstart", onCompositionStart, true);
+      editor.getRootElement()?.removeEventListener("compositionend", onCompositionEnd, true);
       unregisterEnter();
       unregisterBackspace();
       unregisterRootListener();
@@ -773,7 +833,7 @@ function TextContentPlugin({
       ({ dirtyElements, dirtyLeaves, editorState, prevEditorState, tags }) => {
         reader.invalidate(prevEditorState, dirtyElements.keys());
         reader.invalidate(editorState, dirtyElements.keys());
-        if (touchInput && tags.has(SKIP_DOM_SELECTION_TAG)) {
+        if (tags.has(SILENT_SYNC_UPDATE_TAG) || (touchInput && tags.has(SKIP_DOM_SELECTION_TAG))) {
           previousText = reader.read(editorState);
           return;
         }
@@ -914,9 +974,11 @@ function E2ELexicalInputBridgePlugin({ inputTestId }: { inputTestId?: string }) 
 function PromptHistoryPlugin({
   entries,
   disabled,
+  onRecallQueued,
 }: {
   entries: readonly string[];
   disabled?: boolean;
+  onRecallQueued?: () => boolean;
 }) {
   const [editor] = useLexicalComposerContext();
   const historyIndexRef = useRef<number | null>(null);
@@ -991,6 +1053,11 @@ function PromptHistoryPlugin({
         return false;
       }
 
+      if (direction === "up" && currentIndex === null && text.length === 0 && onRecallQueued?.()) {
+        event.preventDefault();
+        return true;
+      }
+
       const result = navigatePromptHistory(entries, currentIndex, direction);
       if (!result.shouldHandle) {
         return false;
@@ -1000,7 +1067,7 @@ function PromptHistoryPlugin({
       applyHistoryEntry(result.nextIndex, result.nextValue);
       return true;
     },
-    [applyHistoryEntry, disabled, editor, entries],
+    [applyHistoryEntry, disabled, editor, entries, onRecallQueued],
   );
 
   useEffect(() => {
@@ -1216,6 +1283,7 @@ function EditorApiPlugin({
         replaceEditorWithMention(editor, mention, trailingText),
       setText: (text, preserveFocus) =>
         replaceEditorTextWithMentions(editor, text, touchInput || preserveFocus),
+      syncText: (text) => replaceEditorTextWithMentions(editor, text, true, true),
       setTextWithPluginMentions: (text: string) => replaceEditorTextWithMentions(editor, text),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
@@ -1335,6 +1403,7 @@ interface LexicalChatInputProps {
   inputTestId?: string;
   editorApiRef?: React.MutableRefObject<LexicalChatInputHandle | null>;
   promptHistory?: readonly string[];
+  onRecallQueued?: () => boolean;
   compactPlaceholder?: boolean;
   touchInput?: boolean;
   onWhiteboardMentionSelected?: (boardId: string) => void | Promise<void>;
@@ -1374,6 +1443,7 @@ export function LexicalChatInput({
   inputTestId,
   editorApiRef,
   promptHistory = [],
+  onRecallQueued,
   compactPlaceholder = false,
   touchInput = false,
   onPaste,
@@ -1472,7 +1542,11 @@ export function LexicalChatInput({
             allowSubmitWhenEmpty={allowSubmitWhenEmpty}
             enterSubmits={enterSubmits}
           />
-          <PromptHistoryPlugin entries={promptHistory} disabled={disabled} />
+          <PromptHistoryPlugin
+            entries={promptHistory}
+            disabled={disabled}
+            onRecallQueued={onRecallQueued}
+          />
           <EditablePlugin editable={!disabled} />
           <E2ELexicalInputBridgePlugin inputTestId={inputTestId} />
           <EditorApiPlugin editorApiRef={editorApiRef} touchInput={touchInput} />

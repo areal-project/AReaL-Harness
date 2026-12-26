@@ -1,6 +1,10 @@
 import { Button } from "@areal/ui-web";
 import type { ComponentProps, ReactNode } from "react";
 import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
+import {
+  usePublishPersistentEditor,
+  type PersistentEditorBridge,
+} from "./prompt-editor/PersistentEditorBridge.js";
 import { ComposerModelMenu, composerModelOption } from "./ComposerModelMenu.js";
 import { resolveModelEffort } from "@areal/workbench/model-selection";
 import type { Data } from "./services.js";
@@ -20,6 +24,7 @@ type ConversationComposerProps = Omit<
   modelDisabled?: boolean;
   modelPending?: boolean;
   onConfigureModel: (values: Data) => void | Promise<void>;
+  persistentEditor?: PersistentEditorBridge;
 };
 
 /** Main and Side share the editor, toolbar and Core model catalog; callers own submission and drafts. */
@@ -32,6 +37,7 @@ export function ConversationComposer({
   onConfigureModel,
   contextControl,
   modelControl,
+  persistentEditor,
   ...editor
 }: ConversationComposerProps) {
   const { t } = useI18n();
@@ -81,85 +87,87 @@ export function ConversationComposer({
   }
   const effort = config?.resolvedParameters?.reasoningEffort ?? config?.parameters?.reasoningEffort;
   const serviceTier = config?.resolvedParameters?.serviceTier ?? config?.parameters?.serviceTier;
-  return (
-    <ChatPromptEditor
-      {...editor}
-      shellClassName={editor.shellClassName ?? "@container/composer"}
-      submitDisabled={editor.submitDisabled || !!project.executionError}
-      submitDisabledReason={project.executionError ? undefined : editor.submitDisabledReason}
-      topContent={
-        <>
-          {editor.topContent}
-          {project.executionError && (
-            <FeedbackNotice
-              tone="warning"
-              message={t("recovery.executionUnavailable")}
-              detail={project.executionError}
-              actions={
-                openSettings ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => openSettings("providers")}
-                  >
-                    {t("recovery.openModelSettings")}
-                  </Button>
-                ) : undefined
-              }
-            />
-          )}
-        </>
-      }
-      betweenCancelAndSubmitAction={
-        <>
-          {modelControl ?? (
-            <ComposerModelMenu
-              disabled={modelDisabled}
-              pending={modelPending}
-              effort={effort}
-              serviceTier={serviceTier}
-              onServiceTierChange={(value) =>
+  const resolvedProps: ComponentProps<typeof ChatPromptEditor> = {
+    ...editor,
+    shellClassName: editor.shellClassName ?? "@container/composer",
+    submitDisabled: editor.submitDisabled || !!project.executionError,
+    submitDisabledReason: project.executionError ? undefined : editor.submitDisabledReason,
+    topContent: (
+      <>
+        {editor.topContent}
+        {project.executionError && (
+          <FeedbackNotice
+            tone="warning"
+            message={t("recovery.executionUnavailable")}
+            detail={project.executionError}
+            actions={
+              openSettings ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openSettings("providers")}
+                >
+                  {t("recovery.openModelSettings")}
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+      </>
+    ),
+    betweenCancelAndSubmitAction: (
+      <>
+        {modelControl ?? (
+          <ComposerModelMenu
+            disabled={modelDisabled}
+            pending={modelPending}
+            effort={effort}
+            serviceTier={serviceTier}
+            onServiceTierChange={(value) =>
+              onConfigureModel({
+                parameters: { ...config?.parameters, serviceTier: value },
+              })
+            }
+            value={value}
+            options={options}
+            onEffortChange={(value) =>
+              onConfigureModel({
+                parameters: { ...config?.parameters, reasoningEffort: value },
+              })
+            }
+            onChange={(nextValue) => {
+              if (nextValue === value && (!fallbackModelConfig || modelConfig?.model !== undefined))
+                return;
+              const model = project.models.find((item: Data) =>
+                nextValue ? `${item.providerId}/${item.modelId}` === nextValue : !item.providerId,
+              );
+              if (model)
                 onConfigureModel({
-                  parameters: { ...config?.parameters, serviceTier: value },
-                })
-              }
-              value={value}
-              options={options}
-              onEffortChange={(value) =>
-                onConfigureModel({
-                  parameters: { ...config?.parameters, reasoningEffort: value },
-                })
-              }
-              onChange={(nextValue) => {
-                if (
-                  nextValue === value &&
-                  (!fallbackModelConfig || modelConfig?.model !== undefined)
-                )
-                  return;
-                const model = project.models.find((item: Data) =>
-                  nextValue ? `${item.providerId}/${item.modelId}` === nextValue : !item.providerId,
-                );
-                if (model)
-                  onConfigureModel({
-                    model: model.providerId
-                      ? {
-                          providerId: model.providerId,
-                          modelId: model.modelId,
-                        }
-                      : null,
-                    parameters: {
-                      reasoningEffort: resolveModelEffort(model) ?? null,
-                      ...(serviceTier == null ? {} : { serviceTier }),
-                    },
-                  });
-              }}
-              onClose={() => editor.inputApiRef?.current?.focus()}
-            />
-          )}
-          {contextControl}
-        </>
-      }
-    />
+                  model: model.providerId
+                    ? {
+                        providerId: model.providerId,
+                        modelId: model.modelId,
+                      }
+                    : null,
+                  parameters: {
+                    reasoningEffort: resolveModelEffort(model) ?? null,
+                    ...(serviceTier == null ? {} : { serviceTier }),
+                  },
+                });
+            }}
+            onClose={() => editor.inputApiRef?.current?.focus()}
+          />
+        )}
+        {contextControl}
+      </>
+    ),
+  };
+  usePublishPersistentEditor(
+    persistentEditor,
+    persistentEditor ? resolvedProps : null,
+    editor.editorOwnerKey ?? null,
   );
+  if (persistentEditor) return null;
+  return <ChatPromptEditor {...resolvedProps} />;
 }
