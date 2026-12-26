@@ -625,6 +625,55 @@ fn resume_retained_requeues_failed_without_shortening_receiver_backoff_or_resett
 }
 
 #[test]
+fn worker_startup_diagnostics_include_exit_signal_and_bounded_stderr() {
+    use std::{io::Write, os::unix::process::ExitStatusExt, process::ExitStatus};
+    let mut stderr = tempfile::tempfile().unwrap();
+    writeln!(stderr, "discarded {}failure detail", "x".repeat(4096)).unwrap();
+    let error = startup_error(ExitStatus::from_raw(7 << 8), &stderr).to_string();
+    assert!(error.contains("exitCode=Some(7)"));
+    assert!(error.contains("failure detail"));
+    assert!(!error.contains("discarded"));
+    let signal = startup_error(ExitStatus::from_raw(libc::SIGKILL), &stderr).to_string();
+    assert!(signal.contains("signal=Some(9)"));
+}
+
+#[test]
+fn worker_startup_waits_for_a_transient_lease_probe() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = config(d.path());
+    c.enabled = false;
+    configure(&c).unwrap();
+    let guard = queue::lock(d.path(), ".worker-probe.lock", true).unwrap();
+    let probe = queue::lock(d.path(), ".worker.lock", false)
+        .unwrap()
+        .unwrap();
+    let spawn = queue::lock(d.path(), ".spawn.lock", true).unwrap();
+    let root = d.path().to_owned();
+    let (send, recv) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        send.send(()).unwrap();
+        runtime.block_on(run_worker(root)).unwrap();
+        send.send(()).unwrap();
+    });
+    recv.recv().unwrap();
+    let premature = recv.recv_timeout(Duration::from_millis(100)).is_ok();
+    drop(probe);
+    drop(guard);
+    assert!(!premature, "就绪探测不应被误判为另一个上传器");
+    let start = std::time::Instant::now();
+    while !worker_running(d.path()) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::yield_now();
+    }
+    assert!(worker_running(d.path()));
+    drop(spawn);
+    worker.join().unwrap();
+}
+
+#[test]
 fn worker_shutdown_rechecks_enable_before_releasing_its_lease() {
     let d = tempfile::tempdir().unwrap();
     let mut c = config(d.path());

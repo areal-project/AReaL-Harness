@@ -1,4 +1,8 @@
+from contextlib import redirect_stdout
 import importlib.util
+import io
+import json
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -11,6 +15,30 @@ SPEC.loader.exec_module(pre_review)
 
 
 class PreReviewRoutingTests(unittest.TestCase):
+    def setUp(self):
+        # 路由夹具会替换 subprocess.run，不在模拟进程中探测本机编译缓存。
+        self.enterContext(patch.dict(os.environ, {"RUSTC_WRAPPER": ""}))
+
+    def test_review_delegates_clean_push_and_dirty_contracts_without_scoped_receipts(self):
+        for status, phase in (([], "push"), ([" M source"], "contracts")):
+            with (
+                patch.object(
+                    pre_review, "collect_changed_files", return_value=["clients/gui/package.json"]
+                ),
+                patch.object(pre_review, "_git_lines", return_value=status),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
+                steps = json.loads(output.getvalue())["steps"]
+                self.assertEqual(
+                    steps[-1]["cmd"][1:],
+                    ["scripts/check-changed.py", "--base", "origin/main", "--phase", phase],
+                )
+                self.assertNotIn("gui-manifest-fast", [item["id"] for item in steps])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(pre_review.main(["--files", "clients/gui/package.json", "--plan"]), 0)
+            self.assertNotIn("scripts/check-changed.py", output.getvalue())
+
     def test_real_manifest_gate_is_scoped_and_propagates_failure(self):
         for path in (
             "clients/gui/package.json",

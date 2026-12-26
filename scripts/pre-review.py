@@ -387,6 +387,28 @@ def main(argv: list[str] | None = None) -> int:
             sorted(args.files) if args.files is not None else collect_changed_files(ROOT, args.base)
         )
         steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=args.base)
+        if args.files is None:
+            # 仅完整、干净的分支验收可签发推送回执。未提交的调试保留快速合同。
+            phase = (
+                "contracts"
+                if _git_lines(ROOT, "status", "--porcelain", "--untracked-files=normal")
+                else "push"
+            )
+            base = args.base or detect_default_base(ROOT)
+            steps = [step for step in steps if step["id"] != "gui-manifest-fast"]
+            steps.append(
+                {
+                    "id": f"check-changed-{phase}",
+                    "cmd": [
+                        sys.executable,
+                        "scripts/check-changed.py",
+                        "--base",
+                        base,
+                        "--phase",
+                        phase,
+                    ],
+                }
+            )
     except RuntimeError as error:
         print(f"[pre-review] ERROR: {error}", file=sys.stderr)
         return 2

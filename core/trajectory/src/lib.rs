@@ -184,19 +184,35 @@ fn configure_inner(
     Ok(())
 }
 
+// 探测也会短暂持有排他租约，必须与真正的领取串行，否则会误报存活或让新 worker 退出。
+// 仅在探测和领取期间持有这把锁，不跨越启动等待或网络请求。
 fn worker_running(root: &Path) -> bool {
-    use fs2::FileExt;
-    use std::os::unix::fs::OpenOptionsExt;
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(root.join(".worker.lock"))
-    else {
+    if !root.join(".worker.lock").exists() {
+        return false;
+    }
+    let Ok(Some(_probe)) = queue::lock(root, ".worker-probe.lock", true) else {
         return false;
     };
-    matches!(file.try_lock_exclusive(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    let lease = queue::lock(root, ".worker.lock", false);
+    matches!(lease, Ok(None))
 }
+
+fn startup_error(status: std::process::ExitStatus, stderr: &std::fs::File) -> anyhow::Error {
+    use std::os::unix::{fs::FileExt, process::ExitStatusExt};
+    let mut tail = [0; 2048];
+    let offset = stderr
+        .metadata()
+        .map_or(0, |m| m.len().saturating_sub(tail.len() as u64));
+    let count = stderr.read_at(&mut tail, offset).unwrap_or_default();
+    let text = String::from_utf8_lossy(&tail[..count]);
+    let code = status.code();
+    let signal = status.signal();
+    anyhow::anyhow!(
+        "trajectory worker exited before startup (exitCode={code:?}, signal={signal:?}, stderr={:?})",
+        text.trim()
+    )
+}
+
 fn ensure_worker(root: &Path, explicit: bool) -> Result<()> {
     ensure_worker_with_runtime(root, explicit, None)
 }
@@ -248,13 +264,15 @@ fn ensure_worker_with_runtime(
     if let Some((_, env)) = runtime {
         command.envs(env);
     }
+    // 匿名文件不阻塞子进程，也不要求短命的启动者在退出后继续读取管道。
+    let stderr = tempfile::tempfile()?;
     command
         .arg("trajectory-worker")
         .arg("--spool-dir")
         .arg(root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr.try_clone()?);
     // 上传器不能继承 Core 的会话/生命周期；关闭终端或独占 launcher 不终止它。
     unsafe {
         command.pre_exec(|| {
@@ -268,8 +286,8 @@ fn ensure_worker_with_runtime(
     // 本地 lease 握手不等待网络；启动锁覆盖子进程初始化，避免并发显式重试重复创建。
     let started = std::time::Instant::now();
     while !worker_running(root) {
-        if child.try_wait()?.is_some() {
-            anyhow::bail!("trajectory worker exited before startup");
+        if let Some(status) = child.try_wait()? {
+            return Err(startup_error(status, &stderr));
         }
         if started.elapsed() >= std::time::Duration::from_secs(5) {
             // 子进程已 setsid；macOS 的 Python 中转和实际 worker 属于同一独立进程组。

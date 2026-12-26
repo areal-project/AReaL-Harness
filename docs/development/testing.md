@@ -147,6 +147,8 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 本地推送按路径追加网页冒烟。输入框发送、队列和 `queue.css` 等改动运行 `test:queue`，`ComposerModelMenu`、草稿模型选择和工作台模型选择等改动运行 `test:model-selection-core`。两者共用的会话输入框和配置逻辑会选中两项。仅修改设置页、技能或侧栏不会追加这两项。冒烟依赖本机 Core、Renderer、Chrome 和本地模型夹具，无需供应商凭据。
 
+不带 `--files` 的 `make pre-review` 在干净工作树上运行推送计划，有改动未提交时运行适用的快速合同，包括 GUI 健康、清单、类型和设计检查。Rust、嵌入资产或 GUI 清单输入变更还触发 Core 缓存审计。`--files` 保持指定范围。干净工作树的本地推送检查全部通过后，在当前工作树的 Git 目录写入 `areal-verified-push/<tree>.json`。推送钩子仍抓取配置的目标分支。仅在 24 小时内且 HEAD、树、共同祖先、平台、选检脚本摘要一致、全部必需项已通过时复用，否则重新执行。远端 CI 仍独立验证。
+
 本地 `check-changed` 会在 `target/ci/changed/<run>/report.json` 中记录逐项 `shadowReceipt` 和汇总 `shadowSummary`。输入摘要与上次通过记录一致时，`wouldSkip` 为真，检查照常执行。若实际未通过，`falseSkip` 为真，该项不计入预计节省时间。本地按检查项计算输入摘要。需要比较基准的检查还会记录基准提交、当前 HEAD 是否等于该提交，以及相关路径的暂存状态。文档检查会核对非 Markdown 链接目标是否仍存在。回执写入共享缓存的 `shadow-receipts/`。设置 `CI=true` 或 `GITHUB_ACTIONS=true` 时不写本地回执。CLI 推送测试先在当前 Cargo target 中构建 Runtime 和文件助手，Linux 还会构建 reaper。
 
 同一仓库的工作树按 Git 公共目录共享系统用户缓存中的 `areal-harness/ci/<摘要>/`。可用 `AREAL_CI_CACHE_DIR` 指定独立目录。在 CI 中运行、无法创建目录或临时文件写入与删除探测失败时，使用 `target/ci/`。若随后访问共享缓存时发生 I/O 错误，schema 生成器会改用本地缓存，影子回执读写失败不影响检查执行。

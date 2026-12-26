@@ -36,7 +36,10 @@ class ChangedChecks(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
-        (self.root / ".gitignore").write_text("target/\n")
+        (self.root / ".gitignore").write_text("target/\n__pycache__/\n")
+        (self.root / "Makefile").write_text(
+            "check-refs check-transitional check-rust-size check-public-hygiene:\n\t@true\n"
+        )
         for name in ("source.rs", "delete.rs", "rename old.rs", "stage.rs", "mixed.rs"):
             (self.root / name).write_text("base\n")
         self.gui = self.root / "clients/gui"
@@ -87,6 +90,110 @@ class ChangedChecks(unittest.TestCase):
             runner=runner or (lambda *a, **k: subprocess.CompletedProcess(a, 0)),
             capability_probe=lambda *args: set(),
         )
+
+    def test_clean_push_receipt_reuses_only_complete_current_success(self):
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        self.enterContext(patch.object(checks, "ROOT", self.root))
+        self.enterContext(patch.object(checks, "ShadowReceipts", return_value=None))
+        for name in checks.PUSH_SCRIPTS:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text("fixture")
+        self.git("add", ".")
+        self.git("commit", "-qm", "scripts")
+        self.git("commit", "--allow-empty", "-qm", "head")
+        args = ["--phase", "push", "--base", self.base]
+        tree = self.git("rev-parse", "HEAD^{tree}").strip()
+        receipt = self.root / ".git/areal-verified-push" / (tree + ".json")
+        passed = {"status": "passed", "overallStatus": "pending-full", "results": []}
+
+        def execute(plan, root, selected, *a, **kw):
+            self.assertTrue(selected)
+            passed["results"] = [{"id": item["id"], "status": "passed"} for item in selected]
+            return passed
+
+        with (
+            patch.object(checks.preflight, "run_plan", side_effect=execute) as runner,
+            redirect_stdout(io.StringIO()) as log,
+        ):
+            self.assertEqual(checks.main([*args, "--plan"]), 0)
+            self.assertFalse(receipt.exists())
+            self.assertEqual(checks.main(args), 0)
+            original = json.loads(receipt.read_text())
+            self.assertEqual(original["tree_sha"], tree)
+            self.assertEqual(original["head_sha"], self.git("rev-parse", "HEAD").strip())
+            self.assertEqual(original["merge_base_sha"], self.base)
+            self.assertEqual(original["passed_checks"], sorted(r["id"] for r in passed["results"]))
+            self.assertEqual(checks.main(args), 0)
+            self.assertIn("receipt hit", log.getvalue())
+            self.assertEqual(
+                checks.verified_push(self.root, original["head_sha"], self.base),
+                (receipt.resolve(), self.base, len(original["passed_checks"])),
+            )
+            self.assertIsNone(checks.verified_push(self.root, original["head_sha"], "HEAD^"))
+            runner.assert_called_once()
+            runner.reset_mock()
+            for change in [
+                {"tree_sha": "0" * 40},
+                {"head_sha": "0" * 40},
+                {"merge_base_sha": "0" * 40},
+                {"script_fingerprint": "old"},
+                {"passed_checks": original["passed_checks"][1:]},
+                {"passed_checks": "invalid"},
+                {"created_at": 0},
+                {"created_at": 10**12},
+                {"created_at": None},
+                None,
+            ]:
+                with self.subTest(change=change):
+                    receipt.write_text("{" if change is None else json.dumps(original | change))
+                    self.assertEqual(checks.main(args), 0)
+                    runner.assert_called_once()
+                    runner.reset_mock()
+            (self.root / "untracked").touch()
+            self.assertEqual(checks.main(args), 0)
+            runner.assert_called_once()
+            (self.root / "untracked").unlink()
+            runner.reset_mock()
+            (self.root / "scripts/ci-scope.py").write_text("edited")
+            self.assertEqual(checks.main(args), 0)
+            runner.assert_called_once()
+            self.git("add", ".")
+            self.git("commit", "-qm", "mutated")
+            runner.reset_mock()
+            self.assertEqual(checks.main(args), 0)
+            runner.assert_called_once()
+            self.assertNotEqual(self.git("rev-parse", "HEAD^{tree}").strip(), tree)
+
+    def test_push_and_review_contracts_cover_gui_and_cache_inputs(self):
+        for path in (
+            "clients/gui/scripts/package-users.cjs",
+            "clients/gui/scripts/test-manifest.json",
+            "clients/gui/packages/workbench/assets/new.json",
+            "core/trajectory/src/lib.rs",
+            "core/host/src/schedule_store/schema.sql",
+            "scripts/package.py",
+        ):
+            plan = self.plan([path])
+            checks.add_push_tests(ROOT, plan)
+            for phase in ("contracts", "push"):
+                with self.subTest(path=path, phase=phase):
+                    names = {i["id"] for i in checks.select_checks(plan, phase, {})}
+                    self.assertTrue(
+                        {
+                            "core-cache-contracts",
+                            "gui-types",
+                            "gui-design-contracts",
+                            "gui-health",
+                            "portable:desktop",
+                            "portable:ui",
+                        }
+                        <= names
+                    )
+                    self.assertEqual(
+                        "gui-manifest-fast" in names, path.startswith("clients/gui/scripts/")
+                    )
+        self.assertNotIn("core-cache-contracts", self.push(["docs/guide.md"]))
 
     def test_shadow_existing_read_only_cache_and_late_write_failure(self):
         self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
@@ -433,7 +540,9 @@ class ChangedChecks(unittest.TestCase):
             run()
             path = Path(output.read_text())
             self.assertEqual(path.name, "report.json")
-            self.assertEqual(json.loads(path.read_text())["status"], "not-applicable")
+            report = json.loads(path.read_text())
+            self.assertEqual(report["status"], "passed")
+            self.assertEqual(report["selectedRequired"], ["push-guardrails"])
             output.unlink()
             for flag in ("CI", "GITHUB_ACTIONS"):
                 with patch.dict(os.environ, {flag: "true"}):
@@ -914,7 +1023,13 @@ class ChangedChecks(unittest.TestCase):
                 self.assertIn("manifest", commands)
 
     def test_push_propagates_manifest_failure(self):
-        (self.root / "Makefile").write_text("gui-manifest-fast:\n\t@exit 7\n")
+        with (self.root / "Makefile").open("a") as stream:
+            stream.write("gui-manifest-fast:\n\t@exit 7\n")
+        module = self.root / "scripts/tests/test_core_cache.py"
+        module.parent.mkdir(parents=True)
+        module.write_text(
+            "import unittest\nclass Cache(unittest.TestCase):\n    def test_fixture(self): pass\n"
+        )
         plan = self.plan(["clients/gui/scripts/test-manifest.json"])
         item = next(i for i in plan["items"] if i["id"] == "gui-manifest-fast")
         plan["items"] = [dict(item, requires=[])]
@@ -928,6 +1043,7 @@ class ChangedChecks(unittest.TestCase):
             next((self.root / "target/ci/changed").glob("*/report.json")).read_text()
         )
         self.assertEqual(report["progress"]["failed"], ["gui-manifest-fast"])
+        self.assertIn("core-cache-contracts", report["progress"]["passed"])
 
     def push(self, paths):
         plan = self.plan(paths)

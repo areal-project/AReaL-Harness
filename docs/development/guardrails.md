@@ -54,7 +54,7 @@
 | 发审前按改动面一键快检（卫生、格式、clippy、GUI 静态/文案/诚实度/i18n/设计系统增量/术语拼写、NSH 清单/冒烟与文档） | `make pre-review`（`scripts/pre-review.py`、`clients/nsh/scripts/smoke.sh`） |
 | GUI 测试脚本的 Electron 依赖声明与实际入口一致，Web 与桌面测试分配到正确平台 | `make gui-manifest-fast`（清单、脚本或分类规则相关改动触发 pre-review、pre-push 和 CI） |
 | GUI 构建任务必须先构建所导入的工作区包 | `make gui-manifest-fast`、暂存快照、`pre-review` 与 `ci-gui-health` 检查 Vite+ 传递依赖 |
-| portable 测试隔离用户目录和 Core，推送回执只作预测 | `test-manifest.test.mjs`、`test_check_changed.py` 验证子进程环境与实际执行结果 |
+| portable 测试隔离用户目录和 Core，单项回执只作预测，整次推送复用要求干净 HEAD、共同祖先、选检脚本、平台、时限和全部检查匹配 | `test-manifest.test.mjs`、`test_check_changed.py` 验证子进程环境与实际执行结果 |
 | 脚本只清理归属 PID，测试数据目录与真实安装隔离 | `make check-fault-isolation-gates` 静态拦截 `scripts/` 和 `clients/gui/scripts/` 中的 `pkill`、`killall`、`ps \| grep \| kill` 调用，以及向 `~/.areal` 或 `~/Library/Application Support/AReaL Harness GUI` 写入、删除或链接的操作。允许从真实目录只读复制。PID 归属和运行时路径仍须行为测试与审查。 |
 | 准入回执/UNKNOWN 结算、跨实例账本恢复、多步手势起始身份绑定 | 行为测试 + 审查判断（[REVIEW.md](../../REVIEW.md)） |
 

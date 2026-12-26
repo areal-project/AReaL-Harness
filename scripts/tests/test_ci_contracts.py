@@ -497,7 +497,13 @@ class CiContracts(unittest.TestCase):
             if plan["items"]:
                 self.assertEqual(plan["planHash"], scope.canonical_plan_hash(plan))
             self.assertEqual(checks.select_checks(plan, "commit", {}), [])
-            return [i["command"] for i in checks.select_checks(plan, "push", {})]
+            selected = checks.select_checks(plan, "push", {})
+            self.assertEqual(selected[0]["id"], "core-cache-contracts")
+            self.assertEqual(
+                selected[0]["command"],
+                ["python3", "-m", "unittest", "scripts.tests.test_core_cache"],
+            )
+            return [i["command"] for i in selected[1:]]
 
         runtime = [
             "cargo",
@@ -605,7 +611,8 @@ class CiContracts(unittest.TestCase):
                 "paths": ["clients/cli/Cargo.toml"],
             }
             checks.add_push_tests(ROOT, plan)
-            build, cli = checks.select_checks(plan, "push", {})
+            cache, build, cli = checks.select_checks(plan, "push", {})
+            self.assertEqual(cache["id"], "core-cache-contracts")
             self.assertEqual(cli["dependsOn"], [build["id"]])
             self.assertEqual(cli["id"], "push-test:areal-cli")
         path = "core/engine/src/lib.rs"
@@ -2187,6 +2194,34 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(len(all_crates), len(set(all_crates)))
         self.assertCountEqual(all_crates, portable_crates)
 
+    def test_portable_matrix_partitions_checks_and_preserves_gate(self):
+        plan, reports = self.gate_fixture(paths=("scripts/ci-scope.py",))
+        rows = scope.portable_matrix(plan)["include"]
+        self.assertEqual([row["shard"] for row in rows], ["static", "tests"])
+        self.assertEqual(rows[1]["items"], "gui-portable")
+        build = {"name": "Linux GUI build"}
+        for row in rows:
+            job = {"name": f"Linux GUI portable contracts ({row['shard']})"}
+            self.assertEqual(timing.predecessors(job, [build, job]), [build])
+        assigned = [name for row in rows for name in row["items"].split(",")]
+        self.assertCountEqual(
+            assigned, [item["id"] for item in plan["items"] if item["group"] == "gui-portable"]
+        )
+        self.assertEqual(scope.portable_matrix({"items": []}), {"include": []})
+        self.assertEqual(
+            gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
+        )
+        workflow = (ROOT / ".github/workflows/gui.yml").read_text()
+        job = workflow.split("  gui-portable:\n", 1)[1].split("  gui-unit:\n", 1)[0]
+        self.assertIn("fromJSON(needs.scope.outputs.portable_matrix)", job)
+        self.assertIn("fail-fast: false", job)
+        self.assertIn("PORTABLE_ITEMS: ${{ matrix.items }}", job)
+        self.assertIn('--groups gui-portable --item "$PORTABLE_ITEMS"', job)
+        self.assertIn(
+            "ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-portable-${{ matrix.shard }}",
+            job,
+        )
+
     def test_browser_and_smoke_shards_partition_every_planned_item_once(self):
         plan, reports = self.gate_fixture(
             paths=("Makefile", "clients/gui/renderer/src/workbench.css")
@@ -2233,12 +2268,17 @@ class CiContracts(unittest.TestCase):
             for shard in scope.browser_matrix(plan)["include"]
             if shard["shard"] == "reading-virtual"
         )
+        self.assertEqual(virtual_shard["items"], "smoke:test:reading-virtual")
+        render = next(
+            shard
+            for shard in scope.browser_matrix(plan)["include"]
+            if shard["shard"] == "reading-render"
+        )
         self.assertEqual(
-            virtual_shard["items"].split(","),
+            render["items"].split(","),
             [
                 "smoke:test:reading-ownership-cache",
                 "smoke:test:rich-render",
-                "smoke:test:reading-virtual",
                 "smoke:test:reading-long-active-turn",
             ],
         )
