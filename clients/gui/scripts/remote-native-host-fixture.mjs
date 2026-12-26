@@ -13,7 +13,10 @@ import {
   lstat,
   unlink,
 } from "node:fs/promises";
-import { cleanupSyntheticHostKeychain } from "./application-cleanup.mjs";
+import {
+  cleanupSyntheticHostKeychain,
+  makeFixtureDirectoriesWritable,
+} from "./application-cleanup.mjs";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -459,6 +462,11 @@ export async function nativeHostFixture(
         evidence.binarySha256,
         "fixed binary remained unchanged",
       );
+      // Host 退出后再恢复临时目录的写权限，供测试运行器删除只读的内置技能。
+      if (caseRoot == null) {
+        phase = "fixture-permissions";
+        await makeFixtureDirectoriesWritable(home);
+      }
     } catch (error) {
       evidence.cleanupError = { phase, message: String(error) };
       throw error;
