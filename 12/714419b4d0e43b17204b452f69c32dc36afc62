@@ -1,0 +1,27 @@
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_9f0a92131f8d20::t_52bee8f216c75f 83-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "12714419b4d0e43b17204b452f69c32dc36afc62",
+  "prompts": {},
+  "sessions": {
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

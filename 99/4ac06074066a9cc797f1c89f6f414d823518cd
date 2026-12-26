@@ -1,0 +1,70 @@
+core/host/src/workbench_submissions.rs
+  s_49b8d4e2436c46::t_207f1c9d49290e 720-727
+core/host/src/server.rs
+  s_49b8d4e2436c46::t_56308b3ba396b4 1604-1605,1609-1610
+  s_49b8d4e2436c46::t_87a7b48a3786ff 1633
+  s_49b8d4e2436c46::t_1d87dae25d3d27 1603,1611-1632,1634-1637
+  s_49b8d4e2436c46::t_53c98aa2248610 4473-4489
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_49b8d4e2436c46::t_a887ddfea87d75 158,177-194
+  s_49b8d4e2436c46::t_5c907851aeb0ed 201-232
+  s_49b8d4e2436c46::t_cf1ee20d6c0bfb 117-139
+core/host/src/browser_service/mod.rs
+  s_49b8d4e2436c46::t_e88a0239cca585 206-223
+clients/nsh/features/terminal/session.ts
+  s_49b8d4e2436c46::t_f616d8e925ac2b 184-185,199,257-263,279-291,293-305
+core/host/src/local_terminal.rs
+  s_49b8d4e2436c46::t_e488e3afbbd2de 166-182,220-228,230-232
+  s_49b8d4e2436c46::t_4a3858ae168a1e 210
+  s_49b8d4e2436c46::t_004c89469ec17a 229
+  s_49b8d4e2436c46::t_6d9f957f6eff7d 209
+  s_49b8d4e2436c46::t_caddd63cb3a7ce 301-316
+  s_49b8d4e2436c46::t_c412cbb01c90d1 187-203
+clients/nsh/ext/areal-nsh-native/src/terminal.rs
+  s_49b8d4e2436c46::t_691f16bb9832a2 260
+  s_49b8d4e2436c46::t_9d0a05f83be750 54-61,80-90
+  s_49b8d4e2436c46::t_1e7f8267f9e7d0 263-275
+  s_49b8d4e2436c46::t_6c8e97567eac1f 276-280
+  s_49b8d4e2436c46::t_7e63049943a610 76
+  s_49b8d4e2436c46::t_9d55ed4cfb8e51 78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "994ac06074066a9cc797f1c89f6f414d823518cd",
+  "prompts": {},
+  "sessions": {
+    "s_49b8d4e2436c46": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2930d-8795-74d0-9a95-8151f5e72736",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_004c89469ec17a": 1,
+    "t_1d87dae25d3d27": 1,
+    "t_1e7f8267f9e7d0": 1,
+    "t_207f1c9d49290e": 1,
+    "t_4a3858ae168a1e": 1,
+    "t_53c98aa2248610": 1,
+    "t_56308b3ba396b4": 1,
+    "t_5c907851aeb0ed": 1,
+    "t_691f16bb9832a2": 1,
+    "t_6c8e97567eac1f": 1,
+    "t_6d9f957f6eff7d": 1,
+    "t_7e63049943a610": 1,
+    "t_87a7b48a3786ff": 1,
+    "t_9d0a05f83be750": 1,
+    "t_9d55ed4cfb8e51": 1,
+    "t_a887ddfea87d75": 1,
+    "t_c412cbb01c90d1": 1,
+    "t_caddd63cb3a7ce": 1,
+    "t_cf1ee20d6c0bfb": 1,
+    "t_e488e3afbbd2de": 1,
+    "t_e88a0239cca585": 1,
+    "t_f616d8e925ac2b": 1
+  }
+}

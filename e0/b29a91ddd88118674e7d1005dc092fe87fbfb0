@@ -1,0 +1,77 @@
+scripts/check-changed.py
+  s_bc118fbcbbc19d::t_698c818145d1eb 121-124,128-131,187,236-238
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 162
+  s_bc118fbcbbc19d::t_77ec45723813d2 7,25,104-120,125-127,132-161,163-183,208,232-233
+  s_bc118fbcbbc19d::t_176bcf35109879 186
+docs/development/guardrails.en.md
+  s_bc118fbcbbc19d::t_b9749c523668b5 7-17,19-58
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 18
+docs/development/browser-acceptance.en.md
+  s_bc118fbcbbc19d::t_9d2c43bf9052c5 1-58
+clients/gui/renderer/test-fixtures/host-protocol-frame.ts
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 14
+  s_bc118fbcbbc19d::t_5a69cce1704559 19
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 1-13,15-18,20-44
+scripts/pre-review.py
+  s_bc118fbcbbc19d::t_176bcf35109879 160,163-164,169,172-182,184-191
+  s_bc118fbcbbc19d::t_248a725c144cbc 165,170
+  s_bc118fbcbbc19d::t_fda90a36279f42 161-162
+  s_bc118fbcbbc19d::t_38699f71e697dc 183
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 166-168,171
+clients/gui/renderer/src/host-workbench.test.ts
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 1,710-733,779
+clients/gui/oxlint-plugin-areal/index.ts
+  s_bc118fbcbbc19d::t_cde4d830bbddf1 1,26
+Makefile
+  s_bc118fbcbbc19d::t_77ec45723813d2 10-11,91,94,97,108,304,317-320,353,356,359,395
+.config/nextest.toml
+  s_bc118fbcbbc19d::t_77ec45723813d2 15-17
+scripts/tests/test_ci_contracts.py
+  s_bc118fbcbbc19d::t_c2693415bf5cb9 63,249-296,298-308
+  s_bc118fbcbbc19d::t_176bcf35109879 39-47,52-62,64-65
+  s_bc118fbcbbc19d::t_fda90a36279f42 48-51,297
+scripts/tests/test_pre_review.py
+  s_bc118fbcbbc19d::t_fda90a36279f42 108
+  s_bc118fbcbbc19d::t_257dcb7244568e 112
+  s_bc118fbcbbc19d::t_c2e4ed5cddbcb6 75-83
+  s_bc118fbcbbc19d::t_176bcf35109879 49-52,106-107,109-111,113
+scripts/ci-scope.py
+  s_bc118fbcbbc19d::t_176bcf35109879 1345
+scripts/tests/test_fault_isolation_gates.py
+  s_bc118fbcbbc19d::t_176bcf35109879 4,102-107
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_bc118fbcbbc19d::t_c2e4ed5cddbcb6 882-883,907-917
+  s_bc118fbcbbc19d::t_9c0c550afcc8e5 918-921
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 41,878-881,884-906,922-930
+  s_bc118fbcbbc19d::t_4811ef6126ef82 931
+.github/workflows/website.yml
+  s_bc118fbcbbc19d::t_176bcf35109879 6-7,13-14
+clients/gui/vite.config.mts
+  s_bc118fbcbbc19d::t_e133ea56ecacce 20
+docs/development/browser-acceptance.md
+  s_bc118fbcbbc19d::t_90d173f1387c88 1-58
+docs/development/guardrails.md
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 18
+  s_bc118fbcbbc19d::t_a755dc7c686425 7-17,19-58
+clients/gui/oxlint-plugin-areal/rules/no-silent-catch-fallback.ts
+  s_bc118fbcbbc19d::t_a84825169a773e 1-5,172-173,182,184
+  s_bc118fbcbbc19d::t_039b0c27bcaac9 180-181
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 124-131,174-179
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 6-123,132-171,183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "e0b29a91ddd88118674e7d1005dc092fe87fbfb0",
+  "prompts": {},
+  "sessions": {
+    "s_bc118fbcbbc19d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e0f-dad1-7c51-bb31-b4ff70106cd5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,100 @@
+clients/nsh/patches/nsh-platform-macos-0.11.0.patch
+  s_b604fc5a75afba::t_6590dbabd3a641 1-16,19,27,35-241,244
+  s_b604fc5a75afba::t_6c0f500593ad21 17-18,20-26,28-34,242-243,245-262
+scripts/check-nsh-version.py
+  s_b604fc5a75afba::t_6c0f500593ad21 1-1138
+clients/nsh/scripts/nsh-cargo
+  s_b604fc5a75afba::t_6c0f500593ad21 14-19
+scripts/ci-scope.py
+  s_b604fc5a75afba::t_6c0f500593ad21 1445
+clients/gui/app/package.json
+  s_b604fc5a75afba::t_6c0f500593ad21 3
+clients/gui/scripts/package.mjs
+  s_b604fc5a75afba::t_6c0f500593ad21 25,337
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_b604fc5a75afba::t_6c0f500593ad21 14,17
+clients/nsh/README.md
+  s_b604fc5a75afba::t_6c0f500593ad21 3,11-12,98,100
+Makefile
+  s_b604fc5a75afba::t_6c0f500593ad21 27,162-163
+  s_b604fc5a75afba::t_faf49eef7b7e62 164
+clients/nsh/verification/verify.sh
+  s_b604fc5a75afba::t_6c0f500593ad21 89,96-123,166-167
+docs/development/testing.md
+  s_b604fc5a75afba::t_6c0f500593ad21 108
+.github/workflows/nsh.yml
+  s_b604fc5a75afba::t_6c0f500593ad21 61
+clients/gui/scripts/packaging-dependencies.test.cjs
+  s_b604fc5a75afba::t_6c0f500593ad21 6-18,21,24-26,274-762
+clients/nsh/nsh.json
+  s_b604fc5a75afba::t_c1507f884f0036 27-28
+docs/development/guardrails.en.md
+  s_b604fc5a75afba::t_6c0f500593ad21 46
+docs/development/testing.en.md
+  s_b604fc5a75afba::t_6c0f500593ad21 110
+scripts/tests/test_check_nsh_version.py
+  s_b604fc5a75afba::t_6c0f500593ad21 1-699
+Cargo.toml
+  s_b604fc5a75afba::t_6c0f500593ad21 7
+clients/nsh/scripts/smoke.sh
+  s_b604fc5a75afba::t_6c0f500593ad21 70-78
+clients/nsh/verification/Cargo.toml
+  s_b604fc5a75afba::t_6c0f500593ad21 11-13,19
+clients/gui/scripts/build-snapshots.mjs
+  s_b604fc5a75afba::t_6c0f500593ad21 13,20-37
+clients/nsh/verification/cold-start.py
+  s_b604fc5a75afba::t_6c0f500593ad21 1,78
+scripts/tests/test_ci_contracts.py
+  s_b604fc5a75afba::t_6c0f500593ad21 65-68,73
+scripts/tests/test_pre_review.py
+  s_b604fc5a75afba::t_6c0f500593ad21 86-96
+clients/gui/packages/workbench/client/desktop-contract/types/shared.ts
+  s_b604fc5a75afba::t_6c0f500593ad21 80-85,313
+clients/gui/package.json
+  s_b604fc5a75afba::t_6c0f500593ad21 3,133
+clients/gui/scripts/stage-app.mjs
+  s_b604fc5a75afba::t_6c0f500593ad21 2-14,17,21-26,227-294
+scripts/pre-review.py
+  s_b604fc5a75afba::t_6c0f500593ad21 329-342
+docs/development/guardrails.md
+  s_b604fc5a75afba::t_6c0f500593ad21 46
+clients/gui/packages/workbench/client/desktop-contract/shared.ts
+  s_b604fc5a75afba::t_6c0f500593ad21 9,229-241,248,659
+clients/nsh/scripts/nsh.sh
+  s_b604fc5a75afba::t_6c0f500593ad21 5-229
+  s_b604fc5a75afba::t_aadd70fbfe1e3b 2
+Cargo.lock
+  s_b604fc5a75afba::t_01adf726ec4c30 151,182,211,221,238,284,340,362,393,418,428,451,465,479,499,509,519,537,569,589,612
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_b604fc5a75afba::t_6ceb87ac7e908f 69,104,125,127,131,133,194,196,284,286,348,350,391,393,415,424,620,622,699,701,705,707,874,876,927,929,933,939,941,1045,1047,1084-1085,1112-1113,1142-1143,1308,1310,1481,1483,1487,1489,1495,1556,1558,1583,1585,1592,1594,1652,1676,1678,1707,1709,1713,1715,1834,1836,1843,1845,1864,1866,1874,2060,2062,2072,2074,2082,2084,2095,2097,2320,2322
+clients/nsh/verification/Cargo.lock
+  s_b604fc5a75afba::t_9ccd41a67eaa35 29,128,163,201,203,213,215,269,327,329,345,347,453,455,492,510,512,516,521,523,525,625,627,773,845,880,882,991,1082,1084,1178,1484,1486,1490,1492,1671,1673,1696,1743,1745,1747,1754,1759,1761,1767,1791,1793,1801,1803,1807,1822,1824,1827,1832,1834,1844,1846,1855,1991,1993,2089-2090,2103,2117-2118,2135,2157-2158,2171,2195-2196,2220-2221,2233,2258-2259,2272-2273,2288-2289,2303-2304,2425,2459,2461,2491,2655,2675,2745,2750,2752,2842,2912,2914,3036,3038,3106,3108,3188,3190,3203,3205,3211,3226,3228,3278,3321,3323,3401,3403,3416,3428,3430,3437,3439,3507,3529,3621,3623,3652,3654,3658,3660,3809,3811,3830,3832,3839,3841,3892,3894,3902,3988,3990,4015,4017,4025,4027,4120,4122,4309,4311,4321,4323,4331,4333,4344,4346,4390,4401,4434-4445,4452,4461,4479-4488,4580,4765,4767,4778,4785,4787,4809,4811,4818,4820,4827,4829,4837,4839,4843,4845
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cbbd15aa6daac9b340534bd1ae6a87d7eb3997b7",
+  "prompts": {},
+  "sessions": {
+    "s_b604fc5a75afba": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "35d5d3ea-1078-4bd7-b1f5-12332a62e7fc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_141ed36650b615": 1,
+    "t_3c176bf783aea8": 1,
+    "t_428d9433f70050": 1,
+    "t_469280024ccb89": 1,
+    "t_5ba22ce0abbd9e": 1,
+    "t_6590dbabd3a641": 1,
+    "t_6c0f500593ad21": 1,
+    "t_aadd70fbfe1e3b": 1,
+    "t_c1507f884f0036": 1,
+    "t_f466773c6030a1": 1
+  }
+}

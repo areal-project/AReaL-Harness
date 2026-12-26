@@ -1,0 +1,69 @@
+core/host/src/session_commands.rs
+  s_be2685f3a27e2f::t_85a1dd7340ed07 507,514-515,772,847
+  s_be2685f3a27e2f::t_44512e2b2d0447 687-692,780-785
+schemas/areal-host-protocol-v1.json
+  s_be2685f3a27e2f::t_bea1fcfc888cbf 12946-12948,13292-13294,62012-62018,62030-62035,62079-62090
+core/host/src/loopback_tests.rs
+  s_be2685f3a27e2f::t_f85407d6d14055 2801-2805,4520,4531-4548,4707-4732,4734-4752
+  s_be2685f3a27e2f::t_fae73bdb91efce 2753,2759,2765,2776,2795,2799-2800,2806-2809,4633,4636-4638,4649,4654-4661,4668,4670-4673,4703-4706,4733,4753
+  s_be2685f3a27e2f::t_44512e2b2d0447 2796-2798,3226-3229,4639-4648,4650-4653,4662-4667,4669,4674-4702
+docs/api/host.md
+  s_be2685f3a27e2f::t_f85407d6d14055 9-10
+core/host/src/browser_service/router/tests.rs
+  s_be2685f3a27e2f::t_f85407d6d14055 474-484,521-552
+  s_be2685f3a27e2f::t_fae73bdb91efce 459-472,486-493,503-508,520,553
+  s_be2685f3a27e2f::t_44512e2b2d0447 473,485,494-502,509-519
+  s_be2685f3a27e2f::t_85a1dd7340ed07 186,190
+core/host/src/workbench_route.rs
+  s_be2685f3a27e2f::t_44512e2b2d0447 1003-1012
+core/host/src/workbench_frontend.rs
+  s_be2685f3a27e2f::t_85a1dd7340ed07 30-31
+core/host/src/execution_preparation.rs
+  s_be2685f3a27e2f::t_85a1dd7340ed07 132,209,228-229,231-233,276,280-281,285,381-383,392,437,439,457,464
+  s_be2685f3a27e2f::t_44512e2b2d0447 230,277-279,282-284,387-389
+core/host/src/worktree_catalog.rs
+  s_be2685f3a27e2f::t_85a1dd7340ed07 1868,1878,1998-2001
+core/host/src/schedule_connection.rs
+  s_be2685f3a27e2f::t_44512e2b2d0447 1666-1675
+core/host/src/workbench_route_receipt_tests.rs
+  s_be2685f3a27e2f::t_fae73bdb91efce 159-161,166,175,184-185
+docs/api/host.en.md
+  s_be2685f3a27e2f::t_f85407d6d14055 9-10
+core/host/src/browser_service/router.rs
+  s_be2685f3a27e2f::t_85a1dd7340ed07 9,58,79-83,88-94,191,289,344,350-351,353-355,361,366
+  s_be2685f3a27e2f::t_44512e2b2d0447 84-87,285-287,321-325,357-359,367-373
+scripts/tests/test_host_protocol_schema.py
+  s_be2685f3a27e2f::t_bea1fcfc888cbf 203-205
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_be2685f3a27e2f::t_bea1fcfc888cbf 2,307,355
+core/host/src/workbench_submissions.rs
+  s_be2685f3a27e2f::t_44512e2b2d0447 735-738
+  s_be2685f3a27e2f::t_85a1dd7340ed07 709,720,739-743
+core/host/src/gateway/browser.rs
+  s_be2685f3a27e2f::t_44512e2b2d0447 819,852-864,974-978
+core/protocol/generated/host_protocol.rs
+  s_be2685f3a27e2f::t_bea1fcfc888cbf 2,11238,12201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5895216993eced00494f5a32f43dc1a6a3227658",
+  "prompts": {},
+  "sessions": {
+    "s_be2685f3a27e2f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e6e-93be-7191-bce5-36711b9c373d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_44512e2b2d0447": 1,
+    "t_85a1dd7340ed07": 1,
+    "t_bea1fcfc888cbf": 1,
+    "t_f85407d6d14055": 1,
+    "t_fae73bdb91efce": 1
+  }
+}

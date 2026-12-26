@@ -1,0 +1,28 @@
+core/engine/tests/model_input_budget.rs
+  h_247f0d3940ae9c 375-383,515-516,523,534,548,555-558,593-732
+core/engine/src/desktop/state.rs
+  h_247f0d3940ae9c 1258-1287,1314-1330
+core/engine/src/instructions.md
+  h_247f0d3940ae9c 15
+core/engine/tests/fixtures/model-input-budget.json
+  h_247f0d3940ae9c 5,73
+core/engine/src/tools/program.rs
+  h_247f0d3940ae9c 397,406-424
+core/engine/src/desktop/tools.rs
+  h_247f0d3940ae9c 223-225,227-228,231-242
+core/engine/tests/tools.rs
+  h_247f0d3940ae9c 40-46,1147-1148
+scripts/native-tools-smoke.py
+  h_247f0d3940ae9c 82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ad954661354393d366c2a79402da1ea009f6ae00",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

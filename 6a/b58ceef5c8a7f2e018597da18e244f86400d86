@@ -1,0 +1,94 @@
+clients/nsh/tests/ComposerLifecycle.test.tsx
+  s_75dd9190aad136::t_cee53ae3f20e94 28,48,59
+  s_75dd9190aad136::t_7f7b49103b0411 90-102
+  s_75dd9190aad136::t_8cc07825c3e9d9 17,30,51,79-88
+  s_75dd9190aad136::t_7cef44ea587cd6 1-16,18-27,29,31-47,49-50,52-58,60-78,89
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_75dd9190aad136::t_cee53ae3f20e94 1049-1055,1106,1134,1227-1229,1285,1351-1354,1362,1386,1388,1392,1394,1447,1964,1980,2034,2136,2139,2153,2244,2260,2329,2331-2332,2334-2335,2347,2372,2374
+  s_75dd9190aad136::t_07a161e09c33d0 1110-1112
+clients/nsh/features/chat/ComposerControls.tsx
+  s_75dd9190aad136::t_13fd2168924f69 2,193-197,1266-1288,1369,1531
+clients/nsh/shared/i18n.ts
+  s_75dd9190aad136::t_13fd2168924f69 371-375
+  s_75dd9190aad136::t_9238511554541c 1272-1279
+clients/nsh/tests/ComposerLifecycleProbe.tsx
+  s_75dd9190aad136::t_090f0384aa4339 5,22
+  s_75dd9190aad136::t_8cc07825c3e9d9 12-17
+  s_75dd9190aad136::t_7cef44ea587cd6 2-4,6-11,18-19,21,29-38,65
+  s_75dd9190aad136::t_7f7b49103b0411 20,24-28,44
+  s_75dd9190aad136::t_07a161e09c33d0 23,47-64,66
+  s_75dd9190aad136::t_cee53ae3f20e94 1,39-43,45-46,67-68
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_75dd9190aad136::t_090f0384aa4339 465-509
+clients/nsh/features/chat/TurnNavigationRail.tsx
+  s_75dd9190aad136::t_76430ec761814a 16-25,101-102,109,114
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_75dd9190aad136::t_090f0384aa4339 1-36
+clients/nsh/features/chat/types.ts
+  s_75dd9190aad136::t_9238511554541c 24
+clients/nsh/tests/ComposerUI.test.tsx
+  s_75dd9190aad136::t_8cc07825c3e9d9 112-113,120-121
+clients/nsh/tests/ChatAdvancedUI.test.tsx
+  s_75dd9190aad136::t_7f7b49103b0411 231,238-243
+  s_75dd9190aad136::t_090f0384aa4339 229-230,232-237,244-249
+clients/nsh/tests/ContinuationRailProbe.tsx
+  s_75dd9190aad136::t_090f0384aa4339 1-13,15-24
+  s_75dd9190aad136::t_d1fb9b6bf855df 14
+clients/nsh/scripts/logic-tests.txt
+  s_75dd9190aad136::t_7cef44ea587cd6 31
+clients/nsh/transports/localHostTransport.ts
+  s_75dd9190aad136::t_9238511554541c 1472-1473
+clients/nsh/features/chat/advancedProjection.ts
+  s_75dd9190aad136::t_76430ec761814a 55,65-67,70-71,82-83
+clients/nsh/tests/SideChat.test.tsx
+  s_75dd9190aad136::t_9238511554541c 2,3830,3834
+  s_75dd9190aad136::t_090f0384aa4339 3817-3829,3831-3833,3835-3838
+  s_75dd9190aad136::t_79e2219a801e05 3839
+clients/nsh/features/chat/ChatFeature.tsx
+  s_75dd9190aad136::t_07a161e09c33d0 377-384,390,411-412,1143
+  s_75dd9190aad136::t_13fd2168924f69 398-406,408-410,413-423,425-428,515-517,535,642-643,1141
+clients/nsh/tests/SettingsCrud.test.ts
+  s_75dd9190aad136::t_da09c1fb8d301c 137-138
+  s_75dd9190aad136::t_090f0384aa4339 134-136
+clients/nsh/features/settings/crud/models.ts
+  s_75dd9190aad136::t_cee53ae3f20e94 149,153,155,161-162,167,198
+clients/nsh/tests/ChatAdvancedStageA.test.ts
+  s_75dd9190aad136::t_76430ec761814a 309-310
+clients/nsh/app-shell/AppShell.tsx
+  s_75dd9190aad136::t_9238511554541c 1,457,473,1337,1932,2050,2052-2053,2067,2499,2502
+clients/nsh/scripts/check-nsh-ux-hygiene.mjs
+  s_75dd9190aad136::t_76430ec761814a 105-106,119
+clients/nsh/tests/visual/composerFixtures.ts
+  s_75dd9190aad136::t_8cc07825c3e9d9 641
+  s_75dd9190aad136::t_7cef44ea587cd6 630-631,633-634,636-640,642
+  s_75dd9190aad136::t_da09c1fb8d301c 180,255,632,635
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6ab58ceef5c8a7f2e018597da18e244f86400d86",
+  "prompts": {},
+  "sessions": {
+    "s_75dd9190aad136": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ba3-552b-7a73-bcb5-ba042676863a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07a161e09c33d0": 2,
+    "t_090f0384aa4339": 2,
+    "t_13fd2168924f69": 2,
+    "t_76430ec761814a": 2,
+    "t_7cef44ea587cd6": 2,
+    "t_7f7b49103b0411": 2,
+    "t_8cc07825c3e9d9": 2,
+    "t_9238511554541c": 2,
+    "t_cee53ae3f20e94": 2,
+    "t_d1fb9b6bf855df": 2,
+    "t_da09c1fb8d301c": 2
+  }
+}

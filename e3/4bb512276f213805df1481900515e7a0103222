@@ -1,0 +1,40 @@
+clients/nsh/scripts/dogfood_cache.py
+  s_240804f925ecdc::t_5d182ccc9019e1 50,137-143,145-147,150-160,197,199,225,290-292,296,313
+  s_240804f925ecdc::t_536387900cacc3 144,175,198,316,364-368
+clients/nsh/scripts/test_nsh_dogfood_cache.py
+  s_240804f925ecdc::t_6860c1820ae156 218,236,277,294,301-304,313,316-317,333
+  s_240804f925ecdc::t_58a5516669434e 343
+  s_240804f925ecdc::t_af442a64f71a7f 3,13,216-217,221-225,229,280-281,296,306
+  s_240804f925ecdc::t_320708f0b9b4dd 10,106,120-154,200-214,291
+  s_240804f925ecdc::t_c7220cceb7c7b5 40,69-90,93-96,215,219-220,226-228,230-231,270-276,278-279,282-290,292-293,295,297-300,305,307-312,314-315,318-332,334-342,344-372
+clients/nsh/scripts/package-dogfood.sh
+  s_240804f925ecdc::t_178de50b48b413 34-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "e34bb512276f213805df1481900515e7a0103222",
+  "prompts": {},
+  "sessions": {
+    "s_240804f925ecdc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29799-9cfc-72e3-9fac-2c3ce9530ae7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_23f6df08b639ba": 2,
+    "t_320708f0b9b4dd": 2,
+    "t_58a5516669434e": 2,
+    "t_5d182ccc9019e1": 2,
+    "t_6860c1820ae156": 2,
+    "t_abc073346df191": 2,
+    "t_af442a64f71a7f": 2,
+    "t_b5b6597184c6dd": 2,
+    "t_dc410c80c47d3f": 2,
+    "t_f30a79253e3f72": 2
+  }
+}

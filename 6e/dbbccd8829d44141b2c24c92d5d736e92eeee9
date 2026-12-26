@@ -1,0 +1,23 @@
+core/engine/src/tools/program/description.md
+  s_4063e356dfec40::t_a086ef2a08e1e1 3
+docs/guides/programmatic-tools.en.md
+  s_4063e356dfec40::t_25f8dedfbf8707 41-42
+docs/guides/programmatic-tools.md
+  s_4063e356dfec40::t_d2abeefcd04f90 41-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "6edbbccd8829d44141b2c24c92d5d736e92eeee9",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

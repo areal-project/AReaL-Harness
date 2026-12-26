@@ -1,0 +1,29 @@
+clients/gui/package.json
+  s_28690bed89a8e9::t_a70ff0f2af5286 120
+clients/gui/scripts/local-bundle-swap-smoke.test.cjs
+  s_28690bed89a8e9::t_72105a221546ff 1-187
+clients/gui/scripts/support/host-cleanup.cjs
+  s_28690bed89a8e9::t_0fac32d9b22512 62,64-69,71-75,82-83,87,97-99
+clients/gui/scripts/test-manifest.json
+  s_28690bed89a8e9::t_88a54a2b0b7c86 669-676
+docs/development/testing.en.md
+  s_28690bed89a8e9::t_acf20a3053a063 255-258
+docs/development/testing.md
+  s_28690bed89a8e9::t_7262b4dfb77356 271-274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e587ec0e537d3c4603bd87628e6ace3d356d1476",
+  "prompts": {},
+  "sessions": {
+    "s_28690bed89a8e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a572-49b1-7ce1-9952-42ae0496b4c8",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

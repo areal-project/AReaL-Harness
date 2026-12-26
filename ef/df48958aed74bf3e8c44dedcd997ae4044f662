@@ -1,0 +1,25 @@
+Cargo.lock
+  s_d771354d971135::t_fd425791463f4d 151,182,211,221,238,283,335,357,388,413,423,446,460,474,494,504,514,532,564,584,607
+Cargo.toml
+  s_d771354d971135::t_82fca2ed152db5 7
+clients/gui/app/package.json
+  s_d771354d971135::t_29ec34e26efdde 3
+clients/gui/package.json
+  s_d771354d971135::t_c18c497bd92c15 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "efdf48958aed74bf3e8c44dedcd997ae4044f662",
+  "prompts": {},
+  "sessions": {
+    "s_d771354d971135": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e31-233e-7520-86b8-71ceb0a735aa",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+core/engine/tests/responses_fidelity.rs
+  s_64165f9c69d47d::t_1f2ba7d3c31bd7 35,114
+  s_64165f9c69d47d::t_eacccdfd249eff 16,32,36,40
+core/engine/src/model/decoder.rs
+  s_64165f9c69d47d::t_1f2ba7d3c31bd7 799-816
+  s_64165f9c69d47d::t_9f547377b0e344 817-821
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "70c39db5e3b94f8e54586f503c98cd1ea94b00b6",
+  "prompts": {},
+  "sessions": {
+    "s_64165f9c69d47d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23b76-08ee-7401-a215-06b704db6982",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

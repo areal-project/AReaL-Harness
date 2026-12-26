@@ -1,0 +1,25 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_59bbb266054cc5::t_8c712bb9f540a9 1347-1357
+clients/nsh/features/chat/types.ts
+  s_59bbb266054cc5::t_419fcba30f695a 389-392
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_59bbb266054cc5::t_408268e6a5ce01 768-796
+clients/nsh/transports/localHostTransport.ts
+  s_59bbb266054cc5::t_b97623348e782a 1817,1820-1821,1827,1836,1846
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2fe93b119936f6720b1f35186fc941f55387f98d",
+  "prompts": {},
+  "sessions": {
+    "s_59bbb266054cc5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b7f-6ec3-7691-84dc-8eebc4910d31",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

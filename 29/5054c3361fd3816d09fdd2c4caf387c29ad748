@@ -1,0 +1,68 @@
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_9c5308bf20c583::t_8db780fb40e997 2,417,420-421,424-425,434,637-642,1163-1166
+core/host/src/loopback.rs
+  s_9c5308bf20c583::t_8db780fb40e997 45-48
+  s_9c5308bf20c583::t_d87c57bec58fff 3-4,163-171,192-196,213,246,314,433,594-595,616,649-676,799-806,1270-1273
+core/host/src/scoped_surface_tests.rs
+  s_9c5308bf20c583::t_990b0399a894e4 19,28,39,48,57,67,73,86,94,101,103,111,115-116,124,136,142,149,153,160,172,174,176-178,180,182-248,269-523
+  s_9c5308bf20c583::t_59c99ce00e5234 249-268
+  s_9c5308bf20c583::t_60c35d59f63450 1-18,20-27,29-38,40-47,49-56,58-66,68-72,74-85,87-93,95-100,102,104-110,112-114,117-123,125-135,137-141,143-148,150-152,154-159,161-171,173,175,179,181
+core/protocol/generated/host_protocol.rs
+  s_9c5308bf20c583::t_8db780fb40e997 2,15086-15104,15241-15263,15342-15363,15555-15573,24605-24717
+  s_9c5308bf20c583::t_1a155db4c8a6a1 24718
+core/host/src/scoped_surface.rs
+  s_9c5308bf20c583::t_30eddd4a14ab58 1-49,51-58,60-61,63-70,72-75,78-97,99-115,117-119,121-142,144-152,154-174,177-183,185-191,194-206,208-216,218-241,243-247,249-261,263-264,267,270-271,273-348,350-352,355-366,368-385,408-410,412-415,417-427,429-433,435-445,448-457,459-460,462-481,483-486,488-490,493,498-501
+  s_9c5308bf20c583::t_990b0399a894e4 248
+  s_9c5308bf20c583::t_39c519a309962a 50,59,62,71,76-77,98,116,120,143,153,175-176,184,192-193,207,217,242,262,265-266,268-269,272,349,353-354,367,386-407,411,416,428,434,446-447,458,461,482,487,491-492,494-497
+schemas/areal-host-protocol-v1.json
+  s_9c5308bf20c583::t_8db780fb40e997 14285-14293,15804-15815,61896-62204,63399-63418
+clients/gui/packages/client/src/index.ts
+  s_9c5308bf20c583::t_0090ca6c3a931b 506,510-511,513
+  s_9c5308bf20c583::t_63b59b360a6f6a 137,512
+clients/gui/packages/client/src/websocket.ts
+  s_9c5308bf20c583::t_5ac110e3a6b8e8 279-303,316-320,478-481
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_9c5308bf20c583::t_77f34db8dbca7a 9-16,154,158-159,164-187,196-215,229-236,250-341
+clients/gui/renderer/src/browser-host-bootstrap.ts
+  s_9c5308bf20c583::t_9a2a9596d63a4a 2,220-221,228-291
+clients/gui/renderer/src/main.tsx
+  s_9c5308bf20c583::t_ae23d15a5759c2 4,115-116,118-119,135,137,150,166
+clients/gui/renderer/src/scoped-bootstrap.test.ts
+  s_9c5308bf20c583::t_d7f6bfe89bf830 1-132
+core/host/src/library_commands.rs
+  s_9c5308bf20c583::t_8e4979a06795e8 343
+core/host/src/loopback_tests.rs
+  s_9c5308bf20c583::t_72eaa4e502936b 2-3,2774-2782
+core/host/src/manage_service.rs
+  s_9c5308bf20c583::t_8a0ae19053ab4e 270-332
+core/host/src/shell_subscription.rs
+  s_9c5308bf20c583::t_9a5593d165d313 1-4,460-588,590,608-630,664-668
+core/host/src/task_catalog.rs
+  s_9c5308bf20c583::t_e124cee4c844f1 275-283
+core/host/src/web_http.rs
+  s_9c5308bf20c583::t_d706bd9846ef1b 36-46,51-62,86-87,110,180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "295054c3361fd3816d09fdd2c4caf387c29ad748",
+  "prompts": {},
+  "sessions": {
+    "s_9c5308bf20c583": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28ddf-8135-7fa0-b6fd-f92b89e543f5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0090ca6c3a931b": 1,
+    "t_30eddd4a14ab58": 1,
+    "t_3152443baaddd7": 1,
+    "t_59c99ce00e5234": 1,
+    "t_8db780fb40e997": 1,
+    "t_990b0399a894e4": 1
+  }
+}

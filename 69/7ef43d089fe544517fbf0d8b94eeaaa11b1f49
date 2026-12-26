@@ -1,0 +1,72 @@
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_d468e3bdc4fad1::t_f4a0bfe78cceeb 150-155,273
+  s_d468e3bdc4fad1::t_e67e542cad0f75 1-149,156-272,274-503
+clients/gui/renderer/src/settings/HostServiceSettings.tsx
+  s_d468e3bdc4fad1::t_a7d503e7f4ee79 59,61
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_d468e3bdc4fad1::t_a7d503e7f4ee79 520,522
+  s_d468e3bdc4fad1::t_90da3534f76fa9 32-33,182-190,521
+clients/gui/renderer/src/settings/MobileDevices.tsx
+  s_d468e3bdc4fad1::t_a7d503e7f4ee79 73-81,148-150,184
+  s_d468e3bdc4fad1::t_fa0d9b2765b036 147,151
+clients/gui/renderer/src/ScheduledTasks.tsx
+  s_d468e3bdc4fad1::t_a7d503e7f4ee79 14,123-127,131,443,531,542-546
+  s_d468e3bdc4fad1::t_175a56640129d5 128-130
+clients/gui/app/src/update/controller.cjs
+  s_d468e3bdc4fad1::t_263a50e86eca78 8,47-48,78,81-83,88-106,133-134,150-151,169,234,246,251,257,259-260,286,349,352-354
+clients/gui/renderer/src/settings/WorktreesSettings.tsx
+  s_d468e3bdc4fad1::t_a7d503e7f4ee79 265,569,667,773,1045,1062
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_d468e3bdc4fad1::t_9ec51ac8bcf67c 907-934
+clients/gui/oxlint-plugin-areal/rules/no-silent-catch-fallback.ts
+  s_d468e3bdc4fad1::t_3f97dd4c1f2099 139-152
+clients/gui/renderer/src/ScheduledTaskEditDialog.test.tsx
+  s_d468e3bdc4fad1::t_e32edf68cbdb3f 65-86
+clients/gui/renderer/src/StandaloneSurface.browser.test.tsx
+  s_d468e3bdc4fad1::t_619b4123064afa 1,1899-1921
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_d468e3bdc4fad1::t_299c258b16983d 33-34,37-38,40,43,52-72,74,76-82,88-97,99-101,106,112,114-117,132-139,188,243,271-280,421-427
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_d468e3bdc4fad1::t_74e3b29ad35caf 128-137,267,283-284,302-303
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_d468e3bdc4fad1::t_81dac36ac55c61 52,54-57
+clients/gui/renderer/src/settings/McpConfigEditor.tsx
+  s_d468e3bdc4fad1::t_c01424b0a52b72 22-25
+clients/gui/renderer/src/settings/MobileSettings.tsx
+  s_d468e3bdc4fad1::t_1b1fe018284d50 3,66-102,129,131,138,160,168,181,186,343,345-347,389,622-623
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_d468e3bdc4fad1::t_1eb6a5d048d04f 196-197,223
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_d468e3bdc4fad1::t_6c1b6452a17317 2,389-391
+clients/gui/renderer/src/settings/ScopedSettingsWorkspace.tsx
+  s_d468e3bdc4fad1::t_1404885d2700bd 2106-2107,2129,2133-2135,2139,2350-2369
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_d468e3bdc4fad1::t_5f51d5c0a5c8dd 68,72-93,96,117-120,122-135,139-144,146-150,189
+clients/gui/renderer/src/settings/plugin-center/usePluginCatalog.ts
+  s_d468e3bdc4fad1::t_d653d007f3bb00 3-4,89,91-92,94-105,119-120,128-130,150
+clients/gui/renderer/src/settings/workspaceShortcuts.ts
+  s_d468e3bdc4fad1::t_4b4b428e07c38f 38
+clients/gui/scripts/update.test.cjs
+  s_d468e3bdc4fad1::t_ee01f52f6b38d6 135,140-147,168-170,241-242,437-441,591-609
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "697ef43d089fe544517fbf0d8b94eeaaa11b1f49",
+  "prompts": {},
+  "sessions": {
+    "s_d468e3bdc4fad1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-7620-a841-415309dd6d90",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_263a50e86eca78": 1,
+    "t_a7d503e7f4ee79": 1,
+    "t_f4a0bfe78cceeb": 1
+  }
+}

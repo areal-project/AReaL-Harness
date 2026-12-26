@@ -1,0 +1,40 @@
+scripts/check-changed.py
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 162
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_bc118fbcbbc19d::t_c2e4ed5cddbcb6 882-883,907-917
+  s_bc118fbcbbc19d::t_9c0c550afcc8e5 918-921
+scripts/tests/test_pre_review.py
+  s_bc118fbcbbc19d::t_c2e4ed5cddbcb6 75-83
+docs/development/guardrails.md
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 18
+clients/gui/oxlint-plugin-areal/rules/no-silent-catch-fallback.ts
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 124-131,174-179
+  s_bc118fbcbbc19d::t_039b0c27bcaac9 180-181
+clients/gui/renderer/test-fixtures/host-protocol-frame.ts
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 14
+docs/development/guardrails.en.md
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 18
+scripts/pre-review.py
+  s_bc118fbcbbc19d::t_6ca334f7b4731f 166-168,171
+  s_bc118fbcbbc19d::t_248a725c144cbc 165,170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6fc8ff1a006d183aa2f13d3f51364044afbf4b13",
+  "prompts": {},
+  "sessions": {
+    "s_bc118fbcbbc19d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e0f-dad1-7c51-bb31-b4ff70106cd5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6ca334f7b4731f": 2,
+    "t_c2e4ed5cddbcb6": 2
+  }
+}

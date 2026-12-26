@@ -1,0 +1,57 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_97897d8f8ea2bc::t_4a41966ebb96ee 1,379-381,994,1002
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_97897d8f8ea2bc::t_4a41966ebb96ee 226
+clients/nsh/tests/SideChat.test.tsx
+  s_97897d8f8ea2bc::t_ad42b02d8ddec0 3685-3689,3714-3716,3721-3722,3729
+  s_97897d8f8ea2bc::t_3fddba0fa5b99d 2,3713,3723,3730-3799,3802
+  s_97897d8f8ea2bc::t_a9ac3101007608 3800-3801
+core/host/src/gateway/browser.rs
+  s_97897d8f8ea2bc::t_32fecb535824a2 316,326
+core/host/src/loopback_tests.rs
+  s_97897d8f8ea2bc::t_32fecb535824a2 2614,2627
+  s_97897d8f8ea2bc::t_652b81597933a3 3469,3482-3493,3529
+core/host/src/browser_service/lifecycle.rs
+  s_97897d8f8ea2bc::t_32fecb535824a2 233-235,237
+core/host/src/browser_service/mod.rs
+  s_97897d8f8ea2bc::t_32fecb535824a2 223
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_97897d8f8ea2bc::t_a85afc5014b03b 154-156,180
+clients/nsh/transports/localHostTransport.ts
+  s_97897d8f8ea2bc::t_4a41966ebb96ee 472,846,946,1016,1018,1788
+  s_97897d8f8ea2bc::t_3fddba0fa5b99d 463,471,845,1019,1787
+clients/nsh/app-shell/hostRestart.ts
+  s_97897d8f8ea2bc::t_4a41966ebb96ee 1-25
+core/host/src/local_terminal.rs
+  s_97897d8f8ea2bc::t_652b81597933a3 652-660
+  s_97897d8f8ea2bc::t_32fecb535824a2 283,285
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_97897d8f8ea2bc::t_27054c1083d221 310-313,340-344,464-469,477,497-499,501-502,505-508,556-583,650-651,664,666-690,758-772
+  s_97897d8f8ea2bc::t_a85afc5014b03b 86-91,118-119,155-160,164,296-309,314,333-339,345-350,356,369,388,417,452,460-463,470,480-496,500,503-504,509-513
+  s_97897d8f8ea2bc::t_246f22b4a6e80c 315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ed75b3f94d0e4a6d99f564198a5d7f549bc97a6c",
+  "prompts": {},
+  "sessions": {
+    "s_97897d8f8ea2bc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29357-f256-7d93-ab34-f8045d1dd917",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27054c1083d221": 1,
+    "t_32fecb535824a2": 1,
+    "t_3fddba0fa5b99d": 1,
+    "t_4a41966ebb96ee": 1,
+    "t_652b81597933a3": 1,
+    "t_a85afc5014b03b": 1,
+    "t_ad42b02d8ddec0": 1
+  }
+}

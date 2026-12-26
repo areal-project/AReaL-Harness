@@ -1,0 +1,103 @@
+clients/gui/renderer/src/host-services.ts
+  s_bd30da917a292a::t_be78afc6078dd3 2145-2148,2250-2251
+clients/gui/renderer/src/ScheduledTasks.tsx
+  s_bd30da917a292a::t_be78afc6078dd3 1-5,7,124,411,413,415-417,419,422-424,426-427,429-430,432,447,450-451,465-466,642-643,655,664,666-670,688-690,694,701,708,736,741,745
+  s_bd30da917a292a::t_3274dc71a9ab0c 6,425,428,440,687
+core/host/src/schedule_store/tests.rs
+  s_bd30da917a292a::t_b0381de4167032 26,371,594,694
+clients/gui/renderer/src/GoalCard.test.tsx
+  s_bd30da917a292a::t_685238f8e5ecfa 116,125,127-128
+clients/gui/renderer/src/task-center/scheduleClient.ts
+  s_bd30da917a292a::t_685238f8e5ecfa 42,60-66,68,76,78-79,89
+  s_bd30da917a292a::t_be78afc6078dd3 9-11,18-19,39-41,43-52,54-58,71-72,74-75,80,84-88,90-93,95-96
+  s_bd30da917a292a::t_97e29154606da4 7-8,53,59,67,69-70,73,77,81-83,94,97
+core/local-service/src/retirement.rs
+  s_bd30da917a292a::t_b0381de4167032 64,77-83,85-91,93,110,131-134,136-143,157,160,170
+  s_bd30da917a292a::t_e125caf66984a7 84,92,135,145-150,152-153,155-156,158-159,161-169,171-182,184
+core/host/src/schedule_cutover.rs
+  s_bd30da917a292a::t_b0381de4167032 17-19,21-24,98,142,144-145,147,160-162,237-240,242-243,277-283,285-292,294-295
+  s_bd30da917a292a::t_6824a3a2e7f824 20,143,146,241,284,293
+clients/gui/renderer/src/Goal.tsx
+  s_bd30da917a292a::t_685238f8e5ecfa 68-71,84,89,93,178,222,237,275,287,289,298-299,301
+  s_bd30da917a292a::t_6471b2f08f8771 11
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_bd30da917a292a::t_be78afc6078dd3 1-6,8,103-104,107,155-159,352,357-358,365
+  s_bd30da917a292a::t_7244a027866372 7,102
+core/host/src/schedule_store.rs
+  s_bd30da917a292a::t_b0381de4167032 45-46,104-109,148,219,230-232
+clients/gui/renderer/src/Goal.test.ts
+  s_bd30da917a292a::t_685238f8e5ecfa 100,140-141,237
+core/host/src/schedule_store/runs.rs
+  s_bd30da917a292a::t_b0381de4167032 204,206-211,213,248-249
+  s_bd30da917a292a::t_3221aa0be50557 212
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_bd30da917a292a::t_be78afc6078dd3 13,56,98,229
+  s_bd30da917a292a::t_4a234bbd5e1916 57
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_bd30da917a292a::t_7829bcbf0cefba 2,657
+clients/gui/renderer/src/ScheduledTasks.test.tsx
+  s_bd30da917a292a::t_e6a5e624bcaf23 355-383
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_bd30da917a292a::t_f738c408792abd 332-399
+clients/gui/renderer/src/host-services.test.ts
+  s_bd30da917a292a::t_c3cf1b2992cb8d 6677-6705
+clients/gui/renderer/src/host-workbench.test.ts
+  s_bd30da917a292a::t_fbf30029633e6a 1012-1020,1026
+clients/gui/renderer/src/task-center/scheduleProject.ts
+  s_bd30da917a292a::t_390d2d53ff2a6b 1-10
+clients/gui/scripts/schedules-host.test.mjs
+  s_bd30da917a292a::t_be972a3b5e78d1 1-2,63,101,110-119,153-157,190-216,225-226,234-245,263-294,314-315,320-341,430-431,498-562
+core/host/src/gateway/interaction_tests.rs
+  s_bd30da917a292a::t_3ae37f269a728e 4262-4281
+core/host/src/loopback.rs
+  s_bd30da917a292a::t_3763b5e368e786 478-480,1470-1478
+core/host/src/loopback_tests.rs
+  s_bd30da917a292a::t_7ea176013dcd31 1181
+core/host/src/manage_service.rs
+  s_bd30da917a292a::t_f9cadc7d53aff3 1914
+core/host/src/schedule_regression_tests.rs
+  s_bd30da917a292a::t_747c54a22e80d9 1-386
+core/host/src/schedule_rpc.rs
+  s_bd30da917a292a::t_12ed6ad97183cf 58-59,66,79,87,92-95,152-156,188-190,196,209-211,214-221,257,279,287,289,317,322,387-401
+core/host/src/schedule_runtime.rs
+  s_bd30da917a292a::t_2e6ba29faef659 103-229,231,236-244,253,256-259,264-269,293-295,297-316,319-324,344-358,370-389,392-395,401-406,415-442,451-457,473-481,503-504,524-526,530-537,571-576,591,603,605,634-644,663-664,667,968-971
+core/host/src/schedules.rs
+  s_bd30da917a292a::t_71ff53d96689b7 55-57,86-88
+core/host/src/server.rs
+  s_bd30da917a292a::t_566124c236b2e3 4686,4789-4804,4845
+core/host/src/task_catalog.rs
+  s_bd30da917a292a::t_a6a1b56e42d092 567,621,700-713,717-720,722,823-829,865
+core/protocol/generated/host_protocol.rs
+  s_bd30da917a292a::t_31eb01aabe46a6 2,24803-24809,24851-24857
+core/server/build.rs
+  s_bd30da917a292a::t_7cf7eb2fce350f 20
+docs/api/host.en.md
+  s_bd30da917a292a::t_6ef9ed1440f7a1 235-236
+docs/api/host.md
+  s_bd30da917a292a::t_c7842ad607a4b5 235-236
+schemas/areal-host-protocol-v1.json
+  s_bd30da917a292a::t_80b210c04e6ae0 63951-63962
+scripts/package.py
+  s_bd30da917a292a::t_67e00432a7e8a9 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "dc95e3c3a4a1a24000a1fbe6f13ab52f681bf459",
+  "prompts": {},
+  "sessions": {
+    "s_bd30da917a292a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abe5-10c8-7f91-bb35-f0b86b91d7e0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_685238f8e5ecfa": 3,
+    "t_b0381de4167032": 2,
+    "t_be78afc6078dd3": 3
+  }
+}

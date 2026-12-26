@@ -1,0 +1,103 @@
+clients/cli/src/plugins.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 203,348,413
+core/host/src/client.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 533
+core/host/src/schedule_connection.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 31,37,45-48
+clients/cli/src/acp/protocol.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 126
+clients/cli/src/trajectory.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 15-16
+scripts/release-artifacts.py
+  s_c0ce59266b887e::t_4aee58dc5a0894 109-111,118-119,125-129
+scripts/install-local.py
+  s_c0ce59266b887e::t_4aee58dc5a0894 20,42-49
+scripts/install-smoke.py
+  s_c0ce59266b887e::t_03fa9e69f8a253 15,96,159,294-322,330
+  s_c0ce59266b887e::t_4aee58dc5a0894 93-94,132,138-139,148,205,237-240,242,281
+.github/workflows/release.yml
+  s_c0ce59266b887e::t_4aee58dc5a0894 180-181,194-195
+core/host/src/service.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 60-63,71-73,78,269
+  s_c0ce59266b887e::t_fa6c01ac264eed 616-617,671-695,711-717
+core/host/src/browser_service/lifecycle.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 256
+core/host/src/updates.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 340,354-357,364-365,367,375-376,412-422,537-538
+  s_c0ce59266b887e::t_7f93f68158b8bd 338-339,1279,1297-1342,1344-1351
+core/host/src/web_http.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 284
+scripts/homebrew-smoke.py
+  s_c0ce59266b887e::t_4aee58dc5a0894 116-121,132
+  s_c0ce59266b887e::t_b0746e33c4ecd0 124-127
+core/local-service/src/client.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 161,650
+clients/cli/src/main.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 29-30
+scripts/install.py
+  s_c0ce59266b887e::t_4aee58dc5a0894 125-126,128-139,141,143,151-152,161-164,179-180,182-183,185-186,193-194,199,202-210,212
+  s_c0ce59266b887e::t_e478617f18e683 181,184,266-270
+schemas/areal-host-protocol-v1.json
+  s_c0ce59266b887e::t_42b570349f3cf2 61130-61131
+core/local-service/src/spec.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 320
+clients/cli/src/acp/backend.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 678
+clients/tui/src/local.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 28
+core/protocol/generated/host_protocol.rs
+  s_c0ce59266b887e::t_42b570349f3cf2 2,2844-2845
+scripts/upgrade-smoke.py
+  s_c0ce59266b887e::t_4aee58dc5a0894 173-175,217,225,255,317-320,324-325
+  s_c0ce59266b887e::t_ec2804f3c80b54 17,321-323,326,340-367
+clients/cli/src/upgrade.rs
+  s_c0ce59266b887e::t_33cdfcda079f89 18,47-49,54-56,175,180,197-200,204-206,236,353,365,414-418,495-506
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_c0ce59266b887e::t_42b570349f3cf2 2,107
+.github/README.md
+  s_c0ce59266b887e::t_db89b70fea9355 26,32,35
+README.en.md
+  s_c0ce59266b887e::t_ed68388d785e19 7-10
+README.md
+  s_c0ce59266b887e::t_0fbe651347101d 35-39
+core/local-service/src/lib.rs
+  s_c0ce59266b887e::t_a244a8306718b9 55-74
+docs/development/releasing.en.md
+  s_c0ce59266b887e::t_715c00e566d416 33,52,120
+docs/development/releasing.md
+  s_c0ce59266b887e::t_441b71bc3f5ac4 33,52,125
+docs/guides/cli-tui.en.md
+  s_c0ce59266b887e::t_b34112312f3729 5,7,9,13,25,32,39,55-57,60,62,66,69-70,74,77,82-86,89,103,106,108,116,124,133,135,156,158,169-173,176,178,180,187-188,197,203-204,206-208,213,223,225,227,229,236-237,241,245
+docs/guides/cli-tui.md
+  s_c0ce59266b887e::t_84b9da8c25de3e 5,7,9,13,25,32,39,55-57,60,62,66,69-70,74,77,82-86,89,103,106,108,116,124,133,135,156,158,169-173,176,178,180,187-188,197,203-204,206-208,213,223,225,227,229,236-237,241,245
+docs/guides/installation.en.md
+  s_c0ce59266b887e::t_7d7b71ff82107e 7-12,36,40,45,51,55,58,65,78-80,83,88-89,93,102-106,109,119,121,124,126
+docs/guides/installation.md
+  s_c0ce59266b887e::t_65095092825a78 7-12,36,40,45,51,55,58,65,78-80,83,88-89,93,102-106,109,111,119,121,124,126
+scripts/tests/test_install_transaction.py
+  s_c0ce59266b887e::t_8c80fdbc38ce3e 79,83,92,104-170,174,176,191-192,228-230,257-259,266,320,361
+scripts/tests/test_release.py
+  s_c0ce59266b887e::t_c3284d8b3ca624 191-231,301-306,389,601,606-607,610
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "1a6bad7ad315627d0a1ccbcf61804316d9ae0352",
+  "prompts": {},
+  "sessions": {
+    "s_c0ce59266b887e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d3d-5c9f-7ef2-b84d-36cce9dd42ae",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03fa9e69f8a253": 1,
+    "t_33cdfcda079f89": 1,
+    "t_42b570349f3cf2": 1,
+    "t_4aee58dc5a0894": 1
+  }
+}

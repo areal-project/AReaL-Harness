@@ -1,0 +1,23 @@
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_1ca58cded40c54::t_69d05cd551073e 16-19
+  s_1ca58cded40c54::t_d473f4d3e22810 465-469
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "adfc95544030da1b7d3b39826923aea19f65e687",
+  "prompts": {},
+  "sessions": {
+    "s_1ca58cded40c54": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b220-0754-7d20-ad5e-e2d6967d5dcb",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_69d05cd551073e": 3
+  }
+}

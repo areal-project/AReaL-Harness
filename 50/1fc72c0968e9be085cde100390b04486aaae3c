@@ -1,0 +1,33 @@
+examples/desktop-api/calendar-storage.mjs
+  s_bd30da917a292a::t_6c4c45e8aad624 5,9,19-21,24-25,123,169,208,227-229,231-232,234-242,260,263-267,269,298,313,315-317,319,336-341,343-353,355-363,366-368,372,383,386,388,436-437
+  s_bd30da917a292a::t_77a3ba1d263eb8 230,233,318,342,354,364-365,369
+examples/desktop-api/fixture.mjs
+  s_bd30da917a292a::t_3a3966a25ac0d3 12,39-60,520,550
+examples/desktop-api/schedule-host.mjs
+  s_bd30da917a292a::t_b58eb6143817e2 1,4-10,14-22,24-38,40-60,62,64-94,96-98,100-116,119-187,189-232,234,236-301,303-314
+examples/desktop-api/task-controls.mjs
+  s_bd30da917a292a::t_f1365cbbe6cf51 6,11,14-15,53,71,112,115-117,121-125,127-129,144-151,153,155-179,182,220-221,227,240-241,246,255-258,271-295
+examples/desktop-api/task-modes.mjs
+  s_bd30da917a292a::t_fdbc56afc538ef 1,113
+scripts/check-transitional-baseline.json
+  s_bd30da917a292a::t_0bd3b63dcd2f18 100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "501fc72c0968e9be085cde100390b04486aaae3c",
+  "prompts": {},
+  "sessions": {
+    "s_bd30da917a292a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abe5-10c8-7f91-bb35-f0b86b91d7e0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6c4c45e8aad624": 6
+  }
+}

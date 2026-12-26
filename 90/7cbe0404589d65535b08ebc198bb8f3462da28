@@ -1,0 +1,68 @@
+clients/gui/renderer/src/composer/outbox.ts
+  s_76902583f13f1e::t_ce912a62810b78 20,139
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_76902583f13f1e::t_ce912a62810b78 11,49,64-68,441,446,1004-1031,1866-1867,1871-1887,1894-1957,1959,1961,1963-2018,2020,2022,2024-2029
+  s_76902583f13f1e::t_558d9f5f7fc1b7 1868-1870,1888-1893,1958,1960,1962,2019,2021,2023,2043,2046,2048,2067,2070,2072
+  s_76902583f13f1e::t_5ab1701c9a6561 2030
+clients/gui/renderer/src/ComposerSubmission.ts
+  s_76902583f13f1e::t_ce912a62810b78 287-290
+core/engine/src/desktop/queue.rs
+  s_76902583f13f1e::t_ce912a62810b78 391-392,867-937
+  s_76902583f13f1e::t_7a4e44a2b7c455 938-940
+docs/api/core.en.md
+  s_76902583f13f1e::t_ce912a62810b78 61
+clients/gui/renderer/src/host-services.ts
+  s_76902583f13f1e::t_ce912a62810b78 2114-2118
+core/host/src/gateway/controls.rs
+  s_76902583f13f1e::t_ce912a62810b78 825-832
+clients/gui/renderer/src/design-system/SendContinuityFixture.tsx
+  s_76902583f13f1e::t_ce912a62810b78 147
+core/host/src/gateway/interaction_tests.rs
+  s_76902583f13f1e::t_ce912a62810b78 2654,2656-2659,2661
+clients/gui/renderer/src/DraftComposer.tsx
+  s_76902583f13f1e::t_ce912a62810b78 250-255,259,263-264,812-813,818,826-839,841-843,846-856,990,1007,1021
+clients/gui/renderer/src/pendingMessage.test.ts
+  s_76902583f13f1e::t_ce912a62810b78 2-6,88-104,107-118,120,122-125
+core/engine/src/turns.rs
+  s_76902583f13f1e::t_ce912a62810b78 434-444,472,484,505
+core/engine/src/tests.rs
+  s_76902583f13f1e::t_ce912a62810b78 1340-1349
+clients/gui/renderer/src/Composer.tsx
+  s_76902583f13f1e::t_ce912a62810b78 510
+clients/gui/renderer/src/composer/useComposerRecovery.ts
+  s_76902583f13f1e::t_ce912a62810b78 27,80-95
+clients/gui/renderer/src/pendingMessage.ts
+  s_76902583f13f1e::t_ce912a62810b78 2,47,69-88,90-102
+clients/gui/renderer/src/host-services.test.ts
+  s_76902583f13f1e::t_ce912a62810b78 3756-3758,3856-3860
+core/app-server/src/lib.rs
+  s_76902583f13f1e::t_ce912a62810b78 2166,2169-2171,2187-2188,2191
+docs/api/host.en.md
+  s_76902583f13f1e::t_ce912a62810b78 405
+docs/api/host.md
+  s_76902583f13f1e::t_ce912a62810b78 405
+docs/api/core.md
+  s_76902583f13f1e::t_ce912a62810b78 56
+clients/gui/renderer/src/Messages.tsx
+  s_76902583f13f1e::t_ce912a62810b78 16-21,296,298,301-302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "907cbe0404589d65535b08ebc198bb8f3462da28",
+  "prompts": {},
+  "sessions": {
+    "s_76902583f13f1e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b2bd-061e-7333-87ae-7ff4dbb93670",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_558d9f5f7fc1b7": 2,
+    "t_ce912a62810b78": 2
+  }
+}

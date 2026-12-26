@@ -1,0 +1,59 @@
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_00ae0087f0a009::t_aecf781d38a680 87,97-98,208,221,243,268-269,980
+  s_00ae0087f0a009::t_ff413427848f03 88-89
+  s_00ae0087f0a009::t_6ae387ac9ed0ac 90-96
+clients/gui/app/src/core/service-config.cjs
+  s_00ae0087f0a009::t_fbb20e85be6711 5,26-38,56-58,69,78
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_00ae0087f0a009::t_aecf781d38a680 1290-1293
+clients/gui/renderer/src/settings/PluginCenter.test.tsx
+  s_00ae0087f0a009::t_309b33e840e579 1-37,41-42
+  s_00ae0087f0a009::t_6ae387ac9ed0ac 38-40
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_00ae0087f0a009::t_007b4cde7e1ac0 169-171,173,175
+clients/gui/scripts/space-bootstrap.test.cjs
+  s_00ae0087f0a009::t_6ae387ac9ed0ac 70-75,81-84
+  s_00ae0087f0a009::t_91b190472284aa 3,211,217,220-222,230-250
+  s_00ae0087f0a009::t_d1004ee50816bd 53-69,76-80,85-89
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_00ae0087f0a009::t_ccba9a3f6b9257 510,522-523
+  s_00ae0087f0a009::t_84908ebc37eb72 524-527,534
+  s_00ae0087f0a009::t_118c9f77195159 539-542
+  s_00ae0087f0a009::t_6ae387ac9ed0ac 520-521,549-553,559-561
+  s_00ae0087f0a009::t_ff413427848f03 512,538,546,554,562
+  s_00ae0087f0a009::t_c63b15939ccae4 509,535-537,543,547,555
+  s_00ae0087f0a009::t_a87313d51520f4 468-469,483-490,511,513-519,528-533,544-545,548,556-558,563-569
+clients/gui/app/src/core/space-bootstrap.cjs
+  s_00ae0087f0a009::t_d7c46824dbb46b 57-66,156,160-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d9533d8c32581c890d1003699b6c27ff3e7046f1",
+  "prompts": {},
+  "sessions": {
+    "s_00ae0087f0a009": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a50c-3958-7cd3-99bb-18ec15d3b31c",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_007b4cde7e1ac0": 1,
+    "t_118c9f77195159": 1,
+    "t_309b33e840e579": 1,
+    "t_6ae387ac9ed0ac": 1,
+    "t_84908ebc37eb72": 1,
+    "t_91b190472284aa": 1,
+    "t_aecf781d38a680": 1,
+    "t_c63b15939ccae4": 1,
+    "t_ccba9a3f6b9257": 1,
+    "t_d1004ee50816bd": 1,
+    "t_d7c46824dbb46b": 1,
+    "t_fbb20e85be6711": 1,
+    "t_ff413427848f03": 1
+  }
+}

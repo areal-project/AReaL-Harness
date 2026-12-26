@@ -1,0 +1,54 @@
+clients/gui/scripts/support/layout-physics.test.mjs
+  s_28c780d19e1873::t_39cbbb34496de7 8,415-430,432-435,437-444
+  s_28c780d19e1873::t_a9e4430bc723fb 431,436,445
+clients/gui/scripts/support/cockpit/test-fixtures/shell-side-pane.mts
+  s_28c780d19e1873::t_961a02f5f179d3 472-482,484-491,494,497-499
+  s_28c780d19e1873::t_cc09fbcd31506b 22,24,26-30,344-351,355-358,361-362,369,371
+  s_28c780d19e1873::t_abb938337c7fc7 238-239
+  s_28c780d19e1873::t_2eae3b8154bf73 14-21,23,25,65-68,228-237,240-247,313,352-354,359-360,383,385,451,455,458,461,464,467,483,492-493,495-496,500
+clients/gui/scripts/support/layout-physics.mjs
+  s_28c780d19e1873::t_cc09fbcd31506b 384,391,408,410
+  s_28c780d19e1873::t_61711e092f1583 409
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_28c780d19e1873::t_181a3eb1c8d5ce 296,300,354,359
+  s_28c780d19e1873::t_b37738fdb82bea 15-20,294,301-305,352,360-365,367-371
+  s_28c780d19e1873::t_eeb9dffc0cdceb 14,295
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_28c780d19e1873::t_961a02f5f179d3 277,284-286
+  s_28c780d19e1873::t_1b6e0ea82cd1b7 287-295,315
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_28c780d19e1873::t_669a29b523fb27 349
+clients/gui/renderer/src/HostBrowserPanel.test.tsx
+  s_28c780d19e1873::t_fb46db893cbc3e 392-416
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_28c780d19e1873::t_478f410a760818 15,71-81,89-90,94,114,132-135,229,271,277,282,389-393,396,404,447,511,515-525
+clients/gui/renderer/src/app-shell/useBrowserWorkspace.ts
+  s_28c780d19e1873::t_668172dc0c6092 21,161,170-172,181,185,189
+clients/gui/renderer/src/prompt-editor/useComposerToolbarFit.ts
+  s_28c780d19e1873::t_ba096772027746 24-38,40,42,46-47,50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ac8d01d45015f32f00ba190daa11db96d8923985",
+  "prompts": {},
+  "sessions": {
+    "s_28c780d19e1873": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28340-9cf0-70f2-af0a-21bcc6e1029d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_181a3eb1c8d5ce": 2,
+    "t_39cbbb34496de7": 2,
+    "t_961a02f5f179d3": 2,
+    "t_abb938337c7fc7": 2,
+    "t_b37738fdb82bea": 2,
+    "t_cc09fbcd31506b": 2,
+    "t_ef3eb4fea0cf17": 2
+  }
+}

@@ -1,0 +1,31 @@
+scripts/tests/test_git_hooks.py
+  s_8163fda98a4033::t_3dbf37dd3dd9bd 65-67
+scripts/git-hooks.py
+  s_8163fda98a4033::t_3dbf37dd3dd9bd 137-139
+  s_8163fda98a4033::t_33f8dd872c8175 136
+scripts/pre-review.py
+  s_8163fda98a4033::t_3dbf37dd3dd9bd 239-244
+  s_8163fda98a4033::t_db3d918e1d0596 238
+Makefile
+  s_8163fda98a4033::t_cf5af51d91c9fd 182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0a90952d54a818b784142e663872afd8558b7117",
+  "prompts": {},
+  "sessions": {
+    "s_8163fda98a4033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a604-a5c8-7e10-b1bf-fbc96a3d5d60",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3dbf37dd3dd9bd": 1,
+    "t_c02f45ecff86b1": 1
+  }
+}

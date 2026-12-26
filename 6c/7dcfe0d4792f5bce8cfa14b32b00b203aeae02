@@ -1,0 +1,39 @@
+scripts/tests/test_fault_isolation_gates.py
+  s_44ee3f7ac36ef9::t_720e8b44371ada 78,89
+  s_44ee3f7ac36ef9::t_b9698d5062ce35 1-25,29-36,40-42,44-49,52-57,63-65,67-74,79-82,88,90-95,98-102
+  s_44ee3f7ac36ef9::t_1e6ae6447e83a5 26-28,43,58-62,66,75-77,83-87,96-97
+  s_44ee3f7ac36ef9::t_7b9fb493aabb03 37-39,50-51
+scripts/check-fault-isolation-gates.py
+  s_44ee3f7ac36ef9::t_1e6ae6447e83a5 525-529,561-571,583-586,613-615,617-625,630-632,637-641,696-698,708-719,785-793,797,799-800,804,808-809,812-830,832,887-889,894-898,967-968
+  s_44ee3f7ac36ef9::t_7b9fb493aabb03 21,521-522,600-605,628,646-657,664,667-687,689,693,703,707,720-740,777-779,839,841
+  s_44ee3f7ac36ef9::t_67bd9687d0baf8 10,16,508-520,523-524,530-560,572-582,587-599,606-612,616,626-627,629,633-636,642-645,658-663,665-666,688,690-692,694-695,699,704-706,741-776,780-784,794-796,798,801-803,805-807,810-811,831,833-836,842-874,878-881,884-886,890-892,960-962,992,1028
+  s_44ee3f7ac36ef9::t_720e8b44371ada 700-702,837-838,840,875-877,882-883
+  s_44ee3f7ac36ef9::t_47bfb94edbc154 963
+docs/development/guardrails.md
+  s_44ee3f7ac36ef9::t_7b9fb493aabb03 27-28
+docs/development/guardrails.en.md
+  s_44ee3f7ac36ef9::t_7b9fb493aabb03 27-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6c7dcfe0d4792f5bce8cfa14b32b00b203aeae02",
+  "prompts": {},
+  "sessions": {
+    "s_44ee3f7ac36ef9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697d-e780-77f1-9aed-0e972d2e64e9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1e6ae6447e83a5": 1,
+    "t_67bd9687d0baf8": 1,
+    "t_720e8b44371ada": 1,
+    "t_7b9fb493aabb03": 1,
+    "t_b9698d5062ce35": 1
+  }
+}

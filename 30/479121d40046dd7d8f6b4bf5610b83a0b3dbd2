@@ -1,0 +1,845 @@
+clients/gui/renderer/src/TurnProgress.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,192
+  s_12962af839d372::t_89a811b77b1f5e 157,196-198
+  s_12962af839d372::t_1c10c96170475a 199-201,207-208
+clients/gui/renderer/src/ConversationDraftEmptyState.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/lib/diffsHighlighterEngine.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/app-shell/SidePaneTabTitleTooltip.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/TaskDraft.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/test-fixtures/scheduled-workspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/state/toastBus.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1-23
+clients/gui/renderer/src/ProcessesPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 10-16,18
+  s_12962af839d372::t_9ae7bed93eb663 17
+clients/gui/renderer/src/GitPaneStatusView.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/package.json
+  s_12962af839d372::t_9c17c0f4cbab6c 61-64
+clients/gui/renderer/src/ConversationHistory.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ScheduledTaskConversation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ForkTargetDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/host-browser/HumanResources.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/views/TaskWorkspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/SavedPermissionsPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,9
+  s_12962af839d372::t_76a31ee5b3f848 10-11
+clients/gui/renderer/src/WorktreeStatus.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/bots/BotRoster.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/workspace-file-tree/WorkspaceFileTreeRowView.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-5,7
+  s_12962af839d372::t_10b41c8e001bcf 6
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 23-26,60,62-67,69-74,322,541-546,548,709
+  s_12962af839d372::t_b1606c48cb86e2 21,61
+  s_12962af839d372::t_e40bf071f0c7e6 68
+clients/gui/renderer/src/settings/HostServiceSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,5,81
+clients/gui/renderer/src/terminal/TerminalPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 9
+clients/gui/renderer/src/TurnHookStats.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 11
+  s_12962af839d372::t_cc7768f6965506 10
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-15,17
+  s_12962af839d372::t_462ff195d92976 16
+clients/gui/renderer/src/TurnProgress.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 277,283
+clients/gui/renderer/src/ActivityIcon.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/App.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/SettingsDisclosure.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,4,6,10
+  s_12962af839d372::t_96b9f59011b7d5 5
+clients/gui/renderer/src/views/SidebarScope.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-3,11
+  s_12962af839d372::t_bb6ebf5d77fce0 10,12
+clients/gui/renderer/src/RelatedSideChats.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/views/TaskResourcesPopover.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/bots/BotProgressStrip.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/UserFeedback.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/TaskListItem.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/vite.ui-browser.config.mts
+  s_12962af839d372::t_9c17c0f4cbab6c 12-13,18
+clients/gui/renderer/src/features/code/ConfiguredCodeViewer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-16
+clients/gui/renderer/src/Goal.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/TurnUsage.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/main.tsx
+  s_12962af839d372::t_b1606c48cb86e2 1-6,8,533-537,573
+  s_12962af839d372::t_9c17c0f4cbab6c 9-11,36,448,541
+  s_12962af839d372::t_a1c2abfe38de06 7,540
+clients/gui/renderer/src/settings/UsageDashboard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerAttachments.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+  s_12962af839d372::t_b1606c48cb86e2 24-25
+clients/gui/renderer/src/TurnExecution.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,5
+clients/gui/renderer/src/bots/BotMessages.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8-9
+  s_12962af839d372::t_dc7db151b38280 7
+clients/gui/renderer/src/CloudComposer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/bots/BotErrorCallout.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,32-33,39
+clients/gui/renderer/src/ProjectPathDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/prompt-editor/ComposerCatalog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/design-system/package-surface-examples.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,3-4,9
+  s_12962af839d372::t_1e4fccf852b67e 10
+clients/gui/renderer/src/components/ai-elements/message-code-block.tsx
+  s_12962af839d372::t_b1606c48cb86e2 7-8
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ScheduledTasks.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,3-5,11
+  s_12962af839d372::t_ff897782c1421d 12-15
+clients/gui/renderer/src/settings/ModelEditor.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,5,275
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_12962af839d372::t_b1606c48cb86e2 1-12,14,556,1355,1389
+  s_12962af839d372::t_9c17c0f4cbab6c 15,46
+  s_12962af839d372::t_3c65bb0ee49d26 13
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/app-shell/SidePane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-11,13
+  s_12962af839d372::t_6137d1b599350d 12
+clients/gui/renderer/src/bots/BotServiceIcon.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 75
+clients/gui/renderer/src/uncheckedCollections.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 22
+clients/gui/renderer/src/ContextPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/AgentResources.css
+  s_12962af839d372::t_9c17c0f4cbab6c 253
+clients/gui/renderer/src/WorkgroupsPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-4,10
+  s_12962af839d372::t_3daf47b9ac1962 11-14
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-6,12-18,21,382,546,585,607
+  s_12962af839d372::t_0f7901b87be367 11
+clients/gui/renderer/src/design-system/ProductCandidate.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-9,11
+  s_12962af839d372::t_9c26d4098ac1bb 10
+clients/gui/renderer/src/lib/keyboardShortcuts.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/components/ai-elements/markdown-list.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 8
+clients/gui/renderer/src/settings/ChatGPTSubscription.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,10,124-128,130
+  s_12962af839d372::t_0b42bee62a88d0 129
+clients/gui/renderer/src/composer/ComposerDock.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/settings/PluginTemplateActions.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,53,142-145
+clients/gui/renderer/src/app-shell/WorkbenchShell.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,4,8-9
+  s_12962af839d372::t_7a75cc969a406c 3
+clients/gui/renderer/src/trajectory/TrajectoryTimeline.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/packages/ui-web/src/components/input/variants.css
+  s_12962af839d372::t_856e702d1ec9a4 34-36
+clients/gui/renderer/src/settings/WorktreesSettings.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/SettingsSearchInput.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/test-fixtures/reading-checkpoint.tsx
+  s_12962af839d372::t_b1606c48cb86e2 5
+clients/gui/renderer/src/snapshots/SnapShotSetupDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/MobileSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/styles.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1,6-7,9,40
+clients/gui/renderer/src/TaskListItem.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 34-35,37
+  s_12962af839d372::t_b9bb450705a144 36
+clients/gui/renderer/src/ReviewCommentViews.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-7,12-14,16
+  s_12962af839d372::t_bdae91d011491e 15,17-21
+clients/gui/renderer/src/views/SidebarOrganizeMenu.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,13
+  s_12962af839d372::t_5b7b5152c6394b 14-15
+clients/gui/renderer/src/WorkspaceFilePane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-9,11,29
+  s_12962af839d372::t_6c2e3a9ebb7745 10
+clients/gui/renderer/src/settings/BrowserSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3
+  s_12962af839d372::t_89a811b77b1f5e 409-414
+  s_12962af839d372::t_b1606c48cb86e2 41,44
+  s_12962af839d372::t_2267beb12d5591 415-422
+clients/gui/renderer/src/settings/SettingsWorkspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,8-10,43,49,51,61
+  s_12962af839d372::t_89a811b77b1f5e 50,52
+  s_12962af839d372::t_fbc1949398c01b 53-55,62-64
+clients/gui/renderer/src/bots/BotAuthGate.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,185
+clients/gui/renderer/src/trajectory/TrajectoryJsonTree.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerQueue.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-7,9
+  s_12962af839d372::t_e169570ea63717 8
+clients/gui/renderer/src/settings/PluginDoctorSummary.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,9,45-48
+clients/gui/renderer/src/bots/BotServicesView.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-6,12-14,151
+  s_12962af839d372::t_6d17f61f856498 11
+clients/gui/renderer/src/BrowserAnnotationAttachments.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-8,10
+  s_12962af839d372::t_be1c7ef819db9c 9
+clients/gui/renderer/src/UserMessageBody.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/task-center/RunParticipants.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/DesignDocument.tsx
+  s_12962af839d372::t_b1606c48cb86e2 194,250-253
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,5,50-53
+clients/gui/renderer/src/TurnElapsed.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/applicationSettings.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/WorkspacePreparationStatus.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/test-fixtures/message-derivation.tsx
+  s_12962af839d372::t_b1606c48cb86e2 5
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8-11,13
+  s_12962af839d372::t_d17c4010fefe3b 7,12
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_12962af839d372::t_b1606c48cb86e2 6
+clients/gui/renderer/src/settings/ProjectlessDirectorySetting.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/AgentsPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-4,10-16
+  s_12962af839d372::t_3439d7b2d56156 17
+clients/gui/renderer/src/components/TaskTitleOverflowText.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/QuitProgressDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_8150294f2264b1 7
+clients/gui/renderer/src/settings/plugin-center/PluginCatalogList.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/snapshots/SnapShotAttachment.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/SettingsReflowExercise.tsx
+  s_12962af839d372::t_b1606c48cb86e2 114-118
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,124
+  s_12962af839d372::t_14a3751fea48f6 123
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-7,9,15-17,23,212,335,754,774
+  s_12962af839d372::t_a905e3349d8634 8
+clients/gui/renderer/src/BrowserRegionAnnotation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/ComposerWorkspaceContext.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/plugin-center/PluginManagement.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/components/lib/utils.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ModelTrajectoryPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/state/useWorkbenchAppearance.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerAttachments.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,17-18
+clients/gui/renderer/src/TurnFileSummary.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/i18n/IntlProvider.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,18,40-42,44-54,56-58,60-63,66-74,76-79,81-82
+  s_12962af839d372::t_6adc8137a00e7f 43,55,59,64-65,75,80
+clients/gui/renderer/src/ConversationContentView.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/UnknownToolInspection.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-4,10
+  s_12962af839d372::t_ef79dde173b43a 11
+clients/gui/renderer/src/WorktreeStarter.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8-9
+  s_12962af839d372::t_7b4925aaad8a82 7
+clients/gui/renderer/src/bots/BotApprovalInbox.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/prompt-editor/ComposerSurface.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2
+clients/gui/renderer/src/composer/ComposerDraftContent.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/SettingsPageParts.md
+  s_12962af839d372::t_9c17c0f4cbab6c 7,11,15,19,23,25,27
+clients/gui/renderer/src/interfaceIcons.tsx
+  s_12962af839d372::t_89a811b77b1f5e 17
+  s_12962af839d372::t_9c17c0f4cbab6c 1-4,6-11,13
+  s_12962af839d372::t_d928368fabb168 5,12,27-34,39-55,58-80,83-103,106-120,123-139,142-156,173-189,195-210,213-230,234-241,247-254,258-265,273-282,289-300,305-319,323-334,338-351,355-364,369-378,383-400,405-412,417-435,440-454,461-687,692-709,713-724
+clients/gui/renderer/src/design-system/library-example.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1,3-9
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/WorkgroupPlanEditor.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-4,10
+  s_12962af839d372::t_e8101d218b488a 11-12
+clients/gui/renderer/src/settings/PluginHookSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,248-256
+clients/gui/renderer/src/app-shell/SidePaneTabTrigger.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_5ba85850cbaa72 7
+clients/gui/renderer/src/WorkspaceMedia.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-3,9
+  s_12962af839d372::t_08dd185583897f 10-11
+clients/gui/renderer/src/settings/CreationRecoverySettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/settings/UserFeedbackPreference.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/components/ai-elements/message-content-source.test.tsx
+  s_12962af839d372::t_b1606c48cb86e2 14
+clients/gui/renderer/src/ConversationStatusCard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,5
+clients/gui/renderer/src/SlashCommandMenu.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_12962af839d372::t_b1606c48cb86e2 6
+clients/gui/renderer/src/settings/PluginOverview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/BrowserHostAuthStatus.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ExecutableSideChatPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/trajectory/TrajectoryToolbar.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 10
+  s_12962af839d372::t_a147750265c154 11
+clients/gui/renderer/src/ConversationComposer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/conversationContent.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 2-8
+clients/gui/renderer/test-fixtures/rich-render-p3.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-7,9
+  s_12962af839d372::t_b1606c48cb86e2 24
+  s_12962af839d372::t_13bb4a84793605 8
+clients/gui/renderer/src/design-system/ArtifactReviewExercise.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+  s_12962af839d372::t_b1606c48cb86e2 201-205,207-211,213,222-226,270-274,277-295,298-302
+  s_12962af839d372::t_e5739d074e0fb0 212
+clients/gui/renderer/src/ComposerCompactionAndReconcile.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,129
+clients/gui/renderer/src/app-shell/PanelPresence.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/bots/BotInspectorPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-18,20-21
+  s_12962af839d372::t_3cd4ff8556ecb6 19
+clients/gui/renderer/src/GitPaneChangeCard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,13-19
+clients/gui/renderer/src/host-browser/HostSelection.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 9
+clients/gui/renderer/src/settings/plugin-center/PluginResourceLists.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/SharedWorkspacePreview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/MessageActions.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerPlanMode.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/NotificationSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,10,49
+clients/gui/renderer/src/settings/plugin-center/PluginPackageInfo.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,7,256-259,264,269-270
+clients/gui/packages/ui-tokens/scripts/foundations.mjs
+  s_12962af839d372::t_856e702d1ec9a4 122,292
+clients/gui/renderer/src/CommandDetails.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/TimelineBottomButton.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/host-browser/BrowserToolbar.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-8,10
+  s_12962af839d372::t_bce484c45c9683 9
+clients/gui/renderer/src/settings/plugin-center/PluginDetailPage.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 14-15
+clients/gui/renderer/src/settings/plugin-center/PluginSourceDialogs.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,7,53-56,163-166
+clients/gui/renderer/src/CollapsibleText.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/settings/ThemeSharing.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-3,10
+  s_12962af839d372::t_7d21c6b48f6d15 11-13
+clients/gui/renderer/src/design-system/catalog.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 92,179,269,364,373,381,389,397,405,413,421,437,445,453,461,470,481,489,498,506,514,522,531,540,549,557,565,573,581,590,598,606,614,622,630,638-639,647-648,650,658,660,669,678,687,706-707,709,718-719,721,729-730,738-739,748,750,759-760,768,776,784,792,800,808,816,824,832,840,848
+  s_12962af839d372::t_b1606c48cb86e2 187,195,206,215
+  s_12962af839d372::t_b4a33cf19c4cc2 649,720
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_a38887f9b7f764 7
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,7
+  s_12962af839d372::t_3ae36d76b8c411 8-9
+clients/gui/renderer/src/settings/plugin-center/usePluginOperations.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,6,206-210,212-213
+  s_12962af839d372::t_43e1e1f929e0de 211
+clients/gui/renderer/src/PlanPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-3,9
+  s_12962af839d372::t_0617517e8ac675 10-13
+clients/gui/renderer/src/terminal/TerminalSession.tsx
+  s_12962af839d372::t_b1606c48cb86e2 19
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/model-provider-section/ApiKeyInput.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/trajectory/TrajectoryLedger.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/EmbeddedBrowserPaneParts.tsx
+  s_12962af839d372::t_b1606c48cb86e2 19,25-26
+clients/gui/renderer/src/sidebarDrag.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/workspace-file-tree/WorkspaceFileTree.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_bf329c761aea6b 7
+clients/gui/renderer/src/settings/MobileDevices.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 10-11
+  s_12962af839d372::t_2b3d0080f3280e 12-13
+clients/gui/renderer/src/settings/RemoteGrantReview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 38-39
+clients/gui/renderer/src/views/UpgradeGuide.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,9
+  s_12962af839d372::t_9dfbe28e87a990 10
+clients/gui/renderer/src/bots/BotCards.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,15
+clients/gui/renderer/src/snapshots/SnapShotCoordinator.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/TrajectoryToggle.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_756062b8d78ff2 7
+clients/gui/renderer/src/ConversationSelectionReferences.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerSkills.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/features/code/ConfiguredDiffViewer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-10,12-15,17-21,23-27,29
+  s_12962af839d372::t_83f56735dc3b2b 11,16,22,28
+clients/gui/renderer/src/BrowserKeyboardElementPicker.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/RelayServicePanel.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/snapshots/shortcut.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/plugin-center/PluginDetailPage.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,11,204,246,255-258
+  s_12962af839d372::t_34e3e67a2ff9e3 254,259
+clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.css
+  s_12962af839d372::t_89a811b77b1f5e 89
+clients/gui/renderer/src/settings/MenuBarSetting.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/LabsSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/bots/BotAccountView.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/ConversationSystemPreview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-7,9,19-20,23,38,220
+  s_12962af839d372::t_b1606c48cb86e2 359-363,599-602,641-645,695-699
+  s_12962af839d372::t_cdf7120a0c6572 8,598,603
+clients/gui/renderer/src/NewTaskButtonGroup.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/task-center/ScheduleCreationView.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/AskUserQuestion.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,7,12,133-137,139,305-307
+  s_12962af839d372::t_d3c986c482d7d2 138
+clients/gui/renderer/src/AttachmentResources.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_549d20b1ebb4f5 7
+clients/gui/renderer/src/lib/codePreviewPreferences.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/components/ai-elements/attachments.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 15,21
+clients/gui/renderer/src/views/UpgradeHistory.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-7,13,15
+  s_12962af839d372::t_7820a162ca6dff 14,16-17
+clients/gui/renderer/src/BackendStatusNotice.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,4
+clients/gui/renderer/src/ArchiveConfirm.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,10
+  s_12962af839d372::t_b6b2ba64baac60 11
+clients/gui/renderer/src/ComposerPermissionMenu.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,8
+  s_12962af839d372::t_bc940ae1bd5c51 9-12
+clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 29
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/host-browser/desktopInput.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/ProviderTemplatePicker.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/McpConfigEditor.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,31
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 8
+clients/gui/renderer/src/navigationIcons.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/common.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,4,61
+  s_12962af839d372::t_ef530fff4b30cc 3
+clients/gui/renderer/src/bots/BotOAuthConnectorCard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-10,12
+  s_12962af839d372::t_92373bd6bd821d 11
+clients/gui/renderer/src/settings/FileOpenSetting.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/SettingsPageParts.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,4,7-8
+  s_12962af839d372::t_ef3a496dc99fb8 3
+clients/gui/renderer/src/messages/useReplyContent.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 16
+clients/gui/renderer/src/remote/RemoteWorkbench.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/mentions/PromptMentionTooltipPlugin.tsx
+  s_12962af839d372::t_b1606c48cb86e2 3
+clients/gui/renderer/src/settings/PluginAuthConfiguration.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,8,208
+clients/gui/renderer/src/ToolEvent.tsx
+  s_12962af839d372::t_89a811b77b1f5e 563,834
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8,17-25,44,561
+  s_12962af839d372::t_b7b634449ff284 7,835-837,916,926
+clients/gui/renderer/src/messages/useConversationVirtualizer.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/Messages.md
+  s_12962af839d372::t_9c17c0f4cbab6c 5
+clients/gui/renderer/src/prompt-editor/ComposerCatalogTrigger.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/MessageAttachment.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8-9
+  s_12962af839d372::t_7e56c5c507c948 7
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 81
+clients/gui/renderer/src/settings/BetaUpdateSetting.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ToolCallDuration.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/task-center/ChannelQuestionForm.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-7,9
+  s_12962af839d372::t_561957cad9e04a 8
+clients/gui/renderer/src/DecisionCard.tsx
+  s_12962af839d372::t_b1606c48cb86e2 3,15
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,5-6,20
+clients/gui/renderer/src/app-shell/SidePaneLauncher.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/HostPrerequisiteGuide.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/resilience/ErrorBoundary.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/BrowserVerificationCard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ConversationDiagramDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/GitActions.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-5,17
+  s_12962af839d372::t_0858d4d6d731e6 18-20
+clients/gui/renderer/src/settings/plugin-center/PluginTechnicalDetails.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/UnsavedChanges.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,15,132
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-3,12
+  s_12962af839d372::t_0c06fddadfc045 11,13-16
+clients/gui/vite.config.mts
+  s_12962af839d372::t_9c17c0f4cbab6c 238-239,242-243,245-247,249-251,253-255,257-259,261,264-266,269
+  s_12962af839d372::t_0c5d0c5fc5d473 244,248,252,256,260,267-268
+clients/gui/renderer/src/ControlHintTooltip.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/bots/BotDialogs.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-4,12
+  s_12962af839d372::t_538c4da40566f5 11,13-14
+clients/gui/renderer/src/settings/ResourceSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,170,277,334-337,343,345,353,453
+  s_12962af839d372::t_f13a5a1211f507 344
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 10
+clients/gui/renderer/src/ToastHost.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,5,100
+clients/gui/renderer/src/BrowserStyleTrial.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 10
+  s_12962af839d372::t_1c38f3ab70dc6b 9
+clients/gui/renderer/src/ReviewFileTree.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/FeedbackNotice.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8,11,15,17,20-21,29,60
+  s_12962af839d372::t_f3fb606dd301f5 7
+clients/gui/renderer/src/settings/PluginConnectionPanel.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,6,302,340-343
+  s_12962af839d372::t_6ceaf540fa2335 339,344
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/AgentConversationPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/Composer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ApprovalRequest.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-5,10
+  s_12962af839d372::t_48a4872e63761b 11-15
+clients/gui/renderer/src/settings/plugin-center/PluginCatalogFeedback.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,7,42-47,50,70-74,82,84-87,90-93,96-99,104,106,108-111,116,118
+  s_12962af839d372::t_33ea1d63c40e77 48-49,75-80,105,117,165-167
+clients/gui/renderer/test-fixtures/sidebar-p2.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/TurnNavigation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/ImageAnnotationViews.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/AnnotationNoteEditor.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 42
+clients/gui/renderer/src/SharedPairedWorkbench.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/design-system/library-example.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,8-14,56
+clients/gui/renderer/src/components/ai-elements/markdown-table.tsx
+  s_12962af839d372::t_b1606c48cb86e2 5
+  s_12962af839d372::t_9c17c0f4cbab6c 1,15,22,32
+clients/gui/renderer/src/design-system/ConversationTimelinePreview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,6-7
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,10,477
+clients/gui/renderer/src/TaskCatalogNotice.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/DesignDashboard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/CloudSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/ExecutionsPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/plugin-center/PluginDetailStatus.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/test-fixtures/conversation-reading.tsx
+  s_12962af839d372::t_b1606c48cb86e2 18
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/scheduled-workspace-example.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/design-system/base-components.ts
+  s_12962af839d372::t_b1606c48cb86e2 16-17
+  s_12962af839d372::t_9c17c0f4cbab6c 1-8,15,18,20,25-32,40-46,51-56,62-78,89-106
+clients/gui/packages/ui-web/src/components/input/input.tsx
+  s_12962af839d372::t_856e702d1ec9a4 31
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 22-23
+clients/gui/renderer/src/prompt-editor/ComposerSurface.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1,3
+clients/gui/renderer/src/HostBrowserPanel.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 59
+clients/gui/renderer/src/design-system/SettingsPreview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,5,218,225-226
+  s_12962af839d372::t_b1606c48cb86e2 214-217
+clients/gui/renderer/src/bots/BotComposer.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-4,11-14,16
+  s_12962af839d372::t_831afaff1dca69 15,17-18
+clients/gui/renderer/src/Queue.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/GitPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-17,19-26,28
+  s_12962af839d372::t_39428819c55dd2 18,27
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/design-system/ConversationFlowExercise.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/TaskCenter.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/UserPromptEdit.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/v4/ConversationUserInputBody.tsx
+  s_12962af839d372::t_b1606c48cb86e2 5
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/model-provider-section/ProviderCardSections.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+  s_12962af839d372::t_125c6228f30665 6-10,16-33,74-76
+clients/gui/renderer/src/settings/PluginConfiguration.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,8,199
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,9,172-175,323-326
+clients/gui/renderer/src/components/ai-elements/diagram-reader.tsx
+  s_12962af839d372::t_b1606c48cb86e2 6,8
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+  s_12962af839d372::t_89a811b77b1f5e 77,79-82
+  s_12962af839d372::t_a295e6bf701ea8 83-84
+clients/gui/renderer/src/components/ai-elements/markdown-blockquote.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/PluginInstallReview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2,7,60
+clients/gui/renderer/src/prompt-editor/useComposerToolbarFit.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/WorktreesSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-5,7-20,22,512
+  s_12962af839d372::t_51af4c524cd3ad 6,21
+clients/gui/renderer/src/TaskRunConversations.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/Worktree.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/CoreCapabilitiesSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/WorkspacePdfPreview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/ScopedSkillsSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,5-6,13,201,203-207,209-210,401
+  s_12962af839d372::t_97907fbad29eb4 4,208
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/BugReportDialog.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-8,10
+  s_12962af839d372::t_93ae29e49ac7ad 9
+clients/gui/renderer/src/settings/TrajectorySettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/design-system/UiLibraryPreview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 3,33,73
+clients/gui/renderer/src/app-shell/SidePaneTabOverview.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,9
+  s_12962af839d372::t_5698003aabf505 10-12
+clients/gui/renderer/src/settings/DesktopEnvironmentSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-3,14,162-165
+clients/gui/renderer/src/settings/SpaceReclamation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/BrowserDetails.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/SideChatPane.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2,10-12,14-18,57,1307-1308
+  s_12962af839d372::t_3b5750db60fcc8 13
+clients/gui/renderer/src/main.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerWorkspaceContext.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,87-88
+clients/gui/renderer/src/ContextMeter.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-6,8
+  s_12962af839d372::t_46413f8fd76002 7
+clients/gui/renderer/src/host-browser/transfer.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ComposerQueueAttachment.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/PlanUpdateCard.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/settings/plugin-center/PluginDetailHeader.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 10
+clients/gui/renderer/src/settings/MobileAdvancedNetwork.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/bots/LazyBotsWorkspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/snapshots/SnapShotSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 9-10
+  s_12962af839d372::t_912abce3578d5d 8,11-12
+clients/gui/renderer/src/settings/BrowserDataSettings.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/prompt-editor/ChatPromptActionMenu.tsx
+  s_12962af839d372::t_b1606c48cb86e2 8-9
+clients/gui/renderer/src/lib/codeCommentContext.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/lib/codePreviewSettings.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/ConnectionMethodPicker.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/settings/SettingsWorkspace.css
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/renderer/src/Messages.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/trajectory/TrajectoryInspector.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/ConversationHistory.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 30-31,35
+clients/gui/renderer/src/DiagnosticsRecallNotice.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,3
+clients/gui/renderer/src/Inbox.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/bots/BotsWorkspace.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-10,12
+  s_12962af839d372::t_032a9535be1d7b 11
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-10,12,358
+  s_12962af839d372::t_9d04e056d68f9c 11
+clients/gui/renderer/src/design-system/package-worktree-examples.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,8
+  s_12962af839d372::t_56fee75d0d78fc 9-10
+clients/gui/renderer/src/settings/MobileAddDevice.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1
+clients/gui/renderer/src/FeedbackNotice.test.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1,6
+clients/gui/renderer/src/messages/useReadingLayout.interleaving.test.ts
+  s_12962af839d372::t_9c17c0f4cbab6c 90
+clients/gui/renderer/src/views/SidebarCustomSection.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 2-3,10
+  s_12962af839d372::t_9242c12291095c 9,11-15
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  s_12962af839d372::t_9c17c0f4cbab6c 1-2
+clients/gui/packages/ui-tokens/src/generated/tailwind-theme.css
+  s_12962af839d372::t_1ef560ccad9377 2,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "30479121d40046dd7d8f6b4bf5610b83a0b3dbd2",
+  "prompts": {},
+  "sessions": {
+    "s_12962af839d372": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2844a-18e4-7fe0-b071-16c0fe89fc19",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_856e702d1ec9a4": 1,
+    "t_89a811b77b1f5e": 2,
+    "t_9c17c0f4cbab6c": 1,
+    "t_b1606c48cb86e2": 1,
+    "t_b1e58c499d66dd": 2
+  }
+}

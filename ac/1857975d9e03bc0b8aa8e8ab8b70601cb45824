@@ -1,0 +1,22 @@
+clients/gui/packages/client/src/node/host-client.ts
+  s_4bcdda2844ade7::t_d7efe0e1ef969d 1073
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "ac1857975d9e03bc0b8aa8e8ab8b70601cb45824",
+  "prompts": {},
+  "sessions": {
+    "s_4bcdda2844ade7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1df-4f13-7c22-8e14-f9e8bdbc7c6b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d7efe0e1ef969d": 1
+  }
+}

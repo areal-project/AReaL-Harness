@@ -1,0 +1,39 @@
+docs/guides/managed-execution.en.md
+  s_3c65d7e52c635a::t_57324b3ec22f67 5
+  s_3c65d7e52c635a::t_5247f50e3c9a1d 6-7
+docs/design/execution-handoff.md
+  s_3c65d7e52c635a::t_5247f50e3c9a1d 21-22,26
+  s_3c65d7e52c635a::t_1b6e44f7bd20aa 23-25
+docs/development/execution-handoff-acceptance.md
+  s_3c65d7e52c635a::t_fa1de27a9185d5 71
+  s_3c65d7e52c635a::t_307ff9db8d5bb9 74
+  s_3c65d7e52c635a::t_7c6b38e76f187b 73,85-86
+  s_3c65d7e52c635a::t_d99f6f78256778 72,84
+docs/guides/managed-execution.md
+  s_3c65d7e52c635a::t_57324b3ec22f67 5
+  s_3c65d7e52c635a::t_5247f50e3c9a1d 6-7
+docs/design/execution-handoff.en.md
+  s_3c65d7e52c635a::t_5247f50e3c9a1d 21-22,26
+  s_3c65d7e52c635a::t_1b6e44f7bd20aa 23-25
+docs/development/execution-handoff-acceptance.en.md
+  s_3c65d7e52c635a::t_d99f6f78256778 72,84
+  s_3c65d7e52c635a::t_fa1de27a9185d5 71
+  s_3c65d7e52c635a::t_7c6b38e76f187b 73,85-86
+  s_3c65d7e52c635a::t_307ff9db8d5bb9 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "c918741303a6b085eab2fde8708ceb75a99abec0",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

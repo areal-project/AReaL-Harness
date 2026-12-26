@@ -1,0 +1,39 @@
+clients/gui/packages/ui/src/testing/physics-dom.ts
+  s_d587fa1f3dacd0::t_038eec243da294 80,84-85,91-96,99,102
+  s_d587fa1f3dacd0::t_5066c6085adcb0 90
+  s_d587fa1f3dacd0::t_a5958c673256a3 47,72-79,81-83,86-89,97-98,100-101,103-107
+clients/gui/packages/ui/src/components/radio-group/radio-group.tsx
+  s_d587fa1f3dacd0::t_5c94b3dbc827d3 29-31,34
+clients/gui/packages/ui/src/components/slider/slider.tsx
+  s_d587fa1f3dacd0::t_7d652259db7519 19-23,37-43
+clients/gui/packages/ui/src/testing/primitives.browser.test.tsx
+  s_d587fa1f3dacd0::t_e41c92760a7e63 20-25,28,136-161,201,224-238,498,502-504,629,672-750
+clients/gui/renderer/src/WorkgroupsPane.tsx
+  s_d587fa1f3dacd0::t_34327b1196f608 708
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_d587fa1f3dacd0::t_c38f60d31aebd5 881
+clients/gui/scripts/model-selection-smoke.mjs
+  s_d587fa1f3dacd0::t_be795659ffe3a9 373,427,429-431,434,788-789,806-807
+clients/gui/scripts/remote-network-settings.test.mjs
+  s_d587fa1f3dacd0::t_e36a245ed48ef4 264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1fe733ccdf894986ccaced66347717be9aadf5fe",
+  "prompts": {},
+  "sessions": {
+    "s_d587fa1f3dacd0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283fc-eb10-7d63-9955-0673beebf936",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_038eec243da294": 3,
+    "t_5066c6085adcb0": 3
+  }
+}

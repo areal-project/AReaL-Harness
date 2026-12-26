@@ -1,0 +1,19 @@
+clients/gui/renderer/src/main.tsx
+  s_765f73a6c2ba02::t_f20201ddf125b6 13-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1bb5ee64ec5eb7c34f203c928f5f1b82ba5b05c6",
+  "prompts": {},
+  "sessions": {
+    "s_765f73a6c2ba02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a284cb-51bf-70d1-b468-fa30fbd0f5cf",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

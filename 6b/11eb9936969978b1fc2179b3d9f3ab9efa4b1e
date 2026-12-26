@@ -1,0 +1,36 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_9428695941e981::t_e7815a67532982 3007
+clients/nsh/verification/settings-slice5a-wire.mjs
+  s_9428695941e981::t_76ce98bd88b1ec 573
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6b11eb9936969978b1fc2179b3d9f3ab9efa4b1e",
+  "prompts": {},
+  "sessions": {
+    "s_9428695941e981": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5378d3f2-f72e-4022-a8bb-8d31435b88ac",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_000352889be010": 2,
+    "t_3fec07e79da71b": 2,
+    "t_62f581aacc1d57": 2,
+    "t_68e09179377c89": 2,
+    "t_76ce98bd88b1ec": 2,
+    "t_8cbec9e745b308": 2,
+    "t_91b019a26f847c": 2,
+    "t_b1940d2b8605d5": 2,
+    "t_d83f505922b52a": 2,
+    "t_db49990cc59940": 2,
+    "t_e0d09dbade8bc5": 2,
+    "t_e7815a67532982": 2,
+    "t_fbc3ab1eaff688": 2
+  }
+}

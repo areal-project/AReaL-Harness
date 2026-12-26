@@ -1,0 +1,78 @@
+clients/gui/scripts/application-fixture.mjs
+  s_81c6522b5d6d6b::t_cabffe72b2161d 4,8,10
+  s_81c6522b5d6d6b::t_5ef3b33bc55f9f 11,28
+  s_81c6522b5d6d6b::t_a330cbcb917ae6 9
+  s_81c6522b5d6d6b::t_40d90c1e97cc17 48
+clients/gui/scripts/browser-preflight.test.mjs
+  s_81c6522b5d6d6b::t_b98fecc8a6b78a 52,69,92,111,126,139-141,149-154,163-171,176,190
+  s_81c6522b5d6d6b::t_e65b1ac24782ae 6-10,142-148,155-162,172-175,177-189
+clients/gui/package.json
+  s_81c6522b5d6d6b::t_a5667560d98ffc 40,228
+clients/gui/scripts/test-manifest.json
+  s_81c6522b5d6d6b::t_e65b1ac24782ae 1395-1396
+  s_81c6522b5d6d6b::t_a5667560d98ffc 1402
+.github/workflows/gui.yml
+  s_81c6522b5d6d6b::t_d039c56e631c3c 1074
+.github/workflows/ci.yml
+  s_81c6522b5d6d6b::t_d039c56e631c3c 960
+clients/gui/scripts/browser-preflight.mjs
+  s_81c6522b5d6d6b::t_4872cb89621dca 178
+  s_81c6522b5d6d6b::t_96cbc34bbc5b4c 5,11,15,88-89,93-94,97-98,124-125,132,135-137,145,152-154,158-159,172,175
+  s_81c6522b5d6d6b::t_e65b1ac24782ae 95-96,99-102,117-119,126-131,133-134,139-144,146-151,160-171
+  s_81c6522b5d6d6b::t_0ce6d1b2738278 138
+.github/workflows/gui-daily-soak.yml
+  s_81c6522b5d6d6b::t_d039c56e631c3c 127
+scripts/tests/test_runtime_shell.py
+  s_81c6522b5d6d6b::t_302ac6eba7f233 266-268
+  s_81c6522b5d6d6b::t_95cc68d1db35a6 255-265,269-271,276-283
+  s_81c6522b5d6d6b::t_bb2649d07fb013 272-275
+  s_81c6522b5d6d6b::t_ebbb65fb22bf0d 26-29
+scripts/prepare-runtime-shell.py
+  s_81c6522b5d6d6b::t_6ef0bc08d84086 141-195,199-205,207-237,239-240
+  s_81c6522b5d6d6b::t_63864954945c97 100-101
+  s_81c6522b5d6d6b::t_1647f93e6cb36e 95,104-106,134-136,139-140,241-243
+  s_81c6522b5d6d6b::t_bb2649d07fb013 196-198
+docs/development/README.en.md
+  s_81c6522b5d6d6b::t_d039c56e631c3c 72
+clients/gui/scripts/browser-preflight-cli.mjs
+  s_81c6522b5d6d6b::t_a5667560d98ffc 1-5
+docs/development/README.md
+  s_81c6522b5d6d6b::t_d039c56e631c3c 72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "44f3442f916a9d60856a1cad775048bff8a26333",
+  "prompts": {},
+  "sessions": {
+    "s_81c6522b5d6d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1dd-9b3a-7631-a998-baae37ca4c87",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1647f93e6cb36e": 2,
+    "t_302ac6eba7f233": 2,
+    "t_40d90c1e97cc17": 2,
+    "t_40e6ee2d95f9f4": 2,
+    "t_4872cb89621dca": 2,
+    "t_5ef3b33bc55f9f": 2,
+    "t_63864954945c97": 2,
+    "t_6ef0bc08d84086": 2,
+    "t_95cc68d1db35a6": 2,
+    "t_96cbc34bbc5b4c": 2,
+    "t_a330cbcb917ae6": 2,
+    "t_a5667560d98ffc": 2,
+    "t_b98fecc8a6b78a": 2,
+    "t_bb2649d07fb013": 2,
+    "t_c21a89e5fcaa6d": 2,
+    "t_cabffe72b2161d": 2,
+    "t_d039c56e631c3c": 2,
+    "t_e65b1ac24782ae": 2,
+    "t_ebbb65fb22bf0d": 2
+  }
+}

@@ -1,0 +1,199 @@
+core/host/src/service_run.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 79
+  s_78c94561ece1b7::t_4932acd33f5b4b 12,14-22,31-33,36,43-54,67-74,82-85,280-296,298
+clients/gui/scripts/host-client.test.mjs
+  s_d5b814ab0cc15d::t_73e235b1f4d46c 2803-2806,2899,2902-2903,2915-2916,2918,2920-2925
+  s_d5b814ab0cc15d::t_2bf78993b9fd56 2816-2818,2822-2825,2829-2831,2838-2840,2847-2851,2863,2865-2866,2880-2881,2883-2889,2894,2896-2897
+  s_d5b814ab0cc15d::t_a98fcf3f4ddc33 2904-2905,2928
+  s_d5b814ab0cc15d::t_9c2dae02cd316c 2792-2802,2807-2815,2819-2821,2826-2828,2832-2835,2837,2841-2846,2852-2862,2864,2867-2869,2890-2893,2895,2898,2930
+  s_78c94561ece1b7::t_4932acd33f5b4b 2751-2765,2769-2771,2785-2786,2836,2870-2879,2882,2900-2901,2906-2914,2917,2919,2926-2927,2929
+core/host/src/staged_runtime/signature.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 1-23,25-28,30-56,58-71,73-75,77-85,87-89
+  s_d5b814ab0cc15d::t_c21e50966927f0 24,29,57,72,76,86
+core/host/src/staged_runtime/bundle.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 17-20,57-59,61-63,65,67-71,74-76,79-80,82,84-87,97-98,117,123,131-142,164,207-208,214-218,228-229,231-236,238-239,248-257,259-262,270-272,284-287
+  s_d5b814ab0cc15d::t_b038a4cd3e8278 3,77-78,230,237,258,273
+core/host/src/staged_runtime/mod.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 3,36-41,79,85,105-116,118,151-165,194,216-219,223-227,230,232-237,239-244,247,249-251,253-256,260-270,272-275,279,281,284-285,287-290,294-298,300-304,307-313
+  s_d5b814ab0cc15d::t_7e1319dfd70ce0 33-34,44-46,49,203-207,212,231,238,245-246,248,252,259,305-306
+  s_d5b814ab0cc15d::t_632532e9a3ccdb 35,42-43,257,286
+  s_78c94561ece1b7::t_4932acd33f5b4b 4,18-19,324-330
+core/host/src/lib.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 49,52
+  s_78c94561ece1b7::t_4932acd33f5b4b 50-51,63-66,68,290-295
+core/host/src/updates.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 172-180,1478-1479
+  s_78c94561ece1b7::t_4932acd33f5b4b 46-165,271,275-284,575,586-588,887-912,1261,1265,1321-1333,1349-1354,1369-1407
+core/host/src/loopback.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 141
+clients/gui/packages/client/src/node/host-client.ts
+  s_d5b814ab0cc15d::t_73e235b1f4d46c 865-866
+  s_d5b814ab0cc15d::t_9c2dae02cd316c 834
+  s_d5b814ab0cc15d::t_ef1ee979a6421f 829
+  s_78c94561ece1b7::t_4932acd33f5b4b 16,216,252-259,278,310,312,503-505,686,696,710-758,760-763,765-791,794,796,801,803,805-806,808-825,835,837-838,840-842,844-864,867-874,876-880,882-896,898-901,904-929,931-934,936,938-948,950,1060-1062
+core/host/src/publication.rs
+  s_d5b814ab0cc15d::t_ac3e0679123660 1,9,35-38,40-42,51,53-54,63,68-71,139,143-147,149,208-212,214-219,222-224,231,253-281
+  s_d5b814ab0cc15d::t_6c7213d981f0a5 39,148,213
+core/host/src/local_relay.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 177-179,181,703-709
+core/host/src/staged_runtime/tests.rs
+  s_d5b814ab0cc15d::t_7e1319dfd70ce0 261-273,481-483
+  s_d5b814ab0cc15d::t_ac3e0679123660 5-8,10-15,104,147,151,159,170-173,197,203-204,250-251,258-260,293,304-313,324,341,347,349,364,431-480,484-502
+  s_d5b814ab0cc15d::t_8b19e7b5294e4b 9,274-277,282,294,503-512
+  s_78c94561ece1b7::t_4932acd33f5b4b 16
+clients/cli/src/host.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 191-192,194,197-199,213-220
+  s_d5b814ab0cc15d::t_586511e7698338 193,195-196
+  s_78c94561ece1b7::t_4932acd33f5b4b 74-79,90-91,95-101,182-188,232-252
+core/host/src/browser_service/bundled.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 58-59
+docs/development/guardrails.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7-45
+  s_78c94561ece1b7::t_e3910aafcabb3f 47-102
+scripts/host-lifetime-smoke.py
+  s_78c94561ece1b7::t_4932acd33f5b4b 368-373,407,498-509
+docs/api/local-service.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7,112,173-175
+clients/gui/scripts/host-quit.test.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 4,17,154-155,157-159,220,222,225-226,229-230,233,236,246-247,267-286,289-296,337,364,413,486,517,654,692,720,741,817,829,847-848,850-854,856-859,876-880,882-883,885-908,915,930-932
+clients/gui/app/src/core/quit-coordinator.ts
+  s_78c94561ece1b7::t_4932acd33f5b4b 21-28,73,384-391,393-405,412,419,427,438-446,467-468,478,506
+clients/gui/scripts/package-users.test.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 38-43,45-62,73-82,120-122,158-172
+clients/gui/scripts/update.test.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 44-47,122,540-576
+docs/design/backend-lifecycle.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 15,17,36,38-40
+clients/gui/scripts/lifecycle-smoke.mjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 150-165,304,325-328
+clients/gui/README.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 234,236-238,242,244,354,386,503
+core/host/src/activity.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 139-152
+clients/gui/app/src/update/package-users.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 18-27,127,146,153-164,166,168-187
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 256-260
+clients/gui/packages/client/scripts/build.mts
+  s_78c94561ece1b7::t_4932acd33f5b4b 9-10
+docs/adr/0017-one-protocol-one-ui.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 24-25
+core/AGENTS.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 3
+docs/design/architecture.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7,213,217
+schemas/host-lifecycle-contract-vectors.json
+  s_78c94561ece1b7::t_4932acd33f5b4b 2-11
+clients/cli/src/acp/backend.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 1812-1814,1851
+REVIEW.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 25
+clients/gui/packages/client/src/node/desktop-intent.ts
+  s_78c94561ece1b7::t_4932acd33f5b4b 1-115
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 21-24,54-57,92-103
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 4,89-94,338
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 171,197-200,202-205
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 107,144-151,216-220
+docs/api/host.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 47,61,278,282,514,516-522
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 67-70,82-84,120-122,576-583,1531,1558-1561,1627-1633,1636-1645,1649,2020-2032,2034-2046,2048-2064,2224-2259,2261-2373
+clients/gui/app/src/core/host-lifecycle.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 5,29,89,109-114,171-203,205-206,211
+docs/adr/0016-shared-host.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 5,7-9
+AGENTS.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 20
+core/host/src/staged_runtime/update.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 1-169
+clients/gui/README.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 234,236-238,242,244,330,384,502
+docs/adr/0016-shared-host.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 5,7-9
+clients/gui/app/src/core/service-client.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 9-17,20,24,66-67,76,160-167,186,505,513,543,545,556-559,625,630,634-641,656-657,882-906,909-918,920-926,928-930,932-939,943,945-956,958-976,978-1056,1058-1067,1070-1094,1096-1188,1258-1272,1312,1328,1338,1349,1365,1368-1371,1383,1387-1390,1414,1422-1423,1426-1429,1457,1557-1569,1574-1580,1602
+core/host/src/schedules.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 209-216,480-482,584-594
+clients/gui/scripts/desktop-owner.test.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 5,59,61-64,66-78,80-82,84,88-90,96-97,99-114,116-128,212-220,222-231,233-245,247-248,251-281,303-310
+core/host/src/idle.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 117-119,122,125,133-142,146-149,169-209,367-392,490-491,504-559,588-589
+clients/gui/app/src/core/main.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 44,261-272,548-550,584,611-616,620,687-705
+clients/gui/scripts/gui-host-quit-smoke.mjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 156-159,163,290-294,298,300-301,319,337,348-349,409-421,478-479,552,554,557,570,572
+clients/gui/packages/client/src/node/gui-source.ts
+  s_78c94561ece1b7::t_4932acd33f5b4b 494,540-544
+core/host/src/server.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 324,784,5058-5074
+docs/design/backend-lifecycle.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 15,17,36,38-40
+clients/gui/AGENTS.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7
+docs/adr/0017-one-protocol-one-ui.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 24-25
+docs/api/host.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 47,61,278,282,514,516-522
+clients/gui/app/src/core/host-quit.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 28-29,31-33,37,44,61
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_78c94561ece1b7::t_4932acd33f5b4b 1203-1204
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 200,542
+clients/gui/scripts/test-manifest.json
+  s_78c94561ece1b7::t_4932acd33f5b4b 277,285,1201
+core/host/tests/lifecycle_contract_vectors.rs
+  s_78c94561ece1b7::t_4932acd33f5b4b 16,42-50
+clients/gui/app/src/core/native-host-transport.ts
+  s_78c94561ece1b7::t_4932acd33f5b4b 1,153
+docs/design/architecture.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7,208,212
+docs/api/local-service.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7,112,173-175
+clients/gui/app/src/update/controller.cjs
+  s_78c94561ece1b7::t_4932acd33f5b4b 6,36,126-132,179-193,197-199
+docs/development/guardrails.en.md
+  s_78c94561ece1b7::t_4932acd33f5b4b 7-45
+  s_78c94561ece1b7::t_e3910aafcabb3f 47-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "eda8a44b1bba46c333eb4edfb82e13dcee9b9a9c",
+  "prompts": {},
+  "sessions": {
+    "s_78c94561ece1b7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a019-461e-7a43-b498-33df754c6dc8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_d5b814ab0cc15d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d8b-118e-7153-b75a-2bec9dbbefcd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2bf78993b9fd56": 2,
+    "t_4932acd33f5b4b": 1,
+    "t_73e235b1f4d46c": 2,
+    "t_7e1319dfd70ce0": 2,
+    "t_90855b54e31c3b": 2,
+    "t_9c2dae02cd316c": 2,
+    "t_a98fcf3f4ddc33": 2,
+    "t_ac3e0679123660": 2,
+    "t_bb9d67e8f3a2f8": 2,
+    "t_e3910aafcabb3f": 1,
+    "t_ef1ee979a6421f": 2
+  }
+}

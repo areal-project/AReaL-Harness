@@ -1,0 +1,26 @@
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  h_6273be3493c652 255-329,333-342,344,355,357,362,364,381-383,855-1052
+clients/nsh/features/settings/crud/session.ts
+  h_6273be3493c652 7-72,130,134-143,151-166,336-349,352-362,440-443,449,458-467,469-514
+clients/nsh/features/settings/crud/skills.ts
+  h_6273be3493c652 13,18,117-118,122-124,142-149,165,171,181-185,191-193,222-228
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  h_6273be3493c652 96-115,1019-1020,1043,1056,1065-1066,1156-1159,1189-1193,1221,1233,1251-1256,1258,1269,1277,1287-1294,1307-1309,1490,1525,1714,1731
+clients/nsh/tests/SettingsCrud.test.ts
+  h_6273be3493c652 776-777,781-784,789-791,793-794,797-804,810,812-819,826-837,840-843,845-847,849-850,852,855-877
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  h_6273be3493c652 377-393,400-406,419,425-437,445,453-463
+clients/nsh/tests/visual/ProdSettingsR1PluginsApp.tsx
+  h_6273be3493c652 32-33,41-42,65-74,165-172,174-179,308-329,354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "ae14e7688ca5140ce699832f88daee3bec70bb9a",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,36 @@
+scripts/fixtures/project-identity/twin-cli-gui/host/projects/ab42d0a010d7a5e85c037eca849348028ed493f37900762e1690b58759db1829.json
+  s_d93e39d8af4bc0::t_1a9ab5aef41d43 1-12
+scripts/tests/test_project_identity_migration.py
+  s_d93e39d8af4bc0::t_750e07521167f9 96
+  s_d93e39d8af4bc0::t_1a9ab5aef41d43 1-15,31-46,56-59,64-76,83-84,95,97-99,103-106
+  s_d93e39d8af4bc0::t_68ab8f4d4bfe29 16-30,47-55,60-63,77-82,85-94,100-102
+scripts/project-identity-migration-dry-run.py
+  s_d93e39d8af4bc0::t_dccbe9a665b8dc 1-26,30-49,58-67,75-114,125,128-160,169,178-214,218-219,223-233
+  s_d93e39d8af4bc0::t_68ab8f4d4bfe29 27-29,50-57,68-74,115-124,126-127,161-168,170-177,215-217,220-222
+scripts/fixtures/project-identity/twin-cli-gui/host/projects/9237a377c35cac696467a911561a864414500eff2d027331b4ba24345fb98257.json
+  s_d93e39d8af4bc0::t_1a9ab5aef41d43 1-8
+scripts/fixtures/project-identity/twin-cli-gui/README.md
+  s_d93e39d8af4bc0::t_1a9ab5aef41d43 1-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "a97cdf8700be4cf5734a3b00cf916a183e366319",
+  "prompts": {},
+  "sessions": {
+    "s_d93e39d8af4bc0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a23f-aa0a-7ea0-acca-fa61f214b7df",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a9ab5aef41d43": 2,
+    "t_68ab8f4d4bfe29": 2,
+    "t_750e07521167f9": 2,
+    "t_dccbe9a665b8dc": 2
+  }
+}

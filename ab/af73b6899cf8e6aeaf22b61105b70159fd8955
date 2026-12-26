@@ -1,0 +1,95 @@
+clients/gui/scripts/update.test.cjs
+  s_2548c6204755f1::t_5d62bdb679c3fc 481-484,495-496,501,535
+  s_2548c6204755f1::t_1b357273cb28ed 485-494,497-500,502-534
+  s_2548c6204755f1::t_dd210bf5ecd3a7 468-480
+  s_2548c6204755f1::t_2b6ea43721a3a0 376-427,429-441,443-447,449-453,455-459,461-467
+  s_2548c6204755f1::t_f9a962805634ba 428,442,448,454,460
+clients/gui/scripts/release-channels.mjs
+  s_2548c6204755f1::t_1cfae7b9b0694e 75-106,148
+  s_2548c6204755f1::t_e3d7e659b237c8 111-147
+  s_2548c6204755f1::t_f40822ef282940 107-110,149,194
+docs/development/releasing.md
+  s_2548c6204755f1::t_e3d7e659b237c8 115,117
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_2548c6204755f1::t_905af289fdfb49 132-230,232,381
+  s_2548c6204755f1::t_b742ad6a309c4f 3,10,20,24,27,29-30,50,87-131,397-398,409-411
+docs/development/releasing.en.md
+  s_2548c6204755f1::t_e3d7e659b237c8 110,112
+clients/gui/README.md
+  s_2548c6204755f1::t_e3d7e659b237c8 488,494
+clients/gui/scripts/host-quit.test.cjs
+  s_2548c6204755f1::t_2b6ea43721a3a0 84,909-931
+clients/gui/scripts/update-smoke.mjs
+  s_2548c6204755f1::t_1025c7d8cfe2d0 1,6,84-97,102-116,118,120-121,130-137,139-142,145,147,149-160
+  s_2548c6204755f1::t_159a0e4f05f932 98-101,117,119,122-129,138,143-144,146,148,161-177,228-229,506-567
+clients/gui/README.en.md
+  s_2548c6204755f1::t_e3d7e659b237c8 489,495
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_2548c6204755f1::t_5099cf26d72e27 333,335
+clients/gui/app/src/core/main.cjs
+  s_2548c6204755f1::t_a0d508b03355d6 29,285-286,289,308-310,400,569-575,591,596
+clients/gui/app/src/core/preload.cjs
+  s_2548c6204755f1::t_9630755ba7137d 150-151
+clients/gui/app/src/core/quit-coordinator.ts
+  s_2548c6204755f1::t_2d045d1dc218b3 21,295,417,447
+clients/gui/app/src/update/controller.cjs
+  s_2548c6204755f1::t_11bd5f2955f9cb 8-10,22-24,30-36,66-67,110,113-146,177-179,184,232,248-249,267-268,273-276,278-279,281,289,291-292,309-310,327-336
+clients/gui/app/src/update/electron.cjs
+  s_2548c6204755f1::t_d08ae17d7bf9ca 3,7-30,48,58,62
+clients/gui/app/src/update/native-ready.cjs
+  s_2548c6204755f1::t_0ecd11646f4fab 4-27,48-51,63
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/updates.css
+  s_2548c6204755f1::t_a8d3377ded34ad 91-104
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_2548c6204755f1::t_5e31294b7e42c2 61
+clients/gui/packages/workbench/node/desktop-network.cjs
+  s_2548c6204755f1::t_710a8b66ab3214 266,270,277-291,378
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_2548c6204755f1::t_71ab29590994cd 22-32,34
+clients/gui/patches/electron-updater@6.8.9.patch
+  s_2548c6204755f1::t_a01289ee8fa11e 34-57
+clients/gui/pnpm-lock.yaml
+  s_2548c6204755f1::t_1c8ce03707b030 51,131,9359
+clients/gui/renderer/src/App.tsx
+  s_2548c6204755f1::t_4d358c63defec2 700
+clients/gui/renderer/src/desktop-response.ts
+  s_2548c6204755f1::t_0a8df553b593a2 143-145
+clients/gui/renderer/src/desktop-services.ts
+  s_2548c6204755f1::t_6fe71cf077b26d 359-360
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_2548c6204755f1::t_279d64db338580 172-181
+clients/gui/renderer/src/services.ts
+  s_2548c6204755f1::t_84ea6bef91e956 161-163,316
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_2548c6204755f1::t_52af35fef4a543 355
+clients/gui/scripts/test-manifest.json
+  s_2548c6204755f1::t_574d6cadf0a9f6 658
+clients/gui/scripts/verify-i18n.mjs
+  s_2548c6204755f1::t_4608fb058d16e1 91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "abaf73b6899cf8e6aeaf22b61105b70159fd8955",
+  "prompts": {},
+  "sessions": {
+    "s_2548c6204755f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c80-3d16-7be0-8a77-2f209f4278b8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1025c7d8cfe2d0": 1,
+    "t_1b357273cb28ed": 1,
+    "t_1cfae7b9b0694e": 1,
+    "t_2b6ea43721a3a0": 1,
+    "t_5d62bdb679c3fc": 1,
+    "t_905af289fdfb49": 1,
+    "t_dd210bf5ecd3a7": 1,
+    "t_e3d7e659b237c8": 1
+  }
+}

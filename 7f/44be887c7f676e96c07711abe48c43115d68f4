@@ -1,0 +1,66 @@
+clients/gui/package.json
+  s_12962af839d372::t_848a39f348dc26 237-238
+  s_12962af839d372::t_7723eaecf9ec58 220-221,234-236
+clients/gui/packages/ui-contracts/package.json
+  s_12962af839d372::t_848a39f348dc26 23-24
+  s_12962af839d372::t_77d9062ef0ee6d 1-22,25-26
+clients/gui/packages/ui-contracts/src/physics-dom.ts
+  s_12962af839d372::t_fb3a3e16f39431 10,15-27,31
+  s_12962af839d372::t_855807f9c2dbfd 1-9,11-14,28-30,32-155
+clients/gui/packages/ui-tokens/package.json
+  s_12962af839d372::t_848a39f348dc26 46-47
+  s_12962af839d372::t_1e5ff87f96f6ee 1-45,48-49
+clients/gui/packages/ui-contracts/src/delayed-visibility.ts
+  s_12962af839d372::t_bfa693aff47cbf 1-33
+clients/gui/packages/ui-contracts/src/index.ts
+  s_12962af839d372::t_88ed3c0e2e6642 1-44
+clients/gui/packages/ui-contracts/src/keyboard-shortcuts.ts
+  s_12962af839d372::t_22ea007baf909e 1-128
+clients/gui/packages/ui-contracts/tsconfig.json
+  s_12962af839d372::t_92501ab1f53c04 1-17
+clients/gui/packages/ui-tokens/scripts/foundations.mjs
+  s_12962af839d372::t_6ee11b2772caca 1-335
+clients/gui/packages/ui-tokens/scripts/nsh-export.mts
+  s_12962af839d372::t_6e127ee6e785d3 1-273
+clients/gui/packages/ui-tokens/scripts/palette.mjs
+  s_12962af839d372::t_6608cb5ec3f0f9 1-192
+clients/gui/packages/ui-tokens/scripts/token-reference.mjs
+  s_12962af839d372::t_90b0835bfb622a 1-114
+clients/gui/packages/ui-tokens/src/theme.test.ts
+  s_12962af839d372::t_c4bbb58cd2f4b4 1-142
+clients/gui/packages/ui-tokens/src/theme.ts
+  s_12962af839d372::t_676898ef8a1e50 1-73
+clients/gui/packages/ui-tokens/tokens.json
+  s_12962af839d372::t_91ef1cc3834a34 1-4855
+clients/gui/packages/ui-tokens/tsconfig.json
+  s_12962af839d372::t_ea34445b2d7d5f 1-17
+clients/gui/scripts/sync-nsh-tokens.mjs
+  s_12962af839d372::t_b6f017bd7c6ddd 1-14
+clients/nsh/theme.json
+  s_12962af839d372::t_8b5b2b0cc75228 2
+clients/nsh/ui-kit/tokens.ts
+  s_12962af839d372::t_eefcd625ee151b 1
+clients/nsh/verification/verify.sh
+  s_12962af839d372::t_855d62b6a0d460 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7f44be887c7f676e96c07711abe48c43115d68f4",
+  "prompts": {},
+  "sessions": {
+    "s_12962af839d372": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2844a-18e4-7fe0-b071-16c0fe89fc19",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6fddd9685110fa": 1,
+    "t_848a39f348dc26": 1,
+    "t_fb3a3e16f39431": 1
+  }
+}

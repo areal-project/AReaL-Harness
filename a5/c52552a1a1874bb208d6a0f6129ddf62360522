@@ -1,0 +1,95 @@
+core/host/src/migration/setup.rs
+  s_d771354d971135::t_0cd6bfd17721a6 414-416,470-471
+  s_d771354d971135::t_8b4b8487aa4ad9 10-11,71-72,105-110,112-113,122,124,140-142,144-148,150,154-159,176-177,181-215,235,241-244,246-248,257,316-319,420,427,430-432,438-440,455-466,468,497,550,567,583,589-593
+  s_d771354d971135::t_8338e98da60c1a 626
+  s_d771354d971135::t_cd175b2e7f484f 345,365-372,374,400
+  s_d771354d971135::t_ad938b81033fd5 111,114,149,245,373
+core/host/src/model_application.rs
+  s_d771354d971135::t_cd175b2e7f484f 9-10,159,161,163-177,186-195,316-318,427-431
+  s_d771354d971135::t_9db19f0759634b 160,162
+core/host/src/server.rs
+  s_d771354d971135::t_cd175b2e7f484f 3710-3720
+docs/adr/0018-detached-host-and-unified-vault.md
+  s_d771354d971135::t_7c1e7b0248ef57 33-35
+core/host/src/migration/setup/tests.rs
+  s_d771354d971135::t_8338e98da60c1a 13,33,317-347,349-350,356-390,392-399,401-420,422-424,431,433-437,471-479,481-487
+  s_d771354d971135::t_0cd6bfd17721a6 351-355,400,421,425-430,432,438-470
+  s_d771354d971135::t_2635cddbbca329 348,391,480
+core/host/src/lib.rs
+  s_d771354d971135::t_8b4b8487aa4ad9 32
+clients/gui/scripts/test-manifest.json
+  s_d771354d971135::t_d9859fb1c59f9d 1284,1288-1294
+  s_d771354d971135::t_03c99d3dc02d4b 1295-1296
+docs/adr/0018-detached-host-and-unified-vault.en.md
+  s_d771354d971135::t_7c1e7b0248ef57 33-35
+core/host/src/model_application_tests.rs
+  s_d771354d971135::t_0cd6bfd17721a6 527-607,619-620
+  s_d771354d971135::t_aef357c50a6864 508-526,608-618,621-631
+clients/gui/scripts/support/provider-setup.mjs
+  s_d771354d971135::t_d9859fb1c59f9d 16-46,64
+core/host/src/server_tests.rs
+  s_d771354d971135::t_8b4b8487aa4ad9 3776-3779,3781-3792
+  s_d771354d971135::t_0cd6bfd17721a6 3898,3900,3902-3908,3936-3965
+  s_d771354d971135::t_04331d01a1e327 3924-3928
+  s_d771354d971135::t_636923e940c13a 3780,3885-3897,3899,3901,3909-3923,3929-3935,3966
+core/config/src/models.rs
+  s_d771354d971135::t_fa01854cd5eb51 166-172,195,768
+  s_d771354d971135::t_8b4b8487aa4ad9 740-743
+  s_d771354d971135::t_cd175b2e7f484f 164-165,173-194,196-213
+core/host/src/vault.rs
+  s_d771354d971135::t_8338e98da60c1a 183-186,1545-1548,1581-1584,1666-1668,1739
+  s_d771354d971135::t_8b4b8487aa4ad9 258-259,263,271-275,277-278,280
+  s_d771354d971135::t_0cd6bfd17721a6 207
+  s_d771354d971135::t_3390e02de85737 10,208-212,793,797-799,802,810,1932-1938,1956-1962,1994,2008-2014,2071-2077,2087-2093,2125-2131,2148-2154
+core/host/src/provider_probe.rs
+  s_d771354d971135::t_8b4b8487aa4ad9 128
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_d771354d971135::t_d9859fb1c59f9d 107
+clients/gui/package.json
+  s_d771354d971135::t_d9859fb1c59f9d 217
+docs/guides/cli-tui.en.md
+  s_d771354d971135::t_7c1e7b0248ef57 256
+core/host/src/client.rs
+  s_d771354d971135::t_8b4b8487aa4ad9 242
+clients/cli/src/acp/setup.rs
+  s_d771354d971135::t_cd175b2e7f484f 39-43,118-126,132-134,154-168,170-177,223,243
+  s_d771354d971135::t_6a85f7928f51f9 169,204-222,224-242,244
+docs/guides/cli-tui.md
+  s_d771354d971135::t_7c1e7b0248ef57 256
+core/host/src/migration.rs
+  s_d771354d971135::t_8b4b8487aa4ad9 24,1992,1994-1997,2002-2007,2030-2040
+clients/cli/tests/acp_conformance.rs
+  s_d771354d971135::t_dcf4137c008670 395-474
+core/host/src/provider_catalog.rs
+  s_d771354d971135::t_88eed30715abae 49-75,345,348,369-370,377,380,393
+core/host/src/vault_reset.rs
+  s_d771354d971135::t_c2bf81b448a52b 2,13-14,74-79,85,141,167-172,203-207,237-241,252,263,269,302-310,340,350,353,388-393,428-482,504,508
+core/host/src/workbench_route_tests.rs
+  s_d771354d971135::t_b9e6f51167a223 5201-5337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "a5c52552a1a1874bb208d6a0f6129ddf62360522",
+  "prompts": {},
+  "sessions": {
+    "s_d771354d971135": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e31-233e-7520-86b8-71ceb0a735aa",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04331d01a1e327": 2,
+    "t_0cd6bfd17721a6": 2,
+    "t_7c1e7b0248ef57": 2,
+    "t_8338e98da60c1a": 2,
+    "t_8b4b8487aa4ad9": 2,
+    "t_cd175b2e7f484f": 2,
+    "t_d9859fb1c59f9d": 2,
+    "t_fa01854cd5eb51": 2
+  }
+}

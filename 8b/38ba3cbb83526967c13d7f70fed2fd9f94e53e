@@ -1,0 +1,91 @@
+services/remote-relay/deploy/managed-install.sh
+  s_0f615e96521092::t_357a29e9d7ba0e 10-11,41-48,89-116,122-137,148,163,183
+  s_0f615e96521092::t_5951c4792d9944 179-182,184-193,199-201
+.agents/skills/verify-areal-harness/SKILL.md
+  s_0f615e96521092::t_bceeee41656d12 22
+.github/workflows/gui.yml
+  s_0f615e96521092::t_6ebf7ade1b704c 864-865
+clients/gui/scripts/relay-resources.test.cjs
+  s_0f615e96521092::t_c4def3dc17aca4 69-125
+clients/gui/scripts/remote-relay-fixture.mjs
+  s_0f615e96521092::t_3cedc062fb2c95 250
+clients/gui/scripts/run-portable-tests.mjs
+  s_0f615e96521092::t_3bef0f34767b7b 191-192
+clients/gui/scripts/test-manifest.json
+  s_0f615e96521092::t_4293ae96b2c104 831-832,1117
+core/host/src/local_relay.rs
+  s_0f615e96521092::t_fdbd8deef6b786 121-123
+docs/development/android-development.en.md
+  s_0f615e96521092::t_5041317e62da20 49
+docs/development/android-development.md
+  s_0f615e96521092::t_92c7615e308fac 49
+docs/development/guardrails.en.md
+  s_0f615e96521092::t_dccef4fab40212 14
+docs/development/guardrails.md
+  s_0f615e96521092::t_3f7758ec260379 14
+docs/development/ios-development.en.md
+  s_0f615e96521092::t_f7470955018871 13,29
+docs/development/ios-development.md
+  s_0f615e96521092::t_be086bfba07b34 13,29
+docs/development/remote-control-testing.en.md
+  s_0f615e96521092::t_5e246f42a4b75c 9
+docs/development/remote-control-testing.md
+  s_0f615e96521092::t_ebc509714838bf 9
+docs/development/testing.en.md
+  s_0f615e96521092::t_cd4408477d31ed 299,525,667,669
+docs/development/testing.md
+  s_0f615e96521092::t_a656926ddfd6a8 315,543,685,687
+scripts/ci-preflight.py
+  s_0f615e96521092::t_11e696f94b14fe 1333
+scripts/ci-scope.py
+  s_0f615e96521092::t_6e03cffe1f6108 309,373-376,1609,1616
+scripts/tests/test_check_changed.py
+  s_0f615e96521092::t_6815e9a26177e4 718,721-731
+scripts/tests/test_ci_contracts.py
+  s_0f615e96521092::t_9be257f4bdb982 850,852-854,860,865,2920-2925
+scripts/tests/test_git_hooks.py
+  s_0f615e96521092::t_69371084e2918c 323-324
+services/remote-relay/.node-version
+  s_0f615e96521092::t_ea59d50bea1dc0 1
+services/remote-relay/Dockerfile
+  s_0f615e96521092::t_a5e4a2e272a11b 1
+services/remote-relay/README.en.md
+  s_0f615e96521092::t_5dfc043771af92 22,24
+services/remote-relay/README.md
+  s_0f615e96521092::t_d1506c937ce56d 22,24
+services/remote-relay/deploy/README.en.md
+  s_0f615e96521092::t_1d5446091e6a9d 11,17
+services/remote-relay/deploy/README.md
+  s_0f615e96521092::t_e73f77a12029a3 11,17
+services/remote-relay/deploy/THIRD-PARTY.en.md
+  s_0f615e96521092::t_50189c1007c1fa 9-10,16,19
+services/remote-relay/deploy/THIRD-PARTY.md
+  s_0f615e96521092::t_af9f843ce33139 9-10,16,19
+services/remote-relay/deploy/licenses/NODE-LICENSE
+  s_0f615e96521092::t_d31b4c2691173e 107,109,111-116,118-119,121-126,910-935,997-1202,1788,1790,2063,2065,2067,2069-2117,2383,2905-2929
+services/remote-relay/package-lock.json
+  s_0f615e96521092::t_6d89b4e9456e9d 14
+services/remote-relay/package.json
+  s_0f615e96521092::t_c795d8bfb6a0e3 7
+services/remote-relay/src/cli.mjs
+  s_0f615e96521092::t_3f3502161b59c4 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8b38ba3cbb83526967c13d7f70fed2fd9f94e53e",
+  "prompts": {},
+  "sessions": {
+    "s_0f615e96521092": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac11-ab40-7862-a6b7-16d6396acf66",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_357a29e9d7ba0e": 1
+  }
+}

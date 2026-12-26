@@ -1,0 +1,42 @@
+clients/cli/src/rpc.rs
+  s_df3846b25548fd::t_a011ce2a40e8ef 417,419-429,431-442
+  s_df3846b25548fd::t_303b45a828ea6a 416,418,430
+core/host/src/schedule_connection_recovery_tests.rs
+  s_df3846b25548fd::t_a011ce2a40e8ef 337-377,379-400,403-425
+  s_df3846b25548fd::t_7dd7e4c1ffe369 378,401-402
+clients/cli/tests/config.rs
+  s_df3846b25548fd::t_a011ce2a40e8ef 633-665
+scripts/credential-diagnostics-smoke.mjs
+  s_df3846b25548fd::t_6a1cd5705f08ec 36-66,162
+core/engine/src/model.rs
+  s_df3846b25548fd::t_a011ce2a40e8ef 2190-2194
+  s_df3846b25548fd::t_cd00c81fa8bcd2 2184,2186
+clients/cli/src/acp/setup.rs
+  s_df3846b25548fd::t_ed97e095dbb8c4 52-54
+clients/cli/src/run.rs
+  s_df3846b25548fd::t_d3cebd5c75d478 362-378
+clients/cli/src/run_tests.rs
+  s_df3846b25548fd::t_633935530257a5 617-634
+core/host/src/server.rs
+  s_df3846b25548fd::t_c7f2662dcae7e8 310,3404-3414,3462-3522,3701-3703,4375,4434
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "d8ca54249a346f6e1db8928ec8920136e003d785",
+  "prompts": {},
+  "sessions": {
+    "s_df3846b25548fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d28-1e1b-76b1-8d5d-ec366a3fe438",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6a1cd5705f08ec": 2,
+    "t_a011ce2a40e8ef": 2
+  }
+}

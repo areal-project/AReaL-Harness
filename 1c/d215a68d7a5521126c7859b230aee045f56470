@@ -1,0 +1,39 @@
+core/host/src/server.rs
+  s_3c65d7e52c635a::t_e612d9acb9ec76 447,451,458-463,519
+  s_3c65d7e52c635a::t_ca889347940a7b 452-457
+clients/gui/package.json
+  s_3c65d7e52c635a::t_8d54a2b8bc50b8 49
+clients/gui/scripts/test-manifest.json
+  s_3c65d7e52c635a::t_8d54a2b8bc50b8 146-151
+  s_3c65d7e52c635a::t_8466df0a32b1b3 145
+core/host/src/server_tests.rs
+  s_3c65d7e52c635a::t_a27bacca806d5a 3-6,11,18-20,33,45-47
+  s_3c65d7e52c635a::t_ca889347940a7b 7-10,12-17,21-32,34-44
+clients/gui/scripts/support/managed-execution-gateway.py
+  s_3c65d7e52c635a::t_478bb8a33184f7 26-79,94-102,104-121,141-144,157-162,175-180,184-190,212-217
+  s_3c65d7e52c635a::t_52ff822f773fe0 1-18,20-25,80-93,103,122-140,145-156,163-174,181-183,191-211,218-225
+  s_3c65d7e52c635a::t_4cf7a74ada7b53 19
+clients/gui/renderer/test-fixtures/managed-execution-host.tsx
+  s_3c65d7e52c635a::t_83c88c8d041857 1-11,15-18,22-27,31-34,40
+  s_3c65d7e52c635a::t_52da752b5a79cd 12-14,19-21,28-30,35-39
+clients/gui/scripts/managed-execution-host-journey.test.mjs
+  s_3c65d7e52c635a::t_615607fd4682ce 1-19,23-24,27-38,42-52,58-64,71-76,80-92,100-101,122,137,157,485,488,515,529
+  s_3c65d7e52c635a::t_912df4f4c827a1 128-129,530-534
+  s_3c65d7e52c635a::t_cd854b38c4e6b6 20-22,25-26,39-41,53-57,65-70,77-79,93-99,102-121,123-127,130-136,138-156,158-484,486-487,489-514,516-528,535-536
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1cd215a68d7a5521126c7859b230aee045f56470",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_b29d297f2a5d6d::t_5cca171579e124 83-99,101-106,108-150,155-157,159,268,365,472
+clients/nsh/features/chat/Transcript.tsx
+  s_b29d297f2a5d6d::t_96e58387ad2641 40-45,58-63,201,203-205
+clients/nsh/features/chat/chatFormat.ts
+  s_b29d297f2a5d6d::t_59a9a7bd0e52b4 269-277,280,366-377,379-405
+clients/nsh/features/chat/projection.ts
+  s_b29d297f2a5d6d::t_37156e716cc0d8 75-99,104-111,124,173-177,179,408,417,422,424
+clients/nsh/tests/ChatStream.test.tsx
+  s_b29d297f2a5d6d::t_25d87e6406cd88 1-5,18,643-746,831-848
+clients/nsh/tests/ChatStreamR1Probe.tsx
+  s_b29d297f2a5d6d::t_1273726219c5cc 6-12,83-90,103-229,299,309-357,365-371,455-458,470-476,480-485,492
+clients/nsh/tests/ChatStreamUI.test.tsx
+  s_b29d297f2a5d6d::t_f741fcd24f8828 313,318-339
+clients/nsh/tests/visual/chatStreamFixtures.ts
+  s_b29d297f2a5d6d::t_c9e70404e6b369 435-436,439-442,475,480-482,484,487-505,507-511,513,667-672,674-675,682-692,725-729
+clients/nsh/verification/chat-stream-wire.mjs
+  s_b29d297f2a5d6d::t_11e67cf3b16a83 9-11,13-33,36,47,81-257,265,294-295,298,311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "8ff92c0197983d6e588374fadfc9292ca0a9706c",
+  "prompts": {},
+  "sessions": {
+    "s_b29d297f2a5d6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2991f-fabf-7263-ab75-5cd3a28f8f21",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

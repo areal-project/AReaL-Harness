@@ -1,0 +1,23 @@
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_36cc1acf5e146e::t_df51ffec3d34f0 1333,1619
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_36cc1acf5e146e::t_7adfda8466e097 628
+clients/nsh/features/tasks/copy.ts
+  s_36cc1acf5e146e::t_22c0951968bb3f 36-38,226-228,434-436
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e22f160014ed72191186854f1a35aee66dcd73a0",
+  "prompts": {},
+  "sessions": {
+    "s_36cc1acf5e146e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad7c-7573-7f01-8aa9-eced997e1806",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

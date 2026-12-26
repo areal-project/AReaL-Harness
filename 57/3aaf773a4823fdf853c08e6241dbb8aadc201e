@@ -1,0 +1,27 @@
+clients/gui/scripts/packaged-upgrade-smoke.mjs
+  s_e3986ed47f2350::t_1d09c7cfbf0d90 366-367
+  s_e3986ed47f2350::t_9a736bad7a3e02 15,361-365,368-376,523,578-580,619,621-633,673
+clients/gui/scripts/packaged-upgrade.test.mjs
+  s_e3986ed47f2350::t_1d09c7cfbf0d90 159-163,165-170,176-178
+  s_e3986ed47f2350::t_9a736bad7a3e02 3-9,164,171-175,179-206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "573aaf773a4823fdf853c08e6241dbb8aadc201e",
+  "prompts": {},
+  "sessions": {
+    "s_e3986ed47f2350": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2a0-b313-7403-9c20-159f8ed37073",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1d09c7cfbf0d90": 1,
+    "t_9a736bad7a3e02": 1
+  }
+}

@@ -1,0 +1,18 @@
+clients/gui/scripts/application-fixture.mjs
+  h_6273be3493c652 4
+clients/gui/scripts/browser-preflight.test.mjs
+  h_6273be3493c652 70
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 1403,1406-1409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "f825e1abb0a093ce49cb99a9c93f8467d44a046a",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

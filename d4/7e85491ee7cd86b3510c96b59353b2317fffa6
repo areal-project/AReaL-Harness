@@ -1,0 +1,72 @@
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_8b6c03ec75e2ad::t_bf43f17a2688bf 40-47,77-78,104-106
+  s_8b6c03ec75e2ad::t_24a74f9604a63f 6-7,16,35-39,48,51-53,62,64,66,72,75-76,84
+  s_8b6c03ec75e2ad::t_d94821b026c10e 82
+clients/nsh/app-shell/AppShell.tsx
+  s_8b6c03ec75e2ad::t_24a74f9604a63f 1202
+clients/nsh/features/terminal/session.ts
+  s_8b6c03ec75e2ad::t_c6d9260f3a78d0 179-192,257-258
+  s_8b6c03ec75e2ad::t_24a74f9604a63f 126-142,144,146,148-153,155-157,161-170,172-174,193-194,214,234-247,253-255,259,302
+  s_8b6c03ec75e2ad::t_bf43f17a2688bf 158-160,248-252
+core/host/src/workbench_submissions.rs
+  s_8b6c03ec75e2ad::t_715ae55b2ad35f 725,933-934
+  s_8b6c03ec75e2ad::t_14ed36c7347baa 692,694,696,701-714,716-724,787,961-962,1029,1031-1032
+  s_8b6c03ec75e2ad::t_21f9970dd863e0 693,695,715,785,929-932,942,959-960,975,1030,1078-1096
+  s_8b6c03ec75e2ad::t_2712917bb66566 726,1097
+clients/nsh/tests/Terminal.test.tsx
+  s_8b6c03ec75e2ad::t_c6d9260f3a78d0 298,412-428
+  s_8b6c03ec75e2ad::t_a5e09b660e67dc 259-294,299,453
+  s_8b6c03ec75e2ad::t_bf43f17a2688bf 3-9,295-297,318-326,355-357,361-370,393-395,399-406,432-435
+  s_8b6c03ec75e2ad::t_d94821b026c10e 2,300-317,327-354,358-360,371-392,396-398,407-411,429-431,436-452
+  s_8b6c03ec75e2ad::t_24a74f9604a63f 201
+docs/api/host.en.md
+  s_8b6c03ec75e2ad::t_bf43f17a2688bf 561,565
+docs/api/host.md
+  s_8b6c03ec75e2ad::t_bf43f17a2688bf 561,565
+clients/nsh/ext/areal-nsh-native/src/terminal.rs
+  s_8b6c03ec75e2ad::t_c6d9260f3a78d0 24,27-28,177,181,206,225,252,269-270,275,282,285,329-363
+  s_8b6c03ec75e2ad::t_929288c17d754f 8-12,20-23,25-26,29-33,54-76,202-205,207-208,224,226-227,271-274,276-277,280-281,283-284,299-328,364-366
+core/host/src/local_terminal.rs
+  s_8b6c03ec75e2ad::t_eb0b6801f61d2f 186-188,363,440-455,596-598
+  s_8b6c03ec75e2ad::t_715ae55b2ad35f 180-185,189-201,246-253,358
+clients/nsh/app-shell/focusGuard.ts
+  s_8b6c03ec75e2ad::t_24a74f9604a63f 176,187-189,210
+core/host/src/manage_service_tests.rs
+  s_8b6c03ec75e2ad::t_eb0b6801f61d2f 1114-1163
+  s_8b6c03ec75e2ad::t_a5e09b660e67dc 1109-1113,1164
+core/host/src/manage_service.rs
+  s_8b6c03ec75e2ad::t_3d35ec9e7e0aeb 1130,1132-1134,1141-1144,1162,1175-1185,3226-3229,3396,3398-3399,3418-3420
+  s_8b6c03ec75e2ad::t_14ed36c7347baa 1146-1148,3249-3271
+  s_8b6c03ec75e2ad::t_09e3a4f0d425d1 3247-3248,3275
+  s_8b6c03ec75e2ad::t_eb0b6801f61d2f 1145,1149-1161,1163-1174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d47e85491ee7cd86b3510c96b59353b2317fffa6",
+  "prompts": {},
+  "sessions": {
+    "s_8b6c03ec75e2ad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28edc-9855-7700-a122-c5a844a46c3a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09e3a4f0d425d1": 1,
+    "t_14ed36c7347baa": 1,
+    "t_21f9970dd863e0": 1,
+    "t_24a74f9604a63f": 1,
+    "t_3d35ec9e7e0aeb": 1,
+    "t_715ae55b2ad35f": 1,
+    "t_929288c17d754f": 1,
+    "t_a5e09b660e67dc": 1,
+    "t_bf43f17a2688bf": 1,
+    "t_c6d9260f3a78d0": 1,
+    "t_d94821b026c10e": 1,
+    "t_eb0b6801f61d2f": 1
+  }
+}

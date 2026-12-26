@@ -1,0 +1,32 @@
+scripts/tests/test_ci_contracts.py
+  s_e13eb5587508d1::t_7dc1e1172b1d98 833-838,840-844,849-850
+  s_e13eb5587508d1::t_c09fe2b0b14d75 839,845-848
+scripts/ci-preflight.py
+  s_e13eb5587508d1::t_ba0db3475ee051 628-629
+clients/gui/scripts/agent-capabilities.mjs
+  s_e13eb5587508d1::t_ba0db3475ee051 58
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_e13eb5587508d1::t_60548040cee8e1 250-251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "ea39f9ea1c8cbca0c1e042e7d484775a4f9f7214",
+  "prompts": {},
+  "sessions": {
+    "s_e13eb5587508d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b7f-d540-7663-9368-b9f34228c317",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_60548040cee8e1": 4,
+    "t_7dc1e1172b1d98": 4,
+    "t_ba0db3475ee051": 4,
+    "t_c09fe2b0b14d75": 4
+  }
+}

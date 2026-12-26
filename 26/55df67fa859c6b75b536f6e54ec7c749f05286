@@ -1,0 +1,27 @@
+clients/nsh/verification/dogfood_verify.py
+  s_847b8efd0b8027::t_e7104e11ad4e6a 177,213,224-225
+clients/nsh/app-shell/AppShell.tsx
+  s_847b8efd0b8027::t_f01eb5495235d7 821-824,3072
+clients/nsh/features/chat/ChatFeature.tsx
+  s_847b8efd0b8027::t_e7104e11ad4e6a 139,536-537
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "2655df67fa859c6b75b536f6e54ec7c749f05286",
+  "prompts": {},
+  "sessions": {
+    "s_847b8efd0b8027": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab09-118e-7913-840c-f581d8c10598",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_e7104e11ad4e6a": 2,
+    "t_f01eb5495235d7": 2
+  }
+}

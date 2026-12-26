@@ -1,0 +1,102 @@
+clients/nsh/verification/settings-crud-wire.mjs
+  s_9428695941e981::t_bba39d184ed060 685
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_9428695941e981::t_4925671da7d722 19,323-349,377
+clients/nsh/features/tasks/schedule.ts
+  s_9428695941e981::t_83bcb4fb8f1afb 308-459
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_9428695941e981::t_e64b7e14b8a784 2,40-41,44,137,203-204,207,259-260,295,588-600,613-670,792,803,822,946,977,990,1008,1027,1038,1055,1099,1114,1128,1132,1152,1179,1183,1196,1208-1255,1292,1305,1308-1343,1345
+clients/nsh/features/tasks/TaskDetailComponents.tsx
+  s_9428695941e981::t_4f5632aba7bf01 79-82
+clients/nsh/features/tasks/tasksController.ts
+  s_9428695941e981::t_b994107cc0c238 62-66
+clients/nsh/features/settings/crud/session.ts
+  s_9428695941e981::t_cac344ebf19f06 420-440
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_9428695941e981::t_78bfc23b60de1f 506-515
+clients/nsh/features/tasks/copy.ts
+  s_9428695941e981::t_819f45d57a1882 41-43,62-65,77,83,190-196,247-249,268-271,287,293,406-412,471-473,492-495,509,515,622-628
+clients/nsh/shared/i18n.ts
+  s_9428695941e981::t_1f46016a1e48c8 1620-1627
+  s_9428695941e981::t_99a5d99a6a8692 1628
+clients/nsh/tests/SettingsCrud.test.ts
+  s_9428695941e981::t_049f905543f2e0 1141-1157
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_9428695941e981::t_8e73ebb6f37344 130-149,208-214,447-450,821-857,863-880,882,885,1688,1694,1710,1715-1731,1736,1749-1756,1806-1849,1907-1914,2124-2126,2151,2153-2154,2170,2173-2217,2220-2319
+clients/nsh/features/chat/ChatFeature.tsx
+  s_9428695941e981::t_6cc8e39aa2d04f 796,799-803,805
+  s_9428695941e981::t_f83e047823cf4a 90,543-551,785-791,797-798,804,807-811
+clients/nsh/features/diff/Review.tsx
+  s_9428695941e981::t_9d067a3f30dafe 249,276,279-281,301,436,439
+clients/nsh/tests/TasksParity.test.ts
+  s_9428695941e981::t_4398912012929f 7,9,722-784
+  s_86743836cd03fe::t_74d2a02c9b7116 785
+clients/nsh/verification/settings-slice5a-wire.mjs
+  s_9428695941e981::t_110ee41f7dfd8f 255,266,268,270-276,278
+  s_9428695941e981::t_9ea7baef31af3b 265
+  s_9428695941e981::t_44f313ef44c9e5 267,269
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_9428695941e981::t_570deb3821e813 164-165,168-185
+clients/nsh/app-shell/AppShell.tsx
+  s_9428695941e981::t_5dae767aca2c9f 15,1941-1942,1944,1954-1957,1970-2029,2042,2048,2050,2079-2092,2118,2123-2144
+clients/nsh/features/settings/controls/services.ts
+  s_9428695941e981::t_16e5d103f4654e 337-338
+clients/nsh/features/chat/ComposerControls.tsx
+  s_9428695941e981::t_e7eda2c9b99946 362-365,402-403,1092-1093
+clients/nsh/features/side/SidePane.tsx
+  s_9428695941e981::t_62c313a9bd058c 403,407-408,428,878-882,909,934
+clients/nsh/features/tasks/hostSchedules.ts
+  s_9428695941e981::t_243c45ab655bcf 41-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0993753ea4194b31d9ef92c8bca35f8bb70c21d2",
+  "prompts": {},
+  "sessions": {
+    "s_86743836cd03fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad76-f0d9-7581-a324-e5fb758c3ee4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_9428695941e981": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5378d3f2-f72e-4022-a8bb-8d31435b88ac",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_049f905543f2e0": 1,
+    "t_110ee41f7dfd8f": 1,
+    "t_16e5d103f4654e": 1,
+    "t_1f46016a1e48c8": 1,
+    "t_243c45ab655bcf": 1,
+    "t_4398912012929f": 1,
+    "t_44f313ef44c9e5": 1,
+    "t_4925671da7d722": 1,
+    "t_4f5632aba7bf01": 1,
+    "t_570deb3821e813": 1,
+    "t_5dae767aca2c9f": 1,
+    "t_62c313a9bd058c": 1,
+    "t_6cc8e39aa2d04f": 1,
+    "t_78bfc23b60de1f": 1,
+    "t_819f45d57a1882": 1,
+    "t_83bcb4fb8f1afb": 1,
+    "t_8e73ebb6f37344": 1,
+    "t_99a5d99a6a8692": 1,
+    "t_9d067a3f30dafe": 1,
+    "t_9ea7baef31af3b": 1,
+    "t_b994107cc0c238": 1,
+    "t_bba39d184ed060": 1,
+    "t_cac344ebf19f06": 1,
+    "t_e64b7e14b8a784": 1,
+    "t_e7eda2c9b99946": 1,
+    "t_f83e047823cf4a": 1
+  }
+}

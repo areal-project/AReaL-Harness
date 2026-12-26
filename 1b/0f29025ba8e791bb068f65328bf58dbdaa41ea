@@ -1,0 +1,28 @@
+clients/gui/app/src/core/host-quit.cjs
+  s_78c94561ece1b7::t_ddebeb87eb0bf6 33-36
+clients/gui/packages/client/src/node/desktop-intent.ts
+  s_78c94561ece1b7::t_ddebeb87eb0bf6 114-116
+clients/gui/app/src/core/quit-coordinator.ts
+  s_78c94561ece1b7::t_ddebeb87eb0bf6 427-430
+clients/gui/app/src/update/package-users.cjs
+  s_78c94561ece1b7::t_ddebeb87eb0bf6 176-181,233-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "1b0f29025ba8e791bb068f65328bf58dbdaa41ea",
+  "prompts": {},
+  "sessions": {
+    "s_78c94561ece1b7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a019-461e-7a43-b498-33df754c6dc8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ddebeb87eb0bf6": 1
+  }
+}

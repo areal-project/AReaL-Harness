@@ -1,0 +1,45 @@
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_019b29d90282e2::t_3c02b3bfc64b4c 2-5,209,463-467,471-476,478,483-484,487-498
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_019b29d90282e2::t_1b17fe74356a8e 385
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_019b29d90282e2::t_46d06b8aff3cfa 576,583-585,587-637
+clients/gui/renderer/src/host-browser-preview.ts
+  s_019b29d90282e2::t_20c18c1d97bfaa 15,21-22,54-56,70-75,122-124,127,141,143-149,173-174,204-207,209-215
+clients/gui/renderer/src/host-browser/BrowserToolbar.tsx
+  s_019b29d90282e2::t_f64b521fb9c75f 82-91,110
+clients/gui/renderer/src/host-browser/useBrowserLaunch.ts
+  s_019b29d90282e2::t_a952ae656ca9db 56-60
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_019b29d90282e2::t_305f66a6fbb275 28-29
+clients/gui/renderer/src/state/useWorkspacePreview.ts
+  s_019b29d90282e2::t_3facc577104648 98-100
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_019b29d90282e2::t_c81d800ecd7756 70,82,91,99-102,106,110-113,116,256-266,353-396
+clients/gui/scripts/browser-worker.test.mjs
+  s_019b29d90282e2::t_18c671210929fe 52,57-58,222-225,227-231,256-262
+core/host/src/browser_service/capture.rs
+  s_019b29d90282e2::t_c88ed06457aab5 239,255
+core/host/src/browser_service/session.rs
+  s_019b29d90282e2::t_8065e1fdfc8475 4-21,27,36,38,42-49,53-60,85-126,155,206-208
+docs/api/browser.en.md
+  s_019b29d90282e2::t_8be3b1270fef64 7
+docs/api/browser.md
+  s_019b29d90282e2::t_40813ec37ba30c 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "09b706412a90684b7833c39165267730ad4f182c",
+  "prompts": {},
+  "sessions": {
+    "s_019b29d90282e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27a3f-6949-7222-877b-296130517c56",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

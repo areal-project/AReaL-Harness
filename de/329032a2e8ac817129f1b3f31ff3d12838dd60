@@ -1,0 +1,21 @@
+clients/gui/scripts/support/composer-pointer.mjs
+  s_d587fa1f3dacd0::t_53a1b29d7f8163 225
+clients/gui/scripts/support/composer-transitions.mjs
+  s_d587fa1f3dacd0::t_781631e3405d67 110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "de329032a2e8ac817129f1b3f31ff3d12838dd60",
+  "prompts": {},
+  "sessions": {
+    "s_d587fa1f3dacd0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283fc-eb10-7d63-9955-0673beebf936",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

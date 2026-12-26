@@ -1,0 +1,58 @@
+clients/gui/scripts/model-selection-smoke.mjs
+  s_bd30da917a292a::t_dfa782c114dced 5-7,9,2015-2017,2213-2221,2227
+  s_bd30da917a292a::t_2cac06b7914782 8
+clients/gui/scripts/web-journeys.mjs
+  s_bd30da917a292a::t_dfa782c114dced 21,129,833-834,840
+clients/gui/scripts/support/journey-fixture.mjs
+  s_bd30da917a292a::t_dfa782c114dced 371-376,378-406
+  s_bd30da917a292a::t_55e78474d6d718 377
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_bd30da917a292a::t_76b78fcac10cc6 312-315
+  s_bd30da917a292a::t_f2c3fd9f1b021c 7,283-284,287,301-305,311,316-317,451-453,458-463,465-471,480-487,489
+Cargo.lock
+  s_bd30da917a292a::t_caacb5097c5220 242
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_bd30da917a292a::t_c97c21aaccd28b 499-500
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_bd30da917a292a::t_cb420922f153d8 106,125
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_bd30da917a292a::t_7b55e7cffddece 132,135
+core/app-server/src/task_mode.rs
+  s_bd30da917a292a::t_18578c72bbad4a 330-343
+core/engine/Cargo.toml
+  s_bd30da917a292a::t_5c73efb6bbcbc6 78-79
+core/engine/examples/desktop-schema.rs
+  s_bd30da917a292a::t_8ae01471b267d5 246-263
+core/engine/examples/schema/mod.rs
+  s_bd30da917a292a::t_c7a2f35446599f 197-208
+core/engine/src/task_mode/dispatch.rs
+  s_bd30da917a292a::t_e4e2b7c93c7d0f 31
+core/engine/src/task_mode/scheduler.rs
+  s_bd30da917a292a::t_f5f8d823508159 181-189
+core/engine/tests/task_ledger.rs
+  s_bd30da917a292a::t_02e238a840d1b6 781,809,850
+core/engine/tests/task_modes.rs
+  s_bd30da917a292a::t_a851faa30191a3 201,205-207,421-425,427,917-921,924,1195,1198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "af63d6f8033208f8f38593975f774334493f4241",
+  "prompts": {},
+  "sessions": {
+    "s_bd30da917a292a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abe5-10c8-7f91-bb35-f0b86b91d7e0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3547daa4a6b4cd": 4,
+    "t_76b78fcac10cc6": 5,
+    "t_b5640c6bfacfa2": 5,
+    "t_dfa782c114dced": 5
+  }
+}

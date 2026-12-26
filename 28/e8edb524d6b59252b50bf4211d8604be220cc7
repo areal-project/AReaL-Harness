@@ -1,0 +1,22 @@
+clients/nsh/features/chat/Transcript.tsx
+  s_847b8efd0b8027::t_7cc85436ed375d 901-902
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "28e8edb524d6b59252b50bf4211d8604be220cc7",
+  "prompts": {},
+  "sessions": {
+    "s_847b8efd0b8027": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab09-118e-7913-840c-f581d8c10598",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7cc85436ed375d": 2
+  }
+}

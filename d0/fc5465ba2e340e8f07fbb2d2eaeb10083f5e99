@@ -1,0 +1,42 @@
+clients/gui/packages/client/src/node/desktop-source.ts
+  s_54b6c76c0e1fe6::t_cec62ea8bb9bd1 93-95
+docs/api/host.en.md
+  s_54b6c76c0e1fe6::t_cec62ea8bb9bd1 312-313,339
+  s_54b6c76c0e1fe6::t_240d870c93cf18 101-102
+docs/api/host.md
+  s_54b6c76c0e1fe6::t_cec62ea8bb9bd1 312-313,339
+  s_54b6c76c0e1fe6::t_76ca582d676cd9 101-102
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_54b6c76c0e1fe6::t_cec62ea8bb9bd1 15,96
+clients/cli/tests/host_lifecycle.rs
+  s_54b6c76c0e1fe6::t_5a1b1d09088a5a 114-122,135,157,159,199-205
+core/host/src/lifecycle/admission.rs
+  s_54b6c76c0e1fe6::t_3afb431a0c5d9d 88-91
+core/host/src/source_registry/credentials.rs
+  s_54b6c76c0e1fe6::t_f07f0cc5717d17 213,215-216
+core/host/src/source_registry/scheduling.rs
+  s_54b6c76c0e1fe6::t_d08274ca6cbc84 8-16,53
+core/host/src/source_registry/tests.rs
+  s_54b6c76c0e1fe6::t_c277112bb86123 72,79-90,115,150,282-566
+core/host/src/vault_reset.rs
+  s_54b6c76c0e1fe6::t_6006ef2f75c5ec 76,89-98,116,118,365,438-522
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d0fc5465ba2e340e8f07fbb2d2eaeb10083f5e99",
+  "prompts": {},
+  "sessions": {
+    "s_54b6c76c0e1fe6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad26-3069-79c2-8a9c-981f828c3572",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cec62ea8bb9bd1": 2
+  }
+}

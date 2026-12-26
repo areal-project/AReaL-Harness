@@ -1,0 +1,69 @@
+clients/gui/renderer/test-fixtures/history-navigation.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 112
+clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 25
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_ee4c8cf61fa7f6::t_ff1654412798c6 1969,1982-1986,2029-2101
+  s_ee4c8cf61fa7f6::t_9a34ecabb80876 2102-2104
+clients/gui/renderer/src/desktop-response.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 62
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 103-108
+clients/gui/renderer/src/services.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 121,296
+clients/gui/packages/workbench/client/desktop-contract/types/shared.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 199
+clients/gui/packages/workbench/client/desktop-contract/shared.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 518
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 42,119
+clients/gui/app/src/core/preload.cjs
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 132
+clients/gui/renderer/src/host-snapshot.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 1065-1066,1068-1069
+  s_ee4c8cf61fa7f6::t_ec151f2cae6ecd 1070-1073
+clients/gui/app/src/core/service-client.cjs
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 6-7,28-37,143,149-151,419-446,448-452,463-468,471,484,532,610-617
+  s_ee4c8cf61fa7f6::t_ff1654412798c6 409-411,454-462
+  s_ee4c8cf61fa7f6::t_0186fab5a21962 447,453
+clients/gui/renderer/src/desktop-services.ts
+  s_ee4c8cf61fa7f6::t_21e81c9eb14c29 307-309
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_ee4c8cf61fa7f6::t_e5d81a8811d7b2 99
+clients/gui/renderer/src/host-snapshot.test.ts
+  s_ee4c8cf61fa7f6::t_b63326a8e440ef 239-262
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_ee4c8cf61fa7f6::t_8f4a0dfac7f4b5 875-904
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_ee4c8cf61fa7f6::t_ac0b92ed0bfe0b 289-292
+clients/gui/renderer/src/views/StartupScreen.browser.test.tsx
+  s_ee4c8cf61fa7f6::t_e395d5812bfe38 1-63
+clients/gui/renderer/src/views/StartupScreen.test.tsx
+  s_ee4c8cf61fa7f6::t_50ec4b08d6923a 15-20,32,38-43,54-57,139-157
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_ee4c8cf61fa7f6::t_1cd36cafa79e2b 2,49-69,72-73,80,90,152-237,321
+clients/gui/scripts/connection-recovery-counterexample.mjs
+  s_ee4c8cf61fa7f6::t_ca400a46b92d9f 54-55,57-62
+clients/gui/vite.ui-browser.config.mts
+  s_ee4c8cf61fa7f6::t_3d7762c8e67171 1,11,19-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1ee0e1dddeb63643329ba8f1809dad77c8eb7e00",
+  "prompts": {},
+  "sessions": {
+    "s_ee4c8cf61fa7f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a287dd-db4c-79f1-952e-d48c8ef9ca4d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_21e81c9eb14c29": 1,
+    "t_ff1654412798c6": 1
+  }
+}

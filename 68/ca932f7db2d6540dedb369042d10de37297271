@@ -1,0 +1,47 @@
+docs/api/host.md
+  s_3d5c9ad1f852e7::t_701de3fcfe5938 391-392,405,409,411,413
+core/host/src/gateway/envelope_tests.rs
+  s_3d5c9ad1f852e7::t_6fc51c20c1936f 22-180
+  s_3d5c9ad1f852e7::t_3aedc04ed16269 12,19,181,183,185-271,296,300-301
+  s_3d5c9ad1f852e7::t_173c5ac32c0837 1-11,13-18,20-21,182,184,272-295,297-299
+core/host/src/gateway/native_creation_recovery_tests.rs
+  s_3d5c9ad1f852e7::t_87237a6fca870e 10-12
+core/host/src/gateway/create.rs
+  s_3d5c9ad1f852e7::t_8089dfc34c00b8 31-37,39-40,54-62,64,68-73,219-221,455-458
+  s_3d5c9ad1f852e7::t_3aedc04ed16269 218
+  s_3d5c9ad1f852e7::t_e52810a9f985bb 28-30,38,41-53,63,65-67,74-78,169,249,251,382,412,448-454,459-460,502-506
+core/host/src/gateway/controls.rs
+  s_3d5c9ad1f852e7::t_bfaccb93753585 41,121-122,404-408,422-424,671-677
+  s_3d5c9ad1f852e7::t_8089dfc34c00b8 120,123,403,409-412,415-417,419-420
+core/host/src/gateway/send.rs
+  s_3d5c9ad1f852e7::t_460cae4991af65 59-62
+docs/api/host.en.md
+  s_3d5c9ad1f852e7::t_701de3fcfe5938 391-392,405,409,411,413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "68ca932f7db2d6540dedb369042d10de37297271",
+  "prompts": {},
+  "sessions": {
+    "s_3d5c9ad1f852e7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a69b-c780-7482-ab23-fdd9fd5cb707",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3aedc04ed16269": 1,
+    "t_460cae4991af65": 1,
+    "t_5e44c9561e301a": 1,
+    "t_6fc51c20c1936f": 1,
+    "t_701de3fcfe5938": 1,
+    "t_8089dfc34c00b8": 1,
+    "t_87237a6fca870e": 1,
+    "t_bfaccb93753585": 1,
+    "t_e52810a9f985bb": 1
+  }
+}

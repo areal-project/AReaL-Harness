@@ -1,0 +1,25 @@
+core/host/src/gateway/send.rs
+  s_2d239aa1eaba65::t_9a0c8f71642ce9 253-254,256,279,290,367,398
+core/host/src/gateway/session.rs
+  s_2d239aa1eaba65::t_6cd218664c5002 142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3283d1ca7e354e0b46d4cc608b2440216f092f83",
+  "prompts": {},
+  "sessions": {
+    "s_2d239aa1eaba65": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "0c2b2ca8-c97a-484b-bdd5-9331acb982c3",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6cd218664c5002": 1,
+    "t_9a0c8f71642ce9": 1
+  }
+}

@@ -1,0 +1,87 @@
+clients/gui/renderer/src/host-command-lifecycle.test.ts
+  s_67272993940bad::t_f2e1761a58b742 306,315,317,320
+  s_67272993940bad::t_59c014ef967d03 305
+  s_67272993940bad::t_41ca7f464c7a3e 180
+  s_67272993940bad::t_cf1c78fd824c05 159-160,165-166,175-179,209-217,219-220,251,283-289,292-304,307-309,311,313,318-319,321-391
+  s_67272993940bad::t_8337dd95676345 15
+clients/gui/renderer/src/ApprovalRequest.tsx
+  s_67272993940bad::t_d0b0c47befe34a 1,243-244
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_67272993940bad::t_59c014ef967d03 144-147,186-189,191,201-206
+  s_67272993940bad::t_16ec641a898b30 166,171-172,178,197
+  s_67272993940bad::t_43965dba1ecbbc 208-231
+  s_67272993940bad::t_774d8d791ce16d 1-16,18-20,25,32,48-64,75-80,89-98,103-115,150,165,173-177,179,195-196,198-200,207
+  s_67272993940bad::t_f2e1761a58b742 17,40,160,180-185,190,192-194
+  s_67272993940bad::t_41ca7f464c7a3e 21-24,26-31,33-39,41-47,65-74,81-88,99-102,116-143,148-149,151-159,161-164,167-170
+clients/gui/renderer/src/useConversationEscape.test.ts
+  s_67272993940bad::t_41ca7f464c7a3e 49-51
+  s_67272993940bad::t_8337dd95676345 48,52-54
+clients/gui/renderer/src/conversationStop.pbt.test.ts
+  s_67272993940bad::t_43965dba1ecbbc 249-252
+  s_67272993940bad::t_41ca7f464c7a3e 240-243
+  s_67272993940bad::t_99e887326685c3 236-239,244-248,253-272
+clients/gui/renderer/src/prompt-editor/useImeEnterGuard.ts
+  s_67272993940bad::t_17bef5bc77b898 1-28
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_67272993940bad::t_d0b0c47befe34a 8,99-100,102-110,166
+clients/gui/packages/client/src/command.ts
+  s_67272993940bad::t_d0b0c47befe34a 56-62
+clients/gui/renderer/src/Composer.tsx
+  s_67272993940bad::t_d0b0c47befe34a 14,102-103
+clients/gui/renderer/src/useConversationEscape.ts
+  s_67272993940bad::t_d0b0c47befe34a 25-26,32
+clients/gui/renderer/src/host-services.ts
+  s_67272993940bad::t_d0b0c47befe34a 12,1938-1964
+clients/gui/renderer/src/shortcuts/bindings.ts
+  s_67272993940bad::t_d0b0c47befe34a 40
+clients/gui/renderer/src/prompt-editor/useSendClickGuard.ts
+  s_67272993940bad::t_d0b0c47befe34a 17,20-21,23-25,27-28,32-37
+clients/gui/renderer/src/LexicalChatInput.tsx
+  s_67272993940bad::t_d0b0c47befe34a 1-2,461-462,527,650,1413,1425
+clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.tsx
+  s_67272993940bad::t_d0b0c47befe34a 44-47
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_67272993940bad::t_d0b0c47befe34a 333
+clients/gui/renderer/src/composer/ComposerEditor.tsx
+  s_67272993940bad::t_d0b0c47befe34a 127-131
+clients/gui/renderer/src/AskUserQuestion.tsx
+  s_67272993940bad::t_d0b0c47befe34a 1-2,36,264,318,320,376,385
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_67272993940bad::t_d0b0c47befe34a 206
+clients/gui/vite.ui-browser.config.mts
+  s_67272993940bad::t_774d8d791ce16d 13
+clients/gui/renderer/src/conversationStop.ts
+  s_67272993940bad::t_d0b0c47befe34a 2-3,16-18,21-26,32-56,61-62,78,81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "6f6c6770a62514c8df1b97933c603d2fd4babe76",
+  "prompts": {},
+  "sessions": {
+    "s_67272993940bad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-79d2-8a27-08f5cfb27922",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0031adc8b64d14": 1,
+    "t_16ec641a898b30": 1,
+    "t_17bef5bc77b898": 1,
+    "t_41ca7f464c7a3e": 1,
+    "t_43965dba1ecbbc": 1,
+    "t_59c014ef967d03": 1,
+    "t_774d8d791ce16d": 1,
+    "t_8337dd95676345": 1,
+    "t_99e887326685c3": 1,
+    "t_bd694e6218bf11": 1,
+    "t_c170fe56f90aa8": 1,
+    "t_cf1c78fd824c05": 1,
+    "t_d0b0c47befe34a": 1,
+    "t_f2e1761a58b742": 1
+  }
+}

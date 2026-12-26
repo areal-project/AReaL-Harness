@@ -1,0 +1,83 @@
+runtime/host-tools/src/managed/tests.rs
+  s_9249e138f53286::t_c094cea162fa83 161,171-172
+  s_9249e138f53286::t_fe8f18a73e3c70 140,148,151,185
+core/engine/src/tools/program.rs
+  s_9249e138f53286::t_2505c1720c69a9 33
+core/engine/src/lib.rs
+  s_9249e138f53286::t_2505c1720c69a9 571
+core/engine/src/tools/agents.rs
+  s_9249e138f53286::t_2505c1720c69a9 358
+clients/cli/src/acp/tests.rs
+  s_9249e138f53286::t_607803b6a840e0 363
+core/engine/src/trajectory.rs
+  s_9249e138f53286::t_2505c1720c69a9 48
+runtime/fs-helper/src/images.rs
+  s_9249e138f53286::t_8ae9eef437f68f 82-85,87
+core/engine/src/store/archive.rs
+  s_9249e138f53286::t_ed3848620bffd2 88-90
+core/server/src/telemetry/events.rs
+  s_9249e138f53286::t_ed3848620bffd2 57
+core/trajectory/src/processor.rs
+  s_9249e138f53286::t_57da351413053e 295
+core/engine/src/sessions.rs
+  s_9249e138f53286::t_2505c1720c69a9 353
+runtime/supervisor/src/output.rs
+  s_9249e138f53286::t_042f1cdb4967c0 114
+core/trajectory/src/queue_index.rs
+  s_9249e138f53286::t_57da351413053e 205-210
+core/engine/src/plugin_hooks/mod.rs
+  s_9249e138f53286::t_2505c1720c69a9 105,123,461
+Cargo.toml
+  s_9249e138f53286::t_fc08d1d9d13826 9
+clients/nsh/README.md
+  s_9249e138f53286::t_b6a1f304d1c08b 7
+core/host/src/conversation_read.rs
+  s_9249e138f53286::t_bf3a6a211a7597 1098
+core/host/src/server.rs
+  s_9249e138f53286::t_59c19bb7e0a041 3022,3029
+core/host/src/session_commands.rs
+  s_9249e138f53286::t_f5ca77f9faec8b 451-452
+core/host/src/vault.rs
+  s_9249e138f53286::t_4038e6f29ea23a 620,732
+docs/development/README.en.md
+  s_9249e138f53286::t_5e286c63c89143 47,157
+docs/development/README.md
+  s_9249e138f53286::t_ba0f9ebf7d121d 47,155
+docs/development/gui-dual-track-evolution.en.md
+  s_9249e138f53286::t_57ab741a09d32b 85
+docs/development/gui-dual-track-evolution.md
+  s_9249e138f53286::t_15196d62cacfad 85
+rust-toolchain.toml
+  s_9249e138f53286::t_226d1aae9f1942 2
+scripts/tests/test_core_cache.py
+  s_9249e138f53286::t_de6c0946999803 622,641,765,884
+tests/e2e/docker/Dockerfile
+  s_9249e138f53286::t_5ab4f8fc37ffdd 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "96c04912f7c11f606650af10c7f75d59ee165596",
+  "prompts": {},
+  "sessions": {
+    "s_9249e138f53286": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2885c-d3ec-7e52-8415-daec30f73d02",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_042f1cdb4967c0": 1,
+    "t_2505c1720c69a9": 1,
+    "t_314096a1f11b71": 1,
+    "t_57da351413053e": 1,
+    "t_607803b6a840e0": 1,
+    "t_8ae9eef437f68f": 1,
+    "t_c094cea162fa83": 1,
+    "t_db79ff999db608": 1,
+    "t_ed3848620bffd2": 1
+  }
+}

@@ -1,0 +1,45 @@
+clients/nsh/ext/areal-nsh-native/src/auth/handoff.rs
+  s_82f025468bad26::t_96221cc5b7d647 743-744
+  s_82f025468bad26::t_8bf110de2a05af 388-390
+  s_82f025468bad26::t_d7393a0cffc681 152,253,360-366,372
+  s_82f025468bad26::t_f82d316463ccbc 745-746
+core/host/src/scoped_surface_tests.rs
+  s_82f025468bad26::t_fc4f7300348aed 30-46,271,340-341,346-348,377-384,399,401
+  s_82f025468bad26::t_99e13e08df1bbb 278-279,282,328,388
+  s_82f025468bad26::t_9c283ea372c9a1 270,272-273,276-277,280-281,283-293,298,309-313,325-327,342-345,349-376,385-387,389-398,400
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_82f025468bad26::t_8bf110de2a05af 104-111,120,173,529,537
+  s_82f025468bad26::t_fbdae50b5545f5 194,532
+  s_82f025468bad26::t_99e13e08df1bbb 166-172
+clients/nsh/ext/areal-nsh-native/src/auth/local_control_tests.rs
+  s_82f025468bad26::t_408672306e2860 1-193
+core/host/src/scoped_surface.rs
+  s_82f025468bad26::t_d4b69c033443bf 526-528
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d876527d84aeedf196df6f9d6b7b0e9362dd0c2b",
+  "prompts": {},
+  "sessions": {
+    "s_82f025468bad26": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29100-d8f6-72a0-a9e3-f47ac3e598cc",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5fabf810a43503": 1,
+    "t_8bf110de2a05af": 1,
+    "t_96221cc5b7d647": 1,
+    "t_99e13e08df1bbb": 1,
+    "t_b17096591ab070": 1,
+    "t_d7393a0cffc681": 1,
+    "t_f9f51fe85f5ae8": 1,
+    "t_fbdae50b5545f5": 1,
+    "t_fc4f7300348aed": 1
+  }
+}

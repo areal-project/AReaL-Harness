@@ -1,0 +1,63 @@
+core/local-service/src/native_process.rs
+  s_bdef2f8771e006::t_c8e9402de66790 20,34-41,43,45,52-65
+core/local-service/src/native_process/tests.rs
+  s_bdef2f8771e006::t_fc2bbf05906177 86-96,108-115
+  s_bdef2f8771e006::t_f5f20b11782751 97-107
+  s_bdef2f8771e006::t_a20f981de61c2f 85
+core/host/src/browser_service/provider.rs
+  s_bdef2f8771e006::t_27f59a24c32a9c 547,552-558
+  s_bdef2f8771e006::t_cbfeed67908837 536,538-539,541,546,548-551,559-561
+core/host/src/server.rs
+  s_bdef2f8771e006::t_c8e9402de66790 1349,1367
+core/service-host/src/launcher.rs
+  s_bdef2f8771e006::t_bd9ff257f3f624 2-3,1215-1217,1240-1250
+core/host/src/loopback.rs
+  s_bdef2f8771e006::t_c8e9402de66790 1264-1265
+core/config/src/file.rs
+  s_bdef2f8771e006::t_40cd8609c50120 76-82,92,138
+core/config/src/models.rs
+  s_bdef2f8771e006::t_40cd8609c50120 354-356,359-360,363-373,376-377
+  s_bdef2f8771e006::t_b63e2478717323 374-375
+core/service-host/src/launcher/events.rs
+  s_bdef2f8771e006::t_857674ef4fc932 1-40,46-47,52-63,78-98,102-104,109,114-116
+  s_bdef2f8771e006::t_cbfeed67908837 41-45,64-77,99-101,105-108,110-113
+  s_bdef2f8771e006::t_9cb63944ec1a11 48
+  s_bdef2f8771e006::t_b63e2478717323 49-51
+core/host/src/browser_service/session.rs
+  s_bdef2f8771e006::t_c8e9402de66790 128-131
+core/server/src/model_configuration.rs
+  s_bdef2f8771e006::t_40cd8609c50120 358-366,403-409
+  s_bdef2f8771e006::t_b63e2478717323 353
+  s_bdef2f8771e006::t_319d523adb0d81 410
+core/config/tests/loading.rs
+  s_bdef2f8771e006::t_725c00bb97dc61 2146-2182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "27e01d0869c6be38090f1c82c18aae71e033778a",
+  "prompts": {},
+  "sessions": {
+    "s_bdef2f8771e006": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2869f-2dc6-7c51-95bd-828e1530324c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27f59a24c32a9c": 1,
+    "t_40cd8609c50120": 1,
+    "t_857674ef4fc932": 1,
+    "t_9cb63944ec1a11": 1,
+    "t_b63e2478717323": 1,
+    "t_b92dda1847c9c4": 1,
+    "t_bd9ff257f3f624": 1,
+    "t_c8e9402de66790": 1,
+    "t_cbfeed67908837": 1,
+    "t_f5f20b11782751": 1,
+    "t_fc2bbf05906177": 1
+  }
+}

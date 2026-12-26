@@ -1,0 +1,44 @@
+clients/nsh/ext/areal-nsh-native/src/auth/handoff.rs
+  s_3cb80580f50b95::t_1e800dcb029269 359-362
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_3cb80580f50b95::t_26bd0baaa50a88 521
+  s_3cb80580f50b95::t_8ce99b9af919fe 154-197,523,528,532
+  s_3cb80580f50b95::t_1e800dcb029269 529-531
+core/host/src/scoped_surface.rs
+  s_3cb80580f50b95::t_b9cea52de6f258 439-448
+  s_3cb80580f50b95::t_a8d853c12e1924 26,65,96,101-108,150,227-237,259-260
+  s_3cb80580f50b95::t_74aa5df9a50bdf 261-267,449-452,461-465
+core/host/src/loopback.rs
+  s_3cb80580f50b95::t_6f5e8415fcc2fd 816,906-907,1285
+core/host/src/loopback_tests.rs
+  s_3cb80580f50b95::t_90f63319d75f82 405-414
+clients/nsh/App.tsx
+  s_3cb80580f50b95::t_fe60d8ad12c208 13,19
+  s_3cb80580f50b95::t_26bd0baaa50a88 14-15,17-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "455c51d85787aac6f67e7e11747910316ad3b203",
+  "prompts": {},
+  "sessions": {
+    "s_3cb80580f50b95": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a290cf-1837-7d93-8c7b-78e9fd697c85",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1e800dcb029269": 1,
+    "t_26bd0baaa50a88": 1,
+    "t_6f5e8415fcc2fd": 1,
+    "t_8ce99b9af919fe": 1,
+    "t_90f63319d75f82": 1,
+    "t_a8d853c12e1924": 1,
+    "t_b9cea52de6f258": 1,
+    "t_fe60d8ad12c208": 1
+  }
+}

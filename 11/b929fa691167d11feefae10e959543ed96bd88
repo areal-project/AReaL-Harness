@@ -1,0 +1,98 @@
+core/config/src/lib.rs
+  s_df3846b25548fd::t_52326418bfe09b 17-18
+clients/cli/src/acp/protocol.rs
+  s_df3846b25548fd::t_0185b87ffe32f1 139-140,142,144-146,161-163,165,170,1419,1425-1429,1441,1455
+  s_df3846b25548fd::t_7846cf919c32a3 141,164
+core/server/src/lib.rs
+  s_df3846b25548fd::t_52326418bfe09b 145-146,148-155,162,219,222-224,226,281,305-310,361
+  s_df3846b25548fd::t_f3a7473fe28ff4 225,360,362
+clients/cli/src/acp/server.rs
+  s_df3846b25548fd::t_0185b87ffe32f1 453
+clients/cli/src/acp/setup.rs
+  s_df3846b25548fd::t_2806be75581580 25,34-35,37-41,45-46,80,112-116
+  s_df3846b25548fd::t_0185b87ffe32f1 15,23,31,42-44,49-50,53-61,63-64,66-70
+clients/cli/src/models.rs
+  s_df3846b25548fd::t_0185b87ffe32f1 215,246
+  s_df3846b25548fd::t_2806be75581580 3-4,7,35,86-87,99,114-115,128,134-135,200-201,203-204,211-214,216,227,234,238-245,257-260,262-263,266,269-276,278-281,330,375,402,433-434,449-450,452-453
+  s_df3846b25548fd::t_09dad287d5d22c 205-208,210,282,451
+clients/cli/src/acp/mod.rs
+  s_df3846b25548fd::t_0185b87ffe32f1 44-45,47
+  s_df3846b25548fd::t_29dd2d299c4a30 46
+Makefile
+  s_df3846b25548fd::t_d9280b0b0e6ecf 280-282
+core/host/src/vault.rs
+  s_df3846b25548fd::t_ccced164077969 100-102,104-107,109-112
+  s_df3846b25548fd::t_52326418bfe09b 864,876-888
+  s_df3846b25548fd::t_b4e5e4c0fd1f3c 103,108
+clients/cli/tests/config.rs
+  s_df3846b25548fd::t_0185b87ffe32f1 527-528,533-534,561-583,585-610,612-617,619-620
+  s_df3846b25548fd::t_5c1bad1f8abf7c 504-526,529-532,535-560,584,611,618,621-622
+core/host/src/migration/bindings.rs
+  s_df3846b25548fd::t_ccced164077969 1-3,5-49,51,53-58,60-61,63-66,68-88,90-93,95-96,98-100,102-111,113-130
+  s_df3846b25548fd::t_876b03ab35e221 4,50,52,59,62,67,89,94,97,101,112
+scripts/credential-diagnostics-smoke.mjs
+  s_df3846b25548fd::t_d9280b0b0e6ecf 1-29,35-36,40-41,45-55,57-71,93-99,101-125
+  s_df3846b25548fd::t_88bd30f1524451 37-39,42,44,72-92
+  s_df3846b25548fd::t_52b81a4c0dc67d 30-34,43,56,100
+core/host/src/migration.rs
+  s_df3846b25548fd::t_ccced164077969 20-21,250,2239-2246,2248-2249
+  s_df3846b25548fd::t_52326418bfe09b 257-260,267,2016-2023,2030
+  s_df3846b25548fd::t_6592d621b6436c 2247,2662-2683
+core/config/src/resolve.rs
+  s_df3846b25548fd::t_52326418bfe09b 691-697
+clients/cli/src/main.rs
+  s_df3846b25548fd::t_0185b87ffe32f1 255
+  s_df3846b25548fd::t_2806be75581580 305
+  s_df3846b25548fd::t_0e7730e0f097a3 304,306
+clients/cli/tests/acp_conformance.rs
+  s_df3846b25548fd::t_25408eb3c9bf6a 272-280,299-302,304,308,312,333
+clients/cli/src/local.rs
+  s_df3846b25548fd::t_f06744e4a4aebd 281
+clients/cli/src/rpc.rs
+  s_df3846b25548fd::t_802fa9a6bb29e0 265-273
+clients/cli/src/run.rs
+  s_df3846b25548fd::t_7753516beae8f0 436-441,531-533
+clients/cli/src/run_tests.rs
+  s_df3846b25548fd::t_c3a257102b0195 598-616
+core/engine/src/desktop/catalog.rs
+  s_df3846b25548fd::t_28ac196ddb0ada 711-712
+core/engine/src/model.rs
+  s_df3846b25548fd::t_755e77c4bce736 2166-2188,2207-2208
+core/host/src/launch.rs
+  s_df3846b25548fd::t_199af3543c87af 72,75-80,98-108,1259,1262,1274-1281
+core/host/src/lib.rs
+  s_df3846b25548fd::t_000a617a6b1373 32
+core/host/src/server.rs
+  s_df3846b25548fd::t_a2708abf37dd81 310-311,320-321,382,389-390,2187-2192,3513-3520,3552-3562,3570-3573,3575,3597-3598,3600-3605,3614,3628,3645,3689-3699,3717-3725,3867-3871
+core/host/src/vault_liveness_tests.rs
+  s_df3846b25548fd::t_42bf5cdb14fadc 390-443
+docs/guides/cli-tui.en.md
+  s_df3846b25548fd::t_2fceda7ce5a20e 239,245-246
+docs/guides/cli-tui.md
+  s_df3846b25548fd::t_4aea5066d7b87c 239,245-246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "11b929fa691167d11feefae10e959543ed96bd88",
+  "prompts": {},
+  "sessions": {
+    "s_df3846b25548fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d28-1e1b-76b1-8d5d-ec366a3fe438",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0185b87ffe32f1": 1,
+    "t_25408eb3c9bf6a": 1,
+    "t_2806be75581580": 1,
+    "t_52326418bfe09b": 1,
+    "t_88bd30f1524451": 1,
+    "t_ccced164077969": 1,
+    "t_d9280b0b0e6ecf": 1
+  }
+}

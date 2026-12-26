@@ -1,0 +1,57 @@
+scripts/set-version.py
+  s_0ef3e6a6aae079::t_bc20cb0e84722e 7,13-17,35-63,80-85,88-97,109-111,118-122
+scripts/tests/test_release.py
+  s_0ef3e6a6aae079::t_138bb60c3b04bc 265-266,272-273,276-285,291,301,306-326,330,332,336-337
+  s_0ef3e6a6aae079::t_c54b0daf6bdc0d 327-329
+  s_0ef3e6a6aae079::t_391edd38c11e59 338
+docs/development/guardrails.md
+  s_0ef3e6a6aae079::t_9fee6517083b5f 38
+docs/development/releasing.en.md
+  s_0ef3e6a6aae079::t_cbe7cf96127ea4 81
+scripts/tests/test_ci_contracts.py
+  s_0ef3e6a6aae079::t_5e80fd4a388884 66-68
+  s_7d098ace440815::t_e35490d0bfaba5 69
+docs/development/releasing.md
+  s_0ef3e6a6aae079::t_eee48600fceb76 86
+docs/development/guardrails.en.md
+  s_0ef3e6a6aae079::t_cf7f13f3bbe1fb 38
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_0ef3e6a6aae079::t_49692f8a569ef7 69,99
+clients/nsh/verification/Cargo.lock
+  s_0ef3e6a6aae079::t_05e9ec252ed0d9 128,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e43d14b87af4e328fcc2f1d678942a2e6db32d49",
+  "prompts": {},
+  "sessions": {
+    "s_0ef3e6a6aae079": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "aa311d1b-30bb-441e-8da4-f632dcde5c94",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_7d098ace440815": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1d5-44fc-75a3-8a8a-d04262ffb7a0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_138bb60c3b04bc": 1,
+    "t_5e80fd4a388884": 1,
+    "t_8989800638ad4b": 1,
+    "t_9fee6517083b5f": 1,
+    "t_bc20cb0e84722e": 1,
+    "t_c54b0daf6bdc0d": 1,
+    "t_cbe7cf96127ea4": 1,
+    "t_cf7f13f3bbe1fb": 1,
+    "t_eee48600fceb76": 1
+  }
+}

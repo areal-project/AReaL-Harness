@@ -1,0 +1,59 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_351ce601077be9::t_df92ee8a0eab9c 2452,2456
+clients/nsh/shared/i18n.ts
+  s_351ce601077be9::t_e83e8a49ebc100 287
+clients/nsh/features/chat/hostMedia.ts
+  s_351ce601077be9::t_0732b8cdaec0f6 1-98
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_351ce601077be9::t_fd5e156e1a2d48 22,689,700,703,727,730
+  s_351ce601077be9::t_8e6832276cb6f6 3-4,21,23-27,197,297,377,685,688,690-692,701-702,711-718,728-729,768
+clients/nsh/app-shell/windowLifecycle.ts
+  s_351ce601077be9::t_e9844bb8fe20a3 1-72
+clients/nsh/scripts/sync-nsh-tokens.mjs
+  s_351ce601077be9::t_10438187336291 258
+  s_351ce601077be9::t_c1ef6781d56a0f 250
+clients/nsh/App.tsx
+  s_351ce601077be9::t_eb392b7f448163 1,6,22-28,43-47
+clients/nsh/features/chat/DecisionCards.tsx
+  s_351ce601077be9::t_863cdb6fe834c2 33-34,241,249,262-263
+clients/nsh/features/sidebar/index.ts
+  s_351ce601077be9::t_d3840822f1f5dd 3,53-64,70-74,107
+clients/nsh/theme.json
+  s_351ce601077be9::t_506eaf72d4ec36 263,350,358,372
+clients/nsh/ui-kit/tokens.ts
+  s_351ce601077be9::t_506eaf72d4ec36 346,354
+clients/nsh/ui-kit/design.ts
+  s_351ce601077be9::t_ff6b3347798f47 5,117,121,124,188
+  s_351ce601077be9::t_ec014685294645 125
+  s_351ce601077be9::t_a65dd41f47aade 2,112-116,118-120,122-123,126-129,136,141,146,150,152,158,171-178,183-187,189-200
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_351ce601077be9::t_61940ac2553877 5,40,176,250,253
+  s_351ce601077be9::t_aea32ab5f4eca0 254
+clients/nsh/features/sidebar/projectLabels.ts
+  s_351ce601077be9::t_0cd925522e5c2d 1-64
+clients/nsh/features/chat/AttachmentPreview.tsx
+  s_351ce601077be9::t_15e200681a47b7 7,322,328,331
+  s_351ce601077be9::t_a2e31f396ca477 354
+  s_351ce601077be9::t_3a4a9758fcf7b2 6,15,28-30,45-58,64-89,95,125,164,320-321,323-327,329-330,332-353,355
+  s_351ce601077be9::t_2aba698930b17a 356-358
+clients/nsh/features/chat/Transcript.tsx
+  s_351ce601077be9::t_65a5096ea25022 157-158
+  s_351ce601077be9::t_a51fa86b2ca117 894,1103
+  s_351ce601077be9::t_a84d631efe5b9a 3,16-26,151-156,159-168,1250-1252,1255-1282,1284-1287,1290-1305,1319-1320,1570-1576,1578,1592-1593,1596-1601,1633,1639,1657-1668
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "6d336935401849f8d6af8d0d9c5ddda71fc1ce38",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

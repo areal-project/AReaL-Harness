@@ -1,0 +1,65 @@
+clients/gui/scripts/support/layout-physics.test.mjs
+  s_e59c03ce3ef529::t_4e37294f42f7f0 149,291-292,294,372-380
+  s_e59c03ce3ef529::t_bd4290446b46a8 381-382
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_e59c03ce3ef529::t_56f286ea2b6032 243-346,348-384,387-389,391-395,397-398,400
+  s_e59c03ce3ef529::t_c5777c25f73c72 13-15,347,385-386,390,396
+clients/gui/scripts/journey-manifest.json
+  s_e59c03ce3ef529::t_56f286ea2b6032 282-313
+scripts/tests/test_pre_review.py
+  s_e59c03ce3ef529::t_02ae0fdd311378 179-189,197
+docs/development/guardrails.en.md
+  s_e59c03ce3ef529::t_02ae0fdd311378 28
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_e59c03ce3ef529::t_257288988f54dc 283,294-295,308
+  s_e59c03ce3ef529::t_ae591f5963c770 11-14,287-288
+  s_e59c03ce3ef529::t_a6f09a802998ba 1,26,28,31-36,205,212-213,234-237,273-274,285-286,289-293,353,428-429
+scripts/tests/test_ci_scope.py
+  s_e59c03ce3ef529::t_56f286ea2b6032 54-57,64-74,83-97
+  s_e59c03ce3ef529::t_02ae0fdd311378 75-82
+clients/gui/scripts/support/cockpit/test-fixtures/shell-side-pane.mts
+  s_e59c03ce3ef529::t_ae591f5963c770 154-161
+  s_e59c03ce3ef529::t_2b498537869af6 1-153,162-305
+docs/development/guardrails.md
+  s_e59c03ce3ef529::t_02ae0fdd311378 28
+scripts/tests/test_architecture_journeys.py
+  s_e59c03ce3ef529::t_56f286ea2b6032 773
+  s_e59c03ce3ef529::t_02ae0fdd311378 779-782
+clients/gui/package.json
+  s_e59c03ce3ef529::t_5ff30c0c34c9fe 214
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_e59c03ce3ef529::t_c55dc5b7dca3aa 25
+clients/gui/scripts/support/cockpit/test-fixtures/cli.mts
+  s_e59c03ce3ef529::t_dce8e0090799d2 1,28-41,65
+clients/gui/scripts/support/layout-physics.mjs
+  s_e59c03ce3ef529::t_76d1461f403885 98,222-225,228-233
+clients/gui/scripts/test-manifest.json
+  s_e59c03ce3ef529::t_4ffa156c165c39 1261-1268
+scripts/ci-scope.py
+  s_e59c03ce3ef529::t_f55acb42a4961a 261-267
+scripts/pre-review.py
+  s_e59c03ce3ef529::t_093682c73aef5a 217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "484ee6c7618cd52b21a5dad6db16137fc41ea57b",
+  "prompts": {},
+  "sessions": {
+    "s_e59c03ce3ef529": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2829e-cdf0-7dd1-b732-be8ed9f43273",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02ae0fdd311378": 1,
+    "t_257288988f54dc": 1,
+    "t_4e37294f42f7f0": 1,
+    "t_56f286ea2b6032": 1,
+    "t_ae591f5963c770": 1
+  }
+}

@@ -1,0 +1,105 @@
+clients/nsh/components/settings-kit/InlinePathField.tsx
+  s_4ef40d1635a1af::t_55b5384b6f7d2d 1-55
+clients/nsh/components/settings-kit/RunStatusBadge.tsx
+  s_4ef40d1635a1af::t_7698ea11928c49 1-35
+clients/nsh/components/settings-kit/SPEC.md
+  s_4ef40d1635a1af::t_57259f9c4225ba 1-164
+clients/nsh/components/settings-kit/SettingsGroup.tsx
+  s_4ef40d1635a1af::t_7b37eda05e2d5e 1-86
+clients/nsh/components/settings-kit/SettingsKitGallery.tsx
+  s_31b45e3cea50a7::t_43a227e1f8e443 1-197
+clients/nsh/components/settings-kit/SettingsNotice.tsx
+  s_4ef40d1635a1af::t_a636021e0ed7c9 1-71
+clients/nsh/components/settings-kit/SettingsRow.tsx
+  s_4ef40d1635a1af::t_1227826db89bb2 1-86
+clients/nsh/components/settings-kit/SettingsShell.tsx
+  s_4ef40d1635a1af::t_4881ef72321520 1-185
+clients/nsh/components/settings-kit/TaskDetailSheet.tsx
+  s_4ef40d1635a1af::t_282cb3b8d17aba 1-56
+clients/nsh/components/settings-kit/TaskListRow.tsx
+  s_4ef40d1635a1af::t_94235adc76807b 1-148
+clients/nsh/components/settings-kit/index.ts
+  s_4ef40d1635a1af::t_b5b9e7332202a6 1-17
+clients/nsh/components/settings-kit/types.ts
+  s_4ef40d1635a1af::t_9bb674c6cb1c32 1-42
+clients/nsh/features/chat/types.ts
+  s_4ef40d1635a1af::t_953f881e8867f7 26-28,306-307,310-331,372-381
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_4ef40d1635a1af::t_50e4bb26121487 1-283
+clients/nsh/features/settings/index.ts
+  s_4ef40d1635a1af::t_219b71d6946ed8 1-25
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_28fad53e2e8343::t_2c49484bbcd37f 1-848
+clients/nsh/features/settings/pages/ModelsAndWorktreePages.tsx
+  s_28fad53e2e8343::t_651d08c593c7e0 1-652
+clients/nsh/features/settings/settingsController.ts
+  s_4ef40d1635a1af::t_cdd0c6a3e57efc 1-243
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_28fad53e2e8343::t_7852cbf3e1e2cc 1-816
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_4ef40d1635a1af::t_14634e5110c666 1-271
+clients/nsh/features/tasks/copy.ts
+  s_4ef40d1635a1af::t_4a03533c218962 1-212
+clients/nsh/features/tasks/index.ts
+  s_4ef40d1635a1af::t_84a10278c9d07f 1-26
+clients/nsh/features/tasks/tasksController.ts
+  s_28fad53e2e8343::t_a33825a5ba2b0a 1-631
+clients/nsh/nsh.json
+  s_4ef40d1635a1af::t_a3aa1efb168f25 38-39
+clients/nsh/scripts/logic-tests.txt
+  s_28fad53e2e8343::t_5ac6f51b43185f 9
+clients/nsh/scripts/smoke.sh
+  s_28fad53e2e8343::t_86dcae6cef5f4a 107-108
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_4ef40d1635a1af::t_9ac5e94bbd61ca 1659
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_28fad53e2e8343::t_78a9359428a6f8 1-207
+clients/nsh/tests/visual/ProdNativeSettingsModelsApp.tsx
+  s_4ef40d1635a1af::t_32dbbfba41c181 1-3
+clients/nsh/tests/visual/ProdNativeSettingsWorktreeApp.tsx
+  s_4ef40d1635a1af::t_37c6f676c97c82 1-3
+clients/nsh/tests/visual/ProdNativeTasksApp.tsx
+  s_4ef40d1635a1af::t_4a8ee772ddb03d 1-3
+clients/nsh/tests/visual/ProdSettingsKitGalleryApp.tsx
+  s_4ef40d1635a1af::t_c04e851935079b 1-15
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_4ef40d1635a1af::t_253fb44634be9c 759-829
+clients/nsh/transports/localHostTransport.ts
+  s_4ef40d1635a1af::t_5773f30973dd9c 30-33,1156,1260-1283,1311-1313,1626,1637-1638,1857-2040
+clients/nsh/verification/verify.sh
+  s_4ef40d1635a1af::t_47482c5ae79439 18
+clients/nsh/verification/visual.mjs
+  s_4ef40d1635a1af::t_628e7fa8d91774 44-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "2c819db0f364a0c59ed873e29587b58a6cc72516",
+  "prompts": {},
+  "sessions": {
+    "s_28fad53e2e8343": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2976f-a958-7b10-870e-ae9a40d34eba",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_31b45e3cea50a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29777-853d-7080-a530-802bd9ceec65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_4ef40d1635a1af": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29733-482f-7922-b09a-15bc69a713d6",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

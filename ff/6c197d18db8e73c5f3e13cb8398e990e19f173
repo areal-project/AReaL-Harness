@@ -1,0 +1,78 @@
+scripts/ci-scope.py
+  s_bc118fbcbbc19d::t_176bcf35109879 1345
+.config/nextest.toml
+  s_bc118fbcbbc19d::t_77ec45723813d2 15-17
+scripts/check-changed.py
+  s_bc118fbcbbc19d::t_176bcf35109879 185
+  s_bc118fbcbbc19d::t_77ec45723813d2 7,25,104-120,125-127,132-182,207,231-232
+  s_bc118fbcbbc19d::t_698c818145d1eb 121-124,128-131,186,235-237
+Makefile
+  s_bc118fbcbbc19d::t_77ec45723813d2 10-11,91,94,97,108,304,317-320,353,356,359,395
+scripts/pre-review.py
+  s_bc118fbcbbc19d::t_176bcf35109879 160,163-177,179-186
+  s_bc118fbcbbc19d::t_fda90a36279f42 161-162
+  s_bc118fbcbbc19d::t_38699f71e697dc 178
+.agents/scripts/with-ci-env.sh
+  s_bc118fbcbbc19d::t_77ec45723813d2 1-120
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 41,878-913
+  s_bc118fbcbbc19d::t_4811ef6126ef82 914
+.github/workflows/website.yml
+  s_bc118fbcbbc19d::t_176bcf35109879 6-7,13-14
+scripts/tests/test_pre_review.py
+  s_bc118fbcbbc19d::t_fda90a36279f42 99
+  s_bc118fbcbbc19d::t_176bcf35109879 49-52,97-98,100-102,104
+  s_bc118fbcbbc19d::t_257dcb7244568e 103
+scripts/tests/test_ci_contracts.py
+  s_bc118fbcbbc19d::t_176bcf35109879 39-47,52-62,64-65
+  s_bc118fbcbbc19d::t_fda90a36279f42 48-51,297
+  s_bc118fbcbbc19d::t_c2693415bf5cb9 63,249-296,298-308
+clients/gui/renderer/test-fixtures/host-protocol-frame.ts
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 1-17,19-43
+  s_bc118fbcbbc19d::t_5a69cce1704559 18
+scripts/tests/test_fault_isolation_gates.py
+  s_bc118fbcbbc19d::t_176bcf35109879 4,102-107
+clients/gui/oxlint-plugin-areal/rules/no-silent-catch-fallback.ts
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 6-163,167
+  s_bc118fbcbbc19d::t_a84825169a773e 1-5,164-166,168
+clients/gui/renderer/src/host-workbench.test.ts
+  s_bc118fbcbbc19d::t_db94e17b8ac9df 1,710-733,779
+.agents/skills/areal-ui-critique
+  s_bc118fbcbbc19d::t_f0dceb738687b4 1
+.agents/skills/areal-ui-guide
+  s_bc118fbcbbc19d::t_de867bd9e84302 1
+clients/gui/oxlint-plugin-areal/index.ts
+  s_bc118fbcbbc19d::t_cde4d830bbddf1 1,26
+clients/gui/vite.config.mts
+  s_bc118fbcbbc19d::t_e133ea56ecacce 20
+docs/development/browser-acceptance.en.md
+  s_bc118fbcbbc19d::t_9d2c43bf9052c5 1-58
+docs/development/browser-acceptance.md
+  s_bc118fbcbbc19d::t_90d173f1387c88 1-58
+docs/development/guardrails.en.md
+  s_bc118fbcbbc19d::t_b9749c523668b5 7-58
+docs/development/guardrails.md
+  s_bc118fbcbbc19d::t_a755dc7c686425 7-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "ff6c197d18db8e73c5f3e13cb8398e990e19f173",
+  "prompts": {},
+  "sessions": {
+    "s_bc118fbcbbc19d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e0f-dad1-7c51-bb31-b4ff70106cd5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_176bcf35109879": 1,
+    "t_77ec45723813d2": 1,
+    "t_db94e17b8ac9df": 1,
+    "t_fda90a36279f42": 1
+  }
+}

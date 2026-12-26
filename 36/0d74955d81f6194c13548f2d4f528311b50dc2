@@ -1,0 +1,39 @@
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_0c5206ae179bac::t_cbc6b6b582a958 124,158-165,456-457,686-692,696-697,706-723,725-729,731-737,739-742,745-748,752,765-767,772
+  s_0c5206ae179bac::t_361973078fa89f 684,695,698-701,705,744,754-762,764
+  s_0c5206ae179bac::t_6782081458f5b1 2,693-694,702-704,724,730,738,743,749-751,753,763,768-771,1177-1180
+clients/gui/packages/ui/src/components/tabs/tabs.tsx
+  s_0c5206ae179bac::t_33659ff8580169 27,31,33
+clients/gui/renderer/src/app-shell/SidePaneTabTrigger.tsx
+  s_0c5206ae179bac::t_95782245a63086 127
+clients/gui/scripts/conversation-native.mjs
+  s_0c5206ae179bac::t_06031750756c00 1,20-38
+clients/gui/scripts/migration-smoke.mjs
+  s_0c5206ae179bac::t_3e20ba5a797cca 18,33-37,137-141,1618-1645
+core/host/src/schedule_connection.rs
+  s_0c5206ae179bac::t_355ae2315d0435 193-201,294-296
+core/host/src/schedules.rs
+  s_0c5206ae179bac::t_dd527b1731524c 78-84
+core/host/src/workbench_route_tests.rs
+  s_0c5206ae179bac::t_c0b6d6e1ac9813 4307,4340-4343,4353,4364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "360d74955d81f6194c13548f2d4f528311b50dc2",
+  "prompts": {},
+  "sessions": {
+    "s_0c5206ae179bac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28203-11b0-7141-9794-a0bb547d0ec3",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_361973078fa89f": 2,
+    "t_cbc6b6b582a958": 2
+  }
+}

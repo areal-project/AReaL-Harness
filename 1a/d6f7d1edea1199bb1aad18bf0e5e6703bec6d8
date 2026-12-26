@@ -1,0 +1,32 @@
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_2d239aa1eaba65::t_63446c59aa1c11 678
+  s_2d239aa1eaba65::t_fe171dfbec4b7a 639,641-645,655,658-677,679-689
+clients/gui/scripts/send-admission-smoke.mjs
+  s_2d239aa1eaba65::t_ce5b8e0e39d4cb 55,63-65,330-333,339-345,348-351,356,363,374-403,425-428,430-436,438,445-446
+clients/gui/scripts/composer-smoothness-bench.mjs
+  s_2d239aa1eaba65::t_472211d6e84949 24,84-94,394-395,399,410,474-475,477,526-527,577,580-581,600-602,605-606,608,616-617,620-623,627-642,648-654,656,659,662,664,674,678-686,689-690,699,701-705,707,715,717-724,727-739,741-762,764-789,791-795,799-829,831,833-874,938,944-972,977-981,987,989-995,1010-1011,1026-1027,1055-1056,1138,1164-1168,1317,1359-1363,1367,1370-1376,1380,1383-1385,1389,1394-1398,1401-1405
+  s_2d239aa1eaba65::t_84dd9cd36c95e7 618-619,796-798,973-976,1364-1366,1377-1379,1386-1388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1ad6f7d1edea1199bb1aad18bf0e5e6703bec6d8",
+  "prompts": {},
+  "sessions": {
+    "s_2d239aa1eaba65": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "0c2b2ca8-c97a-484b-bdd5-9331acb982c3",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_472211d6e84949": 1,
+    "t_63446c59aa1c11": 1,
+    "t_84dd9cd36c95e7": 1,
+    "t_ce5b8e0e39d4cb": 1,
+    "t_fe171dfbec4b7a": 1
+  }
+}

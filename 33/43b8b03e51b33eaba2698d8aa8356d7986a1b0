@@ -1,0 +1,23 @@
+docs/guides/configuration.md
+  s_4063e356dfec40::t_33f222b3c9541a 672-675
+docs/guides/configuration.en.md
+  s_4063e356dfec40::t_33f222b3c9541a 672-675
+examples/tool-profiles/arena-model-menus.toml
+  s_4063e356dfec40::t_33f222b3c9541a 1-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "3343b8b03e51b33eaba2698d8aa8356d7986a1b0",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}
