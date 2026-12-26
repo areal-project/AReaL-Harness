@@ -146,6 +146,6 @@ Linux 完整包仍在 Ubuntu 22.04 / glibc 2.35 原生构建并执行安装器�
 
 `pnpm --dir clients/gui run dist:local --output /absolute/new-app` 默认只构建精简应用，不下载 Chromium。仅本机应用测试可加 `--bundle-browser`。未提供可信介质的开发构建不启用外部运行时。用 `package-evidence.json` 中的 sizes 估算压缩大小，发行 DMG 仍须满足 250 MiB 硬上限。
 
-发行构建设置 `AREAL_BROWSER_RUNTIME_DIR` 和 `AREAL_BROWSER_PUBLIC_KEY_FILE`，并选择一种下载方式。设置 `AREAL_BROWSER_RUNTIME_MIRROR` 时，镜像目录必须提供 `areal-browser-runtime-v1.json` 和 `AReaL-Browser-Runtime-macos-arm64.dmg`。若两个文件分别托管，同时设置 `AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL` 和 `AREAL_BROWSER_RUNTIME_ARCHIVE_URL`，并取消镜像变量。所有地址必须是无用户信息、查询串和片段的 HTTPS 直链，不允许重定向。
+发行构建设置 `AREAL_BROWSER_RUNTIME_DIR` 和 `AREAL_BROWSER_PUBLIC_KEY_FILE`，并选择一种下载方式。设置 `AREAL_BROWSER_RUNTIME_MIRROR` 时，镜像目录必须提供 `areal-browser-runtime-v1.json` 和 `AReaL-Browser-Runtime-macos-arm64.dmg`。若两个文件分别托管，同时设置 `AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL` 和 `AREAL_BROWSER_RUNTIME_ARCHIVE_URL`，并取消镜像变量。配置地址必须使用 HTTPS 且不含用户信息、查询串和片段。浏览器介质下载最多跟随五次 HTTPS 重定向，允许 CDN 签名查询串，每跳均拒绝用户信息和片段。
 
 桌面打包验证签名后自动设置固定值。独立 CLI 构建前导出 `AREAL_BROWSER_RUNTIME_PIN="$(python3 scripts/package.py --browser-runtime-pin)"` 并使用相同下载配置。核对桌面和 Host 的描述符摘要，先发布运行时再推广客户端。临时密钥签名的本机样本不能发行。
