@@ -145,7 +145,7 @@ impl Host {
 
     pub(super) fn hold_exit(&self) -> Result<()> {
         if let Some(inventory) = self.inventory()? {
-            self.registry.vault.idle()?;
+            self.registry.vault.drained()?;
             let mut held = self.stop_admission.fences.borrow_mut();
             if held.is_empty() {
                 *held = inventory.hold_all(&self.home)?;
@@ -205,16 +205,31 @@ impl Host {
         current: &str,
         record: &Operation,
         target: &Value,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         use areal_local_service::retirement::{
             RetirementLocks, process_gone, verify_cutover_registry,
         };
-        let project = target["projectId"].as_str().context("missing target")?;
+        let Some(project) = target["projectId"].as_str() else {
+            return Ok(false);
+        };
         let r = &record.receipt;
+        if r["state"] != "admissionUnknown" || !self.previous_generation_stop(r) {
+            return Ok(false);
+        }
+        // 只有已确认的旧路径目标才报告退役故障。找不到可信路由时仍由原停止回执阻塞。
+        let route = crate::workbench_cutover::routes(&self.home)
+            .ok()
+            .and_then(|mut routes| routes.remove(project))
+            .filter(|(old, new)| {
+                let old_id = Self::service_id(old);
+                target["serviceId"] == old_id && old_id != Self::service_id(new)
+            });
+        // 已取证的目标仍须在原门内处理，冷启动不能沿用失效的退役证据。
+        if route.is_none() && !self.remapped_stop_retired(record, target)? {
+            return Ok(false);
+        }
         ensure!(
-            self.previous_generation_stop(r)
-                && r["state"] == "admissionUnknown"
-                && record.evidence["schedulingIntentPending"] != true
+            record.evidence["schedulingIntentPending"] != true
                 && matches!(target["dispatch"].as_str(), Some("started" | "notStarted"))
                 && target["requestId"]
                     .as_str()
@@ -240,17 +255,16 @@ impl Host {
                     service.owner.as_ref() == Some(&self.owner()) && service.state == State::Ready
                 })
             {
-                return Ok(());
+                return Ok(true);
             }
             slot.retired_stop_targets.remove(&key);
             key
         };
-        let (old, new) = crate::workbench_cutover::routes(&self.home)?
-            .remove(project)
-            .context("missing committed route")?;
+        let Some((old, new)) = route else {
+            return Ok(false);
+        };
         let old_id = Self::service_id(&old);
         let new_id = Self::service_id(&new);
-        ensure!(old_id != new_id && target["serviceId"] == old_id);
         let inv = self.inventory()?.context("missing inventory")?;
         let mut slots = self.slots.borrow_mut();
         let slot = slots.get_mut(project).context("missing project")?;
@@ -272,7 +286,7 @@ impl Host {
         );
         // 旧锁不能由已迁移的清单代证。新旧两组锁同时持有时才可解除这一项的阻塞。
         let old_dir = storage::registry(&self.home, &old_id)?;
-        let old_locks = RetirementLocks::acquire_for_schedule(
+        let old_locks = RetirementLocks::acquire_for_remapped_stop(
             &old_dir,
             &old.data_dir,
             &old.workspace,
@@ -288,7 +302,7 @@ impl Host {
         }
         old_locks.verify()?;
         slot.retired_stop_targets.insert(key);
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn retired(&self, project: &str, record: &Operation) -> bool {

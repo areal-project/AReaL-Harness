@@ -340,14 +340,24 @@ impl Vault {
     }
 
     pub(crate) fn idle(&self) -> Result<()> {
-        if !self.worker
-            && (self.closing.load(Ordering::Acquire) || !self.flight.lock().unwrap().is_empty())
-        {
-            return Err(error(
-                "storageBusy",
-                "Host credential operation is still in progress",
-            ));
+        if self.worker {
+            return Ok(());
         }
+        self.check_idle(true)
+    }
+    // 退出交接发生在 close 之后。此时新准入必须保持关闭，但仍须核对在途凭据事务。
+    pub(crate) fn drained(&self) -> Result<()> {
+        self.check_idle(false)
+    }
+    fn check_idle(&self, require_open: bool) -> Result<()> {
+        ensure!(
+            (!require_open || !self.closing.load(Ordering::Acquire))
+                && self.flight.lock().unwrap().is_empty(),
+            error(
+                "storageBusy",
+                "Host credential operation is still in progress"
+            )
+        );
         Ok(())
     }
     fn slot_key(value: &Value) -> Result<String> {

@@ -104,6 +104,34 @@ impl Operation {
         Ok(())
     }
 
+    fn launch_generation(&self, reg: &ProjectRegistration, pins: &Value) -> Result<&str> {
+        let original = self.receipt["requestId"]
+            .as_str()
+            .context("missing dispatch ID")?;
+        let e = &self.evidence;
+        let handoff = &e["launchHandoff"];
+        let generation = handoff["serviceGeneration"]
+            .as_str()
+            .context("missing generation")?;
+        uuid::Uuid::parse_str(generation)?;
+        let mut components: BTreeMap<String, String> =
+            serde_json::from_value(e["components"].clone())?;
+        ensure!(
+            components.remove("model").is_some()
+                && components.contains_key("runtime")
+                && components.get("workspace")
+                    == Some(&storage::digest(&serde_json::to_vec(&reg.workspace)?))
+                && storage::digest(&serde_json::to_vec(&components)?) == e["fingerprint"]
+                && handoff["requestId"] == original
+                && handoff["owner"] == e["owner"]
+                && handoff["serviceId"] == e["serviceId"]
+                && handoff["fingerprint"] == e["fingerprint"]
+                && handoff["pins"] == *pins,
+            "unverified launch binding"
+        );
+        Ok(generation)
+    }
+
     pub(super) fn historical_owner(
         &self,
         id: &HostIdentity,
@@ -418,6 +446,65 @@ impl Host {
         Ok(Retirement::Verified)
     }
 
+    // 旧启动已获准，但清理发生在发布描述符之前。前任的停止记录只用于排除活进程，
+    // 本次退出还须在清单三锁下核对获准代际自己的清理证明，不能据此结算原操作。
+    pub(super) fn verify_unpublished_grant(
+        &self,
+        op: &Operation,
+        reg: &ProjectRegistration,
+    ) -> Result<()> {
+        use areal_local_service::retirement::{process_gone, verify_registry};
+        let e = &op.evidence;
+        let project = &reg.project_id;
+        ensure!(
+            op.historical_owner(&self.identity, reg).is_some()
+                && e["stage"] == "dispatchStarted"
+                && e["launchHandoff"]["state"] == "granted"
+                && e.get("continuousLaunch").is_none()
+                && e.get("restartRequestId").is_none()
+                && !self.schedules.has_request(project)
+                && !self.schedules.import_blocked(project)
+        );
+        wire::request_id(
+            op.receipt["requestId"]
+                .as_str()
+                .context("missing dispatch ID")?,
+        )?;
+        let _locks = self
+            .offline_project(project)
+            .context("project still owned")?;
+        let instance = Self::service_id(reg);
+        let dir = storage::registry(&self.home, &instance)?;
+        let pins = snapshot(&dir, &reg.data_dir, &reg.workspace)?;
+        let generation = op.launch_generation(reg, &pins)?;
+        let previous: Service = storage::read(&dir.join("service.json"))?;
+        storage::validate_service_directory(&previous, &instance)?;
+        ensure!(
+            json!(previous) == e["previousService"]
+                && previous.state == State::Stopped
+                && matches!(&previous.owner, Some(Owner::Host{host_id, ..}) if host_id == &self.identity.host_id)
+                && previous.identity.generation != generation
+                && process_gone(previous.host_pid)
+                && process_gone(previous.core_pid)
+        );
+        verify_registry(&dir, Some((&instance, &reg.data_dir, &reg.workspace)))?;
+        let proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json"))?;
+        ensure!(
+            proof.version == VERSION
+                && proof.cleanup_confirmed
+                && proof.identity.protocol_version == VERSION
+                && proof.identity.generation == generation
+                && proof.identity.service_id == instance
+                && proof.identity.data_dir == reg.data_dir
+                && proof.identity.workspace == reg.workspace
+                && e["fingerprint"] == proof.identity.config_fingerprint
+                && e["owner"] == json!(proof.owner)
+                && e["components"] == json!(proof.components)
+                && pins == snapshot(&dir, &reg.data_dir, &reg.workspace)?
+        );
+        Ok(())
+    }
+
     pub(super) fn verify_missing(
         &self,
         op: &Operation,
@@ -527,25 +614,7 @@ impl Host {
         if handoff.is_null() {
             return Ok(Retirement::Unconfirmed);
         }
-        let generation = handoff["serviceGeneration"]
-            .as_str()
-            .context("missing generation")?;
-        uuid::Uuid::parse_str(generation)?;
-        let mut components: BTreeMap<String, String> =
-            serde_json::from_value(e["components"].clone())?;
-        ensure!(
-            components.remove("model").is_some()
-                && components.contains_key("runtime")
-                && components.get("workspace")
-                    == Some(&storage::digest(&serde_json::to_vec(&reg.workspace)?))
-                && storage::digest(&serde_json::to_vec(&components)?) == e["fingerprint"]
-                && handoff["requestId"] == original
-                && handoff["owner"] == e["owner"]
-                && handoff["serviceId"] == e["serviceId"]
-                && handoff["fingerprint"] == e["fingerprint"]
-                && handoff["pins"] == locks.pins,
-            "unverified launch binding"
-        );
+        let generation = op.launch_generation(reg, &locks.pins)?;
         let proof = match handoff["state"].as_str() {
             Some("ungranted") => {
                 ensure!(

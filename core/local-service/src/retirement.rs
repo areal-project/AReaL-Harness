@@ -64,6 +64,17 @@ pub struct RetirementLocks {
     workspace: PathBuf,
     pub pins: Value,
     stopped_service: Option<String>,
+    check_data: fn(&Path) -> Result<()>,
+}
+
+// 旧桌面的数据目录受 umask 影响。只读核验原路径，不收窄权限，也不改变新目录的要求。
+fn check_remapped_data(data: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(data)?;
+    ensure!(
+        meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o7002 == 0,
+        "untrusted former data directory"
+    );
+    Ok(())
 }
 
 fn absent(path: &Path) -> Result<()> {
@@ -76,7 +87,7 @@ fn absent(path: &Path) -> Result<()> {
 
 impl RetirementLocks {
     pub fn acquire(registry: &Path, data: &Path, workspace: &Path) -> Result<Self> {
-        Self::acquire_inner(registry, data, workspace, None)
+        Self::acquire_inner(registry, data, workspace, None, storage::check_private_dir)
     }
     /// 调度切换允许服务在完全清理后保留同一绑定的停止证明。普通退役仍要求登记消失。
     pub fn acquire_for_schedule(
@@ -85,17 +96,38 @@ impl RetirementLocks {
         workspace: &Path,
         service_id: &str,
     ) -> Result<Self> {
-        Self::acquire_inner(registry, data, workspace, Some(service_id.to_owned()))
+        Self::acquire_inner(
+            registry,
+            data,
+            workspace,
+            Some(service_id.to_owned()),
+            storage::check_private_dir,
+        )
+    }
+    pub fn acquire_for_remapped_stop(
+        registry: &Path,
+        data: &Path,
+        workspace: &Path,
+        service_id: &str,
+    ) -> Result<Self> {
+        Self::acquire_inner(
+            registry,
+            data,
+            workspace,
+            Some(service_id.to_owned()),
+            check_remapped_data,
+        )
     }
     fn acquire_inner(
         registry: &Path,
         data: &Path,
         workspace: &Path,
         stopped_service: Option<String>,
+        check_data: fn(&Path) -> Result<()>,
     ) -> Result<Self> {
         let pins = snapshot(registry, data, workspace)?;
         storage::check_private_dir(registry)?;
-        storage::check_private_dir(data)?;
+        check_data(data)?;
         let mut files = Vec::new();
         for path in paths(registry, data) {
             let file = if path == data.join("owner.lock") {
@@ -114,6 +146,7 @@ impl RetirementLocks {
             workspace: workspace.into(),
             pins,
             stopped_service,
+            check_data,
         };
         held.verify()?;
         Ok(held)
@@ -121,7 +154,7 @@ impl RetirementLocks {
     pub fn verify(&self) -> Result<()> {
         let dir = &self.registry;
         storage::check_private_dir(dir)?;
-        storage::check_private_dir(&self.data)?;
+        (self.check_data)(&self.data)?;
         for (file, path) in &self.files {
             storage::check_lock_identity(file, path)?;
         }
@@ -330,5 +363,42 @@ async fn owner_lock_mode_0644_and_only_refused_sockets_allow_retirement() -> Res
     fs::rename(&socket, base.join("dead"))?;
     symlink(base.join("dead"), &socket)?;
     assert!(held.verify().is_err());
+    Ok(())
+}
+
+#[test]
+fn only_remapped_stop_accepts_readable_data_and_rechecks_mode() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir()?;
+    let base = root.path().canonicalize()?;
+    let dir = base.join("registry");
+    let data = base.join("data");
+    let workspace = base.join("workspace");
+    for path in [&dir, &data, &workspace] {
+        storage::private_dir(path)?;
+    }
+    for path in paths(&dir, &data) {
+        storage::open_private(&path, true)?;
+    }
+    let acquire = || RetirementLocks::acquire_for_remapped_stop(&dir, &data, &workspace, "id");
+    for mode in [0o750, 0o755] {
+        fs::set_permissions(&data, fs::Permissions::from_mode(mode))?;
+        assert!(RetirementLocks::acquire_for_schedule(&dir, &data, &workspace, "id").is_err());
+        assert!(RetirementLocks::acquire(&dir, &data, &workspace).is_err());
+        let held = acquire()?;
+        held.verify()?;
+        assert_eq!(data.metadata()?.mode() & 0o7777, mode);
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o757))?;
+        assert!(held.verify().is_err());
+    }
+    for mode in [0o757, 0o777, 0o1755] {
+        fs::set_permissions(&data, fs::Permissions::from_mode(mode))?;
+        assert!(acquire().is_err());
+    }
+    fs::set_permissions(&data, fs::Permissions::from_mode(0o755))?;
+    let moved = base.join("moved");
+    fs::rename(&data, &moved)?;
+    symlink(&moved, &data)?;
+    assert!(acquire().is_err());
     Ok(())
 }

@@ -527,11 +527,15 @@ impl Host {
             return Ok(Retirement::Blocked);
         };
         if self.inventory()?.is_some() {
-            return Ok(if self.retired(project, op) {
-                Retirement::Verified
-            } else {
-                Retirement::Blocked
-            });
+            return Ok(
+                if self.retired(project, op)
+                    || self.verify_unpublished_grant(op, &registration).is_ok()
+                {
+                    Retirement::Verified
+                } else {
+                    Retirement::Blocked
+                },
+            );
         }
         let instance = Self::service_id(&registration);
         let Some(expected) = op.historical_owner(&self.identity, &registration) else {
