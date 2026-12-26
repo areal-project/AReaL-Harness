@@ -941,6 +941,7 @@ async fn launch(
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut core_command = core_command(binary, supervisor_fd, args)?;
+    let started = Instant::now();
     let mut runtime_child = runtime_command.spawn().await.context("start Runtime")?;
     drop(runtime_command);
     drop(runtime_cleanup);
@@ -1000,6 +1001,12 @@ async fn launch(
     drop(core_command);
     match started_core {
         Ok(mut core_child) => {
+            if args.service_info.is_some() {
+                write_stderr(format_args!(
+                    "[startup] {}",
+                    areal_local_service::startup_timing("launcher.children", started.elapsed())
+                ));
+            }
             drop(supervisor);
             write_stderr(format_args!(
                 "AReaL launcher Core PID: {}",
@@ -1140,7 +1147,8 @@ async fn supervise(
     interrupt: &mut tokio::signal::unix::Signal,
 ) -> Result<()> {
     let mut launcher_signal = None;
-    let deadline = Instant::now() + Duration::from_secs_f64(args.startup_timeout);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs_f64(args.startup_timeout);
     let mut last_log_cleanup = Instant::now();
     let log = lifecycle.log;
     loop {
@@ -1167,7 +1175,7 @@ async fn supervise(
         tokio::select! {
             _ = terminate.recv() => launcher_signal = Some(libc::SIGTERM),
             _ = interrupt.recv() => launcher_signal = Some(libc::SIGINT),
-            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+            _ = tokio::time::sleep(areal_local_service::startup_poll_delay(started.elapsed())) => {}
         }
         bound_log_async(log).await;
         if last_log_cleanup.elapsed() >= Duration::from_secs(60) {

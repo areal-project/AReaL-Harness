@@ -282,7 +282,8 @@ async fn launch_unlocked(
     lifetime: Option<&OwnerLifetime>,
     directory: &Path,
 ) -> Result<Service> {
-    let deadline = Instant::now() + Duration::from_secs(65);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(65);
     let log = storage::open_private(&directory.join("host.log"), true)?;
     log.set_len(0)?;
     // 宿主定期截断日志时，继承描述符必须 append，避免旧偏移产生稀疏大文件。
@@ -370,6 +371,12 @@ async fn launch_unlocked(
         // 启动门仍由本客户端持有；只认本次子进程发布的身份与 Core 探测，不能等旧控制连接耗尽启动预算。
         if let Some(service) = started_service(directory, child.id()).await? {
             check_compatible(spec, &service, directory)?;
+            if spec.owner.is_some() {
+                eprintln!(
+                    "[startup] {}",
+                    crate::startup_timing("service.launch", started.elapsed())
+                );
+            }
             // 后台 wait 回收同进程内退出的子进程；客户端退出不会发送终止信号。
             tokio::spawn(async move {
                 let _ = child.wait().await;
@@ -381,7 +388,7 @@ async fn launch_unlocked(
             "service startup timed out; inspect {}",
             directory.join("host.log").display()
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(crate::startup_poll_delay(started.elapsed())).await;
     }
 }
 

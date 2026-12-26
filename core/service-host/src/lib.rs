@@ -91,6 +91,7 @@ async fn run_host(
     owner: Option<areal_protocol::service::Owner>,
     shutdown: CancellationToken,
 ) -> Result<()> {
+    let started = Instant::now();
     let mut bytes = Vec::new();
     let mut input = tokio::io::stdin().take(256 * 1024);
     tokio::select! {
@@ -220,6 +221,10 @@ async fn run_host(
     // launcher 共同持有实例锁：宿主被强杀后，在旧 Core/Runtime 清理完之前仍禁止替代启动。
     // Rust launcher 保留此锁并在启动 Core/Runtime 前恢复 close-on-exec。
     let mut child = start_launcher(&spec, launch).await?;
+    eprintln!(
+        "[startup] {}",
+        areal_local_service::startup_timing("service.spawn", started.elapsed())
+    );
     let signal_stop = shutdown.clone();
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -509,7 +514,8 @@ async fn wait_ready(
     shutdown: &CancellationToken,
 ) -> Result<Service> {
     let log_file = spec.directory()?.join("host.log");
-    let deadline = Instant::now() + Duration::from_secs(40);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(40);
     loop {
         ensure!(!shutdown.is_cancelled(), "service startup cancelled");
         ensure!(
@@ -537,10 +543,14 @@ async fn wait_ready(
                 state: State::Ready,
             };
             if probe(&service).await.is_ok() {
+                eprintln!(
+                    "[startup] {}",
+                    areal_local_service::startup_timing("service.probe", started.elapsed())
+                );
                 return Ok(service);
             }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(areal_local_service::startup_poll_delay(started.elapsed())).await;
         retention::bound_log(&log_file);
     }
 }

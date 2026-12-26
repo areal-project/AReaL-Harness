@@ -113,10 +113,21 @@ pub struct Reload {
 }
 
 impl Reload {
+    #[cfg(test)]
     pub fn open(
         inputs: ConfigInputs,
         config: &ResolvedCoreConfig,
         engine: &Engine,
+    ) -> Result<Self> {
+        let startup_model = model(&config.model, &inputs, &config.data_dir, true)?;
+        Self::open_with_model(inputs, config, engine, startup_model)
+    }
+
+    pub fn open_with_model(
+        inputs: ConfigInputs,
+        config: &ResolvedCoreConfig,
+        engine: &Engine,
+        startup_model: Arc<dyn Model>,
     ) -> Result<Self> {
         let path = config.data_dir.join("desktop/default-models.json");
         std::fs::create_dir_all(path.parent().unwrap())?;
@@ -133,6 +144,7 @@ impl Reload {
             models.len() <= 128,
             "model configuration archive exceeds 128 revisions"
         );
+        let current = config.model.fingerprint();
         for (revision, encoded) in &models {
             // 校验原始登记字节，不能用新增默认字段后的重编码推断旧版本损坏。
             // 后续保存保留原字节，已有 Turn 引用的 revision 不被重写。
@@ -141,6 +153,10 @@ impl Reload {
                 "model configuration archive digest mismatch"
             );
             let previous = SelectedModelConfig::import_archive(encoded.get())?;
+            // 本代所选模型已按同一配置和环境构造。仍校验归档原文，只省略重复的 HTTP 客户端与证书加载。
+            if *revision == current {
+                continue;
+            }
             engine.register_default_model_metadata(
                 revision.clone(),
                 previous.name.clone(),
@@ -159,7 +175,7 @@ impl Reload {
             managed: config.model_catalog_managed,
             data: config.data_dir.clone(),
         };
-        reload.apply(&config.model, engine, true)?;
+        reload.apply(&config.model, engine, Some(startup_model))?;
         Ok(reload)
     }
 
@@ -167,13 +183,16 @@ impl Reload {
         &mut self,
         config: &SelectedModelConfig,
         engine: &Engine,
-        startup: bool,
+        startup_model: Option<Arc<dyn Model>>,
     ) -> Result<()> {
         let revision = config.fingerprint();
         if revision == self.current {
             return Ok(());
         }
-        let model = model(config, &self.inputs, &self.data, startup)?;
+        let model = match startup_model {
+            Some(model) => model,
+            None => model(config, &self.inputs, &self.data, false)?,
+        };
         let mut candidate = self.models.clone();
         candidate.insert(revision.clone(), serde_json::value::to_raw_value(config)?);
         ensure!(
@@ -294,9 +313,7 @@ mod tests {
         let revision = reload.current.clone();
         inputs.overrides.api_key_env = Some("MISSING_KEY".into());
         let unavailable = areal_config::load_management_config(&inputs).unwrap();
-        let error = reload
-            .apply(&unavailable.model, &engine, false)
-            .unwrap_err();
+        let error = reload.apply(&unavailable.model, &engine, None).unwrap_err();
         assert!(requires_fresh_credentials(&error));
         assert!(!requires_fresh_credentials(&anyhow::anyhow!(
             "archive full"

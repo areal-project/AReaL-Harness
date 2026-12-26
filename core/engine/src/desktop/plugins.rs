@@ -350,6 +350,7 @@ impl Engine {
             .ok_or_else(|| invalid("plugin store unavailable"))
     }
     pub(crate) async fn refresh_plugins(&self) -> Result<()> {
+        self.wait_for_deployment_mcp().await?;
         let Some(store) = self.desktop.plugins.read().unwrap().store.clone() else {
             return Ok(());
         };

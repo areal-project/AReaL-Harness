@@ -7,6 +7,7 @@ impl Engine {
         request: SetThreadTools,
         host: Arc<dyn crate::tools::DynamicToolHost>,
     ) -> Result<ThreadToolsetVersion> {
+        self.wait_for_deployment_mcp().await?;
         self.mutate(move |engine| async move {
             let cell = engine.cell(&request.thread_id).await?;
             let mut state = cell.state.lock().await;
