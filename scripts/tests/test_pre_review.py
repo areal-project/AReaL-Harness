@@ -1,6 +1,11 @@
+from contextlib import redirect_stdout
 import importlib.util
+import io
+import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +16,30 @@ SPEC.loader.exec_module(pre_review)
 
 
 class PreReviewRoutingTests(unittest.TestCase):
+    def setUp(self):
+        # 路由夹具会替换 subprocess.run，不在模拟进程中探测本机编译缓存。
+        self.enterContext(patch.dict(os.environ, {"RUSTC_WRAPPER": ""}))
+
+    def test_review_delegates_clean_push_and_dirty_contracts_without_scoped_receipts(self):
+        for status, phase in (([], "push"), ([" M source"], "contracts")):
+            with (
+                patch.object(
+                    pre_review, "collect_changed_files", return_value=["clients/gui/package.json"]
+                ),
+                patch.object(pre_review, "_git_lines", return_value=status),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
+                steps = json.loads(output.getvalue())["steps"]
+                self.assertEqual(
+                    steps[-1]["cmd"][1:],
+                    ["scripts/check-changed.py", "--base", "origin/main", "--phase", phase],
+                )
+                self.assertNotIn("gui-manifest-fast", [item["id"] for item in steps])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(pre_review.main(["--files", "clients/gui/package.json", "--plan"]), 0)
+            self.assertNotIn("scripts/check-changed.py", output.getvalue())
+
     def test_real_manifest_gate_is_scoped_and_propagates_failure(self):
         for path in (
             "clients/gui/package.json",
@@ -137,6 +166,37 @@ class PreReviewRoutingTests(unittest.TestCase):
             pre_review.collect_changed_files(ROOT, base="refs/heads/nonexistent-pre-review-base")
         rc = pre_review.main(["--plan", "--base", "refs/heads/nonexistent-pre-review-base"])
         self.assertNotEqual(rc, 0)
+
+    def test_configured_ci_base_precedes_pushed_branch_upstream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.test", *args],
+                    cwd=root,
+                    check=True,
+                    capture_output=True,
+                )
+
+            git("init", "-q", "-b", "topic")
+            git("commit", "--allow-empty", "-qm", "base")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            (root / "change.txt").write_text("already pushed")
+            git("add", "change.txt")
+            git("commit", "-qm", "first review")
+            git("branch", "pushed")
+            git("branch", "--set-upstream-to=pushed")
+            git("config", "areal.ciBase", "refs/remotes/origin/main")
+            with patch.object(pre_review, "ROOT", root), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(pre_review.main(["--plan"]), 0)
+            plan = json.loads(output.getvalue())
+            self.assertEqual(plan["changed"], ["change.txt"])
+            self.assertEqual(
+                plan["steps"][-1]["cmd"][-3:], ["refs/remotes/origin/main", "--phase", "push"]
+            )
+            git("config", "areal.ciBase", "refs/remotes/origin/missing")
+            self.assertEqual(pre_review.detect_default_base(root), "@{upstream}")
 
     def test_scoped_files_uses_targeted_rustfmt_instead_of_workspace_all(self):
         steps = pre_review.build_steps(

@@ -117,6 +117,42 @@ class GitHooks(unittest.TestCase):
     def push_input(self, sha=None):
         return f"refs/heads/main {sha or self.initial} refs/heads/main {'0' * 40}\n"
 
+    def prepare_receipt(self, probe):
+        self.env["PYTHONDONTWRITEBYTECODE"] = "1"
+        self.put(
+            "scripts/check-changed.py",
+            f"import subprocess\ndef verified_push(root, head, base):\n    {probe}\n",
+        )
+        self.git("add", "scripts/check-changed.py")
+        self.git("commit", "-qm", "receipt probe")
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        tree = self.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        self.put(f".git/areal-verified-push/{tree}.json", "{}")
+        self.assertEqual(self.install().returncode, 0)
+        return head
+
+    def test_prepush_receipt_hit_skips_check_changed(self):
+        head = self.prepare_receipt(f"return 'receipt', '{self.initial}', 2")
+        result = self.hook("pre-push", self.push_input(head))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Verified push receipt hit: receipt", result.stdout)
+        self.assertFalse((self.root / "preflight-ran").exists())
+
+    def test_prepush_rechecks_receipt_merge_base_after_fetch(self):
+        head = self.prepare_receipt(f"return 'receipt', '{self.initial}', 2")
+        self.git("-C", str(self.remote), "fetch", "-q", str(self.root), "HEAD:refs/heads/main")
+        self.assertEqual(self.git("rev-parse", "upstream/main").stdout.strip(), self.initial)
+        result = self.hook("pre-push", self.push_input(head))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "preflight-ran").read_text(), head)
+
+    def test_prepush_probe_failure_runs_check_changed(self):
+        head = self.prepare_receipt("raise subprocess.CalledProcessError(1, ['git', 'merge-base'])")
+        result = self.hook("pre-push", self.push_input(head))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("receipt probe failed", result.stderr)
+        self.assertEqual((self.root / "preflight-ran").read_text(), self.initial)
+
     def test_install_refuses_existing_foreign_hook_path_and_nonremote_base(self):
         self.git("config", "core.hooksPath", "other-hooks")
         self.assertNotEqual(self.install().returncode, 0)

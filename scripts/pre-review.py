@@ -58,9 +58,15 @@ def _git_lines(root: Path, *args: str) -> list[str]:
 
 
 def detect_default_base(root: Path) -> str | None:
-    for ref in ("@{upstream}", "origin/main", "upstream-readonly/main", "main"):
+    configured = subprocess.run(
+        ["git", "config", "--get", "areal.ciBase"], cwd=root, text=True, capture_output=True
+    )
+    ci_base = configured.stdout.strip() if configured.returncode == 0 else None
+    for ref in (ci_base, "@{upstream}", "origin/main", "upstream-readonly/main", "main"):
+        if not ref:
+            continue
         proc = subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", ref],
+            ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"],
             cwd=root,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -383,10 +389,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        changed = (
-            sorted(args.files) if args.files is not None else collect_changed_files(ROOT, args.base)
-        )
-        steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=args.base)
+        base = args.base
+        if args.files is None:
+            base = base or detect_default_base(ROOT)
+            changed = collect_changed_files(ROOT, base)
+        else:
+            changed = sorted(args.files)
+        steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=base)
+        if args.files is None:
+            # 仅完整、干净的分支验收可签发推送回执。未提交的调试保留快速合同。
+            phase = (
+                "contracts"
+                if _git_lines(ROOT, "status", "--porcelain", "--untracked-files=normal")
+                else "push"
+            )
+            steps = [step for step in steps if step["id"] != "gui-manifest-fast"]
+            steps.append(
+                {
+                    "id": f"check-changed-{phase}",
+                    "cmd": [
+                        sys.executable,
+                        "scripts/check-changed.py",
+                        "--base",
+                        base,
+                        "--phase",
+                        phase,
+                    ],
+                }
+            )
     except RuntimeError as error:
         print(f"[pre-review] ERROR: {error}", file=sys.stderr)
         return 2

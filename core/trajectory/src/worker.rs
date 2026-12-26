@@ -359,7 +359,10 @@ pub(super) fn settle(config: &TrajectoryConfig, record: &Record, outcome: Outcom
 
 /// 独立进程持有一把跨进程租约；单次请求、固定速率和全局退避隔离补传洪峰。
 pub async fn run_worker(root: PathBuf) -> Result<()> {
-    let mut worker = queue::lock(&root, ".worker.lock", false)?;
+    let mut worker = {
+        let _probe = queue::lock(&root, ".worker-probe.lock", true)?;
+        queue::lock(&root, ".worker.lock", false)?
+    };
     if worker.is_none() {
         return Ok(());
     }

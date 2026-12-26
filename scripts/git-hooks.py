@@ -1,6 +1,7 @@
 """在暂存快照检查提交，在干净 HEAD 上运行受影响快检与失败专项。"""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -206,23 +207,24 @@ def require_clean_head(expected):
         raise ValueError(
             "Push SHA must equal the current HEAD; use a clean worktree for another branch"
         )
-    for args in (("diff", "--quiet"), ("diff", "--cached", "--quiet")):
-        result = subprocess.run(["git", *args], cwd=ROOT)
-        if result.returncode == 1:
-            raise ValueError(
-                "Tracked worktree/index changes are present; push from a clean worktree without stashing or resetting other work"
-            )
-        if result.returncode:
-            raise subprocess.CalledProcessError(result.returncode, result.args)
-
-    result = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+    status = subprocess.check_output(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+            "--no-renames",
+        ],
         cwd=ROOT,
-        stdout=subprocess.PIPE,
-        text=False,
-        check=True,
     )
-    paths = [os.fsdecode(entry) for entry in result.stdout.split(b"\0") if entry]
+    entries = [entry for entry in status.split(b"\0") if entry]
+    if any(not entry.startswith(b"?? ") for entry in entries):
+        raise ValueError(
+            "Tracked worktree/index changes are present; push from a clean worktree without stashing or resetting other work"
+        )
+    paths = [os.fsdecode(entry[3:]) for entry in entries]
     if paths:
         examples = ", ".join(repr(path) for path in paths[:5])
         raise ValueError(
@@ -250,10 +252,35 @@ def prepush():
     require_clean_head(head)
     base = git("config", "--get", "areal.ciBase")
     reference, remote, branch = remote_base(base)
-    git("fetch", "--no-tags", remote, f"+refs/heads/{branch}:{reference}", capture=False)
+    # 抓取与本地选检并行，只有抓取成功且共同祖先仍一致才能采用候选回执。
+    candidate = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fetch = pool.submit(
+            git, "fetch", "--no-tags", remote, f"+refs/heads/{branch}:{reference}", capture=False
+        )
+        try:
+            directory = Path(git("rev-parse", "--absolute-git-dir")) / "areal-verified-push"
+            if (directory / (git("rev-parse", f"{head}^{{tree}}") + ".json")).is_file():
+                spec = importlib.util.spec_from_file_location(
+                    "check_changed", ROOT / "scripts/check-changed.py"
+                )
+                checks = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(checks)
+                candidate = checks.verified_push(ROOT, head, reference)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            print(
+                f"Push receipt probe failed ({type(error).__name__}), running check-changed after fetch",
+                file=sys.stderr,
+            )
+        fetch.result()
     require_clean_head(head)
     # 使用抓取后的不可变 SHA，避免分支名进入 Make 的 shell 展开。
     revision = git("rev-parse", "--verify", f"{reference}^{{commit}}")
+    if candidate:
+        path, merge_base, count = candidate
+        if git("merge-base", revision, head) == merge_base:
+            print(f"Verified push receipt hit: {path} ({count} checks, HEAD {head})")
+            return
     # Git hooks 继承调用者的仓库定位变量；不能把它们传给会创建独立仓库的检查。
     local_variables = git("rev-parse", "--local-env-vars").splitlines()
     environment = {key: value for key, value in os.environ.items() if key not in local_variables}

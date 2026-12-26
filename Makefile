@@ -175,7 +175,11 @@ pre-review: ## 发审前按本次改动面一键快检（公开卫生、格式�
 release-acceptance-summary: ## 汇总同一候选版本的发布验收矩阵（区分已验证、过期与未验证项）
 	python3 scripts/release-acceptance-summary.py $(ARGS)
 
-check-changed: check-refs check-transitional check-rust-size check-public-hygiene ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
+# push 把这四项纳入可核验的计划，只有完整回执命中时才能复用。
+ifneq ($(strip $(ARGS)),--phase push)
+check-changed: check-refs check-transitional check-rust-size check-public-hygiene
+endif
+check-changed: ## 受影响快检加失败专项；显式 CI_BASE，ARGS=--plan 仅输出计划
 	python3 scripts/check-changed.py --base "$(CI_BASE)" $(ARGS)
 
 ci-gui-static: ## 共享计划的 GUI 提交前静态、类型、生产构建与预算检查
