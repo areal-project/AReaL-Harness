@@ -54,6 +54,7 @@ pub use staged_runtime::{
 mod subscription;
 mod vault;
 mod wire;
+pub mod workbench_cutover;
 use areal_local_service::LocalArgs;
 use areal_protocol::service::Service;
 pub use client::{Client, Subscription};

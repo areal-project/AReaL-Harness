@@ -384,3 +384,187 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let host = fixture(tmp.path());
+    let profile = tmp.path().canonicalize()?.join("profile");
+    let root = profile.join("areal-core");
+    let mut r = host.registrations().remove(0);
+    r.data_dir = root.join("alias/state");
+    r.source = crate::ProjectSource::Gui {
+        profile: profile.clone(),
+        legacy_project_id: "alias".into(),
+    };
+    storage::private_dir(&r.data_dir.join("desktop"))?;
+    storage::write(&r.data_dir.join("service-workspace"), &r.workspace)?;
+    host.slots
+        .borrow_mut()
+        .get_mut("project")
+        .unwrap()
+        .registration = r.clone();
+    let path = host.home.join(format!(
+        "host/projects/{}.json",
+        storage::digest(b"project")
+    ));
+    storage::private_dir(path.parent().unwrap())?;
+    storage::write(&path, &r)?;
+    let task = |id: &str| json!({"id":id,"revision":1,"channelSequence":0,"owner":"owner","mode":"scheduled","interactionMode":"interactive","objective":"Daily review","threadId":null,"schedule":{"at":now()/1000+3600,"intervalSeconds":60},"nextRunAt":now()/1000+3600,"paused":false,"cancelled":false,"tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,"runs":[],"messages":[]});
+    storage::write(
+        &r.data_dir.join("desktop/task-mode.json"),
+        &json!({"version":3,"tasks":{"paused":task("paused"),"deleted":task("deleted")},"receipts":[]}),
+    )?;
+    let e = engine(&r.data_dir)?;
+    let thread = e.create(r.workspace.to_string_lossy().into_owned()).await?;
+    e.shutdown().await;
+    drop(e);
+    host.cutover(&r)?;
+    assert_eq!(action(&host, "pause", "paused", 1)?["status"], "completed");
+    assert_eq!(
+        action(&host, "delete", "deleted", 1)?["status"],
+        "completed"
+    );
+    let old = Host::service_id(&r);
+    let start = |held: bool| -> Result<Attempt> {
+        let mut p = create();
+        p["scopeKind"] = json!("project");
+        p["projectId"] = json!("project");
+        p["threadId"] = json!(thread.id);
+        let task = host.schedule_rpc("local", "schedules.create", &p)?;
+        let id = task["taskId"].as_str().unwrap();
+        let manual = action(&host, "runNow", id, 1)?;
+        let run = manual["runId"].as_str().unwrap();
+        let attempt = host
+            .schedules
+            .store
+            .borrow_mut()
+            .dispatch_to(run, now(), Some((&old, "old-generation")))?
+            .unwrap();
+        if held {
+            host.schedules
+                .store
+                .borrow_mut()
+                .observe(&attempt, Observation::ThreadBusy, now())?;
+        } else {
+            host.schedule_rpc("local","schedules.stop",&json!({"requestId":Uuid::new_v4(),"taskId":id,"expectedRunId":run,"expectedRevision":2}))?;
+        }
+        Ok(attempt)
+    };
+    let held = start(true)?;
+    let lost = start(false)?;
+    let key = areal_engine::dispatch::DispatchKey {
+        owner: "desktop-owner".into(),
+        registration: cutover::binding(&r)?,
+        run_id: lost.run.clone(),
+        digest: lost.digest.clone(),
+    };
+    let core = engine(&r.data_dir)?;
+    assert_eq!(
+        core.dispatch_schedule(
+            key.clone(),
+            lost.token.clone(),
+            lost.frozen.clone(),
+            r.workspace.to_string_lossy().into_owned()
+        )
+        .await?,
+        DispatchState::Running
+    );
+    core.shutdown().await;
+    drop(core);
+    let cancel: String = host.schedules.store.borrow().db.query_row(
+        "SELECT cancel_request_id FROM active_runs WHERE run_id=?",
+        [&lost.run],
+        |row| row.get(0),
+    )?;
+    let home = host.home.clone();
+    drop(host);
+    crate::workbench_cutover::offline(
+        &home,
+        &[(profile.clone(), root.clone())],
+        root.to_str(),
+        false,
+    )?;
+    let new: ProjectRegistration = storage::read(&path)?;
+    let service = Host::service_id(&new);
+    assert_ne!(service, old);
+    std::fs::remove_dir_all(profile)?;
+    let core = engine(&new.data_dir)?;
+    assert_ne!(core.dispatch_receipt(&key).await?, DispatchState::NotFound);
+    core.cancel_dispatch(key.clone(), cancel.clone()).await?;
+    let mut wrong = key.clone();
+    wrong.registration = cutover::binding(&new)?;
+    assert!(core.dispatch_receipt(&wrong).await.is_err());
+    core.shutdown().await;
+    drop(core);
+    for pass in 0..2 {
+        let host = fixture(tmp.path());
+        host.slots
+            .borrow_mut()
+            .get_mut("project")
+            .unwrap()
+            .registration = new.clone();
+        host.refresh_schedule_registrations()?;
+        host.import_schedules(std::slice::from_ref(&new))?;
+        assert!(!host.schedules.import_blocked("project"));
+        let mut s = host.schedules.store.borrow_mut();
+        assert_eq!(
+            s.db.query_row("SELECT count(*) FROM scheduled_tasks", [], |row| row
+                .get::<_, i64>(0))?,
+            4
+        );
+        assert_eq!(
+            s.db.query_row("SELECT count(*) FROM scheduled_task_runs", [], |row| row
+                .get::<_, i64>(0))?,
+            2
+        );
+        assert!(s.db.query_row(
+            "SELECT paused FROM scheduled_tasks WHERE task_id='paused'",
+            [],
+            |row| row.get::<_, bool>(0)
+        )?);
+        assert!(s.db.query_row(
+            "SELECT deleted_at_ms IS NOT NULL FROM scheduled_tasks WHERE task_id='deleted'",
+            [],
+            |row| row.get::<_, bool>(0)
+        )?);
+        assert_eq!(s.db.query_row("SELECT count(*) FROM migration_id_map JOIN migration_sources USING(source_key) WHERE registration_id=?",[cutover::binding(&new)?],|row|row.get::<_,i64>(0))?,2);
+        assert_eq!(cutover::execution(&s.db, &new)?, cutover::binding(&r)?);
+        assert!(previous_core_exited(
+            &s,
+            &lost.run,
+            &service,
+            "new-generation"
+        )?);
+        assert!(!previous_core_exited(
+            &s,
+            &lost.run,
+            "unrelated",
+            "new-generation"
+        )?);
+        let (recovered, request) = current_attempt(&mut s, &lost.run)?;
+        assert_eq!(request.as_ref(), Some(&cancel));
+        assert_eq!(recovered.frozen, lost.frozen);
+        assert_eq!(recovered.digest, lost.digest);
+        assert!(s.dispatch(&lost.run, now())?.is_none());
+        if pass == 1 {
+            let retried = s
+                .dispatch_to(&held.run, now(), Some((&service, "new-generation")))?
+                .unwrap();
+            assert_eq!(retried.frozen, held.frozen);
+            assert_eq!(retried.digest, held.digest);
+            assert!(
+                s.db.execute(
+                    "UPDATE scheduled_tasks SET execution_registration_id='other'",
+                    []
+                )
+                .is_err()
+            );
+            assert!(
+                s.db.execute("UPDATE scheduled_task_runs SET frozen_params_json='{}'", [])
+                    .is_err()
+            );
+        }
+    }
+    Ok(())
+}

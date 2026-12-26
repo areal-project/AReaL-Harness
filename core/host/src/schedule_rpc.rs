@@ -40,7 +40,13 @@ fn receipt(db: &Connection, method: &str, request: &str) -> Result<Value> {
     Ok(v)
 }
 impl Host {
-    fn schedule_binding(&self, project: &str, id: &str, thread: Option<&str>) -> Result<String> {
+    fn schedule_binding(
+        &self,
+        db: &Connection,
+        project: &str,
+        id: &str,
+        thread: Option<&str>,
+    ) -> Result<String> {
         if project.is_empty() {
             ensure!(thread.is_none() && Uuid::parse_str(id).is_ok(), "FORBIDDEN");
             return Ok(format!("internal-global:{id}"));
@@ -52,7 +58,7 @@ impl Host {
                 .context("FORBIDDEN")?;
             ensure!(t.thread().cwd == r.workspace.to_string_lossy(), "FORBIDDEN");
         }
-        cutover::binding(r)
+        cutover::execution(db, r)
     }
     fn schedule_rows(&self, db: &Connection, task: Option<&str>) -> Result<Vec<Value>> {
         let mut stmt=db.prepare("SELECT t.task_id,json_object(
@@ -151,7 +157,7 @@ impl Host {
                 let run = field(p, "runId")?;
                 let (project, _, registration) = self.checked_task(&store.db, id)?;
                 ensure!(
-                    self.schedule_binding(&project, id, None)? == registration,
+                    self.schedule_binding(&store.db, &project, id, None)? == registration,
                     "FORBIDDEN"
                 );
                 let (thread,goal):(String,String)=store.db.query_row("SELECT json_extract(session_ref_json,'$.threadId'), json_extract(session_ref_json,'$.goalId') FROM scheduled_task_runs JOIN scheduled_tasks USING(task_id) WHERE task_id=? AND run_id=? AND deleted_at_ms IS NULL",params![id,run],|row|Ok((row.get(0)?,row.get(1)?))).context("FORBIDDEN")?;
@@ -207,14 +213,15 @@ impl Host {
                 _ => anyhow::bail!("INVALID_PARAMS"),
             };
             let thread = p["threadId"].as_str().map(str::to_owned);
-            let registration = self.schedule_binding(&project, &id, thread.as_deref())?;
+            let registration =
+                self.schedule_binding(&store.db, &project, &id, thread.as_deref())?;
             (id, project, thread, registration)
         } else {
             let id = field(p, "taskId")?;
             let (project, thread, registration) = self.checked_task(&store.db, id)?;
             if !matches!(m, "pause" | "stop" | "delete" | "runNow") || agent.is_some() {
                 ensure!(
-                    self.schedule_binding(&project, id, None)? == registration,
+                    self.schedule_binding(&store.db, &project, id, None)? == registration,
                     "FORBIDDEN"
                 );
             }
@@ -314,7 +321,8 @@ impl Host {
     ) -> Result<Value> {
         self.admission()?;
         let source = field(request, "source")?;
-        let binding = self.schedule_binding(project, "", Some(source))?;
+        let binding =
+            self.schedule_binding(&self.schedules.store.borrow().db, project, "", Some(source))?;
         let p = &request["params"];
         let op = field(request, "operation")?;
         let store = self.schedules.store.borrow();

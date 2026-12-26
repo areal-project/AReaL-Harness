@@ -153,6 +153,7 @@ impl Vault {
         for (path, (slot, seed)) in slots {
             // 空槽不需要为只读检查创建文件。
             let mut state = storage::read_json::<SlotState>(&path)?.unwrap_or_else(|| SlotState {
+                version: None,
                 slot: slot.clone(),
                 revision: seed.as_ref().map_or(0, |r| r.revision),
                 entry_id: seed.map(|r| r.entry_id),
@@ -282,6 +283,7 @@ impl Vault {
         for target in &plan.slots {
             let mut state = storage::read_json::<SlotState>(&self.state_path(&target.slot)?)?
                 .unwrap_or_else(|| SlotState {
+                    version: None,
                     slot: target.slot.clone(),
                     entry_id: Some(target.entry.clone()),
                     revision: target.revision,
@@ -589,6 +591,7 @@ mod tests {
         }
         vault
             .save_state(&SlotState {
+                version: None,
                 slot: slot.clone(),
                 revision: 5,
                 entry_id: Some(owned.clone()),

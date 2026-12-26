@@ -126,6 +126,12 @@ impl SourceRegistry {
                 ));
             }
             if let Some(index) = r.vault_receipts.iter().position(|v| v.request_id == id) {
+                if crate::workbench_cutover::owner(&self.home)?
+                    .is_some_and(|(old, _)| old == r.source_id)
+                    && let Some(receipt) = vault::Vault::operation_offline(&self.home, id)?
+                {
+                    return Ok(Some(receipt));
+                }
                 let receipt = &r.vault_receipts[index];
                 return Ok(Some(
                     json!({"requestId":id,"method":"gui.importSecret","state":receipt.state,"result":receipt}),

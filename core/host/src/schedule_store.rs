@@ -109,7 +109,7 @@ impl ScheduleStore {
         let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         ensure!(
-            (app, version) == (0x41524C53, 1),
+            app == 0x41524C53 && matches!(version, 1 | 2),
             "unsupported schedule database"
         );
         Ok(db.query_row(
@@ -176,7 +176,7 @@ impl ScheduleStore {
             tx.execute_batch("PRAGMA application_id=0x41524C53; PRAGMA user_version=1;")?;
         } else {
             ensure!(
-                (app, version) == (0x41524C53, 1),
+                app == 0x41524C53 && matches!(version, 1 | 2),
                 "unsupported schedule database"
             );
         }

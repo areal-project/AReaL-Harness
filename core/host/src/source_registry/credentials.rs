@@ -161,11 +161,16 @@ impl SourceRegistry {
     }
     pub fn remote_seed(&self) -> Result<Option<(String, String, Vec<String>)>> {
         let selected = crate::remote_state::RemoteState::selected_source(&self.home)?;
+        let mapping = crate::workbench_cutover::owner(&self.home)?;
         let mut pending = false;
         for r in self.records()? {
-            if selected
+            let owner = mapping
                 .as_ref()
-                .is_some_and(|source| *source != r.source_id)
+                .filter(|(old, _)| *old == r.source_id)
+                .map_or(&r.source_id, |(_, new)| new);
+            if selected.as_ref().is_some_and(|source| source != owner)
+                || selected.is_none()
+                    && mapping.as_ref().is_some_and(|(old, _)| *old != r.source_id)
             {
                 continue;
             }
@@ -187,7 +192,7 @@ impl SourceRegistry {
                 })
             {
                 return Ok(Some((
-                    r.source_id,
+                    owner.clone(),
                     receipt.entry_id.clone(),
                     r.bindings
                         .iter()
@@ -222,6 +227,16 @@ impl SourceRegistry {
     }
     pub fn vault_seed(&self, slot: &vault::Slot) -> Result<Option<vault::Receipt>> {
         let source = slot.source_id()?;
+        // 切换后旧种子仅作审计，不能覆盖新槽上已物化的撤销。
+        if let Some((old, new)) = crate::workbench_cutover::owner(&self.home)? {
+            if source == new {
+                return Ok(None);
+            }
+            ensure!(
+                source != old,
+                error("sourceNotFound", "credential owner retired")
+            );
+        }
         for record in self.records()? {
             if record.source_id == source && self.source_ready(&record)? {
                 let receipt = record
@@ -327,7 +342,12 @@ impl SourceRegistry {
             return Ok(None);
         }
         let subscription = reference == "AREAL_CREDENTIAL_areal_openai";
-        let slot = vault::Slot::model(source_id, reference);
+        let owner = crate::workbench_cutover::owner(&self.home)?;
+        let source = owner
+            .as_ref()
+            .filter(|(old, _)| old == source_id)
+            .map_or(source_id, |(_, new)| new);
+        let slot = vault::Slot::model(source, reference);
         // 启动和计划没有交互授权意图。仅由显式的桌面授权操作触发系统提示。
         let result = self
             .vault

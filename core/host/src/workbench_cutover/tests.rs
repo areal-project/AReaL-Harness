@@ -1,0 +1,668 @@
+use super::*;
+use rusqlite::Connection;
+use std::{
+    fs,
+    os::unix::{
+        fs::{MetadataExt, symlink},
+        process::ExitStatusExt,
+    },
+    process::Command,
+};
+
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    root: PathBuf,
+    profile: PathBuf,
+    r: ProjectRegistration,
+    source: String,
+    op: String,
+}
+impl Fixture {
+    fn new() -> Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path().canonicalize()?;
+        let home = base.join("home");
+        let profile = base.join("gui");
+        let root = profile.join("areal-core");
+        let data = root.join("twin/state");
+        let workspace = base.join("checkout");
+        disk::mkdir(&workspace)?;
+        disk::mkdir(&data)?;
+        let registry = crate::source_registry::SourceRegistry::new(&home)?;
+        let id = Uuid::new_v4().to_string();
+        // 过渡：到 0.2.0 删。构造 V1 来源。
+        let source=registry.register_source(serde_json::from_value(json!({"requestId":id,"expectedGeneration":"test","source":{"profile":profile,"coreHome":root,"legacyServiceHome":base.join("old")}}))?)?["sourceId"].as_str().unwrap().to_owned();
+        let r = ProjectRegistration {
+            project_id: "long/".repeat(50),
+            workspace: workspace.clone(),
+            data_dir: data.clone(),
+            source: ProjectSource::Gui {
+                profile: profile.clone(),
+                // 过渡：到 0.2.0 删。GUI 别名和 CLI 登记同名。
+                legacy_project_id: "twin".into(),
+            },
+            default_binding: false,
+        };
+        save_registration(&home, &r)?;
+        let ext = base.join("external/state");
+        disk::mkdir(&ext)?;
+        save_registration(
+            &home,
+            &ProjectRegistration {
+                project_id: "twin".into(),
+                source: ProjectSource::Cli,
+                data_dir: ext,
+                ..r.clone()
+            },
+        )?;
+        disk::save(
+            &root.join("library.json"),
+            &json!({"hardwareAcceleration":false}),
+        )?;
+        disk::save(&data.join("blobs/a"), &json!("blob"))?;
+        disk::save(&data.join("desktop/task-mode.json"), &json!({"marker":1}))?;
+        disk::save(&data.join("history/b"), &json!("history"))?;
+        let db = Connection::open(data.join("store.db"))?;
+        db.execute_batch("CREATE TABLE threads(id); INSERT INTO threads VALUES(19)")?;
+        drop(db);
+        let launch = crate::LaunchInputs {
+            workspace: workspace.clone(),
+            cwd: workspace,
+            config_home: home.clone(),
+            homedir: None,
+            config_path: None,
+            deployment_path: None,
+            schedule_preparation: None,
+            environment: BTreeMap::new(),
+            credential_names: vec![],
+            options: areal_local_service::LocalArgs {
+                data_dir: Some(data),
+                scratch: Some(root.join("twin/scratch")),
+                ..Default::default()
+            },
+        };
+        disk::save(
+            &home
+                .join("host/launch")
+                .join(storage::digest(r.project_id.as_bytes()))
+                .join("inputs.json"),
+            &launch,
+        )?;
+        let slot = crate::vault::Slot::SubscriptionTransport {
+            source_id: source.clone(),
+        };
+        let slot_path = home.join("host/vault-slots").join(format!(
+            "{}.json",
+            storage::digest(&serde_json::to_vec(&slot)?)
+        ));
+        disk::save(
+            &slot_path,
+            &json!({"slot":slot,"revision":9,"entryId":null,"receipt":null}),
+        )?;
+        let op = Uuid::new_v4().to_string();
+        let pending = json!({"requestId":op,"state":"acceptedPending","previousRevision":9,"slot":slot,"entryId":Uuid::new_v4()});
+        disk::save(
+            &home.join(format!("host/vault-operations/{op}.json")),
+            &pending,
+        )?;
+        disk::save(
+            &home.join(format!("host/subscription-owners/{source}.json")),
+            &json!({"requestId":op,"sourceId":source,"accountRevision":11,"transportRevision":9}),
+        )?;
+        let receipt = json!({"requestId":op,"sourceId":source,"state":"outcomeUnknown","method":"remote.gateway.control","revision":7});
+        disk::save(
+            &home.join(format!("host/remote-operations/{op}.json")),
+            &receipt,
+        )?;
+        disk::save(
+            &home.join("host/remote-state.json"),
+            &json!({"sourceId":source,"receipt":receipt,"entryId":Uuid::new_v4(),"revision":7,"allowedProjects":["twin"]}),
+        )?;
+        disk::save(
+            &home.join("host/remote-command-reference.json"),
+            &json!({"pending":receipt}),
+        )?;
+        let relay = home.join("host/local-relay");
+        let dest = relay.join("data");
+        let marker = json!({"source":{"sourceId":source,"coreHome":root,"fenceDigest":"frozen"},"destination":dest});
+        disk::save(&relay.join("takeover.json"), &marker)?;
+        disk::save(&dest.join("takeover.json"), &marker)?;
+        Connection::open(dest.join("relay.sqlite"))?
+            .execute_batch("CREATE TABLE rooms(name); INSERT INTO rooms VALUES('post-freeze')")?;
+        disk::save(
+            &root.join(format!("lifecycle-operations/{op}.json")),
+            &json!({"version":1,"targets":[{"projectId":"twin","scheduleActivationSuppressed":true}]}),
+        )?;
+        Ok(Self {
+            _tmp: tmp,
+            home,
+            root,
+            profile,
+            r,
+            source,
+            op,
+        })
+    }
+    fn run(&self) -> Result<Value> {
+        offline(&self.home, &[], Some(&self.source), false)
+    }
+    fn verify(&self) -> Result<()> {
+        let receipt = self.run()?;
+        assert_eq!(self.run()?, receipt);
+        let owner = receipt["host_owner_id"].as_str().unwrap();
+        Uuid::parse_str(owner)?;
+        let plan: Plan = disk::read(&self.home.join(PLAN))?.unwrap();
+        let r = plan
+            .routes
+            .iter()
+            .find(|x| x.old_alias.as_deref() == Some("twin"))
+            .unwrap();
+        assert_eq!(r.opaque_key.len(), 64);
+        assert_eq!(r.old, self.r);
+        assert!(
+            plan.routes
+                .iter()
+                .any(|x| x.old.project_id == "twin" && x.old == x.new)
+        );
+        let data = &r.new.data_dir;
+        assert_eq!(
+            Connection::open(data.join("store.db"))?.query_row(
+                "SELECT id FROM threads",
+                [],
+                |row| row.get::<_, i64>(0)
+            )?,
+            19
+        );
+        assert_eq!(
+            fs::read(data.join("blobs/a"))?,
+            fs::read(self.r.data_dir.join("blobs/a"))?
+        );
+        let host = self.home.join("host");
+        assert_eq!(
+            Connection::open(host.join("local-relay/data/relay.sqlite"))?.query_row(
+                "SELECT name FROM rooms",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
+            "post-freeze"
+        );
+        assert!(host.join("local-relay/takeover-completed.json").exists());
+        let v = crate::vault::Vault::new(&self.home);
+        assert!(!v.bound_offline(
+            &crate::vault::Slot::SubscriptionTransport {
+                source_id: owner.into()
+            },
+            None
+        )?);
+        let pending = crate::vault::Vault::operation_offline(&self.home, &self.op)?.unwrap();
+        assert_eq!(pending["state"], "acceptedPending");
+        assert_eq!(pending["slot"]["sourceId"], owner);
+        assert_eq!(v.subscription_owner(owner)?.unwrap()["accountRevision"], 11);
+        assert_eq!(
+            disk::read::<Value>(&host.join("remote-state.json"))?.unwrap()["receipt"]["sourceId"],
+            owner
+        );
+        assert_eq!(
+            disk::read::<Value>(&host.join("remote-command-reference.json"))?.unwrap()["pending"]["state"],
+            "outcomeUnknown"
+        );
+        assert_eq!(
+            crate::remote_state::RemoteState::selected_source(&self.home)?.as_deref(),
+            Some(owner)
+        );
+        let receipt =
+            crate::remote_state::RemoteState::operation_offline(&self.home, &self.op)?.unwrap();
+        assert_eq!(receipt["state"], "outcomeUnknown");
+        assert_eq!(receipt["sourceId"], owner);
+        let db = Connection::open(host.join("schedules.db"))?;
+        assert!(db.query_row(
+            "SELECT suppressed FROM project_schedule_controls WHERE project_id=?",
+            [&self.r.project_id],
+            |r| r.get::<_, bool>(0)
+        )?);
+        Ok(())
+    }
+}
+fn save_registration(home: &Path, r: &ProjectRegistration) -> Result<()> {
+    disk::save(
+        &home.join(format!(
+            "host/projects/{}.json",
+            storage::digest(r.project_id.as_bytes())
+        )),
+        r,
+    )
+}
+#[test]
+fn metadata_only_and_relocation() -> Result<()> {
+    let f = Fixture::new()?;
+    let lock = f.home.join("host/local-relay/writer.lock");
+    storage::open_private(&lock, true)?;
+    let ino = lock.metadata()?.ino();
+    symlink("/unreachable", f.home.join("host/vault-sealed"))?;
+    f.verify()?;
+    assert_eq!(ino, lock.metadata()?.ino());
+    assert_eq!(
+        fs::read(f.root.join("library.json"))?,
+        fs::read(f.home.join("workbench/native/library.json"))?
+    );
+    Ok(())
+}
+#[test]
+fn writer_and_checkout_guard() -> Result<()> {
+    let f = Fixture::new()?;
+    for path in [
+        f.home.join("host.lock"),
+        f.home.join("host/vault-master.lock"),
+        f.home.join("host/local-relay/writer.lock"),
+        f.r.data_dir.join("service.lock"),
+        f.r.data_dir.join("owner.lock"),
+        storage::registry(&f.home, &service(&f.r.data_dir))?.join("start.lock"),
+    ] {
+        let mut locks = disk::Locks::default();
+        locks.acquire(path)?;
+        assert!(f.run().is_err());
+        assert!(!f.home.join(PLAN).exists());
+    }
+    let mut r = f.r.clone();
+    r.workspace = f.profile.join("checkout");
+    save_registration(&f.home, &r)?;
+    fs::remove_file(
+        f.home
+            .join("host/launch")
+            .join(storage::digest(r.project_id.as_bytes()))
+            .join("inputs.json"),
+    )?;
+    let receipt = f.run()?;
+    assert_eq!(receipt["blockedDeletion"], json!([r.workspace]));
+    Ok(())
+}
+#[test]
+fn inventory_is_fail_closed() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let base = tmp.path().canonicalize()?;
+    let home = base.join("home");
+    let gui = base.join("gui");
+    let root = gui.join("areal-core");
+    let roots = [(gui, root.clone())];
+    disk::save(&root.join("library.json"), &json!({"setting":true}))?;
+    assert!(offline(&home, &roots, None, false).is_err());
+    assert!(!home.join(DONE).exists());
+    assert!(offline(&home, &roots, Some("invalid"), false).is_err());
+    assert_eq!(
+        offline(&home, &roots, root.to_str(), false)?["empty"],
+        false
+    );
+    let fresh = base.join("fresh");
+    assert_eq!(offline(&fresh, &[], None, false)?["empty"], true);
+    let f = Fixture::new()?;
+    symlink(&root, f.r.data_dir.join("escape"))?;
+    assert!(f.run().is_err());
+    assert!(!f.home.join(PLAN).exists());
+    Ok(())
+}
+#[test]
+fn crash_resume() -> Result<()> {
+    if let Some(home) = std::env::var_os("AREAL_TEST_CUTOVER_HOME") {
+        offline(
+            Path::new(&home),
+            &[],
+            Some(&std::env::var("AREAL_TEST_CUTOVER_SOURCE")?),
+            false,
+        )?;
+        bail!("boundary not reached")
+    }
+    for point in [
+        "before-plan",
+        "Planned",
+        "copying",
+        "copy",
+        "store",
+        "StoresStaged",
+        "StoresVerified",
+        "native",
+        "before-relay",
+        "relay",
+        "before-vault-slot",
+        "vault-slot",
+        "before-vault-operations",
+        "vault-operations",
+        "before-subscription",
+        "subscription",
+        "before-remote-operations",
+        "remote-operations",
+        "before-remote",
+        "remote",
+        "before-retire-owner",
+        "retire-owner",
+        "before-launch",
+        "launch",
+        "before-identities",
+        "identities",
+        "schedule-started",
+        "before-sql",
+        "after-sql",
+        "BindingsMigrated",
+        "before-rename",
+        "rename",
+        "StoresSwitched",
+        "before-registration",
+        "registration",
+        "Committed",
+        "before-marker",
+        "marker",
+    ] {
+        let f = Fixture::new()?;
+        let output = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "workbench_cutover::tests::crash_resume",
+                "--nocapture",
+            ])
+            .env("AREAL_TEST_CUTOVER_HOME", &f.home)
+            .env("AREAL_TEST_CUTOVER_SOURCE", &f.source)
+            .env("AREAL_TEST_CUTOVER_KILL", point)
+            .output()?;
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains(&format!("cutover reached {point}")),
+            "{point} {err}"
+        );
+        assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+        f.verify().with_context(|| format!("resume {point}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_survives_two_roots_and_rejects_replaced_source() -> Result<()> {
+    let f = Fixture::new()?;
+    let other = f.home.parent().unwrap().join("second");
+    let other_core = other.join("areal-core");
+    disk::save(&other_core.join("library.json"), &json!({"untouched":true}))?;
+    let roots = [(other, other_core.clone())];
+    assert!(offline(&f.home, &roots, None, false).is_err());
+    assert_eq!(
+        offline(&f.home, &roots, None, true)?["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let mut locks = disk::Locks::host(&f.home)?;
+    let plan = inventory::plan(&f.home, &roots, Some(&f.source), &mut locks)?;
+    assert!(plan.blocked_deletion.contains(&other_core));
+    plan.save()?;
+    drop(locks);
+    assert!(startup(&f.home).is_err());
+    assert!(offline(&f.home, &roots, other_core.to_str(), false).is_err());
+    fs::rename(&f.root, f.root.with_extension("old"))?;
+    disk::mkdir(&f.root)?;
+    assert!(f.run().is_err());
+    assert!(!f.home.join(DONE).exists());
+    Ok(())
+}
+
+#[test]
+fn enospc_conflict_and_pending_never_publish() -> Result<()> {
+    let f = Fixture::new()?;
+    let large = f.r.data_dir.join("sparse");
+    let size = fs2::available_space(&f.home)? + 1024 * 1024;
+    fs::File::create(&large)?.set_len(size)?;
+    let err = f.run().unwrap_err();
+    assert!(err.to_string().contains("ENOSPC"), "{err:#}");
+    assert_eq!(large.metadata()?.len(), size);
+    fs::remove_file(large)?;
+    let native = f.home.join("workbench/native/library.json");
+    disk::save(&native, &json!({"newer":true}))?;
+    assert!(f.run().is_err());
+    assert_eq!(
+        disk::read::<Value>(&native)?.unwrap(),
+        json!({"newer":true})
+    );
+    assert!(!f.home.join(PLAN).exists());
+    let record = disk::entries(&f.home.join("host/imports"))?
+        .remove(0)
+        .join("record.json");
+    let mut v: Value = disk::read(&record)?.unwrap();
+    v["phase"] = json!("fencing");
+    disk::save(&record, &v)?;
+    assert!(
+        f.run()
+            .unwrap_err()
+            .to_string()
+            .contains("migrationPending")
+    );
+    assert!(!f.home.join(DONE).exists());
+    Ok(())
+}
+
+#[test]
+fn catalog_and_grants_do_not_capture_canonical_twin() -> Result<()> {
+    let f = Fixture::new()?;
+    let child = f.root.join("child/state");
+    disk::mkdir(&child)?;
+    let checkout = f.home.parent().unwrap().join("worktree");
+    disk::mkdir(&checkout)?;
+    let rows = json!([{"id":"twin","root":f.r.workspace},{"id":"child","root":checkout,"logicalProjectId":"twin"}]);
+    disk::save(&f.root.join("projects.json"), &rows)?;
+    disk::save(
+        &f.root.join(format!("worktree-requests/{}.json", f.op)),
+        &json!({"requestId":f.op,"projectId":"twin","executionProjectId":"child"}),
+    )?;
+    let receipt = f.run()?;
+    let owner = receipt["host_owner_id"].as_str().unwrap();
+    let native = f.home.join("workbench/native");
+    let projects: Vec<Value> = disk::read(&native.join("projects.json"))?.unwrap();
+    assert_eq!(projects[0]["id"], f.r.project_id);
+    assert_eq!(projects[1]["logicalProjectId"], f.r.project_id);
+    let worktree: Value =
+        disk::read(&native.join(format!("worktree-requests/{}.json", f.op)))?.unwrap();
+    assert_eq!(worktree["executionProjectId"], projects[1]["id"]);
+    assert_eq!(worktree["projectId"], f.r.project_id);
+    let registrations = startup(&f.home)?
+        .into_values()
+        .map(|(_, r)| r)
+        .collect::<Vec<_>>();
+    let registry = crate::source_registry::SourceRegistry::reader(&f.home);
+    let remote = registry.remote_bindings(owner, &registrations)?;
+    assert!(
+        remote
+            .iter()
+            .any(|(id, alias)| *id == f.r.project_id && alias == "twin")
+    );
+    assert!(
+        remote
+            .iter()
+            .any(|(id, alias)| id == "twin" && alias != "twin")
+    );
+    Ok(())
+}
+
+#[test]
+fn materialized_revocation_beats_seed_and_pending_does_not_read_secret() -> Result<()> {
+    let f = Fixture::new()?;
+    let record = disk::entries(&f.home.join("host/imports"))?
+        .remove(0)
+        .join("record.json");
+    let mut v: Value = disk::read(&record)?.unwrap();
+    let request = Uuid::new_v4().to_string();
+    let entry = Uuid::new_v4().to_string();
+    v["vaultReceipts"] = json!([{"slot":{"kind":"subscriptionTransport","sourceId":f.source},"requestId":request,"entryId":entry,"sourceDigest":"original","revision":1,"state":"completed"}]);
+    disk::save(&record, &v)?;
+    let result = f.run()?;
+    let owner = result["host_owner_id"].as_str().unwrap();
+    let slot = crate::vault::Slot::SubscriptionTransport {
+        source_id: owner.into(),
+    };
+    let registry = crate::source_registry::SourceRegistry::reader(&f.home);
+    assert!(registry.vault_seed(&slot)?.is_none());
+    assert!(!registry.vault.bound_offline(&slot, None)?);
+    assert!(
+        registry
+            .vault_seed(&crate::vault::Slot::SubscriptionTransport {
+                source_id: f.source.clone()
+            })
+            .is_err()
+    );
+    let old = crate::vault::Vault::operation_offline(&f.home, &request)?.unwrap();
+    assert_eq!(old["result"]["slot"]["sourceId"], owner);
+    assert_eq!(registry.operation(&request)?.unwrap(), old);
+    let state: Value = disk::read(&f.home.join(format!(
+        "host/vault-slots/{}.json",
+        storage::digest(&serde_json::to_vec(&slot)?)
+    )))?
+    .unwrap();
+    assert_eq!(state["revision"], 9);
+    assert_eq!(state["version"], 2);
+    assert!(state["entryId"].is_null());
+    Ok(())
+}
+
+#[test]
+fn store_wal_survives_abrupt_writer_exit() -> Result<()> {
+    if let Some(path) = std::env::var_os("AREAL_TEST_CUTOVER_WAL") {
+        let db = Connection::open(path)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO threads VALUES(23);",
+        )?;
+        checkpoint("wal-committed");
+        bail!("writer should be killed")
+    }
+    let f = Fixture::new()?;
+    let db = f.r.data_dir.join("store.db");
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "workbench_cutover::tests::store_wal_survives_abrupt_writer_exit",
+            "--nocapture",
+        ])
+        .env("AREAL_TEST_CUTOVER_WAL", &db)
+        .env("AREAL_TEST_CUTOVER_KILL", "wal-committed")
+        .output()?;
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cutover reached wal-committed"));
+    assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+    f.run()?;
+    let routes = startup(&f.home)?;
+    let target = &routes[&f.r.project_id].1.data_dir;
+    for suffix in ["", "-wal", "-shm"] {
+        let name = format!("store.db{suffix}");
+        assert_eq!(
+            fs::read(f.r.data_dir.join(&name))?,
+            fs::read(target.join(&name))?
+        );
+    }
+    fs::remove_dir_all(&f.profile)?;
+    assert_eq!(
+        Connection::open(target.join("store.db"))?.query_row(
+            "SELECT sum(id) FROM threads",
+            [],
+            |row| row.get::<_, i64>(0)
+        )?,
+        42
+    );
+    Ok(())
+}
+
+#[test]
+fn swapped_schedule_db_after_binding_prevents_publication() -> Result<()> {
+    let f = Fixture::new()?;
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "workbench_cutover::tests::crash_resume",
+            "--nocapture",
+        ])
+        .env("AREAL_TEST_CUTOVER_HOME", &f.home)
+        .env("AREAL_TEST_CUTOVER_SOURCE", &f.source)
+        .env("AREAL_TEST_CUTOVER_KILL", "BindingsMigrated")
+        .output()?;
+    assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+    let db = f.home.join("host/schedules.db");
+    let saved = db.with_extension("saved");
+    fs::rename(&db, &saved)?;
+    fs::copy(&saved, &db)?;
+    assert!(
+        f.run()
+            .unwrap_err()
+            .to_string()
+            .contains("schedule database replaced")
+    );
+    assert!(!f.home.join(DONE).exists());
+    fs::rename(saved, db)?;
+    f.verify()
+}
+
+#[test]
+fn committed_import_with_fencing_record_keeps_explicit_cli_alias() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let base = temp.path().canonicalize()?;
+    let home = base.join("home");
+    let profile = base.join("desktop");
+    let root = profile.join("areal-core");
+    let source = crate::source_registry::Source {
+        profile,
+        core_home: root.clone(),
+        // 过渡：到 0.2.0 删。复现旧导入的独立提交回执。
+        legacy_service_home: base.join("old"),
+    };
+    let registration = ProjectRegistration {
+        project_id: "imported".into(),
+        workspace: base.join("checkout"),
+        data_dir: base.join("external/state"),
+        source: ProjectSource::Cli,
+        default_binding: false,
+    };
+    disk::mkdir(&registration.data_dir)?;
+    disk::save(
+        &root.join("projects.json"),
+        &json!([{"id":"imported","root":registration.workspace}]),
+    )?;
+    let registry = crate::source_registry::SourceRegistry::new(&home)?;
+    let id = registry.publication_fixture(&source, std::slice::from_ref(&registration), true);
+    assert!(offline(&home, &[], root.to_str(), false).is_err());
+    registry.commit_fixture(&id);
+    offline(&home, &[], root.to_str(), false)?;
+    let plan: Plan = disk::read(&home.join(PLAN))?.unwrap();
+    assert_eq!(plan.routes.len(), 1);
+    assert_eq!(plan.routes[0].old_alias.as_deref(), Some("imported"));
+    assert_eq!(plan.routes[0].new, registration);
+    Ok(())
+}
+
+#[test]
+fn corrupted_staging_is_removed_without_touching_original() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut locks = disk::Locks::host(&f.home)?;
+    let mut plan = inventory::plan(&f.home, &[], Some(&f.source), &mut locks)?;
+    plan.save()?;
+    plan.stage(&mut locks)?;
+    drop(locks);
+    let stage = plan
+        .routes
+        .iter()
+        .find(|r| r.old != r.new)
+        .unwrap()
+        .new
+        .data_dir
+        .with_file_name("state.staging");
+    disk::save(&stage.join("blobs/a"), &json!("bad"))?;
+    assert!(f.run().unwrap_err().to_string().contains("digest mismatch"));
+    assert!(!stage.exists());
+    assert_eq!(
+        disk::read::<String>(&f.r.data_dir.join("blobs/a"))?.unwrap(),
+        "blob"
+    );
+    f.verify()
+}
+
+#[test]
+fn missing_schedule_evidence_blocks_startup_and_never_recreates_db() -> Result<()> {
+    let f = Fixture::new()?;
+    f.run()?;
+    let db = f.home.join("host/schedules.db");
+    fs::remove_file(&db)?;
+    assert!(startup(&f.home).is_err());
+    assert!(!db.exists());
+    Ok(())
+}

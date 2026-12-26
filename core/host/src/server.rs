@@ -684,6 +684,7 @@ async fn run_local_mode_inner(
         return Ok(HostExit::AlreadyRunning);
     };
     let lock = Arc::new(lock);
+    let relocation = crate::workbench_cutover::startup(&home)?;
     let controlled = crate::staged_runtime::activate(&home, managed)?;
     let directory = home.join("host");
     storage::private_dir(&directory)?;
@@ -770,7 +771,12 @@ async fn run_local_mode_inner(
             true,
         );
     }
-    for registration in registry.published()? {
+    for mut registration in registry.published()? {
+        if let Some((old, new)) = relocation.get(&registration.project_id)
+            && old == &registration
+        {
+            registration = new.clone();
+        }
         if slots
             .get(&registration.project_id)
             .is_some_and(|s| s.registration != registration)

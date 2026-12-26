@@ -322,6 +322,12 @@ impl SourceRegistry {
         }
         Ok(records)
     }
+    // V1 的最终回执独立落盘，已提交的记录仍可能保留 fencing 阶段。
+    pub(crate) fn cutover_ready(&self, request: &str, value: &Value) -> Result<bool> {
+        let record: Record = serde_json::from_value(value.clone())?;
+        ensure!(record.request_id == request, "import identity mismatch");
+        Ok(record.phase == Phase::Registered || self.committed(&record)?.is_some())
+    }
     pub fn published(&self) -> Result<Vec<ProjectRegistration>> {
         let mut output = Vec::new();
         for r in self.records()? {
@@ -731,6 +737,11 @@ impl SourceRegistry {
         current: &[ProjectRegistration],
         remote: bool,
     ) -> Result<Vec<(String, String)>> {
+        let owner = crate::workbench_cutover::owner(&self.home)?;
+        let source_id = owner
+            .as_ref()
+            .filter(|(_, new)| new == source_id)
+            .map_or(source_id, |(old, _)| old);
         let mut selected = None;
         for record in self.records()? {
             if record.source_id == source_id && self.source_ready(&record)? {
@@ -895,6 +906,11 @@ impl SourceRegistry {
         &self,
         source: &str,
     ) -> Result<Option<crate::local_relay::takeover::Source>> {
+        let mapping = crate::workbench_cutover::owner(&self.home)?;
+        let source = mapping
+            .as_ref()
+            .filter(|(_, new)| new == source)
+            .map_or(source, |(old, _)| old);
         if let Some(owner) = crate::local_relay::takeover::completed_source(&self.home, source)? {
             return Ok(Some(owner));
         }

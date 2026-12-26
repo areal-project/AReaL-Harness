@@ -822,3 +822,36 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
     fs::set_permissions(old, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
+
+#[test]
+fn offline_cutover_requires_confirmation_and_never_starts_host() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    let core = home.join("core");
+    storage::private_dir(&core).unwrap();
+    storage::write(&core.join("library.json"), &json!({"setting":true})).unwrap();
+    let listed = run(&home, &["cutover-workbench", "--list"]);
+    assert_eq!(listed["sources"][0]["root"], json!(core));
+    assert!(!home.join("host.lock").exists());
+    let path = core.to_str().unwrap();
+    for args in [
+        vec!["--source", path],
+        vec!["--confirm"],
+        vec!["--source", "unknown", "--confirm"],
+    ] {
+        assert!(
+            !host_command(&home)
+                .arg("cutover-workbench")
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!home.join("host/cutover-plan-v2.json").exists());
+    let result = run(&home, &["cutover-workbench", "--source", path, "--confirm"]);
+    assert_eq!(result["phase"], "committed");
+    assert!(!home.join("host/host.json").exists());
+    assert!(core.join("library.json").exists());
+}

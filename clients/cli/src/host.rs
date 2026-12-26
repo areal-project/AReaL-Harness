@@ -105,6 +105,17 @@ pub enum WebCommand {
 }
 #[derive(Subcommand)]
 pub enum HostCommand {
+    /// 离线列出工作台来源，或在停止后台后明确选择并迁移。
+    CutoverWorkbench {
+        #[arg(long, conflicts_with_all = ["source", "confirm"], required_unless_present = "source")]
+        list: bool,
+        #[arg(long, requires = "confirm")]
+        source: Option<String>,
+        #[arg(long, requires = "source")]
+        confirm: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// 只读检查旧空间。确认后停止空闲后台、冷备双根并封存原目录，不导入任务或凭据。
     ConvergeSpaces {
         #[arg(long)]
@@ -308,6 +319,23 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         areal_host::check_installed_home()?;
     }
     let value = match command {
+        HostCommand::CutoverWorkbench {
+            list,
+            source,
+            confirm,
+            json,
+        } => {
+            anyhow::ensure!(
+                list || confirm && source.is_some(),
+                "explicit selection required"
+            );
+            let result = cutover(list, source)?;
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+                return Ok(());
+            }
+            result
+        }
         HostCommand::ConvergeSpaces { confirm } => areal_host::converge_spaces(confirm).await?,
         HostCommand::Paths { json } => return paths::print(json),
         #[cfg(target_os = "macos")]
@@ -632,4 +660,32 @@ fn stop_client(client: Client) -> Client {
     } else {
         client.with_stop_blockers()
     }
+}
+
+fn cutover(list: bool, source: Option<String>) -> Result<serde_json::Value> {
+    use std::path::PathBuf;
+    let home = areal_local_service::home()?;
+    let mut roots = vec![];
+    let declared = std::env::var_os("AREAL_GUI_USER_DATA").map(PathBuf::from);
+    let default =
+        std::env::home_dir().map(|h| h.join("Library/Application Support/AReaL Harness GUI"));
+    for profile in declared.iter().chain(default.iter()) {
+        roots.push((profile.clone(), profile.join("areal-core")));
+    }
+    if let Some(core) = std::env::var_os("AREAL_CORE_HOME").map(PathBuf::from) {
+        let profile = declared
+            .or(default)
+            .unwrap_or_else(|| core.join(".profile"));
+        roots.push((profile, core));
+    }
+    let source = source.inspect(|s| {
+        let path = PathBuf::from(s);
+        if path.is_absolute()
+            && path.file_name().is_some_and(|name| name == "areal-core")
+            && let Some(profile) = path.parent()
+        {
+            roots.push((profile.to_owned(), path.clone()));
+        }
+    });
+    areal_host::workbench_cutover::offline(&home, &roots, source.as_deref(), list)
 }

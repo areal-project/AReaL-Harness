@@ -1,0 +1,322 @@
+//! 显式离线作业。启动路径不选择来源，也不切换桌面写入目标。
+use crate::{ProjectRegistration, ProjectSource};
+use anyhow::{Context, Result, bail, ensure};
+use areal_local_service::storage;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+mod aliases;
+mod disk;
+mod inventory;
+mod metadata;
+mod ownership;
+mod schedules;
+mod stores;
+#[cfg(test)]
+mod tests;
+
+const PLAN: &str = "host/cutover-plan-v2.json";
+const DONE: &str = "host/cutover-v2.json";
+pub(crate) fn binding(r: &ProjectRegistration) -> Result<String> {
+    Ok(storage::digest(&serde_json::to_vec(&(
+        &r.project_id,
+        &r.source,
+        &r.workspace,
+        &r.data_dir,
+    ))?))
+}
+fn service(data: &Path) -> String {
+    storage::digest(data.as_os_str().as_encoded_bytes())[..24].into()
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+struct Source {
+    id: Option<String>,
+    profile: PathBuf,
+    root: PathBuf,
+    record: Option<PathBuf>,
+    pending: bool,
+    live: bool,
+}
+impl Source {
+    fn matches(&self, s: &str) -> bool {
+        self.id.as_deref() == Some(s) || self.root == Path::new(s) || self.profile == Path::new(s)
+    }
+}
+#[derive(Serialize, Deserialize)]
+struct Route {
+    old: ProjectRegistration,
+    new: ProjectRegistration,
+    old_alias: Option<String>,
+    new_alias: String,
+    old_service_id: String,
+    new_service_id: String,
+    old_binding: String,
+    new_binding: String,
+    opaque_key: String,
+    store: Option<stores::Tree>,
+    staged: Option<disk::Pin>,
+    copying: Option<disk::Pin>,
+}
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone, Copy, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Planned,
+    StoresStaged,
+    StoresVerified,
+    BindingsMigrated,
+    StoresSwitched,
+    Committed,
+}
+#[derive(Serialize, Deserialize)]
+struct Plan {
+    version: u32,
+    home: PathBuf,
+    job: String,
+    host_owner_id: String,
+    source: Option<Source>,
+    phase: Phase,
+    routes: Vec<Route>,
+    conflicts: BTreeSet<PathBuf>,
+    blocked_deletion: BTreeSet<PathBuf>,
+    suppressed: BTreeSet<String>,
+    inventory: BTreeMap<PathBuf, disk::Stamp>,
+    roots: BTreeMap<PathBuf, disk::Pin>,
+    locks: BTreeMap<PathBuf, disk::Pin>,
+    schedule_files: BTreeMap<PathBuf, disk::Stamp>,
+    schedule_pin: Option<disk::Pin>,
+    schedule_started: bool,
+    edits: Vec<metadata::Edit>,
+    copies: BTreeMap<PathBuf, PathBuf>,
+    empty: bool,
+}
+fn checkpoint(_point: &str) {
+    #[cfg(test)]
+    if std::env::var("AREAL_TEST_CUTOVER_KILL").as_deref() == Ok(_point) {
+        eprintln!("cutover reached {_point}");
+        unsafe {
+            libc::raise(libc::SIGKILL);
+        }
+    }
+}
+impl Plan {
+    fn inventory_path(&mut self, path: &Path) -> Result<()> {
+        if disk::is_dir(path)? {
+            self.roots.insert(
+                path.to_owned(),
+                disk::directory(path)?.context("missing directory")?,
+            );
+            for child in disk::entries(path)? {
+                self.inventory_path(&child)?;
+            }
+        } else {
+            self.inventory
+                .insert(path.to_owned(), disk::stamp(path)?.context("missing file")?);
+        }
+        Ok(())
+    }
+    fn save(&self) -> Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        ensure!(
+            bytes.len() as u64 <= disk::LIMIT,
+            "cutover plan exceeds metadata limit"
+        );
+        disk::atomic(&self.home.join(PLAN), |out| {
+            use std::io::Write;
+            Ok(out.write_all(&bytes)?)
+        })
+    }
+    fn advance(&mut self, phase: Phase) -> Result<()> {
+        self.phase = phase;
+        self.save()?;
+        checkpoint(&format!("{phase:?}"));
+        Ok(())
+    }
+    fn receipt(&self) -> Value {
+        json!({
+            "version": 2, "job": self.job, "host_owner_id": self.host_owner_id,
+            "source": self.source, "empty": self.empty, "phase": "committed",
+            "projects": self.routes.len(), "conflicts": self.conflicts,
+            "blockedDeletion": self.blocked_deletion,
+            "deletionEligible": self.blocked_deletion.is_empty() && self.conflicts.is_empty() && self.source.is_some()
+        })
+    }
+    fn check(&self, locks: &disk::Locks) -> Result<()> {
+        locks.verify()?;
+        for (path, pin) in &self.locks {
+            disk::verify_lock(path, *pin)?;
+        }
+        for (p, pin) in &self.roots {
+            ensure!(
+                disk::directory(p)? == Some(*pin),
+                "root replaced {}",
+                p.display()
+            );
+        }
+        for (p, stamp) in &self.inventory {
+            if self.edits.iter().any(|e| e.path == *p) {
+                continue;
+            }
+            ensure!(
+                disk::stamp(p)?.as_ref() == Some(stamp),
+                "input changed {}",
+                p.display()
+            );
+        }
+        Ok(())
+    }
+    fn run(&mut self, mut locks: disk::Locks) -> Result<Value> {
+        ensure!(
+            self.version == 2 && self.conflicts.is_empty(),
+            "unresolved cutover conflicts {:?}",
+            self.conflicts
+        );
+        self.check(&locks)?;
+        for r in &self.routes {
+            locks.project(&self.home, &r.old)?;
+            if r.old != r.new {
+                locks.project(&self.home, &r.new)?;
+            }
+        }
+        self.stage(&mut locks)?;
+        self.check(&locks)?;
+        if self.phase <= Phase::StoresVerified {
+            schedules::preflight(self)?;
+            self.publish(false)?;
+            if !self.schedule_started {
+                self.schedule_started = true;
+                self.save()?;
+                checkpoint("schedule-started");
+            }
+            schedules::migrate(self)?;
+            self.schedule_pin = Some(schedules::verify(self)?);
+            self.advance(Phase::BindingsMigrated)?;
+        }
+        schedules::verify(self)?;
+        self.switch(&mut locks)?;
+        self.check(&locks)?;
+        self.publish(true)?;
+        self.check(&locks)?;
+        schedules::verify(self)?;
+        self.advance(Phase::Committed)?;
+        let receipt = self.receipt();
+        checkpoint("before-marker");
+        disk::save(&self.home.join(DONE), &receipt)?;
+        checkpoint("marker");
+        Ok(receipt)
+    }
+}
+
+/// 在无 RPC 的环境下列出候选，或按已确认的来源执行。内部调用可为真正空的安装建档。
+pub fn offline(
+    home: &Path,
+    roots: &[(PathBuf, PathBuf)],
+    selection: Option<&str>,
+    list: bool,
+) -> Result<Value> {
+    if list {
+        return inventory::list(home, roots);
+    }
+    let mut locks = disk::Locks::host(home)?;
+    let path = home.join(PLAN);
+    let mut plan = if let Some(p) = disk::read::<Plan>(&path)? {
+        ensure!(
+            p.home == home
+                && selection.is_none_or(|s| p.source.as_ref().is_some_and(|x| x.matches(s))),
+            "cutover selection changed"
+        );
+        if let Some(done) = disk::read::<Value>(&home.join(DONE))? {
+            ensure!(
+                done == p.receipt() && p.phase == Phase::Committed,
+                "commit mismatch"
+            );
+            return Ok(done);
+        }
+        p
+    } else {
+        ensure!(
+            disk::stamp(&home.join(DONE))?.is_none(),
+            "cutover plan missing"
+        );
+        let p = inventory::plan(home, roots, selection, &mut locks)?;
+        ensure!(
+            p.conflicts.is_empty(),
+            "cutover conflicts {:?}",
+            p.conflicts
+        );
+        checkpoint("before-plan");
+        p.save()?;
+        checkpoint("Planned");
+        p
+    };
+    plan.run(locks)
+}
+
+// 已确认的离线作业尚未提交时，任何版本的业务写入都不能穿插到两个检查点之间。
+pub(crate) fn startup(
+    home: &Path,
+) -> Result<BTreeMap<String, (ProjectRegistration, ProjectRegistration)>> {
+    let mut routes = BTreeMap::new();
+    if !home.join(PLAN).try_exists()? {
+        ensure!(!home.join(DONE).try_exists()?, "cutover plan missing");
+        return Ok(routes);
+    }
+    let done = disk::read::<Value>(&home.join(DONE))?
+        .context("migrationPending: resume offline workbench cutover")?;
+    schedules::check_job(home, done["job"].as_str().context("missing job")?)?;
+    let map = disk::read::<Value>(&home.join("host/workbench-identities-v2.json"))?
+        .context("missing workbench identities")?;
+    ensure!(
+        map["version"] == 2
+            && done["version"] == 2
+            && map["host_owner_id"] == done["host_owner_id"]
+            && map["job"] == done["job"]
+            && done["phase"] == "committed",
+        "incomplete workbench publication"
+    );
+    for pair in map["routes"]
+        .as_array()
+        .context("missing workbench routes")?
+    {
+        let old: ProjectRegistration = serde_json::from_value(pair["old"].clone())?;
+        let new: ProjectRegistration = serde_json::from_value(pair["new"].clone())?;
+        ensure!(
+            old.project_id == new.project_id
+                && old.workspace == new.workspace
+                && old.source == new.source
+                && pair["new_binding"] == binding(&new)?
+                && pair["old_binding"] == binding(&old)?,
+            "invalid workbench route"
+        );
+        ensure!(
+            routes.insert(old.project_id.clone(), (old, new)).is_none(),
+            "duplicate route"
+        );
+    }
+    ensure!(
+        done["projects"] == routes.len(),
+        "incomplete workbench routes"
+    );
+    Ok(routes)
+}
+
+pub(crate) fn owner(home: &Path) -> Result<Option<(String, String)>> {
+    if !home.join(DONE).try_exists()? {
+        return Ok(None);
+    }
+    let Some(done) = disk::read::<Value>(&home.join(DONE))? else {
+        return Ok(None);
+    };
+    let Some(old) = done["source"]["id"].as_str() else {
+        return Ok(None);
+    };
+    let new = done["host_owner_id"]
+        .as_str()
+        .context("missing Host owner")?;
+    crate::wire::request_id(new)?;
+    ensure!(done["phase"] == "committed" && done["version"] == 2);
+    Ok(Some((old.into(), new.into())))
+}

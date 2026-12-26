@@ -848,7 +848,7 @@ fn authenticate(channel: &UnixStream, owner: &File, authority: &Authority) -> Re
     Ok(home)
 }
 
-fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
+pub(crate) fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
     crate::wire::request_id(entry)?;
     for directory in [
         "provider-setups",

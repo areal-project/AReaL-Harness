@@ -80,10 +80,23 @@ pub(crate) struct Receipt {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SlotState {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "slot_version"
+    )]
+    version: Option<u8>,
     slot: Slot,
     revision: u64,
     entry_id: Option<String>,
     receipt: Option<Value>,
+}
+
+fn slot_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    match u8::deserialize(d)? {
+        v @ (1 | 2) => Ok(Some(v)),
+        _ => Err(serde::de::Error::custom("unsupported vault slot version")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -953,6 +966,7 @@ impl Vault {
             return Ok(state);
         }
         let state = SlotState {
+            version: None,
             slot: slot.clone(),
             revision: seed.as_ref().map_or(0, |r| r.revision),
             entry_id: seed.map(|r| r.entry_id),
@@ -1969,6 +1983,7 @@ mod tests {
         vault.write(&id, &json!("provider")).unwrap();
         vault
             .save_state(&SlotState {
+                version: None,
                 slot: slot.clone(),
                 revision: 1,
                 entry_id: Some(id.clone()),
@@ -2048,6 +2063,7 @@ mod tests {
             storage::write_bytes(&vault.path(id), b"{").unwrap();
             vault
                 .save_state(&SlotState {
+                    version: None,
                     slot: slot.clone(),
                     revision: 1,
                     entry_id: Some(id.clone()),
@@ -2106,6 +2122,7 @@ mod tests {
         vault.write(&replacement, &json!("replacement")).unwrap();
         vault
             .save_state(&SlotState {
+                version: None,
                 slot: slots[0].clone(),
                 revision: 2,
                 entry_id: Some(replacement.clone()),

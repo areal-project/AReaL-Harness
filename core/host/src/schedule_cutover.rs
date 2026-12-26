@@ -6,12 +6,20 @@ use areal_protocol::tasks::{
 use fs2::FileExt;
 
 pub(super) fn binding(r: &ProjectRegistration) -> Result<String> {
-    Ok(storage::digest(&serde_json::to_vec(&(
-        &r.project_id,
-        &r.source,
-        &r.workspace,
-        &r.data_dir,
-    ))?))
+    crate::workbench_cutover::binding(r)
+}
+
+// 冻结键由原授权产生，只有经离线持锁验证的同一登记可继续使用。
+pub(super) fn execution(db: &rusqlite::Connection, r: &ProjectRegistration) -> Result<String> {
+    let live = binding(r)?;
+    Ok(db
+        .query_row(
+            "SELECT value FROM meta WHERE key=?",
+            [format!("execution:{live}")],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(live))
 }
 
 fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
@@ -62,6 +70,14 @@ impl Host {
         let id = &r.project_id;
         let binding = binding(r)?;
         let mut store = self.schedules.store.borrow_mut();
+        if store.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)",
+            [format!("import-complete:{binding}")],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(());
+        }
+        let execution = execution(&store.db, r)?;
         let key = format!("registration:{id}");
         let previous: Option<String> = store
             .db
@@ -107,7 +123,7 @@ impl Host {
         };
         let mut tx = store.db.transaction()?;
         let ms = now();
-        tx.execute("INSERT INTO migration_sources(source_key,source_id,registration_id,canonical_data_dir,registration_generation,status,diagnostics_json,migrated_at_ms) VALUES(?,'local',?,?,?,'skipped_empty','{}',?)",params![source,binding,data.to_str(),generation,ms])?;
+        tx.execute("INSERT INTO migration_sources(source_key,source_id,registration_id,canonical_data_dir,registration_generation,status,diagnostics_json,migrated_at_ms) VALUES(?,'local',?,?,?,'skipped_empty','{}',?) ON CONFLICT(source_key) DO UPDATE SET status='skipped_empty', migrated_at_ms=excluded.migrated_at_ms WHERE cutover_completed=0",params![source,binding,data.to_str(),generation,ms])?;
         let mut tasks = 0;
         let mut runs = 0;
         let mut bad = 0;
@@ -133,7 +149,7 @@ impl Host {
                 for t in schedules {
                     let old = t.task.id.clone();
                     let sp = tx.savepoint()?;
-                    match import_task(&sp, &source, id, &binding, t, workspace_available, ms) {
+                    match import_task(&sp, &source, id, &execution, t, workspace_available, ms) {
                         Ok(n) => {
                             sp.commit()?;
                             tasks += 1;
