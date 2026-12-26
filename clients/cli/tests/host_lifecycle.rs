@@ -645,3 +645,180 @@ fn stage_update_and_empty_overrides_cannot_bypass_pending_cutover() {
     );
     assert_eq!(fs::read_dir(&default).unwrap().count(), 0);
 }
+
+#[test]
+fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> anyhow::Result<()> {
+    use fs2::FileExt;
+    let tmp = tempfile::tempdir_in("/tmp")?;
+    let root = tmp.path().canonicalize()?;
+    let home = root.join(".areal");
+    let host = home.join("host");
+    // 用真实 Host 初始化登记、调度库和锁，再还原旧版拒绝停机后异常退出的磁盘状态。
+    let first = run(&home, &["ensure-running"]);
+    let host_id = &first["hostId"];
+    let clean = run(
+        &home,
+        &[
+            "settle",
+            "--intent",
+            "stop-host",
+            "--request-id",
+            &Uuid::new_v4().to_string(),
+        ],
+    );
+    assert_eq!(clean["stopped"], true);
+    let old = home.join("spaces/legacy");
+    let catalog = old_catalog(&root);
+    let data = home.join("state");
+    let workspace = root.join("workspace");
+    let instance = &storage::digest(data.as_os_str().as_encoded_bytes())[..24];
+    let registry = storage::registry(&home, instance)?;
+    for dir in [&old, &catalog, &data, &workspace, &registry] {
+        storage::private_dir(dir)?;
+    }
+    storage::write(&catalog.join("active.json"), &json!({"spaceId":"legacy"}))?;
+    for path in [
+        data.join("owner.lock"),
+        data.join("service.lock"),
+        registry.join("start.lock"),
+    ] {
+        storage::open_private(&path, true)?;
+    }
+    let generation = Uuid::new_v4();
+    let dispatch = Uuid::new_v4();
+    let stop = Uuid::new_v4();
+    let previous_host = Uuid::new_v4();
+    let operation = |id: Uuid| {
+        host.join("operations").join(format!(
+            "{}.json",
+            storage::digest(id.to_string().as_bytes())
+        ))
+    };
+    let project = json!({"projectId":"p","workspace":workspace,"dataDir":data,"source":{"kind":"cli"},"defaultBinding":false});
+    storage::write(
+        &host
+            .join("projects")
+            .join(format!("{}.json", storage::digest(b"p"))),
+        &project,
+    )?;
+    storage::write(
+        &host.join("host.json"),
+        &json!({"version":1,"hostId":host_id,"generation":generation,
+        "socketPath":storage::control_socket(&host)?,"authFile":host.join("auth.json"),"pid":i32::MAX,"executableVersion":"0.1.36"}),
+    )?;
+    storage::write(
+        &host.join("service-run.json"),
+        &json!({"active":true,"managed":false,"pid":i32::MAX,"crashes":[],"crashLoopStopped":false}),
+    )?;
+    let service: areal_protocol::service::Service = serde_json::from_value(json!({
+        "protocolVersion":1,"serviceId":instance,"generation":Uuid::new_v4(),"workspace":workspace,"dataDir":data,
+        "owner":{"kind":"host","hostId":host_id,"generation":generation},"configFingerprint":"fixture",
+        "endpoint":"","webUrl":"","authFile":registry.join("auth.json"),"logFile":registry.join("log"),
+        "hostPid":1,"corePid":1,"state":"stopped"}))?;
+    storage::write(&registry.join("service.json"), &service)?;
+    let publish = |owner: Uuid, previous: Value| -> anyhow::Result<()> {
+        let refusal = json!({"version":1,"requestId":stop,"hostId":host_id,"generation":generation,"strategy":"ifIdle",
+            "state":"blocked","hostBlocked":true,"projects":[],"localRelay":{"state":"blocked"},
+            "blocker":{"projectId":"p","method":"project.ensure","stage":"dispatchStarted","generation":owner,"blockerRequestId":dispatch}});
+        storage::write(&host.join("stop.json"), &refusal)?;
+        storage::write(
+            &operation(stop),
+            &json!({"digest":"fixture","receipt":refusal}),
+        )?;
+        storage::write(
+            &operation(dispatch),
+            &json!({"digest":"fixture","receipt":{"version":1,"requestId":dispatch,
+            "method":"project.ensure","projectId":"p","hostId":host_id,"generation":owner,"state":"admissionUnknown"},
+            "evidence":{"registration":project,"serviceId":instance,"fingerprint":"requested","stage":"dispatchStarted",
+            "owner":{"kind":"host","hostId":host_id,"generation":owner},"previousService":previous}}),
+        )
+    };
+    let blocked = || -> anyhow::Result<()> {
+        assert!(
+            !installed(&root)
+                .args(["converge-spaces", "--confirm"])
+                .output()?
+                .status
+                .success()
+        );
+        assert!(catalog.join("active.json").exists());
+        assert!(!home.join("spaces-retired.json").exists());
+        Ok(())
+    };
+    publish(previous_host, Value::Null)?;
+    assert_eq!(convergence(&root, false)["status"], "repairRequired");
+    blocked()?;
+    storage::write(
+        &registry.join("cleanup.json"),
+        &storage::CleanupReceipt {
+            version: 1,
+            identity: service.identity.clone(),
+            owner: service.owner.clone(),
+            components: Default::default(),
+            cleanup_confirmed: true,
+        },
+    )?;
+    publish(generation, Value::Null)?;
+    blocked()?;
+    publish(previous_host, json!(service))?;
+    blocked()?;
+    publish(previous_host, Value::Null)?;
+    for path in [
+        home.join("host.lock"),
+        host.join("lifecycle.lock"),
+        data.join("owner.lock"),
+    ] {
+        let lock = storage::open_private(&path, false)?;
+        lock.try_lock_exclusive()?;
+        blocked()?;
+    }
+    let mut anchor = json!([{"requestId":Uuid::new_v4(),"home":home,"targetHostId":host_id,
+        "targetGeneration":generation,"pid":i32::MAX,"processInstance":format!("{}@fixture",i32::MAX),
+        "intent":"stop-host","strategy":"ifIdle"}]);
+    storage::write(&host.join("lifecycle.json"), &anchor)?;
+    blocked()?;
+    anchor[0]["requestId"] = json!(stop);
+    storage::write(&host.join("lifecycle.json"), &anchor)?;
+    let extra = Uuid::new_v4();
+    let mut current: Value = storage::read(&operation(dispatch))?;
+    current["receipt"]["generation"] = json!(generation);
+    current["evidence"]["owner"]["generation"] = json!(generation);
+    current["receipt"]["requestId"] = json!(extra);
+    storage::write(&operation(extra), &current)?;
+    blocked()?;
+    fs::remove_file(operation(extra))?;
+    let original = fs::read(operation(dispatch))?;
+    let refusal = fs::read(operation(stop))?;
+    let report = convergence(&root, true);
+    assert_eq!(report["status"], "ready");
+    let manifest: Value =
+        storage::read(&Path::new(report["backup"].as_str().unwrap()).join("manifest.json"))?;
+    assert_eq!(manifest["abandonedHosts"][0]["requestId"], json!(stop));
+    assert_eq!(
+        manifest["abandonedHosts"][0]["dispatches"][0]["requestId"],
+        json!(dispatch)
+    );
+    assert_eq!(fs::read(operation(dispatch))?, original);
+    assert_eq!(fs::read(operation(stop))?, refusal);
+    assert_eq!(convergence(&root, true), json!({"status":"ready"}));
+    let next = installed(&root)
+        .args(["ensure-running", "--json"])
+        .output()?;
+    assert!(next.status.success(), "{next:?}");
+    let next: Value = serde_json::from_slice(&next.stdout)?;
+    let stopped = run(
+        &home,
+        &[
+            "settle",
+            "--intent",
+            "stop-host",
+            "--request-id",
+            &Uuid::new_v4().to_string(),
+        ],
+    );
+    assert_eq!(next["hostId"], *host_id);
+    assert_ne!(next["generation"], json!(generation));
+    assert_eq!(stopped["stopped"], true, "{stopped}");
+    fs::set_permissions(old, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}

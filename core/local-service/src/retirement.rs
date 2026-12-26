@@ -2,12 +2,14 @@
 use crate::storage;
 use anyhow::{Result, ensure};
 use fs2::FileExt;
+use futures_util::FutureExt;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+use std::{io::ErrorKind, os::unix::fs::FileTypeExt};
 
 fn pin(path: &Path, dir: bool) -> Result<Value> {
     pin_for_owner(path, dir, unsafe { libc::geteuid() })
@@ -96,7 +98,11 @@ impl RetirementLocks {
         storage::check_private_dir(data)?;
         let mut files = Vec::new();
         for path in paths(registry, data) {
-            let file = storage::open_private(&path, false)?;
+            let file = if path == data.join("owner.lock") {
+                storage::open_store_lock(data, false)?
+            } else {
+                storage::open_private(&path, false)?
+            };
             file.try_lock_exclusive()?;
             storage::check_lock_identity(&file, &path)?;
             files.push((file, path));
@@ -136,6 +142,29 @@ impl RetirementLocks {
         )
     }
 }
+pub fn verify_dead_socket(path: &Path, meta: &fs::Metadata) -> Result<()> {
+    // 非阻塞探测。监听队列已满、权限错误、连接尚在建立等都不能证明监听者已经退出。
+    ensure!(
+        meta.file_type().is_socket()
+            && meta.uid() == unsafe { libc::geteuid() }
+            && tokio::runtime::Handle::try_current().is_ok()
+            && matches!(tokio::net::UnixStream::connect(path).now_or_never(),
+                Some(Err(e)) if e.kind() == ErrorKind::ConnectionRefused)
+            && fs::symlink_metadata(path)
+                .is_ok_and(|after| after.dev() == meta.dev() && after.ino() == meta.ino()),
+        "live or unverifiable socket"
+    );
+    Ok(())
+}
+
+fn absent_or_dead(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => verify_dead_socket(path, &meta),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// 调用方须持有启动、服务和 Store 三把锁，且在提交前再次校验。
 pub fn verify_registry(dir: &Path, stopped: Option<(&str, &Path, &Path)>) -> Result<()> {
     let path = dir.join("service.json");
@@ -155,9 +184,10 @@ pub fn verify_registry(dir: &Path, stopped: Option<(&str, &Path, &Path)>) -> Res
     } else {
         absent(&path)?;
     }
-    for name in ["replacement.json", "recovery.json", "control.sock"] {
+    for name in ["replacement.json", "recovery.json"] {
         absent(&dir.join(name))?;
     }
+    absent_or_dead(&dir.join("control.sock"))?;
     let socket = storage::control_socket(dir)?;
     if !socket.starts_with(dir) {
         let parent = socket.parent().unwrap();
@@ -166,7 +196,7 @@ pub fn verify_registry(dir: &Path, stopped: Option<(&str, &Path, &Path)>) -> Res
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
-        absent(&socket)?;
+        absent_or_dead(&socket)?;
     }
     for item in fs::read_dir(dir)? {
         let entry = item?;
@@ -225,4 +255,47 @@ fn startup_cleanup_descriptor_is_accepted_as_missing_launch_evidence() {
 
     let locks = RetirementLocks::acquire(&registry, &data, &workspace).unwrap();
     locks.verify().unwrap();
+}
+
+#[tokio::test]
+async fn owner_lock_mode_0644_and_only_refused_sockets_allow_retirement() -> Result<()> {
+    use std::os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::UnixListener,
+    };
+    let root = tempfile::tempdir_in("/tmp")?;
+    let base = root.path().canonicalize()?;
+    let dir = base.join("registry");
+    let data = base.join("data");
+    let workspace = base.join("workspace");
+    for path in [&dir, &data, &workspace] {
+        storage::private_dir(path)?;
+    }
+    for path in paths(&dir, &data) {
+        storage::open_private(&path, true)?;
+    }
+    let acquire = || RetirementLocks::acquire_for_schedule(&dir, &data, &workspace, "id");
+    let owner = data.join("owner.lock");
+    fs::set_permissions(&owner, fs::Permissions::from_mode(0o644))?;
+    acquire()?.verify()?;
+    assert_eq!(owner.metadata()?.mode() & 0o777, 0o644);
+    for (path, mode) in [
+        (dir.join("start.lock"), 0o644),
+        (data.join("service.lock"), 0o644),
+        (owner, 0o664),
+    ] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+        assert!(acquire().is_err());
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    let socket = dir.join("control.sock");
+    let listener = UnixListener::bind(&socket)?;
+    assert!(acquire().is_err());
+    drop(listener);
+    let held = acquire()?;
+    held.verify()?;
+    fs::rename(&socket, base.join("dead"))?;
+    symlink(base.join("dead"), &socket)?;
+    assert!(held.verify().is_err());
+    Ok(())
 }

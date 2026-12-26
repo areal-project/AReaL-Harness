@@ -730,11 +730,15 @@ pub fn store_available(data: &Path) -> Result<bool> {
 }
 
 fn store_lock(data: &Path) -> Result<File> {
+    open_store_lock(data, true)
+}
+
+pub(crate) fn open_store_lock(data: &Path, create: bool) -> Result<File> {
     // 旧版 owner.lock 可能为 0644；它不包含身份或凭据，保留原有权限。
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
+        .create(create)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

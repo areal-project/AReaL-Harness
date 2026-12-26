@@ -519,45 +519,13 @@ impl Host {
         stop: &str,
         guards: Option<&Guards>,
     ) -> Result<Retirement> {
-        let r = &op.receipt;
-        if r["method"] != "project.ensure"
-            || r["hostId"] != self.identity.host_id
-            || r["generation"] == self.identity.generation
-            || r["version"] != VERSION
-            || r["projectId"] != project
-            || !ReceiptState::is(r, ReceiptState::AdmissionUnknown)
-            || r.get("migration").is_some()
-            || op
-                .evidence
-                .get("stage")
-                .is_some_and(|stage| stage != "dispatchStarted")
-            || op.evidence.get("previousService").is_none()
-            || op.evidence["fingerprint"]
-                .as_str()
-                .is_none_or(str::is_empty)
-            || op.evidence["schedulingIntentPending"] == true
-            || !op.evidence["serviceId"].is_string()
-        {
-            return Ok(Retirement::Blocked);
-        }
         let Some(registration) = self.inactive_registration(project) else {
             return Ok(Retirement::Blocked);
         };
         let instance = Self::service_id(&registration);
-        let Some(generation) = r["generation"].as_str() else {
+        let Some(expected) = op.historical_owner(&self.identity, &registration) else {
             return Ok(Retirement::Blocked);
         };
-        let expected = Owner::Host {
-            host_id: self.identity.host_id.clone(),
-            generation: generation.into(),
-        };
-        if uuid::Uuid::parse_str(generation).is_err()
-            || op.evidence["owner"] != json!(expected)
-            || op.evidence["serviceId"] != instance
-            || op.evidence["registration"] != json!(registration)
-        {
-            return Ok(Retirement::Blocked);
-        }
         let Ok(directory) = storage::registry(&self.home, &instance) else {
             return Ok(Retirement::Blocked);
         };
@@ -569,12 +537,14 @@ impl Host {
                         return Ok(Retirement::Blocked);
                     };
                     if service.owner == Some(expected) {
-                        return Ok(Retirement::Verified);
+                        return Ok(if op.verify_new_service(&service).is_ok() {
+                            Retirement::Verified
+                        } else {
+                            Retirement::Blocked
+                        });
                     }
                 }
-                Ok(self
-                    .verify_superseded(op, &registration, stop, guards)
-                    .unwrap_or(Retirement::Blocked))
+                self.verify_superseded(op, &registration, stop, guards)
             }
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
                 self.verify_missing(op, &registration, stop, guards)

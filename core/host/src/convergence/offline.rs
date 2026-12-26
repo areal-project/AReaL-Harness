@@ -1,21 +1,7 @@
-//! 离线封存不结算原停机请求。旧代仍可查询原始 UNKNOWN，不能把退出证据用于默认目录或新请求。
+//! 离线封存不结算原停机请求。默认目录只核验历史派发，不封存默认 Host。
 use super::*;
-use futures_util::FutureExt;
+pub(super) use areal_local_service::retirement::verify_dead_socket;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
-use std::os::unix::fs::FileTypeExt;
-
-pub(super) fn verify_dead_socket(path: &Path, meta: &fs::Metadata) -> Result<()> {
-    // 非阻塞探测。监听队列已满、权限错误、连接尚在建立等都不能证明监听者已经退出。
-    ensure!(
-        meta.file_type().is_socket()
-            && meta.uid() == unsafe { libc::geteuid() }
-            && matches!(tokio::net::UnixStream::connect(path).now_or_never(),
-                Some(Err(e)) if e.kind() == ErrorKind::ConnectionRefused)
-            && crate::service_run::socket_identity(path)? == (meta.dev(), meta.ino()),
-        "live or unverifiable socket in archive"
-    );
-    Ok(())
-}
 
 pub(super) fn check_socket(directory: &Path) -> Result<()> {
     let path = storage::control_socket(directory)?;
@@ -24,6 +10,12 @@ pub(super) fn check_socket(directory: &Path) -> Result<()> {
         verify_dead_socket(&path, &path.symlink_metadata()?)?;
     }
     Ok(())
+}
+
+fn descriptor_digest(path: &Path) -> Result<String> {
+    Ok(storage::digest(
+        &storage::read_bytes(path)?.context("missing Host descriptor")?,
+    ))
 }
 
 fn dead(pid: u32) -> bool {
@@ -56,12 +48,14 @@ pub(super) struct Abandoned {
     request_id: String,
     state: &'static str,
     reason: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dispatches: Vec<Value>,
     descriptor: PathBuf,
     sha256: String,
 }
 
 // 仅由持有原 host.lock 和 lifecycle.lock 的切换入口调用，备份完成后再次核验。
-pub(super) fn verify(home: &Path) -> Result<Abandoned> {
+pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
     let host = home.join("host");
     let path = host.join("host.json");
     let retired = host.join(RETIRED);
@@ -90,39 +84,59 @@ pub(super) fn verify(home: &Path) -> Result<Abandoned> {
             && stop["version"] == crate::VERSION
             && stop["hostId"] == stable
             && stop["generation"] == id.generation
-            && stop["state"] == "admissionUnknown"
-            && stop["projects"].is_array()
-            && !exists(&crate::wire::operation_path(home, request))?,
+            && stop["projects"].is_array(),
         "unconfirmed abandoned Host"
     );
     lifecycle::verify_abandoned_stop(home, &id, &stop)?;
     check_socket(&host)?;
+    let (state, reason, dispatches) = if home == default {
+        ensure!(
+            published
+                && run["managed"] == false
+                && stop["strategy"] == "ifIdle"
+                && stop["state"] == "blocked"
+                && stop["hostBlocked"] == true
+                && stop["projects"] == json!([])
+                && stop.get("method").is_none_or(|m| m == "host.stop"),
+            "default Host stop unconfirmed"
+        );
+        let audits = crate::server::retirement::verify_offline_dispatches(home, &id, &stop)?;
+        ("blocked", "supersededHostGeneration", audits)
+    } else {
+        ensure!(
+            stop["state"] == "admissionUnknown"
+                && !exists(&crate::wire::operation_path(home, request))?,
+            "unconfirmed abandoned stop"
+        );
+        ("admissionUnknown", "missingStopOperation", Vec::new())
+    };
     Ok(Abandoned {
         home: home.to_owned(),
         host_id: stable,
         generation: id.generation,
         pid: id.pid,
         request_id: request.to_owned(),
-        state: "admissionUnknown",
-        reason: "missingStopOperation",
+        state,
+        reason,
+        dispatches,
         descriptor: descriptor.clone(),
-        sha256: storage::file_digest(descriptor)?,
+        sha256: descriptor_digest(descriptor)?,
     })
 }
 
-pub(super) fn retire(audit: &Abandoned) -> Result<()> {
+pub(super) fn retire(audit: &Abandoned, default: &Path) -> Result<()> {
     let home = &audit.home;
     ensure!(
-        &verify(home)? == audit,
+        &verify(home, default)? == audit,
         "abandoned Host changed during backup"
     );
     let host = home.join("host");
     let path = host.join("host.json");
-    if exists(&path)? {
+    if home != default && exists(&path)? {
         renameat_with(CWD, path, CWD, host.join(RETIRED), RenameFlags::NOREPLACE)?;
         File::open(&host)?.sync_all()?;
         ensure!(
-            storage::file_digest(&host.join(RETIRED))? == audit.sha256,
+            descriptor_digest(&host.join(RETIRED))? == audit.sha256,
             "Host descriptor changed"
         );
     }

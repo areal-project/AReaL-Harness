@@ -396,3 +396,37 @@ async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -
         Ok(())
     }).await
 }
+
+#[tokio::test]
+async fn excluded_app_aliases_must_stay_inside_the_original_bundle() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let (_temp, roots, home) = fixture()?;
+    let bundle = home
+        .join("runtime/bundles")
+        .join("a".repeat(64))
+        .join("AReaL Harness GUI.app");
+    let modules = bundle.join("Contents/Resources/app.asar.unpacked/node_modules");
+    storage::private_dir(&modules.join(".bin"))?;
+    storage::private_dir(&modules.join("tool"))?;
+    fs::write(modules.join("tool/main"), b"tool")?;
+    symlink("../tool/main", modules.join(".bin/tool"))?;
+    symlink("./tool", modules.join("current"))?;
+    let alias = bundle.join("alias");
+    for target in [
+        bundle.join("Contents"),
+        "../AReaL Harness GUI.app/Contents".into(),
+        "missing".into(),
+        "alias".into(),
+    ] {
+        symlink(target, &alias)?;
+        assert!(roots.retire().await.is_err());
+        fs::remove_file(&alias)?;
+    }
+    let (_, manifest) = inventory(&roots.retire().await?)?;
+    assert_eq!(
+        manifest["excludedCaches"],
+        json!([{"source":bundle,"bytes":4 + "../tool/main".len() + "./tool".len()}])
+    );
+    fs::set_permissions(home, Permissions::from_mode(0o700))?;
+    Ok(())
+}

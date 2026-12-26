@@ -63,24 +63,25 @@ fn cache(path: &Path, short: &Path) -> bool {
     }
 }
 
-// macOS 的应用快照含 Framework 自带的 Versions/Current 等相对别名。
-// 它们只在已排除的包内计数，不读取目标内容，也不能指向包外或混入用户归档。
-fn framework_alias(bundle: &Path, path: &Path) -> Result<bool> {
+// 只计入已排除应用包中的相对别名。逐段检查可阻断先离开包再返回的路径，
+// 对每个前缀核验真实位置，避免中间链接改变后续 .. 的含义。
+fn bundle_alias(bundle: &Path, path: &Path) -> Result<bool> {
     if bundle.extension().is_none_or(|ext| ext != "app") {
         return Ok(false);
     }
-    let Some(framework) = path
-        .ancestors()
-        .take_while(|p| *p != bundle)
-        .find(|p| p.extension().is_some_and(|ext| ext == "framework"))
-    else {
-        return Ok(false);
-    };
     let target = fs::read_link(path)?;
-    Ok(target
-        .components()
-        .all(|part| matches!(part, std::path::Component::Normal(_)))
-        && path.canonicalize()?.starts_with(framework))
+    if target.is_absolute() {
+        return Ok(false);
+    }
+    let mut resolved = path.parent().context("missing link parent")?.to_owned();
+    for component in target.components() {
+        resolved.push(component);
+        resolved = resolved.canonicalize()?;
+        if !resolved.starts_with(bundle) {
+            return Ok(false);
+        }
+    }
+    Ok(resolved != bundle && path.canonicalize()? == resolved)
 }
 
 fn cache_bytes(root: &Path, path: &Path) -> Result<u64> {
@@ -95,7 +96,7 @@ fn cache_bytes(root: &Path, path: &Path) -> Result<u64> {
             cache_bytes(root, &child)?
         } else {
             ensure!(
-                meta.is_file() || (meta.is_symlink() && framework_alias(root, &child)?),
+                meta.is_file() || (meta.is_symlink() && bundle_alias(root, &child)?),
                 "unsupported cache entry"
             );
             meta.len()

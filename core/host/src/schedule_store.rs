@@ -81,6 +81,47 @@ pub(crate) fn commit(tx: Transaction<'_>) -> Result<()> {
 }
 
 impl ScheduleStore {
+    fn check_files(host_dir: &Path) -> Result<()> {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            match host_dir
+                .join(format!("schedules.db{suffix}"))
+                .symlink_metadata()
+            {
+                Ok(meta) => ensure!(
+                    meta.is_file() && meta.nlink() == 1,
+                    "unsafe schedule database"
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
+    // 旧 Host 异常退出后只读检查，不能启动调度器或创建空库来代替旧状态。
+    pub(crate) fn offline_controls(host_dir: &Path) -> Result<String> {
+        Self::check_files(host_dir)?;
+        let db = Connection::open_with_flags(
+            host_dir.join("schedules.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+        let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(
+            (app, version) == (0x41524C53, 1),
+            "unsupported schedule database"
+        );
+        Ok(db.query_row(
+            "SELECT value FROM meta WHERE key='controls'
+             AND NOT EXISTS(SELECT 1 FROM active_runs)
+             AND NOT EXISTS(SELECT 1 FROM project_schedule_controls
+                            WHERE pending_request_id IS NOT NULL OR import_blocked != 0)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn open(host_dir: &Path, generation: String) -> Result<Self> {
         // 跨进程由 Host 锁互斥。首次切换 WAL 发生在 BEGIN IMMEDIATE 前，
         // 并发升级读锁时 SQLite 可直接返回 BUSY，因此同一 Host 内串行打开直至建表提交。
@@ -95,19 +136,7 @@ impl ScheduleStore {
         ensure!(host_dir.symlink_metadata()?.is_dir());
         fs::set_permissions(host_dir, fs::Permissions::from_mode(0o700))?;
         let path = host_dir.canonicalize()?.join("schedules.db");
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            match host_dir
-                .join(format!("schedules.db{suffix}"))
-                .symlink_metadata()
-            {
-                Ok(meta) => ensure!(
-                    meta.is_file() && meta.nlink() == 1,
-                    "unsafe schedule database"
-                ),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
+        Self::check_files(host_dir)?;
         // 首次切 WAL 会升级 SQLite 锁，不能让两个新连接同时升级。独立文件避免干扰数据库自身的锁。
         let init = areal_local_service::storage::open_private(
             &host_dir.join("schedules.init.lock"),

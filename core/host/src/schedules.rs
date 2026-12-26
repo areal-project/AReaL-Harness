@@ -63,6 +63,40 @@ pub(super) struct Schedules {
     pub(super) task_rows: RefCell<BTreeMap<String, (ProjectRegistration, Vec<Value>)>>,
 }
 impl Schedules {
+    pub(super) fn verify_offline_idle(host: &Path, version: &str) -> Result<()> {
+        // 0.1.36 起调度状态由数据库持有。已初始化的库缺失时不能回退到旧快照。
+        let state: State = match host.join("schedules.db").symlink_metadata() {
+            Ok(_) => serde_json::from_str(&ScheduleStore::offline_controls(host)?)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                ensure!(
+                    semver::Version::parse(version)? < semver::Version::new(0, 1, 36),
+                    "missing schedule database"
+                );
+                for name in [
+                    "schedules.init.lock",
+                    "schedules.db-wal",
+                    "schedules.db-shm",
+                    "schedules.db-journal",
+                ] {
+                    ensure!(
+                        matches!(host.join(name).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+                        "incomplete schedule database"
+                    );
+                }
+                storage::read(&host.join("scheduling.json"))?
+            }
+            Err(e) => return Err(e.into()),
+        };
+        ensure!(
+            state
+                .projects
+                .values()
+                .all(|p| p.request_id.is_none() && !p.import_blocked && !p.cutover_blocked),
+            "unresolved schedule intent"
+        );
+        Ok(())
+    }
+
     pub fn load(home: &Path) -> Result<Self> {
         let path = home.join("host/scheduling.json");
         let store = ScheduleStore::open(&home.join("host"), Uuid::new_v4().to_string())?;
@@ -371,6 +405,26 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
 pub(super) mod tests {
     use super::*;
     use crate::ProjectSource;
+
+    #[test]
+    fn offline_schedule_check_never_recreates_or_downgrades_the_store() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let check = |version| Schedules::verify_offline_idle(dir, version);
+        let path = dir.join("scheduling.json");
+        storage::write(
+            &path,
+            &json!({"projects":{"p":{"requestId":"pending"}},"importedSources":[]}),
+        )?;
+        assert!(check("0.1.35").is_err());
+        storage::write(&path, &State::default())?;
+        check("0.1.35")?;
+        assert!(check("0.1.36").is_err());
+        assert!(!dir.join("schedules.db").exists());
+        storage::open_private(&dir.join("schedules.init.lock"), true)?;
+        assert!(check("0.1.35").is_err());
+        Ok(())
+    }
 
     pub(in crate::server) fn fixture(root: &Path) -> Host {
         let root = root.canonicalize().unwrap();

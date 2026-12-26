@@ -153,7 +153,7 @@ impl Roots {
                     "uninstall managed service before cutover"
                 );
             }
-            let offline = home != &self.default && offline::candidate(home)?;
+            let offline = offline::candidate(home)?;
             let stopped = if offline { None } else { settle(home).await? };
             let slot = locks.take(home.join("host.lock"), !offline)?;
             if exists(&host)? {
@@ -161,14 +161,18 @@ impl Roots {
                     stopped.is_some() || exists(&host.join("service-run.json"))?,
                     "missing Host exit proof"
                 );
-                locks.take(host.join("lifecycle.lock"), true)?;
-                if offline {
-                    abandoned.push(offline::verify(home)?);
-                } else {
+                locks.take(
+                    host.join("lifecycle.lock"),
+                    !offline || home != &self.default,
+                )?;
+                if !offline {
                     verify_exit(home, stopped)?;
                 }
             }
             locks.projects(home)?;
+            if offline {
+                abandoned.push(offline::verify(home, &self.default)?);
+            }
             if home != &self.default {
                 seals.push((slot, seal_directory(home)?));
             }
@@ -178,7 +182,7 @@ impl Roots {
         ensure!(children(&self.short)? == homes, "Host inventory changed");
         locks.check()?;
         for audit in &abandoned {
-            offline::retire(audit)?;
+            offline::retire(audit, &self.default)?;
         }
         // 原锁 inode 留在原处。旧二进制也必须以读写方式打开它，封存后不能再唤醒旧调度器。
         for (slot, directory) in seals {
