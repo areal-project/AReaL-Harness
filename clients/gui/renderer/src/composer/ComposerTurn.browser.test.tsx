@@ -11,6 +11,7 @@ import { getPendingMessage } from "../pendingMessage.js";
 import {
   enqueueDraft,
   listPipelinedPendingDrafts,
+  readRetainedPipelinedDraft,
   savePipelinedPendingDraft,
   readOutbox,
 } from "./outbox.js";
@@ -522,6 +523,9 @@ test.each(["accepted", "rejected", "blurred", "create rejected", "create unknown
         turnId: "A",
         configRevision: 1,
       });
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="pending-message"]')).toBeNull(),
+      );
     }
     await vi.waitFor(() => expect(input().textContent).toBe("2"));
     expect(document.activeElement).toBe(mode === "blurred" ? other : input());
@@ -2569,13 +2573,332 @@ test("reload recovery preserves ready worktree.turnId when command.read is unkno
     "queueEdit",
     expect.objectContaining({ projectId, threadId: "thread", operation: "pause" }),
   );
-  expect(
-    action.mock.calls.filter(
-      ([name, params]) => name === "stop" && params.turnId === "worktree-turn-1",
-    ),
-  ).toHaveLength(2);
+  const stopCalls = action.mock.calls.filter(
+    ([name, params]) => name === "stop" && params.turnId === "worktree-turn-1",
+  );
+  expect(stopCalls).toHaveLength(2);
+  expect(stopCalls[0][1].requestId).toBe(stopCalls[1][1].requestId);
+  expect(localStorage.getItem(newKey + ":pending-create-stop-command")).toBeNull();
   expect(composerDraftStorage.getItem(draftKey)).toBe("unsent-3");
   expect(input().textContent).toBe("unsent-3");
+});
+
+test("lost Stop response persists stopCommandId across reload, blocks retain, and settles cleanly via original stop receipt without minting a new UUID", async () => {
+  const { root, projectId, newKey, draftKey, input, open, read, create, action } = mountNewChat();
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const createCall = read.mock.calls.find(([name]) => name === "create");
+  expect(createCall).toBeDefined();
+  const createRequestId = (createCall![1] as Data).requestId as string;
+  await userEvent.keyboard("unsent-3");
+  await userEvent.keyboard("{Escape}");
+  create.reject(
+    Object.assign(new Error("lost"), { submissionUnknown: true, requestId: createRequestId }),
+  );
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create")).toBe(createRequestId),
+  );
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId);
+
+  // 第一次刷新后检查：Stop 发出但响应丢失（submissionUnknown），必须落盘原 stopCommandId 且禁止 retain 丢弃停止意图。
+  flushSync(() => root.render(<div />));
+  action.mockReset().mockImplementation(async (name: string, params: Data) => {
+    if (name === "stop") {
+      throw Object.assign(new Error("stop-response-lost"), {
+        submissionUnknown: true,
+        requestId: params.requestId,
+      });
+    }
+    return {};
+  });
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "reconcile" && params.requestId === createRequestId) {
+      return {
+        outcomes: {
+          [createRequestId]: {
+            accepted: true,
+            status: "completed",
+            threadId: "thread",
+            turnId: "turn-stop-lost",
+            operation: {
+              method: "areal/thread/start",
+              requestId: createRequestId,
+              target: { kind: "thread", threadId: "thread" },
+            },
+          },
+        },
+      };
+    }
+    if (name === "workspace" && params.operation === "worktreeRead") {
+      return { state: "missing" };
+    }
+    return { outcomes: {} };
+  });
+  open();
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+  );
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "stop",
+      expect.objectContaining({
+        projectId,
+        threadId: "thread",
+        turnId: "turn-stop-lost",
+      }),
+    ),
+  );
+  const firstStopCall = action.mock.calls.find(([name]) => name === "stop");
+  const originalStopCommandId = (firstStopCall![1] as Data).requestId as string;
+  expect(originalStopCommandId).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(newKey + ":pending-create-stop-command")!)).toMatchObject({
+    creationRequestId: createRequestId,
+    threadId: "thread",
+    turnId: "turn-stop-lost",
+    stopCommandId: originalStopCommandId,
+  });
+  // 未结算 Stop 意图存在时绝不暴露“保留原结果，返回草稿”按钮，防止 retain 清除停止意图。
+  expect(
+    Array.from(document.querySelectorAll("button")).some(
+      (b) => b.textContent === "保留原结果，返回草稿",
+    ),
+  ).toBe(false);
+
+  // 再次整页刷新：检查时优先对原 stopCommandId 核对回执，已受理后直接收口放行，不再新造 UUID 或再发 stop。
+  flushSync(() => root.render(<div />));
+  action.mockReset().mockResolvedValue({});
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "reconcile" && params.requestId === createRequestId) {
+      return {
+        outcomes: {
+          [createRequestId]: {
+            accepted: true,
+            status: "completed",
+            threadId: "thread",
+            turnId: "turn-stop-lost",
+            operation: {
+              method: "areal/thread/start",
+              requestId: createRequestId,
+              target: { kind: "thread", threadId: "thread" },
+            },
+          },
+        },
+      };
+    }
+    if (name === "reconcile" && params.requestId === originalStopCommandId) {
+      return {
+        outcomes: {
+          [originalStopCommandId]: {
+            accepted: true,
+            status: "completed",
+            threadId: "thread",
+            operation: {
+              method: "turn/interrupt",
+              requestId: originalStopCommandId,
+              target: { kind: "thread", threadId: "thread" },
+            },
+          },
+        },
+      };
+    }
+    if (name === "workspace" && params.operation === "worktreeRead") {
+      return { state: "missing" };
+    }
+    return { outcomes: {} };
+  });
+  open();
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+  );
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create-stop")).toBeNull());
+  expect(localStorage.getItem(newKey + ":pending-create-stop-command")).toBeNull();
+  expect(localStorage.getItem(newKey + ":pending-create")).toBeNull();
+  expect(action.mock.calls.filter(([name]) => name === "stop")).toHaveLength(0);
+  expect(composerDraftStorage.getItem(draftKey)).toBe("unsent-3");
+});
+
+test("lost Stop retry reuses original stopCommandId and settles cleanly when turn already terminated (TARGET_CHANGED)", async () => {
+  const { root, projectId, newKey, input, open, read, create, action } = mountNewChat();
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const createRequestId = (read.mock.calls.find(([name]) => name === "create")![1] as Data)
+    .requestId as string;
+  await userEvent.keyboard("{Escape}");
+  create.reject(
+    Object.assign(new Error("lost"), { submissionUnknown: true, requestId: createRequestId }),
+  );
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId),
+  );
+
+  flushSync(() => root.render(<div />));
+  const seenStopIds: string[] = [];
+  action.mockReset().mockImplementation(async (name: string, params: Data) => {
+    if (name === "stop") {
+      seenStopIds.push(params.requestId as string);
+      if (seenStopIds.length === 1) {
+        throw Object.assign(new Error("network-drop"), { submissionUnknown: true });
+      }
+      throw Object.assign(new Error("TARGET_CHANGED"), { code: "TARGET_CHANGED" });
+    }
+    return {};
+  });
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "reconcile" && params.requestId === createRequestId) {
+      return {
+        outcomes: {
+          [createRequestId]: {
+            accepted: true,
+            status: "completed",
+            threadId: "thread",
+            turnId: "turn-terminal-1",
+            operation: {
+              method: "areal/thread/start",
+              requestId: createRequestId,
+              target: { kind: "thread", threadId: "thread" },
+            },
+          },
+        },
+      };
+    }
+    if (name === "workspace" && params.operation === "worktreeRead") {
+      return { state: "missing" };
+    }
+    return { outcomes: {} };
+  });
+  open();
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+  );
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() => expect(seenStopIds).toHaveLength(1));
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId);
+
+  // 第二次检查复用同一个 stopCommandId；当轮次已终态（确定性 TARGET_CHANGED）时干净收口，不永久卡死。
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create-stop")).toBeNull());
+  expect(seenStopIds).toHaveLength(2);
+  expect(seenStopIds[1]).toBe(seenStopIds[0]);
+  expect(localStorage.getItem(newKey + ":pending-create-stop-command")).toBeNull();
+  expect(localStorage.getItem(newKey + ":pending-create")).toBeNull();
+  expect(projectId).toBeTruthy();
+});
+
+test("reload and retain with unresolved C0 and pipelined follow-up F2 preserves F2 independent recovery record without wiping or replaying under a new ID", async () => {
+  const { root, newKey, input, send, open, read, create, first, action } = mountNewChat();
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const createRequestId = (read.mock.calls.find(([name]) => name === "create")![1] as Data)
+    .requestId as string;
+
+  // 在 C0 在途时追发 F2，再继续输入未发送的 unsent-3。
+  await userEvent.keyboard("follow-2{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith("send", expect.anything()));
+  const followCall = action.mock.calls.find(([name]) => name === "send");
+  const f2RequestId = (followCall![1] as Data).requestId as string;
+  expect((followCall![1] as Data).creationCommandId).toBe(createRequestId);
+  await userEvent.keyboard("unsent-3");
+
+  // C0 与 F2 的响应均丢失（submissionUnknown）。
+  create.reject(
+    Object.assign(new Error("lost-c0"), { submissionUnknown: true, requestId: createRequestId }),
+  );
+  first.reject(
+    Object.assign(new Error("lost-f2"), { submissionUnknown: true, requestId: f2RequestId }),
+  );
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create")).toBe(createRequestId),
+  );
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([
+    expect.objectContaining({
+      requestId: f2RequestId,
+      text: "follow-2",
+      creationCommandId: createRequestId,
+    }),
+  ]);
+
+  // 整页刷新后 C0 仍 unknown，用户选择“保留原结果，返回草稿”。
+  flushSync(() => root.render(<div />));
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "reconcile" && params.requestId === createRequestId) return { outcomes: {} };
+    if (name === "workspace" && params.operation === "worktreeRead") return { state: "missing" };
+    if (name === "create") {
+      return { threadId: "thread-new", turnId: "turn-new", commandId: params.requestId };
+    }
+    return { data: [] };
+  });
+  action.mockReset().mockResolvedValue({});
+  open();
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+  );
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(
+      page.getByRole("button", { name: "保留原结果，返回草稿", exact: true }).element(),
+    ).toBeTruthy(),
+  );
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  onTestFinished(() => confirmSpy.mockRestore());
+  await page.getByRole("button", { name: "保留原结果，返回草稿", exact: true }).click();
+
+  // retain 后：仅解锁未发送的 unsent-3；F2 独立恢复记录（原 commandId + 正文）完整保留，绝不清空也不回填重放。
+  await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create")).toBeNull());
+  expect(composerDraftStorage.getItem(newKey)).toBe("unsent-3");
+  expect(input().textContent).toBe("unsent-3");
+  expect(send().disabled).toBe(false);
+  const retainedCreate = JSON.parse(
+    localStorage.getItem(`${newKey}:retained-create:${createRequestId}`)!,
+  );
+  expect(retainedCreate.pipelined).toEqual([
+    expect.objectContaining({
+      requestId: f2RequestId,
+      text: "follow-2",
+      creationCommandId: createRequestId,
+    }),
+  ]);
+  expect(readRetainedPipelinedDraft(newKey, f2RequestId)).toMatchObject({
+    requestId: f2RequestId,
+    text: "follow-2",
+    creationCommandId: createRequestId,
+  });
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([
+    expect.objectContaining({
+      requestId: f2RequestId,
+      text: "follow-2",
+      creationCommandId: createRequestId,
+    }),
+  ]);
+
+  // 发送解锁后的 unsent-3：只以新 C1 发送 unsent-3，绝不以新 ID 重放 follow-2，也不破坏已保留的 F2 记录。
+  await userEvent.click(send());
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith(
+      "create",
+      expect.objectContaining({ firstMessage: { text: "unsent-3" } }),
+    ),
+  );
+  expect(action.mock.calls.filter(([name]) => name === "send")).toHaveLength(0);
+  expect(readRetainedPipelinedDraft(newKey, f2RequestId)).toMatchObject({
+    requestId: f2RequestId,
+    text: "follow-2",
+    creationCommandId: createRequestId,
+  });
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([
+    expect.objectContaining({
+      requestId: f2RequestId,
+      text: "follow-2",
+      creationCommandId: createRequestId,
+    }),
+  ]);
 });
 
 test("reload and retain promotes unsent-3 from :next:C0 without unlocking already-dispatched sent-1", async () => {

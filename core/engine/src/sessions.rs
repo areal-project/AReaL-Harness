@@ -90,13 +90,20 @@ impl ThreadSlot<'_> {
     }
 
     /// rename 后的同步失败仍可能留下第一次提交。只发布同一 UUID 的落盘事实，禁止执行。
-    pub(super) async fn recover(self, cell: &Arc<Cell>, state: &mut State) {
+    pub(super) async fn recover(self, cell: &Arc<Cell>, state: &mut State) -> bool {
         if let Ok(saved) = self.0.store.read_thread(&cell.id).await {
             self.0.desktop.request_index.publish(&saved);
+            let has_accepted_model = saved
+                .desktop
+                .as_ref()
+                .and_then(|d| d.last_accepted_model.as_ref())
+                .is_some();
             state.thread = saved;
             state.poisoned = true;
             self.publish(cell).await;
+            return has_accepted_model;
         }
+        false
     }
 }
 
@@ -275,7 +282,11 @@ impl Engine {
             return Err(Error::Closed);
         }
         if let Err(error) = self.persist(&thread).await {
-            slot.recover(&cell, &mut guard).await;
+            let recovered_model = slot.recover(&cell, &mut guard).await;
+            drop(guard);
+            if model_changed && recovered_model {
+                self.emit_model_catalog_changed();
+            }
             return Err(error);
         }
         // drain 关门后在同一目录取快照。如果它先取到目录，未发布的首轮只结算、不执行；
@@ -302,7 +313,11 @@ impl Engine {
             thread.status = ThreadStatus::Idle;
             *thread.turns.last_mut().unwrap() = turn.clone();
             if let Err(error) = self.persist(&thread).await {
-                slot.recover(&cell, &mut guard).await;
+                let recovered_model = slot.recover(&cell, &mut guard).await;
+                drop(guard);
+                if model_changed && recovered_model {
+                    self.emit_model_catalog_changed();
+                }
                 return Err(error);
             }
             guard.thread = thread.clone();

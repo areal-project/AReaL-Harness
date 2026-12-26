@@ -9,6 +9,7 @@ import {
   popLastWaitingDraft,
   popWaitingDraftById,
   readOutbox,
+  retainPipelinedPendingDrafts,
   savePendingDraft,
   savePipelinedPendingDraft,
   transferOutbox,
@@ -59,7 +60,7 @@ import {
 } from "./ComposerAttachments.js";
 import { transferComposerPlugins } from "./ComposerPlugins.js";
 import { transferComposerSkills } from "./ComposerSkills.js";
-import type { Data } from "./services.js";
+import { outcomeUnknown, type Data } from "./services.js";
 import { recoveredOutcome, recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
 import { detachReviewComments, transferNewReviewComments } from "./reviewComments.js";
 import {
@@ -192,6 +193,97 @@ export function DraftComposer(props: DraftComposerProps) {
   } = editor;
   const ownsSharedEditor = () =>
     mounted.current && (!props.persistentEditor || props.persistentEditor.isOwnedBy(key));
+  const stopCommandKey = `${key}:pending-create-stop-command`;
+  const readPendingCreateStopCommand = (
+    creationRequestId: string,
+    threadId?: string,
+    turnId?: string,
+  ) => {
+    const loaded = readSubmissionIdentityJson<{
+      creationRequestId?: unknown;
+      threadId?: unknown;
+      turnId?: unknown;
+      stopCommandId?: unknown;
+    }>(stopCommandKey);
+    if (loaded.status !== "ok") return null;
+    const value = loaded.value;
+    if (
+      value.creationRequestId !== creationRequestId ||
+      typeof value.threadId !== "string" ||
+      !value.threadId ||
+      typeof value.turnId !== "string" ||
+      !value.turnId ||
+      typeof value.stopCommandId !== "string" ||
+      !value.stopCommandId
+    )
+      return null;
+    if (threadId && value.threadId !== threadId) return null;
+    if (turnId && value.turnId !== turnId) return null;
+    return {
+      creationRequestId,
+      threadId: value.threadId,
+      turnId: value.turnId,
+      stopCommandId: value.stopCommandId,
+    };
+  };
+  const ensurePendingCreateStopCommand = (
+    creationRequestId: string,
+    threadId: string,
+    turnId: string,
+  ) => {
+    const existing = readPendingCreateStopCommand(creationRequestId, threadId, turnId);
+    if (existing) return existing.stopCommandId;
+    const stopCommandId = crypto.randomUUID();
+    const persisted = writeSubmissionIdentity(
+      stopCommandKey,
+      JSON.stringify({ creationRequestId, threadId, turnId, stopCommandId }),
+    );
+    return persisted.ok ? stopCommandId : null;
+  };
+  const clearPendingCreateStop = () => {
+    safeRemoveItem(`${key}:pending-create-stop`);
+    safeRemoveItem(stopCommandKey);
+  };
+  const isTurnAlreadyTerminal = (threadId: string, turnId: string) => {
+    const thread = project.threads?.[threadId];
+    const turn = Array.isArray(thread?.turns)
+      ? thread.turns.find((item: Data) => item?.id === turnId)
+      : undefined;
+    return (
+      typeof turn?.status === "string" &&
+      (turn.status === "completed" || turn.status === "interrupted" || turn.status === "failed")
+    );
+  };
+  const isStopOutcomeAccepted = (
+    outcomes: Record<string, Data> | undefined,
+    stopCommandId: string,
+    threadId: string,
+  ) => {
+    const mergedOutcomes = { ...project.outcomes, ...outcomes };
+    const settled = recoveredOutcome(
+      { ...project, outcomes: mergedOutcomes },
+      stopCommandId,
+      threadId,
+      {
+        requestId: stopCommandId,
+        method: "turn/interrupt",
+        target: { kind: "thread", threadId },
+      },
+    );
+    if (settled?.accepted === true || settled?.status === "completed") return true;
+    const direct = mergedOutcomes[stopCommandId];
+    return Boolean(
+      direct &&
+      (!direct.operation ||
+        (direct.operation.requestId === stopCommandId &&
+          direct.operation.method === "turn/interrupt")) &&
+      (!direct.threadId || direct.threadId === threadId) &&
+      (direct.accepted === true || direct.status === "completed"),
+    );
+  };
+  const hasUnsettledCreateStop = Boolean(
+    unknown && safeReadString(`${key}:pending-create-stop`) === unknown,
+  );
   const forgetCreationPipelined = (creationCommandId: string) => {
     for (const saved of listPipelinedPendingDrafts(key)) {
       if (saved.creationCommandId === creationCommandId) {
@@ -223,12 +315,17 @@ export function DraftComposer(props: DraftComposerProps) {
       });
     const interruptTurn = (turnId: string | undefined) => {
       if (!turnId) return;
+      const stopCommandId =
+        tracker.oneRtt && safeReadString(`${key}:pending-create-stop`) === tracker.creationCommandId
+          ? (ensurePendingCreateStopCommand(tracker.creationCommandId, threadId, turnId) ??
+            crypto.randomUUID())
+          : crypto.randomUUID();
       void props
         .action("stop", {
           projectId: ownerId,
           threadId,
           turnId,
-          requestId: crypto.randomUUID(),
+          requestId: stopCommandId,
         })
         .catch((cause: unknown) => {
           recordRendererError({
@@ -285,7 +382,7 @@ export function DraftComposer(props: DraftComposerProps) {
     forgetCreationPipelined(requestId);
     safeRemoveItem(`${key}:pending-create`);
     safeRemoveItem(`${key}:pending-create-request`);
-    safeRemoveItem(`${key}:pending-create-stop`);
+    clearPendingCreateStop();
     setUnknown(null);
     const restoredText = composerDraftStorage.getItem(key) ?? "";
     editor.setText(restoredText);
@@ -319,7 +416,6 @@ export function DraftComposer(props: DraftComposerProps) {
     const stopOnAcceptance = safeReadString(`${key}:pending-create-stop`) === recoveredRequestId;
     if (stopOnAcceptance && hadOneRttFirstMessage && !recoveredTurnId) {
       // 已请求停止 1-RTT 建会但尚未对账出真实 turnId：保留恢复锁与停止标记，禁止跳过中断直接放行。
-      setCreationChecked(true);
       setDraftError(t("worktree.unknown"));
       return;
     }
@@ -341,29 +437,76 @@ export function DraftComposer(props: DraftComposerProps) {
           });
         });
       if (recoveredTurnId) {
-        try {
-          await props.action("stop", {
-            projectId: project.id,
-            threadId: id,
-            turnId: recoveredTurnId,
-            requestId: crypto.randomUUID(),
-          });
-        } catch (cause) {
-          recordRendererError({
-            source: "session-observation",
-            scope: "draft.recoverStopCreation.interrupt",
-            cause,
-          });
-          acceptedRecovery.current = null;
-          if (mounted.current) {
-            setCreationChecked(true);
-            setDraftError(recoveryMessage(cause as RecoveryFailure));
+        let stopSettled = isTurnAlreadyTerminal(id, recoveredTurnId);
+        const existingStop = readPendingCreateStopCommand(recoveredRequestId, id, recoveredTurnId);
+        if (!stopSettled && existingStop) {
+          if (isStopOutcomeAccepted(undefined, existingStop.stopCommandId, id)) {
+            stopSettled = true;
+          } else {
+            try {
+              const reconciledStop = await readAction("reconcile", {
+                projectId: project.id,
+                requestId: existingStop.stopCommandId,
+              });
+              if (!mounted.current || readPendingCreateId(key).requestId !== recoveredRequestId) {
+                acceptedRecovery.current = null;
+                return;
+              }
+              if (
+                isStopOutcomeAccepted(
+                  reconciledStop?.outcomes as Record<string, Data> | undefined,
+                  existingStop.stopCommandId,
+                  id,
+                )
+              ) {
+                stopSettled = true;
+              }
+            } catch {
+              // 核对原停止回执失败时不更换 stopCommandId，继续使用同一原命令编号重试。
+            }
           }
-          return;
         }
-        if (!mounted.current || readPendingCreateId(key).requestId !== recoveredRequestId) {
-          acceptedRecovery.current = null;
-          return;
+        if (!stopSettled) {
+          const stopCommandId = ensurePendingCreateStopCommand(
+            recoveredRequestId,
+            id,
+            recoveredTurnId,
+          );
+          if (!stopCommandId) {
+            acceptedRecovery.current = null;
+            if (mounted.current) {
+              setDraftError(t("chat.composer.sendIdentityUnavailable"));
+            }
+            return;
+          }
+          try {
+            await props.action("stop", {
+              projectId: project.id,
+              threadId: id,
+              turnId: recoveredTurnId,
+              requestId: stopCommandId,
+            });
+          } catch (cause) {
+            const failure = cause as RecoveryFailure;
+            // 原 stopCommandId 已被 Host 明确判定 TARGET_CHANGED 说明该首轮已终态，无需再阻塞放行。
+            const settledByTerminal = failure.code === "TARGET_CHANGED" && !outcomeUnknown(failure);
+            if (!settledByTerminal) {
+              recordRendererError({
+                source: "session-observation",
+                scope: "draft.recoverStopCreation.interrupt",
+                cause,
+              });
+              acceptedRecovery.current = null;
+              if (mounted.current) {
+                setDraftError(recoveryMessage(failure));
+              }
+              return;
+            }
+          }
+          if (!mounted.current || readPendingCreateId(key).requestId !== recoveredRequestId) {
+            acceptedRecovery.current = null;
+            return;
+          }
         }
       }
     }
@@ -402,7 +545,7 @@ export function DraftComposer(props: DraftComposerProps) {
     if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
-    safeRemoveItem(`${key}:pending-create-stop`);
+    clearPendingCreateStop();
     onWorktreeCreated?.();
     setUnknown(null);
     clear();
@@ -469,6 +612,7 @@ export function DraftComposer(props: DraftComposerProps) {
       !unknown ||
       checkingCreation ||
       !creationChecked ||
+      safeReadString(`${key}:pending-create-stop`) === unknown ||
       !window.confirm(t("worktree.leavePendingConfirm"))
     )
       return;
@@ -476,20 +620,34 @@ export function DraftComposer(props: DraftComposerProps) {
     const nextKey = nextDraftKey(key, retainedRequestId);
     const dispatched = isPendingCreationDispatched(retainedRequestId);
     const promotedText = recoveredDraftText(nextKey, dispatched);
-    localStorage.setItem(
+    const pipelinedRetention = retainPipelinedPendingDrafts(key, retainedRequestId);
+    if (!pipelinedRetention.ok) {
+      setDraftError(t("chat.composer.sendIdentityUnavailable"));
+      return;
+    }
+    const persistedRetained = writeSubmissionIdentity(
       `${key}:retained-create:${retainedRequestId}`,
       JSON.stringify({
         requestId: retainedRequestId,
         request: localStorage.getItem(`${key}:pending-create-request`),
+        ...(pipelinedRetention.retained.length ? { pipelined: pipelinedRetention.retained } : {}),
       }),
     );
+    if (!persistedRetained.ok) {
+      setDraftError(t("chat.composer.sendIdentityUnavailable"));
+      return;
+    }
     if (promotedText) composerDraftStorage.setItem(key, promotedText);
     else composerDraftStorage.removeItem(key);
     composerDraftStorage.removeItem(nextKey);
-    forgetCreationPipelined(retainedRequestId);
+    // 绝不清空未决建会下已派发的管线追发 F2：保留其独立恢复记录（原 commandId 与正文），避免丢失或换号重放。
+    for (const item of readOutbox(key)) {
+      if (item.creationCommandId === retainedRequestId) {
+        updateDraft(key, item.id);
+      }
+    }
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
-    safeRemoveItem(`${key}:pending-create-stop`);
     setUnknown(null);
     setActiveCreation(undefined);
     setCreationChecked(false);
@@ -984,7 +1142,7 @@ export function DraftComposer(props: DraftComposerProps) {
         if (!creationTracker.firstDispatched) {
           safeRemoveItem(`${key}:pending-create`);
           safeRemoveItem(`${key}:pending-create-request`);
-          safeRemoveItem(`${key}:pending-create-stop`);
+          clearPendingCreateStop();
           return;
         }
         // 已派发的请求仍走同一交接和核对路径，保留下一草稿与未决身份。
@@ -1106,7 +1264,7 @@ export function DraftComposer(props: DraftComposerProps) {
       // 仅在 outbox 与管线恢复身份完成搬运到 targetKey 后才清理原建会记录 C0，确保交接中途刷新不丢 send 1/2。
       safeRemoveItem(`${key}:pending-create`);
       safeRemoveItem(`${key}:pending-create-request`);
-      safeRemoveItem(`${key}:pending-create-stop`);
+      clearPendingCreateStop();
       if (!creationTracker.oneRtt) {
         markSending(targetKey, true);
         markedTargetSending = true;
@@ -1227,7 +1385,7 @@ export function DraftComposer(props: DraftComposerProps) {
       if (!requestId) {
         safeRemoveItem(`${key}:pending-create`);
         safeRemoveItem(`${key}:pending-create-request`);
-        safeRemoveItem(`${key}:pending-create-stop`);
+        clearPendingCreateStop();
         if (targetKey) {
           if (inFlightRequestId) {
             safeRemoveItem(`${targetKey}:pending`);
@@ -1527,7 +1685,7 @@ export function DraftComposer(props: DraftComposerProps) {
     creationStatus,
     cancellingCreation,
     checkingCreation,
-    creationChecked,
+    creationChecked: creationChecked && !hasUnsettledCreateStop,
     checkCreation,
     cancelCreation,
     stopCreation,

@@ -573,6 +573,67 @@ async fn one_rtt_create_with_first_input_records_last_accepted_model_and_notifie
     engine.shutdown().await;
 }
 
+#[tokio::test]
+async fn one_rtt_create_with_first_input_after_persist_error_keeps_catalog_and_event_consistent() {
+    let store = tempfile::tempdir().unwrap();
+    let engine = open(store.path());
+    let mut catalog_events = engine.subscribe_model_catalog();
+    let binding = engine.creation_admission("owner").await;
+    engine
+        .store
+        .set_fork_fault(crate::store::ForkFault::AfterPersistError);
+    let mut input = request(&binding);
+    input.first_input = Some(vec![areal_protocol::Input::text(
+        "hello 1-rtt after persist error",
+    )]);
+    assert!(matches!(
+        engine
+            .create_configured("owner".into(), input, Arc::new(Host))
+            .await,
+        Err(Error::OperationOutcome(_))
+    ));
+    let threads = engine.list(None, 100, None).await.unwrap().0;
+    assert_eq!(threads.len(), 1);
+    let id = &threads[0].id;
+    let cell = engine.raw_cell(id).await.unwrap();
+    let accepted = {
+        let state = cell.state.lock().await;
+        assert!(state.poisoned, "recovered thread must remain poisoned");
+        state
+            .thread
+            .desktop
+            .as_ref()
+            .and_then(|d| d.last_accepted_model.clone())
+            .expect("AfterPersistError snapshot must preserve persisted last_accepted_model")
+    };
+    assert!(!accepted.model_id.is_empty());
+    assert!(accepted.accepted_at > 0);
+    let event = catalog_events
+        .try_recv()
+        .expect("recovering a persisted last_accepted_model must emit areal/model/catalogChanged");
+    assert_eq!(event["method"], "areal/model/catalogChanged");
+    let catalog = engine.model_catalog().await;
+    assert_eq!(
+        catalog["lastAcceptedModel"]["acceptedAt"],
+        accepted.accepted_at
+    );
+    assert_eq!(catalog["lastAcceptedModel"]["modelId"], accepted.model_id);
+    engine.shutdown().await;
+    drop(engine);
+
+    let reopened = open(store.path());
+    let reopened_catalog = reopened.model_catalog().await;
+    assert_eq!(
+        reopened_catalog["lastAcceptedModel"]["acceptedAt"],
+        accepted.accepted_at
+    );
+    assert_eq!(
+        reopened_catalog["lastAcceptedModel"]["modelId"],
+        accepted.model_id
+    );
+    reopened.shutdown().await;
+}
+
 #[test]
 fn task_directory_preparation_rejects_links_and_non_child_paths() {
     let workspace = tempfile::tempdir().unwrap();
