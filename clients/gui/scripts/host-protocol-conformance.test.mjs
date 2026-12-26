@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -118,33 +119,45 @@ async function loopbackConnection(t, local, expectedGeneration, origin, capabili
     ...binding,
     expectedGeneration,
   });
-  const ws = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });
+  return openLoopback(t, ticket, expectedGeneration, capabilities);
+}
+async function openLoopback(t, ticket, expectedGeneration, capabilities) {
+  const ws = new WebSocket(ticket.websocketUrl, { origin: ticket.pageOrigin ?? ticket.origin });
   t.after(() => ws.terminate());
   const messages = on(ws, "message");
   await once(ws, "open");
-  const rpc = async (method, params) => {
-    const request = { version: 1, id: randomUUID(), method, params };
-    conforms(methodRef("loopback", method, "request"), request);
+  const exchange = async (request) => {
     ws.send(JSON.stringify(request));
     for (;;) {
       const { value } = await deadline(messages.next());
       const response = JSON.parse(value[0].toString());
       if (response.id !== request.id) continue;
       conforms("#/$defs/LoopbackResponse", response);
-      assert.equal(response.error, undefined);
-      conforms(methodRef("loopback", method, "result"), response.result);
-      return response.result;
+      return response;
     }
+  };
+  const rpc = async (method, params) => {
+    const request = { version: 1, id: randomUUID(), method, params };
+    conforms(methodRef("loopback", method, "request"), request);
+    const response = await exchange(request);
+    assert.equal(response.error, undefined);
+    conforms(methodRef("loopback", method, "result"), response.result);
+    return response.result;
   };
   const negotiated = await rpc("hello", {
     protocolVersions: [1],
     capabilities,
-    ticket: ticket.ticket,
+    ticket: ticket.scopedWsTicket ?? ticket.ticket,
     expectedGeneration: ticket.generation,
   });
-  assert.deepEqual(negotiated.negotiatedCapabilities, capabilities);
+  if (ticket.scopedWsTicket) {
+    assert.deepEqual(negotiated.capabilities, ["surface-v2"]);
+    assert.deepEqual(negotiated.negotiatedCapabilities, ["gui-read-v1", "gui-write-v1"]);
+  } else {
+    assert.deepEqual(negotiated.negotiatedCapabilities, capabilities);
+  }
   assert.equal(negotiated.generation, expectedGeneration);
-  return { rpc, messages, negotiated };
+  return { rpc, exchange, messages, negotiated };
 }
 async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   const invite = new URLSearchParams(
@@ -319,6 +332,150 @@ if (!process.env.RC12_TLS_HOME) {
     await runWithIsolatedCA(import.meta.filename);
   });
 } else {
+  test("archive imports are journaled only on writable native connections", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
+    const { projectId } = await nativeCoreProject(t, fixture);
+    const local = await localConnection(t, fixture);
+    const lookup = await localConnection(t, fixture);
+    const expectedGeneration = fixture.client.generation;
+    const method = "plugins.importArchive";
+    const operation = "pluginArchiveImport";
+    const list = () =>
+      local.request("plugins.read", { expectedGeneration, projectId, operation: "plugins" });
+    const receipt = (commandId) =>
+      lookup.request("native.receipt", { expectedGeneration, commandId });
+    const path = join(fixture.evidence.root, "native plugin.zip");
+    const zip = (name) =>
+      execFileSync("python3", [
+        "-c",
+        [
+          "import json, sys, zipfile",
+          "with zipfile.ZipFile(sys.argv[1], 'w') as z:",
+          "    z.writestr('.codex-plugin/plugin.json', json.dumps(dict(name=sys.argv[2], version='1.0.0')))",
+        ].join("\n"),
+        path,
+        name,
+      ]);
+    zip("denied");
+    const initial = await list();
+    const commandId = randomUUID();
+    const input = {
+      expectedGeneration,
+      commandId,
+      projectId,
+      path,
+      expectedRevision: initial.revision,
+    };
+    const readOnly = await loopbackConnection(t, local, expectedGeneration, "areal-ui://app", [
+      "gui-read-v1",
+    ]);
+    assert.ok(!readOnly.negotiated.methods.includes(method));
+    const request = { version: 1, id: randomUUID(), method, params: input };
+    conforms(methodRef("loopback", method, "request"), request);
+    assert.equal((await readOnly.exchange(request)).error.code, "FORBIDDEN");
+    const binding = {
+      expectedGeneration,
+      windowInstanceId: randomUUID(),
+      committedDocumentGeneration: 1,
+    };
+    const { bootstrapGrant } = await local.request("web.mintSurfaceBootstrap", {
+      ...binding,
+      pageOrigin: "http://127.0.0.1:9876",
+      surface: "settings",
+      readOnly: true,
+    });
+    const ticket = await local.request("web.redeemSurfaceBootstrap", {
+      ...binding,
+      bootstrapGrant,
+    });
+    const settings = await openLoopback(t, ticket, expectedGeneration, [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2",
+    ]);
+    assert.deepEqual(settings.negotiated.scopedSettingsCapabilities.writableOps, []);
+    assert.equal((await settings.exchange(request)).error.code, "FORBIDDEN");
+    await local.request("web.revokeSurfaceBootstrap", binding);
+    const channels = [local.request];
+    for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
+      const { rpc, exchange, negotiated } = await loopbackConnection(
+        t,
+        local,
+        expectedGeneration,
+        origin,
+        ["gui-read-v1", "gui-write-v1"],
+      );
+      assert.ok(negotiated.methods.includes(method));
+      const params = { projectId, path, expectedRevision: initial.revision, operation };
+      const manage = { id: randomUUID(), method: "manage.command", commandId, params };
+      conforms(methodRef("remote", manage.method, "request"), manage, false);
+      assert.equal((await exchange({ version: 1, ...manage })).error.code, "INVALID_PARAMS");
+      const desktop = {
+        id: randomUUID(),
+        method: "desktop.command",
+        params: { command: "manage", request: params },
+      };
+      conforms(methodRef("remote", desktop.method, "request"), desktop);
+      assert.equal((await exchange({ version: 1, ...desktop })).error.code, "FORBIDDEN");
+      channels.push(rpc);
+    }
+    assert.equal(await receipt(commandId), null);
+    assert.deepEqual(await list(), initial);
+    const detail = ajv.getSchema(
+      "urn:areal:core-protocol:v1?resource=responses%2Fareal%2Fplugin%2FimportArchive",
+    );
+    for (const invoke of channels) {
+      for (const desktop of [false, true]) {
+        const { revision: expectedRevision } = await list();
+        const name = `native-${expectedRevision}`;
+        zip(name);
+        const commandId = randomUUID();
+        const params = {
+          ...input,
+          expectedRevision,
+          commandId,
+          ...(desktop ? { operation, requestId: commandId } : {}),
+        };
+        const result = await invoke(method, params);
+        conforms("#/$defs/NativeMutationReceipt", result);
+        assert.equal(result.commandId, commandId);
+        assert.equal(result.method, method);
+        assert.equal(result.submissionUnknown, false);
+        assert.ok(detail(result.receipt), ajv.errorsText(detail.errors));
+        assert.equal(result.receipt.name, name);
+        assert.equal(result.receipt.sourceKind, "archive");
+        assert.deepEqual(await receipt(commandId), result);
+        assert.deepEqual(await invoke(method, params), result);
+        const catalog = await list();
+        assert.equal(catalog.revision, expectedRevision + 1);
+        assert.ok(catalog.data.some((row) => row.id === result.receipt.id && row.name === name));
+      }
+    }
+
+    // 发出后不读取原连接的回复，只从另一条认证连接查原命令。
+    zip("lost-reply");
+    const lost = { ...input, commandId: randomUUID(), expectedRevision: (await list()).revision };
+    const sent = { version: 1, id: randomUUID(), method, params: lost };
+    conforms(methodRef("local", method, "request"), sent);
+    local.send(sent);
+    const recovered = await until(async () => {
+      const original = await receipt(lost.commandId);
+      return original?.submissionUnknown === false && original;
+    }, "original archive receipt");
+    conforms("#/$defs/NativeMutationReceipt", recovered);
+    assert.equal(recovered.commandId, lost.commandId);
+    assert.equal(recovered.method, method);
+    assert.ok(detail(recovered.receipt), ajv.errorsText(detail.errors));
+    assert.equal(recovered.receipt.name, "lost-reply");
+    const catalog = await lookup.request("plugins.read", {
+      expectedGeneration,
+      projectId,
+      operation: "plugins",
+    });
+    assert.equal(catalog.revision, lost.expectedRevision + 1);
+    assert.ok(catalog.data.some((row) => row.id === recovered.receipt.id));
+  });
+
   test("project skill writes and default selection conform on Unix and both native origins", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
     const local = await localConnection(t, fixture);
@@ -548,6 +705,20 @@ if (!process.env.RC12_TLS_HOME) {
         "native Host joins real Relay",
       );
       const remote = await remoteConnection(t, fixture, relay, native.alias);
+      const denied = await remote.rpc(
+        {
+          method: "manage.command",
+          commandId: randomUUID(),
+          params: {
+            operation: "pluginArchiveImport",
+            projectId: native.alias,
+            path: join(fixture.evidence.root, "remote.zip"),
+            expectedRevision: 0,
+          },
+        },
+        false,
+      );
+      assert.equal(denied.error.code, "FORBIDDEN");
       const described = await remote.rpc({ method: "host.describe", params: {} });
       assert.deepEqual(described.result.methods, remote.active.methods);
       const listed = await remote.rpc({ method: "project.list", params: {} });

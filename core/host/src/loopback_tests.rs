@@ -5384,3 +5384,70 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
         check(&host.home);
     }).await;
 }
+
+#[test]
+fn native_and_loopback_dispatch_tables_cover_declared_methods() {
+    use crate::server::{NATIVE_METHODS, workbench_route};
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-host-protocol-v1.json")).unwrap();
+    let methods = &schema["x-current"];
+    let native = methods["local"]["methods"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, entry)| entry["source"] == "core/host/src/native_desktop.rs")
+        .map(|(name, _)| name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(native, NATIVE_METHODS.iter().copied().collect());
+    for name in native {
+        if let Some(op) = name.strip_prefix("side.") {
+            assert_eq!(
+                crate::server::native_desktop::translated_operation(name),
+                Some(op)
+            );
+        }
+        let local = &methods["local"]["methods"][name];
+        let loopback = &methods["loopback"]["methods"][name];
+        assert_eq!(METHODS.contains(&name), loopback.is_object(), "{name}");
+        if loopback.is_object() && !name.starts_with("web.") {
+            assert_eq!(loopback["request"], local["request"], "{name}");
+        }
+        if !workbench_route::METHODS.contains(&name)
+            || matches!(name, "analytics.read" | "worktree.project.add")
+        {
+            continue;
+        }
+        // 使用原生示例，按网关的实际转发形状校验工作台判别字段。
+        let key = local["request"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("#/$defs/")
+            .unwrap();
+        let mut request = schema["$defs"][key]["examples"][0].clone();
+        request.as_object_mut().unwrap().remove("version");
+        let params = request["params"].as_object_mut().unwrap();
+        params.remove("expectedGeneration");
+        params.insert("sourceId".into(), json!("host"));
+        if let Some(id) = params.remove("commandId") {
+            request["commandId"] = id;
+        }
+        let params = if name.ends_with(".read") {
+            workbench_route::read_params(name, &request)
+        } else {
+            workbench_route::command_params("local-desktop", name, &request)
+                .map(|(params, _)| params)
+        }
+        .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        assert_eq!(
+            params["operation"], request["params"]["operation"],
+            "{name}"
+        );
+    }
+    for &name in WRITE_METHODS
+        .iter()
+        .chain(BROWSER_WRITES)
+        .chain(CATALOG_METHODS)
+    {
+        assert!(request_lane(name, &json!({})).is_some(), "{name}");
+    }
+}

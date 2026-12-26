@@ -2355,6 +2355,7 @@ mod request_budget_tests {
 #[test]
 fn native_control_methods_are_not_remote_gateway_methods() {
     for method in [
+        "plugins.importArchive",
         "web.nativeNshTicket",
         "web.nativeNshRevoke",
         "web.nativeRevoke",
@@ -2380,5 +2381,25 @@ fn native_control_methods_are_not_remote_gateway_methods() {
         "browser.native.result",
     ] {
         assert!(!Session::known_method(method));
+    }
+}
+
+#[test]
+fn all_session_control_translations_target_core_requests() {
+    let host: Value = serde_json::from_str(include_str!(
+        "../../../../schemas/areal-host-protocol-v1.json"
+    ))
+    .unwrap();
+    let core: Value =
+        serde_json::from_str(include_str!("../../../../schemas/areal-core-v1.json")).unwrap();
+    for variant in host["$defs"]["RemoteSessionControlParams"]["oneOf"]
+        .as_array()
+        .unwrap()
+    {
+        let op = variant["properties"]["operation"]["const"]
+            .as_str()
+            .unwrap();
+        let method = controls::method(op).unwrap_or_else(|| panic!("missing session.control {op}"));
+        assert!(core["requests"][method].is_object(), "{op} -> {method}");
     }
 }

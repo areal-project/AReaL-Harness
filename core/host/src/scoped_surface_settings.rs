@@ -577,3 +577,59 @@ fn project(method: &str, params: &Value, v: Value) -> Result<Value> {
         }
     })
 }
+
+#[test]
+fn every_advertised_settings_write_parses_at_its_workbench_destination() {
+    for &(method, operation) in WRITES {
+        let mut params = match method {
+            "library.command" => json!({"key":"preventSleep","value":true}),
+            "worktree.command" => {
+                json!({"projectId":"project","expectedRevision":0,"branchPrefix":"test"})
+            }
+            "providers.command" => {
+                json!({"model":{"providerId":"a","modelId":"b"},"expectedRevision":"r"})
+            }
+            "trajectory.command" if operation == "setEnabled" => {
+                json!({"enabled":true,"expectedRevision":"r"})
+            }
+            "trajectory.command" => json!({}),
+            _ => panic!("missing settings fixture {method}.{operation}"),
+        };
+        params["sourceId"] = json!("host");
+        params["operation"] = json!(operation);
+        let (parsed, _) =
+            workbench_route::command_params("local-desktop", method, &json!({"params":params}))
+                .unwrap_or_else(|e| panic!("{method}.{operation}: {e:#}"));
+        assert_eq!(parsed["operation"], operation);
+    }
+}
+
+#[test]
+fn scoped_settings_read_operations_reach_their_domain_parsers() {
+    for (method, operation) in [
+        ("worktree.read", "worktreeList"),
+        ("worktree.read", "worktreeOptions"),
+        ("worktree.read", "worktreeRead"),
+        ("manage.read", "skills"),
+        ("manage.read", "skill"),
+        ("trajectory.read", "status"),
+    ] {
+        assert!(READS.contains(&method));
+        let mut params = json!({"operation":operation,"sourceId":"host"});
+        if method != "trajectory.read" {
+            params["projectId"] = json!("project");
+        }
+        if operation == "skill" {
+            params["skill"] = json!({"id":"example","revision":"r"});
+        }
+        if operation == "worktreeRead" {
+            params["requestId"] = json!(uuid::Uuid::new_v4());
+            params["snapshotOnly"] = json!(true);
+        }
+        let parsed = workbench_route::read_params(method, &json!({"params":params})).unwrap();
+        assert_eq!(parsed["operation"], operation);
+    }
+    for op in ["plugins", "plugin", "mcp"] {
+        assert!(crate::server::plugins::is_read(op));
+    }
+}

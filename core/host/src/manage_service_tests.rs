@@ -1089,3 +1089,49 @@ async fn system_terminal_profile_cache_hits_and_invalidates_on_file_update() {
     let updated = resolve_system_terminal_profile(&home).await;
     assert_eq!(updated.0.as_deref(), Some("Maple Mono NF CN"));
 }
+
+#[test]
+fn native_operation_translations_have_downstream_handlers() {
+    use crate::server::{NATIVE_METHODS, native_desktop::translated_operation};
+    use areal_protocol::host::{LocalDesktopResourceParams, WorkbenchManageCommandParams};
+    let core: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-core-v1.json")).unwrap();
+    let translations = NATIVE_METHODS
+        .iter()
+        .filter_map(|&name| translated_operation(name).map(|op| (name, op)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut covered = 0;
+    for (op, target) in [
+        ("start", "areal/side/start"),
+        ("create", "areal/side/create"),
+        ("send", "areal/turn/start"),
+        ("close", "areal/side/close"),
+        ("list", "areal/conversation/list"),
+        ("context", "areal/side/context/read"),
+        ("recover", "areal/request/read"),
+        ("openOwned", ""),
+        ("closeOwned", ""),
+    ] {
+        assert_eq!(translations[format!("side.{op}").as_str()], op);
+        if !target.is_empty() {
+            assert!(core["requests"][target].is_object(), "{target}");
+        }
+        covered += 1;
+    }
+    let status = translations["resources.status"];
+    serde_json::from_value::<LocalDesktopResourceParams>(json!({"operation":status})).unwrap();
+    assert_eq!(status, "status");
+    let archive = translations["plugins.importArchive"];
+    let (method, fields) = journaled_mutation_spec(archive).unwrap();
+    assert_eq!(method, "areal/plugin/importArchive");
+    assert_eq!(fields, ["path", "expectedRevision"]);
+    assert!(core["requests"][method].is_object());
+    assert!(
+        serde_json::from_value::<WorkbenchManageCommandParams>(json!({
+            "operation":archive, "sourceId":"host", "projectId":"project",
+            "path":"/plugin.zip", "expectedRevision":0,
+        }))
+        .is_err()
+    );
+    assert_eq!(translations.len(), covered + 2, "新增转换必须核对下游入口");
+}
