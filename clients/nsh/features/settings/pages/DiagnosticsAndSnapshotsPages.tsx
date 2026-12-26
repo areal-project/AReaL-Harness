@@ -27,7 +27,7 @@ import {
   createSnapShotsController,
   settingsPreviewCapture,
 } from "../controls";
-import type { NativeSettingsProjectItem } from "../settingsController";
+import { activeServiceGeneration, type NativeSettingsProjectItem } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import {
   ControllerOperationBar,
@@ -49,7 +49,7 @@ export function DiagnosticsPage(props: {
       (active ? list.find((p) => p.projectId === active.projectId) : null) ?? list[0];
     return buildSettingsContext(props.ctx, {
       projectId: proj?.projectId,
-      serviceGeneration: proj?.serviceGeneration,
+      serviceGeneration: activeServiceGeneration(proj),
       aliasProjectId: proj?.alias?.projectId,
       threadId: active?.threadId ?? proj?.threads[0]?.threadId,
     });
@@ -63,7 +63,7 @@ export function DiagnosticsPage(props: {
       void ctrl.health();
       const target = resolveTarget().context.target;
       if (target.projectId) {
-        void ctrl.server();
+        if (target.serviceGeneration) void ctrl.server();
         void ctrl.plugins();
       }
       return ctrl.watch();
@@ -116,6 +116,7 @@ export function DiagnosticsPage(props: {
   const canWrite = () => transportAvailable() && !opLocked() &&
     !props.ctx.caps().readOnly && !props.ctx.caps().missingMethod("manage.command");
   const hasProject = () => Boolean(resolveTarget().context.target.projectId);
+  const idle = () => hasProject() && !resolveTarget().context.target.serviceGeneration;
   const drainReadyForGc = () =>
     reclamation()?.draining === true && reclamation()?.restartSafe === true;
 
@@ -207,7 +208,7 @@ export function DiagnosticsPage(props: {
           testID="settings.diagnostics.reclaim"
           title={props.ctx.copy().diagnostics.reclaimGroup}
           description={
-            reclamation()?.reclaimedBytes !== undefined
+            idle() ? tr("Project idle — no active Core process") : reclamation()?.reclaimedBytes !== undefined
               ? tr("reclaimed {0} · retained {1}", formatBytes(reclamation()!.reclaimedBytes!), formatBytes(reclamation()!.retainedBytes ?? 0))
               : props.ctx.copy().diagnostics.drainFirstHint
           }
@@ -217,7 +218,7 @@ export function DiagnosticsPage(props: {
                 testID="settings.diagnostics.drain"
                 variant="outline"
                 size="xs"
-                disabled={!canWrite() || !hasProject()}
+                disabled={!canWrite() || !hasProject() || idle()}
                 onPress={() => confirmDrainOpen.set(true)}
               >
                 {props.ctx.copy().diagnostics.drainStep}
@@ -226,7 +227,7 @@ export function DiagnosticsPage(props: {
                 testID="settings.diagnostics.gc"
                 variant="destructive"
                 size="xs"
-                disabled={!canWrite() || !hasProject() || !drainReadyForGc()}
+                disabled={!canWrite() || !hasProject() || idle() || !drainReadyForGc()}
                 onPress={() => confirmGcOpen.set(true)}
               >
                 {props.ctx.copy().diagnostics.gcStep}

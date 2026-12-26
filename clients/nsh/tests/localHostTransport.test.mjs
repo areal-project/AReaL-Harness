@@ -59,7 +59,7 @@ const hello = {
   ],
 };
 
-async function transport(t, ticket = {}, options, handshake = hello, replyError) {
+async function transport(t, ticket = {}, options, handshake = hello, replyError, activation) {
   const frames = [];
   let deliver;
   const host = createOrdinaryHostWsAdapter(
@@ -87,6 +87,7 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError)
         const error = replyError?.(frame);
         if (error) return deliver(JSON.stringify({ version: 1, id, error }));
         const result =
+          method === "project.activate" ? activation :
           method === "hello"
             ? handshake
             : method === "shell.subscribe"
@@ -379,4 +380,47 @@ test("settlement cannot turn a dispatched process start into a pre-dispatch fail
   await writing;
   assert.equal(sockets.length, 2);
   assert.equal(sockets[1].closed, true);
+});
+
+test("native Settings routes projectless and stopped runtime calls to the same Host control connection", async t => {
+  const writes = ["install", "import", "cancel", "prune"].map(op => "browser.runtime." + op);
+  const local = [];
+  const { host } = await transport(t, {
+    principal: "local-desktop", nativeParent: "parent", localCapabilities: ["nativeDesktopV2", "browserRuntimeV1"],
+  }, {
+    async settingsLocalCall(target, method, params) {
+      local.push({ target, method, params });
+      return { phase: "ready" };
+    },
+  }, {
+    ...hello, methods: [...hello.methods, "browser.runtime.status"],
+    writeMethods: [...hello.writeMethods, "desktop.command", ...writes],
+  });
+  const target = { ...host.connectionIdentity(), hostId: "host", sourceId: "local" };
+  for (const method of ["browser.runtime.status", ...writes]) {
+    const commandId = writes.includes(method) ? crypto.randomUUID() : undefined;
+    const params = commandId ? { userIntent: true } : {};
+    const call = { method, params, commandId };
+    const owner = commandId ? { ...target, projectId: "stopped" } : target;
+    await host.settingsRequest(owner, call);
+    assert.deepEqual(local.at(-1), { target: owner, method, params: {
+      ...params, expectedGeneration: target.generation, ...(commandId && { commandId }),
+    } });
+  }
+  await assert.rejects(host.settingsRequest(target, { method: "browser.profile.query", params: { op: "status" } }));
+  await assert.rejects(host.settingsRequest({ ...target, generation: "old" },
+    { method: "browser.runtime.status", params: {} }));
+  assert.equal(local.length, 5);
+});
+
+test("blocked project activation reports the workspace error without returning Host payloads", async t => {
+  let capabilities;
+  const { host } = await transport(t, {}, undefined, {
+    ...hello, writeMethods: [...hello.writeMethods, "project.activate"],
+  }, frame => {
+    if (frame.method === "hello") capabilities = frame.params.capabilities;
+  }, { projectId: "p", state: "blocked", error: { code: "workspaceMissing", message: "private path" } });
+  await assert.rejects(host.activateProject("p"), error =>
+    error.code === "WORKSPACE_MISSING" && !error.message.includes("private path"));
+  assert.ok(capabilities.includes("activationErrorV1"));
 });

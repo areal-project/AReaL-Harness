@@ -920,6 +920,7 @@ export function AppShell(props: AppShellProps) {
       browserProviderEffective: browserProviderEffective() as Record<string, unknown> | null,
       projects: groups().map((g) => ({
         projectId: g.project.projectId,
+        state: g.project.state,
         serviceGeneration: g.project.serviceGeneration,
         alias: g.project.alias,
         name: g.name,

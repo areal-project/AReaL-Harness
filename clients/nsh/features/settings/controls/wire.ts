@@ -31,7 +31,7 @@ export const unixMethods = [
 ] as const;
 export type LocalSettingsCall = (
   target: SettingsTarget,
-  method: (typeof unixMethods)[number],
+  method: (typeof unixMethods)[number] | Extract<SettingsMethod, `browser.runtime.${string}`>,
   params: Fields,
 ) => Promise<unknown>;
 const wsMethods = [
@@ -65,6 +65,7 @@ const wsMethods = [
 export type SettingsMethod = (typeof wsMethods)[number] | (typeof unixMethods)[number];
 export type SettingsCall = { method: SettingsMethod; params: Fields; commandId?: string };
 export type SettingsTransport = {
+  activateProject?: import("../../chat/types").ShellHostAdapter["activateProject"];
   settingsRequest(target: SettingsTarget, call: SettingsCall): Promise<unknown>;
   settingsLocalAvailable?: boolean;
   readNativeReceipt?: import("../../chat/types").ShellHostAdapter["readNativeReceipt"];

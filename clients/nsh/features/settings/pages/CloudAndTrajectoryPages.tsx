@@ -366,7 +366,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
                 <SettingsRow
                   testID={`settings.trajectory.row.${row.id}`}
                   divider={idx > 0}
-                  title={statusText(row.id)}
+                  title={/^[a-f0-9-]{9,}$/i.test(row.id) ? row.id.slice(0, 8) : row.id}
                   description={tr("{0} · attempts {1}{2}", formatBytes(row.bytes ?? 0), row.attempts ?? 0, row.error ? ` · ${statusText(row.error)}` : "")}
                   control={
                     <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
