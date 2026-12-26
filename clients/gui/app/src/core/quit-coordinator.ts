@@ -425,6 +425,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       if (intent === "install" && (!window || window.isDestroyed())) return { canceled: true };
       // 检查和窗口清理也可能等待；先反馈，但保留清理所需的 IPC 准入。
       let offline = false;
+      let cancelTarget: typeof backend.desktopOwner.target;
       if (intent === "install") {
         beginQuit("checking");
         recordQuitStage(attempt, "checking");
@@ -433,6 +434,33 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
           throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
             code: "LIFECYCLE_BLOCKED",
           });
+        if (readiness === "busy") {
+          const target = backend.desktopOwner.target;
+          const activity = await backend.readHostActivity();
+          if (
+            !target ||
+            target !== backend.desktopOwner.target ||
+            !activity.complete ||
+            (!activity.totalActiveTasks &&
+              activity.projects.every((p) => p.state === "observed" && p.idleAllowed))
+          )
+            throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
+              code: "LIFECYCLE_BLOCKED",
+            });
+          const { hostActivityLabel } =
+            require("./host-quit.cjs") as typeof import("./host-quit.cjs");
+          const answer = await notify({
+            type: "warning",
+            message: nativeText("update.busyTitle"),
+            detail: [hostActivityLabel(activity), nativeText("host.stopImpact")].join("\n"),
+            buttons: [nativeText("update.postpone"), nativeText("update.stopAndInstall")],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          if (answer.response !== 1) return { canceled: true };
+          cancelTarget = target;
+        }
         offline = readiness === "offline";
       } else {
         setQuitProgress(attempt, "checking");
@@ -456,6 +484,10 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         stopped = decision.stopped === true;
         if (!stopped) throw new Error(nativeText("lifecycle.stopIncomplete"));
       }
+      if (cancelTarget && backend.desktopOwner.target !== cancelTarget)
+        throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
+          code: "CONFIRMATION_STALE",
+        });
       if (
         intent === "install" &&
         !offline &&
@@ -467,9 +499,9 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
           !target ||
           !(
             await backend.requestHostStop({
-              strategy: "ifIdle",
+              strategy: cancelTarget ? "cancel" : "ifIdle",
               expectedTarget: target,
-              install: true,
+              install: !cancelTarget,
             })
           ).stopped
         )

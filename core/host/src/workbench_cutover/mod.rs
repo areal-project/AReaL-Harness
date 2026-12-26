@@ -78,6 +78,10 @@ struct Plan {
     job: String,
     host_owner_id: String,
     source: Option<Source>,
+    #[serde(default)]
+    skipped_profiles: BTreeSet<PathBuf>,
+    #[serde(default)]
+    skipped_imports: BTreeSet<String>,
     phase: Phase,
     routes: Vec<Route>,
     #[serde(default)]
@@ -138,13 +142,21 @@ impl Plan {
         Ok(())
     }
     fn receipt(&self) -> Value {
-        json!({
+        let mut receipt = json!({
             "version": 2, "job": self.job, "host_owner_id": self.host_owner_id,
             "source": self.source, "empty": self.empty, "phase": "committed",
             "projects": self.routes.len(), "quarantine":self.quarantine, "conflicts": self.conflicts,
             "blockedDeletion": self.blocked_deletion,
             "deletionEligible": self.blocked_deletion.is_empty() && self.conflicts.is_empty() && self.source.is_some()
-        })
+        });
+        if !self.skipped_profiles.is_empty() {
+            // 过渡：到 0.2.0 删。记录 V1 来源，保留未选目录。
+            receipt["skippedLegacyProfiles"] = json!(self.skipped_profiles);
+        }
+        if !self.skipped_imports.is_empty() {
+            receipt["skippedImportIds"] = json!(self.skipped_imports);
+        }
+        receipt
     }
     fn check(&self, locks: &disk::Locks) -> Result<()> {
         locks.verify()?;
@@ -237,6 +249,14 @@ pub fn offline(
     }
     let locks = disk::Locks::host(home)?;
     check_inventory(home).context("inventoryUnverifiable")?;
+    if selection.is_none() && !home.join(PLAN).try_exists()? {
+        ensure!(
+            inventory::list(home, roots)?["sources"]
+                .as_array()
+                .is_some_and(|v| v.is_empty()),
+            "migrationPending: select source with --source <id-or-path> --confirm"
+        );
+    }
     execute(home, roots, selection, locks)
 }
 
@@ -283,17 +303,39 @@ pub fn profile_roots(home: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     Ok(roots)
 }
 
-pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
+pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<bool> {
+    let mut healed_schedules = false;
     if !home.join(DONE).try_exists()? {
         let roots = if home.join(PLAN).try_exists()? {
             Vec::new()
         } else {
             profile_roots(home)?
         };
+        if !home.join(PLAN).try_exists()?
+            && let Err(error) =
+                crate::schedule_store::ScheduleStore::check_before_cutover(&home.join("host"))
+        {
+            if !crate::schedule_store::ScheduleStore::corrupt(&error) {
+                return Err(error);
+            }
+            if manifest::tracked(home)? {
+                crate::server::lifecycle_v2::offline::recover_schedules(home, lock)?;
+            } else {
+                inventory::recover_schedules(home, &roots, lock)?;
+            }
+            healed_schedules = true;
+        }
         execute(home, &roots, None, disk::Locks::startup(home, lock)?)?;
     }
-    startup(home)?;
-    Ok(())
+    if let Err(error) = startup(home) {
+        if !crate::schedule_store::ScheduleStore::corrupt(&error) {
+            return Err(error);
+        }
+        crate::server::lifecycle_v2::offline::recover_schedules(home, lock)?;
+        healed_schedules = true;
+        startup(home)?;
+    }
+    Ok(healed_schedules)
 }
 
 fn execute(

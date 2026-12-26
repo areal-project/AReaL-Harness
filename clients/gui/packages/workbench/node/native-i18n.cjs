@@ -37,6 +37,12 @@ const nativeMessages = {
   },
   "update.exitTimeout": { "zh-CN": "应用未能按时退出。", en: "The app did not quit in time." },
   "update.incomplete": { "zh-CN": "更新安装尚未完成", en: "Update installation is incomplete" },
+  "update.busyTitle": {
+    "zh-CN": "停止正在进行的工作并更新？",
+    en: "Stop work in progress and update?",
+  },
+  "update.postpone": { "zh-CN": "稍后再说", en: "Later" },
+  "update.stopAndInstall": { "zh-CN": "停止任务并立即更新", en: "Stop tasks and update now" },
   "update.later": { "zh-CN": "稍后", en: "Later" },
   "update.reopenLater": { "zh-CN": "稍后重开", en: "Reopen later" },
   "update.blockedTitle": { "zh-CN": "暂时无法继续安装", en: "Installation is on hold" },

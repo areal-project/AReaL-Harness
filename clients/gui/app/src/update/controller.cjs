@@ -279,6 +279,10 @@ function createUpdater({
         return state();
       }
       installing = false;
+      if ("code" in error && error.code === "INSTALL_DISMISSED") {
+        set("ready");
+        return state();
+      }
       if ("submissionUnknown" in error && error.submissionUnknown) {
         installUnconfirmed = true;
         set("error", nativeText("update.stopUnknown"), "UPDATE_STOP_UNKNOWN");

@@ -706,6 +706,11 @@ export const operationMessages = {
     "zh-CN": "帮我创建一个定时任务：",
     en: "Help me create a scheduled task:",
   },
+  "operations.schedules.recovered": {
+    "zh-CN": "已重建定时任务列表。原任务未自动运行，备份保存在 {path}",
+    en: "The schedule was rebuilt. Previous tasks were not restarted. Backup saved at {path}",
+  },
+  "operations.schedules.dismissRecovery": { "zh-CN": "知道了", en: "Dismiss" },
   "operations.schedules.warningsSummary": {
     "zh-CN": "{count} 个项目配置需检查",
     en: "{count, plural, one {# project configuration needs attention} other {# project configurations need attention}}",

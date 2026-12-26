@@ -267,9 +267,12 @@ impl Locks {
                 self.acquire(r.data_dir.join(name))?;
             }
         }
-        areal_local_service::retirement::verify_registry(
+        self.verify()?;
+        areal_local_service::retirement::verify_cutover_registry(
             &registry,
-            Some((&id, &r.data_dir, &r.workspace)),
+            &id,
+            &r.data_dir,
+            &r.workspace,
         )
     }
 }

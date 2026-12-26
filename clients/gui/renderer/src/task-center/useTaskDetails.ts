@@ -10,6 +10,7 @@ export function useHostSchedules(
 ) {
   const [rows, setRows] = useState<Data[]>([]);
   const [detail, setDetail] = useState<Data>();
+  const [recovery, setRecovery] = useState<{ backupPath: string; recoveredAt: number }>();
   const [warnings, setWarnings] = useState<Data[]>([]);
   const [failure, setFailure] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -33,6 +34,12 @@ export function useHostSchedules(
         throw new UiMessageError({ id: "errors.scheduleIdentity" });
       setRows(tasks);
       setWarnings(list.warnings);
+      const notice = list.schedulesRecovery;
+      setRecovery(
+        typeof notice?.backupPath === "string" && typeof notice.recoveredAt === "number"
+          ? { backupPath: notice.backupPath, recoveredAt: notice.recoveredAt }
+          : undefined,
+      );
       setLoaded(true);
       setFailure("");
       if (taskId && tasks.some((task: Data) => task.taskId === taskId)) {
@@ -82,6 +89,7 @@ export function useHostSchedules(
     rows,
     detail: detail?.taskId === taskId ? detail : undefined,
     warnings,
+    recovery,
     failure,
     loaded,
     refresh,

@@ -1,23 +1,20 @@
 // @ts-check
 "use strict";
 const { modelRecord } = require("@areal/workbench/core-model-contract");
-/** @typedef {{kind:'completion'|'approval'|'question',projectId:string,threadId?:string,taskId?:string,runId?:string|null,questionId?:string,body:string,silent?:boolean}} NotificationContent */
+/** @typedef {{kind:'completion'|'approval'|'question'|'recovery',projectId:string,threadId?:string,taskId?:string,runId?:string|null,questionId?:string,body:string,silent?:boolean}} NotificationContent */
 // 通知来自 Core 活动事件或定时投影的变化；去重提示不替代执行状态。
 // The selected Electron Main owns native resources. A null window is used only
 // by the shared service, whose click handler opens the existing GUI entrypoint.
 /** @param {typeof import('electron').Notification} Notification @param {import('electron').BrowserWindow|null} window @param {unknown} notice @param {(target:import('@areal/workbench/desktop-contract').NotificationTarget)=>void} open */
 function showCoreNotification(Notification, window, notice, open) {
-  if (window?.isDestroyed() || !Notification.isSupported()) return;
+  if (!isNotificationContent(notice)) return;
   const titles = {
+    recovery: "AReaL Harness",
     completion: "任务已完成",
     approval: "任务需要授权",
     question: "任务需要你的回答",
   };
-  if (
-    !isNotificationContent(notice) ||
-    (typeof notice.threadId !== "string" && typeof notice.taskId !== "string")
-  )
-    return;
+  const recovery = notice.kind === "recovery";
   const target =
     typeof notice.taskId === "string"
       ? {
@@ -29,22 +26,24 @@ function showCoreNotification(Notification, window, notice, open) {
       : typeof notice.threadId === "string"
         ? { projectId: notice.projectId, threadId: notice.threadId }
         : undefined;
-  if (!target) return;
+  if (!recovery && !target) return;
   try {
+    if (window?.isDestroyed() || !Notification.isSupported()) return;
     const notification = new Notification({
       title: titles[notice.kind],
       body: notice.body,
-      silent: notice.silent,
+      silent: recovery || notice.silent,
     });
-    notification.on("click", () => {
-      if (window?.isDestroyed()) return;
-      if (window) {
-        if (window.isMinimized()) window.restore();
-        window.show();
-        window.focus();
-      }
-      open(target);
-    });
+    if (target && !recovery)
+      notification.on("click", () => {
+        if (window?.isDestroyed()) return;
+        if (window) {
+          if (window.isMinimized()) window.restore();
+          window.show();
+          window.focus();
+        }
+        open(target);
+      });
     notification.on("failed", (_event, error) => console.warn("系统通知未送达：", error));
     notification.show();
     return notification;
@@ -58,7 +57,10 @@ function isNotificationContent(value) {
   return (
     modelRecord(value) &&
     typeof value.projectId === "string" &&
-    (value.kind === "completion" || value.kind === "approval" || value.kind === "question") &&
+    (value.kind === "recovery" ||
+      value.kind === "completion" ||
+      value.kind === "approval" ||
+      value.kind === "question") &&
     typeof value.body === "string" &&
     ["threadId", "taskId", "questionId"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
@@ -86,7 +88,7 @@ function nativeNotificationDelivery() {
       const oldest = seen.values().next().value;
       if (oldest !== undefined) seen.delete(oldest);
     }
-    if (settings.taskNotifications === false) return;
+    if (notice.kind !== "recovery" && settings.taskNotifications === false) return;
     if (notice.kind === "completion") {
       const policy = settings.turnNotifications;
       if (policy === "never" || (policy === "unfocused" && focused)) return;

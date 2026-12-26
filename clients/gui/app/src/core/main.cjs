@@ -612,6 +612,10 @@ function startDesktop() {
                   code: "LIFECYCLE_BLOCKED",
                 });
               const result = await quitCoordinator.requestQuit("install");
+              if ("canceled" in result && result.canceled)
+                throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {
+                  code: "INSTALL_DISMISSED",
+                });
               if (
                 !("clientQuitPrepared" in result) ||
                 !result.clientQuitPrepared ||
