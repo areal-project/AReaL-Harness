@@ -3,6 +3,7 @@ import type { Data } from "../services.js";
 import type { Translate } from "../i18n/IntlProvider.js";
 import { taskUserState } from "../state/userStates.js";
 import { hasUnsettledWorkers } from "../ScheduledTasks.js";
+import { scheduleProject, scheduleProjectId } from "./scheduleProject.js";
 
 export const terminal = (run?: Data) =>
   !!run && ["completed", "failed", "cancelled"].includes(run.status);
@@ -84,6 +85,48 @@ export function formatWarningReason(reason: string | null | undefined, t: Transl
     default:
       return t("operations.schedules.attention");
   }
+}
+
+/** 仅处于启用状态且未结束、未删除的定时任务会受项目调度暂停影响。 */
+export function isActiveScheduledTask(task: Data): boolean {
+  return (
+    task.mode === "scheduled" &&
+    task.deletedAt == null &&
+    !task.cancelled &&
+    !task.paused &&
+    !finished(task)
+  );
+}
+
+/** 判断项目是否存在启用中的定时任务；0 任务或仅已结束/已暂停任务时无需提示“项目调度已暂停”。 */
+export function projectHasActiveSchedules(project: Data, tasks: readonly Data[]): boolean {
+  const hostId = scheduleProjectId(project);
+  return tasks.some(
+    (task) =>
+      isActiveScheduledTask(task) && (task.projectId === project.id || task.projectId === hostId),
+  );
+}
+
+/** 过滤仅属于“零启用任务的项目调度暂停”噪音告警，保留真实配置或受影响项目的异常提示。 */
+export function filterActionableScheduleWarnings(
+  warnings: readonly Data[],
+  projects: Data[],
+  tasks: readonly Data[],
+): Data[] {
+  return warnings.filter((warning) => {
+    if (warning.reason !== "suppressed" && warning.reason !== "scheduling_suppressed") {
+      return true;
+    }
+    const matched = scheduleProject(projects, warning.projectId);
+    if (matched) {
+      // 项目本身已标记 paused 时由带“恢复调度”按钮的受影响项目提示栏展示，避免重复提示。
+      if (matched.scheduling?.suppressed === true) return false;
+      return projectHasActiveSchedules(matched, tasks);
+    }
+    return tasks.some(
+      (task) => isActiveScheduledTask(task) && task.projectId === warning.projectId,
+    );
+  });
 }
 
 const activeLocale = () =>

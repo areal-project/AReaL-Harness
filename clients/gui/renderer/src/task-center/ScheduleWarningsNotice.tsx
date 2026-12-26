@@ -10,9 +10,11 @@ import { formatWarningReason } from "./taskPresentation.js";
 export function ScheduleWarningsNotice({
   warnings,
   projects,
+  labels,
 }: {
   warnings: Data[];
   projects: Data[];
+  labels?: ReadonlyMap<string, string>;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -47,7 +49,9 @@ export function ScheduleWarningsNotice({
       {expanded && (
         <ul id={panelId} className="task-warnings-list">
           {warnings.map((warning, index) => {
-            const name = scheduleProject(projects, warning.projectId)?.name ?? warning.projectId;
+            const matched = scheduleProject(projects, warning.projectId);
+            const name =
+              (matched ? labels?.get(matched.id) : undefined) ?? matched?.name ?? warning.projectId;
             return (
               <li
                 key={`${warning.projectId ?? ""}-${warning.reason ?? ""}-${index}`}

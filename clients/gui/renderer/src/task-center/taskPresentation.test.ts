@@ -5,12 +5,15 @@ import type { Translate } from "../i18n/IntlProvider.js";
 import {
   budgetUsageState,
   displayTaskTitle,
+  filterActionableScheduleWarnings,
   finished,
   formatCompactTokens,
   formatExactTokens,
   formatRunDuration,
   formatRunStatus,
   formatRunTimestamp,
+  isActiveScheduledTask,
+  projectHasActiveSchedules,
   taskFolderName,
 } from "./taskPresentation.js";
 import { mergeRuns } from "./useRunHistory.js";
@@ -164,5 +167,82 @@ describe("Scheduled tasks presentation formatting", () => {
     expect(formatRunDuration(1000, 4900)).toBe("1h 5m");
     expect(formatRunDuration(1000, null)).toBe("");
     expect(formatRunDuration(1000, 900)).toBe("");
+  });
+
+  it("detects active scheduled tasks per project and filters zero-schedule suppression warnings", () => {
+    const activeTask = {
+      mode: "scheduled",
+      projectId: "proj-active",
+      paused: false,
+      cancelled: false,
+      nextRunAt: 2_000_000_000,
+    };
+    const hostMappedActiveTask = {
+      mode: "scheduled",
+      projectId: "host-alias-id",
+      paused: false,
+      cancelled: false,
+      nextRunAt: 2_000_000_000,
+    };
+    const pausedTask = {
+      mode: "scheduled",
+      projectId: "proj-paused-only",
+      paused: true,
+      cancelled: false,
+      nextRunAt: 2_000_000_000,
+    };
+    const finishedTask = {
+      mode: "scheduled",
+      projectId: "proj-finished-only",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      latestRun: { status: "completed" },
+    };
+    const deletedTask = {
+      mode: "scheduled",
+      projectId: "proj-deleted-only",
+      paused: false,
+      cancelled: false,
+      deletedAt: 1_900_000_000,
+      nextRunAt: 2_000_000_000,
+    };
+    const allTasks = [activeTask, hostMappedActiveTask, pausedTask, finishedTask, deletedTask];
+
+    expect(isActiveScheduledTask(activeTask)).toBe(true);
+    expect(isActiveScheduledTask(pausedTask)).toBe(false);
+    expect(isActiveScheduledTask(finishedTask)).toBe(false);
+    expect(isActiveScheduledTask(deletedTask)).toBe(false);
+
+    expect(projectHasActiveSchedules({ id: "proj-zero" }, allTasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "proj-paused-only" }, allTasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "proj-finished-only" }, allTasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "proj-deleted-only" }, allTasks)).toBe(false);
+    expect(projectHasActiveSchedules({ id: "proj-active" }, allTasks)).toBe(true);
+    expect(
+      projectHasActiveSchedules({ id: "local-alias", hostProjectId: "host-alias-id" }, allTasks),
+    ).toBe(true);
+
+    const projects = [
+      { id: "proj-zero", scheduling: { suppressed: true } },
+      { id: "proj-active", scheduling: { suppressed: true } },
+      { id: "local-alias", hostProjectId: "host-alias-id", scheduling: { suppressed: false } },
+    ];
+    const filtered = filterActionableScheduleWarnings(
+      [
+        { projectId: "proj-zero", reason: "suppressed" },
+        { projectId: "proj-active", reason: "scheduling_suppressed" },
+        { projectId: "host-alias-id", reason: "scheduling_suppressed" },
+        { projectId: "proj-zero", reason: "importBlocked" },
+        { projectId: "proj-zero", reason: "workspace_missing" },
+      ],
+      projects,
+      allTasks,
+    );
+    expect(filtered).toEqual([
+      { projectId: "host-alias-id", reason: "scheduling_suppressed" },
+      { projectId: "proj-zero", reason: "importBlocked" },
+      { projectId: "proj-zero", reason: "workspace_missing" },
+    ]);
   });
 });
