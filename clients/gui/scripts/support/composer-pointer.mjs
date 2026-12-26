@@ -33,11 +33,9 @@ export async function checkComposerPointer(browser, url, evidence) {
     await page.keyboard.insertText("hi");
     await send.click();
     await wait("open");
-    await wait("receipt");
     await release("open");
     await page.waitForFunction(() => window.composerProbe.events.includes("meter-A"));
     await project();
-    await release("receipt");
     await stop.waitFor();
     await page.evaluate(() => window.composerProbe.complete());
     await page.locator('[data-testid="composer-model-trigger"]:visible:enabled').first().waitFor();
@@ -268,7 +266,7 @@ export async function checkComposerPointer(browser, url, evidence) {
       await page.evaluate(() =>
         window.composerProbe.events.filter((n) => ["send", "enqueue", "steer"].includes(n)),
       ),
-      ["send"],
+      [],
     );
     for (const key of ["top", "bottom", "left", "right"]) {
       await page.mouse.click(...points[key]);
@@ -322,7 +320,7 @@ export async function checkComposerPointer(browser, url, evidence) {
     await input.fill("hi");
     const actions = () =>
       page.evaluate(() => window.composerProbe.events.filter((n) => ["send", "stop"].includes(n)));
-    assert.deepEqual(await actions(), ["send"]);
+    assert.deepEqual(await actions(), []);
     const box = await send.boundingBox();
     const center = [box.x + box.width / 2, box.y + box.height / 2];
     await page.mouse.click(...center);
@@ -344,12 +342,12 @@ export async function checkComposerPointer(browser, url, evidence) {
       "发送",
       "暂停执行",
     ]);
-    assert.deepEqual(await actions(), ["send", "send"]);
+    assert.deepEqual(await actions(), ["send"]);
     await release("receipt");
     await stop.focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.composerProbe.events.includes("stop"));
-    assert.deepEqual(await actions(), ["send", "send", "stop"]);
+    assert.deepEqual(await actions(), ["send", "stop"]);
     // 两次独立发送，防止第一击消耗 guard 后，长间隔用例无条件通过。
     for (const delay of [150, 400]) {
       await page.evaluate(() => window.composerProbe.complete());

@@ -302,10 +302,11 @@ try {
   await sendReady(page);
   await page.keyboard.press("Enter");
   const create = await until(() => gate.command, "Original session.create intercepted");
+  assert.equal(create.params.firstMessage?.text, originalText);
   await preview.waitFor();
   assert.equal(await editorText(), "");
   assert.equal(await preview.locator(".user-bubble").innerText(), originalText);
-  assert.match(await preview.getByRole("status").innerText(), /正在启动聊天|Starting your chat/);
+  assert.match(await preview.getByRole("status").innerText(), /正在发送消息|Sending your message/);
   assert.equal(requests.length, 0);
   await page.keyboard.type("2");
   assert.equal(await editorText(), "2", "typing during session.create");
@@ -316,16 +317,16 @@ try {
   );
   await page.locator(".composer-queue-row").filter({ hasText: "2" }).waitFor();
   await capture("create-pending");
-  const pipelinedFirst = await until(
-    () =>
-      commands.find((item) => item.method === "session.send" && item.params.text === originalText),
-    "First send bound via creationCommandId",
-  );
   const pipelinedSecond = await until(
     () => commands.find((item) => item.method === "session.send" && item.params.text === "2"),
     "Second follow-up send bound via creationCommandId",
   );
-  assert.equal(pipelinedFirst.params.creationCommandId, create.commandId);
+  assert.equal(
+    commands.filter((item) => item.method === "session.send" && item.params.text === originalText)
+      .length,
+    0,
+    "1-RTT session.create(firstMessage) must not emit a duplicate session.send for message 1",
+  );
   assert.equal(pipelinedSecond.params.creationCommandId, create.commandId);
   let releaseFirstModelResponse;
   holdFirstModelResponse = new Promise((resolve) => {
@@ -419,12 +420,11 @@ try {
     async () => (await workbench.getAttribute("data-thread-id")) === threadId,
     "Created thread selected",
   );
-  const firstAccepted = await accepted(pipelinedFirst);
   const secondAccepted = await accepted(pipelinedSecond);
-  assert.equal(firstAccepted.threadId, threadId);
+  assert.equal(creation.threadId, threadId);
   assert.ok(
-    typeof firstAccepted.turnId === "string" && firstAccepted.turnId.length > 0,
-    "1st pipelined send must return a real turnId",
+    typeof creation.turnId === "string" && creation.turnId.length > 0,
+    "1-RTT session.create(firstMessage) must return a real turnId",
   );
   assert.equal(secondAccepted.threadId, threadId);
   assert.ok(
@@ -434,13 +434,13 @@ try {
   );
   releaseFirstModelResponse();
   holdFirstModelResponse = null;
-  const turn1 = await completedTurn(firstAccepted, originalText);
+  const turn1 = await completedTurn(creation, originalText);
   const turn2 = await completedQueuedTurn(secondAccepted, "2");
   assert.equal(directory.released, undefined);
   assert.equal(await editorText(), "");
   assert.equal(await workbench.getAttribute("data-thread-id"), threadId);
   assert.equal(commands.filter((item) => item.method === "session.create").length, 1);
-  assert.equal(commands.filter((item) => item.method === "session.send").length, 2);
+  assert.equal(commands.filter((item) => item.method === "session.send").length, 1);
   assert.equal(requests.length, 2);
   assert.deepEqual(extractModelUserMessages(requests[0]), [originalText]);
   assert.deepEqual(extractModelUserMessages(requests[1]), [originalText, "2"]);
@@ -622,8 +622,10 @@ try {
   await sendReady(page);
   await send.click();
   const lostCreate = await until(() => gate.command, "Original creation before lost reply");
+  assert.equal(lostCreate.params.firstMessage?.text, lostCreationText);
   gate.release();
   const lostReceipt = await accepted(lostCreate);
+  assert.ok(typeof lostReceipt.turnId === "string" && lostReceipt.turnId.length > 0);
   assert.equal(gate.dropped, true);
   const pendingKey = `areal-gui:draft:${await workbench.getAttribute("data-project-id")}:new:pending-create`;
   const pendingCreateId = () => page.evaluate((key) => localStorage.getItem(key), pendingKey);
@@ -632,7 +634,7 @@ try {
   await pendingAction.waitFor();
   assert.equal(await pendingCreateId(), lostCreate.commandId);
   assert.equal(await send.isDisabled(), true);
-  assert.equal(await editorText(), lostCreationText);
+  assert.equal(await editorText(), "");
   await pendingAction.click();
   await checkStatus.click();
   const readSeen = (method, hidden) =>
@@ -651,17 +653,14 @@ try {
   await page.getByRole("menuitem", { name: "保留原结果，返回草稿", exact: true }).waitFor();
   assert.equal(await pendingCreateId(), lostCreate.commandId);
   assert.equal(await send.isDisabled(), true);
-  assert.equal(requests.length, modelCount);
+  assert.equal(requests.length, modelCount + 1);
   hideCreationReceipt = false;
   await checkStatus.click();
   await page.waitForFunction(
     (id) => document.querySelector('[data-testid="areal-workbench"]')?.dataset.threadId === id,
     lostReceipt.threadId,
   );
-  await until(
-    async () => (await editorText()) === lostCreationText,
-    "Original unsent draft restores in its Thread",
-  );
+  assert.equal(await editorText(), "");
   assert.equal(await pendingCreateId(), null);
   assert.equal(readSeen("command.read", false), true);
   const restored = await readCoreThread({
@@ -671,12 +670,13 @@ try {
     workspace,
     threadId: lostReceipt.threadId,
   });
-  assert.deepEqual(restored.turns, []);
+  assert.equal(restored.turns.length, 1);
+  assert.equal(restored.turns[0].id, lostReceipt.turnId);
   assert.equal(commands.length, commandCount + 1);
-  assert.equal(requests.length, modelCount);
+  assert.equal(requests.length, modelCount + 1);
   await capture("creation-recovered");
   checks.push(
-    "A lost creation reply keeps the same draft locked until the original Host receipt restores its empty Thread",
+    "A lost 1-RTT creation reply keeps the draft locked until the original Host receipt navigates without replaying or resurrecting sent text",
   );
 
   await createProjectConversation(page, "demo");
@@ -684,14 +684,17 @@ try {
   await page.getByRole("radio", { name: "fixture", exact: true }).click();
   const retainedText = "Keep the original UNKNOWN creation for inspection.";
   const beforeRetain = commands.length;
+  const beforeRetainRequests = requests.length;
   gate = { method: "session.create", mode: "lost-after-acceptance" };
   hideCreationReceipt = true;
   await input.fill(retainedText);
   await sendReady(page);
   await send.click();
   const original = await until(() => gate.command, "Original retained creation");
+  assert.equal(original.params.firstMessage?.text, retainedText);
   gate.release();
   const originalReceipt = await accepted(original);
+  assert.ok(typeof originalReceipt.turnId === "string" && originalReceipt.turnId.length > 0);
   await pendingAction.waitFor();
   assert.equal(gate.dropped, true);
   const frozenKey = pendingKey + "-request";
@@ -749,9 +752,10 @@ try {
     workspace,
     threadId: originalReceipt.threadId,
   });
-  assert.deepEqual(originalThread.turns, []);
+  assert.equal(originalThread.turns.length, 1);
+  assert.equal(originalThread.turns[0].id, originalReceipt.turnId);
   assert.equal(commands.length, beforeRetain + 1);
-  assert.equal(requests.length, modelCount);
+  assert.equal(requests.length, beforeRetainRequests + 1);
   await capture("creation-retained");
   checks.push(
     "An own UNKNOWN creation stays locked after reload, then retaining it frees the original draft without touching its Host result or sending",

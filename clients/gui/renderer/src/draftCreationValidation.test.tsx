@@ -157,7 +157,7 @@ describe("validateDraftCreation", () => {
 });
 
 describe("first draft dispatch identity", () => {
-  it.each(["create", "upload", "goal", "send"] as const)(
+  it.each(["create", "create-missing-turn", "upload", "goal", "send"] as const)(
     "recovers only the original %s operation at its dispatch boundary",
     async (boundary) => {
       const pid = crypto.randomUUID(),
@@ -169,6 +169,9 @@ describe("first draft dispatch identity", () => {
       localStorage.setItem(`${key}:model`, "fixture/model");
       if (boundary === "goal") localStorage.setItem(`${key}:goal`, "true");
       if (boundary === "upload") attachmentDrafts.set(key, [new File(["data"], "attachment.txt")]);
+      // 1-RTT 普通文本直发无二次 send 边界；用 pasted-text 显式覆盖 2-step send 派发边界。
+      if (boundary === "send")
+        attachmentDrafts.set(key, [{ kind: "pasted-text", text: "clipboard" }]);
       const project = {
         id: pid,
         root: "/workspace",
@@ -217,10 +220,11 @@ describe("first draft dispatch identity", () => {
       const creation = readAction.mock.calls[0];
       expect(creation[0]).toBe("create");
       const id = (creation[1] as { requestId: string }).requestId;
-      if (boundary === "create") {
+      if (boundary === "create" || boundary === "create-missing-turn") {
         expect(action).not.toHaveBeenCalled();
         expect(JSON.parse(localStorage.getItem(`${key}:pending-create-request`)!)).toMatchObject({
           requestId: id,
+          firstMessage: { text },
         });
         expect(localStorage.getItem(`${key}:pending-create`)).toBe(id);
       } else {

@@ -76,6 +76,27 @@ export type WorktreeSpec = {
   mode?: "source" | "worktree";
 };
 
+export type CreateFirstMessage = {
+  text: string;
+  conversationQuotes?: Array<{ text: string }>;
+  mcpContent?: MessageContent[];
+  contextParts?: ContextPart[];
+  model?: import("@areal/workbench/desktop-contract/provider").ModelRef | null;
+  parameters?: {
+    reasoningEffort:
+      | "default"
+      | "none"
+      | "minimal"
+      | "low"
+      | "medium"
+      | "high"
+      | "xhigh"
+      | "max"
+      | "ultra";
+  };
+  options?: { permissionPreset: "ask" | "autoReview" | "fullAccess" };
+};
+
 export type CreateRequest = ProjectRequest & {
   requestId?: string;
   browserEnabled?: boolean;
@@ -84,6 +105,7 @@ export type CreateRequest = ProjectRequest & {
   parameters?: import("@areal/workbench/desktop-contract/provider").ModelParameters;
   profile?: ResourceRef;
   worktree?: WorktreeSpec;
+  firstMessage?: CreateFirstMessage;
 };
 
 export type ConfigureRequest = ThreadRequest & {
@@ -273,7 +295,15 @@ export type Name = keyof Requests;
 
 export type Request<N extends Name> = Requests[N];
 
-export type Created = { threadId: string; requestId: string };
+export type Created = {
+  threadId: string;
+  requestId: string;
+  commandId?: string;
+  operationId?: string;
+  turnId?: string;
+  queueItemId?: string;
+  configRevision?: number;
+};
 
 export type TurnAdmission =
   | {

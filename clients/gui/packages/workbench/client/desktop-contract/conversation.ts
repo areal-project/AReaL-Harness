@@ -143,6 +143,52 @@ function message(value: unknown): value is Message & Record<string, unknown> {
         value.contextParts.every(contextPart)))
   );
 }
+function createFirstMessage(value: unknown, parent: Record<string, unknown>): boolean {
+  if (
+    !modelRecord(value) ||
+    typeof value.text !== "string" ||
+    !only(value, [
+      "text",
+      "conversationQuotes",
+      "mcpContent",
+      "contextParts",
+      "model",
+      "parameters",
+      "options",
+    ]) ||
+    !message({
+      text: value.text,
+      conversationQuotes: value.conversationQuotes,
+      mcpContent: value.mcpContent,
+      contextParts: value.contextParts,
+    })
+  )
+    return false;
+  if (parent.model !== undefined && value.model !== undefined) return false;
+  if (parent.parameters !== undefined && value.parameters !== undefined) return false;
+  if (parent.options !== undefined && value.options !== undefined) return false;
+  if (value.model !== undefined && value.model !== null && !modelRef(value.model)) return false;
+  if (value.parameters !== undefined) {
+    if (
+      !modelRecord(value.parameters) ||
+      !only(value.parameters, ["reasoningEffort"]) ||
+      typeof value.parameters.reasoningEffort !== "string" ||
+      !["default", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].includes(
+        value.parameters.reasoningEffort,
+      )
+    )
+      return false;
+  }
+  if (value.options !== undefined) {
+    if (
+      !modelRecord(value.options) ||
+      !only(value.options, ["permissionPreset"]) ||
+      !["ask", "autoReview", "fullAccess"].includes(String(value.options.permissionPreset))
+    )
+      return false;
+  }
+  return true;
+}
 function worktree(value: unknown): value is WorktreeSpec {
   return (
     modelRecord(value) &&
@@ -288,7 +334,8 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
         (value.profile === undefined || resourceRef(value.profile)) &&
         (name === "create"
           ? (value.browserEnabled === undefined || typeof value.browserEnabled === "boolean") &&
-            (value.worktree === undefined || worktree(value.worktree))
+            (value.worktree === undefined || worktree(value.worktree)) &&
+            (value.firstMessage === undefined || createFirstMessage(value.firstMessage, value))
           : ["model", "profile", "options", "parameters", "selectedSkills"].some(
               (key) => value[key] !== undefined,
             ) &&
@@ -561,7 +608,13 @@ function response(name: Name, request: Record<string, unknown>, value: unknown) 
     return (
       typeof value.threadId === "string" &&
       typeof value.requestId === "string" &&
-      (request.requestId === undefined || value.requestId === request.requestId)
+      (request.requestId === undefined || value.requestId === request.requestId) &&
+      (name !== "create" ||
+        ((value.commandId === undefined || typeof value.commandId === "string") &&
+          (value.operationId === undefined || typeof value.operationId === "string") &&
+          (value.turnId === undefined || typeof value.turnId === "string") &&
+          (value.queueItemId === undefined || typeof value.queueItemId === "string") &&
+          (value.configRevision === undefined || count(value.configRevision))))
     );
   if (name === "reconcile") return isSubmissionOutcomes(value.outcomes);
   if (name === "queue")

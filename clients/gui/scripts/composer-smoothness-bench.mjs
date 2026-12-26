@@ -406,6 +406,7 @@ function createWsTracer() {
             command: frame.params?.command ?? null,
             request: frame.params?.request ?? null,
             text: frame.params?.text ?? null,
+            firstMessageText: frame.params?.firstMessage?.text ?? null,
             operation: frame.params?.operation ?? null,
             creationCommandId: frame.params?.creationCommandId ?? null,
             injectedRejection: false,
@@ -545,8 +546,10 @@ async function runBurstScenario({
     }
     // 如果第 1 条已完整回复且超过 2500ms 仍无第 2 条 RPC（说明第 2 次 Enter 被吞），提前收口。
     if (has1 && idx1 >= 0 && !has2 && Date.now() - tEnter2 > 3000) {
-      const sends = tracer.since(rpcMark).filter((r) => r.method === "session.send");
-      if (sends.length <= 1) break;
+      const hasSend2 = tracer
+        .since(rpcMark)
+        .some((r) => r.method === "session.send" && r.text === msg2);
+      if (!hasSend2) break;
     }
     await sleep(60);
   }
@@ -556,8 +559,13 @@ async function runBurstScenario({
 
   const rpcSlice = tracer.since(rpcMark);
   const sends = rpcSlice.filter((r) => r.method === "session.send");
-  const send1 = sends.find((r) => r.text === msg1) ?? sends[0] ?? null;
-  const send2 = sends.find((r) => r.text === msg2) ?? (sends.length > 1 ? sends[1] : null);
+  const createWithFirst = rpcSlice.find(
+    (r) => r.method === "session.create" && r.firstMessageText === msg1,
+  );
+  const send1 = createWithFirst ?? sends.find((r) => r.text === msg1) ?? sends[0] ?? null;
+  const send2 =
+    sends.find((r) => r.text === msg2) ??
+    (createWithFirst ? (sends[0] ?? null) : sends.length > 1 ? sends[1] : null);
   const invalidParams = rpcSlice.filter((r) => r.errorCode === "INVALID_PARAMS").length;
   const commandFailed = rpcSlice.filter((r) => r.errorCode === "COMMAND_FAILED").length;
 
