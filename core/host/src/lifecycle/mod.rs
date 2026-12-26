@@ -1,6 +1,7 @@
 //! 桌面与命令行共享的生命周期准入。控制协议仍是 v1，N−1 不需要实现新的 RPC。
 mod admission;
 mod anchor;
+pub(crate) mod install;
 mod receipt;
 
 use crate::{Client, StopStrategy, VERSION, wire};
@@ -195,8 +196,14 @@ async fn run(
         }
         storage::canonical_pending(raw)?
     };
-    if !matches!(request.command, Command::Status)
-        && areal_local_service::inventory::tracked(&home)?
+    if !matches!(
+        request.command,
+        Command::Status
+            | Command::Ensure {
+                attach_only: false,
+                ..
+            }
+    ) && areal_local_service::inventory::tracked(&home)?
     {
         areal_local_service::inventory::load(&home)?;
     }

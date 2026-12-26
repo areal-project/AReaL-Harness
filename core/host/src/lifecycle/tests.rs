@@ -464,3 +464,44 @@ async fn tracked_status_ignores_obsolete_ledgers_but_never_settles_damaged_reque
         })
         .await
 }
+
+#[tokio::test]
+async fn idle_install_forced_exit_requires_original_pid_and_fences() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(tmp.path())?;
+    let mut item = anchor(&home);
+    item.intent = Intent::PrepareInstall;
+    item.pid = i32::MAX as u32;
+    item.process_instance = format!("{}@retired", item.pid);
+    let lock = crate::service_run::acquire_host_lock(&home, false)
+        .await?
+        .unwrap();
+    storage::private_dir(&home.join("host"))?;
+    areal_local_service::inventory::initialize(&home, &[])?;
+    Writer::acquire(&home)
+        .await?
+        .save(std::slice::from_ref(&item))?;
+    storage::write(&home.join("host/identity.json"), &item.target_host_id)?;
+    let receipt = json!({"version":VERSION,"requestId":item.request_id,"hostId":item.target_host_id,"generation":item.target_generation,"state":"completed","strategy":"ifIdle","projects":[],"localRelay":{"state":"completed"}});
+    let path = wire::operation_path(&home, &item.request_id.to_string());
+    storage::private_dir(path.parent().unwrap())?;
+    storage::write(&path, &json!({"receipt":receipt}))?;
+    areal_local_service::inventory::change(
+        &home,
+        |inv| {
+            inv.set_stop(&receipt);
+            Ok(())
+        },
+        || Ok(()),
+    )?;
+    drop(lock);
+    let audit = home.join("host/install-exit.json");
+    let mut foreign = item.clone();
+    foreign.pid -= 1;
+    storage::write(&audit, &foreign)?;
+    assert!(receipt::reconcile(&item, None, None).await.is_err());
+    storage::write(&audit, &item)?;
+    let result = receipt::reconcile(&item, None, None).await?;
+    assert_eq!(result["stopped"], true);
+    Ok(())
+}

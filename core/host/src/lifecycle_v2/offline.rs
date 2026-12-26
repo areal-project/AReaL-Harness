@@ -136,7 +136,24 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
         confirm && expect.len() == 64 && expect.bytes().all(|b| b.is_ascii_hexdigit()),
         "repair requires --confirm and --expect SHA256"
     );
-    let _lock = exclusive(home)?;
+    repair_locked(home, scope, expect, &exclusive(home)?, false)
+}
+
+pub(crate) fn recover_schedules(home: &Path, lock: &File) -> Result<()> {
+    let digest = snapshot(&home.join("host"), "db", None, None)?.context("missing schedules")?;
+    repair_locked(home, "db", &digest, lock, true)?;
+    Ok(())
+}
+
+fn repair_locked(
+    home: &Path,
+    scope: &str,
+    expect: &str,
+    owner: &File,
+    automatic: bool,
+) -> Result<Value> {
+    storage::check_lock_identity(owner, &home.join("host.lock"))?;
+    owner.try_lock_exclusive()?;
     let inventory = inventory::load(home)?;
     let _fences = inventory.hold_all(home)?;
     let dir = home.join("host");
@@ -154,7 +171,11 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
         snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
         "repair digest mismatch"
     );
-    let backup = dir.join(format!("repair-{}", uuid::Uuid::new_v4()));
+    let backup = if automatic {
+        super::recovery::begin(home, "schedules")?
+    } else {
+        dir.join(format!("repair-{}", uuid::Uuid::new_v4()))
+    };
     storage::private_dir(&backup)?;
     ensure!(
         snapshot(&dir, scope, Some(&backup), None)?.as_deref() == Some(expect),
@@ -187,6 +208,14 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
             )?;
         }
         crate::workbench_cutover::record_repaired_schedule(home, &mut new.db)?;
+        if automatic {
+            let metadata =
+                json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis()});
+            new.db.execute(
+                "INSERT INTO meta VALUES('schedulesRecovery',?)",
+                [metadata.to_string()],
+            )?;
+        }
         new.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         drop(new);
         File::open(stage.path().join(DB[0]))?.sync_all()?;
@@ -196,7 +225,7 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
             && snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
         "scope changed before repair"
     );
-    storage::check_lock_identity(&_lock, &home.join("host.lock"))?;
+    storage::check_lock_identity(owner, &home.join("host.lock"))?;
     if scope == "db" {
         let pending = dir.join("schedule-repair.pending");
         storage::write(&pending, &json!({"backup":backup,"sha256":expect}))?;

@@ -357,7 +357,7 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
         return Ok(StageLaunch::AlreadyRunning);
     };
     if areal_local_service::inventory::tracked(home)? {
-        areal_local_service::inventory::recover(home)?;
+        crate::server::lifecycle_v2::check_home(home, &lock)?;
     }
     eligible_with_lease(home, Some(&lock))?;
     let entries = Selector::read(home)?;

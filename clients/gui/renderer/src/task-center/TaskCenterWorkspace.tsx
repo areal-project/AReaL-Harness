@@ -124,7 +124,8 @@ export function TaskCenterWorkspace({
     setPromptExpanded(false);
   }, [target, catalogRequest]);
 
-  const { rows, detail, warnings, failure, loaded, refresh } = useHostSchedules(
+  const [dismissed, setDismissed] = useState("");
+  const { rows, detail, warnings, recoveryPath, failure, loaded, refresh } = useHostSchedules(
     schedules,
     connected,
     selected,
@@ -218,6 +219,18 @@ export function TaskCenterWorkspace({
       aria-label={t("operations.schedules.center")}
     >
       <WorkspaceHeader>{navigation}</WorkspaceHeader>
+      {connected && recoveryPath && dismissed !== recoveryPath && (
+        <div className="task-warnings-notice" role="status">
+          <div className="task-warnings-item">
+            <span className="task-warnings-reason">
+              {t("operations.schedules.recovered", { path: recoveryPath })}
+            </span>
+            <Button variant="ghost" onClick={() => setDismissed(recoveryPath)}>
+              {t("operations.schedules.dismissRecovery")}
+            </Button>
+          </div>
+        </div>
+      )}
       <ScheduleFailure
         error={error || failure}
         retry={() => {

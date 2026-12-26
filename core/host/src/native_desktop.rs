@@ -114,6 +114,39 @@ impl Desktop {
             .borrow_mut()
             .get_or_insert_with(|| broadcast::channel(64).0)
             .subscribe();
+        // 等桌面端订阅成功再发，避免启动阶段向空通道发布。
+        for (name, key) in [
+            ("inventory-recovered.json", "inventory"),
+            ("cutover-v2.json", "profiles"),
+        ] {
+            let Ok(Some(record)) =
+                storage::read_optional::<Value>(&host.home.join("host").join(name))
+            else {
+                continue;
+            };
+            let (id, body) = if key == "inventory" {
+                (
+                    format!("inventory-{}", record["at"]),
+                    "已自动修复本地状态索引".to_owned(),
+                )
+            } else {
+                // 过渡：到 0.2.0 删。记录 V1 来源，保留未选目录。
+                let Some(paths) = record["skippedLegacyProfiles"]
+                    .as_array()
+                    .filter(|p| !p.is_empty())
+                else {
+                    continue;
+                };
+                (
+                    format!("profiles-{}", record["job"]),
+                    format!(
+                        "已自动载入主工作区，另有 {} 份历史目录保留原位未删除",
+                        paths.len()
+                    ),
+                )
+            };
+            self.publish("host.notice",&json!({"generation":host.identity.generation,"notice":{"id":id,"projectId":source,"kind":"recovery","body":body}}));
+        }
         for (project, slot) in host.slots.borrow().iter() {
             if slot.state == "ready" {
                 host.schedules

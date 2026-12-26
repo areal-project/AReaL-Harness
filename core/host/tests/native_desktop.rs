@@ -311,3 +311,67 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
             .success()
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn recovered_desktop_serves_projects_and_schedule_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("isolated-fixture"), []).unwrap();
+    let home = root.join("home");
+    let mut launch = tokio::process::Command::new(std::env::current_exe().unwrap());
+    launch
+        .args(["--exact", "native_v2_host_process", "--nocapture"])
+        .env("AREAL_TEST_NATIVE_HOST_ROOT", &root)
+        .env("HOME", &root)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_CORE_HOME", root.join("core"))
+        .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
+        .env("AREAL_GUI_USER_DATA", root.join("gui"))
+        .kill_on_drop(true);
+    for attempt in 0..2 {
+        if attempt == 1 {
+            std::fs::write(home.join("host/schedules.db"), b"broken database").unwrap();
+            std::fs::write(home.join("host/inventory-manifest.json"), b"{").unwrap();
+        }
+        let mut child = launch.spawn().unwrap();
+        let client = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                assert!(child.try_wait().unwrap().is_none());
+                if let Ok(client) = Client::connect_at(home.clone()).await {
+                    break client;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(client.status().await.unwrap().projects.is_empty());
+        if attempt == 1 {
+            let mut socket = connect(&client).await;
+            let reply = call(&mut socket, "schedules.list", json!({})).await;
+            let notice = &reply["schedulesRecovery"];
+            let backup = PathBuf::from(notice["backupPath"].as_str().unwrap());
+            assert!(notice["recoveredAt"].is_i64());
+            assert_eq!(
+                std::fs::read(backup.join("schedules.db")).unwrap(),
+                b"broken database"
+            );
+            assert_eq!(reply["tasks"], json!([]));
+        }
+        client
+            .stop(
+                &uuid::Uuid::new_v4().to_string(),
+                &client.identity().generation,
+                StopStrategy::IfIdle,
+            )
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(15), child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
+    }
+}

@@ -41,8 +41,18 @@ pub(super) fn bootstrap(home: &Path, slots: &BTreeMap<String, Slot>) -> Result<(
     Ok(())
 }
 
-pub(super) fn check_home(home: &Path) -> Result<()> {
-    crate::workbench_cutover::check_inventory(home)
+pub(crate) mod recovery;
+pub(crate) fn check_home(home: &Path, lock: &File) -> Result<()> {
+    if let Err(error) = crate::workbench_cutover::check_inventory(home) {
+        if !inventory::tracked(home)?
+            || (home.join("host/cutover-plan-v2.json").try_exists()?
+                && !home.join("host/cutover-v2.json").try_exists()?)
+        {
+            return Err(error);
+        }
+        recovery::rebuild(home, lock).context("inventoryUnverifiable")?;
+    }
+    Ok(())
 }
 
 // 准入已可重开与中途崩溃的原聚合结果分开判定。旧的无 Relay 回执仍按原契约核对。
@@ -445,5 +455,65 @@ pub(super) fn browser_available(host: &Host) -> bool {
         false
     } else {
         true
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use fs2::FileExt;
+    use std::fs;
+    #[test]
+    fn inventory_strikes_and_writer_fence() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = &storage::prepare_host_home(tmp.path())?;
+        let lock = storage::open_private(&home.join("host.lock"), true)?;
+        lock.try_lock_exclusive()?;
+        storage::private_dir(&home.join("host"))?;
+        inventory::initialize(home, &[])?;
+        let path = home.join("host/inventory-manifest.json");
+        let bad = json!({"completed_stop":"stop-42","checksum":"broken"});
+        storage::write(&path, &bad)?;
+        let relay = storage::open_private(&home.join("host/local-relay/writer.lock"), false)?;
+        relay.try_lock_exclusive()?;
+        assert!(check_home(home, &lock).is_err());
+        assert_eq!(storage::read::<Value>(&path)?, bad);
+        drop(relay);
+        check_home(home, &lock)?;
+        assert_eq!(inventory::load(home)?.completed_stop(), Some("stop-42"));
+        let backup = fs::read_dir(home.join("recovery"))?.next().unwrap()?.path();
+        assert_eq!(
+            storage::read::<Value>(&backup.join("inventory-manifest.json"))?,
+            bad
+        );
+        storage::write(&path, &bad)?;
+        assert!(check_home(home, &lock).is_err());
+        assert_eq!(storage::read::<Value>(&path)?, bad);
+        Ok(())
+    }
+    #[test]
+    fn schedule_corruption_recovers_after_cutover() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = &storage::prepare_host_home(tmp.path())?;
+        let lock = storage::open_private(&home.join("host.lock"), true)?;
+        lock.try_lock_exclusive()?;
+        crate::workbench_cutover::activate(home, &lock)?;
+        inventory::initialize(home, &[])?;
+        fs::write(home.join("host/schedules.db"), b"corrupt")?;
+        check_home(home, &lock)?;
+        crate::workbench_cutover::activate(home, &lock)?;
+        let store = schedules::Schedules::load(home)?;
+        assert_eq!(
+            store
+                .store
+                .borrow()
+                .db
+                .query_row("SELECT count(*) FROM scheduled_tasks", [], |r| r
+                    .get::<_, i64>(0))?,
+            0
+        );
+        let backup = fs::read_dir(home.join("recovery"))?.next().unwrap()?.path();
+        assert_eq!(fs::read(backup.join("schedules.db"))?, b"corrupt");
+        Ok(())
     }
 }

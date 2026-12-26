@@ -1,7 +1,7 @@
 // @ts-check
 "use strict";
 const { modelRecord } = require("@areal/workbench/core-model-contract");
-/** @typedef {{kind:'completion'|'approval'|'question',projectId:string,threadId?:string,taskId?:string,runId?:string|null,questionId?:string,body:string,silent?:boolean}} NotificationContent */
+/** @typedef {{kind:'completion'|'approval'|'question'|'recovery',projectId:string,threadId?:string,taskId?:string,runId?:string|null,questionId?:string,body:string,silent?:boolean}} NotificationContent */
 // 通知来自 Core 活动事件或定时投影的变化；去重提示不替代执行状态。
 // The selected Electron Main owns native resources. A null window is used only
 // by the shared service, whose click handler opens the existing GUI entrypoint.
@@ -9,10 +9,20 @@ const { modelRecord } = require("@areal/workbench/core-model-contract");
 function showCoreNotification(Notification, window, notice, open) {
   if (window?.isDestroyed() || !Notification.isSupported()) return;
   const titles = {
+    recovery: "AReaL Harness",
     completion: "任务已完成",
     approval: "任务需要授权",
     question: "任务需要你的回答",
   };
+  if (isNotificationContent(notice) && notice.kind === "recovery") {
+    const notification = new Notification({
+      title: titles.recovery,
+      body: notice.body,
+      silent: true,
+    });
+    notification.show();
+    return notification;
+  }
   if (
     !isNotificationContent(notice) ||
     (typeof notice.threadId !== "string" && typeof notice.taskId !== "string")
@@ -58,7 +68,10 @@ function isNotificationContent(value) {
   return (
     modelRecord(value) &&
     typeof value.projectId === "string" &&
-    (value.kind === "completion" || value.kind === "approval" || value.kind === "question") &&
+    (value.kind === "recovery" ||
+      value.kind === "completion" ||
+      value.kind === "approval" ||
+      value.kind === "question") &&
     typeof value.body === "string" &&
     ["threadId", "taskId", "questionId"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",

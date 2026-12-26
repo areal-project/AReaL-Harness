@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 
 #[derive(Default, Serialize)]
 struct Inventory {
@@ -76,6 +77,18 @@ impl Inventory {
             if let Some(stamp) = disk::stamp(&commit)? {
                 inv.files.insert(commit, stamp);
             }
+            if disk::directory(&root)?.is_none() {
+                inv.sources.push(Source {
+                    live: false,
+                    root,
+                    profile,
+                    id: Some(id),
+                    record: Some(path.clone()),
+                    pending: false,
+                });
+                inv.files.insert(path.clone(), disk::stamp(&path)?.unwrap());
+                continue;
+            }
             let pending =
                 !crate::workbench_owner::WorkbenchOwner::reader(home).cutover_ready(request, &v)?;
             for b in v["bindings"].as_array().context("invalid bindings")? {
@@ -142,6 +155,78 @@ pub(super) fn list(home: &Path, roots: &[(PathBuf, PathBuf)]) -> Result<Value> {
         json!({"sources":inv.sources,"registrations":inv.registrations.len(),"native":inv.native,"conflicts":inv.conflicts,"selectionRequired":!inv.sources.is_empty()}),
     )
 }
+// 使用不可变、只读连接统计历史，不为未选中的资料创建 WAL 或共享内存。
+fn rank(src: &Source, default: Option<&Path>) -> Result<(bool, u64, std::time::SystemTime)> {
+    use rusqlite::{Connection, OpenFlags};
+    let mut modified = src.root.symlink_metadata()?.modified()?;
+    let mut projects = BTreeSet::new();
+    let mut threads = 0u64;
+    for row in disk::read::<Vec<Value>>(&src.root.join("projects.json"))?.unwrap_or_default() {
+        let id = row["id"].as_str().context("missing project alias")?;
+        ensure!(
+            matches!(
+                Path::new(id).components().next(),
+                Some(std::path::Component::Normal(_))
+            ) && Path::new(id).components().count() == 1
+                && row["root"].is_string()
+        );
+        projects.insert(id.to_owned());
+    }
+    for dir in disk::entries(&src.root)? {
+        modified = modified.max(dir.symlink_metadata()?.modified()?);
+        if !disk::is_dir(&dir)? || disk::directory(&dir.join("state"))?.is_none() {
+            continue;
+        }
+        projects.insert(dir.file_name().unwrap().to_string_lossy().into_owned());
+        let db = dir.join("state/store.db");
+        if let Ok(meta) = db.symlink_metadata()
+            && meta.is_file()
+            && meta.uid() == unsafe { libc::geteuid() }
+        {
+            modified = modified.max(meta.modified()?);
+            let mut uri =
+                url::Url::from_file_path(db).map_err(|_| anyhow::anyhow!("invalid Store path"))?;
+            uri.set_query(Some("immutable=1"));
+            let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+            if let Ok(conn) = Connection::open_with_flags(uri.as_str(), flags) {
+                conn.execute_batch("PRAGMA trusted_schema=OFF;")?;
+                threads = threads.saturating_add(
+                    conn.query_row("SELECT count(*) FROM threads", [], |r| r.get::<_, u32>(0))
+                        .unwrap_or(0) as u64,
+                );
+            }
+        }
+    }
+    Ok((
+        default == Some(src.profile.as_path()) && src.root == src.profile.join("areal-core"),
+        threads.saturating_add(projects.len() as u64),
+        modified,
+    ))
+}
+
+pub(super) fn primary(sources: &[Source], default: Option<&Path>) -> Result<Option<Source>> {
+    let mut candidates = vec![];
+    for source in sources.iter().filter(|s| s.live) {
+        if disk::entries(&source.root)?.is_empty() && source.id.is_none() {
+            continue;
+        }
+        if let Ok(score) = rank(source, default) {
+            candidates.push((score, &source.root, &source.id, source));
+        }
+    }
+    let best = candidates
+        .into_iter()
+        .max_by_key(|(score, path, id, _)| (*score, *path, *id))
+        .map(|(_, _, _, s)| s.clone());
+    ensure!(
+        best.is_some() || !sources.iter().any(|s| s.live),
+        "no valid workspace source"
+    );
+    Ok(best)
+}
+
 pub(super) fn plan(
     home: &Path,
     roots: &[(PathBuf, PathBuf)],
@@ -163,17 +248,24 @@ pub(super) fn plan(
             );
             Some(selected)
         }
-        None if inv.sources.len() == 1 && inv.sources[0].live && inv.sources[0].id.is_some() => {
-            Some(inv.sources[0].clone())
-        }
         None => {
-            ensure!(
-                inv.sources.is_empty(),
-                "migrationPending: select source with --source <id-or-path> --confirm"
-            );
-            None
+            let default = std::env::home_dir()
+                .map(|p| p.join("Library/Application Support/AReaL Harness GUI"));
+            primary(&inv.sources, default.as_deref())?
         }
     };
+    let skipped_profiles = inv
+        .sources
+        .iter()
+        .filter(|s| s.live && source.as_ref().is_none_or(|chosen| chosen.root != s.root))
+        .map(|s| s.root.clone())
+        .collect();
+    let skipped_imports = inv
+        .sources
+        .iter()
+        .filter(|s| !s.live)
+        .filter_map(|s| s.id.clone())
+        .collect();
     let explicit: BTreeMap<_, _> = std::mem::take(&mut inv.aliases)
         .into_iter()
         .filter(|((id, _), _)| source.as_ref().and_then(|s| s.id.as_ref()) == Some(id))
@@ -268,6 +360,8 @@ pub(super) fn plan(
         job: Uuid::new_v4().to_string(),
         host_owner_id: owner,
         source,
+        skipped_profiles,
+        skipped_imports,
         phase: Phase::Planned,
         routes: vec![],
         quarantine,
@@ -306,6 +400,7 @@ pub(super) fn plan(
             } = &old.source
             {
                 if *profile != s.profile {
+                    plan.quarantine.projects.insert(old.project_id.clone());
                     plan.blocked_deletion.insert(old.data_dir.clone());
                     continue;
                 }

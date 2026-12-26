@@ -167,11 +167,42 @@ fn absent_or_dead(path: &Path) -> Result<()> {
 
 /// 调用方须持有启动、服务和 Store 三把锁，且在提交前再次校验。
 pub fn verify_registry(dir: &Path, stopped: Option<(&str, &Path, &Path)>) -> Result<()> {
+    verify_registry_inner(dir, stopped, false)
+}
+
+/// 切换只需要证明原代不能再写入。崩溃描述按已停止观察，不改原件或补造清理回执。
+pub fn verify_cutover_registry(dir: &Path, id: &str, data: &Path, workspace: &Path) -> Result<()> {
+    verify_registry_inner(dir, Some((id, data, workspace)), true)
+}
+
+fn gone(pid: u32) -> bool {
+    pid > 1
+        && pid <= i32::MAX as u32
+        && unsafe { libc::kill(pid as i32, 0) } == -1
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+fn verify_registry_inner(
+    dir: &Path,
+    stopped: Option<(&str, &Path, &Path)>,
+    cutover: bool,
+) -> Result<()> {
+    let mut retired = None;
     let path = dir.join("service.json");
     if let Some((id, data, workspace)) = stopped {
         if let Some(service) = storage::read_optional::<areal_protocol::service::Service>(&path)? {
+            if cutover
+                && service.state == areal_protocol::service::State::Ready
+                && gone(service.host_pid)
+                && gone(service.core_pid)
+                && (data.is_dir()
+                    || (matches!(data.symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound)
+                        && matches!(workspace.symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound)))
+            {
+                retired = Some(service.identity.generation.clone());
+            }
             ensure!(
-                service.state == areal_protocol::service::State::Stopped
+                (service.state == areal_protocol::service::State::Stopped || retired.is_some())
                     && service.identity.service_id == id
                     && service.identity.workspace == workspace
                     && service.identity.data_dir == data
@@ -207,7 +238,9 @@ pub fn verify_registry(dir: &Path, stopped: Option<(&str, &Path, &Path)>) -> Res
         ensure!(
             !entry.file_type()?.is_symlink()
                 && !name.starts_with(".tmp")
-                && (name == "startup-cleanup.json" || uuid::Uuid::parse_str(name).is_err()),
+                && (name == "startup-cleanup.json"
+                    || uuid::Uuid::parse_str(name).is_err()
+                    || retired.as_deref() == Some(name)),
             "unresolved launch remnant"
         );
     }

@@ -80,7 +80,25 @@ pub(crate) fn commit(tx: Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+struct InvalidHeader;
+impl std::fmt::Display for InvalidHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid schedule database header")
+    }
+}
+impl std::error::Error for InvalidHeader {}
+
 impl ScheduleStore {
+    pub(crate) fn corrupt(error: &anyhow::Error) -> bool {
+        error.is::<InvalidHeader>()
+            || matches!(
+                error
+                    .downcast_ref::<rusqlite::Error>()
+                    .and_then(|e| e.sqlite_error_code()),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            )
+    }
     pub(crate) fn check_headers(host_dir: &Path) -> Result<()> {
         ensure!(
             !host_dir.join("schedule-repair.pending").try_exists()?,
@@ -97,7 +115,12 @@ impl ScheduleStore {
                     .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                     .open(path)?;
                 ensure!(raw.metadata()?.is_file(), "unsafe schedule database");
-                raw.read_exact(&mut header)?;
+                if let Err(error) = raw.read_exact(&mut header) {
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                        return Err(InvalidHeader.into());
+                    }
+                    return Err(error.into());
+                }
                 ensure!(
                     if wal {
                         matches!(
@@ -107,7 +130,7 @@ impl ScheduleStore {
                     } else {
                         header.starts_with(b"SQLite format 3\0")
                     },
-                    "invalid schedule database header"
+                    InvalidHeader
                 );
             }
         }

@@ -303,7 +303,8 @@ pub(super) async fn reconcile(
         &item.target_host_id.to_string(),
         Some(&stop_id),
     )
-    .await?;
+    .await
+    .or_else(|error| install::released(item).map_err(|_| error))?;
     if !same_pid {
         loop {
             if unsafe { libc::kill(item.pid as i32, 0) } == -1
