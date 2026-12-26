@@ -334,6 +334,36 @@ class CheckNshVersionTests(unittest.TestCase):
                     errors_quoted,
                 )
 
+    def test_workflow_plain_scalar_apostrophe_does_not_swallow_next_line_flow_mapping(self):
+        ver, _ = self._current_pin()
+        stale_ver = "0.10.0" if ver != "0.10.0" else "0.9.0"
+        stale_sha = "2" * 64
+
+        for label, flow_line, expected in (
+            ("version", f"env: {{ NSH_VERSION: '{stale_ver}' }} # pinned", stale_ver),
+            ("sha256", f"env: {{ NSH_SHA256: '{stale_sha}' }} # pinned", stale_sha),
+        ):
+            with self.subTest(label=label):
+                root = self._stage_fixture()
+                wf = root / ".github/workflows/apostrophe.yml"
+                wf.write_text(
+                    "jobs:\n"
+                    "  diag:\n"
+                    "    steps:\n"
+                    "      - name: Verify NSH's archive\n"
+                    f"        {flow_line}\n"
+                    "        run: echo ok\n",
+                    encoding="utf-8",
+                )
+                errors = checker.check_nsh_versions(root)
+                self.assertTrue(
+                    any(
+                        ".github/workflows/apostrophe.yml" in err and expected in err
+                        for err in errors
+                    ),
+                    errors,
+                )
+
     def test_verify_sh_missing_f_prefix_fails(self):
         ver, _ = self._current_pin()
         root = self._stage_fixture()
@@ -487,6 +517,29 @@ class CheckNshVersionTests(unittest.TestCase):
                 for err in errors_no_flag
             ),
             errors_no_flag,
+        )
+
+        # 在合法覆盖后追加冲突的字面量 patch.crates-io.nsh-platform-macos.path 必须失败
+        root_conflict = self._stage_fixture()
+        cargo_path_conflict = root_conflict / "clients/nsh/scripts/nsh-cargo"
+        cargo_path_conflict.write_text(
+            cargo_path_conflict.read_text(encoding="utf-8").replace(
+                'f"patch.crates-io.nsh-platform-macos.path={source}",',
+                'f"patch.crates-io.nsh-platform-macos.path={source}",\n'
+                '    "--config",\n'
+                "    'patch.crates-io.nsh-platform-macos.path=\"/tmp/stale\"',",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        errors_conflict = checker.check_nsh_versions(root_conflict)
+        self.assertTrue(
+            any(
+                "clients/nsh/scripts/nsh-cargo" in err
+                and "patch.crates-io.nsh-platform-macos.path" in err
+                for err in errors_conflict
+            ),
+            errors_conflict,
         )
 
         # 重新引入过时的 nsh-dev 补丁绕过

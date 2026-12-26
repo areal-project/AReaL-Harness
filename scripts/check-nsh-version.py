@@ -275,9 +275,38 @@ def _scan_yaml_flow_sequence(text: str, pos: int, versions: list[str], sha256s: 
     return pos
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """移除单行 YAML 中引号外的 `# ...` 注释，避免普通标量中的撇号（如 NSH's）误开引号。"""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if in_double:
+            if ch == '"':
+                in_double = False
+            continue
+        if ch == "'" and (idx == 0 or line[idx - 1] in " \t:,[{?-"):
+            in_single = True
+        elif ch == '"' and (idx == 0 or line[idx - 1] in " \t:,[{?-"):
+            in_double = True
+        elif ch == "#" and (idx == 0 or line[idx - 1].isspace()):
+            return line[:idx]
+    return line
+
+
 def _parse_workflow_pins(text: str) -> tuple[list[str], list[str]]:
     """提取 workflow YAML 中所有块级、引号键及 flow 映射里的 NSH_VERSION / NSH_SHA256。"""
-    cleaned_lines = [_strip_hash_comment(line, require_space=True) for line in text.splitlines()]
+    cleaned_lines = [_strip_yaml_comment(line) for line in text.splitlines()]
     versions: list[str] = []
     sha256s: list[str] = []
 
@@ -296,46 +325,43 @@ def _parse_workflow_pins(text: str) -> tuple[list[str], list[str]]:
         else:
             sha256s.append(value)
 
-    # 2) flow 映射声明（如 `env: { NSH_VERSION: '0.10.0' } # pinned` 或多行/嵌套 `{ ... }`）。
+    # 2) 按行边界定位 YAML flow 集合起点（如 `env: { NSH_VERSION: '0.10.0' }`、`- { ... }`
+    #    或缩进续行 `{ ... }`），避免上行普通标量中的撇号（如 `Verify NSH's archive`）吞掉后续 flow 映射。
+    flow_start_re = re.compile(
+        r"""^\s*(?:-\s+)*(?:(?:(?:'(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|[^:\r\n{}[\]'"]+)\s*:\s*))?([{\[])"""
+    )
     cleaned_text = "\n".join(cleaned_lines)
+    line_offsets: list[int] = []
+    offset = 0
+    for line in cleaned_lines:
+        line_offsets.append(offset)
+        offset += len(line) + 1
+
     pos = 0
-    n = len(cleaned_text)
-    in_single = False
-    in_double = False
-    while pos < n:
-        ch = cleaned_text[pos]
-        if in_single:
-            if ch == "'":
-                if pos + 1 < n and cleaned_text[pos + 1] == "'":
-                    pos += 2
-                    continue
-                in_single = False
-            pos += 1
+    line_idx = 0
+    num_lines = len(cleaned_lines)
+    while line_idx < num_lines:
+        line_start = line_offsets[line_idx]
+        line = cleaned_lines[line_idx]
+        if line_start + len(line) < pos:
+            line_idx += 1
             continue
-        if in_double:
-            if ch == "\\" and pos + 1 < n:
-                pos += 2
+        if pos <= line_start:
+            m = flow_start_re.match(line)
+            if m:
+                start_pos = line_start + m.start(1)
+                if cleaned_text[start_pos] == "{":
+                    pos = _scan_yaml_flow_mapping(cleaned_text, start_pos, versions, sha256s)
+                else:
+                    pos = _scan_yaml_flow_sequence(cleaned_text, start_pos, versions, sha256s)
+                while (
+                    line_idx < num_lines
+                    and line_offsets[line_idx] + len(cleaned_lines[line_idx]) < pos
+                ):
+                    line_idx += 1
                 continue
-            if ch == '"':
-                in_double = False
-            pos += 1
-            continue
-        if cleaned_text[pos : pos + 3] == "${{":
-            end_expr = cleaned_text.find("}}", pos + 3)
-            pos = end_expr + 2 if end_expr != -1 else n
-            continue
-        if ch == "'":
-            in_single = True
-            pos += 1
-        elif ch == '"':
-            in_double = True
-            pos += 1
-        elif ch == "{":
-            pos = _scan_yaml_flow_mapping(cleaned_text, pos, versions, sha256s)
-        elif ch == "[":
-            pos = _scan_yaml_flow_sequence(cleaned_text, pos, versions, sha256s)
-        else:
-            pos += 1
+        line_idx += 1
+        pos = line_start + len(line) + 1
 
     return versions, sha256s
 
@@ -774,8 +800,10 @@ def _check_nsh_cargo(root: Path, errors: list[str]) -> None:
     if not has_env_lookup:
         errors.append(f"{rel}: missing required `NSH_MACOS_SOURCE` environment lookup")
 
-    patch_prefix = "patch.crates-io.nsh-platform-macos.path="
+    patch_key = "patch.crates-io.nsh-platform-macos.path"
+    patch_prefix = f"{patch_key}="
     inline_prefix = f"--config={patch_prefix}"
+    total_bindings = len(re.findall(re.escape(patch_key), code))
     override_count = 0
     for node in ast.walk(tree):
         if not isinstance(node, (ast.List, ast.Tuple)):
@@ -792,6 +820,11 @@ def _check_nsh_cargo(root: Path, errors: list[str]) -> None:
             ):
                 override_count += 1
 
+    if total_bindings > 1:
+        errors.append(
+            f"{rel}: expected single `{patch_key}` binding, found {total_bindings} "
+            f"(conflicting or duplicate patch bindings are forbidden)"
+        )
     if override_count == 0:
         errors.append(
             f"{rel}: missing required `--config` immediately preceding "
