@@ -111,7 +111,19 @@ async fn run_host(
         .as_ref()
         .context("missing data directory")?;
     let workspace = spec.args.workspace.as_ref().context("missing workspace")?;
-    let ownership = storage::open_private(&data.join("service.lock"), true)?;
+    use std::os::fd::FromRawFd;
+    let fd = std::env::var(areal_local_service::SERVICE_LEASE_ENV)
+        .context("missing inherited service lease")?
+        .parse::<i32>()?;
+    // 先恢复 CLOEXEC。后续只有受监督的 Runtime 显式继承租约。
+    ensure!(
+        fd >= 3
+            && unsafe { libc::fcntl(fd, libc::F_GETFD) } == 0
+            && unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0,
+        "invalid service lease"
+    );
+    let ownership = unsafe { std::fs::File::from_raw_fd(fd) };
+    storage::check_lock_identity(&ownership, &data.join("service.lock"))?;
     ownership
         .try_lock_exclusive()
         .context("another service host owns the data directory")?;

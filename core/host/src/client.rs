@@ -19,6 +19,7 @@ use tokio::{io::BufReader, net::UnixStream};
 pub struct Client {
     home: PathBuf,
     identity: HostIdentity,
+    lifecycle: bool,
     stop_blockers: bool,
     stop_diagnostics: bool,
 }
@@ -27,6 +28,11 @@ impl Client {
     pub fn with_stop_blockers(mut self) -> Self {
         self.stop_blockers = true;
         self
+    }
+
+    pub fn with_lifecycle_v2(mut self) -> Self {
+        self.lifecycle = true;
+        self.with_stop_blockers()
     }
 
     pub fn with_stop_diagnostics(mut self) -> Self {
@@ -107,6 +113,7 @@ impl Client {
         Ok(Self {
             home,
             identity,
+            lifecycle: false,
             stop_blockers: false,
             stop_diagnostics: false,
         })
@@ -214,6 +221,9 @@ impl Client {
         ];
         if runtime {
             capabilities.push("runtimeMetadataV1");
+        }
+        if self.lifecycle {
+            capabilities.push("lifecycleV2");
         }
         if self.stop_blockers {
             capabilities.push("stopBlockersV1");
@@ -352,10 +362,29 @@ impl Client {
         .await
     }
     pub async fn status(&self) -> Result<HostStatus> {
-        self.call("host.status", json!({})).await
+        self.lifecycle_view("host.status").await
     }
     pub async fn activity(&self) -> Result<Activity> {
-        self.call("host.activity", json!({})).await
+        self.lifecycle_view("host.activity").await
+    }
+    async fn lifecycle_view<T: serde::de::DeserializeOwned>(&self, method: &str) -> Result<T> {
+        let mut result: Value = self.call(method, json!({})).await?;
+        if let Some(fields) = result.as_object_mut() {
+            for field in [
+                "livePhase",
+                "operationOutcome",
+                "blocksLifecycle",
+                "blockScope",
+                "observationGeneration",
+                "outstandingTarget",
+                "lifecycleAction",
+                "workspaceUnavailable",
+                "degradedDomains",
+            ] {
+                fields.remove(field);
+            }
+        }
+        Ok(serde_json::from_value(result)?)
     }
     pub async fn diagnostics_collect(&self) -> Result<Value> {
         self.call("diagnostics.collect", json!({})).await

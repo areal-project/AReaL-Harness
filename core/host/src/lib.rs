@@ -43,6 +43,7 @@ mod schedule_admission;
 mod schedule_resources;
 pub mod schedule_store;
 mod server;
+pub use server::lifecycle_v2::offline::{offline_status, repair};
 mod service;
 mod service_run;
 mod shell;

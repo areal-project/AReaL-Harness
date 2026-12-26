@@ -357,3 +357,62 @@ async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Res
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_admission()
+-> Result<()> {
+    use fs2::FileExt;
+    let root = tempfile::tempdir()?;
+    let mut host = schedules::tests::fixture(root.path());
+    host.slots.borrow_mut().clear();
+    let home = &host.home;
+    let lease = storage::open_private(&home.join("host.lock"), true)?;
+    lease.try_lock_exclusive()?;
+    storage::write(&home.join("host/identity.json"), &host.identity.host_id)?;
+    areal_local_service::inventory::initialize(home, &[])?;
+    let target = json!({"version":"99.0.0"});
+    record(
+        &host,
+        "prepare",
+        "prepare",
+        "prepared",
+        "notStarted",
+        &target,
+    );
+    record(
+        &host,
+        "apply",
+        "apply",
+        "admissionUnknown",
+        "started",
+        &target,
+    );
+    host.write_operation("stop",&Operation{digest:"fixture".into(),receipt:json!({
+        "requestId":"stop","version":1,"hostId":host.identity.host_id,"generation":host.identity.generation,
+        "state":"admissionUnknown","strategy":"ifIdle","projects":[],"localRelay":{"state":"settlementIncomplete"}
+    }),evidence:Value::Null})?;
+    pointer(&host, true);
+    assert!(matches!(
+        host.reserved_update_stop()?,
+        UpdateStopReservation::ExistingStop(_)
+    ));
+    let old = std::fs::read(wire::operation_path(home, "apply"))?;
+    host.identity.generation = uuid::Uuid::new_v4().to_string();
+    let relay = storage::open_private(&home.join("host/local-relay/writer.lock"), false)?;
+    relay.try_lock_exclusive()?;
+    assert!(matches!(
+        host.reserved_update_stop()?,
+        UpdateStopReservation::ExistingStop(_)
+    ));
+    assert!(!historical_locked(home, &lease)?);
+    drop(relay);
+    assert!(matches!(
+        host.reserved_update_stop()?,
+        UpdateStopReservation::None
+    ));
+    assert!(historical_locked(home, &lease)?);
+    drop(lease);
+    crate::staged_runtime::eligible(home)?;
+    assert_eq!(std::fs::read(wire::operation_path(home, "apply"))?, old);
+    Ok(())
+}

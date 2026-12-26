@@ -392,6 +392,56 @@
     "HostStatus": {
       "type": "object",
       "properties": {
+        "livePhase": {
+          "type": "string",
+          "enum": [
+            "running",
+            "draining",
+            "partial_live",
+            "idle"
+          ]
+        },
+        "operationOutcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "refused",
+            "unknown_historical"
+          ]
+        },
+        "blocksLifecycle": {
+          "type": "boolean"
+        },
+        "blockScope": {
+          "type": "string",
+          "enum": [
+            "none",
+            "remote_domain",
+            "project_write",
+            "host_shutdown"
+          ]
+        },
+        "observationGeneration": {
+          "type": "string"
+        },
+        "outstandingTarget": {
+          "type": "string"
+        },
+        "lifecycleAction": {
+          "type": "string"
+        },
+        "workspaceUnavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "degradedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "hostId": {
           "type": "string"
         },
@@ -1789,6 +1839,56 @@
     "LocalHostActivityResult": {
       "type": "object",
       "properties": {
+        "livePhase": {
+          "type": "string",
+          "enum": [
+            "running",
+            "draining",
+            "partial_live",
+            "idle"
+          ]
+        },
+        "operationOutcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "refused",
+            "unknown_historical"
+          ]
+        },
+        "blocksLifecycle": {
+          "type": "boolean"
+        },
+        "blockScope": {
+          "type": "string",
+          "enum": [
+            "none",
+            "remote_domain",
+            "project_write",
+            "host_shutdown"
+          ]
+        },
+        "observationGeneration": {
+          "type": "string"
+        },
+        "outstandingTarget": {
+          "type": "string"
+        },
+        "lifecycleAction": {
+          "type": "string"
+        },
+        "workspaceUnavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "degradedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "complete": {
           "type": "boolean"
         },
@@ -12944,6 +13044,56 @@
     "HostStopReceipt": {
       "type": "object",
       "properties": {
+        "livePhase": {
+          "type": "string",
+          "enum": [
+            "running",
+            "draining",
+            "partial_live",
+            "idle"
+          ]
+        },
+        "operationOutcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "refused",
+            "unknown_historical"
+          ]
+        },
+        "blocksLifecycle": {
+          "type": "boolean"
+        },
+        "blockScope": {
+          "type": "string",
+          "enum": [
+            "none",
+            "remote_domain",
+            "project_write",
+            "host_shutdown"
+          ]
+        },
+        "observationGeneration": {
+          "type": "string"
+        },
+        "outstandingTarget": {
+          "type": "string"
+        },
+        "lifecycleAction": {
+          "type": "string"
+        },
+        "workspaceUnavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "degradedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "version": {
           "type": "integer",
           "const": 1
@@ -52008,6 +52158,56 @@
     "LocalHostStopStateResult": {
       "type": "object",
       "properties": {
+        "livePhase": {
+          "type": "string",
+          "enum": [
+            "running",
+            "draining",
+            "partial_live",
+            "idle"
+          ]
+        },
+        "operationOutcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "refused",
+            "unknown_historical"
+          ]
+        },
+        "blocksLifecycle": {
+          "type": "boolean"
+        },
+        "blockScope": {
+          "type": "string",
+          "enum": [
+            "none",
+            "remote_domain",
+            "project_write",
+            "host_shutdown"
+          ]
+        },
+        "observationGeneration": {
+          "type": "string"
+        },
+        "outstandingTarget": {
+          "type": "string"
+        },
+        "lifecycleAction": {
+          "type": "string"
+        },
+        "workspaceUnavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "degradedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "hostId": {
           "type": "string",
           "minLength": 36,

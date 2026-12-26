@@ -816,3 +816,29 @@ fn schedule_calendar_grace_overlap_and_frozen_edit() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn initialization_mutex_and_file_share_a_monotonic_deadline() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir()?;
+    let mutex = Mutex::new(());
+    let lock =
+        areal_local_service::storage::open_private(&root.path().join("schedules.init.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    for held in [true, false] {
+        let _guard = held.then(|| mutex.lock().unwrap());
+        let start = Instant::now();
+        let result = ScheduleStore::open_until(
+            root.path(),
+            "new".into(),
+            &mutex,
+            start + Duration::from_millis(80),
+        );
+        assert!(result.err().unwrap().to_string().contains("budget"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!root.path().join("schedules.db").exists());
+    }
+    drop(lock);
+    ScheduleStore::open(root.path(), "next".into())?;
+    Ok(())
+}

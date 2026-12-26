@@ -88,8 +88,9 @@ async fn future_schedule_committed_after_initial_catalog_blocks_the_new_exclusiv
         assert_eq!(
             std::fs::read_dir(project.metadata_home.join("workspace-authors"))
                 .unwrap()
-                .count(),
-            0
+                .map(|v| v.unwrap().file_name())
+                .collect::<Vec<_>>(),
+            vec!["claim.lock"]
         );
     }
 }
@@ -206,4 +207,44 @@ async fn ordinary_writes_check_peer_pages_and_respect_reserved_authors() {
         blocked.downcast_ref::<crate::wire::Error>().unwrap().code,
         "scheduleWorkspaceRequired"
     );
+}
+
+#[tokio::test]
+async fn killed_claim_owner_keeps_the_same_inode_and_overlapping_author_fence() -> Result<()> {
+    const CHILD: &str = "AREAL_TEST_CLAIM_DIRECTORY";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let directory = Path::new(&dir);
+        let _lease = claim_lock(directory).await?;
+        std::fs::write(directory.join("ready"), b"")?;
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        anyhow::bail!("holder was not killed");
+    }
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    let mut process = tokio::process::Command::new(std::env::current_exe()?)
+        .arg("killed_claim_owner_keeps_the_same_inode_and_overlapping_author_fence")
+        .env(CHILD, dir)
+        .kill_on_drop(true)
+        .spawn()?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !dir.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    let path = dir.join("claim.lock");
+    let original = storage::open_private(&path, false)?;
+    assert!(fs2::FileExt::try_lock_exclusive(&original).is_err());
+    process.kill().await?;
+    let _lock = claim_lock(dir).await?;
+    storage::check_lock_identity(&original, &path)?;
+    let author = dir.join("checkout");
+    storage::write(
+        &dir.join("author.json"),
+        &json!({"version":1,"root":author,"projectId":"owner","sessionId":"schedule:original"}),
+    )?;
+    assert!(overlapping(dir, &author.join("child"), false).is_err());
+    assert!(overlapping(dir, dir, false).is_err());
+    assert!(overlapping(dir, &dir.join("sibling"), false).is_ok());
+    Ok(())
 }

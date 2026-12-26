@@ -363,3 +363,55 @@ async fn cancelling_timeout_cleanup_waiter_still_reaps_a_stopped_bridge() {
     gone_within(bridge, Duration::from_secs(10)).await;
     gone(pid).await;
 }
+
+#[tokio::test]
+async fn suspended_service_inherits_lease_before_adoption_and_tools_cannot_inherit_it()
+-> anyhow::Result<()> {
+    use fs2::FileExt;
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("service.lock");
+    let lease = crate::storage::open_private(&path, true)?;
+    lease.try_lock_exclusive()?;
+    let relay = crate::storage::open_private(&temp.path().join("writer.lock"), true)?;
+    relay.try_lock_exclusive()?;
+    let mut cmd = TrustedCommand::service_host(python(), lease.as_raw_fd(), None)?;
+    cmd.args([
+        "-I",
+        "-S",
+        "-c",
+        r#"import os,sys,subprocess
+fd,other=map(int,sys.argv[1:])
+assert os.get_inheritable(fd)
+print("S",flush=True)
+assert sys.stdin.read(1)=="C"
+os.set_inheritable(fd,False)
+tool="""import os,sys
+for fd in map(int,sys.argv[1:]):
+    try: os.fstat(fd)
+    except OSError: continue
+    raise RuntimeError('lease leaked')
+"""
+subprocess.run([sys.executable,"-I","-S","-c",tool,str(fd),str(other)],close_fds=False,check=True)
+"#,
+    ])
+    .arg(lease.as_raw_fd().to_string())
+    .arg(relay.as_raw_fd().to_string())
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit());
+    let mut child = cmd.spawn().await?;
+    drop(cmd);
+    drop(lease);
+    let competing = crate::storage::open_private(&path, false)?;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        assert_eq!(child.child.stdout.as_mut().unwrap().read_u8().await?, b'S');
+        assert!(competing.try_lock_exclusive().is_err());
+        child.stdin.take().unwrap().write_all(b"C").await?;
+        assert!(child.wait().await?.success());
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    competing.try_lock_exclusive()?;
+    crate::storage::check_lock_identity(&competing, &path)?;
+    Ok(())
+}

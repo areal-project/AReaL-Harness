@@ -18,7 +18,18 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 只有明确拒绝连接的 Unix 套接字才列入 `skippedDeadSockets`。清单的 `excludedCaches` 列出旧空间按摘要暂存的应用包和浏览器分区中可清除的缓存目录及字节数。仅在已排除的应用包内，逐段解析和最终目标都留在包内的相对符号链接按链接自身长度计数。归档数据中禁止符号链接。浏览器持久资料、运行包选择记录、未知目录和长路径空间中的文件仍逐个备份和校验。
 
-停机检查遇到同一 Host 较早代际的 `project.ensure` 派发时，仅当另一代 Host 发布的后继服务已停止，且其服务代际与派发前的 `previousService` 不同，才可按后继服务核验。须核实当前登记、启动锁、服务锁、Store 锁以及匹配的清理证明。`previousService` 缺失、损坏或仍是当前服务时，前代清理不能证明本次启动已清理。本次停止的退役审计记录 `supersededHostGeneration`，原请求保持未知。当前代未决派发仍阻断停机。
+## 跨代停机与离线修复
+
+启动方持有过渡期的 `start.lock`，在派发前取得并核对 `service.lock`，将同一打开文件描述符传给项目服务和 Runtime。用户工具不继承该描述符。作者登记的 `claim.lock` 使用稳定文件上的独占锁，进程被杀后文件仍在，后续调用核对同一 inode 后再判断目录重叠和作者身份。
+
+协商 `lifecycleV2` 后，`livePhase` 与 `observationGeneration` 表示当前观察，`operationOutcome` 表示原操作结论，`blocksLifecycle` 只适用于 `blockScope` 指定的范围。旧 Remote 引用只阻止冲突的 Remote 变更。停机前逐目标持久化原项目、服务、代际、子请求编号、策略、派发阶段和已核实回执，分别保留准备和 Relay 证据。恢复只查原元组，不能重放。未决的历史结果仍为 `unknown_historical`。
+
+新停机持有并核对当前清单内的项目启动锁、服务锁、Store 锁和 Relay 写锁，同时排除活动凭据助手。已有连续启动排他证明时，旧代缺少清理文件或检出目录不再单独阻止新停机。缺失检出目录的项目列入 `workspaceUnavailable` 并暂停自动唤醒。旧启动方已获准派发且无法证明连续排他时保留原退役核查。当前代未决派发仍阻断停机。
+
+`host/inventory-manifest.json` 记录根目录、锁文件设备号和 inode、登记摘要及托管停机状态。发布时保留新旧版本和更严格的停机限制，核对独立的代际摘要。清单缺失、回退、身份变化或无法确认完整性时返回 `inventoryUnverifiable`，需要恢复可信目录和原锁，不能靠重建空锁放行。
+
+- `areal host status --offline [--request-id UUID]` 在不启动 Host 或打开 SQLite 连接的情况下读取原回执、锁和各域摘要。
+- `areal host repair --scope db|browser-grants|endpoint --expect SHA256 --confirm` 须独占原锁并重新核验摘要。修复会保存原件，数据库重置还保留 WAL、SHM 和回滚日志，暂停旧项目的自动调度。请先核查命令返回的备份目录，再决定如何恢复任务。
 
 ## 四项交付
 

@@ -667,6 +667,10 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
         ],
     );
     assert_eq!(clean["stopped"], true);
+    // 复原清单引入之前的旧版安装，不能把随后写入的旧注册混入当前代的已提交清单。
+    fs::remove_file(host.join("inventory-manifest.json"))?;
+    fs::remove_file(home.join("inventory-head.json"))?;
+    storage::open_private(&home.join("host.lock"), false)?.set_len(0)?;
     let old = home.join("spaces/legacy");
     let catalog = old_catalog(&root);
     let data = home.join("state");

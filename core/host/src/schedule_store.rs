@@ -123,12 +123,40 @@ impl ScheduleStore {
     }
 
     pub fn open(host_dir: &Path, generation: String) -> Result<Self> {
+        static INIT: Mutex<()> = Mutex::new(());
+        Self::open_until(
+            host_dir,
+            generation,
+            &INIT,
+            std::time::Instant::now() + std::time::Duration::from_millis(2400),
+        )
+    }
+
+    fn open_until(
+        host_dir: &Path,
+        generation: String,
+        mutex: &Mutex<()>,
+        deadline: std::time::Instant,
+    ) -> Result<Self> {
+        let remaining = || {
+            anyhow::Context::context(
+                deadline.checked_duration_since(std::time::Instant::now()),
+                "schedule startup budget exhausted",
+            )
+        };
+        let wait = || -> Result<()> {
+            std::thread::sleep(remaining()?.min(std::time::Duration::from_millis(10)));
+            Ok(())
+        };
         // 跨进程由 Host 锁互斥。首次切换 WAL 发生在 BEGIN IMMEDIATE 前，
         // 并发升级读锁时 SQLite 可直接返回 BUSY，因此同一 Host 内串行打开直至建表提交。
-        static INIT: Mutex<()> = Mutex::new(());
-        let _init = INIT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _init = loop {
+            match mutex.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => wait()?,
+            }
+        };
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -142,7 +170,47 @@ impl ScheduleStore {
             &host_dir.join("schedules.init.lock"),
             true,
         )?;
-        fs2::FileExt::lock_exclusive(&init)?;
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&init) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => wait()?,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        areal_local_service::storage::check_lock_identity(
+            &init,
+            &host_dir.join("schedules.init.lock"),
+        )?;
+        remaining()?;
+        ensure!(
+            !host_dir.join("schedule-repair.pending").try_exists()?,
+            "unfinished schedule repair"
+        );
+        // SQLite 即使只执行 PRAGMA 也可能回收旧 WAL，先排除明显损坏的文件头。
+        for (name, wal) in [("schedules.db", false), ("schedules.db-wal", true)] {
+            let path = host_dir.join(name);
+            if path.try_exists()? && path.metadata()?.len() > 0 {
+                use std::io::Read;
+                let mut header = [0; 32];
+                let mut raw = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(path)?;
+                ensure!(raw.metadata()?.is_file(), "unsafe schedule database");
+                raw.read_exact(&mut header)?;
+                ensure!(
+                    if wal {
+                        matches!(
+                            u32::from_be_bytes(header[..4].try_into()?),
+                            0x377f0682 | 0x377f0683
+                        )
+                    } else {
+                        header.starts_with(b"SQLite format 3\0")
+                    },
+                    "invalid schedule database header"
+                );
+            }
+        }
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -157,11 +225,13 @@ impl ScheduleStore {
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        db.busy_timeout(remaining()?)?;
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
         )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.busy_timeout(remaining()?)?;
         ensure!(db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))? == "wal");
+        db.busy_timeout(remaining()?)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -180,7 +250,9 @@ impl ScheduleStore {
                 "unsupported schedule database"
             );
         }
+        tx.busy_timeout(remaining()?)?;
         tx.commit()?;
+        remaining()?;
         drop(init);
         Ok(Self { db, generation })
     }

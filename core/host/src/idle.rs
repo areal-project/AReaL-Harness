@@ -32,6 +32,7 @@ impl Host {
     pub(super) fn release_when_unused(&self, input: Release) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         self.admission()?;
+        self.inventory()?;
         let (digest, _) = self.accepted(&input.request_id, "host.release", &input, "")?;
         let path = self.home.join("host/release.json");
         let policy = storage::read_optional::<ReleasePolicy>(&path)?
@@ -131,6 +132,7 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     host.admission()?;
     let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
     storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
+    host.inventory()?;
     if seq != host.schedules.store.borrow().demand()?.0
         || epoch != *host.changes.borrow()
         || host.has_external_clients()
@@ -192,7 +194,10 @@ fn background_demand(host: &Host) -> Result<Option<&'static str>> {
         || host.browsers().blocks_idle_stop()
         || host.bots.in_flight_commands() > 0
         || host.schedules.has_unsettled_work()
-        || updates::unsettled_update(&host.home)?
+        || !matches!(
+            host.reserved_update_stop()?,
+            updates::UpdateStopReservation::None
+        )
     {
         return Ok(Some("backgroundConnectionOrService"));
     }

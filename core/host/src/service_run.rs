@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,9 @@ pub async fn wait_released_for_stop(
     id: &str,
     stop_id: Option<&str>,
 ) -> Result<()> {
+    if areal_local_service::inventory::tracked(home)? {
+        areal_local_service::inventory::load(home)?;
+    }
     let expected = generation.to_string();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(14);
     let lease = storage::open_private(&home.join("host.lock"), false)?;
@@ -42,6 +45,11 @@ pub async fn wait_released_for_stop(
         storage::check_lock_identity(&lease, &home.join("host.lock"))?;
         match lease.try_lock_exclusive() {
             Ok(()) => {
+                let _fences = if areal_local_service::inventory::tracked(home)? {
+                    areal_local_service::inventory::load(home)?.hold_all(home)?
+                } else {
+                    vec![]
+                };
                 let run: ServiceRun = storage::read(&home.join("host/service-run.json"))?;
                 ensure!(
                     proved(&run)
@@ -118,11 +126,16 @@ pub(crate) fn exec_host(
 }
 
 pub(crate) async fn acquire_host_lock(home: &Path, wait: bool) -> Result<Option<File>> {
-    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    let tracked = areal_local_service::inventory::tracked(home)?;
+    let lock = storage::open_private(&home.join("host.lock"), !tracked)
+        .context("inventoryUnverifiable")?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(14);
     loop {
         match lock.try_lock_exclusive() {
-            Ok(()) => return Ok(Some(lock)),
+            Ok(()) => {
+                storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+                return Ok(Some(lock));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if !wait || tokio::time::Instant::now() >= deadline {
                     return Ok(None);
@@ -249,7 +262,7 @@ impl ServiceRun {
             state.managed = managed;
             state.pid = std::process::id();
         }
-        publication.write("service-run.json", &state)?;
+        state.publish(home, || publication.write("service-run.json", &state))?;
         Ok(delay)
     }
     fn archive_damaged(home: &Path, lock: &File) -> Result<()> {
@@ -331,6 +344,16 @@ impl ServiceRun {
         self.active = true;
         Some(delay)
     }
+    fn publish<T>(&self, home: &Path, write: impl FnOnce() -> Result<T>) -> Result<T> {
+        areal_local_service::inventory::change(
+            home,
+            |v| {
+                v.set_run(&serde_json::to_value(self)?);
+                Ok(())
+            },
+            write,
+        )
+    }
     pub(crate) fn acknowledge_start(home: &Path) -> Result<()> {
         let path = home.join("host/service-run.json");
         let mut state = storage::read_optional::<Self>(&path)?.unwrap_or_default();
@@ -348,7 +371,7 @@ impl ServiceRun {
         state.crashes.clear();
         state.crash_loop_stopped = false;
         state.active = false;
-        storage::write(&path, &state)
+        state.publish(home, || storage::write(&path, &state))
     }
     pub(crate) fn is_managed_process(home: &Path, pid: u32) -> Result<bool> {
         Ok(
@@ -410,7 +433,7 @@ impl ServiceRun {
         let mut state: Self = storage::read(&path)?;
         let previous = state.acknowledged_stop_request_id.replace(id.into());
         state.active = false;
-        storage::write(&path, &state)?;
+        state.publish(home, || storage::write(&path, &state))?;
         Ok(previous)
     }
     pub(crate) fn undo_controlled_stop(
@@ -425,7 +448,7 @@ impl ServiceRun {
             "controlled acknowledgement changed"
         );
         state.acknowledged_stop_request_id = previous;
-        storage::write(&path, &state)
+        state.publish(home, || storage::write(&path, &state))
     }
 }
 

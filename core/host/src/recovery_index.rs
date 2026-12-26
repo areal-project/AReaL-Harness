@@ -110,6 +110,7 @@ impl Index {
         let mut index = Index::default();
         for path in storage::json_records(&dir, false)? {
             let op: Operation = storage::read(&path).context("readError: unreadable operation")?;
+            lifecycle_v2::validate(&op)?;
             let id = op.receipt["requestId"]
                 .as_str()
                 .context("readError: missing identity")?;
@@ -279,6 +280,21 @@ impl Host {
             .revision
             .take()
             .is_some_and(|v| stamp(dir).is_ok_and(|s| s == v));
+        let stored;
+        let op = if op.receipt["projects"].is_array()
+            && areal_local_service::inventory::tracked(&self.home)?
+        {
+            let mut evidence = op.evidence.clone();
+            evidence["stopTombstone"] = lifecycle_v2::tombstone(op)?;
+            stored = Operation {
+                digest: op.digest.clone(),
+                receipt: op.receipt.clone(),
+                evidence,
+            };
+            &stored
+        } else {
+            op
+        };
         let meta = storage::write_returning_metadata(&path, op)?;
         // 落盘已完成，派生索引异常只能使其失效，不能把本次写入报告为未发生。
         if continuous
@@ -295,6 +311,7 @@ impl Host {
         let op: Option<Operation> = storage::read_optional(&path)
             .map_err(|_| error("readError", "unreadable operation"))?;
         if let Some(record) = &op {
+            lifecycle_v2::validate(record)?;
             ensure!(
                 record.receipt["requestId"] == id,
                 error("readError", "foreign operation")
@@ -373,6 +390,7 @@ impl Host {
                 let _ = self.rebuild_recovery();
                 return Err(error("readError", "cannot read pending operation"));
             };
+            lifecycle_v2::validate(&record)?;
             if record.receipt["requestId"] != *id
                 || record.settled() != loc.settled
                 || resources(&record) != loc.keys
@@ -391,6 +409,8 @@ impl Host {
         Ok(out)
     }
     pub(super) fn verify_stop_coverage(&self) -> Result<()> {
+        self.inventory()?;
+        self.verify_epoch()?;
         self.refresh_recovery()
             .map_err(|_| error("readError", "cannot verify stop resources"))?;
         let index = self.recovery.index.borrow();
@@ -398,7 +418,13 @@ impl Host {
         for key in index.pending.keys() {
             match key {
                 Resource::Global => {
-                    return Err(error("stopInProgress", "global operation owner is unknown"));
+                    for id in &index.pending[key] {
+                        let record: Operation = storage::read(&index.entries[id].path)?;
+                        ensure!(
+                            record.receipt["requestId"] == *id && self.retired_global(&record),
+                            error("stopInProgress", "global operation owner is unknown")
+                        );
+                    }
                 }
                 Resource::Project(id) if !slots.contains_key(id) => {
                     return Err(error(

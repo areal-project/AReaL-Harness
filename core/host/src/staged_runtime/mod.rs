@@ -77,14 +77,23 @@ fn decide(old: Option<&Candidate>, new: Option<&Candidate>, channel: &str) -> Re
 }
 
 pub(crate) fn eligible(home: &Path) -> Result<()> {
+    eligible_with_lease(home, None)
+}
+fn eligible_with_lease(home: &Path, lease: Option<&File>) -> Result<()> {
+    if areal_local_service::inventory::tracked(home)? {
+        areal_local_service::inventory::load(home)?;
+    }
     ensure!(
         crate::ServiceInstallation::status(home)?["installed"] == false,
         "installed service owns runtime"
     );
-    ensure!(
-        !crate::server::updates::unsettled_update(home)?,
-        "pending Host update"
-    );
+    if crate::server::updates::unsettled_update(home)? {
+        let lease = lease.context("pending Host update")?;
+        ensure!(
+            crate::server::updates::historical_locked(home, lease)?,
+            "pending Host update"
+        );
+    }
     Ok(())
 }
 
@@ -187,6 +196,16 @@ fn choose(
     register: bool,
 ) -> Result<Runtime> {
     eligible(home)?;
+    choose_eligible(cache, home, channel, new, register)
+}
+
+fn choose_eligible(
+    cache: &Path,
+    home: &Path,
+    channel: &str,
+    new: Option<&Candidate>,
+    register: bool,
+) -> Result<Runtime> {
     let path = home.join(SELECTOR);
     let mut entries = storage::read_optional::<Selector>(&path)?.unwrap_or_default();
     let selected = decide(entries.get(channel), new, channel)?;
@@ -239,7 +258,7 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
         storage::check_lock_identity(&lock, &home.join("host.lock"))?;
         return Ok(StageLaunch::Selected(runtime.candidate.digest));
     }
-    eligible(home)?;
+    eligible_with_lease(home, Some(&lock))?;
     let entries = storage::read_optional::<Selector>(&home.join(SELECTOR))?.unwrap_or_default();
     let old = entries.get(channel);
     let version = env!("CARGO_PKG_VERSION");
@@ -279,7 +298,8 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
     }
     signature::staged(&cache.join(&selected.digest), &team).await?;
     storage::check_lock_identity(&lock, &home.join("host.lock"))?;
-    let runtime = choose(cache, home, channel, Some(&selected), true)?;
+    eligible_with_lease(home, Some(&lock))?;
+    let runtime = choose_eligible(cache, home, channel, Some(&selected), true)?;
     Ok(StageLaunch::Selected(runtime.candidate.digest))
 }
 
@@ -329,7 +349,7 @@ pub fn stage_host_launch(plan: StageLaunch) -> Result<Option<crate::HostExit>> {
         .into())
 }
 
-pub(crate) fn activate(home: &Path, managed: bool) -> Result<bool> {
+pub(crate) fn activate(home: &Path, managed: bool, lock: &File) -> Result<bool> {
     if managed {
         return Ok(false);
     }
@@ -344,7 +364,8 @@ pub(crate) fn activate(home: &Path, managed: bool) -> Result<bool> {
     let Some((cache, channel)) = cache_channel()? else {
         return Ok(false);
     };
-    let runtime = choose(&cache, home, &channel, None, false)?;
+    eligible_with_lease(home, Some(lock))?;
+    let runtime = choose_eligible(&cache, home, &channel, None, false)?;
     ensure!(
         runtime.root.join(EXE) == std::env::current_exe()?.canonicalize()?
             && runtime.candidate.version == env!("CARGO_PKG_VERSION"),

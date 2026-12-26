@@ -18,7 +18,18 @@ The default home normally requires proof of clean exit. If an older detached Hos
 
 Only Unix sockets that explicitly refuse connections qualify for `skippedDeadSockets`. The `excludedCaches` list gives paths and byte counts for staged application bundles keyed by digest and disposable browser partition caches in previous spaces. Only excluded application bundles may contain relative symlinks. Each resolved path component and the final target must remain inside the bundle. Only the link length counts. Archived data cannot contain symlinks. Persistent browser data, runtime selection records, unknown directories and files under the long space root retain individual backup and integrity checks.
 
-For an earlier `project.ensure` dispatch, a different generation of the same Host must have published a stopped successor whose service generation differs from `previousService`. Missing or malformed predecessor evidence blocks this decision. Shutdown verifies the registration, startup, service and Store locks and matching cleanup proof. The retirement audit records `supersededHostGeneration` for this stop alone. The original request remains unknown. Pending dispatches from the current generation still block shutdown.
+## Cross-generation stops and offline repair
+
+During transition the launcher holds `start.lock`, acquires and verifies `service.lock` before dispatch and passes the same open file description to the project service and Runtime. User tools do not inherit it. Workspace authors use an exclusive lock on a persistent `claim.lock`. After a crash the next caller checks the inode, overlapping paths and author identity.
+
+Clients negotiating `lifecycleV2` receive the current `livePhase` and `observationGeneration` separately from the original `operationOutcome`. The `blocksLifecycle` flag applies only to the specified `blockScope`. An old Remote reference fences conflicting Remote changes. Before each stop dispatch the Host records the project, service, generation, child request ID, strategy, dispatch phase and verified reply. Preparation and Relay have separate evidence. Recovery queries the exact original tuple without replay. Unresolved historical results remain `unknown_historical`.
+
+A fresh stop verifies and holds the registered startup, service, Store and Relay writer locks and excludes active credential helpers. With continuous launch exclusion, missing historical cleanup files or a deleted checkout alone cannot veto a fresh stop. A missing checkout appears in `workspaceUnavailable` and automatic wake is suspended. An older launcher with a granted dispatch and no continuous exclusion proof still requires the earlier retirement checks. Pending dispatches from the current generation still block shutdown.
+
+`host/inventory-manifest.json` records device and inode pairs for roots and locks, registration digests and managed stop state. Publication retains both versions and the stricter stop latch and verifies an independent generation digest. Missing or stale evidence, changed identities or an incomplete inventory yield `inventoryUnverifiable`. Restore the trusted directories and original locks before proceeding.
+
+- `areal host status --offline [--request-id UUID]` reads original receipts, lock state and repair digests without starting Host or connecting to SQLite.
+- `areal host repair --scope db|browser-grants|endpoint --expect SHA256 --confirm` requires exclusive ownership and rechecks the digest. Repair preserves the originals. A database reset also preserves the WAL, SHM and rollback journal and suppresses automatic scheduling for existing projects. Inspect the returned backup directory before restoring tasks.
 
 ## Deliverables
 

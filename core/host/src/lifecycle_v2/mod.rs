@@ -1,0 +1,407 @@
+//! 本代准入仅依赖仍能执行的所有者。历史操作结果仍由原始回执判定。
+use super::*;
+use areal_local_service::inventory::{self, Inventory};
+use std::{fs::File, path::Path};
+pub(crate) mod offline;
+mod tombstone;
+pub(super) use tombstone::{tombstone, validate};
+
+pub(super) fn bootstrap(home: &Path, slots: &BTreeMap<String, Slot>) -> Result<()> {
+    let mut direct = std::collections::BTreeSet::new();
+    for path in storage::json_records(&home.join("host/projects"), false)? {
+        let Ok(record) = storage::read::<ProjectRegistration>(&path) else {
+            // 旧版目录的损坏项只能提供诊断，不可发布不完整的清单。
+            if !inventory::tracked(home)? {
+                return Ok(());
+            }
+            anyhow::bail!("unreadable registration");
+        };
+        ensure!(direct.insert(record.project_id));
+    }
+    let registrations = slots
+        .values()
+        .map(|s| {
+            (
+                json!(s.registration),
+                direct.contains(&s.registration.project_id),
+            )
+        })
+        .collect::<Vec<_>>();
+    if !inventory::tracked(home)? {
+        inventory::initialize(home, &registrations)?;
+    }
+    let loaded = inventory::load(home)?;
+    ensure!(
+        loaded.count() == registrations.len(),
+        "incomplete registration inventory"
+    );
+    for (r, _) in registrations {
+        loaded.verify_registration(&r)?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_home(home: &Path) -> Result<()> {
+    if inventory::tracked(home)? {
+        inventory::recover(home)?;
+        inventory::load(home)?;
+    }
+    Ok(())
+}
+
+// 准入已可重开与中途崩溃的原聚合结果分开判定。旧的无 Relay 回执仍按原契约核对。
+fn proven_refusal(receipt: &Value) -> bool {
+    settled_refusal(receipt)
+        && !(receipt["localRelay"]["state"] == "settlementIncomplete"
+            && receipt["projects"]
+                .as_array()
+                .is_some_and(|t| t.iter().any(|v| v["dispatch"] == "started")))
+}
+
+fn deleted(reg: &ProjectRegistration) -> bool {
+    matches!(reg.workspace.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+}
+
+impl Host {
+    pub(super) fn inventory(&self) -> Result<Option<Inventory>> {
+        if !inventory::tracked(&self.home)? && !self.stop_admission.inventory_required {
+            return Ok(None);
+        }
+        let loaded = inventory::load(&self.home)?;
+        let slots = self.slots.borrow();
+        ensure!(loaded.count() == slots.len(), "inventoryUnverifiable");
+        for slot in slots.values() {
+            loaded
+                .verify_registration(&json!(slot.registration))
+                .context("inventoryUnverifiable")?;
+        }
+        Ok(Some(loaded))
+    }
+
+    pub(super) fn preflight_fences(&self) -> Result<()> {
+        let Some(inv) = self.inventory()? else {
+            return Ok(());
+        };
+        self.registry.vault.idle()?;
+        if self.gateway.local_relay.state()["phase"] != "running" {
+            inv.hold_relay().context("independent Relay writer")?;
+        }
+        for (id, slot) in self.slots.borrow().iter() {
+            let service = storage::registry(&self.home, &Self::service_id(&slot.registration))?
+                .join("service.json");
+            if !service.try_exists()? && slot.live_ensure.is_none() && slot.writer.is_none() {
+                inv.hold_project(id).context("unidentified project owner")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn hold_exit(&self) -> Result<()> {
+        if let Some(inventory) = self.inventory()? {
+            self.registry.vault.idle()?;
+            let mut held = self.stop_admission.fences.borrow_mut();
+            if held.is_empty() {
+                *held = inventory.hold_all(&self.home)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn offline_project(&self, project: &str) -> Option<Vec<File>> {
+        let inv = self.inventory().ok()??;
+        let slots = self.slots.borrow();
+        let slot = slots.get(project)?;
+        if slot.writer.is_some() || slot.live_ensure.is_some() || slot.migration.is_some() {
+            return None;
+        }
+        inv.hold_project(project).ok()
+    }
+
+    // 空项目的旧 release 在写完 accepted 后也可能崩溃。只允许同一 Host 的已知、
+    // 不派发项目工作的请求越过新停机门，不忽略来历不明的全局记录。
+    pub(super) fn retired_global(&self, record: &Operation) -> bool {
+        let r = &record.receipt;
+        r["version"] == VERSION
+            && r["hostId"] == self.identity.host_id
+            && r["generation"]
+                .as_str()
+                .is_some_and(|g| g != self.identity.generation && uuid::Uuid::parse_str(g).is_ok())
+            && r["requestId"]
+                .as_str()
+                .is_some_and(|id| wire::request_id(id).is_ok())
+            && r["method"] == "host.release"
+            && r["projectId"] == ""
+            && r.get("projects").is_none()
+            && matches!(
+                r["state"].as_str(),
+                Some("admissionUnknown" | "acceptedPending")
+            )
+            && self.registry.vault.idle().is_ok()
+            && self
+                .inventory()
+                .is_ok_and(|inv| inv.is_some_and(|v| v.hold_all(&self.home).is_ok()))
+    }
+
+    pub(super) fn retired(&self, project: &str, record: &Operation) -> bool {
+        let r = &record.receipt;
+        let slots = self.slots.borrow();
+        let Some(slot) = slots.get(project) else {
+            return false;
+        };
+        if record.evidence["schedulingIntentPending"] == true
+            || r["hostId"] != self.identity.host_id
+            || r["generation"]
+                .as_str()
+                .is_none_or(|g| g == self.identity.generation || uuid::Uuid::parse_str(g).is_err())
+        {
+            return false;
+        }
+        let historical = if r["projects"].is_array() {
+            self.previous_generation_stop(r)
+                && r["projects"].as_array().is_some_and(|targets| {
+                    targets.iter().all(|t| {
+                        let Some(id) = t["projectId"].as_str() else {
+                            return false;
+                        };
+                        let Some(slot) = slots.get(id) else {
+                            return false;
+                        };
+                        let service = Self::service_id(&slot.registration);
+                        if t["serviceId"] != service
+                            || t["serviceGeneration"]
+                                .as_str()
+                                .is_none_or(|g| uuid::Uuid::parse_str(g).is_err())
+                        {
+                            return false;
+                        }
+                        if !matches!(t["dispatch"].as_str(), Some("started" | "notStarted")) {
+                            return false;
+                        }
+                        if t["dispatch"] == "notStarted" {
+                            return true;
+                        }
+                        let Some(request) = t["requestId"].as_str() else {
+                            return false;
+                        };
+                        let Ok(dir) = storage::registry(&self.home, &service) else {
+                            return false;
+                        };
+                        let Ok(saved) = storage::read_stop_receipt(&dir, request) else {
+                            return false;
+                        };
+                        saved.is_none_or(|s| {
+                            s.service.identity.service_id == service
+                                && s.service.identity.generation == t["serviceGeneration"]
+                                && s.operation.request_id == request
+                                && s.operation.service_id == service
+                                && s.operation.generation == t["serviceGeneration"]
+                                && s.operation.cancel == (r["strategy"] == "cancel")
+                        })
+                    })
+                })
+        } else if r["method"] == "project.ensure" {
+            record
+                .historical_owner(&self.identity, &slot.registration)
+                .is_some()
+                && (record.evidence["continuousLaunch"] == true
+                    || record.evidence["launchHandoff"]["state"] != "granted")
+        } else {
+            matches!(
+                r["method"].as_str(),
+                Some("project.stop" | "project.runtimeDrain")
+            ) && r["projectId"] == project
+                && r["serviceId"] == Self::service_id(&slot.registration)
+        };
+        historical && self.offline_project(project).is_some()
+    }
+
+    pub(super) fn unavailable(&self) -> Vec<String> {
+        let Ok(Some(inv)) = self.inventory() else {
+            return vec![];
+        };
+        self.slots
+            .borrow()
+            .iter()
+            .filter(|(id, s)| {
+                deleted(&s.registration)
+                    && s.live_ensure.is_none()
+                    && s.writer.is_none()
+                    && inv.hold_project(id).is_ok()
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub(super) fn isolate_deleted(&self) -> Result<()> {
+        for id in self.unavailable() {
+            if !self.schedules.suppressed(&id)
+                && !self.schedules.import_blocked(&id)
+                && !self.schedules.has_request(&id)
+            {
+                self.schedules.suppress(&id, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn lifecycle_response(&self, method: &str, mut value: Value) -> Value {
+        let view = match method {
+            "host.status" | "host.activity" | "host.stopState" | "host.stop" => &mut value,
+            "host.operation" if value["operation"]["projects"].is_array() => {
+                &mut value["operation"]
+            }
+            _ => return value,
+        };
+        let is_stop = matches!(method, "host.stop" | "host.operation");
+        let previous = is_stop && self.previous_generation_stop(view);
+        let current = self.stop.borrow();
+        let observed = if is_stop {
+            Some(&*view)
+        } else {
+            current.as_ref()
+        };
+        let complete = observed.is_some_and(completed_stop);
+        let refusal = observed.is_some_and(proven_refusal);
+        let dispatch = observed
+            .and_then(|s| s["projects"].as_array())
+            .and_then(|targets| {
+                targets.iter().find(|t| {
+                    t["dispatch"] == "started"
+                        && !ReceiptState::settled(ReceiptState::of(&t["receipt"]))
+                })
+            });
+        let mut domains = self.stop_admission.degraded.borrow().clone();
+        let checked = self.inventory();
+        if checked.is_err() {
+            domains.push("inventoryUnverifiable".into());
+        }
+        let survivor = checked.ok().flatten().is_some_and(|inv| {
+            self.stop_admission.fences.borrow().is_empty() && inv.hold_all(&self.home).is_err()
+        });
+        let pending = self.stop_admission.stopping.get()
+            || current.as_ref().is_some_and(|r| !completed_stop(r));
+        let unavailable = self.unavailable();
+        let blocked = survivor
+            || pending
+            || self.stop_admission.update_reserved.get()
+            || self.registry.vault.idle().is_err()
+            || domains.iter().any(|s| s == "inventoryUnverifiable");
+        let remote_reference =
+            storage::read_optional::<Value>(&self.home.join("host/remote-command-reference.json"));
+        let remote = remote_reference.is_err()
+            || remote_reference.ok().flatten().is_some_and(|r| {
+                !r["pending"].is_null()
+                    && r["pending"]["requestId"].as_str().is_none_or(|id| {
+                        !self
+                            .receipt(id)
+                            .is_ok_and(|op| op.is_some_and(|o| o.settled()))
+                    })
+            });
+        let project_write = !blocked
+            && !previous
+            && !is_stop
+            && unavailable.is_empty()
+            && self.slots.borrow().keys().any(|id| {
+                self.pending_operations(id).is_ok_and(|ops| {
+                    ops.iter().any(|(_, op)| {
+                        op.receipt["method"] == "project.ensure" && self.retired(id, op)
+                    })
+                })
+            });
+        let outcome = if complete {
+            "completed"
+        } else if refusal {
+            "refused"
+        } else if previous
+            || remote
+            || project_write
+            || !unavailable.is_empty()
+            || (observed.is_some() && !self.stop_admission.stopping.get())
+        {
+            "unknown_historical"
+        } else {
+            "completed"
+        };
+        let phase = if pending && dispatch.is_some() {
+            "partial_live"
+        } else if pending {
+            "draining"
+        } else if survivor {
+            "running"
+        } else {
+            "idle"
+        };
+        let target = dispatch
+            .and_then(|t| t["projectId"].as_str())
+            .map(str::to_owned);
+        view["livePhase"] = json!(phase);
+        if !pending || previous || refusal {
+            view["operationOutcome"] = json!(outcome);
+        }
+        view["blocksLifecycle"] = json!(blocked || remote || project_write);
+        view["blockScope"] = json!(if blocked {
+            "host_shutdown"
+        } else if project_write {
+            "project_write"
+        } else if remote {
+            "remote_domain"
+        } else {
+            "none"
+        });
+        view["observationGeneration"] = json!(self.identity.generation);
+        if pending {
+            view["lifecycleAction"] = json!("queryOriginal");
+            if let Some(id) = target {
+                view["outstandingTarget"] = json!(id);
+            }
+        }
+        if !unavailable.is_empty() {
+            view["workspaceUnavailable"] = json!(unavailable);
+        }
+        if !domains.is_empty() {
+            view["degradedDomains"] = json!(domains);
+        }
+        value
+    }
+}
+
+impl Host {
+    pub(super) fn verify_epoch(&self) -> Result<()> {
+        if self.stop_admission.inventory_required {
+            let lease = self.recovery.lease.upgrade().context("stale Host epoch")?;
+            storage::check_lock_identity(&lease, &self.home.join("host.lock"))?;
+            if let Some(actual) =
+                storage::read_optional::<HostIdentity>(&self.home.join("host/host.json"))?
+            {
+                ensure!(
+                    actual.host_id == self.identity.host_id
+                        && actual.generation == self.identity.generation,
+                    "stale Host epoch"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+pub(super) fn isolate_endpoint(host: &Host) -> Result<()> {
+    let path = host.home.join("host/endpoint.json");
+    if storage::read_optional::<areal_protocol::host::LoopbackEndpoint>(&path).is_err() {
+        storage::quarantine_corrupt_config(&path)?;
+        host.stop_admission
+            .degraded
+            .borrow_mut()
+            .push("endpoint".into());
+    }
+    Ok(())
+}
+pub(super) fn browser_available(host: &Host) -> bool {
+    if crate::browser_auth::BrowserAuth::new(&host.home, &host.identity.host_id).is_err() {
+        host.stop_admission
+            .degraded
+            .borrow_mut()
+            .push("browser-grants".into());
+        false
+    } else {
+        true
+    }
+}

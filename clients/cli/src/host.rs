@@ -200,7 +200,20 @@ pub enum HostCommand {
         #[arg(long)]
         automatic: bool,
     },
+    /// 核对离线摘要并备份原件。db 会重置调度数据库，原任务仅保留在备份内。
+    Repair {
+        #[arg(long)]
+        scope: String,
+        #[arg(long)]
+        expect: String,
+        #[arg(long)]
+        confirm: bool,
+        #[arg(long)]
+        json: bool,
+    },
     Status {
+        #[arg(long)]
+        offline: bool,
         #[command(flatten)]
         options: LifecycleOptions,
         #[arg(long)]
@@ -519,7 +532,19 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 )
                 .await?
         }
+        HostCommand::Repair {
+            scope,
+            expect,
+            confirm,
+            ..
+        } => areal_host::repair(&areal_local_service::home()?, &scope, &expect, confirm)?,
         HostCommand::Status {
+            offline: true,
+            request_id,
+            ..
+        } => areal_host::offline_status(&areal_local_service::home()?, request_id)?,
+        HostCommand::Status {
+            offline: false,
             options,
             request_id,
         } => {
@@ -626,6 +651,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
 }
 
 fn stop_client(client: Client) -> Client {
+    let client = client.with_lifecycle_v2();
     if std::env::var_os("AREAL_HOST_STOP_DIAGNOSTICS").as_deref() == Some(std::ffi::OsStr::new("1"))
     {
         client.with_stop_diagnostics()

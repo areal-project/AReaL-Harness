@@ -295,7 +295,73 @@ fn inactive_pointer(home: &Path, pending: &Pending) -> bool {
     }
     false
 }
+// 只释放新操作的准入；不结算原 apply，也不改变已提交的受控换代。
+fn historical(home: &Path, generation: Option<&str>) -> Result<bool> {
+    if !areal_local_service::inventory::tracked(home)? {
+        return Ok(false);
+    }
+    let Ok(Some(p)) = pending(home) else {
+        return Ok(false);
+    };
+    let (id, action) = p
+        .apply_request_id
+        .as_ref()
+        .map_or((&p.prepare_request_id, "prepare"), |id| (id, "apply"));
+    let Ok(op) = storage::read::<Operation>(&wire::operation_path(home, id)) else {
+        return Ok(false);
+    };
+    let r = &op.receipt;
+    let Some(old) = r["generation"].as_str() else {
+        return Ok(false);
+    };
+    if !is_valid_update_receipt(&op, id, action)
+        || uuid::Uuid::parse_str(old).is_err()
+        || generation == Some(old)
+        || r["hostId"] != storage::read::<String>(&home.join("host/identity.json"))?
+        || !matches!(
+            r["state"].as_str(),
+            Some("admissionUnknown" | "acceptedPending" | "settlementIncomplete" | "partial")
+        )
+    {
+        return Ok(false);
+    }
+    if op.evidence["stopDispatch"] == "started" {
+        let Some(stop_id) = r["stopRequestId"].as_str() else {
+            return Ok(false);
+        };
+        let Ok(stop) = storage::read::<Operation>(&wire::operation_path(home, stop_id)) else {
+            return Ok(false);
+        };
+        if !matching_stop(&op, &stop, stop_id) || super::completed_stop(&stop.receipt) {
+            return Ok(false);
+        }
+    }
+    if generation.is_none() {
+        use fs2::FileExt;
+        let lock = storage::open_private(&home.join("host.lock"), false)?;
+        if lock.try_lock_exclusive().is_err() {
+            return Ok(false);
+        }
+        storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+        return Ok(areal_local_service::inventory::load(home)?
+            .hold_all(home)
+            .is_ok());
+    }
+    Ok(areal_local_service::inventory::load(home)?
+        .hold_all(home)
+        .is_ok())
+}
+
+pub(crate) fn historical_locked(home: &Path, lease: &std::fs::File) -> Result<bool> {
+    storage::check_lock_identity(lease, &home.join("host.lock"))?;
+    // 独占启动锁已排除所有旧 Host 代际，不能再打开同一文件尝试第二次独占。
+    historical(home, Some(""))
+}
+
 pub(crate) fn unsettled_update(home: &Path) -> Result<bool> {
+    if historical(home, None)? {
+        return Ok(false);
+    }
     match pending(home) {
         Ok(None) => Ok(false),
         Ok(Some(pointer)) => Ok(!inactive_pointer(home, &pointer)),
@@ -965,6 +1031,9 @@ impl Host {
     }
 
     pub(super) fn reserved_update_stop(&self) -> Result<UpdateStopReservation> {
+        if historical(&self.home, Some(&self.identity.generation))? {
+            return Ok(UpdateStopReservation::None);
+        }
         reservation(&self.home, |id| self.receipt(id))
     }
 
