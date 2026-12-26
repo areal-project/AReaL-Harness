@@ -45,11 +45,12 @@ NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并
 
 ## 真实 Host 端到端验证
 
-从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.11.0、Rust 1.100.0 和 Node 24。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
+从本目录直接运行 `bash verification/verify.sh host`，或按以下步骤分步执行。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.11.0、Rust 1.100.0 和 Node 24。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
 
 ```sh
 scripts/nsh.sh build . -o .nsh/live-app
 scripts/nsh.sh build verification/LiveProbe.tsx -o .nsh/live-probe
+scripts/nsh.sh prepare-longbridge
 cargo build --locked --manifest-path verification/Cargo.toml
 node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
   verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
