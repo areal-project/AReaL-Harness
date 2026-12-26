@@ -210,21 +210,6 @@ impl Host {
             RetirementLocks, process_gone, verify_cutover_registry,
         };
         let project = target["projectId"].as_str().context("missing target")?;
-        let key = {
-            let mut slots = self.slots.borrow_mut();
-            let slot = slots.get_mut(project).context("missing project")?;
-            // 新代启动后，发送和停止仍须能识别同一份旧回执；冷启动前则每次重新取证。
-            if slot.writer.is_some()
-                && slot.service.as_ref().is_some_and(|service| {
-                    service.owner.as_ref() == Some(&self.owner()) && service.state == State::Ready
-                })
-            {
-                return Ok(());
-            }
-            let key = stop_target_key(&slot.registration, record, target)?;
-            slot.retired_stop_targets.remove(&key);
-            key
-        };
         let r = &record.receipt;
         ensure!(
             self.previous_generation_stop(r)
@@ -243,6 +228,22 @@ impl Host {
             Some(self.gate(project)?.try_write_owned()?)
         } else {
             None
+        };
+        let key = {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots.get_mut(project).context("missing project")?;
+            let key = stop_target_key(&slot.registration, record, target)?;
+            // 新代启动后，发送和停止仍须能识别同一份旧回执；冷启动前则每次重新取证。
+            if slot.retired_stop_targets.contains(&key)
+                && slot.writer.is_some()
+                && slot.service.as_ref().is_some_and(|service| {
+                    service.owner.as_ref() == Some(&self.owner()) && service.state == State::Ready
+                })
+            {
+                return Ok(());
+            }
+            slot.retired_stop_targets.remove(&key);
+            key
         };
         let (old, new) = crate::workbench_cutover::routes(&self.home)?
             .remove(project)
@@ -263,7 +264,11 @@ impl Host {
                     .is_none_or(|e| e.request_id == current)
                 && slot.live_idle_stop.is_none()
                 && slot.migration.is_none()
-                && slot.state == "stopped"
+                && matches!(slot.state.as_str(), "stopped" | "unavailable")
+                && slot
+                    .service
+                    .as_ref()
+                    .is_none_or(|s| s.state == State::Stopped)
         );
         // 旧锁不能由已迁移的清单代证。新旧两组锁同时持有时才可解除这一项的阻塞。
         let old_dir = storage::registry(&self.home, &old_id)?;

@@ -140,6 +140,38 @@ impl Publication {
         Ok(Some(id))
     }
 
+    pub(crate) async fn prepare_cutover(&self) -> Result<()> {
+        // 旧代异常退出可能留下绑定。持锁且确认旧端点不再监听后，才可撤下旧代发现信息。
+        self.check()?;
+        if metadata(&self.home.join("host/auth-binding.json"))?.is_some() {
+            self.dead().await?;
+            self.check()?;
+            self.clear_previous_binding()?;
+        }
+        Ok(())
+    }
+
+    fn clear_previous_binding(&self) -> Result<()> {
+        if let Some(auth) = metadata(&self.home.join("host/auth.json"))? {
+            ensure!(
+                auth.is_file()
+                    && auth.uid() == unsafe { libc::geteuid() }
+                    && auth.mode() & 0o077 == 0,
+                "invalid previous Host auth file"
+            );
+        }
+        if let Some(meta) = metadata(&self.home.join("host/auth-binding.json"))? {
+            ensure!(
+                meta.is_file()
+                    && meta.uid() == unsafe { libc::geteuid() }
+                    && meta.mode() & 0o077 == 0,
+                "invalid previous Host authentication binding"
+            );
+            fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
+        }
+        Ok(())
+    }
+
     pub async fn bind(&mut self) -> Result<(UnixListener, PathBuf)> {
         self.check()?;
         let dead = self.dead().await?;
@@ -160,23 +192,7 @@ impl Publication {
                 "Host socket changed"
             );
             self.check()?;
-            if let Some(auth) = metadata(&self.home.join("host/auth.json"))? {
-                ensure!(
-                    auth.is_file()
-                        && auth.uid() == unsafe { libc::geteuid() }
-                        && auth.mode() & 0o077 == 0,
-                    "invalid previous Host auth file"
-                );
-            }
-            if let Some(meta) = metadata(&self.home.join("host/auth-binding.json"))? {
-                ensure!(
-                    meta.is_file()
-                        && meta.uid() == unsafe { libc::geteuid() }
-                        && meta.mode() & 0o077 == 0,
-                    "invalid previous Host authentication binding"
-                );
-                fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
-            }
+            self.clear_previous_binding()?;
             let descriptor = self.home.join("host/host.json");
             if let Some(meta) = metadata(&descriptor)? {
                 ensure!(
@@ -324,6 +340,22 @@ mod tests {
                 assert!(!path.exists());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn cutover_keeps_unsafe_binding_and_live_socket() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = owner(dir.path()).await;
+        let path = dir.path().join("host/auth-binding.json");
+        storage::write(&path, &"previous")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        assert!(p.prepare_cutover().await.is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let _listener = UnixListener::bind(&p.socket)?;
+        std::fs::set_permissions(&p.socket, std::fs::Permissions::from_mode(0o600))?;
+        assert!(p.prepare_cutover().await.is_err());
+        assert_eq!(storage::read::<String>(&path)?, "previous");
+        Ok(())
     }
 
     async fn owner(home: &Path) -> Publication {

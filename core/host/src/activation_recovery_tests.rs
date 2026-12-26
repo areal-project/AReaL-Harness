@@ -2007,10 +2007,16 @@ async fn post_cutover_activation_rechecks_old_and_current_stop_targets() -> Resu
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn post_cutover_real_project_activate() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation())).await
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project"))).await
 }
 
-async fn run_post_cutover_activation() -> Result<()> {
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
+async fn post_cutover_real_peer_launch_and_stop() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("peer"))).await
+}
+
+async fn run_post_cutover_activation(project: &str) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
     let (mut host, path, _) = post_cutover_host(root.path())?;
     let _lease = hold_host_lease(&mut host);
@@ -2018,7 +2024,7 @@ async fn run_post_cutover_activation() -> Result<()> {
     let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
     host.bin = bin.parent().unwrap().canonicalize()?;
     let host = Rc::new(host);
-    let r = host.slots.borrow()["project"].registration.clone();
+    let r = host.slots.borrow()[project].registration.clone();
     let config = host.home.join("config.toml");
     std::fs::write(
         &config,
@@ -2048,22 +2054,128 @@ endpoint = "http://127.0.0.1:9"
     let launch = host
         .home
         .join("host/launch")
-        .join(storage::digest(b"project"));
+        .join(storage::digest(project.as_bytes()));
     storage::private_dir(&launch)?;
     storage::write(&launch.join("inputs.json"), &inputs)?;
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
     let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
     session.set_activation_errors(true);
-    let activated = session.request(&json!({"id":"activate","method":"project.activate","params":{},"context":{"projectId":"project"}})).await?;
+    if project == "project" {
+        fail_cold_activation(&host).await?;
+    }
+    let request = json!({"id":"activate","method":"project.activate","params":{},"context":{"projectId":project}});
+    let mut changes = host.changes.subscribe();
+    let activation = session.request(&request);
+    tokio::pin!(activation);
+    if project == "peer" {
+        loop {
+            tokio::select! {
+                result = &mut activation => anyhow::bail!("missed peer launch: {result:?}"),
+                changed = changes.changed() => changed?,
+            }
+            if host.slots.borrow()["peer"].state == "starting" {
+                break;
+            }
+        }
+        assert!(host.gate("peer")?.try_write_owned().is_err());
+        // 真实启动在第一次让出执行权前已安装 writer，但服务仍未就绪。
+        assert!(host.slots.borrow()["peer"].writer.is_some());
+        assert!(host.ready_generation("peer").is_none());
+        let _project = host.gate("project")?.write_owned().await;
+        host.reconcile_pending_blockers_locked("project", &id())
+            .await?;
+    }
+    let activated = activation.await?;
     assert_eq!(activated["state"], "ready", "{activated}");
     assert_eq!(
         activated["serviceGeneration"],
-        host.ready_generation("project").unwrap()
+        host.ready_generation(project).unwrap()
     );
-    host.check_send_recovery("project").await?;
+    host.check_send_recovery(project).await?;
+    if project == "peer" {
+        let mut stop = quit(&host);
+        stop.project_id = Some(project.into());
+        stop.service_generation = host.ready_generation(project);
+        let stopped = host.stop_project(stop).await?;
+        assert_eq!(stopped["state"], "completed", "{stopped}");
+    }
     assert_eq!(std::fs::read(path)?, bytes);
     let stopped = host.stop_host(quit(&host)).await?;
     assert_eq!(stopped["state"], "completed", "{stopped}");
     runner.abort();
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn post_cutover_peer_start_preserves_retirement_under_contention() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (host, path, _) = post_cutover_host(root.path())?;
+    let bytes = std::fs::read(&path)?;
+    let op: Operation = storage::read(&path)?;
+    let target = &op.receipt["projects"][1];
+    assert_eq!(target["projectId"], "peer");
+    let _peer = host.gate("peer")?.write_owned().await;
+    host.reconcile_pending_blockers_locked("peer", &id())
+        .await?;
+    assert!(host.remapped_stop_retired(&op, target)?);
+    host.begin_project_activation("peer", "launch", None, false);
+    assert_eq!(host.slots.borrow()["peer"].state, "starting");
+    assert!(host.slots.borrow()["peer"].writer.is_none());
+    let _project = host.gate("project")?.write_owned().await;
+    host.reconcile_pending_blockers_locked("project", &id())
+        .await?;
+    ensure!(
+        host.remapped_stop_retired(&op, target)?,
+        "lost peer retirement under contention"
+    );
+    host.check_send_recovery("peer").await?;
+    assert_eq!(std::fs::read(path)?, bytes);
+    Ok(())
+}
+
+async fn fail_cold_activation(host: &Host) -> Result<()> {
+    let request = input(host);
+    let (_guard, digest, previous) = host.admit_ensure(&request, false, None, None).await?;
+    assert!(previous.is_none());
+    let workspace = host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let missing = workspace.with_extension("missing");
+    std::fs::rename(&workspace, &missing)?;
+    let failure = host
+        .finish_ensure(&request, false, &digest)
+        .await
+        .unwrap_err();
+    std::fs::rename(missing, workspace)?;
+    assert_eq!(
+        failure.downcast_ref::<wire::Error>().unwrap().code,
+        "workspaceMissing"
+    );
+    assert_eq!(host.slots.borrow()["project"].state, "unavailable");
+    assert_eq!(
+        host.receipt(&request.request_id)?.unwrap().receipt["state"],
+        "blocked"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn post_cutover_cold_failure_allows_retry_and_shutdown() -> Result<()> {
+    for retry in [true, false] {
+        let root = tempfile::tempdir()?;
+        let (mut host, path, _) = post_cutover_host(root.path())?;
+        let _lease = hold_host_lease(&mut host);
+        let bytes = std::fs::read(&path)?;
+        fail_cold_activation(&host).await?;
+        if retry {
+            let (_guard, _, previous) = host.admit_ensure(&input(&host), false, None, None).await?;
+            assert!(previous.is_none());
+        } else {
+            let stopped = host.stop_host(quit(&host)).await?;
+            assert_eq!(stopped["state"], "completed", "{stopped}");
+        }
+        assert_eq!(std::fs::read(path)?, bytes);
+    }
     Ok(())
 }

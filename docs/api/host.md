@@ -38,7 +38,7 @@ Host 启动初始化兼容旧配置创建的 0755 home：只对当前用户拥�
 
 本机 Unix domain socket 使用逐行 UTF-8 JSON，每帧一个请求，最大 1 MiB。分发前校验 peer UID 与 Host UID 相同，并核对 `hello.params.authToken` 与当前认证文件秘密。认证失败关闭连接。token 不进入命令行参数、URL、日志、状态事件或 Remote 响应。认证前只接受 `hello`，重连重新握手。认证 token 随 Host generation 轮换。本契约授予可信本机用户访问权，不隔离该用户自己的进程。
 
-正常停止在释放 `host.lock` 前移除本代运行描述 `host/auth-binding.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。
+正常停止在释放 `host.lock` 前移除本代运行描述 `host/auth-binding.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。若上代异常退出并留下认证绑定，新 Host 在持有 `host.lock` 时确认旧 socket 已消失或拒绝连接，校验认证文件的类型、属主和权限后，在工作台切换前移除旧绑定。
 
 Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均被拒绝且 inode 不变的旧 socket 可回收。短临时名和终点在同一目录，编码长度均小于 104 字节。先设置权限再发布 socket，轮换认证文件，最后发布发现描述。清理和写入干净退出证明前重新核对 home、发布目录与锁的文件身份。目录被替换时，原代不得清理新代。
 
@@ -547,7 +547,7 @@ Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appR
 
 Main 只在启动、连接断开和明确的生命周期操作时异步调用以下命令，不轮询 CLI。应用换包后，新 CLI 根据现有 Host 的 v1 `hello` 版本和能力协商，沿用上一版的 `host.stopState`、`host.updateStatus`、`host.release`、`host.stop` 和 `host.operation` 等控制方法。
 
-- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。等待超时时，若启动者仍持有 Host 锁且尚未发布认证绑定，返回 `HOST_STARTING`。Electron 仅以 `--attach-only` 继续等待，启动者退出或认证失败时报告错误。
+- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。等待超时时，若启动者仍持有 Host 锁且尚未发布认证绑定，返回 `HOST_STARTING`。Electron 和 Node 客户端在首轮后最多再以 `--attach-only` 等待 4 轮，每轮超时 140 秒。达到上限后保留最后一次 `HOST_STARTING` 回执并报告不可用。启动者退出、认证失败或调用方取消时立即停止等待。
 - `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
 - `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
 

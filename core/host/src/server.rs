@@ -678,6 +678,11 @@ pub(crate) fn prepare_stop_pointer(
     Ok(())
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static BEFORE_CUTOVER: Rc<Notify>;
+}
+
 async fn run_local_mode_inner(
     options: RunOptions,
     managed: bool,
@@ -706,16 +711,24 @@ async fn run_local_mode_inner(
     };
     lifecycle_v2::check_home(&home, &lock).context("inventoryUnverifiable")?;
     let lock = Arc::new(lock);
+    let directory = home.join("host");
+    storage::private_dir(&directory)?;
+    let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
+    discovery_guard.prepare_cutover().await?;
     let mut healed_this_boot = lifecycle_v2::recovery::starting(&home)?;
+    #[cfg(test)]
+    if BEFORE_CUTOVER
+        .try_with(|entered| entered.notify_one())
+        .is_ok()
+    {
+        std::future::pending::<()>().await;
+    }
     healed_this_boot.schedules = crate::workbench_cutover::activate(&home, &lock)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = transition.is_some();
     if !controlled {
         crate::staged_runtime::activate(&home, managed, &lock)?;
     }
-    let directory = home.join("host");
-    storage::private_dir(&directory)?;
-    let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
     // 托管重启不能代替用户确认停机。损坏的指针可能仍对应未确认的已完成操作。
     storage::private_dir(&directory.join("operations"))?;
     let Some(delay) = crate::service_run::ServiceRun::prepare(

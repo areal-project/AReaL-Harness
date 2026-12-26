@@ -354,7 +354,8 @@ export class HostClient {
     this.#intentKey = token;
     return hello;
   }
-  async connectOrStart(home: string, binary: string) {
+  async connectOrStart(home: string, binary: string, options: HostStartOptions = {}) {
+    options.signal?.throwIfAborted();
     await prepareHostHome(home);
     try {
       return await this.connect(home);
@@ -364,7 +365,7 @@ export class HostClient {
     }
     const log = await openHostLog(home);
     await log.close();
-    await ensureHost(binary, home);
+    await ensureHost(binary, home, [], options);
     return this.connect(home);
   }
   status() {
@@ -746,26 +747,32 @@ export async function hostLifecycle(
   return result;
 }
 
+const MAX_ATTACH_RETRIES = 4;
+type HostStartOptions = { signal?: AbortSignal; maxAttachRetries?: number };
+
 async function ensureHost(
   binary: string,
   home: string,
-  args: string[] = [],
-  profile?: string,
-  signal?: AbortSignal,
-  desktop?: DesktopConfig,
+  args: string[],
+  options: HostStartOptions & DesktopConfig & { profile?: string },
 ) {
-  const ensure = (options: string[]) =>
-    hostLifecycle(binary, home, "ensure-running", options, profile, signal, 140000, desktop);
+  const { profile, signal, maxAttachRetries = MAX_ATTACH_RETRIES } = options;
+  const ensure = (flags: string[]) => {
+    signal?.throwIfAborted();
+    return hostLifecycle(binary, home, "ensure-running", flags, profile, signal, 140000, options);
+  };
   let reply = await ensure(args);
   // 大型切换可能跨过多轮等待。后续只允许附着，启动者退出时不能再次拉起。
   const attach = args.includes("--attach-only") ? args : [...args, "--attach-only"];
+  let remaining = Math.min(maxAttachRetries, MAX_ATTACH_RETRIES);
   while (
+    remaining > 0 &&
     reply.outcome === "UNKNOWN" &&
     reply.code === "HOST_STARTING" &&
     !reply.operation &&
     !reply.requestId
   ) {
-    signal?.throwIfAborted();
+    remaining--;
     reply = await ensure(attach);
   }
   if (reply.outcome !== "attached" || !reply.target)
@@ -882,7 +889,7 @@ export class DesktopHostOwner {
     client: HostClient,
     home: string,
     binary: string,
-    options: DesktopConfig & { profile?: string; automatic?: boolean; signal?: AbortSignal } = {},
+    options: DesktopConfig & HostStartOptions & { profile?: string; automatic?: boolean } = {},
   ) {
     try {
       const target = await ensureHost(
@@ -892,8 +899,6 @@ export class DesktopHostOwner {
           ...(this.canStart() ? [] : ["--attach-only"]),
           ...(options.automatic ? ["--automatic"] : []),
         ],
-        options.profile,
-        options.signal,
         options,
       );
       // CLI 已完成准入，连接只核对本次批准的同一代，不能在换代时自行重新选主。

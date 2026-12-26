@@ -2941,3 +2941,80 @@ test("post-cutover startup surfaces immediate launcher exit without retry", asyn
   assert.equal(await readFile(wrapper + ".calls", "utf8"), "exit\n");
   assert.ok(!f.backend.reconnectTimer);
 });
+
+test("post-cutover startup bounds attach-only waits and reports the last reply", async (t) => {
+  const f = await fixture(t);
+  const wrapper = join(f.root, "waiting-host");
+  await writeFile(
+    wrapper,
+    `#!/bin/sh
+case " $* " in
+  *" --attach-only "*) echo attach >> "$0.calls" ;;
+  *) echo launch >> "$0.calls" ;;
+esac
+round=$(wc -l < "$0.calls")
+[ "$round" -le 5 ] || exit 17
+echo '{"outcome":"UNKNOWN","code":"HOST_STARTING","round":'$round'}'
+`,
+    { mode: 0o700 },
+  );
+  f.backend.prerequisiteCheck = async () => {};
+  f.backend.options.binary = wrapper;
+  await assert.rejects(f.backend.init(), {
+    code: "HOST_STARTING",
+    lifecycle: { outcome: "UNKNOWN", code: "HOST_STARTING", round: 5 },
+  });
+  assert.equal(f.backend.snapshot().connection.state, "unavailable");
+  assert.equal(f.backend.connecting, null);
+  assert.ok(!f.backend.reconnectTimer);
+  assert.equal(
+    await readFile(wrapper + ".calls", "utf8"),
+    "launch\nattach\nattach\nattach\nattach\n",
+  );
+
+  const { HostClient } = require("@areal/client/node");
+  await writeFile(wrapper + ".calls", "");
+  await assert.rejects(
+    new HostClient().connectOrStart(join(f.root, "empty-host"), wrapper, { maxAttachRetries: 1 }),
+    {
+      code: "HOST_STARTING",
+      lifecycle: { outcome: "UNKNOWN", code: "HOST_STARTING", round: 2 },
+    },
+  );
+  assert.equal(await readFile(wrapper + ".calls", "utf8"), "launch\nattach\n");
+});
+
+test("post-cutover startup abort stops the in-flight attach-only child", async (t) => {
+  const { HostClient } = require("@areal/client/node");
+  const f = await fixture(t);
+  const wrapper = join(f.root, "waiting-host");
+  const socket = join(f.root, "wait.sock");
+  const controller = new AbortController();
+  const server = createServer((connection) => {
+    controller.abort();
+    connection.end();
+  });
+  server.listen(socket);
+  await once(server, "listening");
+  t.after(() => server.close());
+  await writeFile(
+    wrapper,
+    `#!${process.execPath}
+const attach = process.argv.includes("--attach-only");
+require("node:fs").appendFileSync(__filename + ".calls", attach ? "attach\\n" : "launch\\n");
+if (attach) {
+  require("node:net").connect(${JSON.stringify(socket)}).on("end", () => process.exit(17));
+} else {
+  console.log(JSON.stringify({ outcome: "UNKNOWN", code: "HOST_STARTING" }));
+}
+`,
+    { mode: 0o700 },
+  );
+  const client = new HostClient();
+  const home = join(f.root, "empty-host");
+  await assert.rejects(client.connectOrStart(home, wrapper, { signal: controller.signal }), {
+    name: "AbortError",
+  });
+  assert.ok(controller.signal.aborted);
+  assert.equal(await readFile(wrapper + ".calls", "utf8"), "launch\nattach\n");
+});
