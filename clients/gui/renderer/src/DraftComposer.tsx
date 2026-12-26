@@ -128,6 +128,7 @@ export function DraftComposer(props: DraftComposerProps) {
     creationFailed: boolean;
     stopRequested: boolean;
     stopDispatched: boolean;
+    stopSettlement?: Promise<boolean>;
     firstDispatched: boolean;
     firstSendRequestId?: string;
     firstTurnId?: string;
@@ -205,6 +206,7 @@ export function DraftComposer(props: DraftComposerProps) {
       turnId?: unknown;
       stopCommandId?: unknown;
     }>(stopCommandKey);
+    if (loaded.status === "missing") return undefined;
     if (loaded.status !== "ok") return null;
     const value = loaded.value;
     if (
@@ -232,7 +234,8 @@ export function DraftComposer(props: DraftComposerProps) {
     turnId: string,
   ) => {
     const existing = readPendingCreateStopCommand(creationRequestId, threadId, turnId);
-    if (existing) return existing.stopCommandId;
+    // 仅确认记录不存在时才分配编号，读失败或身份不符时禁止覆盖原命令。
+    if (existing !== undefined) return existing?.stopCommandId ?? null;
     const stopCommandId = crypto.randomUUID();
     const persisted = writeSubmissionIdentity(
       stopCommandKey,
@@ -313,30 +316,38 @@ export function DraftComposer(props: DraftComposerProps) {
           cause,
         });
       });
-    const interruptTurn = (turnId: string | undefined) => {
-      if (!turnId) return;
-      const stopCommandId =
-        tracker.oneRtt && safeReadString(`${key}:pending-create-stop`) === tracker.creationCommandId
-          ? (ensurePendingCreateStopCommand(tracker.creationCommandId, threadId, turnId) ??
-            crypto.randomUUID())
-          : crypto.randomUUID();
-      void props
-        .action("stop", {
+    const interruptTurn = async (turnId: string | undefined) => {
+      if (!turnId) return false;
+      const stopCommandId = tracker.oneRtt
+        ? safeReadString(`${key}:pending-create-stop`) === tracker.creationCommandId &&
+          ensurePendingCreateStopCommand(tracker.creationCommandId, threadId, turnId)
+        : crypto.randomUUID();
+      if (!stopCommandId) {
+        if (mounted.current) setDraftError(t("chat.composer.sendIdentityUnavailable"));
+        return false;
+      }
+      try {
+        await props.action("stop", {
           projectId: ownerId,
           threadId,
           turnId,
           requestId: stopCommandId,
-        })
-        .catch((cause: unknown) => {
-          recordRendererError({
-            source: "session-observation",
-            scope: "draft.stopCreation.interrupt",
-            cause,
-          });
         });
+        return true;
+      } catch (cause) {
+        const failure = cause as RecoveryFailure;
+        if (failure.code === "TARGET_CHANGED" && !outcomeUnknown(failure)) return true;
+        recordRendererError({
+          source: "session-observation",
+          scope: "draft.stopCreation.interrupt",
+          cause,
+        });
+        if (mounted.current) setDraftError(recoveryMessage(failure));
+        return false;
+      }
     };
-    if (tracker.firstTurnId) {
-      interruptTurn(tracker.firstTurnId);
+    if (tracker.oneRtt || tracker.firstTurnId) {
+      tracker.stopSettlement = interruptTurn(tracker.firstTurnId);
     } else if (tracker.firstPromise) {
       void tracker.firstPromise.then(
         (sent) => {
@@ -345,7 +356,7 @@ export function DraftComposer(props: DraftComposerProps) {
             receipt && typeof receipt === "object" && typeof receipt.turnId === "string"
               ? receipt.turnId
               : undefined;
-          interruptTurn(turnId);
+          void interruptTurn(turnId);
         },
         (cause: unknown) => {
           recordRendererError({
@@ -461,8 +472,17 @@ export function DraftComposer(props: DraftComposerProps) {
               ) {
                 stopSettled = true;
               }
-            } catch {
-              // 核对原停止回执失败时不更换 stopCommandId，继续使用同一原命令编号重试。
+            } catch (cause) {
+              if (acceptedRecovery.current === recoveredRequestId) acceptedRecovery.current = null;
+              if (!mounted.current || readPendingCreateId(key).requestId !== recoveredRequestId)
+                return;
+              recordRendererError({
+                source: "session-observation",
+                scope: "draft.recoverStopCreation.reconcile",
+                cause,
+              });
+              setDraftError(recoveryMessage(cause as RecoveryFailure));
+              return;
             }
           }
         }
@@ -641,8 +661,12 @@ export function DraftComposer(props: DraftComposerProps) {
     else composerDraftStorage.removeItem(key);
     composerDraftStorage.removeItem(nextKey);
     // 绝不清空未决建会下已派发的管线追发 F2：保留其独立恢复记录（原 commandId 与正文），避免丢失或换号重放。
+    failDraftsForCreation(key, retainedRequestId, t("worktree.unknown"), { waitingOnly: true });
     for (const item of readOutbox(key)) {
-      if (item.creationCommandId === retainedRequestId) {
+      if (
+        item.creationCommandId === retainedRequestId &&
+        pipelinedRetention.retained.some((saved) => saved.requestId === item.requestId)
+      ) {
         updateDraft(key, item.id);
       }
     }
@@ -1022,6 +1046,7 @@ export function DraftComposer(props: DraftComposerProps) {
       creationFailed: false,
       stopRequested: false,
       stopDispatched: false,
+      stopSettlement: undefined as Promise<boolean> | undefined,
       firstDispatched: false,
       firstSendRequestId: undefined as string | undefined,
       firstTurnId: undefined as string | undefined,
@@ -1158,6 +1183,20 @@ export function DraftComposer(props: DraftComposerProps) {
       creationTracker.targetKeyRef.current = targetKey;
       // 截图迁移期间编辑器继续独占 nextKey，所有首发路径都须在迁移后重新检查停止请求。
       await moveSnapShotDraft(key, targetKey);
+      // Esc 可能发生在建会或截图搬运期间。停止未结算时保留原建会身份和下一草稿。
+      if (creationTracker.oneRtt && creationTracker.stopSettlement) {
+        const settled = await creationTracker.stopSettlement;
+        if (!settled || readPendingCreateId(key).requestId !== creationRequestId) {
+          await moveSnapShotDraft(targetKey, key);
+          attachmentDrafts.delete(targetKey);
+          targetKey = undefined;
+          if (readPendingCreateId(key).requestId === creationRequestId) {
+            writeSubmissionIdentity(`${key}:pending-create`, creationRequestId);
+            if (mounted.current) setUnknown(creationRequestId);
+          }
+          return;
+        }
+      }
       if (stoppedCreation.current.has(creationRequestId) && !creationTracker.firstDispatched) {
         await moveSnapShotDraft(targetKey, key);
         attachmentDrafts.delete(targetKey);

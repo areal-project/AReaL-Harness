@@ -2951,3 +2951,125 @@ test("reload and retain promotes unsent-3 from :next:C0 without unlocking alread
   expect(send().disabled).toBe(false);
   expect(localStorage.getItem(`${newKey}:retained-create:${createRequestId}`)).toBeTruthy();
 });
+
+test.each(["unknown", "storage"])("successful create keeps pending Stop on %s", async (mode) => {
+  const { action, input, newKey, open, create, read } = mountNewChat();
+  const stop = deferredReceipt();
+  action
+    .mockReset()
+    .mockImplementation(async (name: string) => (name === "stop" ? stop.promise : {}));
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+  await userEvent.keyboard("{Escape}");
+  const commandKey = newKey + ":pending-create-stop-command";
+  if (mode === "storage") {
+    const original = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (key === commandKey) throw new DOMException("full", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  create.resolve({ threadId: "thread", turnId: "turn" });
+  if (mode === "unknown") {
+    await vi.waitFor(() => expect(action).toHaveBeenCalledWith("stop", expect.anything()));
+    const stopId = action.mock.calls.find(([name]) => name === "stop")![1].requestId;
+    expect(JSON.parse(localStorage.getItem(commandKey)!)).toMatchObject({ stopCommandId: stopId });
+    stop.reject(Object.assign(new Error("lost"), { submissionUnknown: true, requestId: stopId }));
+  }
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态" }).element()).toBeTruthy(),
+  );
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(requestId);
+  expect(JSON.parse(localStorage.getItem(newKey + ":pending-create-request")!).requestId).toBe(
+    requestId,
+  );
+  if (mode === "storage") expect(action).not.toHaveBeenCalledWith("stop", expect.anything());
+  else
+    expect(JSON.parse(localStorage.getItem(commandKey)!).stopCommandId).toBe(
+      action.mock.calls.find(([name]) => name === "stop")![1].requestId,
+    );
+});
+
+test("rejected Stop reconcile cannot interrupt after creation owner changes", async () => {
+  const { action, newKey, open, read, projectId } = mountNewChat();
+  const gate = deferredReceipt();
+  localStorage.setItem(
+    newKey + ":pending-create-request",
+    JSON.stringify({ requestId: "old", projectId, firstMessage: { text: "first" } }),
+  );
+  localStorage.setItem(newKey + ":pending-create-stop", "old");
+  localStorage.setItem(
+    newKey + ":pending-create-stop-command",
+    JSON.stringify({
+      creationRequestId: "old",
+      threadId: "thread",
+      turnId: "turn",
+      stopCommandId: "interrupt",
+    }),
+  );
+  read.mockImplementation(async () => gate.promise);
+  open({
+    old: {
+      accepted: true,
+      threadId: "thread",
+      turnId: "turn",
+      operation: { requestId: "old", method: "areal/thread/start", target: { kind: "project" } },
+    },
+  });
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId: "interrupt" }),
+  );
+  localStorage.setItem(
+    newKey + ":pending-create-request",
+    JSON.stringify({ requestId: "new", projectId }),
+  );
+  gate.reject(new Error("offline"));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  expect(action).not.toHaveBeenCalledWith("stop", expect.anything());
+});
+
+test("retain preserves unsent attachment follow-up when creation is unknown", async () => {
+  const { host, input, newKey, open, read, create, action } = mountNewChat();
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const requestId = read.mock.calls.find(([name]) => name === "create")![1].requestId;
+  await userEvent.upload(
+    host.querySelector<HTMLInputElement>('input[type="file"]')!,
+    new File(["body"], "waiting.txt", { type: "text/plain" }),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="composer-attachment"]')?.textContent).toContain(
+      "waiting.txt",
+    ),
+  );
+  await userEvent.click(input());
+  await userEvent.keyboard("follow{Enter}");
+  await vi.waitFor(() => expect(readOutbox(newKey)[0]?.status).toBe("waiting"));
+  const [waiting] = readOutbox(newKey);
+  expect(waiting.files).toHaveLength(1);
+  create.reject(Object.assign(new Error("lost"), { requestId, submissionUnknown: true }));
+  read.mockImplementation(async () => ({ outcomes: {}, state: "missing" }));
+  await page.getByRole("button", { name: "检查操作状态" }).click();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  onTestFinished(() => confirm.mockRestore());
+  await page.getByRole("button", { name: "保留原结果，返回草稿" }).click();
+  expect(readOutbox(newKey)).toEqual([
+    expect.objectContaining({
+      id: waiting.id,
+      files: waiting.files,
+      text: "follow",
+      status: "failed",
+    }),
+  ]);
+  expect(action).not.toHaveBeenCalledWith("send", expect.anything());
+});
