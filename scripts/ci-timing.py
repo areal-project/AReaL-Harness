@@ -110,7 +110,7 @@ def predecessors(job, jobs):
         return []
     required = set(plan)
     if name in ("Linux GUI portable contracts", "Linux GUI unit tests") or name.startswith(
-        "Linux GUI browser ("
+        ("Linux GUI browser (", "Linux GUI portable contracts (")
     ):
         required.add("Linux GUI build")
         if name.startswith("Linux GUI browser (") and not any(

@@ -89,7 +89,7 @@ fn path(host: &Host, source: &str, id: &str) -> Result<PathBuf> {
 }
 fn save(host: &Host, source: &str, draft: &Value) -> Result<()> {
     public(draft)?;
-    storage::write(&path(host, source, text(draft, "id")?)?, draft)?;
+    library_store::write_json(&path(host, source, text(draft, "id")?)?, draft)?;
     host.changed();
     Ok(())
 }
@@ -212,7 +212,7 @@ impl Feedback {
         }
         if params["operation"] == "preference" {
             let enabled = params["enabled"].as_bool().context("INVALID_PARAMS")?;
-            storage::write(
+            library_store::write_json(
                 &home(host, source)?.join("feedback-settings.json"),
                 &json!({"enabled":enabled}),
             )?;

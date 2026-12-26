@@ -288,6 +288,14 @@ if (!process.env.RC12_TLS_HOME) {
     const fixture = await nativeHostFixture(t, { deferNative: true });
     const local = await localConnection(t, fixture);
     const before = await local.request("host.status");
+    const expectedGeneration = fixture.client.generation;
+    const resources = await local.request("resources.status", { expectedGeneration });
+    assert.equal(resources.blockScope, "none");
+    assert.equal(resources.blocksLifecycle, false);
+    assert.deepEqual(
+      await local.request("resources.command", { expectedGeneration, operation: "status" }),
+      resources,
+    );
     const subscription = await local.request("host.subscribe");
     assert.equal(subscription.sequence, 0);
     const workspace = join(fixture.evidence.root, "Protocol Project");

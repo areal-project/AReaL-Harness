@@ -61,6 +61,7 @@ jobs:
       smoke_matrix: ${{ steps.scope.outputs.smoke_matrix }}
       smoke_shards: ${{ steps.scope.outputs.smoke_shards }}
       smoke: ${{ steps.scope.outputs.smoke }}
+      portable_matrix: ${{ steps.scope.outputs.portable_matrix }}
       browser_matrix: ${{ steps.scope.outputs.browser_matrix }}
       web_core_required_matrix: ${{ steps.scope.outputs.web_core_required_matrix }}
       web_core_shards: ${{ steps.scope.outputs.web_core_shards }}
@@ -307,9 +308,12 @@ jobs:
           retention-days: 7
 
   gui-portable:
-    name: Linux GUI portable contracts
+    name: Linux GUI portable contracts (${{ matrix.shard }})
     needs: [scope, gui-linux-build]
     if: ${{ always() && !cancelled() && needs.scope.outputs.gui_portable == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.scope.outputs.portable_matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -347,7 +351,9 @@ jobs:
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Execute the required portable plan and collect independent failures
         id: portable
-        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable
+        env:
+          PORTABLE_ITEMS: ${{ matrix.items }}
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable --item "$PORTABLE_ITEMS" --dependencies target/ci/checks/gui-linux-build/report.json --output target/ci/checks/gui-portable-${{ matrix.shard }}
       - name: Record portable interval
         if: always()
         run: |
@@ -360,7 +366,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: linux-gui-portable
+          name: linux-gui-portable-${{ matrix.shard }}
           path: |
             target/ci/gui/portable-*.json
             target/ci/gui/portable/**/report.json
@@ -369,8 +375,8 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-portable
-          path: target/ci/checks/gui-portable/
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-gui-portable-${{ matrix.shard }}
+          path: target/ci/checks/gui-portable-${{ matrix.shard }}/
           if-no-files-found: warn
           retention-days: 7
 

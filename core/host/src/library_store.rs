@@ -15,6 +15,12 @@ pub(super) fn source_home(host: &Host, source: &str) -> Result<PathBuf> {
         .remove(source)
         .context("RESOURCE_UNAVAILABLE")
 }
+/// 空工作台可能还没有目录。只在写入时创建，读取默认值不能成为写入的前置条件。
+pub(super) fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
+    storage::private_dir(path.parent().context("missing workbench directory")?)?;
+    storage::write(path, value)
+}
+
 pub(super) fn read_source(host: &Host, source: &str) -> Result<Value> {
     read_path(&source_home(host, source)?.join("library.json"))
 }

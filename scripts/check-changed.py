@@ -330,7 +330,60 @@ def push_test_command(package, nextest, args=(), pattern=None):
     ]
 
 
+FAST_CONTRACTS = {
+    "gui-types",
+    "gui-design-contracts",
+    "gui-health",
+    "gui-manifest-fast",
+    "core-cache-contracts",
+}
+
+
+def add_cache_contract(plan):
+    paths = plan.get("safetyPaths", plan["paths"])
+    if ci_scope.needs_gui_manifest_fast(paths) or any(
+        is_source_input_path(path)
+        or path in {"scripts/package.py", "scripts/tests/test_core_cache.py"}
+        for path in paths
+    ):
+        plan["items"].append(
+            dict(
+                id="core-cache-contracts",
+                command=["python3", "-m", "unittest", "scripts.tests.test_core_cache"],
+                phase="push",
+                group="local",
+                dependsOn=[],
+                requires=["python3"],
+                platforms=["darwin", "linux"],
+                reasons=paths,
+            )
+        )
+
+
+def prepare_push(root, plan):
+    plan["items"].append(
+        dict(
+            id="push-guardrails",
+            command=[
+                "make",
+                "check-refs",
+                "check-transitional",
+                "check-rust-size",
+                "check-public-hygiene",
+            ],
+            phase="push",
+            group="local",
+            dependsOn=[],
+            requires=["python3"],
+            platforms=["darwin", "linux"],
+            reasons=plan["paths"],
+        )
+    )
+    add_push_tests(root, plan)
+
+
 def add_push_tests(root, plan):
+    add_cache_contract(plan)
     local = (
         ci_scope.integration_test_crates(root, plan.get("safetyPaths", plan["paths"]))
         if plan.get("selectionMode", "diff") == "diff"
@@ -449,24 +502,21 @@ def add_rust_tests(plan, packages, paths, targets):
 
 
 def select_checks(plan, phase, failures):
-    push_checks = {
+    push_checks = FAST_CONTRACTS | {
         "push-check:rust-tests",
+        "push-guardrails",
         "desktop-ipc-freeze",
         "host-protocol",
         "format",
         "workflow",
         "docs",
         "schema",
-        "gui-health",
         "workbench-core-boundary",
         "manifest",
-        "gui-manifest-fast",
         "architecture-boundary",
         "journey-registry",
         "gate-delta",
         "gui-check",
-        "gui-types",
-        "gui-design-contracts",
         "rust-lint",
     }
     if plan.get("pushTestCrates"):
@@ -475,13 +525,14 @@ def select_checks(plan, phase, failures):
         item["id"]
         for item in plan["items"]
         if phase == "full"
+        or (phase == "contracts" and item["id"] in FAST_CONTRACTS)
         or (phase == "commit" and item["phase"] == "commit")
         or (
             phase == "push"
             and (item["id"] in push_checks or item["id"].startswith(("push-test:", "push-smoke:")))
         )
     }
-    if phase != "push":
+    if phase not in {"push", "contracts"}:
         names.update(failures)
     while True:
         expanded = names | {
@@ -830,22 +881,142 @@ def run_check(command, *, cwd, env):
     return subprocess.run(command, cwd=cwd, env=env)
 
 
+PUSH_SCRIPTS = (
+    "Makefile",
+    ".githooks/pre-push",
+    "scripts/git-hooks.py",
+    "scripts/pre-review.py",
+    "scripts/check-changed.py",
+    "scripts/ci-scope.py",
+    "scripts/ci-preflight.py",
+    "scripts/check-journeys.py",
+    "scripts/package.py",
+    "scripts/check-fault-isolation-gates.py",
+)
+PUSH_RECEIPT_TTL = 24 * 60 * 60
+
+
+def push_identity(root, plan):
+    source = plan["source"]
+    if (
+        schemas.in_ci()
+        or plan.get("selectionFallback")
+        or plan.get("selectionMode") != "diff"
+        or source["headRevision"] != source["sourceRevision"]
+        or ci_scope.git(root, "status", "--porcelain", "--untracked-files=normal")
+    ):
+        return None
+    head, tree = ci_scope.git(root, "rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+    if head != source["headRevision"]:
+        return None
+    digest = hashlib.sha256()
+    for name in PUSH_SCRIPTS:
+        digest.update(name.encode() + b"\0")
+        digest.update(hashlib.sha256((root / name).read_bytes()).digest())
+    return dict(
+        tree_sha=tree,
+        head_sha=head,
+        merge_base_sha=source["baseRevision"],
+        script_fingerprint=digest.hexdigest(),
+        platform=sys.platform,
+    )
+
+
+def receipt_matches(path, identity, required):
+    try:
+        receipt = json.loads(path.read_text())
+        if not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in identity.items()):
+            return False
+        passed = receipt.get("passed_checks")
+        created = receipt.get("created_at")
+        return (
+            isinstance(receipt.get("base_ref"), str)
+            and bool(receipt["base_ref"])
+            and type(created) is int
+            and 0 <= time.time() - created < PUSH_RECEIPT_TTL
+            and isinstance(passed, list)
+            and all(isinstance(name, str) for name in passed)
+            and required <= set(passed)
+        )
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+def receipt_path(root, tree):
+    directory = Path(ci_scope.git(root, "rev-parse", "--absolute-git-dir").decode().strip())
+    return directory / "areal-verified-push" / (tree + ".json")
+
+
+def verified_push(root, head, base):
+    # 钩子已核对干净 HEAD。只从两端提交计算路径，避免并发抓取期间重复扫描工作区。
+    merge_base = ci_scope.git(root, "merge-base", base, head).decode().strip()
+    paths = ci_scope.git(root, "diff", "--name-only", "--no-renames", "-z", merge_base, head, "--")
+    source = dict(headRevision=head, sourceRevision=head, baseRevision=merge_base)
+    plan = ci_scope.build_plan(
+        sorted(os.fsdecode(path) for path in paths.split(b"\0") if path),
+        source,
+        json.loads((root / "clients/gui/scripts/test-manifest.json").read_text()),
+        root=root,
+    )
+    prepare_push(root, plan)
+    identity = push_identity(root, plan)
+    if identity:
+        path = receipt_path(root, identity["tree_sha"])
+        required = {item["id"] for item in select_checks(plan, "push", {})}
+        if receipt_matches(path, identity, required):
+            return path, merge_base, len(required)
+    return None
+
+
+def save_push_receipt(path, identity, base, passed):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = dict(
+        **identity, base_ref=base, passed_checks=sorted(passed), created_at=int(time.time())
+    )
+    with schemas.atomic_output(path) as temporary:
+        temporary.write_text(json.dumps(data, sort_keys=True) + "\n")
+    print(f"Verified push receipt written: {path} ({len(passed)} checks)", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--receipt-mode", choices=("shadow",), default="shadow")
     parser.add_argument("--plan", action="store_true")
-    parser.add_argument("--phase", choices=("push", "commit", "full"), default="commit")
+    parser.add_argument(
+        "--phase", choices=("push", "contracts", "commit", "full"), default="commit"
+    )
     parser.add_argument("--failure-report", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
     plan = ci_scope.repository_plan(ROOT, args.base)
     if args.phase == "push":
-        add_push_tests(ROOT, plan)
+        prepare_push(ROOT, plan)
+    elif args.phase == "contracts":
+        add_cache_contract(plan)
+        plan["planHash"] = ci_scope.canonical_plan_hash(plan)
+    identity = None
+    if args.phase == "push" and not args.plan and not args.failure_report:
+        try:
+            identity = push_identity(ROOT, plan)
+            if identity:
+                path = receipt_path(ROOT, identity["tree_sha"])
+                required = {item["id"] for item in select_checks(plan, "push", {})}
+                if receipt_matches(path, identity, required):
+                    print(
+                        f"Verified push receipt hit: {path} ({len(required)} checks, HEAD {identity['head_sha']})"
+                    )
+                    return 0
+        except OSError as error:
+            identity = None
+            print(f"Push receipt unavailable: {error}", file=sys.stderr)
     failures = failure_checks(plan, ROOT, args.failure_report)
     selected = select_checks(plan, args.phase, failures)
     if args.phase == "push":
-        # 冻结检查没有前置依赖，先于 GUI 构建给出结果。
-        selected.sort(key=lambda item: item["id"] != "desktop-ipc-freeze")
+        # 保持依赖顺序，让快速合同及其构建前置先于 Rust 编译执行。
+        early = FAST_CONTRACTS | {"portable:desktop", "portable:ui"}
+        selected.sort(
+            key=lambda item: (item["id"] != "desktop-ipc-freeze", item["id"] not in early)
+        )
     print(
         json.dumps(
             {
@@ -878,6 +1049,13 @@ def main(argv=None):
         ),
         flush=True,
     )
+    if identity and report["status"] in {"passed", "not-applicable"}:
+        passed = {result["id"] for result in report["results"] if result["status"] == "passed"}
+        try:
+            if required <= passed and identity == push_identity(ROOT, plan):
+                save_push_receipt(path, identity, args.base, passed)
+        except OSError as error:
+            print(f"Push receipt unavailable: {error}", file=sys.stderr)
     notify_report(output / "report.json")
     return 0 if report["status"] in {"passed", "not-applicable"} else 1
 

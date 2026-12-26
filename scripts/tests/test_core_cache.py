@@ -416,6 +416,9 @@ def discover_non_test_embedded_assets(root: Path) -> dict[str, set[str]]:
             if "tests" in parts or rs_file.name == "tests.rs" or rs_file.name.endswith("_tests.rs"):
                 continue
             raw_source = rs_file.read_text(encoding="utf-8")
+            # 两种匹配都要求同一文件含有完整宏名，无候选时无需逐 token 解析 Rust。
+            if "include_str" not in raw_source and "include_bytes" not in raw_source:
+                continue
             non_test_source = strip_cfg_test_items(raw_source)
 
             # 1. 识别并展开包含 include_str!/include_bytes!(concat!("prefix", $arg)) 的本地 macro_rules!

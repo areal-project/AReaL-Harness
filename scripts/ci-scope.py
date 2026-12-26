@@ -244,7 +244,7 @@ LINUX_INTEGRATION_SHARDS = [
     },
 ]
 
-# 纯 Chromium 前端验收按实测时长分三片在 Linux 并行执行，不占用 macOS 配额，也不等待 Rust 编译。
+# 纯 Chromium 前端验收按实测时长分片在 Linux 并行执行，不占用 macOS 配额，也不等待 Rust 编译。
 BROWSER_SHARDS = [
     {
         "shard": "reading-audit",
@@ -257,10 +257,13 @@ BROWSER_SHARDS = [
     },
     {
         "shard": "reading-virtual",
+        "items": ["smoke:test:reading-virtual"],
+    },
+    {
+        "shard": "reading-render",
         "items": [
             "smoke:test:reading-ownership-cache",
             "smoke:test:rich-render",
-            "smoke:test:reading-virtual",
             "smoke:test:reading-long-active-turn",
         ],
     },
@@ -2294,6 +2297,17 @@ def linux_web_core_matrix(plan, manifest):
     return {"include": include}
 
 
+def portable_matrix(plan):
+    # 便携测试运行器与静态合同各占约一半时间，共用同一个已验证的构建产物。
+    planned = [item["id"] for item in plan["items"] if item["group"] == "gui-portable"]
+    include = []
+    for shard in ("static", "tests"):
+        items = [name for name in planned if (name == "gui-portable") == (shard == "tests")]
+        if items:
+            include.append({"shard": shard, "items": ",".join(items)})
+    return {"include": include}
+
+
 def browser_matrix(plan):
     planned = {item["id"] for item in plan["items"] if item["group"] == "gui-browser"}
     assigned = set()
@@ -2463,6 +2477,7 @@ if __name__ == "__main__":
         release=str(applicable("release", plan.get("safetyPaths", plan["paths"]))).lower(),
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),
         smoke_shards=json.dumps(shards, separators=(",", ":")),
+        portable_matrix=json.dumps(portable_matrix(plan), separators=(",", ":")),
         browser_matrix=json.dumps(browsers, separators=(",", ":")),
         web_core_required_matrix=json.dumps(web_core_required, separators=(",", ":")),
         web_core_shards=json.dumps(web_core_required_shards, separators=(",", ":")),

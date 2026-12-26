@@ -418,6 +418,7 @@ fn hooks(home: &Path, options: &Value) -> Result<Value> {
             bytes
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && external.is_none() => {
+            storage::private_dir(home)?;
             storage::write_bytes(&path, b"{}")?;
             b"{}".to_vec()
         }

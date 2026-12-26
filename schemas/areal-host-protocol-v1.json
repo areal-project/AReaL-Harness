@@ -48435,6 +48435,18 @@
     "LocalDesktopResourceStatus": {
       "additionalProperties": false,
       "properties": {
+        "blocksLifecycle": {
+          "type": "boolean"
+        },
+        "blockScope": {
+          "type": "string",
+          "enum": [
+            "none",
+            "remote_domain",
+            "project_write",
+            "host_shutdown"
+          ]
+        },
         "busy": {
           "type": "boolean"
         },

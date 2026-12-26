@@ -167,7 +167,7 @@ fn import_saved_metadata(
     }
     // 完成前保留来源快照；同 ID 冲突不能覆盖当前配置。
     migrated.push(path);
-    storage::write(&marker, &migrated)?;
+    super::library_store::write_json(&marker, &migrated)?;
     host.changed();
     Ok(())
 }
