@@ -85,6 +85,167 @@ impl Guards {
     }
 }
 
+impl Operation {
+    pub(super) fn verify_new_service(&self, service: &Service) -> Result<()> {
+        let previous: Option<Service> = serde_json::from_value(
+            self.evidence
+                .get("previousService")
+                .context("missing previous service")?
+                .clone(),
+        )?;
+        if let Some(old) = previous {
+            ensure!(
+                uuid::Uuid::parse_str(&old.identity.generation)?
+                    != uuid::Uuid::parse_str(&service.identity.generation)?,
+                "predecessor does not prove successor cleanup"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn historical_owner(
+        &self,
+        id: &HostIdentity,
+        reg: &ProjectRegistration,
+    ) -> Option<Owner> {
+        let r = &self.receipt;
+        let e = &self.evidence;
+        let generation = r["generation"].as_str()?;
+        let owner = Owner::Host {
+            host_id: id.host_id.clone(),
+            generation: generation.to_owned(),
+        };
+        (r["method"] == "project.ensure"
+            && r["hostId"] == id.host_id
+            && uuid::Uuid::parse_str(generation).ok()?
+                != uuid::Uuid::parse_str(&id.generation).ok()?
+            && r["version"] == VERSION
+            && r["projectId"] == reg.project_id
+            && ReceiptState::is(r, ReceiptState::AdmissionUnknown)
+            && r.get("migration").is_none()
+            && e.get("stage")
+                .is_none_or(|stage| stage == "dispatchStarted")
+            && e.get("previousService").is_some()
+            && e["fingerprint"].as_str().is_some_and(|s| !s.is_empty())
+            && e["schedulingIntentPending"] != true
+            && e["owner"] == json!(owner)
+            && e["serviceId"] == Host::service_id(reg)
+            && e["registration"] == json!(reg))
+        .then_some(owner)
+    }
+}
+
+// 调用方在原项目的三把锁下核验。派发前的停止证明无法证明随后获准的启动已清理。
+fn stopped_successor(
+    id: &HostIdentity,
+    op: &Operation,
+    reg: &ProjectRegistration,
+    dir: &std::path::Path,
+) -> Result<Service> {
+    let service: Service = storage::read(&dir.join("service.json"))?;
+    op.verify_new_service(&service)?;
+    storage::validate_service_directory(&service, &Host::service_id(reg))?;
+    let Some(Owner::Host {
+        host_id,
+        generation,
+    }) = &service.owner
+    else {
+        anyhow::bail!("unconfirmed successor owner");
+    };
+    let proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json"))?;
+    ensure!(
+        host_id == &id.host_id
+            && uuid::Uuid::parse_str(generation)?
+                != uuid::Uuid::parse_str(
+                    op.receipt["generation"]
+                        .as_str()
+                        .context("missing dispatch generation")?
+                )?
+            && service.identity.workspace == reg.workspace
+            && service.identity.data_dir == reg.data_dir
+            && service.state == State::Stopped
+            && proof.version == VERSION
+            && proof.identity == service.identity
+            && proof.owner == service.owner
+            && proof.cleanup_confirmed,
+        "unconfirmed successor cleanup"
+    );
+    Ok(service)
+}
+
+// 只供已独占默认 Host 和全部项目锁的离线切换调用。拒绝回执只指出首个阻断项，
+// 必须扫描整个操作目录，防止另一条本代派发或未结算的操作被遗漏。
+pub(crate) fn verify_offline_dispatches(
+    home: &std::path::Path,
+    id: &HostIdentity,
+    stop: &Value,
+) -> Result<Vec<Value>> {
+    let host = home.join("host");
+    for name in ["operations", "projects", "imports"] {
+        storage::check_private_dir(&host.join(name))?;
+    }
+    schedules::Schedules::verify_offline_idle(&host, &id.executable_version)?;
+    let registry = crate::source_registry::SourceRegistry::reader(home);
+    let mut dispatches = Vec::new();
+    let mut matched = false;
+    let mut refused = false;
+    for path in storage::json_records(&host.join("operations"), false)? {
+        let op: Operation = storage::read(&path)?;
+        let r = &op.receipt;
+        let request = r["requestId"]
+            .as_str()
+            .context("missing operation identity")?;
+        ensure!(
+            wire::operation_path(home, request) == path,
+            "foreign operation"
+        );
+        if r["requestId"] == stop["requestId"] {
+            ensure!(
+                r == stop && op.settled() && op.evidence["activeWork"] != true,
+                "stop refusal changed"
+            );
+            refused = true;
+        }
+        if op.settled() {
+            continue;
+        }
+        wire::request_id(request)?;
+        let project = r["projectId"]
+            .as_str()
+            .context("unresolved Host operation")?;
+        let reg: ProjectRegistration = storage::read(
+            &host
+                .join("projects")
+                .join(format!("{}.json", storage::digest(project.as_bytes()))),
+        )?;
+        ensure!(
+            op.historical_owner(id, &reg).is_some()
+                && op.evidence["stage"] == "dispatchStarted"
+                && !registry.unpublished_reserved(project)?,
+            "unresolved project operation"
+        );
+        let instance = Host::service_id(&reg);
+        let dir = storage::registry(home, &instance)?;
+        storage::check_private_dir(&reg.data_dir)?;
+        let pins = snapshot(&dir, &reg.data_dir, &reg.workspace)?;
+        areal_local_service::retirement::verify_registry(
+            &dir,
+            Some((&instance, &reg.data_dir, &reg.workspace)),
+        )?;
+        let service = stopped_successor(id, &op, &reg, &dir)?;
+        matched |= stop["blocker"]
+            == json!({"projectId":project,"method":"project.ensure",
+            "blockerRequestId":request,"generation":r["generation"],"stage":"dispatchStarted"});
+        dispatches.push(
+            json!({"requestId":request,"generation":r["generation"],"projectId":project,
+            "operationDigest":storage::digest(&serde_json::to_vec(&op)?),"pins":pins,
+            "serviceGeneration":service.identity.generation,"serviceOwner":service.owner}),
+        );
+    }
+    ensure!(refused && matched, "unverified stop blocker");
+    Ok(dispatches)
+}
+
 impl Host {
     pub(super) fn launch_handoff(&self, id: &str, generation: &str, grant: bool) -> Result<()> {
         let mut op = self.receipt(id)?.context("missing launch receipt")?;
@@ -191,6 +352,72 @@ impl Host {
         Ok(true)
     }
 
+    // 已发布的后续服务完成清理后，旧派发不再是本次停止目标。原操作仍为 UNKNOWN。
+    pub(super) fn verify_superseded(
+        &self,
+        op: &Operation,
+        reg: &ProjectRegistration,
+        stop: &str,
+        guards: Option<&Guards>,
+    ) -> Result<Retirement> {
+        if !self.retirement_allowed(op, reg, guards)? {
+            return Ok(Retirement::Blocked);
+        }
+        Ok(self
+            .verify_successor_locked(op, reg, stop, guards)
+            .unwrap_or(Retirement::Blocked))
+    }
+
+    fn verify_successor_locked(
+        &self,
+        op: &Operation,
+        reg: &ProjectRegistration,
+        stop: &str,
+        guards: Option<&Guards>,
+    ) -> Result<Retirement> {
+        let project = &reg.project_id;
+        let r = &op.receipt;
+        let e = &op.evidence;
+        ensure!(
+            self.stop_admission.stopping.get()
+                && self.host_stop_gate.try_lock().is_err()
+                && self.gate(project)?.try_write().is_err()
+                && e["stage"] == "dispatchStarted"
+                && !self.schedules.has_request(project)
+                && !self.schedules.import_blocked(project),
+            "unconfirmed superseded dispatch"
+        );
+        let instance = Self::service_id(reg);
+        let dir = storage::registry(&self.home, &instance)?;
+        let temporary = Guards::default();
+        let mut held = guards.unwrap_or(&temporary).locks.borrow_mut();
+        let locks = match held.entry(project.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(RetirementLocks::acquire_for_schedule(
+                    &dir,
+                    &reg.data_dir,
+                    &reg.workspace,
+                    &instance,
+                )?)
+            }
+        };
+        locks.verify()?;
+        let service = stopped_successor(&self.identity, op, reg, &dir)?;
+        if let Some(guards) = guards {
+            guards.audits.borrow_mut().push(json!({
+                "decision":"retiredForHostStop","stopId":stop,"hostId":self.identity.host_id,
+                "requestId":r["requestId"],"digest":op.digest,"operationDigest":storage::digest(&serde_json::to_vec(op)?),
+                "method":r["method"],"state":r["state"],"stage":e["stage"],"oldGeneration":r["generation"],
+                "generation":self.identity.generation,"registration":reg,"serviceId":instance,
+                "serviceGeneration":service.identity.generation,"serviceOwner":service.owner,"pins":locks.pins,
+                "locks":{"start":"exclusive","service":"exclusive","owner":"exclusive"},"proof":"cleanup.json",
+                "reason":"supersededHostGeneration","timestamp":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
+            }));
+        }
+        Ok(Retirement::Verified)
+    }
+
     pub(super) fn verify_missing(
         &self,
         op: &Operation,
@@ -198,13 +425,28 @@ impl Host {
         stop: &str,
         guards: Option<&Guards>,
     ) -> Result<Retirement> {
+        if !self.retirement_allowed(op, reg, guards)? {
+            return Ok(Retirement::Blocked);
+        }
+        Ok(self
+            .verify_launch_proof(op, reg, stop, guards)
+            .unwrap_or(Retirement::Blocked))
+    }
+
+    // 全局所有权和登记异常须透传，只有项目自身的证明不足才按该项目阻断。
+    fn retirement_allowed(
+        &self,
+        op: &Operation,
+        reg: &ProjectRegistration,
+        guards: Option<&Guards>,
+    ) -> Result<bool> {
         self.check_retirement_owner()?;
         if self
             .registry
             .unpublished_reserved(&reg.project_id)
             .map_err(|_| error("readError", "cannot verify registry reservation"))?
         {
-            return Ok(Retirement::Blocked);
+            return Ok(false);
         }
         if guards.is_some() {
             let id = op.receipt["requestId"]
@@ -220,10 +462,7 @@ impl Host {
                 error("readError", "dispatch changed")
             );
         }
-        // 旧项目的局部证明不足只阻断该记录，全局登记或所有权异常则必须透传。
-        Ok(self
-            .verify_launch_proof(op, reg, stop, guards)
-            .unwrap_or(Retirement::Blocked))
+        Ok(true)
     }
 
     fn verify_launch_proof(

@@ -1,5 +1,6 @@
 //! 只识别安装版的旧根。切换不解释旧凭据和任务，也不把归档作为运行目录。
 mod archive;
+mod offline;
 
 use crate::{Client, ProjectRegistration, StopStrategy, lifecycle};
 use anyhow::{Context, Result, ensure};
@@ -140,6 +141,7 @@ impl Roots {
         }
         let pointer = storage::read_bytes(&active)?;
         let mut seals = Vec::new();
+        let mut abandoned = Vec::new();
         for home in homes.iter().chain([&self.default]) {
             storage::check_private_dir(home)?;
             ensure!(home.canonicalize()? == *home, "unsafe Host home");
@@ -151,25 +153,37 @@ impl Roots {
                     "uninstall managed service before cutover"
                 );
             }
-            let stopped = settle(home).await?;
-            let slot = locks.take(home.join("host.lock"), true)?;
+            let offline = offline::candidate(home)?;
+            let stopped = if offline { None } else { settle(home).await? };
+            let slot = locks.take(home.join("host.lock"), !offline)?;
             if exists(&host)? {
                 ensure!(
                     stopped.is_some() || exists(&host.join("service-run.json"))?,
                     "missing Host exit proof"
                 );
-                locks.take(host.join("lifecycle.lock"), true)?;
-                verify_exit(home, stopped)?;
+                locks.take(
+                    host.join("lifecycle.lock"),
+                    !offline || home != &self.default,
+                )?;
+                if !offline {
+                    verify_exit(home, stopped)?;
+                }
             }
             locks.projects(home)?;
+            if offline {
+                abandoned.push(offline::verify(home, &self.default)?);
+            }
             if home != &self.default {
                 seals.push((slot, seal_directory(home)?));
             }
         }
         locks.check()?;
-        let (backup, digest) = archive::backup(self)?;
+        let (backup, digest) = archive::backup(self, &abandoned)?;
         ensure!(children(&self.short)? == homes, "Host inventory changed");
         locks.check()?;
+        for audit in &abandoned {
+            offline::retire(audit, &self.default)?;
+        }
         // 原锁 inode 留在原处。旧二进制也必须以读写方式打开它，封存后不能再唤醒旧调度器。
         for (slot, directory) in seals {
             // 已打开锁但仍在排队的旧启动者也不能在放锁后发布新一代。
@@ -412,6 +426,7 @@ impl Locks {
                     && proof.cleanup_confirmed,
                 "project cleanup unconfirmed"
             );
+            offline::check_socket(&dir)?;
             data.insert(service.identity.data_dir);
         }
         for path in storage::json_records(&home.join("host/projects"), false)? {

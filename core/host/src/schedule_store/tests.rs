@@ -42,6 +42,30 @@ fn number(s: &ScheduleStore, sql: &str) -> i64 {
 }
 
 #[test]
+fn offline_cutover_requires_no_active_run_or_pending_request() -> Result<()> {
+    let (dir, mut store) = setup()?;
+    store
+        .db
+        .execute("INSERT INTO meta VALUES('controls','{}')", [])?;
+    let host = dir.path().canonicalize()?;
+    let verify = || ScheduleStore::offline_controls(&host);
+    verify()?;
+    store.db.execute(
+        "UPDATE project_schedule_controls SET pending_request_id='pending'",
+        [],
+    )?;
+    assert!(verify().is_err());
+    store.db.execute(
+        "UPDATE project_schedule_controls SET pending_request_id=NULL",
+        [],
+    )?;
+    let run = store.claim("t", 10000, 10)?.unwrap();
+    store.dispatch(&run, 10000)?.unwrap();
+    assert!(verify().is_err());
+    Ok(())
+}
+
+#[test]
 fn hardened_receipt_before_cas_and_access_before_replay() -> Result<()> {
     let (dir, mut s) = setup()?;
     assert_eq!(dir.path().metadata()?.mode() & 0o777, 0o700);

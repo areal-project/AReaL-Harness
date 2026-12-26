@@ -1826,3 +1826,87 @@ async fn pending_audit_is_reverified_before_original_stop_can_finish() {
         "admissionUnknown"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn historical_dispatch_with_clean_successor_is_retired_only_for_stop() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = schedules::tests::fixture(root.path());
+    let _lease = hold_host_lease(&mut host);
+    let request = input(&host);
+    {
+        let (_guard, _, _) = host
+            .admit_ensure(&request, false, None, None)
+            .await
+            .unwrap();
+        dispatch(&host, &request);
+    }
+    let service = cleaned_service(&host);
+    for name in ["service.lock", "owner.lock"] {
+        storage::open_private(&service.identity.data_dir.join(name), true).unwrap();
+    }
+    let blocked = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(blocked["blocker"]["blockerRequestId"], request.request_id);
+    host.identity.generation = id();
+    let held = storage::open_private(&service.identity.data_dir.join("owner.lock"), false).unwrap();
+    held.try_lock_exclusive().unwrap();
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "blocked"
+    );
+    drop(held);
+    let stopped = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stopped["state"], "completed", "{stopped}");
+    let op = host.receipt(&request.request_id).unwrap().unwrap();
+    assert_eq!(op.receipt["state"], "admissionUnknown");
+    assert_eq!(op.evidence["stage"], "dispatchStarted");
+    let audits = storage::json_records(&host.home.join("host/retirements"), false).unwrap();
+    let audit: Value = storage::read(&audits[0]).unwrap();
+    assert_eq!(audit["stopId"], stopped["requestId"]);
+    assert_eq!(audit["requestId"], request.request_id);
+    assert_eq!(audit["reason"], "supersededHostGeneration");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn superseded_dispatch_rejects_predecessor_and_propagates_lease_loss() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = schedules::tests::fixture(root.path());
+    let lease = hold_host_lease(&mut host);
+    let previous = cleaned_service(&host);
+    for name in ["service.lock", "owner.lock"] {
+        storage::open_private(&previous.identity.data_dir.join(name), true).unwrap();
+    }
+    let request = input(&host);
+    {
+        let (_guard, _, _) = host
+            .admit_ensure(&request, false, None, None)
+            .await
+            .unwrap();
+        dispatch(&host, &request);
+        let launch = id();
+        host.launch_handoff(&request.request_id, &launch, false)
+            .unwrap();
+        host.launch_handoff(&request.request_id, &launch, true)
+            .unwrap();
+    }
+    host.identity.generation = id();
+    let mut op = host.receipt(&request.request_id).unwrap().unwrap();
+    for evidence in [json!(previous), json!({"generation":"invalid"})] {
+        op.evidence["previousService"] = evidence;
+        host.write_operation(&request.request_id, &op).unwrap();
+        let result = host.stop_host(quit(&host)).await.unwrap();
+        assert_eq!(result["state"], "blocked", "{result}");
+        assert_eq!(result["blocker"]["blockerRequestId"], request.request_id);
+        assert!(!host.home.join("host/retirements").exists());
+    }
+    op.evidence["previousService"] = json!(previous);
+    host.write_operation(&request.request_id, &op).unwrap();
+    cleaned_service(&host);
+    drop(lease);
+    assert!(
+        host.stop_host(quit(&host))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("readError")
+    );
+}

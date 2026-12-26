@@ -121,7 +121,7 @@ mod activation_recovery;
 #[path = "recovery_index.rs"]
 mod recovery_index;
 #[path = "retirement.rs"]
-mod retirement;
+pub(crate) mod retirement;
 #[path = "stop_diagnostic.rs"]
 mod stop_diagnostic;
 

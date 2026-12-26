@@ -747,6 +747,27 @@ async fn status(home: &Path, live: Option<&Live>) -> Result<Value> {
     Ok(status)
 }
 
+// 只供已独占旧空间的离线封存使用。原请求留在原处，不替未知停机生成回执。
+pub(crate) fn verify_abandoned_stop(
+    home: &Path,
+    id: &crate::HostIdentity,
+    stop: &Value,
+) -> Result<()> {
+    let pending =
+        status_history(home, None).map_err(|_| anyhow::anyhow!("invalid lifecycle history"))?;
+    ensure!(
+        pending.is_empty()
+            || matches!(pending.as_slice(), [item]
+            if item.intent == Intent::StopHost && item.update.is_none()
+                && item.pid == id.pid && item.target_host_id.to_string() == id.host_id
+                && item.target_generation.to_string() == id.generation
+                && item.request_id.to_string() == stop["requestId"]
+                && json!(item.strategy) == stop["strategy"]),
+        "unresolved lifecycle request"
+    );
+    Ok(())
+}
+
 // Host 启动时可能已移除旧代 stop/update 指针，但桌面仍需核实原请求。
 pub(crate) fn protected_operations(home: &Path) -> Result<Vec<String>> {
     let mut ids = Vec::new();
