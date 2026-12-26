@@ -52,6 +52,7 @@ const requests = [],
   errors = [],
   checks = [];
 const originalText = "Send this exact first message once while the conversation list is held.";
+let holdFirstModelResponse = null;
 const server = createServer(async (request, response) => {
   try {
     let raw = "";
@@ -59,6 +60,9 @@ const server = createServer(async (request, response) => {
     const body = JSON.parse(raw);
     if (respondToSessionName(body, response)) return;
     requests.push(body);
+    if (requests.length === 1 && holdFirstModelResponse) {
+      await holdFirstModelResponse;
+    }
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     response.end(
       `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "SEND_ADMISSION_COMPLETE" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
@@ -323,26 +327,71 @@ try {
   );
   assert.equal(pipelinedFirst.params.creationCommandId, create.commandId);
   assert.equal(pipelinedSecond.params.creationCommandId, create.commandId);
+  let releaseFirstModelResponse;
+  holdFirstModelResponse = new Promise((resolve) => {
+    releaseFirstModelResponse = resolve;
+  });
   gate.release();
   gate = undefined;
   const creation = await accepted(create);
   const threadId = creation.threadId;
   const readThread = () => readCoreThread({ binary, env, gui, workspace, threadId });
+  const extractModelUserMessages = (requestBody) =>
+    requestBody.messages
+      .filter((message) => message.role === "user")
+      .map(({ content }) =>
+        typeof content === "string" ? content : content.map((part) => part.text).join("\n"),
+      )
+      .filter((text) => !text.startsWith("AReaL runtime context (not a user request):"));
   async function completedTurn(result, text) {
     assert.equal(result.threadId, threadId);
+    assert.ok(
+      typeof result.turnId === "string" && result.turnId.length > 0,
+      `Expected real turnId for ${text}`,
+    );
     const turn = await until(
       async () =>
         (await readThread()).turns.find(
           (value) =>
-            (!result.turnId || value.id === result.turnId) &&
+            value.id === result.turnId &&
             value.status === "completed" &&
             value.items.some(
               (item) =>
                 item.type === "userMessage" && item.content.some((part) => part.text === text),
             ),
         ),
-      `Core Turn for ${text} is completed`,
+      `Core Turn ${result.turnId} for ${text} is completed`,
     );
+    assert.ok(
+      turn.items.some(
+        (item) => item.type === "agentMessage" && item.text.includes("SEND_ADMISSION_COMPLETE"),
+      ),
+    );
+    await userBubble(text).waitFor();
+    assert.equal(await userBubble(text).count(), 1);
+    return turn;
+  }
+  async function completedQueuedTurn(result, text) {
+    assert.equal(result.threadId, threadId);
+    const queueItemId = result.receipt?.queueItemId;
+    assert.ok(
+      typeof queueItemId === "string" && queueItemId.length > 0,
+      `Expected real queueItemId for queued follow-up ${text}`,
+    );
+    const turn = await until(async () => {
+      const thread = await readThread();
+      const queuedItem = thread.desktop?.queue?.items?.find((item) => item.id === queueItemId);
+      if (!queuedItem?.turnId) return false;
+      return thread.turns.find(
+        (value) =>
+          value.id === queuedItem.turnId &&
+          value.status === "completed" &&
+          value.items.some(
+            (item) =>
+              item.type === "userMessage" && item.content.some((part) => part.text === text),
+          ),
+      );
+    }, `Core Turn for queued item ${queueItemId} (${text}) is completed`);
     assert.ok(
       turn.items.some(
         (item) => item.type === "agentMessage" && item.text.includes("SEND_ADMISSION_COMPLETE"),
@@ -373,15 +422,28 @@ try {
   const firstAccepted = await accepted(pipelinedFirst);
   const secondAccepted = await accepted(pipelinedSecond);
   assert.equal(firstAccepted.threadId, threadId);
+  assert.ok(
+    typeof firstAccepted.turnId === "string" && firstAccepted.turnId.length > 0,
+    "1st pipelined send must return a real turnId",
+  );
   assert.equal(secondAccepted.threadId, threadId);
+  assert.ok(
+    typeof secondAccepted.receipt?.queueItemId === "string" &&
+      secondAccepted.receipt.queueItemId.length > 0,
+    "2nd pipelined send must return a real queueItemId",
+  );
+  releaseFirstModelResponse();
+  holdFirstModelResponse = null;
   const turn1 = await completedTurn(firstAccepted, originalText);
-  const turn2 = await completedTurn(secondAccepted, "2");
+  const turn2 = await completedQueuedTurn(secondAccepted, "2");
   assert.equal(directory.released, undefined);
   assert.equal(await editorText(), "");
   assert.equal(await workbench.getAttribute("data-thread-id"), threadId);
   assert.equal(commands.filter((item) => item.method === "session.create").length, 1);
   assert.equal(commands.filter((item) => item.method === "session.send").length, 2);
   assert.equal(requests.length, 2);
+  assert.deepEqual(extractModelUserMessages(requests[0]), [originalText]);
+  assert.deepEqual(extractModelUserMessages(requests[1]), [originalText, "2"]);
   const coreThread = await readThread();
   const orderedTexts = coreThread.turns.map((turn) =>
     turn.items

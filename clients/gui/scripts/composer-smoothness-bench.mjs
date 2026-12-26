@@ -21,6 +21,7 @@ import {
   sendReady,
   startWebWorkbenchHost,
 } from "./support/journey-fixture.mjs";
+import { readCoreThread } from "./support/core-observation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -78,6 +79,17 @@ async function until(read, label, timeout = 25_000, interval = 25) {
     await sleep(interval);
   }
   throw new Error(`Timeout: ${label}`);
+}
+
+/** 轮询直到 read() 返回真值或超时返回 null；read() 抛出的真实异常不吞掉。 */
+async function pollUntil(read, timeout = 10_000, interval = 25) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (value) return value;
+    await sleep(interval);
+  }
+  return null;
 }
 
 /** 本地 SSE 假模型：支持默认 120ms 快速回复与 [slow] 2000ms TTFT 慢流式回复。 */
@@ -379,9 +391,12 @@ function createWsTracer() {
             id: frame.id,
             method: frame.method,
             commandId: frame.commandId ?? null,
+            command: frame.params?.command ?? null,
+            request: frame.params?.request ?? null,
             text: frame.params?.text ?? null,
             operation: frame.params?.operation ?? null,
             creationCommandId: frame.params?.creationCommandId ?? null,
+            injectedRejection: false,
             sentAt: performance.now(),
             recvAt: null,
             durationMs: null,
@@ -392,6 +407,7 @@ function createWsTracer() {
           records.push(rec);
           if (rejectNextSend && frame.method === "session.send") {
             rejectNextSend = false;
+            rec.injectedRejection = true;
             rec.recvAt = performance.now();
             rec.durationMs = rec.recvAt - rec.sentAt;
             rec.errorCode = "FORBIDDEN";
@@ -455,10 +471,10 @@ const editorTextOf = async (page) =>
 
 async function selectFixtureModelIfPresent(page) {
   const trigger = page.getByRole("button", { name: /^选择模型/ });
-  if (await trigger.isVisible().catch(() => false)) {
-    const label = (await trigger.innerText().catch(() => "")) || "";
+  if ((await trigger.count()) > 0 && (await trigger.first().isVisible())) {
+    const label = (await trigger.first().innerText()) || "";
     if (!label.includes("fixture")) {
-      await trigger.click();
+      await trigger.first().click();
       await page.getByRole("radio", { name: "fixture", exact: true }).click();
     }
   }
@@ -507,10 +523,8 @@ async function runBurstScenario({
     const received = model.requests.slice(modelMark);
     const has1 = received.some((r) => r.userText === msg1);
     const has2 = received.some((r) => r.userText === msg2);
-    const domText = await page
-      .locator("main")
-      .innerText()
-      .catch(() => "");
+    const mainLoc = page.locator("main");
+    const domText = (await mainLoc.count()) > 0 ? await mainLoc.first().innerText() : "";
     const idx1 = domText.indexOf(`REPLY_FOR[${msg1}]`);
     const idx2 = domText.indexOf(`REPLY_FOR[${msg2}]`);
     if (has1 && has2 && idx1 >= 0 && idx2 > idx1) {
@@ -560,9 +574,11 @@ async function runBurstScenario({
   };
 }
 
-async function runRunningControlsScenario({ page, tracer }) {
+async function runRunningControlsScenario({ page, tracer, model, env, workspace }) {
   const rpcMark = tracer.mark();
   const input = page.getByTestId("chat-input");
+  const threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
+  assert.ok(threadId, "Active threadId is required for running_turn_queue_steer_controls");
   await input.click();
   await page.keyboard.type("[slow] run-turn-1");
   await page.evaluate(() => window.__arealBenchProbe.start("[slow] run-turn-1"));
@@ -581,20 +597,15 @@ async function runRunningControlsScenario({ page, tracer }) {
   await sleep(60);
 
   const sendBtn = page.getByTestId("chat-send-button");
-  const sendVisible = await sendBtn.isVisible().catch(() => false);
-  const sendDisabled = sendVisible ? await sendBtn.isDisabled().catch(() => true) : true;
-  const sendLabel = sendVisible ? ((await sendBtn.getAttribute("aria-label")) ?? "") : "";
+  const sendVisible = (await sendBtn.count()) > 0 && (await sendBtn.first().isVisible());
+  const sendDisabled = sendVisible ? await sendBtn.first().isDisabled() : true;
+  const sendLabel = sendVisible ? ((await sendBtn.first().getAttribute("aria-label")) ?? "") : "";
   const runningNonemptyPrimaryIsQueue =
     sendVisible && !sendDisabled && /排队|Queue|发送/i.test(sendLabel);
+  const stopVisibleNow =
+    (await stopBtnLocator.count()) > 0 && (await stopBtnLocator.first().isVisible());
   const runningNonemptyAdjacentStopVisible =
-    (await stopBtnLocator
-      .first()
-      .isVisible()
-      .catch(() => false)) &&
-    !(await stopBtnLocator
-      .first()
-      .isDisabled()
-      .catch(() => true));
+    stopVisibleNow && !(await stopBtnLocator.first().isDisabled());
 
   // 按 Enter 排入队列并测清空时间。
   await page.evaluate(() => window.__arealBenchProbe.markEnter2("queued-msg-2"));
@@ -602,59 +613,55 @@ async function runRunningControlsScenario({ page, tracer }) {
   await sleep(120);
 
   const queueRow = page.locator(".composer-queue-row").filter({ hasText: "queued-msg-2" });
-  const queueBarVisible = await queueRow
-    .first()
-    .waitFor({ timeout: 6000 })
-    .then(
-      () => true,
-      () => false,
-    );
+  const queueBarVisible = Boolean(
+    await pollUntil(
+      async () =>
+        (await queueRow.count()) > 0 && (await queueRow.first().isVisible()) ? true : null,
+      6000,
+      30,
+    ),
+  );
   let queueHasActions = false;
   if (queueBarVisible) {
     // 确认服务端队列项具备编辑/重排/立即发送/删除按钮（等待后端队列回执落入）
-    queueHasActions = await until(
-      async () => {
-        const hasSendNow =
-          (await queueRow
-            .locator('button[aria-label*="立即发送"], button[aria-label*="Send now"]')
-            .count()) > 0;
-        const hasDelete = (await queueRow.locator('button[aria-label*="删除"]').count()) > 0;
-        const hasGrip = (await queueRow.locator(".composer-queue-grip button").count()) > 0;
-        const hasMore = (await queueRow.locator('button[aria-label*="更多"]').count()) > 0;
-        return hasSendNow && hasDelete && hasGrip && hasMore;
-      },
-      "queue item actions",
-      6000,
-    ).catch(() => false);
+    queueHasActions = Boolean(
+      await pollUntil(
+        async () => {
+          const hasSendNow =
+            (await queueRow
+              .locator('button[aria-label*="立即发送"], button[aria-label*="Send now"]')
+              .count()) > 0;
+          const hasDelete = (await queueRow.locator('button[aria-label*="删除"]').count()) > 0;
+          const hasGrip = (await queueRow.locator(".composer-queue-grip button").count()) > 0;
+          const hasMore = (await queueRow.locator('button[aria-label*="更多"]').count()) > 0;
+          return hasSendNow && hasDelete && hasGrip && hasMore ? true : null;
+        },
+        6000,
+        30,
+      ),
+    );
   }
 
   // 空首行按 ArrowUp 召回最后一条排队消息到编辑器。
   await input.click();
   await page.keyboard.press("ArrowUp");
-  const arrowUpRecalledQueued = await until(
-    async () => (await editorTextOf(page)) === "queued-msg-2",
-    "ArrowUp recalls queued-msg-2",
-    2500,
-    30,
-  ).catch(() => false);
+  const arrowUpRecalledQueued = Boolean(
+    await pollUntil(
+      async () => ((await editorTextOf(page)) === "queued-msg-2" ? true : null),
+      2500,
+      30,
+    ),
+  );
 
-  // 如果成功召回则重新按 Enter 放回队列，并等待队列编辑横幅收起。
+  // 如果成功召回则重新按 Enter 放回队列，并严格等待队列编辑横幅收起。
   if (arrowUpRecalledQueued) {
     await page.keyboard.press("Enter");
-    await page
-      .locator(".composer-queue-edit-banner")
-      .waitFor({ state: "detached", timeout: 6000 })
-      .catch(() => {});
+    await page.locator(".composer-queue-edit-banner").waitFor({ state: "detached", timeout: 6000 });
   }
 
-  // 验证反向修饰键触发 Steer 路径（macOS Meta+Enter / Linux Control+Enter）。
+  // 验证反向修饰键触发 Steer 路径（macOS Meta+Enter / Linux Control+Enter）且收到 Host accepted 回执。
   // 若先前的慢轮次已在队列编辑往返期间完成，先启动一轮新的慢任务确保处于运行中状态。
-  if (
-    !(await stopBtnLocator
-      .first()
-      .isVisible()
-      .catch(() => false))
-  ) {
+  if ((await stopBtnLocator.count()) === 0 || !(await stopBtnLocator.first().isVisible())) {
     await input.click();
     await page.keyboard.type("[slow] steer-target-turn");
     await page.keyboard.press("Enter");
@@ -664,15 +671,23 @@ async function runRunningControlsScenario({ page, tracer }) {
   await input.click();
   await page.keyboard.type("steer-msg-3");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
-  const reverseModifierSteerDispatched = await until(
+  const steerReceipt = await pollUntil(
     async () =>
       tracer
         .since(steerRpcMark)
-        .some((r) => r.method === "session.control" && r.operation === "steer"),
-    "reverse modifier steer dispatched",
+        .find(
+          (r) =>
+            r.method === "session.control" &&
+            r.operation === "steer" &&
+            r.recvAt !== null &&
+            r.errorCode === null &&
+            r.admissionState === "accepted" &&
+            r.result?.receipt?.degradedToQueue !== true,
+        ) ?? null,
     4000,
     40,
-  ).catch(() => false);
+  );
+  const reverseModifierSteerDispatched = Boolean(steerReceipt);
 
   // 若旧行为未发 steer 导致草稿残留在输入框，先清掉以测 Esc 暂停和 500ms 防误点。
   if ((await editorTextOf(page)) !== "") {
@@ -681,17 +696,15 @@ async function runRunningControlsScenario({ page, tracer }) {
     await page.keyboard.press("Backspace");
   }
 
-  // 测试 Esc 停止当前轮并暂停队列，露出 Resume 入口；再验证 500ms post-Stop 防误点。
-  // 先开一轮新的慢任务并排队一条消息，保证 Esc 时确实处于 running + queued 状态。
+  // 等待之前的慢轮次和队列彻底收口，确保后续 Esc 暂停队列与 500ms 防误点测的是干净的新轮次。
   await until(
-    async () =>
-      (await stopBtnLocator.count()) === 0 ||
-      (await page.locator('[data-turn-status="completed"]').count()) > 0,
-    "wait previous slow turn settle",
-    10_000,
-  ).catch(() => {});
+    async () => (await stopBtnLocator.count()) === 0,
+    "previous slow turn settles before Esc pause-queue check",
+    15_000,
+    50,
+  );
 
-  // 发送新的慢任务 + 排队项测试 Esc 暂停队列 + 500ms post-Stop click guard
+  // 发送新的慢任务 + 排队项测试 Esc 停止并暂停队列（不得吞掉队列等待失败，不得把 continue 误当 resume-queue）。
   await input.click();
   await page.keyboard.type("[slow] stop-guard-turn");
   await page.keyboard.press("Enter");
@@ -699,63 +712,166 @@ async function runRunningControlsScenario({ page, tracer }) {
   await input.click();
   await page.keyboard.type("paused-after-esc");
   await page.keyboard.press("Enter");
-  await page
+  const pausedQueueRow = page
     .locator(".composer-queue-row[data-queue-id]")
-    .filter({ hasText: "paused-after-esc" })
-    .waitFor({ timeout: 8000 })
-    .catch(() => {});
+    .filter({ hasText: "paused-after-esc" });
+  await pausedQueueRow.first().waitFor({ timeout: 8000 });
+  const pausedQueueItemId = await pausedQueueRow.first().getAttribute("data-queue-id");
+  assert.ok(pausedQueueItemId, "Server-confirmed data-queue-id must exist before pressing Escape");
 
-  // 聚焦空编辑器按 Esc 停止并暂停队列
+  // 聚焦空编辑器按 Esc 停止当前轮并暂停队列
+  const escRpcMark = tracer.mark();
+  const escModelMark = model.requests.length;
   await input.click();
   await page.keyboard.press("Escape");
-  await sleep(400);
-
-  // 检查是否出现继续/Resume 控件（队列暂停后继续执行或继续排队）
-  const resumeBtn = page.locator(
-    'button[data-testid="chat-continue-button"], button[aria-label*="继续"], button:has-text("继续排队"), button:has-text("继续执行"), button:has-text("Resume")',
-  );
-  const escPausedQueueWithResume = await resumeBtn
-    .first()
-    .waitFor({ timeout: 6000 })
-    .then(
-      () => true,
-      () => false,
-    );
-
-  // 额外直接测同坐标 500ms post-Stop 防误点：发起一次慢任务，点击 Stop 后 180ms 内同坐标再点一次，确认未立刻触发 Continue/Send。
-  let postStop500msGuardBlockedClick = false;
-  try {
-    // 若有暂停队列先清空或直接测另一轮
-    const continueBtn = page.getByTestId("chat-continue-button");
-    if (await continueBtn.isVisible().catch(() => false)) {
-      await sleep(600);
-    }
-    await input.click();
-    await page.keyboard.type("[slow] click-guard-turn");
-    await page.keyboard.press("Enter");
-    await stopBtnLocator.first().waitFor({ timeout: 10_000 });
-    const box = await stopBtnLocator.first().boundingBox();
-    if (box) {
-      const cx = box.x + box.width / 2;
-      const cy = box.y + box.height / 2;
-      const guardMark = tracer.mark();
-      await page.mouse.click(cx, cy);
-      // 等待 Stop 落地后 150ms（仍在 500ms 保护窗内）在同位置再点一次
-      await sleep(150);
-      await page.mouse.click(cx, cy);
-      await sleep(300);
-      const afterCalls = tracer
-        .since(guardMark)
-        .filter(
+  const escStopReceipt = await pollUntil(
+    async () =>
+      tracer
+        .since(escRpcMark)
+        .find(
           (r) =>
-            r.method === "session.send" ||
-            (r.method === "session.control" && r.operation === "queueResume"),
-        );
-      postStop500msGuardBlockedClick = afterCalls.length === 0;
-    }
-  } catch {
-    postStop500msGuardBlockedClick = false;
+            r.method === "turn.stop" &&
+            r.recvAt !== null &&
+            r.errorCode === null &&
+            r.admissionState === "accepted",
+        ) ?? null,
+    6000,
+    40,
+  );
+  await until(
+    async () => (await stopBtnLocator.count()) === 0,
+    "Stop control clears after Escape",
+    8000,
+    40,
+  );
+  // 等待 500ms 确认队列确实保持暂停，未自动拉起 paused-after-esc。
+  await sleep(500);
+  const pausedRowStillVisible =
+    (await pausedQueueRow.count()) > 0 && (await pausedQueueRow.first().isVisible());
+  const pausedItemNotAutoSent = !model.requests
+    .slice(escModelMark)
+    .some((r) => r.userText === "paused-after-esc");
+  const coreAfterEsc = await readCoreThread({ binary, env, gui, workspace, threadId });
+  const coreQueuePaused =
+    coreAfterEsc.desktop?.queue?.paused === true &&
+    coreAfterEsc.desktop?.queue?.items?.some(
+      (item) => item.id === pausedQueueItemId && item.status === "pending",
+    ) === true;
+
+  // 校验队列行自身提供恢复/立即发送动作（而非误认 chat-continue-button），并实际触发以证实能恢复执行。
+  const resumeQueueAction = pausedQueueRow
+    .first()
+    .locator('button[aria-label*="立即发送"], button[aria-label*="Send now"]');
+  let queueResumedByQueueControl = false;
+  if (
+    Boolean(escStopReceipt) &&
+    pausedRowStillVisible &&
+    pausedItemNotAutoSent &&
+    coreQueuePaused &&
+    (await resumeQueueAction.count()) > 0
+  ) {
+    const resumeRpcMark = tracer.mark();
+    await pausedQueueRow.first().hover();
+    await resumeQueueAction.first().click();
+    const resumeReceipt = await pollUntil(
+      async () =>
+        tracer
+          .since(resumeRpcMark)
+          .find(
+            (r) =>
+              r.method === "session.control" &&
+              (r.operation === "queueSteer" || r.operation === "queueResume") &&
+              r.recvAt !== null &&
+              r.errorCode === null &&
+              r.admissionState === "accepted",
+          ) ?? null,
+      6000,
+      40,
+    );
+    queueResumedByQueueControl = Boolean(resumeReceipt);
+    // 等待被恢复的 paused-after-esc 轮次彻底完成，保持后续 500ms 防误点测试干净。
+    await until(
+      async () =>
+        (await stopBtnLocator.count()) === 0 &&
+        model.requests
+          .slice(escModelMark)
+          .some((r) => r.userText === "paused-after-esc" && r.doneAt !== null),
+      "Resumed queued item finishes before click-guard test",
+      15_000,
+      50,
+    );
   }
+  const escPausedQueueWithResume =
+    Boolean(escStopReceipt) &&
+    pausedRowStillVisible &&
+    pausedItemNotAutoSent &&
+    coreQueuePaused &&
+    queueResumedByQueueControl;
+
+  // 严格测同坐标 500ms post-Stop 防误点：
+  // 必须先确认 Stop 真正落地并切出同坐标的 chat-continue-button，再在 500ms 保护窗内点击同坐标，
+  // 且必须把 desktop.command(continue) / session.send / queueResume / queueSteer 全部纳入拦截检查。
+  await input.click();
+  await page.keyboard.type("[slow] click-guard-turn");
+  await page.keyboard.press("Enter");
+  await stopBtnLocator.first().waitFor({ timeout: 10_000 });
+  const box = await stopBtnLocator.first().boundingBox();
+  assert.ok(box, "Stop button boundingBox is required for post-Stop click guard check");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const guardMark = tracer.mark();
+  const stopClickAt = performance.now();
+  await page.mouse.click(cx, cy);
+  const continueBtn = page.getByTestId("chat-continue-button");
+  await continueBtn.waitFor({ state: "visible", timeout: 450 });
+  const stopLandedReceipt = await pollUntil(
+    async () =>
+      tracer
+        .since(guardMark)
+        .find(
+          (r) =>
+            r.method === "turn.stop" &&
+            r.recvAt !== null &&
+            r.errorCode === null &&
+            r.admissionState === "accepted",
+        ) ?? null,
+    450,
+    10,
+  );
+  const elapsedBeforeGuardClickMs = performance.now() - stopClickAt;
+  const hitTargetTestId = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid ?? null,
+    { x: cx, y: cy },
+  );
+  // 确认 Stop 已在 500ms 内落地并切出同坐标的 chat-continue-button，再执行同坐标二次点击。
+  assert.ok(
+    elapsedBeforeGuardClickMs < 480,
+    `Stop landed too late (${round1(elapsedBeforeGuardClickMs)}ms) to exercise 500ms click guard`,
+  );
+  await page.mouse.click(cx, cy);
+  await sleep(300);
+  const afterCalls = tracer
+    .since(guardMark)
+    .filter(
+      (r) =>
+        r.method === "session.send" ||
+        (r.method === "desktop.command" && r.command === "continue") ||
+        (r.method === "desktop.command" &&
+          r.command === "queueEdit" &&
+          (r.request?.operation === "resume" || r.request?.operation === "steer")) ||
+        (r.method === "session.control" &&
+          (r.operation === "queueResume" ||
+            r.operation === "queueSteer" ||
+            r.operation === "steer")),
+    );
+  const continueStillVisibleAfterGuardClick =
+    (await continueBtn.count()) > 0 && (await continueBtn.first().isVisible());
+  const postStop500msGuardBlockedClick =
+    Boolean(stopLandedReceipt) &&
+    hitTargetTestId === "chat-continue-button" &&
+    elapsedBeforeGuardClickMs < 480 &&
+    afterCalls.length === 0 &&
+    continueStillVisibleAfterGuardClick;
 
   const snap = await page.evaluate(() => window.__arealBenchProbe.snapshot());
   await page.evaluate(() => window.__arealBenchProbe.stop());
@@ -819,30 +935,64 @@ async function runImeAndFailureSafetyScenario({ page, tracer }) {
   await page.keyboard.press("Backspace");
 
   const rejectText = "must-not-lose-rejected-text";
+  const rejectMark = tracer.mark();
   tracer.armRejectNextSend();
   await input.click();
   await page.keyboard.type(rejectText);
   await page.keyboard.press("Enter");
-  await sleep(500);
 
-  const failedRowVisible = await page
-    .locator('[data-delivery="failed"]')
-    .filter({ hasText: rejectText })
-    .isVisible()
-    .catch(() => false);
-  const restoredInEditor = (await editorTextOf(page)).includes(rejectText);
-  const rejectedSendTextPreserved = failedRowVisible || restoredInEditor;
+  // 必须确认拒绝故障确实命中了本次 session.send，防止发送未触发时原文停留在编辑器里假绿。
+  const injectedRejectionRecord = await pollUntil(
+    async () =>
+      tracer
+        .since(rejectMark)
+        .find(
+          (r) =>
+            r.method === "session.send" &&
+            r.text === rejectText &&
+            r.injectedRejection === true &&
+            r.errorCode === "FORBIDDEN",
+        ) ?? null,
+    6000,
+    30,
+  );
+  const rejectionInjectionFired = Boolean(injectedRejectionRecord);
+
+  const failedRow = page.locator('[data-delivery="failed"]').filter({ hasText: rejectText });
+  const failedRowVisible = rejectionInjectionFired
+    ? Boolean(
+        await pollUntil(
+          async () =>
+            (await failedRow.count()) > 0 && (await failedRow.first().isVisible()) ? true : null,
+          4000,
+          30,
+        ),
+      )
+    : false;
+  const failedRowHasRetry = failedRowVisible
+    ? (await failedRow
+        .first()
+        .locator('button[aria-label*="重试"], button:has-text("重试")')
+        .count()) > 0
+    : false;
+  const restoredInEditor =
+    rejectionInjectionFired && (await editorTextOf(page)).includes(rejectText);
+  const rejectedSendTextPreserved =
+    rejectionInjectionFired && ((failedRowVisible && failedRowHasRetry) || restoredInEditor);
 
   return {
     scenario: "ime_and_failure_safety",
     ime_same_tick_enter_misfired: imeSameTickEnterMisfired,
     ime_text_preserved: imeTextPreserved,
+    rejection_injection_fired: rejectionInjectionFired,
     rejected_send_text_preserved: rejectedSendTextPreserved,
-    rejected_preservation_mode: failedRowVisible
-      ? "failed-queue-row"
-      : restoredInEditor
-        ? "restored-editor"
-        : "LOST",
+    rejected_preservation_mode: !rejectionInjectionFired
+      ? "INJECTION_MISSED"
+      : failedRowVisible && failedRowHasRetry
+        ? "failed-queue-row"
+        : restoredInEditor
+          ? "restored-editor"
+          : "LOST",
   };
 }
 
@@ -857,6 +1007,8 @@ function evaluateSlos(results) {
         "stale_persisted_thread_burst",
       ].includes(r.scenario)
     ) {
+      if (r.t1_bubble_ms === null || r.t1_bubble_ms > 16)
+        failures.push(`${r.scenario}: t1_bubble_ms=${r.t1_bubble_ms} (expected <=16)`);
       if (r.enter2_swallowed_count !== 0)
         failures.push(
           `${r.scenario}: enter2_swallowed_count=${r.enter2_swallowed_count} (expected 0)`,
@@ -871,8 +1023,8 @@ function evaluateSlos(results) {
         failures.push(
           `${r.scenario}: blocking_spinner_count=${r.blocking_spinner_count} (expected 0)`,
         );
-      if (r.max_frame_gap_ms >= 50)
-        failures.push(`${r.scenario}: max_frame_gap_ms=${r.max_frame_gap_ms} (expected <50)`);
+      if (r.max_frame_gap_ms >= 32)
+        failures.push(`${r.scenario}: max_frame_gap_ms=${r.max_frame_gap_ms} (expected <32)`);
       if (!r.both_replies_in_order)
         failures.push(`${r.scenario}: both_replies_in_order=false (expected true)`);
       if (r.rpc_invalid_params !== 0 || r.rpc_command_failed !== 0)
@@ -900,6 +1052,8 @@ function evaluateSlos(results) {
       if (r.ime_same_tick_enter_misfired !== false)
         failures.push(`${r.scenario}: ime_same_tick_enter_misfired=true`);
       if (!r.ime_text_preserved) failures.push(`${r.scenario}: ime_text_preserved=false`);
+      if (!r.rejection_injection_fired)
+        failures.push(`${r.scenario}: rejection_injection_fired=false`);
       if (!r.rejected_send_text_preserved)
         failures.push(`${r.scenario}: rejected_send_text_preserved=false`);
     }
@@ -981,7 +1135,7 @@ async function restartHostAndReconnect() {
     assert.equal(receipt?.state, "completed", "Previous fixture Host should stop cleanly");
   }
   if (session?.host) {
-    await session.host.close().catch(() => {});
+    await session.host.close();
   }
   if (prevDescriptor?.pid > 1) {
     await assertApplicationStopped(binary, env, { hostPid: prevDescriptor.pid });
@@ -1007,8 +1161,11 @@ async function restartHostAndReconnect() {
     .locator('[data-testid="areal-workbench"][data-startup-ready="true"]')
     .waitFor({ timeout: 60_000 });
   const categories = session.page.locator('button[aria-label="项目分类"]');
-  if ((await categories.getAttribute("aria-expanded").catch(() => null)) === "false") {
-    await categories.click();
+  if (
+    (await categories.count()) > 0 &&
+    (await categories.first().getAttribute("aria-expanded")) === "false"
+  ) {
+    await categories.first().click();
   }
 }
 
@@ -1157,7 +1314,7 @@ try {
     await page.keyboard.press("Enter");
     await page.locator('[data-turn-status="completed"]').first().waitFor({ timeout: 20_000 });
 
-    const res = await runRunningControlsScenario({ page, tracer });
+    const res = await runRunningControlsScenario({ page, tracer, model, env, workspace });
     results.push(res);
   }
 
@@ -1199,19 +1356,51 @@ try {
     process.exitCode = 1;
   }
 } finally {
-  const finalHost = await readFixtureHost(env).catch(() => currentHost);
+  const cleanupErrors = [];
+  let finalHost = currentHost;
+  try {
+    finalHost = (await readFixtureHost(env)) ?? currentHost;
+  } catch (error) {
+    cleanupErrors.push(
+      `readFixtureHost: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (finalHost?.pid > 1) {
     try {
-      await stopFixtureHost(binary, env.AREAL_HARNESS_SERVICE_HOME, scratch);
-    } catch {}
+      const receipt = await stopFixtureHost(binary, env.AREAL_HARNESS_SERVICE_HOME, scratch);
+      assert.equal(
+        receipt?.state,
+        "completed",
+        `Fixture Host shutdown receipt must complete, got ${JSON.stringify(receipt)}`,
+      );
+    } catch (error) {
+      cleanupErrors.push(
+        `stopFixtureHost: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
   if (session) {
-    await session.close().catch(() => {});
+    try {
+      await session.close();
+    } catch (error) {
+      cleanupErrors.push(
+        `session.close: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
   if (finalHost?.pid > 1) {
     try {
       await assertApplicationStopped(binary, env, { hostPid: finalHost.pid });
-    } catch {}
+    } catch (error) {
+      cleanupErrors.push(
+        `assertApplicationStopped: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
   model.close();
+  if (cleanupErrors.length > 0) {
+    console.error("\nBENCH CLEANUP / SHUTDOWN ERRORS:");
+    for (const err of cleanupErrors) console.error(`  - ${err}`);
+    process.exitCode = 1;
+  }
 }

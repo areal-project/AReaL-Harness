@@ -636,9 +636,13 @@ describe("Composer receipt before history projection", () => {
     expect(localStorage.getItem(`${f.key}:pending`)).toEqual(requestId);
   });
 
-  it("keeps model selector locked during projection lag while never blocking follow-up submit", async () => {
+  it("keeps model selector locked during projection lag while preserving accepted turn binding for follow-up submit", async () => {
     const f = fixture(false, false, false, true);
-    f.action.mockReset().mockResolvedValue({ threadId: "thread" });
+    f.action
+      .mockReset()
+      .mockResolvedValueOnce({ threadId: "thread", turnId: "accepted-turn" })
+      .mockResolvedValueOnce({ threadId: "thread", queued: true, queueItemId: "q-1" })
+      .mockResolvedValueOnce({ threadId: "thread", queued: true, queueItemId: "q-2" });
     observed.submit!("first message");
     await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
@@ -648,8 +652,41 @@ describe("Composer receipt before history projection", () => {
     // 严格按回执身份对账后不再由 awaitingProjection 二次锁死后续发送；模型选择器仍锁定直至投影接管。
     expect(observed.composer?.submitDisabled).toBe(false);
     expect(observed.composer?.modelDisabled).toBe(true);
+    // 延迟投影期间的追发必须沿用已接受轮次的 turnId 入队，不得退化为无目标发送。
     await observed.submit!("follow-up message");
     await vi.waitFor(() => expect(f.action).toHaveBeenCalledTimes(2));
+    expect(f.action.mock.calls[1][0]).toBe("send");
+    expect(f.action.mock.calls[1][1]).toMatchObject({
+      text: "follow-up message",
+      enqueue: true,
+      expectedTurnId: "accepted-turn",
+    });
+    await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+    // 对话列表未挂载、用户消息以历史占位出现时，投影接管后追发仍严格绑定同一轮次。
+    const deferred = {
+      id: "accepted-user",
+      type: "historyDeferred",
+      originalType: "userMessage",
+      text: "",
+    };
+    f.thread.turns.push({
+      id: "accepted-turn",
+      status: "inProgress",
+      configuration: { revision: 1, options: planModeOptions(false) },
+      items: [deferred],
+    });
+    localStorage.setItem(f.key, "second follow-up");
+    f.render();
+    expect(observed.composer?.submitDisabled).toBe(false);
+    expect(observed.composer?.modelDisabled).toBe(true);
+    await observed.submit!("second follow-up");
+    await vi.waitFor(() => expect(f.action).toHaveBeenCalledTimes(3));
+    expect(f.action.mock.calls[2][0]).toBe("send");
+    expect(f.action.mock.calls[2][1]).toMatchObject({
+      text: "second follow-up",
+      enqueue: true,
+      expectedTurnId: "accepted-turn",
+    });
     await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
     setPendingMessage(f.key);
     readingViews.delete(f.owner);
