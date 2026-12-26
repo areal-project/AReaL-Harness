@@ -42,7 +42,7 @@ export async function clients(root, env, validate) {
       chunks.push(b.subarray(0, n));
     } while (chunks.at(-1)?.at(-1) !== 10);
     const reply = JSON.parse(Buffer.concat(chunks).toString());
-    if (reply.Err) throw Error(method + "/" + reply.Err);
+    if (reply.Err) throw Error(method === "localSettings" ? reply.Err : method + "/" + reply.Err);
     return reply.Ok;
   }
   class SessionBridge {
@@ -82,7 +82,7 @@ export async function clients(root, env, validate) {
       return next(name.startsWith(".") && !/\.[a-z]+$/.test(name) ? name + ".ts" : name, ctx);
     },
   });
-  const { createOrdinaryHostWsAdapter } = await import("../transports/localHostTransport.ts");
+  const { callLocalSettings, createOrdinaryHostWsAdapter } = await import("../transports/localHostTransport.ts");
   const { ExistingThreadWorkflow } = await import("../features/chat/workflows.ts");
   const { Composer } = await import("../features/chat/composer/controller.ts");
   const { SkillsController } = await import("../features/settings/crud/skills.ts");
@@ -135,10 +135,7 @@ export async function clients(root, env, validate) {
     () => JSON.parse(SessionBridge.connectHost()),
     openSocket,
     {
-      settingsLocalCall: async (t, m, p) =>
-        JSON.parse(
-          SessionBridge.localSettings(t.hostId, t.generation, t.connectionId, m, JSON.stringify(p)),
-        ),
+      settingsLocalCall: (t, m, p) => callLocalSettings(t.hostId, t.generation, t.connectionId, m, p),
       onNotice: (body) => notices.push(body),
       onShellSettings: (s) => settings.push(s),
     },

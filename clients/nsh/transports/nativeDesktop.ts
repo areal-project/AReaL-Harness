@@ -1,5 +1,5 @@
 import type { NativeMutationReceipt } from "../../gui/packages/client/generated/host-protocol";
-import { preDispatchError } from "../shared/hostRpcError";
+import { preDispatchError, settledReceiptError } from "../shared/hostRpcError";
 
 type Fields = Record<string, unknown>;
 type Rpc = <T>(method: string, params: Fields) => Promise<T>;
@@ -14,10 +14,20 @@ export function nativeGateway(generation: string, methods: string[], rpc: Rpc) {
   async function write(method: string, params: Fields, commandId: string) {
     const receipt = await read<NativeMutationReceipt>(method, { ...params, commandId }).catch(
       async (error) => {
-        if (error?.notDispatched || (error?.rpcError && error.submissionUnknown === false))
-          throw error;
-        const original = await read<NativeMutationReceipt | null>("native.receipt", { commandId });
-        if (!original) throw error;
+        if (error?.notDispatched) throw error;
+        if (error?.rpcError === true && error.submissionUnknown === false &&
+            (error.commandId === undefined || error.commandId === commandId))
+          throw Object.assign(error, { commandId });
+        let original: NativeMutationReceipt | null;
+        try {
+          original = await read<NativeMutationReceipt | null>("native.receipt", { commandId });
+        } catch (failure) {
+          if (settledReceiptError(failure, commandId))
+            throw Object.assign(failure, { commandId, submissionUnknown: false });
+          // 回执查询本地失败也不能证明原写入没有派发。
+          throw Object.assign(Error("UNKNOWN"), { commandId, submissionUnknown: true });
+        }
+        if (!original) throw Object.assign(Error("UNKNOWN"), { commandId, submissionUnknown: true });
         return original;
       },
     );

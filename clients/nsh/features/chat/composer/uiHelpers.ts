@@ -402,8 +402,8 @@ export function composeFinalMessageText(
 }
 
 export function catalogSupportsGoals(catalog: Catalog | null): boolean | undefined {
-  if (!catalog) return undefined;
-  return catalog.features?.goals === true;
+  if (!catalog?.features) return undefined;
+  return catalog.features.goals === true;
 }
 
 export function pastedBlockSummary(block: PastedBlock): string {

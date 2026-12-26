@@ -25,25 +25,43 @@ const activeFix = createActiveComposerFixture({
   usageMode: "unavailable",
 });
 
-const persisted = createActiveComposerFixture({ threadId: "archived" });
-const liveOpen = persisted.host.openThread;
-const liveCheck = persisted.host.composerLive!;
-let activated = false;
+function archive(planMode = false) {
+  const persisted = createActiveComposerFixture({ threadId: "archived", planMode });
+  const liveOpen = persisted.host.openThread;
+  const liveCheck = persisted.host.composerLive!;
+  let activated = false;
+  const control = persisted.host.composerControl!;
+  persisted.host.composerControl = async (...args) => {
+    const result = await control(...args);
+    pushLog(args[2].operation);
+    return result;
+  };
+  const send = persisted.host.composerSend!;
+  persisted.host.composerSend = async (...args) => {
+    const result = await send(...args);
+    pushLog(args[2].conversationQuotes?.[0]?.text === "selected" ? "quoted" : "sent");
+    return result;
+  };
+  persisted.host.openThread = async (...args) => {
+    const result = await liveOpen(...args);
+    if (!activated) result.access = { kind: "persisted", snapshotId: "archive" };
+    return result;
+  };
+  persisted.host.composerLive = id => activated && liveCheck(id);
+  persisted.host.activateProject = async () => {
+    pushLog("activated");
+    activated = true;
+    return { connectionId: "conn-comp-1", serviceGeneration: COMPOSER_PROJECT.serviceGeneration };
+  };
+  persisted.host.composerModels = async () => {
+    if (!activated && !showArchiveCatalog) throw Error("Catalog changed");
+    const catalog = makeComposerCatalog();
+    return activated ? catalog : { ...catalog, features: undefined };
+  };
+  return persisted;
+}
 let showArchiveCatalog = false;
-persisted.host.openThread = async (...args) => {
-  const result = await liveOpen(...args);
-  if (!activated) result.access = { kind: "persisted", snapshotId: "archive" };
-  return result;
-};
-persisted.host.composerLive = id => activated && liveCheck(id);
-persisted.host.activateProject = async () => {
-  activated = true;
-  return { connectionId: "conn-comp-1", serviceGeneration: COMPOSER_PROJECT.serviceGeneration };
-};
-persisted.host.composerModels = async () => {
-  if (!activated && !showArchiveCatalog) throw Error("Catalog changed");
-  return makeComposerCatalog();
-};
+let persisted = archive();
 
 const emptyFix = createActiveComposerFixture({
   threadId: "thread-ui-empty",
@@ -138,6 +156,11 @@ mount(() => (
           ReleaseLate
         </Button>
         <Button size="xs" testID="probe.archive.catalog" onPress={() => { showArchiveCatalog = true; }}>Catalog</Button>
+        <Button size="xs" testID="probe.archive.plan" onPress={() => { persisted = archive(true); }}>ArchivedPlan</Button>
+        <Button size="xs" testID="probe.archive.quote" onPress={() =>
+          currentComposerHandle!.selectText({ sourceSessionId: "archived", sourceRowId: "reply",
+            contentType: "assistant", text: "selected reply", startUtf16: 0, endUtf16: 8 })
+        }>Quote</Button>
         <Button size="xs" testID="probe.mode.persisted" onPress={() => mode.set("persisted")}>Archived</Button>
         <Button size="xs" testID="probe.mode.draftOffline" onPress={() => mode.set("draftOffline")}>Offline</Button>
         <Button size="xs" variant="outline" testID="probe.mode.draftUnknown" onPress={() => mode.set("draftUnknown")}>
@@ -257,6 +280,7 @@ mount(() => (
           if (m === "persisted") {
             return <ChatFeature adapter={persisted.host} host={persisted.host}
               projectId={COMPOSER_PROJECT.projectId} projectAlias={COMPOSER_PROJECT.alias}
+              onComposerObserver={(h) => { currentComposerHandle = h; }}
               threadId="archived" capabilities={{ canSend: true, canInterrupt: true,
                 canApprove: true, canLoadHistory: true, canCheckReceipt: true }} />;
           }

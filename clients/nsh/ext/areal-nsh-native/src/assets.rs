@@ -132,19 +132,21 @@ fn resolve_resources_dir() -> Result<PathBuf, &'static str> {
     Err("assets_unavailable")
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
+fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
+        .open(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > limit {
-        return None;
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= limit).then_some(bytes)
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
 }
 
 fn load_file_on_demand(resources: &Path, rel: &str) -> Option<Vec<u8>> {
@@ -155,21 +157,18 @@ fn load_file_on_demand(resources: &Path, rel: &str) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let bytes = read_bounded(&resources.join("areal-gui").join(trimmed), MAX_FILE_BYTES)?;
-    // 若存在构建清单，按需校验当前单文件 SHA-256，绝不将整个包预封驻留内存。
-    if let Some(raw_manifest) =
-        read_bounded(&resources.join("build-provenance.json"), 4 * 1024 * 1024)
-        && let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&raw_manifest)
-        && let Some(expected) = manifest["sha256"]
-            .get(format!("areal-gui/{trimmed}"))
-            .and_then(|v| v.as_str())
-    {
-        let actual = format!("{:x}", Sha256::digest(&bytes));
-        if actual != expected {
-            return None;
-        }
-    }
-    Some(bytes)
+    let bytes = read_bounded(&resources.join("areal-gui").join(trimmed), MAX_FILE_BYTES).ok()?;
+    // 开发夹具允许缺少清单；存在清单时必须有当前文件的有效摘要。
+    let raw = match read_bounded(&resources.join("build-provenance.json"), 4 * 1024 * 1024) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(bytes),
+        Err(_) => return None,
+    };
+    let manifest: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let expected = manifest["sha256"]
+        .get(format!("areal-gui/{trimmed}"))?
+        .as_str()?;
+    (format!("{:x}", Sha256::digest(&bytes)) == expected).then_some(bytes)
 }
 
 /// 按需启动 Mode A 回环静态资源监听；窗口关闭释放全部租约后自动停止。
@@ -411,6 +410,23 @@ mod tests {
         .unwrap();
         let loaded = load_file_on_demand(&base, "/index.html").unwrap();
         assert_eq!(loaded, b"on-demand");
+        let manifest = base.join("build-provenance.json");
+        for invalid in [
+            "{",
+            "{}",
+            r#"{"sha256":{}}"#,
+            r#"{"sha256":{"areal-gui/index.html":"wrong"}}"#,
+        ] {
+            std::fs::write(&manifest, invalid).unwrap();
+            assert!(load_file_on_demand(&base, "/index.html").is_none());
+        }
+        std::fs::remove_file(&manifest).unwrap();
+        assert_eq!(
+            load_file_on_demand(&base, "/index.html").unwrap(),
+            b"on-demand"
+        );
+        std::os::unix::fs::symlink("missing", &manifest).unwrap();
+        assert!(load_file_on_demand(&base, "/index.html").is_none());
         let lease = arm(parent(), "/bots".into());
         assert_eq!(lock_state().leases.len(), 1);
         drop(lease);

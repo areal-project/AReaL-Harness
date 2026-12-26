@@ -7,7 +7,7 @@ import { RepairModeView } from "./app-shell/RepairModeView";
 import { createAppQuitCoordinator } from "./app-shell/quitCoordinator";
 import { probeStartupIntegrity } from "./app-shell/repairMode";
 import { createMainWindowLifecycle } from "./app-shell/windowLifecycle";
-import { createOrdinaryHostWsAdapter } from "./transports/localHostTransport";
+import { callLocalSettings, createOrdinaryHostWsAdapter } from "./transports/localHostTransport";
 
 import { notify } from "./ui-kit/Workbench";
 
@@ -38,14 +38,7 @@ function App() {
           if(changed)void adapter.refreshShell?.().catch(error=>notify(String(error)));
         },
         async settingsLocalCall(target, method, params) {
-          const raw = await SessionBridge.localSettings(
-            target.hostId,
-            target.generation,
-            target.connectionId,
-            method,
-            JSON.stringify(params),
-          );
-          return JSON.parse(raw);
+          return callLocalSettings(target.hostId, target.generation, target.connectionId, method, params);
         },
       },
     );

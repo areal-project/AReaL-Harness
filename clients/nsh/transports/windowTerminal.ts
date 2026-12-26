@@ -26,6 +26,7 @@ export function terminalWindow(
   const origin = "areal-nsh://app";
   let ws: Socket | undefined;
   let closed = false;
+  let abortExchange: (() => void) | undefined;
   let reserved = false;
   let queue = Promise.resolve();
   function serial<T>(f: () => Promise<T>) {
@@ -36,10 +37,11 @@ export function terminalWindow(
     );
     return pending;
   }
-  async function disconnect() {
+  function disconnect() {
+    abortExchange?.();
     const active = ws;
     ws = undefined;
-    await active?.close();
+    void active?.close().catch(() => {});
   }
   async function exchange<T>(
     socket: Socket,
@@ -48,15 +50,29 @@ export function terminalWindow(
     commandId?: string,
   ): Promise<T> {
     const id = crypto.randomUUID();
-    await socket.write(JSON.stringify({ id, version: 1, method, params, commandId }));
-    for (;;) {
-      const raw = await socket.read();
-      if (typeof raw !== "string" || !parent.current()) throw Error("Terminal disconnected");
-      const frame = JSON.parse(raw);
-      if (frame.version === 1 && frame.method && !frame.id) continue;
-      if (frame.version !== 1 || frame.id !== id) throw Error("Foreign terminal receipt");
-      if (frame.error) throw hostRpcError(method, frame.error);
-      return frame.result;
+    if (closed) throw preDispatchError("Closed terminal");
+    // 单次请求共用期限，事件帧不能无限推迟回执。退出无需等底层 read 响应 close。
+    const aborted = new Promise<never>((_, reject) => {
+      abortExchange = () => reject(Error("Terminal disconnected"));
+    });
+    const timer = setTimeout(() => abortExchange?.(), 15_000);
+    try {
+      await Promise.race([
+        socket.write(JSON.stringify({ id, version: 1, method, params, commandId })),
+        aborted,
+      ]);
+      for (;;) {
+        const raw = await Promise.race([socket.read(), aborted]);
+        if (closed || typeof raw !== "string" || !parent.current()) throw Error("Terminal disconnected");
+        const frame = JSON.parse(raw);
+        if (frame.version === 1 && frame.method && !frame.id) continue;
+        if (frame.version !== 1 || frame.id !== id) throw Error("Foreign terminal receipt");
+        if (frame.error) throw hostRpcError(method, frame.error);
+        return frame.result;
+      }
+    } finally {
+      clearTimeout(timer);
+      abortExchange = undefined;
     }
   }
   async function bind() {
@@ -72,21 +88,29 @@ export function terminalWindow(
       !t.ticket
     )
       throw preDispatchError("Foreign window ticket");
-    ws = await openSocket(t.websocketUrl, { headers: { Origin: origin } });
-    const hello = await exchange<LoopbackHelloResult>(ws, "hello", {
-      ticket: t.ticket,
-      expectedGeneration: parent.generation,
-      protocolVersions: [1],
-      capabilities: ["gui-read-v1", "gui-write-v1"],
-    });
-    if (
-      hello.hostId !== parent.hostId ||
-      hello.generation !== parent.generation ||
-      !hello.scopes.includes("manage") ||
-      !hello.writeMethods?.includes("manage.command")
-    )
-      throw preDispatchError("Terminal access denied");
-    return ws;
+    if (closed) throw preDispatchError("Closed terminal");
+    const candidate = await openSocket(t.websocketUrl, { headers: { Origin: origin } });
+    try {
+      const hello = await exchange<LoopbackHelloResult>(candidate, "hello", {
+        ticket: t.ticket,
+        expectedGeneration: parent.generation,
+        protocolVersions: [1],
+        capabilities: ["gui-read-v1", "gui-write-v1"],
+      });
+      if (
+        closed || !parent.current() ||
+        hello.hostId !== parent.hostId ||
+        hello.generation !== parent.generation ||
+        !hello.scopes.includes("manage") ||
+        !hello.writeMethods?.includes("manage.command")
+      )
+        throw preDispatchError("Terminal access denied");
+      ws = candidate;
+      return ws;
+    } catch (error) {
+      void candidate.close().catch(() => {});
+      throw error;
+    }
   }
   function check(params: Fields) {
     if (
@@ -98,22 +122,22 @@ export function terminalWindow(
     )
       throw preDispatchError("Invalid terminal owner");
   }
-  async function read<T>(params: Fields): Promise<T> {
+  async function read<T>(params: Fields, retry = true): Promise<T> {
     check(params);
     try {
       return await exchange<T>(await bind(), "manage.read", params);
     } catch (error) {
       if ((error as { rpcError?: boolean }).rpcError) throw error;
-      await disconnect();
-      check(params);
-      return exchange<T>(await bind(), "manage.read", params);
+      disconnect();
+      if (!retry || closed) throw error;
+      return read<T>(params, false);
     }
   }
   return {
     reconnect: () =>
       serial(async () => {
         if (closed) throw Error("Closed terminal");
-        await disconnect();
+        disconnect();
         await bind();
       }),
     read: <T = Fields>(params: Fields) => serial(() => read<T>(params)),
@@ -141,8 +165,8 @@ export function terminalWindow(
           return result.receipt;
         } catch (error) {
           if ((error as { rpcError?: boolean }).rpcError) throw error;
-          await disconnect();
-          if (params.operation === "processStart") {
+          disconnect();
+          if (!closed && params.operation === "processStart") {
             const proof = await read<{ confirmed: boolean; result?: Fields }>({
               projectId,
               threadId: params.threadId,
@@ -155,26 +179,24 @@ export function terminalWindow(
           throw error;
         }
       }),
-    settle: () =>
-      serial(async () => {
-        if (closed) throw preDispatchError("Window already settled");
-        closed = true;
-        try {
-          if (!reserved) return;
-          const proof = await parent.localCall<NativeTerminalsSettleResult>(
-            "terminals.settle",
-            key,
-          );
-          if (
-            proof.clientInstanceId !== key.clientInstanceId ||
-            proof.windowEpoch !== key.windowEpoch ||
-            !proof.cleanupConfirmed
-          )
-            throw Error("Terminal cleanup unconfirmed");
-          return proof;
-        } finally {
-          await disconnect();
-        }
-      }),
+    async settle() {
+      if (closed) throw preDispatchError("Window already settled");
+      closed = true;
+      disconnect();
+      return serial(async () => {
+        if (!reserved) return;
+        const proof = await parent.localCall<NativeTerminalsSettleResult>(
+          "terminals.settle",
+          key,
+        );
+        if (
+          proof.clientInstanceId !== key.clientInstanceId ||
+          proof.windowEpoch !== key.windowEpoch ||
+          !proof.cleanupConfirmed
+        )
+          throw Error("Terminal cleanup unconfirmed");
+        return proof;
+      });
+    },
   };
 }

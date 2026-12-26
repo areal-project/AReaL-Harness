@@ -574,7 +574,8 @@ export function createAdvancedChat(
       return jumpToTurn(rail(), id);
     },
     select(selection: Selection, destination: "composer" | "side") {
-      if (!live()) return;
+      // 引用只修改本地草稿。冷历史也允许选取，实际发送时再激活并校验订阅。
+      if (!active() || (destination === "side" && !live())) return;
       state.quote =
         selection.sourceSessionId === owner.identity.threadId
           ? selectionQuote(selection, destination)
@@ -582,7 +583,7 @@ export function createAdvancedChat(
       notify();
     },
     addReference() {
-      if (!live() || state.quote?.destination !== "composer") return;
+      if (!active() || state.quote?.destination !== "composer") return;
       const result = appendReference(state.references, {
         ...state.quote.part,
         id: crypto.randomUUID(),

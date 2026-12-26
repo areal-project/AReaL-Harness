@@ -1,6 +1,6 @@
 import { permissionLabelText } from "../../chat/composer/uiHelpers";
 import { statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, effect, signal } from "nsh";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -100,8 +100,10 @@ export function BrowserPage(props: {
   });
 
   const prefSnap = signal(controller().preferences.snapshot());
-  let offPref: (() => void) | null = controller().preferences.subscribe(() => {
-    prefSnap.set(controller().preferences.snapshot());
+  effect(() => {
+    const prefs = controller().preferences;
+    prefSnap.set(prefs.snapshot());
+    cleanup(prefs.subscribe(() => prefSnap.set(prefs.snapshot())));
   });
 
   const zh = () => props.ctx.locale() === "zh-CN";
@@ -144,8 +146,6 @@ export function BrowserPage(props: {
   let disposed = false;
   cleanup(() => {
     disposed = true;
-    offPref?.();
-    offPref = null;
   });
 
   if (props.ctx.host.workbenchRead) {
@@ -462,7 +462,7 @@ export function BrowserPage(props: {
                 testID="settings.browser.profile.refresh"
                 variant="outline"
                 size="xs"
-                disabled={!transportAvailable() || opLocked()}
+                disabled={!transportAvailable() || !hasReadyBrowserProject() || opLocked()}
                 onPress={() => void runRuntimeAction(() => controller().profile())}
               >
                 {props.ctx.copy().browser.loadProfile}

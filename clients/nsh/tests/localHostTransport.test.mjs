@@ -12,7 +12,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { sendReceipt() { return '{}'; } } export const connect = undefined, signal = value => () => value";
+        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const connect = undefined, signal = value => () => value";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
     return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
@@ -20,6 +20,9 @@ const hooks = registerHooks({
 });
 const { createOrdinaryHostWsAdapter } = await import("../transports/localHostTransport");
 const { commands } = await import("../app-shell/commands");
+const { nativeGateway } = await import("../transports/nativeDesktop");
+const { terminalWindow } = await import("../transports/windowTerminal");
+const { SessionBridge } = await import("areal-nsh-native");
 hooks.deregister();
 
 const context = {
@@ -56,7 +59,7 @@ const hello = {
   ],
 };
 
-async function transport(t, ticket = {}, options, handshake = hello) {
+async function transport(t, ticket = {}, options, handshake = hello, replyError) {
   const frames = [];
   let deliver;
   const host = createOrdinaryHostWsAdapter(
@@ -81,6 +84,8 @@ async function transport(t, ticket = {}, options, handshake = hello) {
         const frame = JSON.parse(raw);
         const { id, method, commandId } = frame;
         if (commandId && hello.writeMethods.includes(method)) frames.push(frame);
+        const error = replyError?.(frame);
+        if (error) return deliver(JSON.stringify({ version: 1, id, error }));
         const result =
           method === "hello"
             ? handshake
@@ -260,4 +265,118 @@ test("a persisted catalog preserves availability without creating a live lease",
   assert.equal(catalog.features, undefined);
   assert.equal(host.composerLive(identity), false);
   await assert.rejects(host.composerModels(context.projectId, "foreign"), /Catalog changed|Stale project/);
+});
+
+for (const method of ["plugins.importArchive", "worktree.project.add", "resources.command"]) {
+  test(method + " settles only a confirmed rejection for the original command", async () => {
+    const commandId = crypto.randomUUID();
+    const calls = [];
+    const gateway = nativeGateway("generation", [method, "native.receipt"], async (name, params) => {
+      calls.push([name, params.commandId]);
+      throw Object.assign(Error("COMMAND_FAILED"), { rpcError: true, code: "COMMAND_FAILED" });
+    });
+    await assert.rejects(gateway.write(method, {}, commandId), {
+      commandId, rpcError: true, code: "COMMAND_FAILED", submissionUnknown: false,
+    });
+    assert.deepEqual(calls, [[method, commandId], ["native.receipt", commandId]]);
+  });
+}
+
+test("native writes retain uncertainty on missing, foreign or inconclusive receipts", async () => {
+  const method = "resources.command";
+  const commandId = crypto.randomUUID();
+  for (const failure of [null, { code: "TIMEOUT" }, { code: "COMMAND_FAILED", submissionUnknown: true },
+    { code: "COMMAND_FAILED", commandId: crypto.randomUUID() }]) {
+    const gateway = nativeGateway("generation", [method, "native.receipt"], async (name) => {
+      if (name === method) throw Object.assign(Error("COMMAND_FAILED"), { rpcError: true, code: "COMMAND_FAILED" });
+      if (!failure) return null;
+      throw Object.assign(Error(failure.code), { rpcError: true, ...failure });
+    });
+    await assert.rejects(gateway.write(method, {}, commandId), { commandId, submissionUnknown: true });
+  }
+});
+
+test("manual native receipt checks preserve uncertain outcomes and settle business errors", async (t) => {
+  let failure;
+  const { host } = await transport(t, { principal: "local-desktop", nativeParent: "parent" },
+    undefined, { ...hello, methods: [...hello.methods, "native.receipt"] },
+    frame => frame.method === "native.receipt" && failure);
+  const check = () => host.readNativeReceipt(crypto.randomUUID(), "resources.command", hello.connectionId);
+  for (failure of [{ code: "TIMEOUT" }, { code: "COMMAND_FAILED", submissionUnknown: true }])
+    assert.equal((await check()).status, "stillUnknown");
+  failure = { code: "TARGET_CHANGED" };
+  assert.equal((await check()).status, "rejected");
+});
+
+test("Unix settings preserve request identity on definite errors and keep transport loss unknown", async (t) => {
+  const { host } = await transport(t, { principal: "local-desktop" });
+  const requestId = crypto.randomUUID();
+  const write = () => host.localSettings("subscription.command", { requestId }, hello.connectionId);
+  for (const code of ["INVALID_PARAMS", "FORBIDDEN", "generationMismatch"]) {
+    SessionBridge.failure = code;
+    await assert.rejects(write(), { rpcError: true, code, submissionUnknown: false, commandId: requestId });
+  }
+  SessionBridge.failure = "Host response unavailable";
+  await assert.rejects(write(), e => e.submissionUnknown !== false);
+});
+
+function terminalFixture(stallWrite = false) {
+  const sockets = [];
+  const parent = {
+    hostId: "host", generation: "gen", websocketUrl: "ws://fixture", current: () => true,
+    async localCall(method, key) {
+      return method === "web.ticket" ? { ...parent, ticket: "ticket", origin: "areal-nsh://app" }
+        : { ...key, cleanupConfirmed: true };
+    },
+  };
+  const started = Promise.withResolvers();
+  const terminal = terminalWindow("project", parent, async () => {
+    let frame;
+    const socket = {
+      closed: false,
+      async close() { this.closed = true; },
+      async write(raw) { frame = JSON.parse(raw); },
+      async read() {
+        const { id, method, commandId } = frame;
+        if (method === "manage.read" || (stallWrite && method === "manage.command")) {
+          started.resolve();
+          return new Promise(() => {});
+        }
+        const result = method === "hello"
+          ? { ...parent, scopes: ["manage"], writeMethods: sockets.length === 1 ? [] : ["manage.command"] }
+          : { commandId, admissionState: "accepted", submissionUnknown: false, receipt: { ok: true } };
+        return JSON.stringify({ id, version: 1, result });
+      },
+    };
+    sockets.push(socket);
+    return socket;
+  });
+  return { terminal, sockets, started: started.promise, params: { projectId: "project", guiOwned: true, requestId: crypto.randomUUID() } };
+}
+
+test("terminal discards denied hello and settle interrupts a stalled output read", async () => {
+  const { terminal, sockets, started, params } = terminalFixture();
+  await assert.rejects(terminal.write(params), /denied/);
+  assert.equal(sockets[0].closed, true);
+  assert.deepEqual(await terminal.write(params), { ok: true });
+  assert.equal(sockets.length, 2);
+  const reading = assert.rejects(terminal.read(params));
+  await started;
+  const proof = await terminal.settle();
+  await reading;
+  assert.equal(proof.cleanupConfirmed, true);
+  assert.equal(sockets[1].closed, true);
+  assert.equal(sockets.length, 2);
+});
+
+test("settlement cannot turn a dispatched process start into a pre-dispatch failure", async () => {
+  const { terminal, sockets, started, params } = terminalFixture(true);
+  await assert.rejects(terminal.write(params), /denied/);
+  const writing = assert.rejects(terminal.write({ ...params, operation: "processStart" }),
+    error => error.notDispatched !== true);
+  await started;
+  await terminal.settle();
+  await writing;
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1].closed, true);
 });

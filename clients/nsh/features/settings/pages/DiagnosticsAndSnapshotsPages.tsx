@@ -193,7 +193,7 @@ export function DiagnosticsPage(props: {
               testID="settings.diagnostics.collect.button"
               variant="outline"
               size="xs"
-              disabled={!transportAvailable() || opLocked() || props.ctx.caps().missingMethod("diagnostics.collect")}
+              disabled={!transportAvailable() || props.ctx.caps().readOnly || opLocked() || props.ctx.caps().missingMethod("diagnostics.collect")}
               onPress={() => void runAction(() => controller().collect())}
             >
               {props.ctx.copy().diagnostics.exportAction}
@@ -490,14 +490,14 @@ export function SnapShotsPage(props: {
               disabled={!canWrite()}
               items={[
                 { value: "both-shift-keys", title: tr("Both Shift keys") },
-                { value: "modifier-pair:option", title: tr("Double Alt / Option") },
+                { value: "modifier-pair:alt", title: tr("Double Alt / Option") },
                 { value: "custom", title: tr("Cmd + Shift + Key") },
               ]}
               onChange={(e) => {
                 let nextShortcut: WorkbenchSnapShotShortcut;
                 if (e.value === "both-shift-keys") {
                   nextShortcut = { kind: "both-shift-keys" };
-                } else if (e.value === "modifier-pair:option") {
+                } else if (e.value === "modifier-pair:alt") {
                   nextShortcut = { kind: "modifier-pair", modifier: "alt" };
                 } else {
                   nextShortcut = {

@@ -392,7 +392,7 @@ export function HooksPage(props: { ctx: SharedSettingsPageContext }) {
         locale={props.ctx.locale}
         localError={errorText}
         localNotice={noticeText}
-        canCheckReceipt={false}
+        canCheckReceipt={true}
       />
 
       {() =>

@@ -185,6 +185,37 @@ test("Slice 5A UI: Hooks ordering, local draft, and uninjected relaunch degradat
   await app.waitFor("id:settings.hooks.ctrl.notice");
 });
 
+test("Feedback follows opted_in while trajectory remains enabled", async () => {
+  const app = await open("./visual/ProdSettingsSlice5ATrajectoryApp.tsx", {
+    platform: "macos", width: 1120, height: 860, colorScheme: "dark",
+  });
+  await app.waitFor("id:settings.trajectory.row.entry-0");
+  const id = "id:settings.trajectory.feedback.switch";
+  const trajectory = "id:settings.trajectory.enabled.switch";
+  expect(app.accessibility(trajectory)?.checked).toBe("true");
+  expect(app.accessibility(id)?.checked).toBe("false");
+  await app.press(id);
+  await app.waitUntil(() => app.accessibility(id)?.checked === "true");
+  await app.press(id);
+  await app.waitUntil(() => app.accessibility(id)?.checked === "false");
+  expect(app.accessibility(trajectory)?.checked).toBe("true");
+});
+
+test("Mobile renders and revokes remote grants and approves pending peers via remoteControl", async () => {
+  const app = await open("./visual/ProdSettingsSlice5AMobileDiagApp.tsx", {
+    platform: "macos", width: 1120, height: 860, colorScheme: "light",
+  });
+  await app.waitFor("id:settings.page.mobile");
+  const revoke = "id:settings.mobile.revoke.dev-iphone-1";
+  const approve = "id:settings.mobile.approve.req-ipad-1";
+  await app.waitFor(revoke);
+  expect(app.texts().includes("iPhone 16 Pro")).toBe(true);
+  await app.press(revoke);
+  await app.waitFor(revoke, { state: "gone" });
+  await app.press(approve);
+  await app.waitFor(approve, { state: "gone" });
+});
+
 test("Slice 5A UI: Trajectory 15-row pagination and retry upload", async () => {
   const app = await open("./visual/ProdSettingsSlice5ATrajectoryApp.tsx", {
     platform: "macos",

@@ -98,10 +98,12 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
   let cloudBaseUrl = String(fx.Cloud.values.baseURL);
   let cloudTokenConfigured = Boolean(fx.Cloud.values.tokenConfigured);
 
-  let trajectoryStatus: Record<string, unknown> = clone(
-    fx.Trajectory.values.status as Record<string, unknown>,
-  );
-  let feedbackEnabled = true;
+  const trajectoryStatus: Record<string, unknown> = {
+    ...clone(fx.Trajectory.values.status),
+    enabled: true,
+    state: "ready",
+  };
+  let optedIn = false;
 
   let worktreeListing: Record<string, unknown> = clone(
     fx.Worktree.values.listing as Record<string, unknown>,
@@ -134,10 +136,11 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
     ...(fx.Mobile.values.gateway as Record<string, unknown>),
     enabled: true,
     connected: true,
-    devices: [
-      { deviceId: "dev-iphone-1", name: "iPhone 16 Pro", status: "connected" },
+    devices: [],
+    deviceGrants: [
+      { devicePeerId: "dev-iphone-1", displayName: "iPhone 16 Pro", status: "active", online: true, revision: 2 },
     ],
-    pending: [{ requestId: "req-ipad-1", name: "iPad Air" }],
+    pending: [{ id: "req-ipad-1", name: "iPad Air" }],
   };
   const botsState: Record<string, unknown> = clone(
     fx.Mobile.values.bots as Record<string, unknown>,
@@ -328,11 +331,11 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
         return accepted(method, commandId, clone(trajectoryStatus));
       }
       if (method === "feedback.read") {
-        return { enabled: feedbackEnabled };
+        return { enabled: trajectoryStatus.enabled, opted_in: optedIn };
       }
       if (method === "feedback.command") {
-        feedbackEnabled = Boolean(params.enabled);
-        return accepted(method, commandId, { enabled: feedbackEnabled });
+        optedIn = Boolean(params.enabled);
+        return accepted(method, commandId, { enabled: trajectoryStatus.enabled, opted_in: optedIn });
       }
       if (method === "remote.read") {
         return clone(fx.Mobile.values.remote);
@@ -473,6 +476,10 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
           };
         }
         if (cmd === "remoteControl") {
+          if (req.operation === "revoke" && req.id === "dev-iphone-1") mobileGateway.deviceGrants = [];
+          if (req.operation === "approve" && req.id === "req-ipad-1" &&
+              JSON.stringify(req.projects) === '["project"]' && req.preset === "Observer" && !req.manage)
+            mobileGateway.pending = [];
           if (req.operation === "pair") {
             return {
               payload: "areal-pair://transient-invite-token-999",

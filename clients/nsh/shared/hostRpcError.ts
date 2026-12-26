@@ -42,3 +42,43 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
+
+const settledRejectionCodes = new Set([
+  "FORBIDDEN",
+  "CONFLICT",
+  "REVISION_CONFLICT",
+  "TARGET_CHANGED",
+  "RESOURCE_UNAVAILABLE",
+  "COMMAND_FAILED",
+  "INVALID_PARAMS",
+  "NOT_FOUND",
+  "PROFILE_NOT_SUPPORTED",
+  "UNSUPPORTED_PROFILE",
+  "INPUT_LIMIT_EXCEEDED",
+  "PROVIDER_CREDENTIAL_REQUIRED",
+  "MODEL_CREDENTIAL_UNAVAILABLE",
+  "CREDENTIAL_UNAVAILABLE",
+  "VALIDATION_ERROR",
+  "LIMIT_EXCEEDED",
+  "INVALID_STATE",
+]);
+
+export function settledReceiptError(error: unknown, commandId: string): error is ReturnType<typeof hostRpcError> {
+  const failure = error as Partial<ReturnType<typeof hostRpcError>> | undefined;
+  return failure?.rpcError === true && failure.submissionUnknown !== true &&
+    (failure.commandId === undefined || failure.commandId === commandId) &&
+    typeof failure.code === "string" && settledRejectionCodes.has(failure.code);
+}
+
+// Unix 控制桥只抛出 Host 的错误码。仅识别明确拒绝，断连和未决操作不能释锁。
+const localRejections = new Set([
+  ...settledRejectionCodes, "generationMismatch", "invalidRequest",
+  "revisionConflict", "requestConflict", "sourceNotFound", "methodNotFound",
+  "credentialInvalid", "accountChanged", "invalidRemoteSecrets", "nativeGatewayRequired",
+]);
+
+export function localSettingsError(method: string, params: Record<string, unknown>, error: unknown) {
+  const code = error instanceof Error ? error.message : error;
+  if (typeof code !== "string" || !localRejections.has(code)) return error;
+  return hostRpcError(method, { code, commandId: params.requestId, submissionUnknown: false });
+}

@@ -93,6 +93,10 @@ fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
     let auth = dir.join("auth.json");
     let mut path = dir.join("control.sock");
     if path.as_os_str().as_encoded_bytes().len() >= 104 {
+        let fallback = fs::symlink_metadata(format!("/tmp/areal-{}", unsafe { libc::geteuid() }))?;
+        if !fallback.is_dir() || !private(&fallback) {
+            return Err("unsafe socket directory".into());
+        }
         path = PathBuf::from(format!(
             "/tmp/areal-{}/{:x}.sock",
             unsafe { libc::geteuid() },

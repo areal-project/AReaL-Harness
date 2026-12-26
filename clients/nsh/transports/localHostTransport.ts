@@ -2,7 +2,7 @@ import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../
 import { validateSideDesktopCommand } from "../features/side/command";
 import { terminalWindow } from "./windowTerminal";
 import { nativeGateway, desktopEvents, type ShellSettings } from "./nativeDesktop";
-import { hostRpcError, isPlainRecord, preDispatchError } from "../shared/hostRpcError";
+import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, settledReceiptError } from "../shared/hostRpcError";
 export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "../shared/hostRpcError";
 import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
@@ -281,6 +281,18 @@ type OpenResult = OpenSessionResult["identity"] & {
   snapshot: OpenSessionResult["snapshot"];
   access?: OpenSessionResult["access"];
 };
+export async function callLocalSettings(
+  hostId: string, generation: string, connectionId: string, method: string, params: Fields,
+) {
+  let raw: string;
+  try {
+    raw = await SessionBridge.localSettings(hostId, generation, connectionId, method, JSON.stringify(params));
+  } catch (error) {
+    throw localSettingsError(method, params, error);
+  }
+  return JSON.parse(raw);
+}
+
 /** 每个连接独立持有等待队列；重连只重新协商和订阅，不重放请求。 */
 export function createOrdinaryHostWsAdapter(
   bootstrap: () => LocalTicket | Promise<LocalTicket>,
@@ -300,6 +312,7 @@ export function createOrdinaryHostWsAdapter(
 } {
   const lifecycle = options?.lifecycle ?? SessionBridge;
   const stopClock = options?.stopClock ?? globalThis;
+  let eventsTimer: ReturnType<typeof setTimeout> | undefined;
   let stopMonitor: ReturnType<typeof hostStopMonitor> | undefined;
   let stopListener: ((state: string) => void) | undefined;
   const rpcTimeoutMs = options?.rpcTimeoutMs ?? 30000;
@@ -763,6 +776,7 @@ export function createOrdinaryHostWsAdapter(
         timedOutWatchRequests.clear();
         for (const waiter of pending.values()) waiter.reject(Error("Host disconnected"));
         if (socket === ws) {
+          clearTimeout(eventsTimer);
           stopMonitor?.dispose();
           stopMonitor = undefined;
           remember();
@@ -1008,11 +1022,11 @@ export function createOrdinaryHostWsAdapter(
           if (closed || socket !== ws) return;
           try {
             await accept(await localCall("native.events"));
-            if (!closed && socket === ws) setTimeout(poll, 350);
+            if (!closed && socket === ws) eventsTimer = setTimeout(poll, 350);
           } catch (error) {
             if (!closed && socket === ws) {
               options?.onNotice?.(String(error));
-              await ws.close();
+              await ws.close().catch(() => {});
             }
           }
         };
@@ -1400,24 +1414,6 @@ export function createOrdinaryHostWsAdapter(
       ) {
         return { status: "stillUnknown" };
       }
-      const settledRejectionCodes = new Set([
-        "CONFLICT",
-        "REVISION_CONFLICT",
-        "TARGET_CHANGED",
-        "RESOURCE_UNAVAILABLE",
-        "COMMAND_FAILED",
-        "INVALID_PARAMS",
-        "NOT_FOUND",
-        "PROFILE_NOT_SUPPORTED",
-        "UNSUPPORTED_PROFILE",
-        "INPUT_LIMIT_EXCEEDED",
-        "PROVIDER_CREDENTIAL_REQUIRED",
-        "MODEL_CREDENTIAL_UNAVAILABLE",
-        "CREDENTIAL_UNAVAILABLE",
-        "VALIDATION_ERROR",
-        "LIMIT_EXCEEDED",
-        "INVALID_STATE",
-      ]);
       try {
         // 工作台写命令回执仅经受信任父连接以无 context 的 command.read 核对，绝不开放给限域 WebView。
         const res = await active.rpc<Record<string, unknown>>("command.read", { commandId });
@@ -1453,23 +1449,8 @@ export function createOrdinaryHostWsAdapter(
       } catch (error) {
         // Host 对已结算拒绝的 workbench command.read 以结构化 RPC error 返回（workbench_route.rs:531-548）；
         // 传输断开、超时或暂态错误绝不误判为拒绝。
-        const failure = error as {
-          rpcError?: boolean;
-          code?: string;
-          rpcMessage?: string;
-          submissionUnknown?: boolean;
-        };
-        if (
-          failure?.rpcError === true &&
-          failure.submissionUnknown !== true &&
-          typeof failure.code === "string" &&
-          settledRejectionCodes.has(failure.code)
-        ) {
-          return {
-            status: "rejected",
-            code: failure.code,
-            message: failure.rpcMessage ?? failure.code,
-          };
+        if (settledReceiptError(error, commandId)) {
+          return { status: "rejected", code: error.code, message: error.rpcMessage ?? error.code };
         }
         return { status: "stillUnknown" };
       }
@@ -1672,7 +1653,15 @@ export function createOrdinaryHostWsAdapter(
       const active = current && await current;
       if (!active || closed || socket !== active.ws || active.connectionId!==connectionId ||
           !authority?.nativeDesktop || !active.scopes.includes("manage")) throw preDispatchError("Native receipt unavailable");
-      const result=await active.native.read<Fields|null>("native.receipt",{commandId:requireLowerUuid(commandId,"commandId")});
+      requireLowerUuid(commandId, "commandId");
+      let result: Fields | null;
+      try {
+        result = await active.native.read<Fields | null>("native.receipt", { commandId });
+      } catch (error) {
+        if (!closed && socket === active.ws && settledReceiptError(error, commandId))
+          return { status: "rejected", code: error.code, message: error.rpcMessage ?? error.code };
+        return { status: "stillUnknown" };
+      }
       if (closed || socket!==active.ws || result?.commandId!==commandId || result.method!==method ||
           result.submissionUnknown!==false)return {status:"stillUnknown"};
       if(result.admissionState==="rejected")return {status:"rejected"};
@@ -1771,9 +1760,9 @@ export function createOrdinaryHostWsAdapter(
       if (!active || closed || socket !== active.ws || connectionId !== active.connectionId ||
           authority?.principal !== "local-desktop" ||
           !active.scopes.includes("manage")) throw preDispatchError("Local settings unavailable");
-      const raw = await SessionBridge.localSettings(authority.hostId, active.generation, connectionId, method, JSON.stringify(params));
+      const value = await callLocalSettings(authority.hostId, active.generation, connectionId, method, params);
       if (closed || socket !== active.ws) throw Error("Host connection changed");
-      return JSON.parse(raw);
+      return value;
     },
     // resources 没有 requestId，manage 的插件操作返回 Core 原始结果，不能套用普通写回执。
     // 命令与操作必须成对穷举校验，未知命令或错配组合一律在本地拒绝（notDispatched=true，零派发）。
@@ -2595,6 +2584,7 @@ export function createOrdinaryHostWsAdapter(
     },
     close() {
       if (closed) return;
+      clearTimeout(eventsTimer);
       stopMonitor?.dispose();
       stopMonitor = undefined;
       detach();

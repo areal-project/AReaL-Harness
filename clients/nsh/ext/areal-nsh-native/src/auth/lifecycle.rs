@@ -2,19 +2,16 @@
 use super::*;
 use std::{
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
-#[derive(Default)]
-struct ClientState {
-    attached: bool,
-    quitting: bool,
-}
-static STATE: Mutex<ClientState> = Mutex::new(ClientState {
-    attached: false,
-    quitting: false,
-});
+// 附着和换代仍须串行，退出标记不能被 CLI 子进程阻塞。
+static ATTACHED: Mutex<bool> = Mutex::new(false);
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 fn cli() -> Result<Command> {
     let exe = env::current_exe()?;
@@ -93,14 +90,14 @@ fn packaged_digest() -> Option<String> {
 }
 
 pub(super) fn endpoint() -> Result<Value> {
-    let mut state = STATE.lock().map_err(|_| "lifecycle")?;
-    if state.quitting {
+    let mut attached = ATTACHED.lock().map_err(|_| "lifecycle")?;
+    if QUITTING.load(Ordering::Acquire) {
         return Err("quitting".into());
     }
     let mut ep = match control() {
         Ok(ep) => ep,
         Err(error)
-            if state.attached
+            if *attached
                 || !error.downcast_ref::<std::io::Error>().is_some_and(|io| {
                     matches!(
                         io.kind(),
@@ -110,9 +107,10 @@ pub(super) fn endpoint() -> Result<Value> {
         {
             return Err(error);
         }
+        Err(_) if QUITTING.load(Ordering::Acquire) => return Err("quitting".into()),
         Err(_) => ensure()?,
     };
-    state.attached = true;
+    *attached = true;
     ep["restartAvailable"] = json!(false);
     if ep["ownerKind"] == "standalone_or_nsh_owned"
         && supports_stop(&ep["localCapabilities"])
@@ -170,9 +168,9 @@ fn stop_diagnostic(receipt: &Value) -> Option<String> {
 }
 
 fn restart(request: &str, host: &str, generation: &str) -> Result<String> {
-    let state = STATE.lock().map_err(|_| "lifecycle")?;
+    let _guard = ATTACHED.lock().map_err(|_| "lifecycle")?;
     let original = control()?;
-    if state.quitting
+    if QUITTING.load(Ordering::Acquire)
         || original["ownerKind"] != "standalone_or_nsh_owned"
         || !supports_stop(&original["localCapabilities"])
     {
@@ -204,6 +202,9 @@ fn restart(request: &str, host: &str, generation: &str) -> Result<String> {
         }
         return Err("Unconfirmed stop".into());
     }
+    if QUITTING.load(Ordering::Acquire) {
+        return Ok("detached".into());
+    }
     let ep = ensure()?;
     if ep["hostId"] != host
         || ep["generation"] == generation
@@ -226,7 +227,8 @@ fn stopped(result: &Value, request: &str, host: &str, generation: &str) -> bool 
 }
 
 pub(crate) async fn quit(_request: String) -> bool {
-    STATE.lock().map(|mut state| state.quitting = true).is_ok()
+    QUITTING.store(true, Ordering::Release);
+    true
 }
 
 pub(crate) async fn restart_when_idle(request: String, host: String, generation: String) -> String {

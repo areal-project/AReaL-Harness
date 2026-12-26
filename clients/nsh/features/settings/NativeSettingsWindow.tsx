@@ -596,7 +596,9 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                     return <TrajectoryPage ctx={sharedCtx} />;
                   }
                   if (page === "mobile") {
-                    return <MobilePage ctx={sharedCtx} />;
+                    return <MobilePage ctx={sharedCtx} activeProject={() =>
+                      props.snapshot.projects.find(p => p.projectId === props.snapshot.activeTarget?.projectId)
+                    } />;
                   }
                   if (page === "labs") {
                     return <LabsPage ctx={sharedCtx} />;

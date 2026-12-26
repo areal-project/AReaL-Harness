@@ -1,5 +1,6 @@
 import { expect, open, test, type LayoutTreeNode } from "nsh/test";
 import {
+  catalogSupportsGoals,
   canInlineEditQueueItem,
   composeFinalMessageText,
   computeModeRestrictions,
@@ -12,6 +13,7 @@ import {
   queueItemPreviewText,
   replaceTriggerRange,
 } from "../features/chat/composer/uiHelpers";
+import { makeComposerCatalog } from "./visual/composerFixtures";
 import { triggerAt } from "../features/chat/composer/catalog";
 
 test("composer uiHelpers enforce mode restrictions, trigger replacement and lossless paste merge", () => {
@@ -421,6 +423,48 @@ test("A draft without available models explains why Send is blocked", async () =
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
   expect(app.count("id:draft.sendBlock")).toBe(1);
 });
+
+test("Persisted catalogs leave Goal availability undecided until activation", () => {
+  const catalog = makeComposerCatalog({ goals: false });
+  expect(catalogSupportsGoals(catalog)).toBe(false);
+  expect(catalogSupportsGoals({ ...catalog, features: undefined })).toBe(undefined);
+});
+
+for (const action of ["goal", "plan", "approve", "permission", "quote"]) {
+  test("Cold persisted composer activates before " + action, async () => {
+    const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 900 });
+    await app.press("id:probe.archive.catalog");
+    if (action === "approve") await app.press("id:probe.archive.plan");
+    await app.press("id:probe.mode.persisted");
+    await app.waitFor("id:composer.modelMenu");
+    expect(app.texts().includes("activated")).toBe(false);
+    if (action === "permission") {
+      await app.press("id:composer.permissionMenu");
+      await app.press("id:composer.permission.autoReview");
+    } else if (action === "approve") {
+      await app.waitFor("id:composer.planApprove");
+      await app.press("id:composer.planApprove");
+    } else {
+      if (action === "quote") {
+        await app.press("id:probe.archive.quote");
+        await app.press("id:chat.quote.toComposer");
+        await app.waitFor("id:chat.quote.references");
+      } else {
+        await app.press("id:composer.modeMenu");
+        const item = "id:composer.mode." + action + "Toggle";
+        expect(app.accessibility(item)?.disabled).toBe(false);
+        await app.press(item);
+      }
+      if (action !== "plan") {
+        await app.type("id:composer.input", "message");
+        await app.press("id:composer.send");
+      }
+    }
+    const expected = action === "goal" ? "goalCreate" : action === "quote" ? "quoted"
+      : action === "approve" ? "configure | sent" : "configure";
+    await app.waitUntil(() => app.texts().includes("activated | " + expected));
+  });
+}
 
 test("Explicit catalog retry activates a persisted project and binds the live owner", async () => {
   const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });

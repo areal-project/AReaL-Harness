@@ -4,6 +4,7 @@ import { Badge, Button, Input, Switch } from "nsh-longbridge";
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
 import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { createLabsController, createMobileController } from "../controls";
+import type { NativeSettingsProjectItem } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import {
   ControllerOperationBar,
@@ -15,8 +16,10 @@ type GatewaySnapshot = {
   enabled?: boolean;
   connected?: boolean;
   directEnabled?: boolean;
-  devices?: Array<{ deviceId?: string; id?: string; name?: string; status?: string }>;
-  pending?: Array<{ requestId?: string; deviceId?: string; name?: string }>;
+  deviceGrants?: Array<{
+    devicePeerId: string; displayName?: string; status: string; online: boolean; revision: number;
+  }>;
+  pending?: Array<{ id?: string; requestId?: string; name?: string }>;
   network?: { kind?: string; publicOrigin?: string; phoneAccess?: string };
 };
 
@@ -27,7 +30,10 @@ type BotsSnapshot = {
   streamState?: { phase?: string; error?: string };
 };
 
-export function MobilePage(props: { ctx: SharedSettingsPageContext }) {
+export function MobilePage(props: {
+  ctx: SharedSettingsPageContext;
+  activeProject: () => NativeSettingsProjectItem | undefined;
+}) {
   const { controller, snapshot, transportAvailable } = useScopedController({
     resolve: () => buildSettingsContext(props.ctx),
     create: createMobileController,
@@ -241,12 +247,14 @@ export function MobilePage(props: { ctx: SharedSettingsPageContext }) {
 
       <SettingsGroup title={props.ctx.copy().mobile.devicesGroup}>
         {() => {
-          const pending = gateway().pending ?? [];
+          const pending = (gateway().pending ?? []).map(req => ({ ...req, id: req.id || req.requestId }));
+          const project = props.activeProject();
+          const projectId = project?.projectId;
           const paired = [
-            ...(gateway().devices ?? []).map((d) => ({
-              id: d.deviceId || d.id || "device",
-              label: d.name || d.deviceId || d.id || tr("Device"),
-              sub: d.status || "paired",
+            ...(gateway().deviceGrants ?? []).filter(d => d.devicePeerId && d.status !== "revoked").map((d) => ({
+              id: d.devicePeerId,
+              label: d.displayName || d.devicePeerId,
+              sub: [d.status, d.online ? "online" : "offline"].join(", "),
               viaWeb: false,
             })),
             ...webDevices().map((d) => ({
@@ -263,25 +271,23 @@ export function MobilePage(props: { ctx: SharedSettingsPageContext }) {
             <View>
               {pending.map((req, idx) => (
                 <SettingsRow
-                  testID={`settings.mobile.pending.${req.requestId || idx}`}
+                  testID={`settings.mobile.pending.${req.id || idx}`}
                   divider={idx > 0}
                   title={req.name || tr("Pending device")}
+                  description={projectId ? tr("Observer access to {0}", project?.name || projectId) : tr("Select a project to approve pairing.")}
                   control={
                     <Button
-                      testID={`settings.mobile.approve.${req.requestId || idx}`}
+                      testID={`settings.mobile.approve.${req.id || idx}`}
                       variant="default"
                       size="xs"
-                      disabled={!canWrite() || !req.requestId}
-                      onPress={() =>
-                        void runAction(() =>
-                          localAvailable()
-                            ? controller().approve({ requestId: req.requestId! })
-                            : controller().control({
-                                operation: "approve",
-                                id: req.requestId!,
-                              }),
-                        )
-                      }
+                      disabled={!canWrite() || !req.id || !projectId}
+                      onPress={() => {
+                        const id = req.id;
+                        if (!id || !projectId || projectId !== props.activeProject()?.projectId) return;
+                        void runAction(() => controller().control({
+                          operation: "approve", id, projects: [projectId], preset: "Observer",
+                        }));
+                      }}
                     >
                       {props.ctx.copy().mobile.approve}
                     </Button>

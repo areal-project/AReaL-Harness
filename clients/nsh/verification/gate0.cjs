@@ -161,8 +161,10 @@ async function main(mode = "desktop") {
         "fixture",
     );
     if (update) {
-        const current = join(root, "lib/areal/0.1.38-macos-arm64/bin"),
-            future = join(root, "lib/areal/0.1.39-macos-arm64");
+        const arch = process.arch === "x64" ? "x86_64" : process.arch;
+        const suffix = (process.platform === "darwin" ? "macos" : process.platform) + "-" + arch;
+        const current = join(root, `lib/areal/0.1.38-${suffix}/bin`),
+            future = join(root, `lib/areal/0.1.39-${suffix}`);
         await fs.mkdir(current, { recursive: true });
         await fs.mkdir(join(root, "bin"));
         env.AREAL_CORE_BIN = join(current, "areal");
@@ -183,7 +185,7 @@ async function main(mode = "desktop") {
             JSON.stringify({
                 manifestVersion: 1,
                 productVersion: "areal 0.1.39",
-                platform: "darwin/arm64",
+                platform: `${process.platform}/${arch}`,
                 files,
             }),
         );
@@ -441,6 +443,14 @@ async function main(mode = "desktop") {
             }
             throw Error("Missing expected state");
         };
+        const staleId = uid();
+        await assert.rejects(
+            app.localSettings("subscription.command", {
+                expectedGeneration: uid(), requestId: staleId,
+            }, connectionId),
+            { code: "generationMismatch", rpcError: true, submissionUnknown: false, commandId: staleId },
+        );
+        console.log("PASS Unix settings stale generation rejection");
         const snapshot = await app.localSettings(
             "lifecycle.read",
             { operation: "snapshot" },

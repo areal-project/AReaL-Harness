@@ -10,20 +10,42 @@ unsafe extern "C" {
     fn proc_pidpath(pid: libc::c_int, buffer: *mut libc::c_void, buffersize: u32) -> libc::c_int;
 }
 
-#[cfg(target_os = "macos")]
-fn live_process_paths() -> Vec<(u32, PathBuf)> {
-    // 预留裕量，避免进程数短时增长导致截断。
-    let mut cap = unsafe { proc_listallpids(std::ptr::null_mut(), 0) }.max(256) as usize + 64;
-    let mut pids = vec![0i32; cap];
-    let byte_len = (cap * std::mem::size_of::<i32>()) as libc::c_int;
-    let count = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), byte_len) };
-    if count <= 0 {
-        return Vec::new();
+#[cfg(any(target_os = "macos", test))]
+fn list_pids(mut list: impl FnMut(&mut [i32]) -> i32) -> Result<Vec<i32>, String> {
+    let size = list(&mut []);
+    if size <= 0 {
+        return Err("Process count unavailable".into());
     }
-    cap = (count as usize).min(pids.len());
+    let mut capacity = size as usize + 64;
+    // 两次系统调用之间进程表可能增长。满缓冲区无法证明扫描完整。
+    while capacity <= 1 << 20 {
+        let mut pids = vec![0; capacity];
+        let count = list(&mut pids);
+        if count <= 0 {
+            return Err("Process list unavailable".into());
+        }
+        if (count as usize) < capacity {
+            pids.truncate(count as usize);
+            return Ok(pids);
+        }
+        capacity *= 2;
+    }
+    Err("Incomplete process list".into())
+}
+
+#[cfg(target_os = "macos")]
+fn live_process_paths() -> Result<Vec<(u32, PathBuf)>, String> {
+    let pids = list_pids(|buffer| {
+        let ptr = if buffer.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            buffer.as_mut_ptr().cast()
+        };
+        unsafe { proc_listallpids(ptr, std::mem::size_of_val(buffer) as libc::c_int) }
+    })?;
     let mut buf = [0u8; 4096];
-    let mut out = Vec::with_capacity(cap);
-    for &pid in &pids[..cap] {
+    let mut out = Vec::with_capacity(pids.len());
+    for pid in pids {
         if pid <= 0 {
             continue;
         }
@@ -33,12 +55,12 @@ fn live_process_paths() -> Vec<(u32, PathBuf)> {
             out.push((pid as u32, PathBuf::from(s)));
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn live_process_paths() -> Vec<(u32, PathBuf)> {
-    Vec::new()
+fn live_process_paths() -> Result<Vec<(u32, PathBuf)>, String> {
+    Err("Process scan unsupported".into())
 }
 
 fn find_holders(bundle: &Path, self_pid: u32, entries: &[(u32, PathBuf)]) -> Vec<(u32, String)> {
@@ -55,7 +77,7 @@ pub(crate) fn check_bundle_holders(bundle_path: &str) -> Result<String, String> 
         return Err("Bundle path must be absolute".into());
     }
     let target = raw.canonicalize().unwrap_or_else(|_| raw.to_path_buf());
-    let entries = live_process_paths();
+    let entries = live_process_paths()?;
     let holders = find_holders(&target, std::process::id(), &entries);
     let list: Vec<_> = holders
         .iter()
@@ -131,6 +153,34 @@ mod tests {
     }
 
     #[test]
+    fn process_scan_retries_full_buffers_and_rejects_failed_reads() {
+        assert!(list_pids(|_| -1).is_err());
+        assert!(list_pids(|buffer| if buffer.is_empty() { 1 } else { 0 }).is_err());
+        let mut sizes = Vec::new();
+        let pids = list_pids(|buffer| {
+            sizes.push(buffer.len());
+            match sizes.len() {
+                1 => 1,
+                2 => buffer.len() as i32,
+                _ => {
+                    buffer[0] = 42;
+                    1
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(pids, [42]);
+        assert!(sizes[2] > sizes[1]);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn unsupported_scan_does_not_clear_bundle() {
+        assert!(check_bundle_holders("/tmp/example.app").is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn check_bundle_holders_rejects_relative_path_and_resolves_live_process() {
         assert!(check_bundle_holders("relative/path.app").is_err());
         let exe = std::env::current_exe().unwrap();
@@ -149,7 +199,7 @@ mod tests {
         );
         #[cfg(target_os = "macos")]
         {
-            let live = live_process_paths();
+            let live = live_process_paths().unwrap();
             assert!(live.iter().any(|(pid, _)| *pid == std::process::id()));
         }
     }

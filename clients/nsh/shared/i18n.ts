@@ -237,6 +237,8 @@ const zhCN = {
   "No models available.": "暂无可用模型。",
   "Could not complete this operation.": "未能完成此操作。",
   "Select a project to start a conversation.": "请选择一个项目以开始会话。",
+  "Select a project to approve pairing.": "请选择一个项目以批准配对。",
+  "Observer access to {0}": "授予 {0} 的观察者权限",
   "Open project": "打开项目",
   "Projects": "项目",
   "Open a project to get started": "打开项目以开始",

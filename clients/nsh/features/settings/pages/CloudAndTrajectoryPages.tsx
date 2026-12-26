@@ -221,7 +221,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
   const statusObj = () =>
     (snapshot().values.status as TrajectoryStatusObj | undefined) ?? {};
   const feedbackObj = () =>
-    (snapshot().values.feedback as { enabled?: boolean } | undefined) ?? {};
+    (snapshot().values.feedback as { opted_in?: boolean } | undefined) ?? {};
   const rows = () => ((snapshot().values.rows as TrajectoryRecord[] | undefined) ?? []);
   const page = () => Number(snapshot().values.page ?? 1);
   const pages = () => Number(snapshot().values.pages ?? 1);
@@ -286,7 +286,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
             <Switch
               testID="settings.trajectory.feedback.switch"
               size="sm"
-              checked={feedbackObj().enabled === true}
+              checked={feedbackObj().opted_in === true}
               disabled={!canWrite("feedback.command")}
               accessibilityLabel={props.ctx.copy().trajectory.feedbackTitle}
               onChange={(e) => void runAction(() => controller().setFeedback(e.checked))}

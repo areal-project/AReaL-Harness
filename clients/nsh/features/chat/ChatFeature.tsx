@@ -1233,19 +1233,27 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
   };
 
+  const liveConfiguration = async (revision: number) => {
+    const current = await liveComposer();
+    const config = effectiveConfig();
+    if (disposed || current !== stageAComposer || config?.revision !== revision)
+      throw Error("Configuration changed");
+    return { current, config };
+  };
+
   const handlePermissionSelect = (preset: Permission) => {
     const ctrl = stageAComposer;
     const cfg = effectiveConfig();
     if (!ctrl || !cfg || configuring() || submissionPending()) return;
-    const menu = permissionMenu(
-      currentCatalog()?.features,
-      cfg,
-      cfg.readOnly === true && !isPlan(cfg),
-    );
     configuring.set(true);
     error.set("");
-    void ctrl
-      .permission(cfg, preset, menu, prefs)
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => {
+        const menu = permissionMenu(
+          currentCatalog()?.features, config, config.readOnly === true && !isPlan(config),
+        );
+        return current.permission(config, preset, menu, prefs);
+      })
       .then(() => {
         if (!disposed) {
           openOverlay.set("none");
@@ -1270,8 +1278,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     configuring.set(true);
     error.set("");
     if (next) goalMode.set(false);
-    void ctrl
-      .plan(cfg, next)
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => current.plan(config, next))
       .then(() => {
         if (!disposed) void refreshInspect();
       })
@@ -1314,16 +1322,16 @@ export function ChatFeature(props: ChatFeatureProps) {
     const draftRev = workflow.currentDraftRevision();
     sending.set(true);
     error.set("");
-    void ctrl
-      .approve(
-        cfg,
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => current.approve(
+        config,
         {
           text: tr("Approve and execute the plan above."),
           attachments: [],
           draftRevision: draftRev,
         },
         () => workflow.currentDraftRevision(),
-      )
+      ))
       .then(() => {
         if (!disposed) {
           clearSubmittedDraft(draftRev);
@@ -1634,17 +1642,18 @@ export function ChatFeature(props: ChatFeatureProps) {
       const mode = overrideBusyMode ?? busyMode();
       sending.set(true);
       error.set("");
-      void stageAComposer
-        .send(
-          cfg.revision,
+      const files = attachments();
+      void liveConfiguration(cfg.revision)
+        .then(({ current, config }) => current.send(
+          config.revision,
           {
             text,
-            attachments: attachments(),
+            attachments: files,
             ...(hasQuotes ? { conversationQuotes: capturedQuotes!.conversationQuotes } : {}),
             draftRevision: draftRev,
           },
           activeTurn ? { turnId: activeTurn.id, mode } : undefined,
-        )
+        ))
         .then(() => {
           if (!disposed) {
             if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
