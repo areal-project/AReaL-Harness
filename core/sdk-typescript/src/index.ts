@@ -132,7 +132,8 @@ export async function servePlugin(options: PluginOptions): Promise<void> {
       throw new FsError("plugin files are limited to 32 KiB", "FS_NOT_REGULAR_FILE");
     const bytes = Buffer.from(String(value.dataBase64), "base64");
     const result = {
-      text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      // 插件用快照重建整个文件，解码时须将开头的 BOM 保留为 U+FEFF。
+      text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
       hash: String(value.sha256),
     };
     current.snapshots.set(path, result);
