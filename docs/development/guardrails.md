@@ -15,7 +15,7 @@
 | 仅改 CLI（可含 `docs/`）时保留 Verify、真实 `areal` 消费者及其构建依赖。混合代码、依赖清单、旅程命中和回退计划保留完整 GUI 检查。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` · `python3 -m unittest scripts.tests.test_ci_contracts -k test_cli_` |
 | 两种 macOS 分层都须验证 PR 比较基线及精确匹配 main 的强制队列，绕过名单须可见且为空，延期 ID 逐项显式记录，合并候选适用检查零延期 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/verification-evidence.py` · `python3 -m unittest scripts.tests.test_ci_contracts scripts.tests.test_verification` |
 | 层级依赖边界、纯 Rust `areal-client-core` 零 OS/IO 隔离（含 `std` 别名链与 Clippy 禁用）与 Renderer 禁止直连桌面桥接 | `scripts/check-architecture.py`、`clients/client-core/clippy.toml`、`vp check` `areal/no-renderer-desktop-bridge`（`pre-commit` / `pre-push` / CI） |
-| Host 协议 schema（含 `ConversationItemPatch` 互斥 `oneOf`）、生成物与桌面契约同步 | `make host-protocol-fast` / `make host-protocol-static`（`pre-commit` / CI） |
+| Host 协议 schema（含 `ConversationItemPatch` 互斥 `oneOf`）、生成物与桌面契约同步，核对原生方法、回环握手写方法与限域设置页面和操作 | `make host-protocol-fast` / `make host-protocol-static`（`pre-commit` / CI） |
 | 本地推送保留反向依赖。执行 CLI 测试前构建运行时，两种 runner 空命中回退整包，禁止零测试通过。混合改动在本地检查测试目标，Linux CI 仍执行原分片 | `scripts/check-changed.py` · `scripts/tests/test_check_changed.py` · `scripts/tests/test_ci_contracts.py` · `scripts/tests/test_git_hooks.py` |
 | Rust 异步状态机不超过 64 KiB（防 Linux 2 MiB debug 栈溢出） | `Cargo.toml` + `clippy.toml` `clippy::large_futures`（`make lint` / `pre-push` / CI `rust-lint`） |
 | Rust 禁止跨 `.await` 持有 `std` 锁或 `RefCell` 借用 | `Cargo.toml` `clippy::await_holding_lock` / `await_holding_refcell_ref`（`make lint` / `pre-push` / CI `rust-lint`） |

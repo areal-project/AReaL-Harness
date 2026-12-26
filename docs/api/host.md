@@ -617,6 +617,8 @@ Main 只在启动、连接断开和明确的生命周期操作时异步调用以
 
 限域设置握手与视图可选 `scopedSettingsCapabilities`，仅列页面和允许写操作，不授予权限。只读 `browser.provider.effective` 投影对应 `browserProviderEffective`，配置损坏时 configuredMode 为 null。缺少 `recoveryAction` 时仅展示诊断。原生桌面交互票据不增加设置写权限。
 
+限域 Settings 的请求和脱敏结果按 schema 的 `x-current.loopback.scopedSettings.methods` 查找。标为 `ScopedSettingsReadRequest` 的请求包含 `version`，其余沿用工作台的 Remote 封装并在回环传输时增加 `version: 1`。对普通工作台继续使用原方法的完整结果契约。
+
 ### 会话能力与模型摘要分页
 
 在 GUI hello 中分别请求 `sessionCapabilitiesV1` 和 `modelsCatalogV1`，按本连接返回的 `negotiatedCapabilities` 启用。回环沿用 `gui-write-v1` 的项目查询通道，远程在 `readMethods` 公布分页。旧连接保持原方法表、响应与 `project.models` 预算（菜单 128 KiB，完整响应保留 4096 字节帧余量）。

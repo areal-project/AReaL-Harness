@@ -13874,7 +13874,21 @@
               "browser.runtime.import",
               "browser.runtime.cancel",
               "browser.runtime.prune",
-              "project.models.page"
+              "project.models.page",
+              "project.activate",
+              "schedules.list",
+              "schedules.read",
+              "schedules.runHistory",
+              "schedules.subscribe",
+              "schedules.unsubscribe",
+              "schedules.create",
+              "schedules.edit",
+              "schedules.pause",
+              "schedules.resume",
+              "schedules.runNow",
+              "schedules.stop",
+              "schedules.delete",
+              "schedules.receipt"
             ]
           }
         },
@@ -14215,7 +14229,7 @@
               "minLength": 1
             },
             "error": {
-              "$ref": "#/$defs/ReadError"
+              "$ref": "#/$defs/LoopbackError"
             }
           },
           "required": [
@@ -64650,13 +64664,31 @@
           "type": "string",
           "minLength": 1
         },
-        "threadId": {
-          "type": "string",
-          "minLength": 1
-        },
         "requestId": {
           "type": "string",
           "format": "uuid"
+        },
+        "logicalProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "firstInput": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "x-maxUtf8Bytes": 65536
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -64665,7 +64697,7 @@
         "requestId",
         "sourceThreadId"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "NativeSideCreateRequest": {
       "type": "object",
@@ -64718,10 +64750,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceThreadId": {
-          "type": "string",
-          "minLength": 1
-        },
         "threadId": {
           "type": "string",
           "minLength": 1
@@ -64729,6 +64757,14 @@
         "requestId": {
           "type": "string",
           "format": "uuid"
+        },
+        "logicalProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionProjectId": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -64737,7 +64773,7 @@
         "requestId",
         "threadId"
       ],
-      "additionalProperties": true
+      "additionalProperties": false
     },
     "NativeSideCloseRequest": {
       "type": "object",
@@ -66172,6 +66208,754 @@
           }
         }
       ]
+    },
+    "ScopedAnalyticsResult": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "number"
+        },
+        "today": {
+          "type": "string"
+        },
+        "yesterday": {
+          "type": "string"
+        },
+        "days": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "activeMs": {
+                "type": "number",
+                "minimum": 0
+              },
+              "tokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skillCalls": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "activeMs",
+              "tokens",
+              "skillCalls"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "activeMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "activeDays": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "streak": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "longestStreak": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "undatedTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reportedTurns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skillCalls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "undatedSkills": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "syncing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "since",
+        "today",
+        "yesterday",
+        "days",
+        "activeMs",
+        "activeDays",
+        "streak",
+        "longestStreak",
+        "tokens",
+        "undatedTokens",
+        "reportedTurns",
+        "skillCalls",
+        "undatedSkills",
+        "syncing"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedTrajectoryStatus": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "disabled",
+            "ready",
+            "degraded",
+            "invalid"
+          ]
+        },
+        "worker_running": {
+          "type": "boolean"
+        },
+        "queue": {
+          "type": "object",
+          "properties": {
+            "pending": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uploading": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uploaded": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "evicted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dropped_memory": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dropped_oversize": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "pending",
+            "uploading",
+            "failed",
+            "uploaded",
+            "evicted",
+            "bytes",
+            "max_bytes",
+            "dropped_memory",
+            "dropped_oversize"
+          ],
+          "additionalProperties": false
+        },
+        "last_success_at": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config_revision": {
+          "type": "string"
+        },
+        "capture_apply_pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "state",
+        "worker_running",
+        "queue",
+        "last_success_at"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedProviderList": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "providerRevision": {
+          "type": "string"
+        },
+        "defaultModel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchProviderModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingApply": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "protocol": {
+                "type": "string"
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "enabled",
+              "models"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "providerRevision",
+        "defaultModel",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedProviderReceipt": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "providerRevision": {
+          "type": "string"
+        },
+        "defaultModel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchProviderModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingApply": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revision",
+        "providerRevision",
+        "defaultModel"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedWorktreeSettings": {
+      "type": "object",
+      "properties": {
+        "branchPrefix": {
+          "type": "string"
+        },
+        "fetchBeforeCreate": {
+          "type": "boolean"
+        },
+        "autoCleanup": {
+          "type": "boolean"
+        },
+        "keepCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "branchPrefix",
+        "fetchBeforeCreate",
+        "autoCleanup",
+        "keepCount"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedWorktreeResult": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currentBranch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings": {
+          "$ref": "#/$defs/ScopedWorktreeSettings"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "worktrees": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "branch": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "deleted": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ScopedPlugin": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedPluginsResult": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ScopedPlugin"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "data": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ScopedPlugin"
+              }
+            }
+          },
+          "required": [
+            "revision",
+            "data"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ScopedSkillsResult": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  },
+                  "available": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "revision",
+                  "available"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            },
+            "sizeBytes": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "revision",
+            "sizeBytes"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ScopedPluginsReadRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "plugins.read"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "sourceId": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "plugins",
+                "plugin",
+                "mcp"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sourceId",
+            "operation",
+            "projectId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedTrajectoryCommandResult": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "trajectory.command"
+        },
+        "admissionState": {
+          "type": "string",
+          "const": "accepted"
+        },
+        "submissionUnknown": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "$ref": "#/$defs/ScopedTrajectoryStatus"
+        }
+      },
+      "required": [
+        "commandId",
+        "method",
+        "admissionState",
+        "submissionUnknown"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedProviderCommandResult": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "providers.command"
+        },
+        "admissionState": {
+          "type": "string",
+          "const": "accepted"
+        },
+        "submissionUnknown": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "$ref": "#/$defs/ScopedProviderReceipt"
+        }
+      },
+      "required": [
+        "commandId",
+        "method",
+        "admissionState",
+        "submissionUnknown"
+      ],
+      "additionalProperties": false
+    },
+    "ScopedWorktreeCommandResult": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "worktree.command"
+        },
+        "admissionState": {
+          "type": "string",
+          "const": "accepted"
+        },
+        "submissionUnknown": {
+          "type": "boolean"
+        },
+        "receipt": {
+          "$ref": "#/$defs/ScopedWorktreeSettings"
+        }
+      },
+      "required": [
+        "commandId",
+        "method",
+        "admissionState",
+        "submissionUnknown"
+      ],
+      "additionalProperties": false
+    },
+    "LoopbackError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "diagnosticId": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "submissionUnknown": {
+          "type": "boolean"
+        },
+        "commandId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "coreCode": {
+          "type": "integer"
+        },
+        "coreError": {
+          "$ref": "#/$defs/NativeCoreObject"
+        },
+        "method": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "recoveryQueueFull",
+            "queryQueueFull",
+            "commandQueueFull",
+            "responseTooLarge"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
     }
   },
   "x-current": {
@@ -67609,6 +68393,91 @@
       }
     },
     "loopback": {
+      "scopedSettings": {
+        "pages": [
+          "general",
+          "appearance",
+          "usage",
+          "plugins",
+          "browser",
+          "Worktrees",
+          "hooks",
+          "providers",
+          "session",
+          "Cloud",
+          "trajectory",
+          "mobile",
+          "Labs",
+          "diagnostics"
+        ],
+        "writableOps": [
+          "library.command.settings",
+          "worktree.command.worktreeSettings",
+          "providers.command.default",
+          "providers.command.defaultAndApply",
+          "trajectory.command.setEnabled",
+          "trajectory.command.retry"
+        ],
+        "description": "Settings surface only. Use the Remote request envelope after removing the loopback version field, except for ScopedSettingsReadRequest which includes version. Results are redacted by scoped_surface_settings.rs.",
+        "methods": {
+          "analytics.read": {
+            "request": "#/$defs/WorkbenchAnalyticsReadRequest",
+            "result": "#/$defs/ScopedAnalyticsResult"
+          },
+          "browser.runtime.status": {
+            "request": "#/$defs/ScopedSettingsReadRequest",
+            "result": "#/$defs/BrowserRuntimeStatus"
+          },
+          "browser.provider.effective": {
+            "request": "#/$defs/ScopedSettingsReadRequest",
+            "result": "#/$defs/BrowserProviderEffective"
+          },
+          "projectless.summary": {
+            "request": "#/$defs/ScopedSettingsReadRequest",
+            "result": "#/$defs/ProjectlessSummary"
+          },
+          "plugins.read": {
+            "request": "#/$defs/ScopedPluginsReadRequest",
+            "result": "#/$defs/ScopedPluginsResult"
+          },
+          "manage.read": {
+            "request": "#/$defs/WorkbenchManageReadRequest",
+            "result": "#/$defs/ScopedSkillsResult"
+          },
+          "worktree.read": {
+            "request": "#/$defs/WorkbenchWorktreeReadRequest",
+            "result": "#/$defs/ScopedWorktreeResult"
+          },
+          "desktop.command": {
+            "request": "#/$defs/DesktopCommandRequest",
+            "result": "#/$defs/DesktopCommandResult"
+          },
+          "providers.read": {
+            "request": "#/$defs/WorkbenchProviderReadRequest",
+            "result": "#/$defs/ScopedProviderList"
+          },
+          "trajectory.read": {
+            "request": "#/$defs/WorkbenchTrajectoryReadRequest",
+            "result": "#/$defs/ScopedTrajectoryStatus"
+          },
+          "library.command": {
+            "request": "#/$defs/WorkbenchLibraryRequest",
+            "result": "#/$defs/WorkbenchLibraryResult"
+          },
+          "worktree.command": {
+            "request": "#/$defs/WorkbenchWorktreeCommandRequest",
+            "result": "#/$defs/ScopedWorktreeCommandResult"
+          },
+          "providers.command": {
+            "request": "#/$defs/WorkbenchProviderCommandRequest",
+            "result": "#/$defs/ScopedProviderCommandResult"
+          },
+          "trajectory.command": {
+            "request": "#/$defs/WorkbenchTrajectoryCommandRequest",
+            "result": "#/$defs/ScopedTrajectoryCommandResult"
+          }
+        }
+      },
       "methods": {
         "hello": {
           "request": "#/$defs/LoopbackHelloRequest",
