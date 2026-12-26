@@ -14,7 +14,8 @@ mod push;
 mod session;
 pub(crate) use session::models::projectless_models;
 pub(crate) use session::{
-    CATALOG_METHODS, UploadAdmissions, error_code, rich_message_input_with_command, write_limits,
+    CATALOG_METHODS, UploadAdmissions, error_code, parse_first_message,
+    rich_message_input_with_command, write_limits,
 };
 
 /// 执行方明确报出的失败：结果已知，不记成“结果未知”，也不需要事后核对。
@@ -102,6 +103,181 @@ pub(super) struct Gateway {
     completion_changed: Notify,
     sending: Rc<RefCell<std::collections::BTreeSet<String>>>,
     pub(super) pending_creations: RefCell<BTreeMap<PendingCreationKey, Rc<PendingCreationEntry>>>,
+    pub(crate) capabilities_cache: CapabilitiesCache,
+}
+
+/// 按项目与在线 Core 连接代际严格隔离的 `areal/capabilities` 缓存键。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CapabilitiesCacheKey {
+    project_id: String,
+    service_id: String,
+    generation: String,
+    connection_id: String,
+}
+
+impl CapabilitiesCacheKey {
+    pub(crate) fn new(
+        project_id: &str,
+        service_id: &str,
+        generation: &str,
+        connection_id: &str,
+    ) -> Self {
+        Self {
+            project_id: project_id.to_owned(),
+            service_id: service_id.to_owned(),
+            generation: generation.to_owned(),
+            connection_id: connection_id.to_owned(),
+        }
+    }
+}
+
+enum CapabilitiesCacheEntry {
+    InFlight(Rc<Notify>),
+    Ready(Value),
+}
+
+/// 同一 `(project_id, service_id, generation, connection_id)` 内单飞合并并缓存能力快照；
+/// 失败或取消绝不写入缓存，换代或断连时立即失效。
+#[derive(Default)]
+pub(crate) struct CapabilitiesCache {
+    entries: RefCell<BTreeMap<CapabilitiesCacheKey, CapabilitiesCacheEntry>>,
+}
+
+struct CapabilitiesFlightGuard<'a> {
+    cache: &'a CapabilitiesCache,
+    key: CapabilitiesCacheKey,
+    notify: Rc<Notify>,
+    completed: bool,
+}
+
+impl Drop for CapabilitiesFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let mut entries = self.cache.entries.borrow_mut();
+        let matches = matches!(
+            entries.get(&self.key),
+            Some(CapabilitiesCacheEntry::InFlight(current)) if Rc::ptr_eq(current, &self.notify)
+        );
+        if matches {
+            entries.remove(&self.key);
+        }
+        drop(entries);
+        self.notify.notify_waiters();
+    }
+}
+
+impl CapabilitiesCache {
+    pub(crate) fn invalidate_project(&self, project_id: &str) {
+        let mut waiters = Vec::new();
+        {
+            let mut entries = self.entries.borrow_mut();
+            let stale: Vec<_> = entries
+                .keys()
+                .filter(|key| key.project_id == project_id)
+                .cloned()
+                .collect();
+            for key in stale {
+                if let Some(CapabilitiesCacheEntry::InFlight(notify)) = entries.remove(&key) {
+                    waiters.push(notify);
+                }
+            }
+        }
+        for notify in waiters {
+            notify.notify_waiters();
+        }
+    }
+
+    pub(crate) async fn get_or_fetch<F, Fut>(
+        &self,
+        key: CapabilitiesCacheKey,
+        fetch: F,
+    ) -> Result<Value>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        loop {
+            let existing = {
+                let entries = self.entries.borrow();
+                match entries.get(&key) {
+                    Some(CapabilitiesCacheEntry::Ready(caps)) => {
+                        return Ok(caps.clone());
+                    }
+                    Some(CapabilitiesCacheEntry::InFlight(notify)) => Some(notify.clone()),
+                    None => None,
+                }
+            };
+            if let Some(notify) = existing {
+                notify.notified().await;
+                continue;
+            }
+            let notify = Rc::new(Notify::new());
+            let mut stale_waiters = Vec::new();
+            {
+                let mut entries = self.entries.borrow_mut();
+                // 同一项目的旧代际或旧连接条目立即清理，避免换代后残留。
+                let stale: Vec<_> = entries
+                    .keys()
+                    .filter(|candidate| {
+                        candidate.project_id == key.project_id && *candidate != &key
+                    })
+                    .cloned()
+                    .collect();
+                for old in stale {
+                    if let Some(CapabilitiesCacheEntry::InFlight(waiter)) = entries.remove(&old) {
+                        stale_waiters.push(waiter);
+                    }
+                }
+                entries.insert(
+                    key.clone(),
+                    CapabilitiesCacheEntry::InFlight(notify.clone()),
+                );
+            }
+            for waiter in stale_waiters {
+                waiter.notify_waiters();
+            }
+            let mut guard = CapabilitiesFlightGuard {
+                cache: self,
+                key: key.clone(),
+                notify: notify.clone(),
+                completed: false,
+            };
+            let fetched = fetch().await?;
+            {
+                let mut entries = self.entries.borrow_mut();
+                let still_owner = matches!(
+                    entries.get(&key),
+                    Some(CapabilitiesCacheEntry::InFlight(current)) if Rc::ptr_eq(current, &notify)
+                );
+                if still_owner {
+                    entries.insert(key, CapabilitiesCacheEntry::Ready(fetched.clone()));
+                }
+            }
+            guard.completed = true;
+            notify.notify_waiters();
+            return Ok(fetched);
+        }
+    }
+}
+
+impl Gateway {
+    pub(crate) fn invalidate_capabilities(&self, project_id: &str) {
+        self.capabilities_cache.invalidate_project(project_id);
+    }
+
+    pub(crate) async fn cached_capabilities<F, Fut>(
+        &self,
+        key: CapabilitiesCacheKey,
+        fetch: F,
+    ) -> Result<Value>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        self.capabilities_cache.get_or_fetch(key, fetch).await
+    }
 }
 
 /// 待结算建会表按主体、项目与小写命令 ID 隔离，与持久化命令日志的归属范围一致。

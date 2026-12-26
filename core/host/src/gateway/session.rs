@@ -55,6 +55,7 @@ use super::wire;
 use crate::server::{Host, gateway_owner, workbench_route};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+pub(crate) use create::parse_first_message;
 use futures_util::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use hmac::{Hmac, Mac};
 use serde::Serialize;
@@ -1453,6 +1454,64 @@ impl Session {
         );
         Ok(result)
     }
+    /// 按在线项目与代际单飞缓存 `areal/capabilities`，命中后仍复核当前授权与代际身份。
+    async fn capabilities(&self, alias: &str, generation: &str) -> Result<Value> {
+        self.authorize(Some(alias), "observe")?;
+        let (id, current) = self.project(alias)?;
+        ensure!(current == generation, "RESYNC_REQUIRED");
+        let (key, expected_scope) = if crate::server::cloud_sessions::CloudSessions::is_virtual(&id)
+        {
+            let scope = self
+                .host
+                .gateway
+                .workbench
+                .cloud
+                .sessions
+                .scope(&self.host, &id)?;
+            ensure!(scope.identity.1 == generation, "RESYNC_REQUIRED");
+            (
+                gateway_owner::CapabilitiesCacheKey::new(
+                    &id,
+                    &scope.identity.0,
+                    &scope.identity.1,
+                    &scope.identity.2,
+                ),
+                None,
+            )
+        } else {
+            let scope = self
+                .host
+                .schedules
+                .connections
+                .shared_identity(&self.host, &id)?;
+            ensure!(scope.1 == generation, "RESYNC_REQUIRED");
+            (
+                gateway_owner::CapabilitiesCacheKey::new(&id, &scope.0, &scope.1, &scope.2),
+                Some(scope),
+            )
+        };
+        let caps = self
+            .host
+            .gateway
+            .cached_capabilities(key, || async {
+                self.rpc(alias, generation, "areal/capabilities", json!({}))
+                    .await
+            })
+            .await?;
+        self.authorize(Some(alias), "observe")?;
+        ensure!(self.project(alias)?.1 == generation, "RESYNC_REQUIRED");
+        if let Some(scope) = expected_scope {
+            ensure!(
+                self.host
+                    .schedules
+                    .connections
+                    .shared_identity(&self.host, &id)?
+                    == scope,
+                "RESYNC_REQUIRED"
+            );
+        }
+        Ok(caps)
+    }
     fn seal(&self, scope: String, offset: usize) -> Result<String> {
         let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&(scope, offset))?);
         let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&self.token_key)?;
@@ -2038,7 +2097,13 @@ impl Session {
         if matches!(adapter::Binding::original(record), Ok(None)) {
             NativeCoreAdapter::project_receipt(record, &mut result);
         }
-        for key in ["threadId", "turnId", "receipt", "browserResult"] {
+        for key in [
+            "threadId",
+            "turnId",
+            "configRevision",
+            "receipt",
+            "browserResult",
+        ] {
             if let Some(value) = record.get(key) {
                 result[key] = value.clone();
             }

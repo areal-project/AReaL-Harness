@@ -425,9 +425,7 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)?;
         ensure!(scope.1 == generation, "RESYNC_REQUIRED");
-        let caps = self
-            .rpc(project, generation, "areal/capabilities", json!({}))
-            .await?;
+        let caps = self.capabilities(project, generation).await?;
         let submit = params.command.is_some()
             || (params.enqueue != Some(false) && caps["features"]["ordinaryTurnSubmit"] == true);
         // 先固定未决操作身份。观察之后才准入的 steer 不能借用旧观察绕过日志屏障。

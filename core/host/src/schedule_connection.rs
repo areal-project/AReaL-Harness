@@ -216,7 +216,7 @@ impl Connections {
                 slot.lifetime = Some(Rc::new(lifetime));
             }
         }
-        let session = connect(host, id, service).await?;
+        let session = connect(host.clone(), id, service).await?;
         session.ready.set(true);
         if let Some(previous) = self
             .sessions
@@ -224,6 +224,7 @@ impl Connections {
             .insert(id.into(), session.clone())
         {
             previous.close();
+            host.gateway.invalidate_capabilities(id);
         }
         Ok(Box::new(move || session.close()))
     }
@@ -1255,6 +1256,9 @@ impl Drop for SessionGuard {
             }
         };
         if removed {
+            self.host
+                .gateway
+                .invalidate_capabilities(&self.session.project_id);
             self.host.schedules.connections.changed.notify_waiters();
             self.host.changed();
         }
@@ -1264,10 +1268,11 @@ struct DriverGuard(Rc<CoreSession>, std::rc::Weak<Host>);
 impl Drop for DriverGuard {
     fn drop(&mut self) {
         self.0.invalidate();
-        if let Some(host) = self.1.upgrade()
-            && let Some(lease) = self.0.workbench_lease.borrow().as_deref()
-        {
-            host.browsers().router.revoke_lease(lease);
+        if let Some(host) = self.1.upgrade() {
+            host.gateway.invalidate_capabilities(&self.0.project_id);
+            if let Some(lease) = self.0.workbench_lease.borrow().as_deref() {
+                host.browsers().router.revoke_lease(lease);
+            }
         }
     }
 }

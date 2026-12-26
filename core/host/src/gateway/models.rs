@@ -465,9 +465,7 @@ impl Session {
             .await?;
         let models = core["data"].as_array().context("CORE_UNAVAILABLE")?;
         if paged {
-            let caps = self
-                .rpc(project, generation, "areal/capabilities", json!({}))
-                .await?;
+            let caps = self.capabilities(project, generation).await?;
             return Ok(json!({"models":models,"features":public_features(&caps)}));
         }
         ensure!(models.len() <= 200, "LIMIT_EXCEEDED");
@@ -525,9 +523,7 @@ impl Session {
                 )
             })
             .collect();
-        let caps = self
-            .rpc(project, generation, "areal/capabilities", json!({}))
-            .await?;
+        let caps = self.capabilities(project, generation).await?;
         let result = json!({"projectId":project,"gatewayGeneration":self.generation,
             "grantRevision":self.grant["revision"],"serviceGeneration":generation,
             "models":models,"profiles":profiles,"defaultProfile":null,

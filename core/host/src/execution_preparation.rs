@@ -344,7 +344,8 @@ pub(super) async fn prepare(
             "parameters",
             "profile",
             "model",
-            "browserEnabled"
+            "browserEnabled",
+            "firstMessage"
         ]
         .contains(&key.as_str())),
         "INVALID_PARAMS"
@@ -355,6 +356,7 @@ pub(super) async fn prepare(
         input.get("browserEnabled").is_none_or(Value::is_boolean),
         "INVALID_PARAMS"
     );
+    let first = super::gateway_owner::parse_first_message(input, true, 64 * 1024)?;
     let mut options = json!({"permissionPreset":"ask"});
     if let Some(requested) = input.get("options") {
         options
@@ -362,11 +364,27 @@ pub(super) async fn prepare(
             .unwrap()
             .extend(requested.as_object().context("INVALID_PARAMS")?.clone());
     }
+    if let Some(preset) = first.as_ref().and_then(|msg| msg.permission_preset) {
+        options["permissionPreset"] = serde_json::to_value(preset)?;
+    }
+    let model = if let Some(msg) = first.as_ref().filter(|msg| msg.has_model) {
+        serde_json::to_value(&msg.model)?
+    } else {
+        input.get("model").cloned().unwrap_or(Value::Null)
+    };
+    let parameters =
+        if let Some(msg_params) = first.as_ref().and_then(|msg| msg.parameters.as_ref()) {
+            serde_json::to_value(msg_params)?
+        } else {
+            input.get("parameters").cloned().unwrap_or(json!({}))
+        };
     // 先验证客户端配置，非法配置不能先产生工作树或创建记录。
     let mut params: areal_protocol::desktop::ThreadStart = serde_json::from_value(json!({
-        "requestId":id,"options":options,"model":input.get("model"),
-        "parameters":input.get("parameters").cloned().unwrap_or(json!({})),"agentProfile":input.get("profile")
-    })).context("INVALID_PARAMS")?;
+        "requestId":id,"options":options,"model":model,
+        "parameters":parameters,"agentProfile":input.get("profile")
+    }))
+    .context("INVALID_PARAMS")?;
+    params.first_input = first.map(|msg| msg.input);
     let target =
         worktree_catalog::prepare_thread_target(host, source, logical, input.clone()).await?;
     let project = target["projectId"]
@@ -380,6 +398,19 @@ pub(super) async fn prepare(
     let connections = &host.schedules.connections;
     let scope = connections.shared_identity(host, &project)?;
     let caps = session_commands::core_capabilities(host, &project).await?;
+    ensure!(
+        params.first_input.is_none() || caps["features"]["threadStartFirstInput"] == true,
+        "CORE_INCOMPATIBLE"
+    );
+    ensure!(
+        params
+            .options
+            .as_ref()
+            .and_then(|opts| opts.permission_preset)
+            != Some(areal_protocol::desktop::PermissionPreset::FullAccess)
+            || caps["features"]["permissionFullAccess"] == true,
+        "CORE_INCOMPATIBLE"
+    );
     ensure!(
         session_commands::has_method(&caps, "areal/thread/start")
             && session_commands::has_method(&caps, "areal/request/read"),

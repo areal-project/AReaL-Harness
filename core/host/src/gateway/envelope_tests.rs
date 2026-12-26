@@ -41,16 +41,18 @@ async fn paired_draft_and_nsh_create_keep_ordinary_admission_and_generation() {
         assert_eq!(rejected["admissionState"], "rejected");
         assert_eq!(rejected["error"]["code"], "RESYNC_REQUIRED");
         assert_eq!(rejected["submissionUnknown"], false);
-        for (session, request) in [(paired(&f),draft(&f)),(local,nsh(&f))] {
+        for (index, (session, request)) in [(paired(&f),draft(&f)),(local,nsh(&f))].into_iter().enumerate() {
             let remote = !session.local;
             let mut creating = Fixture::dispatch(session,request.clone());
-            let caps = tokio::select! {
-                call = f.call("areal/capabilities") => call,
-                result = &mut creating => panic!("creation failed before dispatch: {:?}", result.unwrap().1),
-            };
-            caps.reply(json!({"features":{"threadStartAdmissionGuard":true,"permissionPresets":true,
-                "threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},
-                "methods":["areal/thread/start","areal/request/read"]}));
+            if index == 0 {
+                let caps = tokio::select! {
+                    call = f.call("areal/capabilities") => call,
+                    result = &mut creating => panic!("creation failed before dispatch: {:?}", result.unwrap().1),
+                };
+                caps.reply(json!({"features":{"threadStartAdmissionGuard":true,"permissionPresets":true,
+                    "threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},
+                    "methods":["areal/thread/start","areal/request/read"]}));
+            }
             if remote {
                 f.call("areal/profile/list").await.reply(json!({"data":[request["params"]["profile"]]}));
             }
@@ -187,10 +189,14 @@ async fn control_translates_model_reset_and_review_fields_at_the_core_boundary()
     tokio::task::LocalSet::new().run_until(async {
         let mut f = Fixture::new().await;
         let mut session = paired(&f);
-        for (values, reset) in [(json!({"model":null}),true),(json!({"options":{"readOnly":true}}),false)] {
+        let mut caps = Fixture::capabilities();
+        caps["methods"].as_array_mut().unwrap().push(json!("turn/steer"));
+        for (index, (values, reset)) in [(json!({"model":null}),true),(json!({"options":{"readOnly":true}}),false)].into_iter().enumerate() {
             let request = f.request("session.control", json!({"threadId":"thread","operation":"configure","expectedRevision":1,"values":values}),Some(&uuid::Uuid::new_v4().to_string()));
             let configuring = Fixture::dispatch(session, request);
-            f.call("areal/capabilities").await.reply(Fixture::capabilities());
+            if index == 0 {
+                f.call("areal/capabilities").await.reply(caps.clone());
+            }
             f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
             f.call("areal/thread/inspect").await.reply(json!({"configuration":{"revision":1,"options":{}}}));
             let call = f.call("areal/thread/configure").await;
@@ -203,9 +209,6 @@ async fn control_translates_model_reset_and_review_fields_at_the_core_boundary()
         let request = f.request("session.control", json!({"threadId":"thread","operation":"steer","expectedRevision":2,
             "values":{"text":"review","expectedTurnId":"turn","contextParts":comments()}}),Some(&uuid::Uuid::new_v4().to_string()));
         let steering = Fixture::dispatch(session, request);
-        let mut caps = Fixture::capabilities();
-        caps["methods"].as_array_mut().unwrap().push(json!("turn/steer"));
-        f.call("areal/capabilities").await.reply(caps);
         f.call("areal/thread/observe").await.reply(json!({"thread":{"id":"thread","status":{"type":"active"},"turns":[{"id":"turn","status":"inProgress","items":[]}]},"ownership":{"kind":"ordinary"}}));
         f.workspace_admission().await;
         let call = f.call("turn/steer").await;

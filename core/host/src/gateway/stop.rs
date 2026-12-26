@@ -91,9 +91,7 @@ impl NativeSession<'_> {
             .schedules
             .connections
             .shared_identity(&self.host, &id)?;
-        let caps = self
-            .rpc(project, generation, "areal/capabilities", json!({}))
-            .await?;
+        let caps = self.capabilities(project, generation).await?;
         ensure!(
             caps["features"]["turnInterruptAdmissionGuard"] == true
                 && caps["features"]["atomicObserveOwnership"] == true

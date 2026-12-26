@@ -1906,6 +1906,7 @@ fn thread_signature(request: &Value) -> Value {
         "options",
         "profile",
         "browserEnabled",
+        "firstMessage",
     ] {
         if let Some(value) = request.get(key) {
             signature[key] = value.clone();
@@ -1984,6 +1985,19 @@ pub(super) async fn prepare_thread_target(
                 return Err(error);
             }
             if input["worktree"]["mode"] == "worktree" {
+                if input.get("firstMessage").is_some()
+                    && let Some(env_id) = input["worktree"]["environmentId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                {
+                    let lib = library(&home)?;
+                    let env = lib["projects"][logical]["worktreeEnvironments"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|row| row["id"] == env_id));
+                    if let Some(env) = env {
+                        ensure!(platform_script(&env["setup"])?.is_empty(), "INVALID_PARAMS");
+                    }
+                }
                 let params = thread_checkout_params(logical, &id, &input["worktree"])?;
                 let mut value = command(host, source, params).await?;
                 ensure!(value["state"] == "created", "SUBMISSION_UNKNOWN");
@@ -2092,10 +2106,16 @@ pub(super) async fn bind_thread_target_with_lease(
         "worktree cwd changed"
     );
     core_params["cwd"] = json!(execution.workspace);
+    let script = platform_script(&value["environment"]["setup"])?;
+    ensure!(
+        core_params.get("firstInput").is_none() || script.is_empty(),
+        "INVALID_PARAMS"
+    );
     let recovered = value["state"] == "binding" || value["state"] == "settingUp";
     if let Some(original) = value.get("bindingParams") {
         ensure!(*original == core_params, "COMMAND_CONFLICT");
     }
+    let has_first_input = core_params.get("firstInput").is_some();
     let reply = if recovered {
         let receipts = request(
             host,
@@ -2191,12 +2211,27 @@ pub(super) async fn bind_thread_target_with_lease(
         .or_else(|| reply["threadId"].as_str())
         .context("INVALID_RESPONSE")?
         .to_owned();
+    if has_first_input {
+        let turn = reply["turn"]["id"]
+            .as_str()
+            .or_else(|| reply["turnId"].as_str())
+            .or_else(|| reply["result"]["turnId"].as_str())
+            .filter(|id| !id.is_empty())
+            .context("INVALID_RESPONSE")?
+            .to_owned();
+        value["turnId"] = json!(turn);
+    }
+    if let Some(revision) = reply["thread"]["desktop"]["configuration"]["revision"]
+        .as_u64()
+        .or_else(|| reply["configRevision"].as_u64())
+    {
+        value["configRevision"] = json!(revision);
+    }
     // 在可能失败的 setup 之前记录 Core 创建事实，读取旧回执不能为旧线程授予新视图。
     if !recovered && let Some(pending) = pending {
         pending.commit(&host.browsers().router, &thread, browser_lease);
     }
     value["threadId"] = json!(thread);
-    let script = platform_script(&value["environment"]["setup"])?;
     if script.is_empty() {
         event(&mut value, "ready");
         persist_and_notify(host, &home, &mut value)?;
@@ -2266,7 +2301,14 @@ pub(super) async fn read_thread_target(
             && value["threadId"].is_string()
             && value["executionProjectId"].is_string()
         {
-            json!({"state":"ready","requestId":id,"threadId":value["threadId"],"executionProjectId":value["executionProjectId"]})
+            let mut ready = json!({"state":"ready","requestId":id,"threadId":value["threadId"],"executionProjectId":value["executionProjectId"]});
+            if let Some(turn) = value.get("turnId").filter(|v| v.is_string()) {
+                ready["turnId"] = turn.clone();
+            }
+            if let Some(revision) = value.get("configRevision").filter(|v| v.is_u64()) {
+                ready["configRevision"] = revision.clone();
+            }
+            ready
         } else if matches!(value["state"].as_str(), Some("failed" | "cancelled")) {
             let message = value
                 .get("message")
