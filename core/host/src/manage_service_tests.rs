@@ -306,6 +306,16 @@ async fn start_mock_core<F>(
 where
     F: FnMut(&str, &Value) -> Value + 'static,
 {
+    start_mock_core_rpc(host, move |method, params| Ok(handler(method, params))).await
+}
+
+async fn start_mock_core_rpc<F>(
+    host: &Rc<Host>,
+    mut handler: F,
+) -> (tokio::task::JoinHandle<()>, Box<dyn Fn()>)
+where
+    F: FnMut(&str, &Value) -> Result<Value, Value> + 'static,
+{
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let registration = host.slots.borrow()["project"].registration.clone();
     let service = areal_protocol::service::Service {
@@ -349,13 +359,13 @@ where
                 continue;
             }
             let method = call["method"].as_str().unwrap();
-            let result = handler(method, &call["params"]);
+            let mut reply = json!({ "jsonrpc": "2.0", "id": call["id"] });
+            match handler(method, &call["params"]) {
+                Ok(value) => reply["result"] = value,
+                Err(error) => reply["error"] = error,
+            }
             socket
-                .send(Message::Text(
-                    json!({ "jsonrpc": "2.0", "id": call["id"], "result": result })
-                        .to_string()
-                        .into(),
-                ))
+                .send(Message::Text(reply.to_string().into()))
                 .await
                 .unwrap();
         }
@@ -367,6 +377,98 @@ where
         .await
         .unwrap();
     (server, close)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_archive_settles_only_definitive_core_rejections_without_replaying() {
+    use crate::server::native_desktop::gateway;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (host, source, _, workspace) = test_host(&root.path().canonicalize().unwrap());
+            let rejected = uuid::Uuid::new_v4().to_string();
+            let unknown = uuid::Uuid::new_v4().to_string();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let seen = calls.clone();
+            let first = rejected.clone();
+            let (server, close) = start_mock_core_rpc(&host, move |method, params| match method {
+                "initialize" => Ok(json!({})),
+                "areal/capabilities" => Ok(json!({"methodSemantics":{
+                    "areal/plugin/importArchive":{"effect":"mutation","receipt":"management"}
+                }})),
+                "areal/plugin/importArchive" => {
+                    let id = params["requestId"].as_str().unwrap();
+                    seen.borrow_mut().push(id.to_owned());
+                    let kind = if id == first { "rejected" } else { "admitted" };
+                    Err(json!({
+                        "code": -32000, "message": "service is busy",
+                        "data": {"outcome": {"kind": kind}}
+                    }))
+                }
+                other => panic!("unexpected mock core method: {other}"),
+            })
+            .await;
+            let method = "plugins.importArchive";
+            let import = |id: &str, revision: u64| {
+                Box::pin(gateway(
+                    &host,
+                    "desktop",
+                    method,
+                    json!({
+                        "commandId": id, "projectId": "project",
+                        "path": workspace.join("plugin.zip"), "expectedRevision": revision
+                    }),
+                ))
+            };
+            let receipt = |id: &str| {
+                Box::pin(gateway(
+                    &host,
+                    "lookup",
+                    "native.receipt",
+                    json!({"commandId":id}),
+                ))
+            };
+            let expected = json!({"code":"COMMAND_FAILED","message":"service is busy"});
+            let original = import(&rejected, 0).await.unwrap_err();
+            assert_eq!(
+                rejection(&original).as_ref(),
+                Some(&expected),
+                "{original:?}"
+            );
+            let scope = format!(
+                "workbench-{}",
+                areal_local_service::storage::digest(b"local-desktop")
+            );
+            let stored = host
+                .journal
+                .native_receipt(&scope, &rejected)
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored["admissionState"], "rejected");
+            assert_eq!(stored["submissionUnknown"], false);
+            assert_eq!(stored["sourceId"], source);
+            assert_eq!(stored["error"], expected);
+            for result in [receipt(&rejected).await, import(&rejected, 0).await] {
+                assert_eq!(rejection(&result.unwrap_err()).as_ref(), Some(&expected));
+            }
+            assert_eq!(
+                import(&rejected, 1).await.unwrap_err().to_string(),
+                "COMMAND_CONFLICT"
+            );
+
+            assert_eq!(
+                import(&unknown, 0).await.unwrap_err().to_string(),
+                "SUBMISSION_UNKNOWN"
+            );
+            let pending = receipt(&unknown).await.unwrap();
+            assert_eq!(pending["admissionState"], "accepted");
+            assert_eq!(pending["submissionUnknown"], true);
+            assert_eq!(import(&unknown, 0).await.unwrap(), pending);
+            assert_eq!(*calls.borrow(), [rejected, unknown]);
+            close();
+            server.abort();
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]

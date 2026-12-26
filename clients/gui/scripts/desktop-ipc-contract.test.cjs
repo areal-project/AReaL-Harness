@@ -255,8 +255,15 @@ function commandNames(file) {
 }
 function hostCommandBranches() {
   const route = readFileSync(guiPath("../../core/host/src/workbench_route.rs"), "utf8");
-  const command = route.match(/let command = match params\.command \{([\s\S]*?)\n\s*\};/);
+  const command = route.match(/fn desktop_command_name\([^{}]*\{[^{}]*match command \{([^{}]+)\}/);
   assert.ok(command, "Host desktop.command dispatch table missing");
+  const dispatch = route.match(/fn desktop_command_negotiated\b([\s\S]*?)\n\}/);
+  assert.ok(dispatch, "Host desktop.command dispatcher missing");
+  assert.match(
+    dispatch[1],
+    /let command = desktop_command_name\(params\.command\);[\s\S]*?match command \{/,
+    "Host desktop.command dispatcher must use the command table",
+  );
   const domains = route.match(/const METHODS: &\[&str\] = &\[([\s\S]*?)\];/);
   assert.ok(domains, "Host domain dispatch table missing");
   return union(

@@ -469,7 +469,7 @@ impl Supervisor {
     }
 }
 
-fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
+pub(super) fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
     if receipt["method"] == "providers.command"
         && let Some(code) = error["code"].as_str()
         && let Some(known) = super::provider_probe::known_code(code)
@@ -486,7 +486,11 @@ fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
             error["message"].as_str().unwrap_or("资源不可用"),
         );
     }
-    if receipt["method"] == "manage.command" && error.get("data").is_none() {
+    if matches!(
+        receipt["method"].as_str(),
+        Some("manage.command" | "plugins.importArchive")
+    ) && error.get("data").is_none()
+    {
         let code = match error["code"].as_str() {
             Some("COMMAND_FAILED") => Some("COMMAND_FAILED"),
             Some("scheduleWorkspaceRequired") => Some("scheduleWorkspaceRequired"),
@@ -550,6 +554,16 @@ pub(super) fn workbench_outcome(
         result["receipt"] = value;
     }
     result
+}
+
+pub(super) fn rejected_outcome(
+    command: &str,
+    method: &str,
+    source: &str,
+    digest: &str,
+    error: Value,
+) -> Value {
+    json!({"commandId":command,"method":method,"sourceId":source,"admissionState":"rejected","submissionUnknown":false,"error":error,"semanticDigest":digest})
 }
 
 pub(super) fn settled_rejection(
@@ -835,9 +849,7 @@ pub(super) async fn backend_command_for(
                     .then(|| super::manage_service::rejection(&error))
                     .flatten()
             }) {
-            Some(error) => {
-                json!({"commandId":command,"method":method,"sourceId":source,"admissionState":"rejected","submissionUnknown":false,"error":error,"semanticDigest":digest})
-            }
+            Some(error) => rejected_outcome(&command, method, &source, &digest, error),
             // 执行方明确报出的失败按拒绝结算，不留在待核对列表里。
             None if super::gateway_owner::settled_failure(&error.to_string()) => {
                 let code = error.to_string();

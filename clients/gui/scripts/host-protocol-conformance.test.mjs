@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, readdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { on, once } from "node:events";
 import { connect } from "node:net";
@@ -474,6 +474,16 @@ if (!process.env.RC12_TLS_HOME) {
     });
     assert.equal(catalog.revision, lost.expectedRevision + 1);
     assert.ok(catalog.data.some((row) => row.id === recovered.receipt.id));
+
+    // 夹具退出后，运行器必须能删除整个临时目录，包括 Core 封存的插件缓存。
+    t.after(async () => {
+      const { root } = fixture.evidence;
+      for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const directory = join(entry.parentPath, entry.name);
+        assert.ok((await stat(directory)).mode & 0o200, directory);
+      }
+    });
   });
 
   test("project skill writes and default selection conform on Unix and both native origins", async (t) => {

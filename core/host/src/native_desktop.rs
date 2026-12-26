@@ -554,6 +554,9 @@ pub(super) async fn gateway(
             if let Some(code) = original["settledFailure"].as_str() {
                 anyhow::bail!("{code}");
             }
+            if let Some(error) = original.get("error") {
+                return Err(workbench_route::backend_rejection(&original, error));
+            }
             original.as_object_mut().unwrap().remove("semanticDigest");
             return Ok(original);
         }
@@ -591,13 +594,19 @@ pub(super) async fn gateway(
         let result = match outcome {
             Ok(value) => value,
             Err(error) => {
-                let code = error.to_string();
-                if gateway_owner::settled_failure(&code) {
-                    let rejected =
-                        workbench_route::settled_rejection(id, method, &source, &digest, &code);
-                    host.journal
-                        .native_settle_workbench(&scope, id, method, &digest, rejected)?;
-                }
+                let rejected = if method == "plugins.importArchive"
+                    && let Some(reason) = manage_service::rejection(&error)
+                {
+                    workbench_route::rejected_outcome(id, method, &source, &digest, reason)
+                } else {
+                    let code = error.to_string();
+                    if !gateway_owner::settled_failure(&code) {
+                        return Err(error);
+                    }
+                    workbench_route::settled_rejection(id, method, &source, &digest, &code)
+                };
+                host.journal
+                    .native_settle_workbench(&scope, id, method, &digest, rejected)?;
                 return Err(error);
             }
         };
