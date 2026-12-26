@@ -1,0 +1,774 @@
+import { finishUpload } from "../drafts";
+import type {
+  RemoteCommandResult,
+  RemoteCreationWorktree,
+  RemoteSessionCreateParams,
+  WorkbenchWorktreeOperation,
+  WorkbenchWorktreeValue,
+} from "../../../../gui/packages/client/generated/host-protocol";
+import type {
+  ShellHostAdapter,
+  Permission,
+  Upload,
+  Model,
+  Attachment,
+  PersistedPastedBlock,
+} from "../types";
+import { Composer, Submissions, scopeKey } from "./controller";
+import {
+  type Effort,
+  type Project,
+  type Catalog,
+  modelGroups,
+  permissionMenu,
+  requirePreset,
+  planModeOptions,
+  workspaceParams,
+  missingAttachments,
+} from "./catalog";
+
+type Options = Extract<WorkbenchWorktreeValue, { branches?: string[]; defaultRoot: string }>;
+
+export class WorktreeStarter {
+  options?: Options;
+  selection?: RemoteCreationWorktree;
+  record?: WorkbenchWorktreeOperation;
+  requestId?: string;
+  private epoch = 0;
+  private disposed = false;
+  private cancelling = false;
+  cancelCommandId?: string;
+  constructor(
+    private host: ShellHostAdapter,
+    readonly project: Project,
+    private sourceRoot: string,
+  ) {}
+  dispose() {
+    this.disposed = true;
+    this.epoch++;
+  }
+  async load() {
+    if (this.disposed) return;
+    const epoch = ++this.epoch;
+    const result = await this.host.workbenchRead!<Options>("worktree.read", {
+      ...workspaceParams(this.project),
+      operation: "worktreeOptions",
+      sourceRoot: this.sourceRoot,
+    });
+    if (this.disposed || epoch !== this.epoch) return;
+    if (!Array.isArray(result.branches) || !result.settings)
+      throw Error("Invalid worktree options");
+    this.options = result;
+    return result;
+  }
+  branches(query: string) {
+    return (
+      this.options?.branches?.filter((b) => b.toLowerCase().includes(query.toLowerCase())) ?? []
+    );
+  }
+  choose(ref = "HEAD", environmentId?: string, branch = "") {
+    const options = this.options;
+    if (
+      this.requestId ||
+      this.cancelCommandId ||
+      !options ||
+      (ref !== "HEAD" && !options.branches?.includes(ref)) ||
+      (environmentId &&
+        (!options.environments?.some((e) => e.id === environmentId) ||
+          !Number.isSafeInteger(options.environmentRevision)))
+    )
+      throw Error("Selection unavailable");
+    this.selection = {
+      mode: "worktree",
+      sourceRoot: this.sourceRoot,
+      ref,
+      branch,
+      branchPrefix: options.settings.branchPrefix,
+      worktreeRoot: options.settings.worktreeRoot,
+      ...(environmentId && { environmentId, environmentRevision: options.environmentRevision }),
+    };
+  }
+  fallback() {
+    if (
+      this.cancelling ||
+      this.cancelCommandId ||
+      (this.requestId && !["cancelled", "failed"].includes(this.record?.state ?? ""))
+    )
+      throw Error("Creation unsettled");
+    this.cancelCommandId = undefined;
+    this.requestId = undefined;
+    this.record = undefined;
+    this.selection = undefined;
+    this.epoch++;
+  }
+  track(id: string) {
+    if (this.requestId && this.requestId !== id) throw Error("Creation pending");
+    this.requestId = id;
+  }
+  /** 仅在明确确认命令未派发（notDispatched）时清理对应 requestId，恢复 fallback 能力。 */
+  clearNotDispatched(id: string) {
+    if (this.requestId === id && !this.record && !this.cancelCommandId) {
+      this.requestId = undefined;
+      this.epoch++;
+    }
+  }
+  private adopt(result: WorkbenchWorktreeOperation) {
+    if (
+      !this.requestId ||
+      result.requestId !== this.requestId ||
+      result.projectId !== workspaceParams(this.project).projectId
+    )
+      throw Error("Foreign worktree");
+    if (
+      this.record &&
+      (["cancelled", "failed", "ready"].includes(this.record.state) ||
+        Number(this.record.recordRevision ?? 0) > Number(result.recordRevision ?? 0))
+    )
+      return this.record;
+    return (this.record = result);
+  }
+  async progress() {
+    if (this.disposed) return;
+    const requestId = this.requestId;
+    if (!requestId) throw Error("No creation");
+    const epoch = this.epoch;
+    const result = await this.host.workbenchRead!<
+      WorkbenchWorktreeOperation | { state: "missing" }
+    >("worktree.read", {
+      ...workspaceParams(this.project),
+      operation: "worktreeRead",
+      requestId,
+      snapshotOnly: true,
+    });
+    if (this.disposed || epoch !== this.epoch) return;
+    if (result.state === "missing") return;
+    return this.adopt(result);
+  }
+  async cancel() {
+    if (
+      !this.requestId ||
+      this.cancelCommandId ||
+      this.cancelling ||
+      ["ready", "cancelled", "failed"].includes(this.record?.state ?? "")
+    )
+      throw Error("Cannot cancel");
+    this.cancelling = true;
+    const commandId = (this.cancelCommandId = crypto.randomUUID());
+    try {
+      const result = await this.host.workbenchWrite!<WorkbenchWorktreeOperation>(
+        "worktree.command",
+        {
+          ...workspaceParams(this.project),
+          operation: "worktreeCancel",
+          worktreeRequestId: this.requestId,
+          requestId: commandId,
+        },
+        { commandId },
+      );
+      if (!result.receipt || result.submissionUnknown !== false)
+        throw Error("Cancellation unconfirmed");
+      this.cancelCommandId = undefined;
+      return this.adopt(result.receipt);
+    } catch (error) {
+      const failure = error as Record<string, unknown> | null;
+      if (
+        failure &&
+        typeof failure === "object" &&
+        ((Object.hasOwn(failure, "notDispatched") && failure.notDispatched === true) ||
+          (Object.hasOwn(failure, "rpcError") &&
+            failure.rpcError === true &&
+            Object.hasOwn(failure, "submissionUnknown") &&
+            failure.submissionUnknown === false &&
+            Object.hasOwn(failure, "commandId") &&
+            failure.commandId === commandId))
+      ) {
+        this.cancelCommandId = undefined;
+      }
+      throw error;
+    } finally {
+      this.cancelling = false;
+    }
+  }
+  /** 独立核对未决取消命令（cancelCommandId）回执与工作树状态，确认终态后才解除取消锁。 */
+  async checkCancel(): Promise<"accepted" | "rejected" | "unknown"> {
+    const commandId = this.cancelCommandId;
+    if (!commandId || this.cancelling) return "unknown";
+    if (this.host.readWorkbenchCommandReceipt) {
+      const connectionId = this.host.connectionIdentity?.()?.connectionId ?? "";
+      const receipt = await this.host.readWorkbenchCommandReceipt(
+        commandId,
+        "worktree.command",
+        connectionId,
+      );
+      if (receipt.status === "accepted" || receipt.status === "rejected") {
+        this.cancelCommandId = undefined;
+        if (this.requestId) await this.progress();
+        return receipt.status;
+      }
+      return "unknown";
+    }
+    if (this.host.readFrozenReceipt) {
+      const r = (await this.host.readFrozenReceipt(
+        this.project.projectId,
+        commandId,
+      )) as RemoteCommandResult;
+      if (
+        r &&
+        typeof r === "object" &&
+        Object.getPrototypeOf(r) === Object.prototype &&
+        r.commandId === commandId &&
+        r.submissionUnknown === false &&
+        (r.admissionState === "accepted" || r.admissionState === "rejected")
+      ) {
+        this.cancelCommandId = undefined;
+        if (this.requestId) await this.progress();
+        return r.admissionState;
+      }
+    }
+    return "unknown";
+  }
+}
+
+export type Draft = {
+  text: string;
+  pastedBlocks?: PersistedPastedBlock[];
+  model?: Model;
+  permission: Permission;
+  effort?: Effort;
+  tier?: "fast" | "default";
+  plan?: boolean;
+  goal?: boolean;
+  files?: Upload[];
+  attachments?: Attachment[];
+};
+
+export type DraftHandoffPayload = {
+  text: string;
+  pastedBlocks?: PersistedPastedBlock[];
+  files?: Upload[];
+  attachments?: Attachment[];
+};
+
+export function composeDraftText(draft: Pick<Draft, "text" | "pastedBlocks">): string {
+  const parts: string[] = [];
+  if (draft.text.trim()) parts.push(draft.text.trim());
+  for (const block of draft.pastedBlocks ?? []) {
+    if (block.text) parts.push(block.text);
+  }
+  return parts.join("\n\n");
+}
+
+export function creationParams(
+  input: Draft,
+  catalog: Catalog,
+  worktree?: RemoteCreationWorktree,
+): RemoteSessionCreateParams {
+  const { model, effort, tier, permission, goal, plan, files, attachments } = input;
+  const fullText = composeDraftText(input);
+  if (
+    (!fullText.trim() && !files?.length && !attachments?.length) ||
+    missingAttachments(attachments ?? []).length
+  )
+    throw Error("Missing input or attachment");
+  if (goal && (plan || files?.length || attachments?.length || catalog.features?.goals !== true))
+    throw Error("Goal requires text only");
+  const row =
+    model &&
+    modelGroups(catalog)
+      .get(model.providerId)
+      ?.find((m) => m.modelId === model.modelId);
+  if (
+    (model && !row?.available) ||
+    (effort && !row?.efforts.includes(effort)) ||
+    (tier === "fast" && !row?.fast)
+  )
+    throw Error("Invalid model");
+  return {
+    options: {
+      ...requirePreset(permissionMenu(catalog.features), permission),
+      ...planModeOptions(!!plan),
+    },
+    parameters: { reasoningEffort: effort, serviceTier: tier },
+    ...(model && { model: { providerId: model.providerId, modelId: model.modelId } }),
+    ...(worktree && { worktree }),
+  };
+}
+
+type DraftPhase =
+  | "editing"
+  | "creating"
+  | "unknown"
+  | "created"
+  | "sending"
+  | "sent"
+  | "cancelled"
+  | "failed";
+
+type SharedDraftSession = {
+  draft: Draft;
+  revision: number;
+  phase: DraftPhase;
+  created?: { projectId: string; threadId: string };
+  first?: Composer;
+  submitting: boolean;
+  claiming?: boolean;
+  stopped: boolean;
+  worktreeRequestId?: string;
+  worktreeSelection?: RemoteCreationWorktree;
+  worktreeRecord?: WorkbenchWorktreeOperation;
+  cancelCommandId?: string;
+};
+
+// 进程会话级按主体+项目保留新会话创建、首发未决与草稿修订直至移交完成，防重挂载重建第二线程。
+const draftSessions = new Map<string, SharedDraftSession>();
+const draftListeners = new Map<string, Set<() => void>>();
+
+function notifyDraftKey(key: string) {
+  const listeners = draftListeners.get(key);
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    listener();
+  }
+}
+
+export function clearSharedDraftSessions() {
+  draftSessions.clear();
+  draftListeners.clear();
+}
+
+export class DraftComposer {
+  readonly submissions: Submissions;
+  readonly tree: WorktreeStarter;
+  private readonly stateKey: string;
+  private shared: SharedDraftSession;
+  private disposed = false;
+
+  constructor(
+    private host: ShellHostAdapter,
+    readonly project: Project,
+    sourceRoot: string,
+  ) {
+    this.stateKey = scopeKey(host, project);
+    this.submissions = new Submissions(host, project, this.stateKey);
+    this.tree = new WorktreeStarter(host, project, sourceRoot);
+
+    const existing = draftSessions.get(this.stateKey);
+    if (existing) {
+      this.shared = existing;
+      if (existing.worktreeSelection) this.tree.selection = existing.worktreeSelection;
+      if (existing.worktreeRequestId) this.tree.track(existing.worktreeRequestId);
+      if (existing.worktreeRecord) this.tree.record = existing.worktreeRecord;
+      if (existing.cancelCommandId) this.tree.cancelCommandId = existing.cancelCommandId;
+    } else {
+      this.shared = {
+        draft: { text: "", permission: "ask" },
+        revision: 0,
+        phase: "editing",
+        submitting: false,
+        stopped: false,
+      };
+    }
+
+    const pending = this.submissions.pending;
+    if (pending || this.shared.first?.submissions.pending || this.tree.cancelCommandId) {
+      if (!this.shared.submitting) this.shared.phase = "unknown";
+      if (pending?.worktree) this.tree.track(pending.commandId);
+      this.persistShared();
+    }
+  }
+
+  get draft(): Draft {
+    return this.shared.draft;
+  }
+  set draft(value: Draft) {
+    this.shared.draft = value;
+  }
+  get revision(): number {
+    return this.shared.revision;
+  }
+  set revision(value: number) {
+    this.shared.revision = value;
+  }
+  get phase(): DraftPhase {
+    return this.shared.phase;
+  }
+  set phase(value: DraftPhase) {
+    this.shared.phase = value;
+  }
+  get created(): { projectId: string; threadId: string } | undefined {
+    return this.shared.created;
+  }
+  set created(value: { projectId: string; threadId: string } | undefined) {
+    this.shared.created = value;
+  }
+  get hasPendingFirstSend(): boolean {
+    return Boolean(this.shared.first?.submissions.pending);
+  }
+  get hasPendingWorktreeCancel(): boolean {
+    return Boolean(this.tree.cancelCommandId);
+  }
+
+  subscribe(listener: () => void): () => void {
+    let set = draftListeners.get(this.stateKey);
+    if (!set) {
+      set = new Set();
+      draftListeners.set(this.stateKey, set);
+    }
+    set.add(listener);
+    const unsubSub = this.submissions.subscribe(listener);
+    return () => {
+      unsubSub();
+      set?.delete(listener);
+      if (set?.size === 0) draftListeners.delete(this.stateKey);
+    };
+  }
+
+  private syncTreeToShared() {
+    this.shared.worktreeRequestId = this.tree.requestId;
+    this.shared.worktreeSelection = this.tree.selection;
+    this.shared.worktreeRecord = this.tree.record;
+    this.shared.cancelCommandId = this.tree.cancelCommandId;
+  }
+
+  private persistShared() {
+    this.syncTreeToShared();
+    if (
+      this.shared.created ||
+      this.shared.submitting ||
+      this.submissions.pending ||
+      this.shared.first?.submissions.pending ||
+      this.tree.requestId ||
+      this.tree.cancelCommandId ||
+      this.shared.phase !== "editing"
+    ) {
+      draftSessions.set(this.stateKey, this.shared);
+    }
+    notifyDraftKey(this.stateKey);
+  }
+
+  /** 返回待移交的完整草稿载体（正文、粘贴块、未上传文件与已上传附件），供外层确认接管后再清理共享态。 */
+  pendingHandoff(): DraftHandoffPayload | undefined {
+    const d = this.shared.draft;
+    const hasText = d.text.length > 0;
+    const hasBlocks = (d.pastedBlocks?.length ?? 0) > 0;
+    const hasFiles = (d.files?.length ?? 0) > 0;
+    const hasAttachments = (d.attachments?.length ?? 0) > 0;
+    if (!hasText && !hasBlocks && !hasFiles && !hasAttachments) return undefined;
+    return {
+      text: d.text,
+      ...(hasBlocks ? { pastedBlocks: [...(d.pastedBlocks ?? [])] } : {}),
+      ...(hasFiles ? { files: [...(d.files ?? [])] } : {}),
+      ...(hasAttachments ? { attachments: [...(d.attachments ?? [])] } : {}),
+    };
+  }
+
+  get canHandoff() {
+    return (
+      draftSessions.get(this.stateKey) === this.shared &&
+      !this.shared.submitting &&
+      !this.shared.claiming &&
+      !this.submissions.pending &&
+      !this.shared.first?.submissions.pending &&
+      !this.tree.cancelCommandId &&
+      (this.phase === "created" || this.phase === "sent")
+    );
+  }
+
+  async handoff(receive: (isCurrent: () => boolean) => Promise<boolean | void> | boolean | void) {
+    if (!this.canHandoff || this.disposed) return false;
+    const revision = this.revision;
+    const isCurrent = () =>
+      draftSessions.get(this.stateKey) === this.shared && this.revision === revision;
+    this.shared.claiming = true;
+    try {
+      const accepted = await receive(isCurrent);
+      if (accepted === false || !isCurrent()) return false;
+      this.completeHandoff();
+      return true;
+    } finally {
+      this.shared.claiming = false;
+      if (this.phase === "created" && this.canHandoff) notifyDraftKey(this.stateKey);
+    }
+  }
+
+  /** 在外层确认已接管目标线程与保留草稿后再释放进程级草稿状态，绝不先删状态再通知。 */
+  completeHandoff() {
+    if (
+      draftSessions.get(this.stateKey) !== this.shared ||
+      this.shared.submitting ||
+      this.submissions.pending ||
+      this.shared.first?.submissions.pending ||
+      this.tree.cancelCommandId
+    )
+      return;
+    draftSessions.delete(this.stateKey);
+    notifyDraftKey(this.stateKey);
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.syncTreeToShared();
+    this.tree.dispose();
+  }
+
+  change(next: Partial<Draft>) {
+    this.shared.draft = { ...this.shared.draft, ...next };
+    this.shared.revision++;
+    if (draftSessions.get(this.stateKey) === this.shared) {
+      this.persistShared();
+    }
+  }
+
+  private accept(result: RemoteCommandResult) {
+    if (typeof result.threadId !== "string" || !result.threadId) throw Error("Missing thread");
+    const receipt = (
+      result.receipt && "result" in result.receipt ? result.receipt.result : undefined
+    ) as { executionProjectId?: string } | undefined;
+    this.shared.created = {
+      threadId: result.threadId,
+      projectId: receipt?.executionProjectId || this.project.projectId,
+    };
+    this.shared.phase = "created";
+    this.persistShared();
+    return this.shared.created;
+  }
+
+  // 订阅者可同步认领并释放共享态，故仅修改数据，由调用方在解锁后一次性发布。
+  private settleFirstSend(revision?: number) {
+    if (this.shared.revision !== revision) {
+      this.shared.phase = "created";
+      return;
+    }
+    this.shared.phase = "sent";
+    this.shared.draft = {
+      ...this.shared.draft,
+      text: "",
+      pastedBlocks: [],
+      files: [],
+      attachments: [],
+    };
+    this.shared.revision++;
+  }
+
+  // 用户仅放弃等待原创建回执。已建线程、首发和工作树有独立副作用，不允许由此解锁。
+  dismissCreation(commandId: string) {
+    if (this.disposed || this.shared.submitting || this.phase !== "unknown" ||
+        this.created || this.hasPendingFirstSend || this.tree.requestId || this.tree.cancelCommandId ||
+        !this.submissions.dismissCreation(commandId)) return;
+    this.shared.phase = "editing";
+    this.shared.stopped = false;
+    this.persistShared();
+  }
+
+  async check() {
+    if (this.shared.submitting) throw Error("Still sending");
+    try {
+      if (this.tree.cancelCommandId) {
+        await this.tree.checkCancel();
+        this.persistShared();
+      }
+      if (this.shared.first?.submissions.pending) {
+        const revision = this.shared.first.submissions.pending.draftRevision;
+        const accepted = await this.shared.first.check();
+        if (!accepted) {
+          this.persistShared();
+          return;
+        }
+        this.settleFirstSend(revision);
+        this.persistShared();
+        return this.shared.created;
+      }
+      if (this.submissions.pending) {
+        const r = await this.submissions.check();
+        if (r) return this.accept(r);
+      }
+      if (
+        !this.submissions.pending &&
+        !this.shared.first?.submissions.pending &&
+        !this.tree.cancelCommandId
+      ) {
+        this.shared.phase = this.shared.created
+          ? "created"
+          : this.tree.record?.state === "cancelled"
+            ? "cancelled"
+            : this.tree.record?.state === "failed"
+              ? "failed"
+              : this.shared.phase;
+        this.persistShared();
+      }
+      return this.shared.created;
+    } catch (error) {
+      if (
+        !this.submissions.pending &&
+        !this.shared.first?.submissions.pending &&
+        !this.tree.cancelCommandId
+      ) {
+        this.shared.phase = this.shared.created
+          ? "created"
+          : this.tree.record?.state === "cancelled"
+            ? "cancelled"
+            : "failed";
+      } else {
+        this.shared.phase = "unknown";
+      }
+      this.persistShared();
+      throw error;
+    }
+  }
+
+  async cancel() {
+    if (!this.tree.requestId || this.shared.created) throw Error("No active worktree");
+    this.shared.stopped = true;
+    this.persistShared();
+    try {
+      const r = await this.tree.cancel();
+      // 若原 session.create 仍处于 UNKNOWN 未决状态，绝不把 phase 覆盖为 cancelled 导致隐藏检查入口。
+      if (r.state === "cancelled" && !this.submissions.pending && !this.tree.cancelCommandId) {
+        this.shared.phase = "cancelled";
+      } else if (this.submissions.pending || this.tree.cancelCommandId) {
+        this.shared.phase = "unknown";
+      }
+      this.persistShared();
+      return r;
+    } catch (error) {
+      if (this.tree.cancelCommandId || this.submissions.pending) {
+        this.shared.phase = "unknown";
+      }
+      this.persistShared();
+      throw error;
+    }
+  }
+
+  fallback() {
+    if (
+      this.shared.created ||
+      this.shared.submitting ||
+      this.submissions.pending ||
+      this.shared.first?.submissions.pending ||
+      this.tree.cancelCommandId
+    )
+      throw Error("Check original creation");
+    this.tree.fallback();
+    this.shared.stopped = false;
+    this.shared.phase = "editing";
+    this.syncTreeToShared();
+    draftSessions.delete(this.stateKey);
+    notifyDraftKey(this.stateKey);
+  }
+
+  // 草稿、工作树与提交器共享同一目标对象。已有副作用时必须继续按原代际核对回执。
+  rebindGeneration(generation: string) {
+    if (!generation || generation === this.project.serviceGeneration || this.disposed ||
+        (this.phase !== "editing" && this.phase !== "failed") || this.shared.submitting ||
+        this.created || this.submissions.pending || this.tree.requestId || this.tree.cancelCommandId)
+      return false;
+    this.project.serviceGeneration = generation;
+    return true;
+  }
+
+  async submit(catalog: Catalog) {
+    if (
+      this.disposed ||
+      this.shared.submitting ||
+      this.shared.created ||
+      this.tree.requestId ||
+      this.tree.cancelCommandId ||
+      this.shared.stopped ||
+      this.submissions.pending ||
+      this.shared.first?.submissions.pending ||
+      catalog.projectId !== this.project.projectId ||
+      catalog.serviceGeneration !== this.project.serviceGeneration ||
+      (this.host.liveServiceGeneration &&
+        this.host.liveServiceGeneration(this.project.projectId) !== catalog.serviceGeneration)
+    )
+      throw Error("Draft unavailable");
+    const draft = this.shared.draft,
+      revision = this.shared.revision;
+    const submitText = composeDraftText(draft);
+    const params = creationParams(draft, catalog, this.tree.selection);
+    this.shared.submitting = true;
+    this.shared.phase = "creating";
+    this.persistShared();
+    let trackedWorktreeId: string | undefined;
+    try {
+      const result = await this.submissions.dispatch(
+        { method: "session.create", draftRevision: revision, worktree: !!params.worktree },
+        (commandId) => {
+          if (params.worktree) {
+            trackedWorktreeId = commandId;
+            this.tree.track(commandId);
+            this.persistShared();
+          }
+          return this.host.command!<RemoteCommandResult>("session.create", {
+            projectId: this.project.projectId,
+            serviceGeneration: this.project.serviceGeneration,
+            ...params,
+            requestId: commandId,
+            commandId,
+          });
+        },
+      );
+      const { threadId, projectId } = this.accept(result);
+      if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+      const generation =
+        projectId === this.project.projectId
+          ? this.project.serviceGeneration
+          : (await this.host.activateProject!(projectId)).serviceGeneration;
+      if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+      const { identity, snapshot } = await this.host.openThread(projectId, threadId, generation);
+      const thread = snapshot.thread as {
+        desktop: { configuration: { revision: number } };
+        goals?: { revision: number };
+      };
+      const composer = (this.shared.first = new Composer(
+        this.host,
+        identity,
+        projectId === this.project.projectId ? this.project.alias : undefined,
+      ));
+      for (const file of draft.files ?? []) {
+        if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+        const uploaded = await this.host.actions!(identity).upload(file);
+        this.shared.draft = finishUpload(this.shared.draft, file, uploaded);
+        this.persistShared();
+      }
+      if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
+      const attachments = this.shared.draft.attachments ?? [];
+      this.shared.phase = "sending";
+      this.persistShared();
+      const sent = draft.goal
+        ? await composer.goal(thread.goals?.revision ?? 0, submitText, revision)
+        : await composer.send(thread.desktop.configuration.revision, {
+            text: submitText,
+            attachments,
+            draftRevision: revision,
+          });
+      this.settleFirstSend(revision);
+      return sent;
+    } catch (error) {
+      if (
+        trackedWorktreeId &&
+        error &&
+        typeof error === "object" &&
+        Object.hasOwn(error, "notDispatched") &&
+        (error as { notDispatched?: unknown }).notDispatched === true
+      ) {
+        this.tree.clearNotDispatched(trackedWorktreeId);
+      }
+      this.shared.phase =
+        this.submissions.pending ||
+        this.shared.first?.submissions.pending ||
+        this.tree.cancelCommandId
+          ? "unknown"
+          : this.shared.created
+            ? "created"
+            : this.tree.record?.state === "cancelled"
+              ? "cancelled"
+              : "failed";
+      this.persistShared();
+      throw error;
+    } finally {
+      this.shared.submitting = false;
+      this.persistShared();
+    }
+  }
+}

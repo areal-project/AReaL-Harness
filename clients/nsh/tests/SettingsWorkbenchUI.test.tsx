@@ -1,0 +1,509 @@
+import { expect, open, test } from "nsh/test";
+
+test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
+  const app = await open("./visual/ProdSettingsModelsApp.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+
+  await app.waitFor("id:settings.page.models");
+  await app.waitFor("id:settings.models.workbench");
+  await app.waitFor("id:settings.models.provider.openai");
+  await app.waitFor("id:settings.models.provider.anthropic");
+  await app.waitFor("id:settings.models.provider.local-ollama");
+  await app.waitFor("id:settings.models.credentialDiagnostics");
+  await app.waitFor("id:settings.models.overridesNotice");
+
+  // Default provider loaded in right pane with models list
+  await app.waitFor("id:settings.models.providerEditorCard");
+  await app.waitFor("id:settings.models.modelRow.gpt-5.4");
+  expect(app.texts().some((t) => t.includes("GPT-5.4 Flagship"))).toBe(true);
+
+  // Reveal API key -> shows transient value, Hide clears it
+  await app.press("id:settings.models.editor.revealKey");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("Hide")),
+  );
+  await app.press("id:settings.models.editor.revealKey");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("Reveal")),
+  );
+
+  // Test connection (probe) displays direct route
+  await app.press("id:settings.models.probe");
+  await app.waitFor("id:settings.models.probeResult");
+  expect(app.texts().some((t) => t.includes("Connected (direct)"))).toBe(true);
+
+  // Discover models -> select and batch add -> marks editor dirty
+  await app.press("id:settings.models.discover");
+  await app.waitFor("id:settings.models.discoveredPanel");
+  await app.press("id:settings.models.addDiscovered");
+  await app.waitFor("id:settings.models.dirtyBadge");
+
+  // ModelEditor dialog: open on gpt-5.4, verify 7 reasoning levels, toggle reasoning off clears effort
+  await app.press("id:settings.models.modelEdit.gpt-5.4");
+  await app.waitFor("id:settings.models.modelEditor");
+  await app.waitFor("id:settings.models.modelEditor.effort.xhigh");
+  await app.waitFor("id:settings.models.modelEditor.effort.max");
+  await app.press("id:settings.models.modelEditor.cancel");
+
+  // Dirty draft switch guard: trying to switch to Anthropic opens AlertDialog
+  await app.press("id:settings.models.provider.anthropic");
+  await app.waitFor("id:settings.models.dirtySwitchDialog");
+  await app.press("id:settings.models.dirtySwitchConfirm");
+  await app.waitFor("id:settings.models.modelRow.claude-sonnet-4");
+
+  // Add Provider template picker
+  await app.press("id:settings.models.addProvider");
+  await app.waitFor("id:settings.models.templatePicker");
+  await app.press("id:settings.models.template.custom-compatible");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("Custom OpenAI-Compatible")),
+  );
+
+  // Subscription panel: signed-in status, model list, refresh catalog
+  await app.press("id:settings.models.chatgptEntry");
+  await app.waitFor("id:settings.models.chatgptPanel");
+  await app.waitFor("id:settings.models.chatgpt.statusRow");
+  expect(app.texts().some((t) => t.includes("dev@areal-labs.ai"))).toBe(true);
+  await app.press("id:settings.models.chatgpt.refreshCatalog");
+  await app.waitFor("id:settings.models.chatgpt.notice");
+});
+
+test("PluginsMcpPage 4 segments: Plugins detail/config/components/connections/hooks, MCP Form<->JSON CRUD, Multi-scope Skills + zero-thread + Try in chat, Marketplaces", async () => {
+  const app = await open("./visual/ProdSettingsPluginsApp.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+
+  await app.waitFor("id:settings.page.plugins");
+  await app.waitFor("id:settings.plugins.tabs");
+
+  // Segment 1: Plugins Managed view + blocked badge + open PluginDetail
+  await app.waitFor("id:settings.plugins.item.github-review@areal-official");
+  await app.waitFor("id:settings.plugins.item.legacy-sync@team-local");
+  expect(app.texts().some((t) => t.includes("Blocked"))).toBe(true);
+
+  await app.press("id:settings.plugins.open.github-review@areal-official");
+  await app.waitFor("id:settings.plugins.detailPanel");
+  await app.waitFor("id:settings.plugins.component.skill.pr-checklist");
+  await app.waitFor("id:settings.plugins.config.field.orgSlug");
+  await app.waitFor("id:settings.plugins.config.secret.webhookSecret");
+  await app.waitFor("id:settings.plugins.connection.server.github-api");
+  await app.waitFor("id:settings.plugins.connection.server.github-actions");
+  await app.waitFor("id:settings.plugins.auth.start.github-actions");
+  await app.waitFor("id:settings.plugins.hook.github-review@areal-official");
+  // Ensure 18-state human-readable labels, no raw enums like "authRequired" or "mcpServers"
+  expect(app.texts().some((t) => t.includes("Sign in required"))).toBe(true);
+  expect(app.texts().some((t) => t === "authRequired")).toBe(false);
+  expect(app.texts().some((t) => t.includes("mcpServers"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("Skills, MCP Servers, Hooks"))).toBe(true);
+
+  // Back to list and check Public Market
+  await app.press("id:settings.plugins.detail.back");
+  await app.press("id:settings.plugins.view.public");
+  await app.waitFor("id:settings.plugins.item.linear-triage@areal-official");
+
+  // Segment 2: MCP Servers unified Direct + Plugin list + Form <-> JSON editor
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.plugins.section.mcp");
+  await app.waitFor("id:settings.mcp.item.filesystem@local-mcp");
+  await app.waitFor("id:settings.mcp.item.docs-search@local-mcp");
+  await app.waitFor("id:settings.mcp.item.github-review@areal-official");
+
+  await app.press("id:settings.mcp.addServer");
+  await app.waitFor("id:settings.mcp.editorDialog");
+  await app.type("id:settings.mcp.editor.name", "sqlite-local");
+  await app.type("id:settings.mcp.editor.command", "uvx");
+  await app.press("id:settings.mcp.editor.mode.json");
+  await app.waitFor("id:settings.mcp.editor.json");
+  await app.press("id:settings.mcp.editor.mode.form");
+  await app.press("id:settings.mcp.editor.save");
+  await app.waitFor("id:settings.mcp.item.sqlite-local@local-mcp");
+
+  // Segment 3: Multi-scope Skills + overridden badge + detail sheet + Read more + disabled edit/remove + Try in chat
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.plugins.section.skills");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  await app.waitFor("id:settings.skills.overridden.tdd-guard");
+  await app.waitFor("id:settings.skills.item.project.broken-link");
+  await app.waitFor("id:settings.skills.item.plugin.pr-checklist");
+  await app.waitFor("id:settings.skills.item.task.nightly-triage");
+
+  await app.press("id:settings.skills.view.user.tdd-guard");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.waitFor("id:settings.skills.detail.body");
+  await app.waitFor("id:settings.skills.standaloneCapabilitiesNotice");
+  expect(app.accessibility("id:settings.skills.editDisabled")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.skills.removeDisabled")?.disabled).toBe(true);
+
+  // Overridden user skill explicitly reports unavailable instead of binding shadowed skill
+  await app.press("id:settings.skills.tryInChat");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("Skill unavailable")),
+  );
+  await app.press("id:settings.skills.detail.close");
+
+  // Active project skill binds cleanly into DraftComposer without auto-sending
+  await app.press("id:settings.skills.view.project.tdd-guard");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.press("id:settings.skills.tryInChat");
+  await app.waitFor("id:probe.triedSkill");
+  expect(
+    app.texts().some((t) => t.includes("TDD Red-Green Guard (Project)") && t.includes("skill")),
+  ).toBe(true);
+  await app.press("id:settings.skills.detail.close");
+
+  // Also test paginated Read more on managed task skill
+  await app.press("id:settings.skills.view.task.nightly-triage");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.waitFor("id:settings.skills.detail.readMore");
+  await app.press("id:settings.skills.detail.readMore");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("Extended Reference (Page 2)")),
+  );
+  await app.press("id:settings.skills.detail.close");
+
+  // Segment 4: Marketplaces
+  await app.press("id:settings.plugins.tab.marketplaces");
+  await app.waitFor("id:settings.marketplaces.item.areal-official");
+  await app.waitFor("id:settings.marketplaces.item.team-local");
+  await app.press("id:settings.marketplaces.add");
+  await app.waitFor("id:settings.marketplaces.addDialog");
+  await app.press("id:settings.marketplaces.add.git");
+  await app.waitFor("id:settings.marketplaces.add.gitUrl");
+});
+
+test("Zero-thread project Skills browsing/creation + UNKNOWN submission lock and Check receipt recovery", async () => {
+  const app = await open("./visual/ProdSettingsZeroThreadUnknownApp.tsx", {
+    platform: "macos",
+    width: 1160,
+    height: 820,
+    colorScheme: "light",
+  });
+
+  await app.waitFor("id:settings.page.plugins");
+
+  // Zero-thread project STILL loads user + project skills without needing any conversation thread!
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  await app.waitFor("id:settings.skills.item.project.tdd-guard");
+  await app.press("id:settings.skills.create");
+  await app.waitFor("id:settings.skills.createDialog");
+  await app.type("id:settings.skills.create.id", "zero-thread-skill");
+  await app.type("id:settings.skills.create.name", "Zero Thread Skill");
+  await app.press("id:settings.skills.create.submit");
+  await app.waitFor("id:settings.skills.item.user.zero-thread-skill");
+
+  // Trigger UNKNOWN lock on plugins.command (e.g. marketplaceUpdate) -> shows pendingLock + Check button -> settles on Check!
+  await app.press("id:settings.plugins.tab.marketplaces");
+  await app.waitFor("id:settings.marketplaces.updateAll");
+  await app.press("id:settings.marketplaces.updateAll");
+  await app.waitFor("id:settings.plugins.pendingLock");
+  await app.waitFor("id:settings.plugins.checkPending");
+  // Buttons are locked while UNKNOWN pending
+  expect(app.accessibility("id:settings.marketplaces.updateAll")?.disabled).toBe(true);
+  await app.press("id:settings.plugins.checkPending");
+  await app.waitUntil(() => app.count("id:settings.plugins.pendingLock") === 0);
+});
+
+test("[R1 P1-2 & P1-3] Reveal disabled without nativeDesktop, in-flight reveal invalidated on window blur, and ChatGPT OAuth receipt states + external launch counts", async () => {
+  const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    colorScheme: "light",
+  });
+
+  await app.waitFor("id:settings.page.models");
+  await app.waitFor("id:settings.models.editor.revealKey");
+
+  // [P1-2] 无可信 nativeDesktop 时 Reveal 严格禁用
+  expect(app.accessibility("id:settings.models.editor.revealKey")?.disabled).toBe(true);
+
+  // 开启可信 nativeDesktop 后 Reveal 启用，并验证在途 revealKey 遭遇 window blur 后回包被彻底丢弃
+  await app.press("id:probe.enableNativeDesktop");
+  await app.waitUntil(
+    () => app.accessibility("id:settings.models.editor.revealKey")?.disabled === false,
+  );
+  await app.press("id:probe.armSlowReveal");
+  await app.press("id:settings.models.editor.revealKey");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("slow=true")),
+  );
+  // 在 revealKey 尚未返回前触发窗口失焦
+  await app.press("id:probe.fireWindowBlur");
+  await app.press("id:probe.resolveSlowReveal");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("slow=false")),
+  );
+  // 晚到的明文绝不展示：按钮保持 Reveal，且输入文本不含明文
+  expect(app.texts().some((t) => t.includes("slow-revealed-secret-value"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("Hide"))).toBe(false);
+
+  // 正常显密后切换 Provider 立即隐藏并清空
+  await app.press("id:settings.models.editor.revealKey");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Hide")));
+  await app.press("id:settings.models.provider.anthropic");
+  await app.waitFor("id:settings.models.modelRow.claude-sonnet-4");
+  expect(app.texts().some((t) => t.includes("Hide"))).toBe(false);
+
+  // [P1-3] ChatGPT OAuth：blocked 回执不得误报成功且 0 次外跳
+  await app.press("id:settings.models.chatgptEntry");
+  await app.waitFor("id:settings.models.chatgptPanel");
+  await app.waitFor("id:settings.models.chatgpt.beginLogin");
+  await app.press("id:probe.subModeBlocked");
+  await app.press("id:settings.models.chatgpt.beginLogin");
+  await app.waitFor("id:settings.models.chatgpt.error");
+  expect(app.texts().some((t) => t.includes("opens=0"))).toBe(true);
+  expect(app.texts().some((t) => t.toLowerCase().includes("blocked"))).toBe(true);
+
+  // acceptedPending 回执展示等待提示与 Open Sign-in Page：点 Cancel -> 0 次外跳并清除暂存 URL
+  await app.press("id:probe.subModePending");
+  await app.press("id:settings.models.chatgpt.beginLogin");
+  await app.waitFor("id:settings.models.chatgpt.notice");
+  expect(app.texts().some((t) => t.includes("awaiting Host completion"))).toBe(true);
+  await app.waitFor("id:settings.models.chatgpt.openAuthUrl");
+  await app.press("id:settings.models.chatgpt.openAuthUrl");
+  await app.waitFor("id:settings.models.chatgpt.authConfirm");
+  await app.press("id:settings.models.chatgpt.authConfirmCancel");
+  await app.waitUntil(() => app.count("id:settings.models.chatgpt.authConfirm") === 0);
+  expect(app.texts().some((t) => t.includes("opens=0"))).toBe(true);
+
+  // 再次点 Open Sign-in Page 并确认 -> 精确 1 次安全外跳
+  await app.press("id:settings.models.chatgpt.openAuthUrl");
+  await app.waitFor("id:settings.models.chatgpt.authConfirm");
+  await app.press("id:settings.models.chatgpt.authConfirmOk");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("opens=1") && t.includes("auth.openai.com")),
+  );
+});
+
+test("[R1 P1-1, P1-3, P1-4, P2-1, P2-2, P2-5] Plugin cred invalidation, Plugin OAuth states, Skills scope generation isolation, multibyte UTF-8 + Markdown preview, and Try-in-Draft structured chip", async () => {
+  const app = await open("./visual/ProdSettingsR1PluginsApp.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 1500,
+    colorScheme: "light",
+  });
+
+  await app.waitFor("id:settings.page.plugins");
+  await app.waitFor("id:settings.plugins.open.github-review@areal-official");
+  await app.press("id:settings.plugins.open.github-review@areal-official");
+  await app.waitFor("id:settings.plugins.detailPanel");
+
+  // [P2-5] 无裸 mcpServers 枚举
+  expect(app.texts().some((t) => t.includes("mcpServers"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("Skills, MCP Servers, Hooks"))).toBe(true);
+
+  // [P1-1] 双服务器凭据切换 + 失败后换目标：均立即清空输入并禁用提交直到重新输入
+  await app.waitFor("id:settings.plugins.auth.credValue");
+  expect(app.accessibility("id:settings.plugins.auth.credSave")?.disabled).toBe(true);
+  await app.type("id:settings.plugins.auth.credValue", "server-a-secret");
+  await app.waitUntil(
+    () => app.accessibility("id:settings.plugins.auth.credSave")?.disabled === false,
+  );
+  // 切换到第二个服务器 github-actions -> 输入清空、提交禁用
+  await app.press("id:settings.plugins.auth.serverSelect");
+  await app.press("text:github-actions");
+  await app.waitUntil(
+    () => app.accessibility("id:settings.plugins.auth.credSave")?.disabled === true,
+  );
+  // 武装失败后输入并提交 -> 显式报错，再切回 github-api -> 仍立刻清空并禁用提交
+  await app.press("id:probe.armFailCred");
+  await app.type("id:settings.plugins.auth.credValue", "failing-secret-b");
+  await app.waitUntil(
+    () => app.accessibility("id:settings.plugins.auth.credSave")?.disabled === false,
+  );
+  await app.press("id:settings.plugins.auth.credSave");
+  await app.waitFor("id:settings.plugins.detail.error");
+  await app.press("id:settings.plugins.auth.serverSelect");
+  await app.press("text:github-api");
+  await app.waitUntil(
+    () => app.accessibility("id:settings.plugins.auth.credSave")?.disabled === true,
+  );
+
+  // [P1-3] Plugin OAuth：failed 分态显式报错且 0 次外跳
+  await app.press("id:settings.plugins.auth.start.github-actions");
+  await app.waitFor("id:settings.plugins.detail.error");
+  expect(app.texts().some((t) => t.includes("opens=0"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("OAuth provider rejected"))).toBe(true);
+
+  // pending 分态：先 Cancel（0 次外跳），再 Confirm（1 次外跳），随后触发 Status 与 Cancel
+  await app.press("id:probe.oauthPending");
+  await app.press("id:settings.plugins.auth.start.github-actions");
+  await app.waitFor("id:settings.plugins.auth.openUrlDialog");
+  await app.press("id:settings.plugins.auth.openUrlCancel");
+  await app.waitUntil(() => app.count("id:settings.plugins.auth.openUrlDialog") === 0);
+  expect(app.texts().some((t) => t.includes("opens=0"))).toBe(true);
+
+  await app.press("id:settings.plugins.auth.start.github-actions");
+  await app.waitFor("id:settings.plugins.auth.openUrlDialog");
+  await app.press("id:settings.plugins.auth.openUrlConfirm");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("opens=1") && t.includes("github.com/login/oauth")),
+  );
+  await app.press("id:settings.plugins.auth.status.github-actions");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("status:github-actions")),
+  );
+  await app.press("id:settings.plugins.auth.cancel.github-actions");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("cancel:github-actions")),
+  );
+
+  // [P1-4] Skills 跨项目代际隔离：先武装 Project A 慢回再进入 Skills 切到 Project B，晚到的 Project A 绝不污染 Project B
+  await app.press("id:settings.plugins.detail.back");
+  await app.press("id:probe.armSlowProjA");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.plugins.section.skills");
+  // 立刻切到 Project B (Zero-Thread Sandbox)
+  await app.press("id:settings.plugins.project.select");
+  await app.press("text:Zero-Thread Sandbox");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Beta Skill B")));
+  // 释放 Project A 慢回响应
+  await app.press("id:probe.resolveSlowProjA");
+  // 验证 Alpha Skill A 未污染 Project B，且切换开关发送的是 Project B 的 revision=20
+  expect(app.texts().some((t) => t.includes("Alpha Skill A"))).toBe(false);
+  await app.press("id:settings.skills.toggle.project.tdd-guard");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("project=proj-empty") && t.includes("rev=20")),
+  );
+
+  // [P2-1 R2] Project A 写开关在途时切到 Project B：Project B 开关绝不卡死禁用，A 迟到完成也不破坏 B
+  await app.press("id:settings.plugins.project.select");
+  await app.press("text:AReaL-Harness");
+  await app.waitFor("id:settings.skills.toggle.project.tdd-guard");
+  await app.press("id:probe.armSlowToggle");
+  await app.press("id:settings.skills.toggle.project.tdd-guard");
+  // 在 A 的 skillToggle 尚未返回前切到 Project B（此时共享 skills 锁仍在途）
+  await app.press("id:settings.plugins.project.select");
+  await app.press("text:Zero-Thread Sandbox");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Beta Skill B")));
+  // 释放 A 的在途写使共享锁结算后，Project B 的技能开关必须立刻恢复可用（绝不被旧范围 busy 卡死）
+  await app.press("id:probe.resolveSlowToggle");
+  await app.waitUntil(
+    () => app.accessibility("id:settings.skills.toggle.project.tdd-guard")?.disabled === false,
+  );
+
+  // [P2-2 & P2-3 R2] 跨页多字节 UTF-8（中文🚀）：点击 Read more 前首屏预览与源码均无 \uFFFD，点 Read more 后无损合并
+  await app.press("id:settings.plugins.project.select");
+  await app.press("text:AReaL-Harness");
+  await app.waitFor("id:settings.skills.view.task.multibyte-skill");
+  await app.press("id:settings.skills.view.task.multibyte-skill");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.waitFor("id:settings.skills.detail.readMore");
+  // 点击 Read more 前：首屏预览与源码均剥离尾部不完整 UTF-8 字节，绝无 U+FFFD 乱码
+  await app.waitFor("id:settings.skills.detail.markdown");
+  expect(app.texts().some((t) => t.includes("\uFFFD"))).toBe(false);
+  await app.press("id:settings.skills.detail.source");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("#")));
+  expect(app.texts().some((t) => t.includes("\uFFFD"))).toBe(false);
+  await app.press("id:settings.skills.detail.preview");
+  await app.press("id:settings.skills.detail.readMore");
+  await app.waitUntil(() => app.count("id:settings.skills.detail.readMore") === 0);
+  // Preview 模式使用原生 TextView Markdown 渲染（无原始 # 前缀），且多字节中文+emoji 零 U+FFFD 乱码
+  await app.waitFor("id:settings.skills.detail.markdown");
+  expect(app.texts().some((t) => t.includes("测试中文🚀与分页拼接完整性"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("\uFFFD"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("# 多字节标题"))).toBe(false);
+  // 切换至 Source 模式展示原始 `# 多字节标题` 标记
+  await app.press("id:settings.skills.detail.source");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("# 多字节标题")));
+  await app.press("id:settings.skills.detail.close");
+
+  // [P2-2 R2] 同项目内慢速 binding() 途中关闭并换选其他技能 -> 取消在途 Try 交接（0 次 handoff 且新详情不被抢走）
+  await app.press("id:probe.armSlowBinding");
+  await app.waitFor("id:settings.skills.view.plugin.pr-checklist");
+  await app.press("id:settings.skills.view.plugin.pr-checklist");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.press("id:settings.skills.tryInChat");
+  // 在 pluginReadiness 尚在途时关闭详情并在同项目内打开另一条技能（触发 skillRead 时自动释放先前慢回包）
+  await app.press("id:settings.skills.detail.close");
+  await app.press("id:settings.skills.view.project.tdd-guard");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.waitFor("id:settings.skills.detail.markdown");
+  expect(app.texts().some((t) => t.includes("handoffs=0"))).toBe(true);
+  await app.press("id:settings.skills.detail.close");
+
+  // 跨项目慢速 binding() 途中切项目同样取消交接（0 次 handoff）
+  await app.press("id:probe.armSlowBinding");
+  await app.press("id:settings.skills.view.plugin.pr-checklist");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.press("id:settings.skills.tryInChat");
+  await app.press("id:settings.skills.detail.close");
+  await app.press("id:settings.plugins.project.select");
+  await app.press("text:Zero-Thread Sandbox");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Beta Skill B")));
+  await app.press("id:probe.resolveSlowBinding");
+  expect(app.texts().some((t) => t.includes("handoffs=0"))).toBe(true);
+
+  // 正常点击 Try in new conversation -> 挂载真实 DraftComposerView，展示结构化技能芯片且 command/composerSend/sendTurn 全部为 0
+  await app.press("id:settings.skills.view.project.tdd-guard");
+  await app.waitFor("id:settings.skills.detailSheet");
+  await app.press("id:settings.skills.tryInChat");
+  await app.waitFor("id:probe.draftComposerHost");
+  await app.waitFor("id:composer.chipStrip");
+  await app.waitFor("id:composer.refChip.skill.tdd-guard");
+  expect(app.texts().some((t) => t.includes("Beta Skill B"))).toBe(true);
+  expect(
+    app
+      .texts()
+      .some(
+        (t) =>
+          t.includes("handoffs=1") &&
+          t.includes("sends=0") &&
+          t.includes("cmdSends=0") &&
+          t.includes("composerSends=0"),
+      ),
+  ).toBe(true);
+});
+
+const providerProbe = () => open("./ProviderLifecycleProbe.tsx", {
+  platform: "macos", width: 1280, height: 900,
+});
+
+test("disabling provider drops checked discovery results even after enable", async () => {
+  const app = await providerProbe();
+  await app.waitFor("id:settings.models.discover");
+  await app.press("id:settings.models.discover");
+  await app.waitFor("id:settings.models.addDiscovered");
+  expect(app.accessibility("id:settings.models.addDiscovered")?.disabled).toBe(false);
+  await app.press("id:settings.models.editor.enabled");
+  await app.waitFor("id:settings.models.disabledNotice");
+  expect(app.count("id:settings.models.addDiscovered")).toBe(0);
+  await app.press("id:settings.models.editor.enabled");
+  expect(app.count("id:settings.models.discoveredPanel")).toBe(0);
+  expect(app.count("id:settings.models.modelRow.gpt-5.4-pro")).toBe(0);
+});
+
+test("late discovery belongs to the previous provider editor", async () => {
+  const app = await providerProbe();
+  await app.waitFor("id:settings.models.discover");
+  await app.press("id:hold");
+  await app.press("id:settings.models.discover");
+  await app.press("id:settings.models.provider.anthropic");
+  await app.waitFor("id:settings.models.modelRow.claude-sonnet-4");
+  await app.press("id:release");
+  await app.waitUntil(() => app.accessibility("id:settings.models.discover")?.disabled === false);
+  expect(app.count("id:settings.models.addDiscovered")).toBe(0);
+  expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
+});
+
+test("discard restores API Key before disable and save dispatch", async () => {
+  const app = await providerProbe();
+  await app.waitFor("id:settings.models.editor.auth.none");
+  await app.press("id:settings.models.editor.auth.none");
+  await app.waitFor("id:settings.models.discard");
+  await app.press("id:settings.models.discard");
+  expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
+  await app.press("id:settings.models.editor.enabled");
+  await app.waitFor("id:settings.models.disabledNotice");
+  await app.press("id:settings.models.saveProvider");
+  await app.waitUntil(() => app.texts().some(t => t.startsWith("save:")));
+  expect(app.texts()).toContain("save:false:apiKey");
+});

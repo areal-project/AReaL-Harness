@@ -1,6 +1,6 @@
 # AReaL Harness NSH（实验性探索目录）
 
-本目录是 Stage 0–2 演进的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.11.0 / `02c8f4f`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
+本目录是 Host V2 的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.11.0 / `02c8f4f`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
 
 ## 本机非显性约束
 
@@ -16,7 +16,7 @@
 - `app-shell/`：唯一组合根，装配传输适配与 Feature 入口。
 - `ui-kit/`：对齐 `clients/gui/packages/ui-tokens/tokens.json` 的单一设计原语，禁止导入 Feature 或传输实现。
 - `features/chat/`：首个垂直切片，消费 `timeline + readingState + editor + availableActions`，经 `areal-nsh-native` 委托纯 Rust 共享状态机 `clients/client-core`。
-- `transports/`：普通 Host WebSocket 协议客户端（不注册 Electron 原生前端 `source`，不持有 Host 生命周期管道）。
+- `transports/`：通过原生父连接、窗口票据和 GUI WebSocket 消费 Host 的权威状态。
 - `ext/areal-nsh-native/`：独立 `[workspace]` nshm crate，桥接 `clients/client-core`。
 
 ## 本地验证
@@ -35,13 +35,28 @@ node scripts/dev-with-isolated-host.mjs
 
 ## 本机 Host 模式
 
-默认 `scripts/nsh.sh dev .` 只连接本用户已经运行的 Host。由 Electron 或用户启动 Host，NSH 不负责启动、停止或前端租约。首次连接时，核对窗口里的请求 ID，在 120 秒内执行 `areal host web approve REQUEST_ID --scope observe,submit`。只读设备可省略 `--scope`。撤权用 `areal host web devices` 和 `areal host web revoke DEVICE_ID`。若 Host 不可用，启动后点 Reconnect 或等待自动重连。
+开发模式 `scripts/nsh.sh dev .` 附着到本机正在运行的 Host，同包应用可用自带 CLI 请求启动。关闭窗口与普通退出只释放本端连接。明确重启时按原 Host 身份和代际核验停机回执。
 
-原生层校验私有目录、同 UID 控制 socket 和代际，通过 `web.endpoint` 获取 loopback 地址。正式运行需要 Secure Enclave 和具备数据保护钥匙串访问权限的签名应用。密钥标签为 `org.areal.harness.nsh.host.p256`，Application Support 与 Caches 随独立应用 ID `org.areal.harness.nsh` 隔离。对 Host、nonce、origin 签名后换取一次性短票，挑战和票据各有效 30 秒。每次建立连接都重新签发。票据只在 hello 中发送。
+Rust 读取 `host/auth-binding.json`，核验私有目录、启动标识、锁、同 UID、对端 PID 和令牌摘要。协商 `nativeDesktopV2` 后，控制令牌与 owner nonce 留在父连接内。会话环境只上传 Host 声明的名字，配置错误时保留原环境。设置快照按代际和修订号同步，缺口触发重读。终端窗口用原窗口身份重签，一次性票据绑定 `areal-nsh://app`，结束时检查 `terminals.settle` 的清理结果。
 
-离线样本入口为 `scripts/nsh.sh dev verification/Demo.tsx`。只有独立验证 runner 编译 `isolated-verification`，它使用进程临时 P-256 密钥，并允许夹具显式设置 `AREAL_NSH_TICKET_FILE` 读取同用户的 0600 文件。正式扩展拒绝票据文件。
+离线样本入口为 `scripts/nsh.sh dev verification/Demo.tsx`。仅带 `isolated-verification` 的独立验证 runner 允许夹具通过 `AREAL_NSH_TICKET_FILE` 指定同用户的 0600 文件。
 
 NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并核对 Host 身份、代际和协商能力。侧栏消费 `shell.subscribe` 和 `shell.updated`。打开已有会话调用 `session.open`，`session.updated` 由 Rust `SessionClientCore` 校验身份和序号后应用。发送使用 `session.send`，带原订阅代际、配置修订号和独立的命令 UUID。断线后先重新订阅并打开原会话，也可点 **Check Receipt**。客户端按原项目和 UUID 调用 `command.read`，未决回执继续显示 UNKNOWN。
+
+## Gate 0 本机验证
+
+在仓库根目录运行以下命令。使用 Node 24、Rust 1.100.0 和 macOS arm64，先安装根目录 Node 依赖。更新验证在隔离目录中准备本地候选版本，只检查状态、准备和回执。凭据写入使用同源码 Host 测试入口的独立文件库。其余服务使用 CLI 启动的 Host 和实际 Core，模型由本地 HTTP 夹具提供。
+
+```sh
+mkdir -p clients/nsh/.nsh
+cargo build --locked -p areal-cli -p areal-runtime -p areal-runtime-fs -p areal-runtime-exec-native
+python3 scripts/prepare-runtime-shell.py --profile debug
+cargo test --locked -p areal-host --lib --no-run --message-format=json > clients/nsh/.nsh/host-build.log
+cargo build --locked --manifest-path clients/nsh/ext/areal-nsh-native/Cargo.toml --example gate0
+node --experimental-transform-types clients/nsh/verification/gate0.cjs
+```
+
+自定义 Cargo 输出目录时，设置 `NSH_GATE_BRIDGE` 为 gate0 示例程序的绝对路径，`AREAL_TEST_BIN_DIR` 指向 CLI 所在目录。执行 `scripts/nsh.sh test .` 时，Rust 和逻辑测试先运行，截图测试和窗口矩阵随后使用 macOS 离屏后端。矩阵由 `verification/visual.sh` 在本地启动受控网页。
 
 ## 真实 Host 端到端验证
 
@@ -56,7 +71,7 @@ node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
   verification/target/debug/nsh-host-verification .nsh/live-app .nsh/live-probe
 ```
 
-脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。另用独立的 observe+approve 设备读取审批、答复并重复核查，检查一次工具写入、双向越权拒绝、撤权与中断。最后由默认入口配对，验证过期票据拒绝和 Host 换代后的重新发现。夹具退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
+脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。另用独立的 observe+approve 设备读取审批、答复并重复核查，检查一次工具写入、双向越权拒绝、撤权与中断。最后由默认原生入口连接，验证过期票据拒绝和 Host 换代后的重新发现。夹具退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
 
 ## 0.11.0 兼容性样本
 

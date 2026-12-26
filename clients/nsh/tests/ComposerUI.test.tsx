@@ -1,0 +1,549 @@
+import { expect, open, test, type LayoutTreeNode } from "nsh/test";
+import {
+  canInlineEditQueueItem,
+  composeFinalMessageText,
+  computeModeRestrictions,
+  contextUnavailableText,
+  createPastedBlockId,
+  effortLabel,
+  formatTokenCount,
+  providerDisplayName,
+  queueItemHasAttachments,
+  queueItemPreviewText,
+  replaceTriggerRange,
+} from "../features/chat/composer/uiHelpers";
+import { triggerAt } from "../features/chat/composer/catalog";
+
+test("composer uiHelpers enforce mode restrictions, trigger replacement and lossless paste merge", () => {
+  const restRunning = computeModeRestrictions({ running: true, goalsSupported: true });
+  expect(Boolean(restRunning.planDisabledReason)).toBe(true);
+  expect(Boolean(restRunning.goalDisabledReason)).toBe(true);
+
+  const restAttachments = computeModeRestrictions({
+    hasAttachments: true,
+    goalsSupported: true,
+  });
+  expect(restAttachments.planDisabledReason).toBe(undefined);
+  expect(restAttachments.goalDisabledReason?.includes("text only")).toBe(true);
+
+  const restSide = computeModeRestrictions({ isSideConversation: true, goalsSupported: true });
+  expect(restSide.planDisabledReason?.includes("side")).toBe(true);
+  expect(restSide.goalDisabledReason?.includes("side")).toBe(true);
+
+  const trig = triggerAt("Check @ChatFeat next", 15)!;
+  expect(replaceTriggerRange("Check @ChatFeat next", trig, "@ChatFeature.tsx ")).toEqual({
+    text: "Check @ChatFeature.tsx  next",
+    cursor: 23,
+  });
+
+  const merged = composeFinalMessageText(
+    "Review this log",
+    [{ id: "p1", kind: "pasted-text", text: "raw\nmultiline\nblock" }],
+    [
+      { key: "file:src/a.ts", kind: "file", id: "src/a.ts", label: "src/a.ts" },
+      { key: "skill:sk-1", kind: "skill", id: "sk-1", label: "verify", revision: "rev-2" },
+    ],
+  );
+  expect(merged).toBe(
+    "@src/a.ts $verify (skill:sk-1@rev-2)\n\nReview this log\n\nraw\nmultiline\nblock",
+  );
+
+  expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }] })).toBe(true);
+  expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }], hasAttachments: true })).toBe(false);
+  expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }, { type: "image" }] })).toBe(false);
+  expect(queueItemHasAttachments({ input: [{ type: "text", text: "ok" }, { type: "image" }] })).toBe(true);
+  expect(queueItemPreviewText({ input: [{ type: "localImage" }] })).toBe("Image attachment");
+  expect(canInlineEditQueueItem({ input: [{ type: "text", text: "a".repeat(512) }, { type: "text", text: "b".repeat(512) }] })).toBe(true);
+  expect(canInlineEditQueueItem({ input: [{ type: "text", text: "a".repeat(512) }, { type: "text", text: "b".repeat(513) }] })).toBe(false);
+  expect(canInlineEditQueueItem({ input: [{ type: "text", text: "ok" }], truncated: true })).toBe(false);
+  expect(providerDisplayName("openai")).toBe("OpenAI");
+  expect(providerDisplayName("anthropic")).toBe("Anthropic");
+  expect(createPastedBlockId() === createPastedBlockId()).toBe(false);
+  expect(formatTokenCount(84_000)).toBe("84.0k");
+  expect(effortLabel("xhigh")).toBe("XHigh");
+  expect(contextUnavailableText("instructionBasisChanged").length).toBeGreaterThan(10);
+});
+
+test("Composer active controls: model/effort/fast, empty-models jump, permission menu, Plan approve, ContextMeter unavailable/ready/unlimited, /side & /compact", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+  });
+
+  // 1. 模型弹层：按 Provider 分组、搜索过滤、展示 unavailable reason、切换 effort + Fast
+  await app.waitFor("id:composer.modelMenu");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelPopover");
+  await app.waitFor("id:composer.modelGroup.openai");
+  await app.waitFor("id:composer.modelGroup.anthropic");
+  expect(app.texts().some((t) => t === "OpenAI")).toBe(true);
+  expect(app.texts().some((t) => t === "Anthropic")).toBe(true);
+  await app.waitFor("id:composer.modelUnavailable.anthropic.claude-legacy-3");
+  expect(app.texts().some((t) => t.includes("Quota exceeded"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("quota_exceeded"))).toBe(false);
+  expect(app.accessibility("id:composer.modelOption.anthropic.claude-legacy-3")?.disabled).toBe(
+    true,
+  );
+  expect(app.count("id:composer.sendShortcutGroup")).toBe(0);
+
+  // 搜索过滤仅剩 anthropic
+  await app.type("id:composer.modelSearch", "claude");
+  await app.waitUntil(() => app.count("id:composer.modelGroup.openai") === 0);
+  await app.waitFor("id:composer.modelGroup.anthropic");
+  await app.press("id:composer.modelPopover.close");
+
+  // 打开独立权限菜单：核对双行说明与 fullAccess 禁用降级，切换至 autoReview
+  await app.press("id:composer.permissionMenu");
+  await app.waitFor("id:composer.permissionPopover");
+  expect(app.accessibility("id:composer.permission.fullAccess")?.disabled).toBe(true);
+  await app.waitFor("id:composer.permissionNotice");
+  await app.press("id:composer.permission.autoReview");
+  await app.waitUntil(() => app.count("id:composer.permissionPopover") === 0);
+
+  // 2. ContextMeter：外层 ready 内 unavailable 展示可读说明（不暴露裸枚举名、不显示 0%），切 ready 展示 42% + 分类明细，切 window=0 展示 Unlimited
+  await app.press("id:composer.contextMeter");
+  await app.waitFor("id:composer.contextPopover");
+  await app.waitFor("id:composer.context.unavailable");
+  expect(app.texts().some((t) => t.includes("Context estimate unavailable"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("instructionBasisChanged"))).toBe(false);
+
+  await app.press("id:probe.usage.ready");
+  await app.waitUntil(() => app.count("id:composer.contextPopover") === 0);
+  await app.press("id:composer.contextMeter");
+  await app.press("id:composer.contextPopover.refresh");
+  await app.waitFor("id:composer.context.ready");
+  expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("Tool Schemas"))).toBe(true);
+
+  await app.press("id:probe.usage.unlimited");
+  await app.waitUntil(() => app.count("id:composer.contextPopover") === 0);
+  await app.press("id:composer.contextMeter");
+  await app.press("id:composer.contextPopover.refresh");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Unlimited")));
+  await app.press("id:composer.contextPopover.close");
+
+  // 3. Plan 模式批准条：输入草稿时立即隐藏（严格对齐 Electron 门控），清空后点击 Approve & Execute 退出只读并执行
+  await app.waitFor("id:composer.planApproveBar");
+  await app.type("id:composer.input", "revise plan");
+  await app.waitUntil(() => app.count("id:composer.planApproveBar") === 0);
+  await app.clear("id:composer.input");
+  await app.waitFor("id:composer.planApproveBar");
+  await app.press("id:composer.planApprove");
+  await app.waitUntil(() => app.count("id:composer.planApproveBar") === 0);
+
+  // 4. `/side` 与 `/compact` 走 Stage A 真实控制器
+  await app.type("id:composer.input", "/side explain auth boundary");
+  await app.press("id:composer.send");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("opened:side:side-thread-42")));
+
+  await app.type("id:composer.input", "/compact");
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.infoNotice");
+
+  // 5. 空模型目录 -> 一键跳转 Models 设置页
+  await app.press("id:probe.mode.empty");
+  await app.waitFor("id:composer.modelMenu");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelCatalog.empty");
+  await app.press("id:composer.openModelsSettings");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("opened:models-settings")));
+});
+
+test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cross-remount UNKNOWN lock", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+  });
+
+  await app.press("id:probe.mode.busy");
+  await app.waitFor("id:composer.queueBar");
+
+  // 运行中同时保留 Stop 与 Send 双按钮（绝不替换掉 Send）
+  await app.waitFor("id:composer.interrupt");
+  await app.waitFor("id:composer.send");
+  await app.waitFor("id:composer.busyMode");
+
+  // 队列操作：带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑；可暂停队列
+  expect(app.accessibility("id:composer.queue.edit.q-2")?.disabled).toBe(true);
+  expect(app.accessibility("id:composer.queue.edit.q-1")?.disabled).toBe(false);
+  await app.press("id:composer.queue.pauseToggle");
+  await app.press("id:composer.queue.down.q-1");
+  await app.press("id:composer.queue.edit.q-1");
+  await app.waitFor("id:composer.queue.editInput.q-1");
+  await app.type("id:composer.queue.editInput.q-1", "Updated queued check");
+  await app.press("id:composer.queue.editSave.q-1");
+
+  // [R2 P1-2] 粘贴块跨重挂载追加后无 ID 碰撞：展开第 1 块不得误删第 2 块，且正文逐字保留
+  await app.press("id:probe.pasteLong");
+  await app.waitFor("id:composer.pastedChip.0");
+  await app.press("id:probe.remount");
+  await app.waitFor("id:composer.pastedChip.0");
+  await app.press("id:probe.pasteSecond");
+  await app.waitFor("id:composer.pastedChip.1");
+  await app.press("id:composer.pastedExpand.0");
+  await app.waitUntil(() => (app.value("id:composer.input") ?? "").includes("line6 with plenty"));
+  // 第 2 块仍完整留存，未因 ID 碰撞被过滤删除
+  await app.waitFor("id:composer.pastedChip.0");
+  await app.press("id:composer.pastedExpand.0");
+  await app.waitUntil(() => (app.value("id:composer.input") ?? "").includes("second-6 distinct sibling block"));
+
+  // 验证队列操作均通过真实 session.control 派发（含重排、编辑与暂停）
+  await app.press("id:probe.dumpCalls");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("session.control:queuePause")));
+  expect(app.texts().some((t) => t.includes("session.control:queueReorder"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("session.control:queueUpdate"))).toBe(true);
+
+  // `@` 触发候选面板（含 truncated 与 plugin error），选中后在顶部芯片条保留引用
+  await app.type("id:composer.input", " @Chat");
+  await app.waitFor("id:composer.candidateMenu");
+  await app.waitFor("id:composer.candidateMenu.truncated");
+  await app.waitFor("id:composer.candidateMenu.errors");
+  await app.press("id:composer.candidate.file.clients/nsh/features/chat/ChatFeature.tsx");
+  await app.waitFor("id:composer.refChip.file.clients/nsh/features/chat/ChatFeature.tsx");
+
+  // 发送触发 UNKNOWN 锁 -> 重挂载 ChatFeature 仍保留锁定并禁止发送 -> 点 Check status 查原 commandId 解锁
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.submissionLock");
+  expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
+  await app.press("id:probe.remount");
+  await app.waitFor("id:composer.submissionLock");
+  expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
+  await app.press("id:composer.submissionCheck");
+  await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+
+  // [R2 P1-4] 旧视图发送 Queue 途中卸载、新视图恢复旧稿后迟到成功即清输入框
+  await app.press("id:probe.mode.lateClear");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "queued before remount");
+  await app.press("id:composer.send");
+  await app.waitFor("id:composer.submissionLock");
+  await app.press("id:probe.remount");
+  await app.waitFor("id:composer.submissionLock");
+  await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "queued before remount");
+  await app.press("id:probe.releaseLateSend");
+  await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+  await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "");
+});
+
+test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> created jump, and worktree cancel/fallback", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+  });
+
+  // 1. Draft UNKNOWN -> 锁死提交，点 Check status 核对原 commandId 转为 created 并保留草稿跳转（绝不重建）
+  await app.press("id:probe.mode.draftUnknown");
+  await app.waitFor("id:draft.composer.view");
+  await app.type("id:draft.composer.input", "Launch draft with unknown recovery");
+  await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:draft.phase.unknown");
+  expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
+
+  await app.press("id:draft.checkStatus");
+  await app.waitFor("id:draft.phase.created");
+  await app.press("id:draft.openCreated");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("created:thread-draft-new-1:Launch draft with unknown recovery")),
+  );
+
+  // 2. WorktreeStarter：分支搜索、选择分支与 Environment、查看进度、确认取消与 fallback 回原目录
+  await app.press("id:probe.mode.draftWorktree");
+  await app.waitFor("id:draft.worktreePopover");
+  await app.waitFor("id:draft.worktreeBranch.main");
+  await app.type("id:draft.worktreeBranchSearch", "release");
+  await app.waitFor("id:draft.worktreeBranch.release/0.1");
+  await app.press("id:draft.worktreeBranch.release/0.1");
+  await app.press("id:draft.worktreeEnv.env-ci");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Worktree · release/0.1")));
+
+  // 追踪进度 -> 取消确认 -> 终态 cancelled -> fallback 回原目录
+  await app.press("id:probe.trackWorktree");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("wt-state:settingUp")));
+  await app.press("id:draft.worktreeCancel");
+  await app.waitFor("id:draft.worktreeCancel.confirm");
+  await app.press("id:draft.worktreeCancel.confirm");
+  await app.waitFor("id:draft.worktreeFallback");
+  await app.press("id:draft.worktreeFallback");
+  await app.waitUntil(() => app.count("id:draft.worktreeStatus") === 0);
+});
+
+const openRace = () => open("./ComposerRaceProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+
+test("[R3 P1-1a] delayed receiver retains draft until persisted and retries original upload bytes", async () => {
+  const app = await openRace();
+  const logged = (part: string) => app.texts().some((t) => t.includes(part));
+  await app.press("id:draft");
+  await app.type("id:draft.composer.input", "keep me");
+  await app.press("id:file");
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:draft.openCreated");
+  await app.press("id:draft.openCreated");
+  await app.press("id:phase");
+  expect(logged("phase-created")).toBe(true);
+  await app.waitUntil(() => logged("writing"));
+  await app.press("id:release");
+  await app.waitUntil(() => logged("original-bytes"));
+  expect(logged("saved")).toBe(true);
+  await app.waitFor("id:composer.attachment.1");
+  expect(logged("first.png")).toBe(true);
+  expect(logged("mockup.png")).toBe(true);
+  expect(app.value("id:composer.input")).toBe("keep me");
+  await app.press("id:phase");
+  expect(logged("phase-editing")).toBe(true);
+});
+
+test("[R3 P1-1b] remount before first receipt claims once and next creation remains blank", async () => {
+  const app = await openRace();
+  const logged = (part: string) => app.texts().some((t) => t.includes(part));
+  await app.press("id:draft");
+  await app.type("id:draft.composer.input", "first");
+  await app.press("id:draft.composer.send");
+  await app.waitUntil(() => logged("sending"));
+  await app.press("id:remount");
+  await app.waitUntil(() => logged("mount-sending"));
+  await app.press("id:release");
+  await app.waitUntil(() => logged("handoff-1"));
+  await app.press("id:remount");
+  expect(logged("handoff-2")).toBe(false);
+  expect(app.value("id:draft.composer.input") ?? "").toBe("");
+  await app.press("id:phase");
+  expect(logged("phase-editing")).toBe(true);
+});
+
+for (const edit of [false, true]) {
+  test(`[R3 P1-4] accepted while openThread is blocked, later edit = ${edit}`, async () => {
+    const app = await openRace();
+    const logged = (part: string) => app.texts().some((t) => t.includes(part));
+    await app.press("id:chat");
+    await app.waitFor("id:composer.busyMode");
+    await app.type("id:composer.input", "old queue");
+    await app.press("id:composer.send");
+    await app.waitUntil(() => logged("queue-send"));
+    await app.press("id:remount");
+    await app.waitUntil(() => logged("opening"));
+    expect(app.value("id:composer.input")).toBe("old queue");
+    if (edit) await app.type("id:composer.input", " newer");
+    await app.press("id:release");
+    await app.waitUntil(() => logged("accepted"));
+    await app.press("id:open");
+    await app.waitFor("id:composer.busyMode");
+    expect(app.value("id:composer.input") ?? "").toBe(edit ? "old queue newer" : "");
+    if (!edit) {
+      await app.press("id:composer.send");
+      expect(app.texts().join("|").split("queue-send").length).toBe(2);
+    }
+  });
+}
+
+test("[R3 P2-3] unchanged queue save preserves two 512-byte segments including edge whitespace", async () => {
+  const app = await openRace();
+  await app.press("id:queue");
+  await app.press("id:composer.queue.edit.q");
+  await app.press("id:composer.queue.editSave.q");
+  expect(app.texts().includes("exact")).toBe(true);
+});
+
+const openChatSettings = () => open("./ChatSettingsProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+
+for (const dropped of [false, true]) {
+  test(`Ask in side chat preserves unrelated main draft and files after ${dropped ? "recovery" : "acceptance"}`, async () => {
+    const app = await openChatSettings();
+    await app.press("id:seed");
+    const check = () => {
+      expect(app.value("id:composer.input")).toBe("main draft");
+      expect(app.count("id:composer.attachment.0")).toBe(1);
+      expect(app.count("id:composer.upload.0")).toBe(1);
+    };
+    await app.waitFor("id:composer.upload.0");
+    check();
+    if (dropped) await app.press("id:drop");
+    await app.press("id:select");
+    await app.press("id:chat.quote.toSide");
+    if (dropped) await app.press("id:composer.sideRecover");
+    await app.waitFor("side-opened");
+    check();
+    await app.press("id:reopen");
+    await app.waitFor("id:composer.upload.0");
+    check();
+  });
+}
+
+test("General Cmd+Enter updates mounted chat and survives reopening", async () => {
+  const app = await openChatSettings();
+  await app.waitFor("id:composer.input");
+  await app.press("id:general");
+  await app.press("id:settings.general.sendModifier");
+  await app.press("id:general");
+  for (const sent of [0, 1]) {
+    if (sent) await app.press("id:reopen");
+    await app.type("id:composer.input", "draft");
+    await app.waitUntil(() => app.enabled("id:composer.send"));
+    await app.keyboard.press("enter");
+    expect(app.texts()).toContain("sends-" + sent);
+    expect(app.value("id:composer.input")).toBe("draft\n");
+    await app.keyboard.press("mod+enter");
+    await app.waitFor("sends-" + (sent + 1));
+    await app.waitUntil(() => app.value("id:composer.input") === "");
+  }
+  expect(app.storage()["areal:nsh:composer:sendShortcut"]).toBe("modifier");
+});
+
+test("Unconfirmed creation can be explicitly dismissed without replaying the draft", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.press("id:probe.mode.draftUnknown");
+  await app.waitFor("id:draft.composer.view");
+  await app.type("id:draft.composer.input", "keep my draft");
+  await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:draft.phase.unknown");
+  await app.press("id:probe.remount");
+  await app.waitFor("id:draft.phase.unknown");
+  expect(app.count("id:draft.dismissCreate")).toBe(1);
+  await app.press("id:draft.dismissCreate");
+  await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
+  expect(app.value("id:draft.composer.input")).toBe("keep my draft");
+});
+
+test("A draft without available models explains why Send is blocked", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.press("id:probe.mode.draftOffline");
+  await app.waitFor("id:draft.composer.view");
+  await app.type("id:draft.composer.input", "must stay here");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelPopover.close");
+  await app.press("id:composer.retryCatalog");
+  await app.waitFor("id:composer.retryCatalog");
+  await app.press("id:composer.modelPopover.close");
+  expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
+  expect(app.count("id:draft.sendBlock")).toBe(1);
+});
+
+test("Explicit catalog retry activates a persisted project and binds the live owner", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.press("id:probe.mode.persisted");
+  await app.waitFor("id:composer.modelMenu");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelCatalog.error");
+  expect(app.texts().includes("Catalog changed")).toBe(false);
+  await app.press("text:Retry");
+  await app.waitFor("id:composer.modelGroup.openai");
+  expect(app.count("id:composer.modelCatalog.error")).toBe(0);
+});
+
+test("A rotating project keeps typed draft text and submits only to the latest service", async () => {
+  const app = await open("./DraftGenerationProbe.tsx", { platform: "macos", width: 1000, height: 900 });
+  await app.type("id:draft.composer.input", "retain");
+  await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
+  const initial = app.texts().find(t => t.startsWith("read:"))!.slice(5);
+  await app.press("id:rotate");
+  await app.waitUntil(() => app.texts().includes("read:" + initial + "-next"));
+  expect(app.value("id:draft.composer.input")).toBe("retain");
+  await app.press("id:draft.composer.send");
+  await app.waitFor("id:draft.phase.unknown");
+  expect(app.texts()).toContain("sent:" + initial + "-next");
+  await app.press("id:rotate");
+  expect(app.texts()).toContain("read:" + initial + "-next");
+  expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
+  await app.press("id:draft.dismissCreate");
+  await app.waitUntil(() => app.texts().includes("read:" + initial + "-next-next"));
+  expect(app.texts()).toContain("sent:" + initial + "-next");
+  expect(app.value("id:draft.composer.input")).toBe("retain");
+  expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(false);
+});
+
+test("Feedback retry wraps within a narrow turn footer", async () => {
+  const app = await open("./DraftGenerationProbe.tsx", { platform: "macos", width: 1000, height: 900 });
+  await app.waitFor("id:chat.feedback.retryAvailability.narrow");
+  const bounds = app.layout("id:feedback.bounds")!;
+  for (const key of ["root", "unavailable", "retryAvailability"]) {
+    const box = app.layout("id:chat.feedback." + key + ".narrow")!;
+    expect(box.width > 0 && box.x + box.width <= bounds.x + bounds.width + 1).toBe(true);
+  }
+});
+
+test("composer panels clear the card and completion keyboard commands stay inside the editor", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.planApprove.exit");
+  await app.press("id:composer.planApprove.exit");
+  const assertAbove = (panel: string) => {
+    const bounds = app.layout("id:composer." + panel)!;
+    const flatten = (nodes: LayoutTreeNode[]): LayoutTreeNode[] =>
+      nodes.flatMap(node => [node, ...flatten(node.children)]);
+    const tree = flatten(app.layoutTree());
+    const card = tree.find(node => node.testID === "composer.card")!.frame;
+    const input = tree.find(node => node.testID === "composer.input")!;
+    expect(input.clipped).toBe(false);
+    expect(bounds.y + bounds.height <= input.frame.y).toBe(true);
+    expect(bounds.height > 0 && bounds.y + bounds.height <= card.y).toBe(true);
+    expect(app.count("id:chat.jumpToBottom")).toBe(0);
+  };
+  for (const name of ["mode", "model", "permission"]) {
+    await app.press("id:composer." + name + "Menu");
+    await app.waitFor("id:composer." + name + "Popover");
+    assertAbove(name + "Popover");
+    await app.press("id:composer." + name + "Popover.close");
+  }
+  const input = "id:composer.input";
+  await app.type(input, "试试 /");
+  await app.waitFor("id:composer.candidate.command.btw");
+  assertAbove("candidateMenu");
+  await app.keyboard.press("down");
+  await app.keyboard.press("up");
+  await app.keyboard.press("down");
+  await app.keyboard.press("tab");
+  expect(app.value(input)).toBe("试试 /btw ");
+  await app.type(input, "$ver");
+  await app.waitFor("id:composer.candidate.skill.skill-verify");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:composer.refChip.skill.skill-verify");
+  await app.type(input, " @Chat");
+  await app.waitFor("id:composer.candidate.file.clients/nsh/features/chat/ChatFeature.tsx");
+  assertAbove("candidateMenu");
+  await app.keyboard.press("escape");
+  expect(app.count("id:composer.candidateMenu")).toBe(0);
+  expect(app.value(input)?.endsWith("@Chat")).toBe(true);
+});
+
+test("the unified add menu opens workspace references and inserts side chat at the caret", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.planApprove.exit");
+  await app.press("id:composer.planApprove.exit");
+  await app.press("id:composer.modeMenu");
+  await app.waitFor("id:composer.mode.upload");
+  await app.press("id:composer.mode.files");
+  await app.waitFor("id:composer.candidateMenu");
+  expect(app.value("id:composer.input")).toBe("@");
+  await app.keyboard.press("escape");
+  await app.clear("id:composer.input");
+  await app.press("id:composer.modeMenu");
+  await app.press("id:composer.mode.side");
+  expect(app.value("id:composer.input")).toBe("/side ");
+});
+
+test("native image paste adds an attachment without reading the system clipboard", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.planApprove.exit");
+  await app.press("id:composer.planApprove.exit");
+  await app.paste("id:composer.input", { files: [new URL("./paste-test.png", import.meta.url).href] });
+  await app.waitFor("id:composer.attachment.0");
+  expect(app.value("id:composer.input")).toBe("");
+});
+
+test("Persisted model picks rebind to a live session and preserve the draft without a retry", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.press("id:probe.archive.catalog");
+  await app.press("id:probe.mode.persisted");
+  await app.waitFor("id:composer.modelMenu");
+  await app.type("id:composer.input", "keep this draft");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelGroup.openai");
+  expect(app.accessibility("id:composer.modelOption.openai.gpt-5.4")?.disabled).toBe(false);
+  expect(app.count("id:composer.retryCatalog")).toBe(0);
+  await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
+  await app.waitUntil(() => app.accessibility("id:composer.modelMenu")?.name.includes("Mini") === true);
+  expect(app.value("id:composer.input")).toBe("keep this draft");
+});

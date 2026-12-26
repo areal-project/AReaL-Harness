@@ -2,7 +2,10 @@ import { expect, open, test } from "nsh/test";
 import { commands } from "../app-shell/commands";
 import { shellActions } from "../app-shell/actions";
 import type { WorkbenchHost } from "../app-shell/contracts";
-import { createDeterministicTestAdapter } from "../transports/localHostTransport";
+import {
+  createDeterministicTestAdapter,
+  unavailableFeatures,
+} from "../transports/localHostTransport";
 import {
   move,
   navigationAfter,
@@ -76,6 +79,7 @@ test("create waits for both acceptance and the matching shell delta and never re
   expect(count).toBe(1);
   expect(selected).toEqual([]);
   groups = projectIndex([{ ...project, summaries: { items: [{ id: "new" }] } }], []);
+  expect(groups[0].rows[0].title).toBe("New conversation");
   queue.updated();
   queue.updated();
   expect(selected).toEqual(["new"]);
@@ -167,7 +171,7 @@ test("surface URLs bind exact current loopback origin, connection, project and t
   rejects(() => surfaceUrl("trajectory", bad, bad));
 });
 
-test("application, tray and keymap share find direction and create dispatch", () => {
+test("application menu and keymap share find direction and create dispatch without Tray", () => {
   const events: string[] = [];
   const actions = shellActions(
     () => events.push("K"),
@@ -262,4 +266,171 @@ test("switch and return preserves the draft associated with the original thread"
   await app.press(first);
   await app.waitFor("Thread: thread-stage0");
   await app.waitUntil(() => app.value("id:composer.input") === original);
+});
+
+test("older Host degrades only missing features without mistaking scope for version", () => {
+  const local = ["nativeDesktopV2", "browserNativeV1"];
+  const methods = [
+    "web.mintSurfaceBootstrap",
+    "web.redeemSurfaceBootstrap",
+    "web.revokeSurfaceBootstrap",
+  ];
+  expect(unavailableFeatures(local, methods, true)).toEqual([]);
+  expect(unavailableFeatures(local, [], false)).toEqual([]);
+  expect(unavailableFeatures(local, methods.slice(1), true)).toEqual(["Management windows"]);
+  expect(unavailableFeatures(local.slice(1), methods, true)).toEqual(["Terminal"]);
+  expect(unavailableFeatures(local.slice(0, 1), methods, true)).toEqual(["Browser"]);
+  expect(unavailableFeatures([], [], true)).toEqual(["Terminal", "Browser", "Management windows"]);
+});
+
+test("lost create receipt survives disconnect and resolves only the original operation", async () => {
+  let groups = projectIndex([project], []);
+  let commandId = "",
+    calls = 0,
+    reads = 0;
+  const selected: string[] = [];
+  const host: WorkbenchHost = {
+    ...createDeterministicTestAdapter(),
+    async command<T>(_: string, params?: Record<string, unknown>): Promise<T> {
+      calls++;
+      commandId = String(params?.commandId);
+      throw Error("lost");
+    },
+    async readFrozenReceipt(id, key) {
+      expect(id).toBe("p");
+      expect(key).toBe(commandId);
+      return {
+        commandId: ++reads === 1 ? "foreign" : key,
+        admissionState: "accepted",
+        threadId: "new",
+      };
+    },
+  };
+  const queue = commands(
+    host,
+    () => groups,
+    (t) => selected.push(t.threadId),
+    () => {},
+  );
+  await queue.run(groups[0]);
+  queue.reset();
+  groups = projectIndex([{ ...project, summaries: { items: [{ id: "new" }] } }], []);
+  queue.updated();
+  expect(selected).toEqual([]);
+  await queue.run(groups[0]);
+  expect(calls).toBe(1);
+  expect(reads).toBe(2);
+  expect(selected).toEqual(["new"]);
+});
+
+test("a matching pre-admission rejection releases the queue for another create", async () => {
+  const groups = projectIndex([{ ...project, serviceGeneration: "svc" }], []);
+  const calls: string[] = [];
+  const reports: string[] = [];
+  const host: WorkbenchHost = {
+    ...createDeterministicTestAdapter(),
+    async command<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+      calls.push(method);
+      throw Object.assign(Error("CORE_UNAVAILABLE"), {
+        commandId: params?.commandId,
+        submissionUnknown: false,
+      });
+    },
+  };
+  const queue = commands(
+    host,
+    () => groups,
+    () => {},
+    (message) => reports.push(message),
+  );
+  await queue.run(groups[0]);
+  await queue.run(groups[0]);
+  expect(calls).toEqual(["session.create", "session.create"]);
+  expect(reports[reports.length - 1]).toBe("Request declined");
+});
+
+test("accepted creation with failed refresh never replays or steals a newer selection", async () => {
+  let groups = projectIndex([{ ...project, serviceGeneration: "svc" }], []);
+  let calls = 0;
+  const reports: string[] = [];
+  const queue = commands(
+    {
+      ...createDeterministicTestAdapter(),
+      async command<T>(_: string, params?: Record<string, unknown>): Promise<T> {
+        calls++;
+        return {
+          admissionState: "accepted",
+          commandId: params?.commandId,
+          threadId: "new",
+        } as T;
+      },
+      refreshShell() {
+        throw Object.assign(Error("private path"), { code: "RESYNC_REQUIRED" });
+      },
+    },
+    () => groups,
+    () => reports.push("selected"),
+    (msg) => reports.push(msg),
+  );
+  await queue.run(groups[0], undefined, { shouldSelect: () => false });
+  await queue.run(groups[0]);
+  expect(queue.lastCreateDiagnostic()).toEqual({
+    stage: "refresh",
+    method: "shell.subscribe",
+    generation: "svc",
+    code: "RESYNC_REQUIRED",
+  });
+  groups = projectIndex([{ ...project, summaries: { items: [{ id: "new" }] } }], []);
+  queue.updated();
+  expect(calls).toBe(1);
+  expect(reports.includes("Created · click New to refresh")).toBe(true);
+  expect(reports.some((msg) => msg.includes("unknown") || msg === "selected")).toBe(false);
+});
+
+test("notFound keeps the original creation pending", async () => {
+  const groups = projectIndex([{ ...project, serviceGeneration: "svc" }], []);
+  let calls = 0;
+  let key = "";
+  const reads: string[] = [];
+  const queue = commands(
+    {
+      ...createDeterministicTestAdapter(),
+      async command<T>(_: string, params?: Record<string, unknown>): Promise<T> {
+        calls++;
+        key = String(params?.commandId);
+        throw Error("lost");
+      },
+      async readFrozenReceipt(_, commandId) {
+        reads.push(commandId);
+        return { commandId, admissionState: "notFound", submissionUnknown: true };
+      },
+    },
+    () => groups,
+    () => {},
+    () => {},
+  );
+  await queue.run(groups[0]);
+  await queue.run(groups[0]);
+  expect(calls).toBe(1);
+  expect(reads).toEqual([key, key]);
+});
+
+test("AppShell opens fork handoff before the new child appears in the sidebar", async () => {
+  const app = await open("./ForkHandoffProbe.tsx", { platform: "macos" });
+  await app.waitFor("Stage 0 Host history loaded");
+  await app.press("id:handoff");
+  await app.waitFor("Thread: new-child");
+});
+
+test("duplicate workspace names show parents and temporary projects keep their target identity", () => {
+  const uuid = "ab2af09d-52e4-42af-8bba-ada9c2fc58cf";
+  const groups = projectIndex([
+    { projectId: "a", workspace: "/projects/red/ws" },
+    { projectId: "b", workspace: "/projects/blue/ws" },
+    { projectId: uuid, workspace: "/tmp/" + uuid, summaries: { items: [{id: "temp"}] } },
+  ], []);
+  // 对齐 Electron #420 projectLabels.ts：临时 UUID 项目始终附非 UUID 父目录消歧。
+  expect(groups.map(g => g.name)).toEqual(["ws · red", "ws · blue", "Temporary project · tmp"]);
+  expect(groups[2].temporary).toBe(true);
+  expect(groups[2].rows[0].target.projectId).toBe(uuid);
 });

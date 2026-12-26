@@ -1,0 +1,874 @@
+import { Storage } from "nsh";
+import type {
+  RemoteCommandResult,
+  RemoteSessionControlParams,
+  RemoteConfiguration,
+  WorkbenchExecutionCoreModelParameters,
+  RemoteSessionSendParams,
+} from "../../../../gui/packages/client/generated/host-protocol";
+import type { ChatTurn } from "../advancedProjection";
+import type { ContextUsageResponse } from "../../../../gui/packages/runtime-client/core";
+import type {
+  ShellHostAdapter,
+  OpenSessionResult,
+  Permission,
+  Model,
+  Attachment,
+  ThreadPersistenceStore,
+} from "../types";
+import {
+  type Project,
+  type Effort,
+  type ModelOption,
+  isPlan,
+  Reader,
+  planModeOptions,
+  requirePreset,
+  permissionMenu,
+  workspaceParams,
+  projectUsage,
+  missingAttachments,
+} from "./catalog";
+
+type Owner = OpenSessionResult["identity"];
+type Control = RemoteSessionControlParams;
+export type Config = RemoteConfiguration & {
+  revision: number;
+  parameters?: WorkbenchExecutionCoreModelParameters;
+  contextWindow?: { windowTokens: number } | null;
+};
+type Pending = {
+  projectId: string;
+  worktree?: boolean;
+  commandId: string;
+  method: "session.control" | "session.send" | "session.create";
+  threadId?: string;
+  operation?: Control["operation"];
+  revision?: number;
+  draftRevision?: number;
+  sending: boolean;
+};
+export type SubmissionEvent =
+  | { kind: "changed" }
+  | {
+      kind: "accepted";
+      method: Pending["method"] | "side" | "compact";
+      operation?: Control["operation"];
+      draftRevision?: number;
+    };
+
+// 键不含连接或订阅，切回同一授权主体的同一线程时仍须先核对原命令。
+const locks = new Map<string, Pending>();
+const submissionListeners = new Map<string, Set<(event: SubmissionEvent) => void>>();
+
+type SidePending = {
+  requestId: string;
+  sourceThreadId: string;
+  text: string;
+  draftRevision?: number;
+  sending: boolean;
+};
+type CompactPending = {
+  commandId: string;
+  draftRevision?: number;
+  sending: boolean;
+};
+const sideLocks = new Map<string, SidePending>();
+const compactLocks = new Map<string, CompactPending>();
+
+const REJECTED_RECEIPT = Symbol("composer.rejectedReceipt");
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
+function notifyKey(key: string, event: SubmissionEvent = { kind: "changed" }) {
+  const listeners = submissionListeners.get(key);
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    listener(event);
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype);
+}
+
+function ownProp<T = unknown>(obj: Record<string, unknown>, key: string): T | undefined {
+  return Object.hasOwn(obj, key) ? (obj[key] as T) : undefined;
+}
+
+export function scopeKey(host: ShellHostAdapter, p: Pick<Project, "projectId">, threadId?: string) {
+  const auth = host.authority?.();
+  if (!auth?.hostId || !auth.principal || !p.projectId) throw Error("Missing authority");
+  return JSON.stringify([auth.hostId, auth.principal, p.projectId, threadId]);
+}
+function rejected(message: string) {
+  return Object.assign(Error(message), { submissionUnknown: false, [REJECTED_RECEIPT]: true });
+}
+function isConfirmedDefiniteRejection(error: unknown, commandId: string): boolean {
+  if (!error || typeof error !== "object") return false;
+  const obj = error as Record<PropertyKey, unknown>;
+  if (Object.hasOwn(obj, REJECTED_RECEIPT) && obj[REJECTED_RECEIPT] === true) return true;
+  if (Object.hasOwn(obj, "notDispatched") && obj.notDispatched === true) return true;
+  return (
+    Object.hasOwn(obj, "rpcError") &&
+    obj.rpcError === true &&
+    Object.hasOwn(obj, "submissionUnknown") &&
+    obj.submissionUnknown === false &&
+    Object.hasOwn(obj, "commandId") &&
+    obj.commandId === commandId
+  );
+}
+function settle(key: string, p: Pending, r: RemoteCommandResult) {
+  if (
+    locks.get(key) !== p ||
+    !isPlainObject(r) ||
+    !["commandId", "method", "submissionUnknown", "admissionState"].every((k) =>
+      Object.hasOwn(r, k),
+    ) ||
+    r.commandId !== p.commandId ||
+    r.method !== p.method ||
+    r.submissionUnknown !== false
+  )
+    return;
+  const rawTarget = ownProp(r, "target");
+  const target = rawTarget === undefined || rawTarget === null ? undefined : rawTarget;
+  if (target !== undefined && !isPlainObject(target)) return;
+
+  const targetProjectId = target ? ownProp(target, "projectId") : undefined;
+  if (targetProjectId !== undefined && targetProjectId !== p.projectId) return;
+
+  if (p.method === "session.send") {
+    if (!target || ownProp(target, "expectedConfigRevision") !== p.revision) return;
+  }
+  if (p.method === "session.create") {
+    if (!target || ownProp(target, "requestId") !== p.commandId) return;
+  }
+  if (p.threadId) {
+    if (!target || ownProp(target, "threadId") !== p.threadId) return;
+    const topThreadId = ownProp(r, "threadId");
+    if (topThreadId !== undefined && topThreadId !== p.threadId) return;
+  }
+  if (p.operation) {
+    if (
+      !target ||
+      ownProp(target, "operation") !== p.operation ||
+      ownProp(target, "expectedRevision") !== p.revision
+    )
+      return;
+  }
+  if (r.admissionState === "rejected") {
+    locks.delete(key);
+    notifyKey(key);
+    const errObj = ownProp(r, "error");
+    const errCode = isPlainObject(errObj) && typeof ownProp(errObj, "code") === "string"
+      ? String(ownProp(errObj, "code"))
+      : "Rejected";
+    throw rejected(errCode);
+  }
+  const createdThreadId = ownProp(r, "threadId");
+  if (
+    r.admissionState !== "accepted" ||
+    (p.method === "session.create" && (typeof createdThreadId !== "string" || !createdThreadId))
+  )
+    return;
+  locks.delete(key);
+  notifyKey(key, {
+    kind: "accepted",
+    method: p.method,
+    operation: p.operation,
+    draftRevision: p.draftRevision,
+  });
+  return r;
+}
+export class Submissions {
+  constructor(
+    private host: ShellHostAdapter,
+    private project: Project,
+    readonly key: string,
+  ) {}
+  get pending() {
+    const p = locks.get(this.key);
+    return p && { ...p };
+  }
+  /** 订阅共享待决锁状态与确认结算广播（旧实例在途请求结束/超时时实时通知重挂载后的新视图）。 */
+  subscribe(listener: (event: SubmissionEvent) => void): () => void {
+    return Submissions.subscribeScope(this.key, listener);
+  }
+  static subscribeScope(key: string, listener: (event: SubmissionEvent) => void): () => void {
+    let set = submissionListeners.get(key);
+    if (!set) {
+      set = new Set();
+      submissionListeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set?.size === 0) submissionListeners.delete(key);
+    };
+  }
+  async dispatch(
+    input: Omit<Pending, "commandId" | "sending" | "projectId">,
+    send: (id: string) => Promise<RemoteCommandResult>,
+  ) {
+    if (scopeKey(this.host, this.project, input.threadId) !== this.key)
+      throw Error("Authority changed");
+    if (locks.has(this.key)) throw Error("Submission pending");
+    const p = {
+      ...input,
+      projectId: this.project.projectId,
+      commandId: crypto.randomUUID(),
+      sending: true,
+    };
+    locks.set(this.key, p);
+    notifyKey(this.key);
+    try {
+      const r = await send(p.commandId);
+      const confirmed = settle(this.key, p, r);
+      if (!confirmed) throw Error("UNKNOWN");
+      return confirmed;
+    } catch (error) {
+      if (locks.get(this.key) === p && isConfirmedDefiniteRejection(error, p.commandId)) {
+        locks.delete(this.key);
+      }
+      throw error;
+    } finally {
+      p.sending = false;
+      notifyKey(this.key);
+    }
+  }
+  dismissCreation(commandId: string) {
+    const p = locks.get(this.key);
+    if (!p || p.method !== "session.create" || p.worktree || p.sending ||
+        p.commandId !== commandId || scopeKey(this.host, this.project) !== this.key) return false;
+    locks.delete(this.key);
+    notifyKey(this.key);
+    return true;
+  }
+  async check() {
+    const p = locks.get(this.key);
+    if (!p || p.sending) return;
+    if (scopeKey(this.host, this.project, p.threadId) !== this.key)
+      throw Error("Authority changed");
+    const r = (await this.host.readFrozenReceipt!(
+      this.project.projectId,
+      p.commandId,
+    )) as RemoteCommandResult;
+    return settle(this.key, p, r);
+  }
+}
+
+export type Queue = {
+  revision: number;
+  paused: boolean;
+  items: {
+    id: string;
+    status: string;
+    input: { type: string; text?: string; url?: string; name?: string }[];
+    truncated?: boolean;
+    hasAttachments?: boolean;
+  }[];
+  complete?: boolean;
+};
+export type Edit =
+  | { kind: "delete"; id: string }
+  | { kind: "edit"; id: string; text: string; expectedRevision?: number }
+  | { kind: "steer"; id: string; turnId: string }
+  | { kind: "reorder"; ids: string[] }
+  | { kind: "pause" | "resume" };
+export function queueControl(threadId: string, queue: Queue, edit: Edit): Control {
+  const base = { threadId, expectedRevision: queue.revision };
+  const items = queue.items.filter((i) => i.status === "pending");
+  const item = "id" in edit ? items.find((i) => i.id === edit.id) : undefined;
+  if ("id" in edit && !item) throw Error("Queue changed");
+  switch (edit.kind) {
+    case "pause":
+      return { ...base, operation: "queuePause", values: {} };
+    case "resume":
+      return { ...base, operation: "queueResume", values: {} };
+    case "delete":
+      return { ...base, operation: "queueRemove", values: { queueItemId: edit.id } };
+    case "edit": {
+      if (edit.expectedRevision !== undefined && edit.expectedRevision !== queue.revision)
+        throw Error("Queue changed");
+      // 对齐 core/host/src/gateway/projection.rs:27-30,436：多文本段按空串连接计算 UTF-8 字节长度。
+      const previewText = item!.input
+        .filter((part) => part.type === "text")
+        .map((part) => part.text ?? "")
+        .join("");
+      if (
+        !edit.text.trim() ||
+        item!.hasAttachments ||
+        item!.truncated ||
+        utf8Bytes(previewText) > 1024 ||
+        item!.input.some((i) => i.type !== "text")
+      )
+        throw Error("Cannot edit this item");
+      return {
+        ...base,
+        operation: "queueUpdate",
+        values: { queueItemId: edit.id, text: edit.text },
+      };
+    }
+    case "steer":
+      if (!edit.turnId) throw Error("Missing turn");
+      return {
+        ...base,
+        operation: "queueSteer",
+        values: { queueItemId: edit.id, expectedTurnId: edit.turnId },
+      };
+    case "reorder":
+      if (
+        queue.complete === false ||
+        edit.ids.length > 128 ||
+        items.length !== edit.ids.length ||
+        new Set(edit.ids).size !== items.length ||
+        !items.every((i) => edit.ids.includes(i.id))
+      )
+        throw Error("Queue changed");
+      return { ...base, operation: "queueReorder", values: { queueItemIds: edit.ids } };
+    default:
+      throw Error("Invalid edit");
+  }
+}
+export type Message = {
+  text: string;
+  attachments?: Attachment[];
+  conversationQuotes?: RemoteSessionSendParams["conversationQuotes"];
+  draftRevision: number;
+};
+export class Composer {
+  readonly submissions: Submissions;
+  readonly usage = new Reader<ReturnType<typeof projectUsage>>();
+  constructor(
+    private host: ShellHostAdapter,
+    readonly owner: Owner,
+    private alias?: Project["alias"],
+    private store?: Pick<ThreadPersistenceStore, "mutateDraft">,
+  ) {
+    this.submissions = new Submissions(host, owner, scopeKey(host, owner, owner.threadId));
+  }
+  private async clear(revision?: number) {
+    if (revision !== undefined)
+      await this.store?.mutateDraft?.(this.owner.projectId, this.owner.threadId, {
+        kind: "clear",
+        expectedRevision: revision,
+      });
+  }
+  async check() {
+    const pending = this.submissions.pending;
+    const receipt = await this.submissions.check();
+    if (receipt) await this.clear(pending?.draftRevision);
+    return receipt;
+  }
+  private active = () => this.host.composerLive?.(this.owner) === true;
+  private requireLive() {
+    if (!this.active()) throw Error("Subscription changed");
+  }
+  private get target() {
+    return workspaceParams({ ...this.owner, alias: this.alias });
+  }
+  private async manage<T>(operation: "context" | "inspect") {
+    this.requireLive();
+    const { sourceId, projectId } = this.target;
+    const value = await this.host.workbenchRead!<T>("desktop.command", {
+      sourceId,
+      command: "manage",
+      request: {
+        projectId,
+        threadId: this.owner.threadId,
+        operation,
+        ...(operation === "context" && { offset: 0, limit: 1 }),
+      },
+    });
+    this.requireLive();
+    return value;
+  }
+  readUsage(revision: number, last?: ChatTurn, windowTokens?: number) {
+    return this.usage.read(async () => {
+      const response = await this.manage<ContextUsageResponse>("context");
+      if (
+        response.threadId !== this.owner.threadId ||
+        response.contextUsage.basis.configurationRevision !== revision
+      )
+        throw Error("Context changed");
+      return projectUsage(response, last, windowTokens);
+    }, this.active);
+  }
+  async inspect() {
+    const data = await this.manage<{ configuration: Config; activeTurnId?: string | null }>(
+      "inspect",
+    );
+    if (!Number.isSafeInteger(data.configuration?.revision)) throw Error("Missing revision");
+    return data;
+  }
+  private control(params: Control, draftRevision?: number) {
+    this.requireLive();
+    if (!Number.isSafeInteger(params.expectedRevision) || params.expectedRevision < 0)
+      throw Error("Missing revision");
+    return this.submissions
+      .dispatch(
+        {
+          method: "session.control",
+          threadId: this.owner.threadId,
+          operation: params.operation,
+          revision: params.expectedRevision,
+          draftRevision,
+        },
+        (id) => this.host.composerControl!(this.owner, id, params),
+      )
+      .then(async (r) => {
+        await this.clear(draftRevision);
+        return r;
+      });
+  }
+  configure(
+    expectedRevision: number,
+    values: Extract<Control, { operation: "configure" }>["values"],
+  ) {
+    return this.control({
+      threadId: this.owner.threadId,
+      operation: "configure",
+      expectedRevision,
+      values,
+    });
+  }
+  async permission(
+    config: Config,
+    preset: Permission,
+    menu: ReturnType<typeof permissionMenu>,
+    prefs: Preferences,
+  ) {
+    if (config.profile?.readOnly) throw Error("Read only");
+    const options = requirePreset(menu, preset);
+    const result = await this.configure(config.revision, { options });
+    await prefs.save("permission", preset);
+    return result;
+  }
+  async model(
+    config: Config,
+    row: ModelOption,
+    effort?: Effort | "default",
+    tier?: "default" | "fast",
+  ) {
+    if (
+      !Object.hasOwn(row, "available") ||
+      !row.available ||
+      (effort && effort !== "default" && !row.efforts.includes(effort)) ||
+      (tier === "fast" && !row.fast)
+    )
+      throw Error("Unsupported model choice");
+    const model: Model = { providerId: row.providerId, modelId: row.modelId };
+    if (!tier && effort !== "default")
+      return this.configure(config.revision, {
+        model,
+        ...(effort && { parameters: { reasoningEffort: effort } }),
+      });
+    this.requireLive();
+    if (this.submissions.pending) throw Error("Submission pending");
+    const same =
+      config.model?.providerId === model.providerId && config.model.modelId === model.modelId;
+    const parameters = {
+      ...(same ? config.parameters : {}),
+      ...(effort && { reasoningEffort: effort }),
+      ...(tier && { serviceTier: tier }),
+    };
+    await this.host.composerConfigure!(
+      this.owner,
+      { expectedRevision: config.revision, model, parameters },
+      this.alias,
+    );
+    const after = await this.inspect();
+    if (
+      after.configuration.revision !== config.revision + 1 ||
+      after.configuration.model?.modelId !== model.modelId ||
+      after.configuration.model?.providerId !== model.providerId ||
+      (tier && after.configuration.parameters?.serviceTier !== tier) ||
+      (effort && effort !== "default" && after.configuration.parameters?.reasoningEffort !== effort)
+    )
+      throw Error("Configuration unconfirmed");
+    return after.configuration;
+  }
+  plan(config: Config, enabled: boolean) {
+    if (config.profile?.readOnly || (config.options?.readOnly && !isPlan(config)))
+      throw Error("Read only");
+    return this.configure(config.revision, {
+      options: planModeOptions(enabled, config.options?.appendInstructions),
+    });
+  }
+  async approve(config: Config, message: Message, currentRevision: () => number) {
+    if (
+      !isPlan(config) ||
+      missingAttachments(message.attachments ?? []).length ||
+      !message.text.trim() ||
+      currentRevision() !== message.draftRevision
+    )
+      throw Error("Draft changed");
+    await this.plan(config, false);
+    const { configuration, activeTurnId } = await this.inspect();
+    if (
+      configuration.revision !== config.revision + 1 ||
+      configuration.options?.readOnly !== false ||
+      activeTurnId ||
+      currentRevision() !== message.draftRevision
+    )
+      throw Error("Plan changed");
+    return this.send(configuration.revision, message);
+  }
+  goal(expectedRevision: number, objective: string, draftRevision?: number) {
+    if (!objective.trim()) throw Error("Empty objective");
+    return this.control(
+      {
+        threadId: this.owner.threadId,
+        operation: "goalCreate",
+        expectedRevision,
+        values: { objective, inferLimits: true },
+      },
+      draftRevision,
+    );
+  }
+  get pendingSide() {
+    const p = sideLocks.get(this.submissions.key);
+    return p && { ...p };
+  }
+  get pendingCompact() {
+    const p = compactLocks.get(this.submissions.key);
+    return p && { ...p };
+  }
+  async compact(draftRevision?: number) {
+    this.requireLive();
+    if (compactLocks.has(this.submissions.key)) throw Error("Compact pending");
+    const commandId = crypto.randomUUID();
+    const entry: CompactPending = { commandId, draftRevision, sending: true };
+    compactLocks.set(this.submissions.key, entry);
+    notifyKey(this.submissions.key);
+    try {
+      const result = await this.host.workbenchWrite!<Record<string, unknown>>(
+        "manage.command",
+        {
+          ...this.target,
+          threadId: this.owner.threadId,
+          operation: "contextCompact",
+          requestId: commandId,
+        },
+        { commandId, expectedConnectionId: this.owner.connectionId },
+      );
+      if (result.submissionUnknown !== false || result.admissionState !== "accepted")
+        throw Error("UNKNOWN");
+      if (compactLocks.get(this.submissions.key) === entry) {
+        compactLocks.delete(this.submissions.key);
+        notifyKey(this.submissions.key, {
+          kind: "accepted",
+          method: "compact",
+          draftRevision,
+        });
+      }
+      await this.clear(draftRevision);
+      return result;
+    } catch (error) {
+      if (
+        compactLocks.get(this.submissions.key) === entry &&
+        isConfirmedDefiniteRejection(error, commandId)
+      ) {
+        compactLocks.delete(this.submissions.key);
+      }
+      throw error;
+    } finally {
+      entry.sending = false;
+      notifyKey(this.submissions.key);
+    }
+  }
+  async checkCompact(): Promise<"accepted" | "rejected" | "unknown"> {
+    const entry = compactLocks.get(this.submissions.key);
+    if (!entry || entry.sending) return "unknown";
+    if (this.host.readWorkbenchCommandReceipt) {
+      const res = await this.host.readWorkbenchCommandReceipt(
+        entry.commandId,
+        "manage.command",
+        this.owner.connectionId,
+      );
+      // 结算前复核 Map 中当前条目仍为原 entry，防止迟到恢复误删后续新操作 B 的锁。
+      if (compactLocks.get(this.submissions.key) !== entry) return "unknown";
+      if (res.status === "accepted" || res.status === "rejected") {
+        compactLocks.delete(this.submissions.key);
+        notifyKey(
+          this.submissions.key,
+          res.status === "accepted"
+            ? { kind: "accepted", method: "compact", draftRevision: entry.draftRevision }
+            : { kind: "changed" },
+        );
+        if (res.status === "accepted") await this.clear(entry.draftRevision);
+        return res.status;
+      }
+      return "unknown";
+    }
+    if (this.host.readFrozenReceipt) {
+      const r = (await this.host.readFrozenReceipt(
+        this.owner.projectId,
+        entry.commandId,
+      )) as RemoteCommandResult;
+      if (compactLocks.get(this.submissions.key) !== entry) return "unknown";
+      if (
+        isPlainObject(r) &&
+        r.commandId === entry.commandId &&
+        r.submissionUnknown === false &&
+        (r.admissionState === "accepted" || r.admissionState === "rejected")
+      ) {
+        compactLocks.delete(this.submissions.key);
+        notifyKey(
+          this.submissions.key,
+          r.admissionState === "accepted"
+            ? { kind: "accepted", method: "compact", draftRevision: entry.draftRevision }
+            : { kind: "changed" },
+        );
+        if (r.admissionState === "accepted") await this.clear(entry.draftRevision);
+        return r.admissionState;
+      }
+    }
+    return "unknown";
+  }
+  async side(text: string, draftRevision?: number) {
+    this.requireLive();
+    if (!text.trim()) throw Error("Empty message");
+    if (sideLocks.has(this.submissions.key)) throw Error("Side request pending");
+    const requestId = crypto.randomUUID();
+    const { projectId, serviceGeneration, threadId } = this.owner;
+    const entry: SidePending = {
+      requestId,
+      sourceThreadId: threadId,
+      text,
+      draftRevision,
+      sending: true,
+    };
+    sideLocks.set(this.submissions.key, entry);
+    notifyKey(this.submissions.key);
+    try {
+      const result = await this.host.sideCommand!<{ requestId: string; threadId: string }>({
+        projectId,
+        serviceGeneration,
+        sourceId: this.alias?.sourceId,
+        request: {
+          operation: "start",
+          sourceThreadId: threadId,
+          projectId: this.target.projectId,
+          requestId,
+          workspaceAccess: "none",
+          text,
+        },
+      });
+      if (!result.threadId || result.requestId !== requestId) throw Error("Unknown side result");
+      if (sideLocks.get(this.submissions.key) === entry) {
+        sideLocks.delete(this.submissions.key);
+        notifyKey(this.submissions.key, {
+          kind: "accepted",
+          method: "side",
+          draftRevision,
+        });
+      }
+      await this.clear(draftRevision);
+      return result;
+    } catch (error) {
+      if (
+        sideLocks.get(this.submissions.key) === entry &&
+        isConfirmedDefiniteRejection(error, requestId)
+      ) {
+        sideLocks.delete(this.submissions.key);
+      }
+      throw error;
+    } finally {
+      entry.sending = false;
+      notifyKey(this.submissions.key);
+    }
+  }
+  /** 复用 sideController 的原操作恢复路径（areal/side/start），严格核对原 requestId、当前锁条目与明确终态（threadId 或 failed/accepted=false）。 */
+  async recoverSide(): Promise<{ confirmed: boolean; threadId?: string; requestId?: string }> {
+    this.requireLive();
+    const entry = sideLocks.get(this.submissions.key);
+    if (!entry || entry.sending) return { confirmed: false };
+    const { projectId, serviceGeneration } = this.owner;
+    const res = await this.host.sideCommand!<Record<string, unknown>>({
+      projectId,
+      serviceGeneration,
+      sourceId: this.alias?.sourceId,
+      request: {
+        operation: "recover",
+        projectId: this.target.projectId,
+        requestId: entry.requestId,
+        sourceThreadId: entry.sourceThreadId,
+        method: "areal/side/start",
+      },
+    });
+    // 结算前复核 Map 中当前条目仍为原 entry，防止旧恢复迟到误删新操作 B 的锁。
+    if (sideLocks.get(this.submissions.key) !== entry) {
+      return { confirmed: false };
+    }
+    if (
+      !isPlainObject(res) ||
+      ownProp(res, "confirmed") !== true ||
+      ownProp(res, "requestId") !== entry.requestId
+    ) {
+      return { confirmed: false, requestId: entry.requestId };
+    }
+    const recoveredThreadId = ownProp(res, "threadId");
+    if (typeof recoveredThreadId === "string" && recoveredThreadId.length > 0) {
+      sideLocks.delete(this.submissions.key);
+      notifyKey(this.submissions.key, {
+        kind: "accepted",
+        method: "side",
+        draftRevision: entry.draftRevision,
+      });
+      await this.clear(entry.draftRevision);
+      return { confirmed: true, threadId: recoveredThreadId, requestId: entry.requestId };
+    }
+    if (ownProp(res, "status") === "failed" || ownProp(res, "accepted") === false) {
+      sideLocks.delete(this.submissions.key);
+      notifyKey(this.submissions.key);
+      return { confirmed: true, requestId: entry.requestId };
+    }
+    // 仅有 confirmed=true 但缺少明确 threadId 或失败终态时绝不解锁。
+    return { confirmed: false, requestId: entry.requestId };
+  }
+  edit(queue: Queue, edit: Edit) {
+    return this.control(queueControl(this.owner.threadId, queue, edit));
+  }
+  send(revision: number, message: Message, busy?: { turnId: string; mode: "queue" | "steer" }) {
+    this.requireLive();
+    const { text, attachments, conversationQuotes, draftRevision } = message;
+    const { threadId } = this.owner;
+    if (
+      (!text.trim() && !attachments?.length) ||
+      missingAttachments(attachments ?? []).length ||
+      (busy && (!busy.turnId || !["queue", "steer"].includes(busy.mode))) ||
+      revision < 0 ||
+      !Number.isSafeInteger(revision) ||
+      !Number.isSafeInteger(draftRevision)
+    )
+      throw Error("Invalid message");
+    if (busy?.mode === "steer")
+      return this.control(
+        {
+          threadId,
+          operation: "steer",
+          expectedRevision: revision,
+          values: { text, attachments, conversationQuotes, expectedTurnId: busy.turnId },
+        },
+        draftRevision,
+      );
+    const params: RemoteSessionSendParams = {
+      threadId,
+      text,
+      attachments,
+      conversationQuotes,
+      expectedConfigRevision: revision,
+      ...(busy && { enqueue: true, expectedTurnId: busy.turnId }),
+    };
+    return this.submissions
+      .dispatch({ method: "session.send", threadId, draftRevision, revision }, (id) =>
+        this.host.composerSend!(this.owner, id, params),
+      )
+      .then(async (r) => {
+        await this.clear(draftRevision);
+        return r;
+      });
+  }
+}
+type Pref = { permission: Permission; sendShortcut: "enter" | "modifier"; busy: "queue" | "steer" };
+const choices = {
+  permission: ["ask", "autoReview", "fullAccess"],
+  sendShortcut: ["enter", "modifier"],
+  busy: ["queue", "steer"],
+};
+type PreferenceStorage = {
+  getItem(key: string): Promise<string | null | undefined>;
+  setItem(key: string, value: string): Promise<unknown>;
+};
+const shortcutListeners = new WeakMap<PreferenceStorage, Set<() => void>>();
+export class Preferences {
+  constructor(private storage: PreferenceStorage = Storage) {}
+  watchSendShortcut(apply: (value: Pref["sendShortcut"]) => void, fail: (error: unknown) => void) {
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      void this.load("sendShortcut").then(
+        (value) => { if (current === revision) apply(value); },
+        (error) => { if (current === revision) fail(error); },
+      );
+    };
+    const listeners = shortcutListeners.get(this.storage) ?? new Set<() => void>();
+    shortcutListeners.set(this.storage, listeners);
+    listeners.add(refresh);
+    // Storage 只通知其他窗口，同一窗口的写入由 save 主动通知。
+    const off = this.storage === Storage ? Storage.on("change", ({ key }) => {
+      if (key == null || key === "areal:nsh:composer:sendShortcut") refresh();
+    }) : undefined;
+    refresh();
+    return () => {
+      revision++;
+      off?.();
+      listeners.delete(refresh);
+    };
+  }
+  async load<K extends keyof Pref>(key: K): Promise<Pref[K]> {
+    if (!Object.hasOwn(choices, key)) throw Error("Invalid preference");
+    const value = await this.storage.getItem("areal:nsh:composer:" + key);
+    return (value && choices[key].includes(value) ? value : choices[key][0]) as Pref[K];
+  }
+  save<K extends keyof Pref>(key: K, value: Pref[K]) {
+    if (!Object.hasOwn(choices, key) || !choices[key].includes(value))
+      throw Error("Invalid preference");
+    return this.storage.setItem("areal:nsh:composer:" + key, value).then(() => {
+      if (key === "sendShortcut") shortcutListeners.get(this.storage)?.forEach((refresh) => refresh());
+    });
+  }
+}
+export class History {
+  private index = 0;
+  private scratch = "";
+  constructor(private entries: readonly string[]) {}
+  move(direction: "up" | "down", draft: string) {
+    if (!this.index) this.scratch = draft;
+    this.index = Math.min(
+      this.entries.length,
+      Math.max(0, this.index + (direction === "up" ? 1 : -1)),
+    );
+    return this.index ? this.entries[this.entries.length - this.index] : this.scratch;
+  }
+}
+
+export function enterAction(
+  event: {
+    key: string;
+    isComposing?: boolean;
+    shiftKey?: boolean;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+  },
+  shortcut: Pref["sendShortcut"],
+  busy?: Pref["busy"],
+) {
+  if (event.key !== "Enter" || event.isComposing) return "ignore";
+  const modified = event.metaKey || event.ctrlKey;
+  if (event.shiftKey || (!modified && shortcut === "modifier")) return "newline";
+  if (!busy) return "send";
+  return modified && shortcut === "enter" ? (busy === "queue" ? "steer" : "queue") : busy;
+}
+
+export function promptHistory(
+  turns: readonly {
+    continuedFromTurnId?: string;
+    goal?: { origin?: string };
+    items?: readonly { type: string; content?: readonly { type: string; text?: string }[] }[];
+  }[],
+) {
+  return turns.flatMap((turn) =>
+    turn.continuedFromTurnId
+      ? []
+      : (turn.items ?? [])
+          .filter((i) => i.type === "userMessage")
+          .slice(turn.goal?.origin === "continuation" ? 1 : 0)
+          .map((i) =>
+            (i.content ?? [])
+              .filter((p) => p.type === "text")
+              .map((p) => p.text)
+              .join("\n"),
+          ),
+  );
+}

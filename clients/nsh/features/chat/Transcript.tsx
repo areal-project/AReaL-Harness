@@ -1,21 +1,115 @@
+import { statusText, tr } from "../../shared/i18n";
 import {
+  Clipboard,
   List,
   Text,
   View,
   cleanup,
   colorScheme,
+  computed,
   effect,
   signal,
   untracked,
   type ListRef,
+  type ViewRef,
 } from "nsh";
-import { Input, TextView } from "nsh/base";
-import { ActionButton } from "../../ui-kit/SurfacePrimitives";
-import { surfacePalette, tokens } from "../../ui-kit/tokens";
+import { windowState } from "nsh/desktop";
+import { MarkdownDocument } from "areal-nsh-native";
+import {
+  Input,
+  TextView,
+  type TextViewCodeAction,
+  type TextViewCodeActionEvent,
+  type TextViewDocument,
+  type TextViewRange,
+  type TextViewRef,
+} from "nsh/base";
+import { forgetShown, selectShown, takeShownCopies } from "./shownSelection";
+import { Icon } from "nsh-icon";
+import {
+  Activity,
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Minimize2,
+  RotateCcw,
+  X,
+} from "nsh-icon-lucide";
+import { Badge, Button, Spinner } from "nsh-longbridge";
+import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
+import {
+  BREAKPOINTS,
+  EDGE_FADE,
+  calmNoticeColors,
+  iconClassFor,
+  markdownViewStyles,
+  transcriptHorizontalPadding,
+} from "../../ui-kit/design";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { openExternalUrl } from "../surfaces/launch";
+import type { AdvancedSnapshot } from "./advancedController";
+import type { Selection, TranscriptAnchor } from "./advancedProjection";
+import type { FeedbackTarget, Rating } from "./advancedRpc";
+import { AttachmentPreviewList } from "./AttachmentPreview";
 import type { ChatFeatureProps } from "./ChatFeature";
+import { ForkActionButton, InheritedTurnsHeader } from "./ForkActionAndInheritedHeader";
+import { TurnUsagePopover } from "./TurnUsagePopover";
+import { UserFeedbackBar } from "./UserFeedbackBar";
+import { UserPromptEditPanel, UserPromptEditTrigger } from "./UserPromptEditPanel";
+import {
+  KeyedStore,
+  findToolAtSearchOffset,
+  formatBytes,
+  formatDurationMs,
+} from "./chatFormat";
+import { CopyFeedbackController, type CopyFeedbackState } from "./copy";
+import type { LoadState } from "./decisions";
+import { projectItem } from "./projection";
+import {
+  ReadingFollowController,
+  captureReadingAnchor,
+  currentDpr,
+  measureAnchorDrift,
+  resolveAnchorOffsetPt,
+  type Anchor,
+} from "./readingAnchor";
+import { Rows, type Hit, type Row } from "./rows";
+import {
+  ReasoningCard,
+  ToolEventCard,
+  expandToolCard,
+  type ToolEventStores,
+} from "./ToolEventCard";
+import { TurnActivityLine } from "./TurnActivityLine";
+import { TurnExecutionGroup } from "./TurnExecutionGroup";
+import { TurnFileSummaryCard } from "./TurnFileSummaryCard";
+import type { Preview, ReadingSnapshot, TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
-import type { ReadingSnapshot } from "./types";
-import { Rows, type Anchor, type Hit } from "./rows";
+
+export type TranscriptAdvancedCallbacks = {
+  snapshot: () => AdvancedSnapshot | undefined;
+  onBeginEdit: () => void;
+  onChangeEdit: (text: string) => void;
+  onCancelEdit: () => void;
+  onSubmitEdit: () => void;
+  onCheckEditStatus: () => void;
+  onFork: (turnId: string) => void;
+  onReadUsage: () => void;
+  onRate: (target: FeedbackTarget, rating: Rating) => void;
+  onReasonChange: (target: FeedbackTarget, reason: string) => void;
+  onSubmitFeedback: (target: FeedbackTarget) => void;
+  onCheckFeedbackStatus: () => void;
+  onRetryAvailability: () => void;
+  providerName?: (id: string) => string | undefined;
+  onInspectTrajectory: (turnId: string) => void;
+  onSelectText: (selection: Selection) => void;
+  onRowsChange: (anchors: TranscriptAnchor[]) => void;
+  onVisibleRowChange: (firstVisibleRow: number, atEnd: boolean) => void;
+  onRetryInherited: () => void;
+  jumpSignal?: () => { seq: number; row: number } | null;
+};
 
 export function Transcript(props: {
   chat: ChatFeatureProps;
@@ -23,6 +117,8 @@ export function Transcript(props: {
   snapshot: () => ReadingSnapshot;
   publish: (s: ReadingSnapshot) => void;
   fail: (s: string) => void;
+  advanced?: TranscriptAdvancedCallbacks;
+  composerPopup?: () => boolean;
 }) {
   const { chat, workflow } = props;
   const bridge = workflow.bridge;
@@ -32,20 +128,92 @@ export function Transcript(props: {
     hits = signal<Hit[]>([]),
     active = signal(-1),
     loading = signal(false);
+  const copyFeedback = signal<CopyFeedbackState | null>(null);
+  const copyController = new CopyFeedbackController(
+    (state) => copyFeedback.set(state),
+    (message) => props.fail(message),
+  );
+  const follow = new ReadingFollowController();
+  const followTick = signal(0);
+  const bumpFollow = () => followTick.set(followTick() + 1);
+  const expandedGroups = new KeyedStore<boolean>();
+  const toolStores: ToolEventStores = {
+    expandedTools: new KeyedStore<boolean>(),
+    toolDetails: new KeyedStore<LoadState<TimelineItem>>(),
+    toolDiffs: new KeyedStore<LoadState<TurnFileSummary>>(),
+    rawRecords: new KeyedStore<boolean>(),
+  };
+  const turnFilesCache = new KeyedStore<LoadState<TurnFileSummary>>();
+  const expandedTurnFiles = new KeyedStore<boolean>();
+  const previewCache = new KeyedStore<LoadState<Preview>>();
+  const expandedPreviews = new KeyedStore<boolean>();
+  const expandedReasoning = new KeyedStore<boolean>();
+  const expandedFailures = new KeyedStore<boolean>();
+  const deferredItems = new KeyedStore<LoadState<TimelineItem>>();
+  const deferredMarkdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
+  const selectionOwner = {};
+  takeShownCopies(selectionOwner);
+
+  const codeBlockActions = (): TextViewCodeAction[] => [{ id: "copy", label: tr("Copy") }];
+  const handleCodeBlockAction = (event: TextViewCodeActionEvent) => {
+    if (event.id === "copy" && event.code.code) {
+      void Clipboard.writeText(event.code.code).catch(() => {});
+    }
+  };
+
+  function deferredDocumentFor(rowKey: string, text: string): TextViewDocument {
+    const cached = deferredMarkdownCache.get(rowKey);
+    if (cached && cached.text === text) return cached.doc;
+    const doc = new MarkdownDocument().update(text);
+    deferredMarkdownCache.set(rowKey, { text, doc });
+    return doc;
+  }
+  // 激活历史会话时用量和权限会连续刷新，页脚内部订阅即可，正文无需反复卸载。
+  const hasAdvanced = computed(() => Boolean(props.advanced?.snapshot()));
+  let lastGeneration = props.snapshot().generation ?? 0;
+  const rowViewRefs = new Map<string, ViewRef>();
+  const textViewRefs = new Map<string, TextViewRef>();
   let list: ListRef | undefined,
-    atEnd = true,
     disposed = false,
     restoring = false,
-    restored = false;
-  let searchVersion = 0;
+    restored = false,
+    syncProgrammaticScroll = false;
+  let queryVersion = 0;
+  let desiredMatch: { query: string; rowKey: string; startUtf16: number } | null = null;
+
   cleanup(() => {
     disposed = true;
-    searchVersion++;
+    queryVersion++;
+    copyController.dispose();
+    expandedGroups.clear();
+    toolStores.expandedTools.clear();
+    toolStores.toolDetails.clear();
+    toolStores.toolDiffs.clear();
+    toolStores.rawRecords.clear();
+    turnFilesCache.clear();
+    expandedTurnFiles.clear();
+    previewCache.clear();
+    expandedPreviews.clear();
+    expandedReasoning.clear();
+    expandedFailures.clear();
+    deferredItems.clear();
   });
+
+  function runProgrammaticScroll(action: () => void) {
+    // 仅在同步发起原生滚动的瞬间标记为程序滚动，绝不覆盖异步期间到达的用户手势滚动。
+    syncProgrammaticScroll = true;
+    try {
+      action();
+    } finally {
+      syncProgrammaticScroll = false;
+    }
+  }
+
   function search() {
-    searchVersion++;
     const rows = source().rows;
-    if (!query()) {
+    const currentQuery = query();
+    if (!currentQuery) {
+      desiredMatch = null;
       if (hits().length) hits.set([]);
       active.set(-1);
       return;
@@ -53,28 +221,38 @@ export function Transcript(props: {
     bridge.replaceFindRows(
       chat.threadId,
       JSON.stringify(
-        rows.map(({ turnId, itemId, text, revision }) => ({
-          turnId,
-          itemId,
-          text,
-          revision,
+        rows.map((row) => ({
+          turnId: row.turnId,
+          itemId: row.itemId,
+          text: row.searchableText(),
+          revision: row.revision,
         })),
       ),
       !!props.snapshot().historyComplete,
     );
-    const result: { hits: Hit[] } = JSON.parse(bridge.findInThread(query()));
-    const old = hits()[active()];
+    const result: { hits: Hit[] } = JSON.parse(bridge.findInThread(currentQuery));
+    const previousHit = hits()[active()];
+    const preserveTarget =
+      previousHit !== undefined
+        ? { rowKey: previousHit.rowKey, startUtf16: previousHit.startUtf16 }
+        : desiredMatch && desiredMatch.query === currentQuery
+          ? { rowKey: desiredMatch.rowKey, startUtf16: desiredMatch.startUtf16 }
+          : null;
     hits.set(result.hits);
     active.set(
-      old
-        ? result.hits.findIndex((h) => h.rowKey === old.rowKey && h.startUtf16 === old.startUtf16)
+      preserveTarget
+        ? result.hits.findIndex(
+            (h) => h.rowKey === preserveTarget.rowKey && h.startUtf16 === preserveTarget.startUtf16,
+          )
         : -1,
     );
   }
+
   async function step(direction: number) {
-    const all = hits(),
-      version = ++searchVersion;
-    if (!all.length || !list) return;
+    const all = hits();
+    const stepQuery = query();
+    const version = queryVersion;
+    if (!all.length || !list || !stepQuery) return;
     const next =
       active() < 0
         ? direction === 1
@@ -84,222 +262,1579 @@ export function Transcript(props: {
     const hit = all[next],
       index = source().index.get(hit.rowKey);
     if (index === undefined) return;
-    list.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    const hitRow = source().at(index);
+    if (hitRow?.view.kind === "executionGroup") {
+      // 命中折叠工具组内项时按 hit.startUtf16 精确定位对应工具成员，并复用手动展开逻辑触发详情/Diff 补读。
+      expandedGroups.set(`${hitRow.turnId}:${hitRow.view.group.id}`, true);
+      const matchedTool = findToolAtSearchOffset(hitRow.view.group, hit.startUtf16);
+      if (matchedTool) {
+        expandToolCard(props.workflow, toolStores, hitRow.turnId, matchedTool);
+      }
+    }
+    desiredMatch = { query: stepQuery, rowKey: hit.rowKey, startUtf16: hit.startUtf16 };
+    runProgrammaticScroll(() => {
+      list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+    });
     await list.measureScrollPosition();
-    if (!disposed && version === searchVersion && bridge.isCurrentHit(hit.rowKey, hit.revision))
-      active.set(next);
+    if (disposed || version !== queryVersion || query() !== stepQuery) return;
+    // 无关行的流式更新在 await 期间可能重建 hits()，按查询词与目标命中复核而非直接作废。
+    const latestHits = hits();
+    const resolvedIdx = latestHits.findIndex(
+      (candidate) =>
+        candidate.rowKey === hit.rowKey &&
+        candidate.startUtf16 === hit.startUtf16 &&
+        bridge.isCurrentHit(candidate.rowKey, candidate.revision),
+    );
+    if (resolvedIdx >= 0) {
+      const resolvedHit = latestHits[resolvedIdx];
+      active.set(resolvedIdx);
+      const rowIdx = source().index.get(resolvedHit.rowKey);
+      const row = rowIdx !== undefined ? source().at(rowIdx) : undefined;
+      if (row) {
+        textViewRefs
+          .get(row.key)
+          ?.revealRange({ start: resolvedHit.startUtf16, end: resolvedHit.endUtf16 });
+      }
+    }
   }
+
   function close() {
+    queryVersion++;
+    desiredMatch = null;
     finding.set(false);
     query.set("");
     search();
+    chat.onComposingChange?.(false, "find");
+    chat.onFocusAreaChange?.("other");
     chat.onFindClose?.();
   }
+
   effect(() => {
     const open = chat.findOpen;
     if (open !== undefined)
       untracked(() => {
         finding.set(open);
         if (!open) {
+          queryVersion++;
+          desiredMatch = null;
           query.set("");
           search();
         }
       });
   });
+
   effect(() => {
     const move = chat.findStepSignal;
     if (move?.seq) untracked(() => void step(move.direction === "next" ? 1 : -1));
   });
-  async function position(): Promise<Anchor | undefined> {
+
+  async function measureRowBox(
+    rowKey: string,
+  ): Promise<{ width: number; height: number } | undefined> {
+    try {
+      const measured = await rowViewRefs.get(rowKey)?.measure();
+      if (!measured) return undefined;
+      return { width: measured.bounds.size.width, height: measured.bounds.size.height };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function position(expectedInteraction?: number): Promise<Anchor | undefined> {
+    const baseline = expectedInteraction ?? follow.interactionGeneration();
     const rows = source();
     const p = await list?.measureScrollPosition();
-    if (!p || disposed || rows !== source()) return;
-    return { firstVisibleKey: rows.at(p.index)?.key ?? null, offsetPt: p.offset, atEnd };
+    if (!p || disposed || rows !== source() || follow.interactionGeneration() !== baseline) return;
+    const row = rows.at(p.index);
+    const box = row ? await measureRowBox(row.key) : undefined;
+    if (disposed || rows !== source() || follow.interactionGeneration() !== baseline) return;
+    return captureReadingAnchor({
+      firstVisibleKey: row?.key ?? null,
+      offsetPt: p.offset,
+      atEnd: follow.isAtEnd(),
+      doc: row?.type === "agentMessage" ? row.document() : undefined,
+      plainText: row?.searchableText() ?? "",
+      rowWidthPt: box?.width,
+      rowHeightPt: box?.height,
+      dpr: currentDpr(),
+    });
   }
-  async function restore(anchor: Anchor) {
-    const index = source().rows.findIndex((r) => r.key === anchor.firstVisibleKey);
+
+  async function restore(
+    anchor: Anchor,
+    startInteraction: number,
+    options?: { reportFailure?: boolean },
+  ) {
+    const rows = source();
+    const index = rows.rows.findIndex((r) => r.key === anchor.firstVisibleKey);
     if (!list || index < 0 || disposed) return;
+    if (follow.interactionGeneration() !== startInteraction) return;
+    const row = rows.at(index);
+    const box = row ? await measureRowBox(row.key) : undefined;
+    if (disposed || follow.interactionGeneration() !== startInteraction) return;
+    const targetOffsetPt = resolveAnchorOffsetPt(
+      anchor,
+      row?.type === "agentMessage" ? row.document() : undefined,
+      row?.searchableText() ?? "",
+      box?.height,
+      box?.width,
+    );
+    const dpr = currentDpr();
     for (let i = 0; i < 3 && !disposed; i++) {
-      const after = await position();
-      if (
-        after?.firstVisibleKey === anchor.firstVisibleKey &&
-        Math.abs(after.offsetPt - anchor.offsetPt) <= 1
-      ) {
-        chat.onAnchorChange?.(after);
-        return;
+      // 从采样前到最后一次滚动全程共用同一交互代次，用户任何拖拽或滚动立即中止校正。
+      if (follow.interactionGeneration() !== startInteraction) return;
+      const after = await position(startInteraction);
+      if (disposed || !after || follow.interactionGeneration() !== startInteraction) return;
+      if (after.firstVisibleKey === anchor.firstVisibleKey) {
+        const metrics = measureAnchorDrift(targetOffsetPt, after.offsetPt, dpr);
+        if (metrics.withinBudget && (metrics.driftPt ?? 0) <= 1) {
+          const settled = { ...after, metrics };
+          follow.recordStableAnchor(settled, startInteraction);
+          chat.onAnchorChange?.(settled);
+          return;
+        }
       }
-      list.scrollToIndex({ index, viewOffset: -anchor.offsetPt, animated: false });
+      runProgrammaticScroll(() => {
+        list?.scrollToIndex({ index, viewOffset: -targetOffsetPt, animated: false });
+      });
     }
-    const final = await position();
+    if (disposed || follow.interactionGeneration() !== startInteraction) return;
+    const final = await position(startInteraction);
+    if (!final || disposed || follow.interactionGeneration() !== startInteraction) return;
+    const metrics = measureAnchorDrift(targetOffsetPt, final.offsetPt, dpr);
+    const settled = { ...final, metrics };
+    follow.recordStableAnchor(settled, startInteraction);
+    chat.onAnchorChange?.(settled);
     if (
-      !disposed &&
-      (final?.firstVisibleKey !== anchor.firstVisibleKey ||
-        Math.abs((final?.offsetPt ?? 0) - anchor.offsetPt) > 1)
-    )
-      props.fail("Reading position changed");
+      options?.reportFailure !== false &&
+      (final.firstVisibleKey !== anchor.firstVisibleKey || !metrics.withinBudget)
+    ) {
+      props.fail(tr("Reading position shifted"));
+    }
   }
+
   async function older() {
     if (loading() || props.snapshot().historyComplete || !chat.capabilities.canLoadHistory) return;
     loading.set(true);
     let anchor: Anchor | undefined;
+    let startInteraction = follow.interactionGeneration();
     try {
       await workflow.older(async () => {
-        anchor = await position();
-        restoring = true;
+        // 在异步测量开始前锁定交互代次，防止采样间隙用户拖动仍被旧锚拉回。
+        startInteraction = follow.interactionGeneration();
+        anchor = await position(startInteraction);
+        if (anchor && follow.interactionGeneration() === startInteraction) {
+          restoring = true;
+        }
       }, props.publish);
-      if (anchor) await restore(anchor);
+      if (anchor && follow.interactionGeneration() === startInteraction) {
+        await restore(anchor, startInteraction, { reportFailure: true });
+      }
     } catch {
-      if (!disposed) props.fail("Could not load earlier messages");
+      if (!disposed) props.fail(tr("Could not load earlier messages. Existing messages are intact."));
     } finally {
       restoring = false;
       loading.set(false);
     }
   }
+
+  async function handleCopyText(key: string, text: string) {
+    await copyController.copy(key, text, chat.clipboardWriter);
+  }
+
+  async function handleCopyRow(row: Row) {
+    const text = row.view.kind === "userMessage" ? row.view.copyText : row.text;
+    await handleCopyText(row.key, text);
+  }
+
+  effect(() => {
+    const req = props.advanced?.jumpSignal?.();
+    if (!req || !list) return;
+    untracked(() => {
+      follow.onUserDragStart();
+      bumpFollow();
+      runProgrammaticScroll(() => {
+        list?.scrollToIndex({ index: req.row, viewPosition: 0, animated: false });
+      });
+      props.advanced?.onVisibleRowChange(req.row, false);
+    });
+  });
+
   effect(() => {
     const snapshot = props.snapshot();
     untracked(() => {
-      const rows = new Rows(snapshot, source());
+      const nextGen = snapshot.generation ?? 0;
+      if (nextGen !== lastGeneration) {
+        lastGeneration = nextGen;
+        toolStores.toolDetails.clear();
+        toolStores.toolDiffs.clear();
+        turnFilesCache.clear();
+        previewCache.clear();
+        deferredItems.clear();
+      }
+      const prevRows = source();
+      const rows = new Rows(snapshot, prevRows);
       source.set(rows);
+      props.advanced?.onRowsChange(rows.rows.map((row) => ({ turnId: row.turnId, key: row.key })));
       search();
       if (!rows.length || restoring) return;
       const saved = chat.restoreAnchor;
       if (!restored && saved?.threadId === chat.threadId && !saved.atEnd) {
-        atEnd = false;
-        void restore(saved);
-      } else if (atEnd) list?.scrollToEnd({ animated: false });
+        follow.setRestoredAtEnd(false);
+        bumpFollow();
+        const startInteraction = follow.interactionGeneration();
+        void restore(saved, startInteraction, { reportFailure: true });
+      } else if (follow.shouldAutoFollow()) {
+        props.advanced?.onVisibleRowChange(rows.length - 1, true);
+        runProgrammaticScroll(() => {
+          list?.scrollToEnd({ animated: false });
+        });
+      } else {
+        // 仅当稳定锚点绑定在当前未过期交互代次时才做静默保位，绝不给拖动前的旧锚重标新代次。
+        const stamped = follow.currentStableAnchor();
+        const anchorKey = stamped?.anchor.firstVisibleKey;
+        if (stamped && anchorKey) {
+          const prevIdx = prevRows.rows.findIndex((r) => r.key === anchorKey);
+          const nextIdx = rows.rows.findIndex((r) => r.key === anchorKey);
+          const anchorMovedOrMutated =
+            nextIdx >= 0 &&
+            (prevIdx !== nextIdx ||
+              prevRows.at(prevIdx)?.revision !== rows.at(nextIdx)?.revision);
+          if (anchorMovedOrMutated) {
+            void restore(stamped.anchor, stamped.interactionGeneration, { reportFailure: false });
+          }
+        }
+      }
       restored = true;
     });
   });
-  return (
-    <View style={{ flex: 1 }}>
+
+  function rowMatchesFor(row: Row): { matches: TextViewRange[]; currentIndex: number | null } {
+    const all = hits();
+    if (!all.length) return { matches: [], currentIndex: null };
+    const activeHit = all[active()];
+    const matches: TextViewRange[] = [];
+    let currentIndex: number | null = null;
+    for (const hit of all) {
+      if (
+        hit.rowKey === row.rowKey &&
+        hit.revision === row.revision &&
+        bridge.isCurrentHit(row.rowKey, row.revision)
+      ) {
+        if (activeHit === hit) currentIndex = matches.length;
+        matches.push({ start: hit.startUtf16, end: hit.endUtf16 });
+      }
+    }
+    return { matches, currentIndex };
+  }
+
+  const horizontalPadding = () => {
+    const base = transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
+    return chat.demo ? base : 0;
+  };
+
+  // 非视觉权威无障碍摘要（仅暴露给 VoiceOver / macOS AXValue，不在生产画面渲染任何调试文案）。
+  const transcriptAccessibilityValue = () => {
+    const snap = props.snapshot();
+    const total = snap.turns.length;
+    const completed = snap.turns.filter((t) => t.status === "completed").length;
+    const replies = snap.turns.reduce(
+      (sum, t) =>
+        sum + t.items.filter((i) => i.type === "agentMessage" && i.text.trim().length > 0).length,
+      0,
+    );
+    const lastTurnId = total > 0 ? snap.turns[total - 1].id : "";
+    const gw = workflow.gatewayGeneration().slice(0, 8);
+    return {
+      text: `turns=${total};completed=${completed};replies=${replies};gw=${gw};last=${lastTurnId}`,
+    };
+  };
+
+  // List 即使收到 undefined 也会为 header 分配布局节点，无高级会话时须省略该属性。
+  const inheritedHeader = () => {
+    const adv = props.advanced;
+    const snap = adv?.snapshot();
+    if (!adv || (!snap?.history?.turns.length && !snap?.reads.history)) return null;
+    return (
       <View
         style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: tokens.spacing.xs,
-          flexWrap: "wrap",
+          width: "100%",
+          maxWidth: chat.demo ? BREAKPOINTS.readingMaxWidth + horizontalPadding() * 2 : BREAKPOINTS.chatTrackWidth,
+          alignSelf: "center",
+          paddingLeft: horizontalPadding(),
+          paddingRight: horizontalPadding(),
         }}
       >
-        <ActionButton
-          label={finding() ? "Close find" : "Find"}
-          onPress={() => (finding() ? close() : finding.set(true))}
+        <InheritedTurnsHeader
+          turns={() => adv.snapshot()?.history?.turns ?? []}
+          readState={() => adv.snapshot()?.reads.history}
+          onRetry={adv.onRetryInherited}
         />
-        {() =>
-          finding() ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Input
-                testID="chat.find"
-                autoFocus
-                placeholder="Find in thread"
-                value={query()}
-                style={{ width: 155 }}
-                onChange={(e) => {
-                  query.set(e.value);
-                  active.set(-1);
-                  search();
-                  void step(1);
-                }}
-                onSubmit={() => void step(1)}
-              />
-              <Text>{active() + 1 + " / " + hits().length}</Text>
-              <ActionButton label="Prev" onPress={() => void step(-1)} />
-              <ActionButton label="Next" onPress={() => void step(1)} />
-            </View>
-          ) : null
-        }
-        {() =>
-          props.snapshot().freshness === "fresh" && !props.snapshot().historyComplete ? (
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <Text>Searching loaded messages only</Text>
-              <ActionButton
-                label="Load earlier"
-                disabled={loading() || !chat.capabilities.canLoadHistory}
-                onPress={() => void older()}
-              />
-            </View>
-          ) : null
-        }
       </View>
+    );
+  };
+
+  return (
+    <View style={{ flex: 1, position: "relative" }}>
+      {chat.demo ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: tokens.spacing.xs,
+            flexWrap: "wrap",
+            paddingLeft: tokens.spacing.lg,
+            paddingRight: tokens.spacing.lg,
+            paddingTop: 3,
+            paddingBottom: 3,
+            borderBottomWidth: 1,
+            borderColor: surfacePalette(colorScheme()).border,
+            backgroundColor: surfacePalette(colorScheme()).surface,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: tokens.spacing.xs,
+              flexWrap: "wrap",
+            }}
+          >
+            <SurfaceButton
+              variant="ghost"
+              compact
+              label={finding() ? tr("Close find") : tr("Find")}
+              onPress={() => {
+                if (finding()) {
+                  close();
+                } else {
+                  chat.onFocusAreaChange?.("find");
+                  chat.onFindOpen?.();
+                  finding.set(true);
+                }
+              }}
+            />
+            {() =>
+              finding() ? (
+                <View
+                  testID="chat.findbar"
+                  style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+                >
+                  <Input
+                    testID="chat.find"
+                    accessibilityLabel={tr("Find in loaded messages")}
+                    autoFocus
+                    placeholder={tr("Find in loaded messages")}
+                    value={query()}
+                    style={{
+                      width: 168,
+                      paddingLeft: tokens.spacing.sm,
+                      paddingRight: tokens.spacing.sm,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                      borderRadius: tokens.radius.sm,
+                      borderWidth: 1,
+                      borderColor: surfacePalette(colorScheme()).borderStrong,
+                      backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
+                      color: surfacePalette(colorScheme()).text,
+                    }}
+                    onFocus={() => chat.onFocusAreaChange?.("find")}
+                    onBlur={() => {
+                      chat.onComposingChange?.(false, "find");
+                      if (!finding()) chat.onFocusAreaChange?.("other");
+                    }}
+                    onCompositionChange={(event) => {
+                      chat.onComposingChange?.(event.composing, "find");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") close();
+                    }}
+                    onChange={(e) => {
+                      queryVersion++;
+                      desiredMatch = null;
+                      query.set(e.value);
+                      active.set(-1);
+                      search();
+                      void step(1);
+                    }}
+                    onSubmit={() => void step(1)}
+                  />
+                  <Text
+                    testID="chat.find.count"
+                    style={{
+                      fontSize: tokens.typography.meta,
+                      color: surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    {hits().length ? `${active() + 1} / ${hits().length}` : query() ? "0 / 0" : ""}
+                  </Text>
+                  <SurfaceButton variant="ghost" label={tr("Prev")} onPress={() => void step(-1)} />
+                  <SurfaceButton variant="ghost" label={tr("Next")} onPress={() => void step(1)} />
+                  <Text
+                    testID="chat.find.scope"
+                    style={{
+                      fontSize: tokens.typography.micro,
+                      color: surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    {tr("Searches loaded messages only")}
+                  </Text>
+                </View>
+              ) : null
+            }
+          </View>
+          {() =>
+            props.snapshot().freshness === "fresh" && !props.snapshot().historyComplete ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
+                {!finding() ? (
+                  <Text
+                    style={{
+                      fontSize: tokens.typography.micro,
+                      color: surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    {tr("Searches loaded messages only")}
+                  </Text>
+                ) : null}
+                <SurfaceButton
+                  testID="chat.loadEarlier"
+                  variant="ghost"
+                  compact
+                  label={loading() ? tr("Loading…") : tr("Load earlier")}
+                  disabled={loading() || !chat.capabilities.canLoadHistory}
+                  onPress={() => void older()}
+                />
+              </View>
+            ) : null
+          }
+        </View>
+      ) : (
+        <>
+          {() =>
+            finding() ? (
+              <View
+                testID="chat.findbar"
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  gap: 6,
+                  paddingLeft: tokens.spacing.lg,
+                  paddingRight: tokens.spacing.md,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                  borderBottomWidth: 1,
+                  borderColor: surfacePalette(colorScheme()).border,
+                  backgroundColor: surfacePalette(colorScheme()).surface,
+                }}
+              >
+                <Input
+                  testID="chat.find"
+                  accessibilityLabel={tr("Find in loaded messages")}
+                  autoFocus
+                  placeholder={tr("Find in thread…")}
+                  value={query()}
+                  style={{
+                    width: 210,
+                    paddingLeft: tokens.spacing.sm,
+                    paddingRight: tokens.spacing.sm,
+                    paddingTop: 4,
+                    paddingBottom: 4,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: surfacePalette(colorScheme()).borderStrong,
+                    backgroundColor: surfacePalette(colorScheme()).bg,
+                    fontSize: tokens.typography.meta,
+                    color: surfacePalette(colorScheme()).text,
+                  }}
+                  onFocus={() => chat.onFocusAreaChange?.("find")}
+                  onBlur={() => {
+                    chat.onComposingChange?.(false, "find");
+                    if (!finding()) chat.onFocusAreaChange?.("other");
+                  }}
+                  onCompositionChange={(event) => {
+                    chat.onComposingChange?.(event.composing, "find");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") close();
+                  }}
+                  onChange={(e) => {
+                    queryVersion++;
+                    desiredMatch = null;
+                    query.set(e.value);
+                    active.set(-1);
+                    search();
+                    void step(1);
+                  }}
+                  onSubmit={() => void step(1)}
+                />
+                <Text
+                  testID="chat.find.count"
+                  style={{
+                    fontSize: tokens.typography.meta,
+                    color: surfacePalette(colorScheme()).muted,
+                    minWidth: 36,
+                  }}
+                >
+                  {hits().length ? `${active() + 1} / ${hits().length}` : query() ? "0 / 0" : ""}
+                </Text>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  iconOnly
+                  accessibilityLabel={tr("Previous match")}
+                  onPress={() => void step(-1)}
+                >
+                  <Icon icon={ChevronUp} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  iconOnly
+                  accessibilityLabel={tr("Next match")}
+                  onPress={() => void step(1)}
+                >
+                  <Icon icon={ChevronDown} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                </Button>
+                {!props.snapshot().historyComplete ? (
+                  <Text
+                    testID="chat.find.scope"
+                    style={{
+                      fontSize: tokens.typography.micro,
+                      color: surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    {tr("Loaded only")}
+                  </Text>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  iconOnly
+                  testID="chat.find.close"
+                  accessibilityLabel={tr("Close find")}
+                  onPress={close}
+                >
+                  <Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                </Button>
+              </View>
+            ) : null
+          }
+          {() =>
+            props.snapshot().freshness === "fresh" && !props.snapshot().historyComplete ? (
+              <View
+                style={{
+                  alignItems: "center",
+                  paddingTop: 6,
+                  paddingBottom: 2,
+                }}
+              >
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  testID="chat.loadEarlier"
+                  disabled={loading() || !chat.capabilities.canLoadHistory}
+                  onPress={() => void older()}
+                >
+                  {loading() ? tr("Loading…") : tr("Load earlier")}
+                </Button>
+              </View>
+            ) : null
+          }
+        </>
+      )}
       <List
         testID="chat.list"
         role="list"
+        accessibilityLabel={tr("Conversation messages")}
+        accessibilityValue={transcriptAccessibilityValue()}
         ref={(node) => {
           list = node;
         }}
         each={source()}
         keyExtractor={(r) => r.key}
+        {...(props.advanced ? { header: inheritedHeader } : {})}
         initialScrollAtEnd
+        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0 }}
+        fadingEdgeLength={{ start: EDGE_FADE.start, end: 0 }}
+        onViewableItemsChange={(info) => {
+          const firstIndex = info.viewableItems
+            .map((item) => item.index)
+            .filter((idx): idx is number => typeof idx === "number" && idx >= 0)
+            .sort((a, b) => a - b)[0];
+          if (firstIndex !== undefined) {
+            props.advanced?.onVisibleRowChange(firstIndex, follow.isAtEnd());
+          }
+        }}
+        onScrollDragStart={() => {
+          follow.onUserDragStart();
+          bumpFollow();
+        }}
         onLoadMoreAtStart={() => void older()}
         onScroll={(e) => {
-          atEnd = e.contentSize.height - e.offset.y - e.size.height <= 1;
-          if (chat.onAnchorChange && !restoring)
-            void position().then((p) => {
-              if (p && !restoring) chat.onAnchorChange?.(p);
+          follow.onScroll({
+            contentHeight: e.contentSize.height,
+            offsetY: e.offset.y,
+            viewportHeight: e.size.height,
+            isProgrammatic: syncProgrammaticScroll,
+          });
+          bumpFollow();
+          if (follow.isAtEnd() && source().length) {
+            props.advanced?.onVisibleRowChange(source().length - 1, true);
+          }
+          if (!restoring && !syncProgrammaticScroll) {
+            const seq = follow.interactionGeneration();
+            void position(seq).then((p) => {
+              if (p && !restoring && follow.recordStableAnchor(p, seq)) {
+                chat.onAnchorChange?.(p);
+                const idx = p.firstVisibleKey
+                  ? source().rows.findIndex((row) => row.key === p.firstVisibleKey)
+                  : -1;
+                if (idx >= 0) {
+                  props.advanced?.onVisibleRowChange(idx, p.atEnd);
+                }
+              }
             });
+          }
         }}
-        style={{ flex: 1, padding: tokens.spacing.md }}
+        style={{
+          flex: 1,
+          paddingTop: tokens.spacing.md,
+          // 在视口外留出末条消息的净空，避免虚拟列表额外挂载占位行。
+          marginBottom: tokens.spacing.xl,
+        }}
       >
-        {(row) => (
-          <View
-            testID={row().key}
-            role="group"
-            accessibilityLabel={row().type === "userMessage" ? "Your message" : row().type}
-            style={{
-              marginBottom: tokens.spacing.sm,
-              padding: tokens.spacing.md,
-              borderRadius: tokens.radius.md,
-              borderWidth: 1,
-              borderColor: surfacePalette(colorScheme()).border,
-              backgroundColor:
-                row().type === "userMessage"
-                  ? surfacePalette(colorScheme()).userBubble
-                  : surfacePalette(colorScheme()).surfaceElevated,
-              gap: tokens.spacing.xs,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: tokens.typography.micro,
-                color: surfacePalette(colorScheme()).muted,
-              }}
-            >
-              {row().type === "userMessage"
-                ? "You"
-                : row().type === "agentMessage"
-                  ? "Assistant"
-                  : row().type}
-            </Text>
-            {() => {
-              const r = row(),
-                hit = hits()[active()];
-              if (
-                hit?.rowKey === r.rowKey &&
-                hit.revision === r.revision &&
-                bridge.isCurrentHit(r.rowKey, r.revision)
-              )
-                return (
-                  <Text testID="chat.match">
-                    {r.text.slice(0, hit.startUtf16)}
+        {(row) => {
+          let cellView: ViewRef | undefined;
+          let textView: TextViewRef | undefined;
+          let boundCellKey: string | undefined;
+          let boundTextKey: string | undefined;
+
+          const bindCell = (key: string) => {
+            if (boundCellKey && boundCellKey !== key && rowViewRefs.get(boundCellKey) === cellView) {
+              rowViewRefs.delete(boundCellKey);
+            }
+            boundCellKey = key;
+            if (cellView) rowViewRefs.set(key, cellView);
+          };
+
+          const bindText = (key: string) => {
+            if (boundTextKey && boundTextKey !== key && textViewRefs.get(boundTextKey) === textView) {
+              textViewRefs.delete(boundTextKey);
+            }
+            boundTextKey = key;
+            if (textView) textViewRefs.set(key, textView);
+          };
+
+          // 单元格复用改绑 `row()` 时实时迁移与清理 ref，杜绝旧行键指向新行单元格。
+          effect(() => {
+            const key = row().key;
+            bindCell(key);
+            bindText(key);
+          });
+
+          cleanup(() => {
+            if (boundCellKey && rowViewRefs.get(boundCellKey) === cellView) {
+              rowViewRefs.delete(boundCellKey);
+            }
+            if (boundTextKey && textViewRefs.get(boundTextKey) === textView) {
+              textViewRefs.delete(boundTextKey);
+            }
+          });
+
+          if (chat.demo) {
+            return (
+              <View
+                ref={(node) => {
+                  cellView = node;
+                  bindCell(untracked(() => row().key));
+                }}
+                testID={row().key}
+                role="group"
+                accessibilityLabel={
+                  row().type === "userMessage"
+                    ? tr("Your message")
+                    : row().type === "turnFailure"
+                      ? tr("Turn failed")
+                      : row().type
+                }
+                style={{
+                  marginBottom: tokens.spacing.sm,
+                  paddingLeft: tokens.spacing.md,
+                  paddingRight: tokens.spacing.md,
+                  paddingTop: tokens.spacing.sm,
+                  paddingBottom: tokens.spacing.sm,
+                  borderRadius: tokens.radius.md,
+                  borderWidth: row().type === "userMessage" ? 1 : 0,
+                  borderColor:
+                    row().type === "userMessage"
+                      ? surfacePalette(colorScheme()).userBorder
+                      : "transparent",
+                  backgroundColor:
+                    row().type === "userMessage"
+                      ? surfacePalette(colorScheme()).userBubble
+                      : surfacePalette(colorScheme()).bg,
+                  gap: tokens.spacing.xs,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: tokens.spacing.sm,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: tokens.typography.micro,
+                      color:
+                        row().type === "turnFailure"
+                          ? surfacePalette(colorScheme()).warningText
+                          : surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    {row().type === "userMessage"
+                      ? tr("You")
+                      : row().type === "agentMessage"
+                        ? tr("Assistant")
+                        : row().type === "turnFailure"
+                          ? tr("Turn failed")
+                          : row().type}
+                  </Text>
+                  {() => {
+                    const r = row();
+                    const feedback = copyFeedback();
+                    const isThis = feedback?.key === r.key;
+                    return (
+                      <SurfaceButton
+                        testID={`copy.${r.key}`}
+                        variant="ghost"
+                        compact
+                        label={isThis ? statusText(feedback.label) : tr("Copy")}
+                        onPress={() => void handleCopyRow(r)}
+                      />
+                    );
+                  }}
+                </View>
+                {() => {
+                  if (row().type === "agentMessage") {
+                    return (
+                      <TextView
+                        ref={(node) => {
+                          textView = node;
+                          bindText(untracked(() => row().key));
+                        }}
+                        testID={rowMatchesFor(row()).currentIndex !== null ? "chat.match" : undefined}
+                        document={row().document()}
+                        selectable
+                        searchMatches={rowMatchesFor(row()).matches}
+                        currentSearchMatch={rowMatchesFor(row()).currentIndex}
+                        style={{ maxWidth: BREAKPOINTS.readingMaxWidth }}
+                        styles={markdownViewStyles(colorScheme())}
+                        links="report"
+                        onLinkPress={(event) => {
+                          void openExternalUrl(event.url).then((opened) => {
+                            if (!opened && !disposed) {
+                              props.fail(
+                                tr("Could not open link. Only http and https links are allowed."),
+                              );
+                            }
+                          });
+                        }}
+                      />
+                    );
+                  }
+                  const r = row();
+                  const { matches, currentIndex } = rowMatchesFor(r);
+                  if (currentIndex !== null) {
+                    const hit = matches[currentIndex];
+                    return (
+                      <Text
+                        testID="chat.match"
+                        style={{
+                          maxWidth: BREAKPOINTS.readingMaxWidth,
+                          fontSize: tokens.typography.body,
+                          color: surfacePalette(colorScheme()).text,
+                        }}
+                      >
+                        {r.text.slice(0, hit.start)}
+                        <Text
+                          style={{
+                            backgroundColor: surfacePalette(colorScheme()).accent,
+                            color: surfacePalette(colorScheme()).bg,
+                          }}
+                        >
+                          {r.text.slice(hit.start, hit.end)}
+                        </Text>
+                        {r.text.slice(hit.end)}
+                      </Text>
+                    );
+                  }
+                  return (
                     <Text
                       style={{
-                        backgroundColor: surfacePalette(colorScheme()).accent,
-                        color: surfacePalette(colorScheme()).bg,
+                        maxWidth: BREAKPOINTS.readingMaxWidth,
+                        fontSize: tokens.typography.body,
+                        color: surfacePalette(colorScheme()).text,
                       }}
                     >
-                      {r.text.slice(hit.startUtf16, hit.endUtf16)}
+                      {r.text}
                     </Text>
-                    {r.text.slice(hit.endUtf16)}
+                  );
+                }}
+              </View>
+            );
+          }
+
+          return (
+            <View
+              ref={(node) => {
+                cellView = node;
+                bindCell(untracked(() => row().key));
+              }}
+              testID={row().key}
+              role="group"
+              accessibilityLabel={
+                row().type === "userMessage"
+                  ? tr("Your message")
+                  : row().type === "turnFailure"
+                    ? tr("Turn failed")
+                    : row().type
+              }
+              class="group"
+              style={{
+                width: "100%",
+                maxWidth: chat.demo ? BREAKPOINTS.readingMaxWidth + horizontalPadding() * 2 : BREAKPOINTS.chatTrackWidth,
+                alignSelf: "center",
+                paddingLeft: horizontalPadding(),
+                paddingRight: horizontalPadding(),
+                marginBottom: row().type === "userMessage" ? tokens.spacing.md : tokens.spacing.lg,
+              }}
+            >
+              {() => {
+                const r = row();
+                const view = r.view;
+                const scheme = colorScheme();
+                const palette = surfacePalette(scheme);
+                const notice = calmNoticeColors(scheme);
+
+                if (view.kind === "turnFailure") {
+                  return (
+                    <TurnActivityLine
+                      rowKey={r.key}
+                      turn={r.turn}
+                      failureOverride={view}
+                      expandedFailures={expandedFailures}
+                    />
+                  );
+                }
+
+                if (view.kind === "turnActivity") {
+                  return (
+                    <TurnActivityLine
+                      rowKey={r.key}
+                      turn={r.turn}
+                      expandedFailures={expandedFailures}
+                    />
+                  );
+                }
+
+                if (view.kind === "turnFileSummary") {
+                  return (
+                    <TurnFileSummaryCard
+                      turnId={view.turnId}
+                      filesEditedHint={view.filesEdited}
+                      workflow={workflow}
+                      summaryCache={turnFilesCache}
+                      expandedFiles={expandedTurnFiles}
+                    />
+                  );
+                }
+
+                if (view.kind === "executionGroup") {
+                  return (
+                    <TurnExecutionGroup
+                      turnId={r.turnId}
+                      group={view.group}
+                      workflow={workflow}
+                      expandedGroups={expandedGroups}
+                      toolStores={toolStores}
+                      copyFeedback={copyFeedback()}
+                      onCopy={(k, text) => void handleCopyText(k, text)}
+                    />
+                  );
+                }
+
+                if (view.kind === "dynamicToolCall") {
+                  return (
+                    <ToolEventCard
+                      turnId={r.turnId}
+                      tool={view.tool}
+                      workflow={workflow}
+                      stores={toolStores}
+                      copyFeedback={copyFeedback()}
+                      onCopy={(k, text) => void handleCopyText(k, text)}
+                    />
+                  );
+                }
+
+                if (view.kind === "reasoning") {
+                  return (
+                    <ReasoningCard
+                      rowKey={r.key}
+                      summary={view.summary}
+                      expandedStore={expandedReasoning}
+                    />
+                  );
+                }
+
+                if (view.kind === "deferredItem") {
+                  const loadState = deferredItems.get(r.key);
+                  if (loadState?.kind === "ready") {
+                    const loadedView = projectItem(loadState.value, r.turnId);
+                    if (loadedView.kind === "userMessage") {
+                      const feedback = copyFeedback();
+                      const isThis = feedback?.key === r.key;
+                      const copied = isThis && feedback.ok;
+                      const hasText = loadedView.copyText.trim().length > 0;
+                      return (
+                        <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
+                          <View
+                            testID={`deferred.loaded.${r.key}`}
+                            style={{
+                              maxWidth: "76%",
+                              borderRadius: 18,
+                              paddingLeft: 14,
+                              paddingRight: 14,
+                              paddingTop: 10,
+                              paddingBottom: 10,
+                              backgroundColor: palette.userBubble,
+                              gap: 8,
+                            }}
+                          >
+                            {hasText ? (
+                              <Text
+                                style={{
+                                  fontSize: tokens.typography.body,
+                                  lineHeight: 21,
+                                  color: palette.text,
+                                }}
+                              >
+                                {loadedView.copyText}
+                              </Text>
+                            ) : null}
+                            {loadedView.attachments.length > 0 ? (
+                              <AttachmentPreviewList
+                                rowKey={r.key}
+                                items={loadedView.attachments}
+                                workflow={workflow}
+                                previewCache={previewCache}
+                                expandedPreviews={expandedPreviews}
+                                variant="user"
+                              />
+                            ) : null}
+                          </View>
+                          {hasText ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              iconOnly={!isThis}
+                              testID={`copy.${r.key}`}
+                              accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
+                              onPress={() => void handleCopyText(r.key, loadedView.copyText)}
+                            >
+                              <Icon
+                                icon={copied ? Check : Copy}
+                                size={13}
+                                class={iconClassFor(scheme, "muted")}
+                              />
+                              {isThis ? statusText(feedback.label) : null}
+                            </Button>
+                          ) : null}
+                        </View>
+                      );
+                    }
+                    if (loadedView.kind === "agentMessage") {
+                      const feedback = copyFeedback();
+                      const isThis = feedback?.key === r.key;
+                      const copied = isThis && feedback.label === "Copied";
+                      return (
+                        <View testID={`deferred.loaded.${r.key}`} style={{ width: "100%", gap: 4 }}>
+                          <TextView
+                            testID={`deferred.markdown.${r.key}`}
+                            document={deferredDocumentFor(r.key, loadedView.text)}
+                            selectable
+                            style={{ width: "100%" }}
+                            styles={markdownViewStyles(scheme)}
+                            links="report"
+                            codeBlockActions={codeBlockActions()}
+                            onCodeBlockAction={handleCodeBlockAction}
+                            onSelectionChange={(event) => {
+                              const selected = event.text ?? "";
+                              if (selected.trim()) {
+                                selectShown(selectionOwner, selected, () => selected);
+                              } else {
+                                forgetShown(selectionOwner);
+                              }
+                            }}
+                            onLinkPress={(event) => {
+                              void openExternalUrl(event.url).then((opened) => {
+                                if (!opened && !disposed) {
+                                  props.fail(
+                                    tr("Could not open link. Only http and https links are allowed."),
+                                  );
+                                }
+                              });
+                            }}
+                          />
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 4,
+                              paddingTop: 2,
+                            }}
+                          >
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              iconOnly={!isThis}
+                              testID={`copy.${r.key}`}
+                              accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
+                              onPress={() => void handleCopyText(r.key, loadedView.text)}
+                            >
+                              <Icon
+                                icon={copied ? Check : Copy}
+                                size={13}
+                                class={iconClassFor(scheme, "muted")}
+                              />
+                              {isThis ? statusText(feedback.label) : null}
+                            </Button>
+                          </View>
+                        </View>
+                      );
+                    }
+                    if (loadedView.kind === "agentMedia") {
+                      return (
+                        <View testID={`deferred.loaded.${r.key}`} style={{ width: "100%", gap: 6 }}>
+                          <AttachmentPreviewList
+                            rowKey={r.key}
+                            items={loadedView.attachments}
+                            workflow={workflow}
+                            previewCache={previewCache}
+                            expandedPreviews={expandedPreviews}
+                            variant="agentMedia"
+                            projectId={chat.projectId}
+                            threadId={chat.threadId}
+                          />
+                        </View>
+                      );
+                    }
+                    return (
+                      <Text
+                        testID={`deferred.loaded.${r.key}`}
+                        style={{ fontSize: tokens.typography.body, color: palette.text }}
+                      >
+                        {loadedView.text}
+                      </Text>
+                    );
+                  }
+
+                  const sizeLabel = formatBytes(view.totalBytes);
+                  const triggerLoad = () => {
+                    if (deferredItems.peek(r.key)?.kind === "loading") return;
+                    void workflow.loadDetail(
+                      (actions) => actions.body(r.turnId, view.source),
+                      (state) => deferredItems.set(r.key, state),
+                    );
+                  };
+                  return (
+                    <View
+                      testID={`deferred.card.${r.key}`}
+                      role="status"
+                      style={{
+                        borderRadius: tokens.radius.md,
+                        borderWidth: 1,
+                        borderColor: view.overLimit ? notice.border : palette.border,
+                        backgroundColor: view.overLimit ? notice.bg : palette.surface,
+                        padding: tokens.spacing.sm,
+                        gap: 6,
+                      }}
+                    >
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: tokens.spacing.xs,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                          <Badge variant="outline">{view.originalType}</Badge>
+                          <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>
+                            {view.overLimit
+                              ? tr("Archived message exceeds the 4 MiB inline load limit{0}.", sizeLabel ? ` (${sizeLabel})` : "")
+                              : tr("Archived message omitted from initial page{0}", sizeLabel ? ` · ${sizeLabel}` : "")}
+                          </Text>
+                        </View>
+                        {!view.overLimit ? (
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            testID={`deferred.load.${r.key}`}
+                            disabled={loadState?.kind === "loading"}
+                            onPress={triggerLoad}
+                          >
+                            {loadState?.kind === "loading" ? tr("Loading…") : tr("Load full message")}
+                          </Button>
+                        ) : null}
+                      </View>
+                      {view.previewText ? (
+                        <Text
+                          style={{
+                            fontSize: tokens.typography.micro,
+                            color: palette.muted,
+                            numberOfLines: 2,
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {view.previewText}
+                        </Text>
+                      ) : null}
+                      {loadState?.kind === "loading" ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <Spinner size="xs" />
+                          <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                            {tr("Loading full archived content…")}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {loadState?.kind === "error" ? (
+                        <Text
+                          testID={`deferred.error.${r.key}`}
+                          style={{ fontSize: tokens.typography.micro, color: notice.text }}
+                        >
+                          {tr("Could not load message ({0}): {1}", statusText(loadState.code), statusText(loadState.message))}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                }
+
+                if (view.kind === "userMessage") {
+                  const { matches, currentIndex } = rowMatchesFor(r);
+                  const feedback = copyFeedback();
+                  const isThis = feedback?.key === r.key;
+                  const copied = isThis && feedback.ok;
+                  const hasText = view.copyText.trim().length > 0;
+                  const adv = props.advanced;
+                  const advSnap = adv?.snapshot();
+                  const isEditingThis = Boolean(
+                    adv &&
+                      advSnap &&
+                      (advSnap.edit?.itemId === r.itemId ||
+                        (advSnap.editableItemId === r.itemId &&
+                          advSnap.operations.some(
+                            (op) => op.lane === "editMessage" && op.state !== "settled",
+                          ))),
+                  );
+
+                  if (isEditingThis && adv) {
+                    return (
+                      <UserPromptEditPanel
+                        item={r.source}
+                        snapshot={() => adv.snapshot()!}
+                        onChange={adv.onChangeEdit}
+                        onCancel={adv.onCancelEdit}
+                        onSubmit={adv.onSubmitEdit}
+                        onCheckStatus={adv.onCheckEditStatus}
+                      />
+                    );
+                  }
+
+                  const canTriggerEdit = Boolean(adv && advSnap?.editableItemId === r.itemId);
+                  return (
+                    <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
+                      <View
+                        style={{
+                          maxWidth: "76%",
+                          borderRadius: 18,
+                          paddingLeft: 14,
+                          paddingRight: 14,
+                          paddingTop: 10,
+                          paddingBottom: 10,
+                          backgroundColor: palette.userBubble,
+                          gap: 8,
+                        }}
+                      >
+                        {currentIndex !== null ? (
+                          <Text
+                            testID="chat.match"
+                            style={{
+                              fontSize: tokens.typography.body,
+                              lineHeight: 21,
+                              color: palette.text,
+                            }}
+                          >
+                            {r.text.slice(0, matches[currentIndex].start)}
+                            <Text
+                              style={{
+                                backgroundColor: palette.accent,
+                                color: palette.bg,
+                              }}
+                            >
+                              {r.text.slice(matches[currentIndex].start, matches[currentIndex].end)}
+                            </Text>
+                            {r.text.slice(matches[currentIndex].end)}
+                          </Text>
+                        ) : hasText ? (
+                          <Text
+                            style={{
+                              fontSize: tokens.typography.body,
+                              lineHeight: 21,
+                              color: palette.text,
+                            }}
+                          >
+                            {view.copyText}
+                          </Text>
+                        ) : null}
+
+                        {view.attachments.length > 0 ? (
+                          <AttachmentPreviewList
+                            rowKey={r.key}
+                            items={view.attachments}
+                            workflow={workflow}
+                            previewCache={previewCache}
+                            expandedPreviews={expandedPreviews}
+                            variant="user"
+                          />
+                        ) : null}
+                      </View>
+
+                      {hasText || canTriggerEdit ? (
+                        <View
+                          testID={`chat.user.actions.${r.itemId}`}
+                          class={isThis ? "opacity-100" : "opacity-55 hover:opacity-100 group-hover:opacity-100"}
+                          style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                        >
+                          {canTriggerEdit && adv ? (
+                            <UserPromptEditTrigger
+                              itemId={r.itemId}
+                              disabled={() => Boolean(adv.snapshot()?.editDisabled)}
+                              onBeginEdit={adv.onBeginEdit}
+                            />
+                          ) : null}
+                          {hasText ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              iconOnly={!isThis}
+                              testID={`copy.${r.key}`}
+                              accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
+                              onPress={() => void handleCopyText(r.key, view.copyText)}
+                            >
+                              <Icon
+                                icon={copied ? Check : Copy}
+                                size={13}
+                                class={iconClassFor(scheme, "muted")}
+                              />
+                              {isThis ? statusText(feedback.label) : null}
+                            </Button>
+                          ) : null}
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                }
+
+                if (view.kind === "agentMedia") {
+                  return (
+                    <View style={{ width: "100%", gap: 6 }}>
+                      {view.attachments.length > 0 ? (
+                        <AttachmentPreviewList
+                          rowKey={r.key}
+                          items={view.attachments}
+                          workflow={workflow}
+                          previewCache={previewCache}
+                          expandedPreviews={expandedPreviews}
+                          variant="agentMedia"
+                        />
+                      ) : (
+                        <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                          {view.text}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                }
+
+                if (view.kind === "agentMessage") {
+                  const feedback = copyFeedback();
+                  const isThis = feedback?.key === r.key;
+                  const copied = isThis && feedback.label === "Copied";
+                  const adv = props.advanced;
+                  const durationLabel = formatDurationMs(
+                    r.turn?.durationMs ??
+                      (typeof r.turn?.startedAt === "number" &&
+                      typeof r.turn?.completedAt === "number"
+                        ? Math.max(0, r.turn.completedAt - r.turn.startedAt)
+                        : undefined),
+                  );
+                  return (
+                    <View style={{ width: "100%", gap: 4, paddingBottom: 2 }}>
+                      <TextView
+                        ref={(node) => {
+                          textView = node;
+                          bindText(untracked(() => row().key));
+                        }}
+                        testID={rowMatchesFor(r).currentIndex !== null ? "chat.match" : undefined}
+                        document={r.document()}
+                        selectable
+                        searchMatches={rowMatchesFor(r).matches}
+                        currentSearchMatch={rowMatchesFor(r).currentIndex}
+                        style={{ width: "100%" }}
+                        styles={markdownViewStyles(scheme)}
+                        links="report"
+                        codeBlockActions={codeBlockActions()}
+                        onCodeBlockAction={handleCodeBlockAction}
+                        onSelectionChange={(event) => {
+                          const selected = event.text ?? "";
+                          if (selected.trim()) {
+                            selectShown(selectionOwner, selected, () => selected);
+                          } else {
+                            forgetShown(selectionOwner);
+                          }
+                          if (!adv || event.dragging) return;
+                          if (!selected.trim()) return;
+                          const fullText = r.searchableText();
+                          const start =
+                            typeof event.start === "number" && event.start >= 0
+                              ? event.start
+                              : Math.max(0, fullText.indexOf(selected));
+                          const end = Math.min(fullText.length, start + selected.length);
+                          if (end > start) {
+                            adv.onSelectText({
+                              turnId: r.turnId,
+                              itemId: r.itemId,
+                              contentType: "assistant",
+                              sourceSessionId: chat.threadId,
+                              sourceRowId: r.key,
+                              text: fullText,
+                              startUtf16: start,
+                              endUtf16: end,
+                            });
+                          }
+                        }}
+                        onLinkPress={(event) => {
+                          void openExternalUrl(event.url).then((opened) => {
+                            if (!opened && !disposed) {
+                              props.fail(
+                                tr("Could not open link. Only http and https links are allowed."),
+                              );
+                            }
+                          });
+                        }}
+                      />
+                      <View
+                        testID={`chat.assistantFooter.${r.key}`}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 4,
+                          paddingTop: 2,
+                        }}
+                      >
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          iconOnly={!isThis}
+                          testID={`copy.${r.key}`}
+                          accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
+                          onPress={() => void handleCopyRow(r)}
+                        >
+                          <Icon
+                            icon={copied ? Check : Copy}
+                            size={13}
+                            class={iconClassFor(scheme, "muted")}
+                          />
+                          {isThis ? statusText(feedback.label) : null}
+                        </Button>
+                        {durationLabel ? (
+                          <Text
+                            style={{
+                              fontSize: tokens.typography.micro,
+                              color: palette.muted,
+                              paddingLeft: 2,
+                              paddingRight: 4,
+                            }}
+                          >
+                            {durationLabel}
+                          </Text>
+                        ) : null}
+
+                        {adv && hasAdvanced() ? (
+                          <>
+                            <TurnUsagePopover
+                              providerName={adv.providerName}
+                              turnId={r.turnId}
+                              usage={() =>
+                                adv.snapshot()?.usage.find((u) => u.turnId === r.turnId)?.usage
+                              }
+                              session={() => adv.snapshot()?.session}
+                              sessionReadState={() => adv.snapshot()?.reads.usage}
+                              onReadSessionUsage={adv.onReadUsage}
+                            />
+                            <ForkActionButton
+                              turnId={r.turnId}
+                              snapshot={() => adv.snapshot()!}
+                              onFork={adv.onFork}
+                            />
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              testID={`chat.trajectory.trigger.${r.turnId}`}
+                              accessible={true}
+                              role="button"
+                              accessibilityLabel={tr("Inspect model trajectory")}
+                              onPress={() => adv.onInspectTrajectory(r.turnId)}
+                            >
+                              <Icon
+                                icon={Activity}
+                                size={13}
+                                class={iconClassFor(scheme, "muted")}
+                              />
+                              {tr("Trajectory")}
+                            </Button>
+                            <UserFeedbackBar
+                              target={{ turnId: r.turnId, itemId: r.itemId }}
+                              snapshot={() => adv.snapshot()!}
+                              onRate={adv.onRate}
+                              onReasonChange={adv.onReasonChange}
+                              onSubmit={adv.onSubmitFeedback}
+                              onCheckStatus={adv.onCheckFeedbackStatus}
+                              onRetryAvailability={adv.onRetryAvailability}
+                            />
+                          </>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                }
+
+                if (view.kind === "modelRetry") {
+                  return (
+                    <View
+                      role="status"
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        borderRadius: tokens.radius.sm,
+                        borderWidth: 1,
+                        borderColor: notice.border,
+                        backgroundColor: notice.bg,
+                        paddingLeft: tokens.spacing.sm,
+                        paddingRight: tokens.spacing.sm,
+                        paddingTop: 5,
+                        paddingBottom: 5,
+                      }}
+                    >
+                      <Icon icon={RotateCcw} size={13} class={iconClassFor(scheme, "muted")} />
+                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: notice.text }}>
+                        {tr("Model retry{0}{1}{2}", view.attempt ? ` #${view.attempt}` : "", view.backoffMs ? ` · ${formatDurationMs(view.backoffMs)}` : "", view.text && view.text !== "modelRetry" ? ` · ${view.text}` : "")}
+                      </Text>
+                    </View>
+                  );
+                }
+
+                if (view.kind === "compaction") {
+                  return (
+                    <View
+                      role="status"
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        borderRadius: tokens.radius.sm,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        backgroundColor: palette.surface,
+                        paddingLeft: tokens.spacing.sm,
+                        paddingRight: tokens.spacing.sm,
+                        paddingTop: 5,
+                        paddingBottom: 5,
+                      }}
+                    >
+                      <Icon icon={Minimize2} size={13} class={iconClassFor(scheme, "muted")} />
+                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette.muted }}>
+                        {view.text || tr("Context compacted")}
+                      </Text>
+                      {view.status ? <Badge variant="outline">{view.status}</Badge> : null}
+                    </View>
+                  );
+                }
+
+                return (
+                  <Text
+                    style={{
+                      fontSize: tokens.typography.meta,
+                      color: palette.muted,
+                    }}
+                  >
+                    {view.text}
                   </Text>
                 );
-              return r.type === "agentMessage" ? (
-                <TextView document={r.document()} selectable />
-              ) : (
-                <Text>{r.text}</Text>
-              );
-            }}
-          </View>
-        )}
+              }}
+            </View>
+          );
+        }}
       </List>
+      {() => {
+        followTick();
+        const button = follow.jumpToBottomButton(() => {
+          runProgrammaticScroll(() => {
+            list?.scrollToEnd({ animated: false });
+          });
+          props.advanced?.onVisibleRowChange(source().length - 1, true);
+          bumpFollow();
+        });
+        if (!button.visible || props.composerPopup?.() || source().length === 0) return null;
+        const scheme = colorScheme();
+        const palette = surfacePalette(scheme);
+        return (
+          <View
+            style={{
+              position: "absolute",
+              bottom: tokens.spacing.sm,
+              alignSelf: "center",
+              pointerEvents: "box-none",
+            }}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              testID="chat.jumpToBottom"
+              accessibilityLabel={tr("Jump to bottom")}
+              style={{
+                borderRadius: 999,
+                backgroundColor: palette.surfaceElevated,
+                borderColor: palette.borderStrong,
+              }}
+              onPress={() => {
+                button.onPress();
+                bumpFollow();
+              }}
+            >
+              <Icon icon={ArrowDown} size={14} class={iconClassFor(scheme, "default")} />
+              {tr("Jump to bottom")}
+            </Button>
+          </View>
+        );
+      }}
     </View>
   );
 }

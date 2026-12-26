@@ -226,4 +226,13 @@ if cores != [("0.11.0", "registry+https://github.com/rust-lang/crates.io-index")
 print(cores, platform)'
   exit
 fi
+# 工作区全量测试按引擎分流。屏幕几何和截图断言必须使用无前台窗口的 macOS 后端。
+if [[ "$#" == 2 && "$1" == test && "$2" == . ]]; then
+  cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml
+  shopt -s nullglob
+  nsh test *.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx
+  mkdir -p .nsh/visual/item204-{s1,s2,s3,s4,s5a,s5b}-capture
+  nsh test --target macos --headless tests/visual/*Visual.test.tsx
+  exec bash verification/visual.sh
+fi
 exec nsh "$@"

@@ -170,7 +170,7 @@ try {
       const bytes = await readFile(
         join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json"),
         "utf8",
-      ).catch(() => null);
+      ).catch(error => { if (error.code !== "ENOENT") throw error; });
       if (!bytes) return false;
       const identity = JSON.parse(bytes).identity;
       assert.equal(identity.pid, owner.pid);
@@ -383,8 +383,8 @@ try {
   console.log(
     "PASS separate grants, denied cross-scope writes, duplicate approval receipt, one tool side effect, revoke, interrupt",
   );
-  const marker = join(root, "pair");
-  const nativeEnv = { ...env, NSH_PAIR_MARKER: marker };
+  const marker = join(root, "connected");
+  const nativeEnv = { ...env, NSH_CONNECTION_MARKER: marker };
   delete nativeEnv.AREAL_NSH_TICKET_FILE;
   const native = promisify(execFile)(runner, [appBundle, "Seed history"], {
     cwd: workspace,
@@ -398,12 +398,10 @@ try {
   });
   async function markerText() {
     if (failure) throw failure;
-    return readFile(marker, "utf8").catch(() => "");
+    return readFile(marker, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; });
   }
   try {
-    await until(markerText, "native pairing");
-    await cli("host", "web", "approve", await markerText(), "--scope", "observe,submit");
-    await until(async () => (await markerText()) === "connected", "native signature");
+    await until(async () => (await markerText()) === "connected", "native desktop connection");
     await delay(Math.max(0, expiring.expiresAt - Date.now() + 250));
     await assert.rejects(connect(expiring), /closed|auth|ticket/i);
     console.log("PASS expired unused ticket refused");
@@ -420,7 +418,7 @@ try {
     await native;
     assert.equal(owner.exitCode, null);
     console.log(
-      "PASS default native P-256 pairing, re-discovery after Host rotation, Host remains alive",
+      "PASS default nativeDesktopV2, re-discovery after Host rotation, Host remains alive",
     );
   } finally {
     if (native.child.exitCode === null) native.child.kill();
@@ -513,6 +511,7 @@ try {
     if (browser) assert(await browser.stop());
     model.closeAllConnections();
     if (model.listening) await new Promise((done) => model.close(done));
+    await promisify(execFile)("chmod", ["-R", "u+rwX", root]);
     await rm(root, { recursive: true, force: true });
   }
   console.log(

@@ -1,7 +1,8 @@
 import type { ShellHostAdapter } from "../features/chat/types";
+import type { Anchor } from "../features/chat/readingAnchor";
 
 export { keyOf, type Target } from "../features/sidebar/index";
-export type Anchor = { firstVisibleKey: string | null; offsetPt: number; atEnd: boolean };
+export type { Anchor };
 export type ChatActions = {
   findOpen?: boolean;
   onFindClose?: () => void;

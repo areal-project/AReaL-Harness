@@ -1,0 +1,380 @@
+type Target = { projectId: string; threadId: string };
+type Request = Target & { requestId: string };
+type Channel = { call(operation: string, params: string): Promise<string>; close(): void };
+type Store = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+};
+type Lease = { leaseId: string; streamGeneration: string };
+type Cursor = { seq: number; byteCursor: number };
+type Page = Cursor & {
+  streamGeneration: string;
+  dataBase64: string;
+  gap: boolean;
+  truncated: boolean;
+  closed: boolean;
+  exitCode: number | null;
+};
+type Input = { dataBase64: string } | { cols: number; rows: number };
+
+export class Output {
+  private decoder = new TextDecoder("utf-8");
+  private truncated = false;
+  private afterGap = false;
+  cursor: Cursor = { seq: 0, byteCursor: 0 };
+  constructor(
+    private generation: string,
+    private write: (s: string) => void,
+  ) {}
+  accept(page: Page) {
+    const bytes = Uint8Array.from(atob(page.dataBase64), (c) => c.charCodeAt(0));
+    if (
+      page.streamGeneration !== this.generation ||
+      page.seq !== this.cursor.seq + 1 ||
+      bytes.length > 44 * 1024 ||
+      !Number.isSafeInteger(page.byteCursor) ||
+      page.byteCursor < this.cursor.byteCursor + bytes.length ||
+      (page.gap !== true && page.byteCursor !== this.cursor.byteCursor + bytes.length)
+    )
+      throw Error("Invalid terminal cursor");
+    if (page.gap) {
+      this.write("\r\n[Output gap]\r\n");
+      this.decoder = new TextDecoder("utf-8");
+      this.afterGap = true;
+    }
+    if (page.truncated && !this.truncated) this.write("\r\n[Output truncated]\r\n");
+    this.truncated = page.truncated;
+    // 缺口可能截断了一个码点。跳过孤立的续字节，水位仍涵盖整页。
+    let begin = 0;
+    if (this.afterGap) {
+      while (begin < bytes.length && (bytes[begin] & 0xc0) === 0x80) begin++;
+      this.afterGap = begin === bytes.length;
+    }
+    this.write(this.decoder.decode(bytes.subarray(begin), { stream: true }));
+    this.cursor = { seq: page.seq, byteCursor: page.byteCursor };
+    if (page.closed) this.flush();
+  }
+  private flushed = false;
+  flush() {
+    if (this.flushed) return;
+    this.flushed = true;
+    this.write(this.decoder.decode());
+  }
+}
+
+export class InputQueue {
+  private tail = Promise.resolve();
+  private timer?: ReturnType<typeof setTimeout>;
+  private size?: { cols: number; rows: number };
+  private stopped = false;
+  constructor(
+    private send: (value: Input) => Promise<void>,
+    private failed: () => void,
+  ) {}
+  private enqueue(value: Input) {
+    this.tail = this.tail
+      .then(async () => {
+        if (!this.stopped) await this.send(value);
+      })
+      .catch(() => {
+        this.close();
+        this.failed();
+      });
+  }
+  private flush() {
+    clearTimeout(this.timer);
+    if (this.size) this.enqueue(this.size);
+    this.size = undefined;
+  }
+  resize(size: { cols: number; rows: number }) {
+    if (this.stopped || !size.cols || !size.rows) return;
+    this.size = size;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 50);
+  }
+  write(data: string) {
+    if (this.stopped) return;
+    this.flush();
+    const bytes = new TextEncoder().encode(data);
+    for (let i = 0; i < bytes.length; i += 8192)
+      this.enqueue({ dataBase64: btoa(String.fromCharCode(...bytes.subarray(i, i + 8192))) });
+  }
+  close() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.size = undefined;
+  }
+}
+
+// 面板关闭和重开可能交叠，按线程串行化存储的比较与写入，不在锁内等待 Host。
+const updates = new Map<string, Promise<void>>();
+async function update<T>(key: string, work: () => Promise<T>) {
+  const result = (updates.get(key) ?? Promise.resolve()).then(work);
+  const barrier = result.then(
+    () => {},
+    () => {},
+  );
+  updates.set(key, barrier);
+  try {
+    return await result;
+  } finally {
+    if (updates.get(key) === barrier) updates.delete(key);
+  }
+}
+
+function clearRequest(store: Store, key: string, requestId: string) {
+  return update(key, async () => {
+    const current = await store.getItem(key);
+    if (current !== requestId) return current === null;
+    await store.removeItem(key);
+    return true;
+  });
+}
+
+export async function reconcile(
+  store: Store,
+  key: string,
+  target: Target,
+  connect: () => Channel,
+  signal?: AbortSignal,
+  terminated?: string,
+) {
+  const requestId = await update(key, () => store.getItem(key));
+  if (signal?.aborted) return false;
+  if (requestId === null) return true;
+  if (terminated && requestId !== terminated) return false;
+  const channel = connect();
+  let cancel!: () => void;
+  const cancelled = new Promise<null>((resolve) => (cancel = () => resolve(null)));
+  signal?.addEventListener("abort", cancel);
+  // 释放租约后 Core 异步回收。复用只读连接，等待上限也包含在途查询。
+  const deadline = terminated ? setTimeout(cancel, 2000) : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const params = JSON.stringify({ ...target, requestId });
+    for (const wait of terminated ? [0, 50, 100, 200, 400, 800] : [0]) {
+      if (wait) {
+        const delay = new Promise<boolean>(
+          (resolve) => (timer = setTimeout(() => resolve(true), wait)),
+        );
+        if (!(await Promise.race([delay, cancelled]))) break;
+      }
+      if (signal?.aborted) break;
+      const raw = await Promise.race([channel.call("processSubmission", params), cancelled]);
+      if (raw === null || signal?.aborted) break;
+      const receipt = JSON.parse(raw);
+      if (receipt.confirmed === true && receipt.result?.closed === true)
+        return await clearRequest(store, key, requestId);
+    }
+    return false;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(deadline);
+    signal?.removeEventListener("abort", cancel);
+    channel.close();
+  }
+}
+
+export class StartRejected extends Error {
+  constructor(
+    readonly code: string,
+    readonly stage = "processStart",
+    detail = code,
+    readonly enteredPossibleDispatchZone = false,
+    readonly hostSubcode?: string,
+  ) {
+    const summary = rejectedCodes.get(code) ?? "Terminal start rejected";
+    const diagnosis = diagnoses.get(detail);
+    super(`${summary}${diagnosis ? " · " + diagnosis : ""} (${stage}/${detail})`);
+  }
+}
+
+const rejectedCodes = new Map([
+  ["NOT_SENT", "Terminal was not started"],
+  ["FORBIDDEN", "Terminal access denied"],
+  ["INVALID_PARAMS", "Invalid terminal request"],
+  ["CORE_INCOMPATIBLE", "Incompatible Core"],
+  ["CAPACITY_EXCEEDED", "Terminal limit reached"],
+  ["RESOURCE_UNAVAILABLE", "Terminal service unavailable"],
+  ["COMMAND_FAILED", "Shell launch rejected"],
+  ["SUBMISSION_UNKNOWN", "Terminal result needs reconciliation"],
+]);
+
+const diagnoses = new Map([
+  ["SOCKET_UNAVAILABLE", "Cannot connect to the local Host"],
+  ["HELLO_FAILED", "The Host handshake failed"],
+  ["IDENTITY_MISMATCH", "The Host changed during connection"],
+  ["LOCAL_TERMINAL_UNAVAILABLE", "This Host lacks terminal support"],
+  ["ATTACH_FAILED", "Could not attach to the workspace"],
+  ["INVALID_TERMINAL_ARGS", "The terminal settings are invalid"],
+  ["NO_EXECUTABLE_LOGIN_SHELL", "No executable login shell is available"],
+  ["CORE_REJECTED_NO_MUTATION", "Core declined the start without creating a process"],
+  ["THREAD_NOT_WRITABLE", "This thread is read-only"],
+  ["WORKBENCH_SOURCE_MISMATCH", "The active workspace changed"],
+  ["TRANSPORT_LOST_AFTER_DISPATCH", "The connection closed before the result was confirmed"],
+]);
+const beforeStart = new Map([
+  ["SOCKET_UNAVAILABLE", "connect"],
+  ["HELLO_FAILED", "hello"],
+  ["IDENTITY_MISMATCH", "hello"],
+  ["LOCAL_TERMINAL_UNAVAILABLE", "capability"],
+  ["ATTACH_FAILED", "attach"],
+]);
+
+const startSubcodes = new Map([
+  ["INVALID_TERMINAL_ARGS", "INVALID_PARAMS"],
+  ["NO_EXECUTABLE_LOGIN_SHELL", "COMMAND_FAILED"],
+  ["CORE_REJECTED_NO_MUTATION", "COMMAND_FAILED"],
+  ["THREAD_NOT_WRITABLE", "FORBIDDEN"],
+  ["WORKBENCH_SOURCE_MISMATCH", "FORBIDDEN"],
+  ["TRANSPORT_LOST_AFTER_DISPATCH", "SUBMISSION_UNKNOWN"],
+]);
+
+function rejection(value: Record<string, unknown>): StartRejected {
+  const { startRejected, stage, code, hostSubcode, enteredPossibleDispatchZone: entered } = value;
+  const keys = Object.keys(value);
+  const unknown = () => new StartRejected("SUBMISSION_UNKNOWN", "processStart", undefined, true);
+  if (typeof startRejected !== "string" || !rejectedCodes.has(startRejected)) return unknown();
+  if (keys.length === 1)
+    return new StartRejected(startRejected, undefined, undefined, startRejected !== "NOT_SENT");
+  if (typeof stage !== "string" || typeof code !== "string") return unknown();
+  if (keys.length === 3 && startRejected === "NOT_SENT" && beforeStart.get(code) === stage)
+    return new StartRejected(startRejected, stage, code, false, code);
+  if (
+    typeof entered !== "boolean" ||
+    code !== startRejected ||
+    entered !== (code !== "NOT_SENT") ||
+    keys.length !== (hostSubcode === undefined ? 4 : 5)
+  ) return unknown();
+  if (entered ? !["processStart", "attach"].includes(stage) : ![...beforeStart.values()].includes(stage))
+    return unknown();
+  if (hostSubcode !== undefined && (
+    typeof hostSubcode !== "string" ||
+    (entered ? startSubcodes.get(hostSubcode) !== code : beforeStart.get(hostSubcode) !== stage)
+  )) return unknown();
+  return new StartRejected(code, stage, hostSubcode ?? code, entered, hostSubcode);
+}
+
+export class Session {
+  private lease?: Lease;
+  private request?: Request;
+  private channel?: Channel;
+  private output?: Output;
+  private stopped = false;
+  private poll?: ReturnType<typeof setTimeout>;
+  readonly input = new InputQueue(
+    async (value) => {
+      await this.rpc("dataBase64" in value ? "processWrite" : "processResize", value);
+    },
+    () => this.stop(),
+  );
+  constructor(
+    private store: Store,
+    private key: string,
+    private target: Target,
+    private connect: () => Channel,
+    private write: (s: string) => void,
+    private ended: (terminated?: string) => void,
+    private onPageMeta?: (meta: {
+      exitCode: number | null;
+      truncated: boolean;
+      gap: boolean;
+      closed: boolean;
+    }) => void,
+  ) {}
+  private async rpc(operation: string, fields: object) {
+    if (!this.channel) throw Error("Disconnected");
+    return JSON.parse(
+      await this.channel.call(
+        operation,
+        JSON.stringify({ ...this.request, ...this.lease, ...fields }),
+      ),
+    );
+  }
+  async start() {
+    if (this.request || this.stopped) throw Error("Already used");
+    const requestId = crypto.randomUUID();
+    this.request = { ...this.target, requestId };
+    await update(this.key, async () => {
+      if ((await this.store.getItem(this.key)) !== null || this.stopped)
+        throw Error("Pending terminal");
+      await this.store.setItem(this.key, requestId);
+    });
+    if (this.stopped) {
+      await clearRequest(this.store, this.key, requestId);
+      return;
+    }
+    try {
+      this.channel = this.connect();
+    } catch {
+      await clearRequest(this.store, this.key, requestId);
+      throw new StartRejected("NOT_SENT", "connect", "SOCKET_UNAVAILABLE");
+    }
+    const lease: Partial<Lease> & Record<string, unknown> = await this.rpc("processStart", {
+      terminal: true,
+      tty: true,
+    }).catch(() => ({ startRejected: "SUBMISSION_UNKNOWN" }));
+    if (lease?.startRejected !== undefined) {
+      const error = rejection(lease);
+      if (error.code !== "SUBMISSION_UNKNOWN") await clearRequest(this.store, this.key, requestId);
+      throw error;
+    }
+    if (this.stopped) return;
+    if (!lease?.leaseId || !lease.streamGeneration)
+      throw new StartRejected("SUBMISSION_UNKNOWN", "processStart", undefined, true);
+    this.lease = { leaseId: lease.leaseId, streamGeneration: lease.streamGeneration };
+    this.output = new Output(lease.streamGeneration, this.write);
+    void this.read();
+  }
+  private async read() {
+    const output = this.output!;
+    try {
+      let push = false;
+      while (!this.stopped) {
+        const page: Page = await this.rpc(push ? "nextOutput" : "processRead", output.cursor);
+        if (this.stopped) return;
+        output.accept(page);
+        this.onPageMeta?.({
+          exitCode: page.exitCode,
+          truncated: page.truncated,
+          gap: page.gap,
+          closed: page.closed,
+        });
+        if (page.closed) {
+          this.write("\r\n[Exit code " + (page.exitCode ?? "unknown") + "]\r\n");
+          this.stop();
+          return;
+        }
+        if (push) {
+          const ack = await this.rpc("processAck", output.cursor);
+          if (ack.accepted !== true) throw Error("Unconfirmed terminal ACK");
+        } else if (page.seq === 1) {
+          // 只有原生桥明确未协商推送时才能继续拉取。订阅应答丢失后不可猜测水位。
+          const reply = await this.rpc("processSubscribe", output.cursor);
+          if (typeof reply.accepted !== "boolean") throw Error("Unconfirmed subscription");
+          push = reply.accepted;
+        }
+        if (!push && !this.stopped) {
+          this.poll = setTimeout(() => void this.read(), page.dataBase64 ? 0 : 30);
+          return;
+        }
+      }
+    } catch {
+      this.stop();
+    }
+  }
+  stop() {
+    if (this.stopped) return;
+    this.stopped = true;
+    clearTimeout(this.poll);
+    this.input.close();
+    this.output?.flush();
+    const finish = () => {
+      this.channel?.close();
+      this.ended(this.lease ? this.request?.requestId : undefined);
+    };
+    if (this.lease) void this.rpc("processTerminate", {}).then(finish, finish);
+    else finish();
+  }
+}

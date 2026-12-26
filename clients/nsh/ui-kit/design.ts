@@ -1,0 +1,216 @@
+import { platform } from "os";
+import type { ViewStyle } from "nsh";
+import type { TextViewStyles } from "nsh/base";
+import { SIDEBAR_BACKDROP, WINDOW_BACKDROP, sidebarSurfaceFill } from "./material";
+import { elevationLadder, hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
+
+export { SIDEBAR_BACKDROP, WINDOW_BACKDROP };
+
+/** 统一 Settings 3-Container Shell 几何尺寸（pt）：左导航 224pt + 右阅读区 740pt。 */
+export const SETTINGS_NAV_WIDTH = 224;
+export const SETTINGS_CONTENT_MAX_WIDTH = 740;
+
+/** 统一无边框窗口顶栏高度（pt），与 macOS 交通灯 controlsOffset { x: 14, y: 15 } 居中对齐。 */
+export const TITLE_BAR_HEIGHT = 46;
+
+/** macOS 隐藏标题栏交通灯安全区（pt），对齐 Electron `--window-inset: 11 × 8 = 88pt`。 */
+export const MACOS_TRAFFIC_LIGHT_SAFE_INSET = 88;
+
+/** 计算主工作区标题栏左侧安全内边距：侧栏隐藏且非全屏时完整避让 macOS 交通灯。 */
+export function workspaceHeaderPaddingLeft(options: {
+  sidebarVisible: boolean;
+  currentPlatform?: string;
+  windowMode?: string | null;
+  titleBarLeftInset?: number;
+}): number {
+  if (options.sidebarVisible) return 12;
+  if ((options.currentPlatform ?? platform()) !== "macos") return 12;
+  if (options.windowMode === "fullScreen") return 12;
+  return Math.max(MACOS_TRAFFIC_LIGHT_SAFE_INSET, options.titleBarLeftInset ?? 0);
+}
+
+/** 滚动容器上下边缘的原生渐隐长度（pt），对应 nsh v0.11 Scroll/List `fadingEdgeLength`。 */
+export const EDGE_FADE = { start: 18, end: 18 } as const;
+
+/** 响应式窗口断点与阅读区约束（pt）。 */
+export const BREAKPOINTS = {
+  compactWidth: 840,
+  compactHeight: 720,
+  wideWidth: 1440,
+  wideHeight: 900,
+  minMainWidth: 380,
+  readingMaxWidth: 768,
+  chatTrackWidth: 736,
+  turnGutter: 40,
+  compactHorizontalPadding: 12,
+  wideHorizontalPadding: 20,
+  defaultSidebarWidth: 220,
+  prodSidebarWidth: 260,
+  minSidebarWidth: 180,
+  prodMinSidebarWidth: 220,
+  maxSidebarWidth: 420,
+} as const;
+
+/** 按当前窗口宽度选择阅读区水平内边距（宽窗 20pt，窄窗 12pt）。 */
+export function transcriptHorizontalPadding(windowWidth: number): number {
+  return windowWidth >= BREAKPOINTS.wideWidth - 160
+    ? BREAKPOINTS.wideHorizontalPadding
+    : BREAKPOINTS.compactHorizontalPadding;
+}
+
+/** 侧栏语义着色：委托 `material.ts`（macOS 激活时 50% `#80` 毛玻璃，失焦回退 L1 实色）。 */
+export function sidebarSurfaceTint(
+  scheme: "light" | "dark",
+  windowActive = true,
+): string {
+  return sidebarSurfaceFill(scheme, windowActive);
+}
+
+/** 侧栏选中项中性底色（完全消费语义 Token，零硬编码色值）。 */
+export function navSelectedFill(scheme: "light" | "dark"): string {
+  return surfacePalette(scheme).navSelected;
+}
+
+/** 底部输入卡片语义表面与描边（完全消费语义 Token）。 */
+export function composerSurfaceColors(scheme: "light" | "dark") {
+  const palette = surfacePalette(scheme);
+  return {
+    bg: palette.composerBg,
+    border: palette.composerBorder,
+    focusBorder: palette.focusBorder,
+  };
+}
+
+/** 侧栏会话状态圆点色（attention / running / failed，完全消费语义 Token）。 */
+export function statusDotColors(scheme: "light" | "dark") {
+  const palette = surfacePalette(scheme);
+  return {
+    attention: palette.statusAttention,
+    running: palette.statusRunning,
+    failed: palette.statusFailed,
+  };
+}
+
+/** 根据明暗主题与语义角色返回 Lucide `<Icon>` 的 Tailwind 文本色类。 */
+export function iconClassFor(
+  scheme: "light" | "dark",
+  tone: "default" | "muted" | "inverted" = "default",
+): string {
+  if (tone === "inverted") {
+    return scheme === "dark" ? "text-neutral-900" : "text-white";
+  }
+  if (tone === "muted") {
+    return scheme === "dark" ? "text-neutral-400" : "text-neutral-500";
+  }
+  return scheme === "dark" ? "text-white" : "text-neutral-900";
+}
+
+/** 冷静的低干扰错误/警告底色与描边（完全消费语义 Token）。 */
+export function calmNoticeColors(scheme: "light" | "dark") {
+  const palette = surfacePalette(scheme);
+  return {
+    bg: palette.noticeBg,
+    border: palette.noticeBorder,
+    text: palette.warningText,
+  };
+}
+
+/** L2 卡片语义样式（0.5pt 细线 + 多层环境/主光阴影 + continuous 超椭圆圆角）。 */
+export function l2CardStyle(
+  scheme: "light" | "dark",
+  options: { expanded?: boolean; radius?: number } = {},
+): ViewStyle {
+  const ladder = elevationLadder(scheme);
+  const line = hairlineTokens(scheme);
+  return {
+    borderRadius: options.radius ?? tokens.radius.md,
+    borderCurve: "continuous",
+    borderWidth: line.width,
+    borderColor: options.expanded ? line.strong : line.resting,
+    backgroundColor: ladder.L2,
+    boxShadow: [...surfaceShadows(scheme).card],
+  };
+}
+
+/** 供 `<TextView>` 使用的语义排版、代码卡、GFM 表格与原生查找高亮样式，100% 源自语义 Token 与 0.5pt 细线。 */
+export function markdownViewStyles(scheme: "light" | "dark"): TextViewStyles {
+  const palette = surfacePalette(scheme);
+  const line = hairlineTokens(scheme);
+  return {
+    root: {
+      fontSize: tokens.typography.body,
+      lineHeight: 23,
+      color: palette.text,
+    },
+    paragraph: {
+      fontSize: tokens.typography.body,
+      lineHeight: 23,
+      color: palette.text,
+    },
+    heading: {
+      color: palette.text,
+      fontWeight: "600",
+    },
+    heading3: {
+      fontSize: tokens.typography.subtitle,
+      lineHeight: 24,
+      color: palette.text,
+      fontWeight: "600",
+    },
+    codeBlock: {
+      backgroundColor: palette.codeBlockBg,
+      borderColor: line.resting,
+      borderWidth: line.width,
+      borderRadius: tokens.radius.md,
+      padding: tokens.spacing.sm,
+    },
+    codeBlockCode: {
+      fontSize: 12.5,
+      lineHeight: 19,
+      color: palette.text,
+    },
+    code: {
+      fontSize: 12.5,
+      backgroundColor: palette.codeInlineBg,
+      color: palette.text,
+    },
+    rule: {
+      borderTopWidth: line.width,
+      borderColor: line.resting,
+    },
+    link: {
+      color: palette.accent,
+      textDecorationLine: "underline",
+    },
+    blockquote: {
+      borderColor: line.strong,
+      color: palette.muted,
+    },
+    tableGrid: {
+      borderTopColor: line.resting,
+      borderLeftColor: line.resting,
+    },
+    tableHead: {
+      backgroundColor: elevationLadder(scheme).L2,
+    },
+    tableCell: {
+      color: palette.text,
+      borderRightColor: line.resting,
+      borderBottomColor: line.resting,
+    },
+    tableHeaderCell: {
+      color: palette.muted,
+      fontWeight: "600",
+      borderRightColor: line.resting,
+      borderBottomColor: line.resting,
+    },
+    searchMatch: {
+      backgroundColor: palette.searchMatchBg,
+      color: palette.text,
+    },
+    currentSearchMatch: {
+      backgroundColor: palette.searchCurrentBg,
+      color: palette.searchCurrentText,
+    },
+  };
+}

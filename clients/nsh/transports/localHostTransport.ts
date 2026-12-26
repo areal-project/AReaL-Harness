@@ -1,15 +1,365 @@
-import { Viewport, type Request } from "../features/browser/viewport";
+import { terminalWindow } from "./windowTerminal";
+import { nativeGateway, desktopEvents, type ShellSettings } from "./nativeDesktop";
+import { hostRpcError, isPlainRecord, preDispatchError } from "./hostRpcError";
+export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "./hostRpcError";
+import { hostStopMonitor } from "./hostStopMonitor";
+import { isOlderManagementHost } from "../shared/managementHost";
+import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
+import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";
+import {
+  Viewport,
+  type PendingBrowserCommand,
+  type Request,
+} from "../features/browser/viewport";
+import type {
+  RemoteMethodMap,
+  RemoteProjectModelsResult,
+  RemoteProjectModelsPageResult,
+  RemoteCommandResult,
+  RemoteTaskQuestionReadResult,
+  RemoteSessionSendParams,
+  BrowserPage,
+  BrowserState,
+  BrowserTarget,
+  SessionCapabilities,
+} from "../../gui/packages/client/generated/host-protocol";
 import { SessionBridge } from "areal-nsh-native";
 import { sessionActions } from "../features/chat/actions";
 import { connect } from "websocket";
 import type {
+  HostThreadResolution,
   OpenSessionResult,
   ReceiptCheckResult,
+  ScheduleApi,
+  ScheduleEvent,
   ShellFrame,
   ShellHostAdapter,
+  SideCapabilities,
+  SideCommandParams,
+  SidePolicyKind,
+  SideRecoverResult,
+  SurfaceMintParams,
+  SurfaceMintResult,
+  SurfaceRedeemParams,
+  SurfaceRedeemResult,
+  SurfaceRevokeParams,
+  SurfaceRevokeResult,
+  WorkbenchCommandMethod,
+  WorkbenchReadMethod,
+  WorkbenchWriteMethod,
+  WorkbenchWriteResult,
 } from "../features/chat/types";
 
+// 小写十六进制 UUID 校验（仅用于幂等 commandId/requestId 预检，业务载荷校验完全交由 Host 权威裁决）。
+const LOWERCASE_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * 写路径调用 desktop.command 时强制在派发前保证 request.requestId === commandId：
+ * - 缺少 request 对象或 request.requestId 与 commandId 不一致时，在派发前 fail-closed 拒绝（notDispatched=true）；
+ * - 若调用方省略 request.requestId，则由适配器确定性注入 commandId。
+ */
+export function prepareDesktopCommandWriteParams(
+  wireParams: Record<string, unknown>,
+  commandId: string,
+): Record<string, unknown> {
+  if (!isPlainRecord(wireParams.request)) {
+    throw preDispatchError("desktop.command write requires a request object");
+  }
+  const existingRequestId = wireParams.request.requestId;
+  if (existingRequestId !== undefined) {
+    if (typeof existingRequestId !== "string" || existingRequestId !== commandId) {
+      throw preDispatchError("desktop.command request.requestId must match commandId");
+    }
+    return wireParams;
+  }
+  return {
+    ...wireParams,
+    request: {
+      ...wireParams.request,
+      requestId: commandId,
+    },
+  };
+}
+
+/**
+ * 判断值是否为 Core `summary(task)` 返回的真实任务摘要（`core/engine/src/task_mode/mod.rs:319-331`）：
+ * 真实 `taskCreate` 返回不含 `requestId`/`commandId` 的任务摘要，绝不能靠回显空 ID 判成功。
+ */
+function isRealTaskSummary(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    value.id.trim().length > 0 &&
+    typeof value.revision === "number" &&
+    Number.isFinite(value.revision) &&
+    value.revision >= 0 &&
+    typeof value.objective === "string" &&
+    value.objective.trim().length > 0 &&
+    typeof value.mode === "string" &&
+    value.mode.length > 0 &&
+    typeof value.paused === "boolean" &&
+    typeof value.cancelled === "boolean" &&
+    Array.isArray(value.runs)
+  );
+}
+
+/**
+ * 校验 desktop.command 写响应是否携带权威结果：
+ * - `command="manage" && request.operation="taskCreate"`：按 Core 真实 `summary(task)` 形状校验，
+ *   允许无回显 requestId/commandId 的真实摘要通过，拒绝仅回显 `{ requestId }` 的空壳对象；
+ * - 其余 desktop.command 写响应：必须携带与 commandId 一致的确认 ID 且包含实质回执内容（拒绝空壳 `{ requestId }`）；
+ * - 任何非对象、显式 submissionUnknown、accepted===false 或冲突的 requestId/commandId 一律抛出 submissionUnknown=true（UNKNOWN）。
+ */
+export function interpretDesktopCommandWriteResponse<T = Record<string, unknown>>(
+  raw: unknown,
+  commandId: string,
+  method: WorkbenchWriteMethod,
+  preparedParams?: Record<string, unknown>,
+): WorkbenchWriteResult<T> {
+  const unknownError = (message: string) =>
+    Object.assign(new Error(message), {
+      submissionUnknown: true as const,
+      commandId,
+      method,
+    });
+
+  if (!isPlainRecord(raw)) {
+    throw unknownError("Desktop write command returned non-object response; outcome unknown.");
+  }
+  if (raw.submissionUnknown === true || raw.accepted === false) {
+    throw unknownError("Desktop write command outcome unknown; verify receipt before retrying.");
+  }
+  const receiptRecord = isPlainRecord(raw.receipt) ? raw.receipt : undefined;
+  const declaredIds = [
+    raw.commandId,
+    raw.requestId,
+    receiptRecord?.commandId,
+    receiptRecord?.requestId,
+  ].filter((value) => value !== undefined);
+
+  if (declaredIds.some((value) => value !== commandId)) {
+    throw unknownError("Desktop write command acknowledgement does not match commandId.");
+  }
+
+  const command = isPlainRecord(preparedParams) ? preparedParams.command : undefined;
+  const operation = isPlainRecord(preparedParams?.request)
+    ? preparedParams.request.operation
+    : undefined;
+
+  if (command === "manage" && operation === "taskCreate") {
+    const candidate = receiptRecord ?? raw;
+    if (!isRealTaskSummary(candidate)) {
+      throw unknownError(
+        "Desktop taskCreate response lacks valid task summary; verify receipt via tasks.read before retrying.",
+      );
+    }
+    return {
+      commandId,
+      method,
+      admissionState: "accepted",
+      submissionUnknown: false,
+      receipt: candidate as T,
+    };
+  }
+
+  if (declaredIds.length === 0) {
+    throw unknownError(
+      "Desktop write command response lacks authoritative commandId/requestId acknowledgement.",
+    );
+  }
+  const hasSubstantiveBody =
+    raw.accepted === true ||
+    (receiptRecord !== undefined && Object.keys(receiptRecord).length > 0) ||
+    Object.keys(raw).some(
+      (key) => key !== "requestId" && key !== "commandId" && key !== "submissionUnknown",
+    );
+  if (!hasSubstantiveBody) {
+    throw unknownError(
+      "Desktop write command echoed id without authoritative receipt body; outcome unknown.",
+    );
+  }
+  return {
+    commandId,
+    method,
+    admissionState: "accepted",
+    submissionUnknown: false,
+    receipt: (receiptRecord ?? raw) as T,
+  };
+}
+
+function requireNonEmptyId(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw preDispatchError(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function requireLowerUuid(value: unknown, field: string): string {
+  if (typeof value !== "string" || !LOWERCASE_UUID_PATTERN.test(value)) {
+    throw preDispatchError(`Invalid ${field}`);
+  }
+  return value;
+}
+
+export type SideAllowlistValidationOptions = {
+  sideExecutableV2: boolean;
+  canManage: boolean;
+  canSubmit: boolean;
+  /** 目标旁聊线程已通过 session.watch 确认的策略；对 `send` 必须已知，未知禁止发送。 */
+  targetPolicy?: SidePolicyKind;
+};
+
+const SIDE_OPS = new Set(["list", "context", "start", "send", "recover", "create", "close"]);
+
+/**
+ * 薄传输层旁聊能力门禁与路由（`side` / `reconcile`）：
+ * - 仅校验操作白名单、能力/权限门禁、幂等 UUID 及 `recover(areal/turn/start) -> reconcile` 路由；
+ * - 业务字段长度、模式与语义校验完全交由 Host 权威裁决。
+ */
+export function validateSideDesktopCommand(
+  params: unknown,
+  options: SideAllowlistValidationOptions,
+): {
+  command: "side" | "reconcile";
+  sourceId?: string;
+  request: Record<string, unknown>;
+} {
+  if (!options.canManage) throw preDispatchError("Side chat requires manage permission");
+  if (!isPlainRecord(params) || !isPlainRecord(params.request)) {
+    throw preDispatchError("Invalid desktop.command/side params");
+  }
+  const projectId = requireNonEmptyId(params.projectId, "projectId");
+  const sourceId =
+    params.sourceId !== undefined ? requireNonEmptyId(params.sourceId, "sourceId") : undefined;
+  const req = params.request;
+  const op = req.operation;
+  if (typeof op !== "string" || !SIDE_OPS.has(op)) {
+    throw preDispatchError(`Unsupported desktop.command/side operation: ${String(op)}`);
+  }
+  if (op === "start" || op === "send" || op === "create") {
+    if (!options.canSubmit) throw preDispatchError("Side chat submission requires submit permission");
+    requireLowerUuid(req.requestId, "requestId");
+  }
+  if (op === "send") {
+    if (!options.targetPolicy) {
+      throw preDispatchError("Side thread policy unconfirmed; watch thread before sending");
+    }
+    if (options.targetPolicy === "sideExecutableV2" && !options.sideExecutableV2) {
+      throw preDispatchError("Executable side-chat unavailable (sideExecutableV2 disabled)");
+    }
+  }
+  if (op === "create" || op === "close") {
+    if (!options.sideExecutableV2) {
+      throw preDispatchError("Executable side-chat unavailable (sideExecutableV2 disabled)");
+    }
+    requireLowerUuid(req.requestId, "requestId");
+  }
+  if (op === "recover") {
+    const reqProjectId = requireNonEmptyId(req.projectId ?? projectId, "request.projectId");
+    const reqId = requireLowerUuid(req.requestId, "requestId");
+    if (req.method === "areal/turn/start") {
+      requireNonEmptyId(req.threadId, "threadId");
+      return {
+        command: "reconcile",
+        ...(sourceId ? { sourceId } : {}),
+        request: { projectId: reqProjectId, requestId: reqId },
+      };
+    }
+    if (
+      (req.method === "areal/side/create" || req.method === "areal/side/close") &&
+      !options.sideExecutableV2
+    ) {
+      throw preDispatchError("Executable side-chat unavailable (sideExecutableV2 disabled)");
+    }
+  }
+  return {
+    command: "side",
+    ...(sourceId ? { sourceId } : {}),
+    request: { ...req, projectId: requireNonEmptyId(req.projectId ?? projectId, "request.projectId") },
+  };
+}
+
+function normalizeReconcileTurnStartOutcome(
+  raw: unknown,
+  requestId: string,
+  expectedThreadId: string,
+): SideRecoverResult {
+  if (!isPlainRecord(raw) || !isPlainRecord(raw.outcomes)) {
+    return { confirmed: false };
+  }
+  const outcome = raw.outcomes[requestId];
+  if (!isPlainRecord(outcome)) {
+    return { confirmed: false };
+  }
+  const method = typeof outcome.method === "string" ? outcome.method : undefined;
+  if (method && method !== "areal/turn/start" && method !== "turn/start") {
+    return { confirmed: false };
+  }
+  const threadId = typeof outcome.threadId === "string" ? outcome.threadId : undefined;
+  if (threadId && threadId !== expectedThreadId) {
+    return { confirmed: false };
+  }
+  const status = typeof outcome.status === "string" ? outcome.status : undefined;
+  const accepted = typeof outcome.accepted === "boolean" ? outcome.accepted : undefined;
+  if (!status && accepted === undefined) {
+    return { confirmed: false };
+  }
+  const turnId = typeof outcome.turnId === "string" ? outcome.turnId : undefined;
+  const message = typeof outcome.message === "string" ? outcome.message : undefined;
+  if (status === "failed" || accepted === false) {
+    return {
+      confirmed: true,
+      requestId,
+      status: "failed",
+      accepted: false,
+      ...(threadId ? { threadId } : { threadId: expectedThreadId }),
+      ...(message ? { message } : {}),
+    };
+  }
+  return {
+    confirmed: true,
+    requestId,
+    status: status ?? "completed",
+    accepted: true,
+    threadId: threadId ?? expectedThreadId,
+    ...(turnId ? { turnId } : {}),
+  };
+}
+
+const surfaceMethods = [
+  "web.mintSurfaceBootstrap",
+  "web.redeemSurfaceBootstrap",
+  "web.revokeSurfaceBootstrap",
+];
+
+// surface-v1 只用于限域票的子连接。普通连接以 manage 授权后可见的方法为准。
+export function unavailableFeatures(
+  local: readonly string[] | null | undefined,
+  methods: readonly string[],
+  manage: boolean,
+) {
+  const missing: string[] = [];
+  // 文件票据未探测本地能力。原生握手返回 null 时，旧 Host 未声明任何能力。
+  if (local !== undefined) {
+    const capabilities = Array.isArray(local) ? local : [];
+    if (!capabilities.includes("nativeDesktopV2")) missing.push("Terminal");
+    if (!capabilities.includes("browserNativeV1")) missing.push("Browser");
+  }
+  if (manage && !surfaceMethods.every((method) => methods.includes(method)))
+    missing.push("Management windows");
+  return missing;
+}
+
 export type LocalTicket = {
+  nativeParent?: string;
+  localCapabilities?: string[] | null;
+  shellSettings?: ShellSettings;
+  configurationError?: boolean;
+  shutdownBlocked?: boolean;
+  restartAvailable?: boolean;
+  restartRequired?: boolean;
+  ownerKind?: "external_desktop_owner" | "managed_service" | "standalone_or_nsh_owned";
   origin: string;
   websocketUrl: string;
   hostId: string;
@@ -21,6 +371,7 @@ type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "clos
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
 type Fields = Record<string, unknown>;
 type OpenResult = OpenSessionResult["identity"] & {
+  sessionCapabilities?: SessionCapabilities;
   snapshot: OpenSessionResult["snapshot"];
   access?: OpenSessionResult["access"];
 };
@@ -28,17 +379,38 @@ type OpenResult = OpenSessionResult["identity"] & {
 export function createOrdinaryHostWsAdapter(
   bootstrap: () => LocalTicket | Promise<LocalTicket>,
   openSocket: OpenSocket = connect,
-): ShellHostAdapter & { browser(project: string, thread: string): Viewport | undefined } {
+  options?: {
+    settingsLocalCall?: LocalSettingsCall;
+    onNotice?: (body: string) => void;
+    onShellSettings?: (snapshot: ShellSettings) => void;
+    rpcTimeoutMs?: number;
+    shellRecoveryDelayMs?: number;
+    stopClock?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
+    lifecycle?: Pick<typeof SessionBridge, "observeHostStop" | "restartHostWhenIdle">;
+  },
+): ShellHostAdapter & SettingsTransport & {
+  readFrozenReceipt(projectId: string, commandId: string): Promise<unknown>;
+  browser(project: string, thread: string): Viewport | undefined;
+} {
+  const lifecycle = options?.lifecycle ?? SessionBridge;
+  const stopClock = options?.stopClock ?? globalThis;
+  let stopMonitor: ReturnType<typeof hostStopMonitor> | undefined;
+  let stopListener: ((state: string) => void) | undefined;
+  const rpcTimeoutMs = options?.rpcTimeoutMs ?? 30000;
+  const shellRecoveryDelayMs = options?.shellRecoveryDelayMs ?? 150;
   let browser: Viewport | undefined;
-  // 仅保留同一主体、代际下的页面标识和控制状态，不保留图像或命令。
-  const pages = new Map<string, Pick<Viewport["view"], "state" | "pages">>();
+  // 仅保留断连前未决浏览器写命令的 commandId（防重放），零跨线程状态影子缓存。
+  const pendingBrowserCommands = new Map<string, PendingBrowserCommand>();
   let browserKey = "";
   function remember() {
-    if (browser?.view.state) {
-      const { state, pages: tabs } = browser.view;
-      pages.set(browserKey, { state, pages: tabs });
-      if (pages.size > 32) pages.delete(pages.keys().next().value!);
-    } else if (browser) pages.delete(browserKey);
+    if (browser?.view.pendingCommand) {
+      pendingBrowserCommands.set(browserKey, { ...browser.view.pendingCommand, state: "unknown" });
+      if (pendingBrowserCommands.size > 32) {
+        pendingBrowserCommands.delete(pendingBrowserCommands.keys().next().value!);
+      }
+    } else if (browser) {
+      pendingBrowserCommands.delete(browserKey);
+    }
   }
   function detach() {
     remember();
@@ -51,14 +423,134 @@ export function createOrdinaryHostWsAdapter(
   }
   const listeners = new Set<(event: string) => void>();
   const disconnectListeners = new Set<() => void>();
+  // 旁聊独立槽：按 subscriptionId 路由 session.watch 事件，绝不触碰主对话 selected/live/reader。
+  const watched = new Map<string, OpenSessionResult["identity"]>();
+  const watchedListeners = new Map<string, Set<(event: string) => void>>();
+  const watchGenerations = new Map<string, number>();
+  const watchedPolicyByThread = new Map<string, SidePolicyKind>();
+  // 权威项目代际表：仅由 shell.snapshot 与 shell.updated (projects.upsert/remove) 驱动，断连立即清空，绝不接受其他只读 RPC 回写。
+  const authoritativeShellGenerations = new Map<string, string>();
+  // 旁聊 V2 能力追踪代际表：同步 shell 权威代际并接受 project.models 回报，仅用于 sideCommand V2 门禁与旧代缓存作废。
+  const latestSideGenerationByProject = new Map<string, string>();
+  const sideCapKey = (projectId: string, serviceGeneration: string) =>
+    JSON.stringify([projectId, serviceGeneration]);
+  const watchedPolicyKey = (projectId: string, serviceGeneration: string, threadId: string) =>
+    JSON.stringify([projectId, serviceGeneration, threadId]);
+  const recordSideGeneration = (projectId: string, gen: string | undefined) => {
+    if (!projectId || !gen) return;
+    const prev = latestSideGenerationByProject.get(projectId);
+    if (prev && prev !== gen) {
+      sideExecutableV2ByProject.delete(sideCapKey(projectId, prev));
+      for (const key of [...watchedPolicyByThread.keys()]) {
+        if (key.startsWith(`["${projectId}","${prev}",`)) {
+          watchedPolicyByThread.delete(key);
+        }
+      }
+    }
+    latestSideGenerationByProject.set(projectId, gen);
+  };
+  const recordAuthoritativeShellGeneration = (projectId: string, gen: string | undefined) => {
+    if (!projectId || !gen) return;
+    authoritativeShellGenerations.set(projectId, gen);
+    recordSideGeneration(projectId, gen);
+  };
+  const clearProjectGeneration = (projectId: string) => {
+    const prevAuth = authoritativeShellGenerations.get(projectId);
+    const prevSide = latestSideGenerationByProject.get(projectId);
+    authoritativeShellGenerations.delete(projectId);
+    latestSideGenerationByProject.delete(projectId);
+    for (const prev of new Set([prevAuth, prevSide])) {
+      if (!prev) continue;
+      sideExecutableV2ByProject.delete(sideCapKey(projectId, prev));
+      for (const key of [...watchedPolicyByThread.keys()]) {
+        if (key.startsWith(`["${projectId}","${prev}",`)) {
+          watchedPolicyByThread.delete(key);
+        }
+      }
+    }
+  };
+  const syncShellProjectGenerations = (frame: ShellFrame | undefined) => {
+    if (!frame) return;
+    const applyList = (list: unknown, seen?: Set<string>) => {
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        if (!isPlainRecord(item)) continue;
+        const pid = typeof item.projectId === "string" ? item.projectId : "";
+        if (!pid) continue;
+        seen?.add(pid);
+        const gen = typeof item.serviceGeneration === "string" ? item.serviceGeneration : "";
+        if (gen) recordAuthoritativeShellGeneration(pid, gen);
+        else clearProjectGeneration(pid);
+      }
+    };
+    if (isPlainRecord(frame.snapshot)) {
+      // 全量快照替换时必须清理已从权威快照消失的项目旧代际。
+      const seen = new Set<string>();
+      applyList(frame.snapshot.projects, seen);
+      for (const existing of [
+        ...new Set([
+          ...authoritativeShellGenerations.keys(),
+          ...latestSideGenerationByProject.keys(),
+        ]),
+      ]) {
+        if (!seen.has(existing)) clearProjectGeneration(existing);
+      }
+    }
+    if (isPlainRecord(frame.delta)) {
+      const deltaProjects = frame.delta.projects;
+      if (Array.isArray(deltaProjects)) {
+        applyList(deltaProjects);
+      } else if (isPlainRecord(deltaProjects)) {
+        applyList(deltaProjects.upsert);
+        if (Array.isArray(deltaProjects.remove)) {
+          for (const removed of deltaProjects.remove) {
+            if (typeof removed === "string") {
+              clearProjectGeneration(removed);
+            }
+          }
+        }
+      }
+    }
+  };
+  const extractSnapshotSidePolicy = (
+    snapshot: Record<string, unknown>,
+  ): SidePolicyKind | undefined => {
+    const thread = isPlainRecord(snapshot?.thread) ? snapshot.thread : undefined;
+    const conversation = isPlainRecord(thread?.conversation) ? thread.conversation : undefined;
+    if (conversation?.kind !== "side") return undefined;
+    const policy = isPlainRecord(conversation.policy) ? conversation.policy : undefined;
+    if (policy?.kind === "sideReadOnlyV1" || policy?.kind === "sideExecutableV2") {
+      return policy.kind;
+    }
+    return undefined;
+  };
+  // 按 (projectId, serviceGeneration) 缓存 Host 上报的 sideExecutableV2 能力，断连立即清空，默认 fail-closed。
+  const sideExecutableV2ByProject = new Map<string, boolean>();
   let shellListener: ((frame: ShellFrame) => void) | undefined;
   let current: ReturnType<typeof start> | undefined;
+  const scheduleListeners = new Set<(event: ScheduleEvent) => void>();
+  const schedules: ScheduleApi = {
+    async call(method, params) {
+      const active = current && await current;
+      if (!active || closed || socket !== active.ws || !active.permitted(method) ||
+          !active.scopes.includes("manage") || authority?.capabilities.scopedSettingsCapabilities)
+        throw preDispatchError("Schedule operation unavailable");
+      const result = await active.rpc<RemoteMethodMap[typeof method]["result"]>(method, params);
+      if (closed || socket !== active.ws) throw Error("Host connection changed");
+      return result;
+    },
+    listen(listener) {
+      scheduleListeners.add(listener);
+      return () => scheduleListeners.delete(listener);
+    },
+  };
   let socket: Socket | undefined;
+  let releaseParent: (() => void) | undefined;
   let closed = false;
   const bridge = new SessionBridge();
   let owner: string | undefined;
   let authority: ReturnType<NonNullable<ShellHostAdapter["authority"]>>;
-  let live: OpenSessionResult["identity"] | undefined;
+  let live: (OpenSessionResult["identity"] & { sessionCapabilities?: SessionCapabilities }) | undefined;
   let selected: typeof live;
   let origin: string | null = null;
   let selection = 0;
@@ -77,6 +569,22 @@ export function createOrdinaryHostWsAdapter(
 
   async function start() {
     const ticket = await bootstrap();
+    const parent = ticket.nativeParent;
+    let released = false;
+    const release = () => {
+      if (parent && !released) SessionBridge.releaseNativeParent(parent);
+      released = true;
+      if (releaseParent === release) releaseParent = undefined;
+    };
+    releaseParent = release;
+    try {
+      return await attach(ticket, release);
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  async function attach(ticket: LocalTicket, release: () => void) {
     if (closed) throw Error("Host connection closed");
     const key = JSON.stringify([ticket.hostId, ticket.principal]);
     if (
@@ -89,7 +597,7 @@ export function createOrdinaryHostWsAdapter(
       (owner && key !== owner)
     )
       throw Error("Invalid local Host ticket");
-    const ws = await openSocket(ticket.websocketUrl, { headers: { Origin: ticket.origin } });
+    const ws = await openSocket(ticket.websocketUrl, { headers: { Origin: ticket.nativeParent ? "areal-nsh://app" : ticket.origin } });
     if (closed) {
       await ws.close();
       throw Error("Host connection closed");
@@ -97,24 +605,113 @@ export function createOrdinaryHostWsAdapter(
     socket = ws;
     let established = false;
     let sequence = 0;
+    let connId = "";
+    let connGen = "";
+    let shellUncertain = false;
+    let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    let recoveryInFlight = false;
+    const timedOutShellSubscribes = new Set<string>();
+    const timedOutWatchRequests = new Map<
+      string,
+      { projectId: string; serviceGeneration: string }
+    >();
     const pending = new Map<
       string,
-      { resolve(value: unknown): void; reject(reason: Error): void }
+      { method: string; resolve(value: unknown): void; reject(reason: Error): void }
     >();
+    function adoptShell(frame: ShellFrame): boolean {
+      if (
+        closed ||
+        socket !== ws ||
+        !frame ||
+        frame.connectionId !== connId ||
+        frame.gatewayGeneration !== connGen ||
+        !frame.subscriptionId ||
+        !frame.snapshot
+      )
+        return false;
+      shell = frame;
+      syncShellProjectGenerations(frame);
+      shellUncertain = false;
+      clearTimeout(recoveryTimer);
+      recoveryTimer = undefined;
+      shellListener?.(frame);
+      return true;
+    }
+    function scheduleShellRecovery(delayMs: number) {
+      if (closed || socket !== ws || !established) return;
+      shellUncertain = true;
+      if (recoveryInFlight || recoveryTimer) return;
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = undefined;
+        if (closed || socket !== ws || !shellUncertain || recoveryInFlight) return;
+        recoveryInFlight = true;
+        void rpc<ShellFrame>("shell.subscribe", {})
+          .then((fresh) => {
+            if (!adoptShell(fresh) && !closed && socket === ws && shellUncertain) {
+              // 仍无法确认权威订阅 ID，主动断开当前 WS 由上层重新建连同步。
+              void ws.close().catch(() => {});
+            }
+          })
+          .catch(() => {
+            if (!closed && socket === ws && shellUncertain) {
+              void ws.close().catch(() => {});
+            }
+          })
+          .finally(() => {
+            recoveryInFlight = false;
+          });
+      }, delayMs);
+    }
     function rpc<T>(method: string, params: Fields, extra: Fields = {}): Promise<T> {
       const id = String(++sequence);
+      const owner =
+        (method === "session.send" || method === "command.read") &&
+        isPlainRecord(extra.context) &&
+        extra.context.projectId === live?.projectId
+          ? live
+          : undefined;
+      const previous = owner?.sessionCapabilities;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);
+          if (method === "shell.subscribe" && established) {
+            timedOutShellSubscribes.add(id);
+            scheduleShellRecovery(shellRecoveryDelayMs);
+          } else if (method === "session.watch" && established) {
+            const ctx = isPlainRecord(extra.context) ? extra.context : undefined;
+            timedOutWatchRequests.set(id, {
+              projectId: typeof ctx?.projectId === "string" ? ctx.projectId : "",
+              serviceGeneration:
+                typeof ctx?.serviceGeneration === "string" ? ctx.serviceGeneration : "",
+            });
+          }
           reject(Error(`Host timeout (${method})`));
-        }, 30000);
+        }, rpcTimeoutMs);
         const done = () => {
           clearTimeout(timer);
           pending.delete(id);
         };
         pending.set(id, {
+          method,
           resolve(value) {
             done();
+            // 同一连接也可能重开同一线程。迟到的回执不得覆盖新订阅或已刷新的版本。
+            if (
+              owner && owner === live && owner.sessionCapabilities === previous &&
+              isPlainRecord(value) && value.method === "session.send" &&
+              value.commandId === (method === "session.send" ? extra.commandId : params.commandId) &&
+              isPlainRecord(value.target) && value.target.threadId === owner.threadId &&
+              (value.threadId === undefined || value.threadId === owner.threadId) &&
+              (value.projectId === undefined || value.projectId === owner.projectId) &&
+              (value.target.projectId === undefined || value.target.projectId === owner.projectId) &&
+              isPlainRecord(value.sessionCapabilities) &&
+              value.sessionCapabilities.backendId === (previous?.backendId ?? "areal-core") &&
+              typeof value.sessionCapabilities.capabilitiesRevision === "string" &&
+              value.sessionCapabilities.capabilitiesRevision
+            ) {
+              owner.sessionCapabilities = value.sessionCapabilities as SessionCapabilities;
+            }
             resolve(value as T);
           },
           reject(e) {
@@ -123,7 +720,7 @@ export function createOrdinaryHostWsAdapter(
           },
         });
         void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
-          pending.get(id)?.reject(Error("Host write failed"));
+          pending.get(id)?.reject(Error("Host communication failed. Try again."));
         });
       });
     }
@@ -141,18 +738,57 @@ export function createOrdinaryHostWsAdapter(
           if (frame.version !== 1) break;
           if (frame.id) {
             const waiter = pending.get(frame.id);
-            if (frame.error)
-              waiter?.reject(
-                Object.assign(Error(frame.error.code), {
-                  code: frame.error.code,
-                  commandId: frame.error.commandId,
-                  submissionUnknown: frame.error.submissionUnknown,
-                }),
-              );
+            if (!waiter && timedOutShellSubscribes.delete(frame.id)) {
+              // 迟到的 shell.subscribe 响应到达时立即接管新订阅 ID，避免后续增量被旧 ID 过滤。
+              if (!frame.error && frame.result) {
+                adoptShell(frame.result as ShellFrame);
+              } else if (shellUncertain) {
+                scheduleShellRecovery(0);
+              }
+              continue;
+            }
+            const timedOutWatch = !waiter ? timedOutWatchRequests.get(frame.id) : undefined;
+            if (timedOutWatch) {
+              timedOutWatchRequests.delete(frame.id);
+              // 迟到的 session.watch 成功响应若已由 Host 写入 watched，立即定向释放该旁槽，绝不碰主对话 live。
+              if (!frame.error && isPlainRecord(frame.result)) {
+                const subId =
+                  typeof frame.result.subscriptionId === "string"
+                    ? frame.result.subscriptionId
+                    : "";
+                if (subId && subId !== live?.subscriptionId && !watched.has(subId)) {
+                  const lateProjectId =
+                    typeof frame.result.projectId === "string"
+                      ? frame.result.projectId
+                      : timedOutWatch.projectId;
+                  const lateSvcGen =
+                    typeof frame.result.serviceGeneration === "string"
+                      ? frame.result.serviceGeneration
+                      : timedOutWatch.serviceGeneration;
+                  if (lateProjectId) {
+                    void rpc(
+                      "subscription.close",
+                      { subscriptionId: subId },
+                      {
+                        context: {
+                          projectId: lateProjectId,
+                          ...(lateSvcGen ? { serviceGeneration: lateSvcGen } : {}),
+                        },
+                      },
+                    ).catch(() => {});
+                  }
+                }
+              }
+              continue;
+            }
+            if (frame.error) waiter?.reject(hostRpcError(waiter.method, frame.error));
             else waiter?.resolve(frame.result);
           } else if (frame.params?.event === frame.method) {
             const event = frame.params;
-            // 浏览器通知的身份由当前 socket 与独立订阅共同确定。
+            if (frame.method === "schedules.changed") {
+              for (const listener of scheduleListeners) listener(event);
+              continue;
+            }
             if (frame.method === "browser.updated" || frame.method === "browser.invalidated") {
               browser?.event(event);
               continue;
@@ -163,11 +799,42 @@ export function createOrdinaryHostWsAdapter(
               event.gatewayGeneration !== shell.gatewayGeneration
             )
               continue;
-            if (frame.method.startsWith("shell.") && event.subscriptionId !== shell.subscriptionId)
+            if (frame.method.startsWith("shell.") && event.subscriptionId !== shell.subscriptionId) {
+              if (shellUncertain) scheduleShellRecovery(0);
               continue;
-            if (frame.method === "shell.updated") shellListener?.(event);
+            }
+            if (frame.method === "shell.updated") {
+              syncShellProjectGenerations(event);
+              shellListener?.(event);
+            }
             if (frame.method === "shell.invalidated") break;
             if (frame.method === "session.updated" || frame.method === "session.invalidated") {
+              const watchedEntry = watched.get(event.subscriptionId);
+              if (watchedEntry) {
+                if (
+                  event.projectId !== watchedEntry.projectId ||
+                  event.threadId !== watchedEntry.threadId ||
+                  event.serviceGeneration !== watchedEntry.serviceGeneration
+                )
+                  continue;
+                if (frame.method === "session.invalidated") {
+                  watched.delete(event.subscriptionId);
+                  watchedPolicyByThread.delete(
+                    watchedPolicyKey(
+                      watchedEntry.projectId,
+                      watchedEntry.serviceGeneration,
+                      watchedEntry.threadId,
+                    ),
+                  );
+                }
+                const { event: name, patch, view, error, ...identity } = event;
+                const json = JSON.stringify({ event: name, patch, view, error, identity });
+                const subs = watchedListeners.get(event.subscriptionId);
+                if (subs) {
+                  for (const listener of subs) listener(json);
+                }
+                continue;
+              }
               if (
                 !live ||
                 event.subscriptionId !== live.subscriptionId ||
@@ -183,14 +850,28 @@ export function createOrdinaryHostWsAdapter(
           }
         }
       } finally {
+        release();
+        clearTimeout(recoveryTimer);
+        recoveryTimer = undefined;
+        timedOutShellSubscribes.clear();
+        timedOutWatchRequests.clear();
         for (const waiter of pending.values()) waiter.reject(Error("Host disconnected"));
         if (socket === ws) {
+          stopMonitor?.dispose();
+          stopMonitor = undefined;
           remember();
           browser?.disconnect();
           browser = undefined;
           current = undefined;
           socket = undefined;
           selected = live = shell = authority = undefined;
+          watched.clear();
+          watchedListeners.clear();
+          watchGenerations.clear();
+          watchedPolicyByThread.clear();
+          authoritativeShellGenerations.clear();
+          latestSideGenerationByProject.clear();
+          sideExecutableV2ByProject.clear();
           origin = null;
           selection++;
           if (established) for (const notify of disconnectListeners) notify();
@@ -203,12 +884,17 @@ export function createOrdinaryHostWsAdapter(
       const capabilities = [
         "gui-read-v1",
         "gui-write-v1",
+        "persistedHistoryV1",
         "sessionOpenAutoV1",
         "conversationTextAppendV1",
+        "modelsCatalogV1",
+        "sessionCapabilitiesV1",
         "browserServiceV1",
         "browserRuntimeV1",
         "browserFramesV1",
+        "browserProfileV1", "browserTransferV1", "sessionWatchPersistedV1",
         "browserPageV1",
+        ...(ticket.nativeParent ? ["browserInteractiveV1", "surfaceV2"] : []),
         "browserAnnotationV1",
       ];
       const hello = await rpc<{
@@ -223,6 +909,7 @@ export function createOrdinaryHostWsAdapter(
         methods: string[];
         negotiatedCapabilities: string[];
         writeMethods?: string[];
+        scopedSettingsCapabilities?: { pages: string[]; writableOps: string[] };
       }>("hello", {
         ticket: ticket.ticket,
         expectedGeneration: ticket.generation,
@@ -262,29 +949,179 @@ export function createOrdinaryHostWsAdapter(
       const permitted = (method: string) =>
         hello.negotiatedCapabilities.includes("gui-write-v1") &&
         hello.writeMethods?.includes(method) === true;
-      const writable =
-        hello.scopes.includes("submit") && permitted("session.send") && permitted("command.read");
+      const local = ticket.localCapabilities;
+      const blocked = ticket.shutdownBlocked === true;
+      const invalid = !!local && !local.includes("nativeDesktopV2") && ticket.principal !== "local-desktop";
+      const manage = hello.scopes.includes("manage");
+      const submit = hello.scopes.includes("submit");
+      const missing = unavailableFeatures(local, hello.methods, manage);
+      const localDesktop = ticket.principal === "local-desktop";
+      const hostOwner = ticket.ownerKind;
+      const incompatible =
+        (localDesktop &&
+          (!manage || !submit || !permitted("session.send") || !permitted("session.create"))) ||
+        (manage && !permitted("desktop.command"));
+      const terminalOnly = missing.length === 1 && missing[0] === "Terminal";
+      const older = incompatible || (!terminalOnly && (ticket.restartRequired === true || missing.length > 0));
+      const guidance = hostOwner === "external_desktop_owner"
+        ? "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."
+        : hostOwner === "managed_service"
+          ? "Use the system service manager to upgrade and restart this Host when idle."
+          : undefined;
+      const diagnostic = blocked
+        ? "Host shutdown blocked. Check the original operation before restarting."
+        : !submit && !localDesktop ? "Read-only account."
+        : older || invalid ? guidance ?? "Older Host. Restart Host with the latest version when idle."
+        : !manage ? "Account lacks management access."
+        : ticket.configurationError ? "Invalid Host configuration. Fix config.toml and reconnect." : undefined;
+      const canTerminal =
+        submit && manage && !blocked && local?.includes("nativeDesktopV2") === true &&
+        (!invalid || localDesktop) && permitted("manage.command") && permitted("manage.read");
+      const writable = !blocked && submit && permitted("session.send") && permitted("command.read");
+      const canSurfaceBootstrap =
+        !blocked && (!invalid || localDesktop) && manage &&
+        hello.negotiatedCapabilities.includes("gui-write-v1") &&
+        surfaceMethods.every((method) => hello.methods.includes(method));
+      const canSurfaceV2 = !!ticket.nativeParent && canSurfaceBootstrap &&
+        hello.negotiatedCapabilities.includes("surfaceV2");
+      if (ticket.nativeParent && !SessionBridge.confirmSurfaceParent(ticket.nativeParent!, hello.connectionId))
+        throw Error("Native surface parent unavailable");
+      const canSettingsReadOnlyBootstrap =
+        !blocked &&
+        !invalid &&
+        !manage &&
+        surfaceMethods.every((method) => hello.methods.includes(method));
+      const canChooseProjectlessDirectory =
+        !blocked && !invalid && manage && hello.methods.includes("projectless.command");
+      const canWatchSide =
+        hello.methods.includes("session.watch") && hello.methods.includes("subscription.close");
+      const canSideRead =
+        !blocked && !invalid && manage && hello.methods.includes("side.list");
+      const canSideSubmit = canSideRead && hello.scopes.includes("submit");
       owner = key;
       origin = ticket.origin;
+      connId = hello.connectionId;
+      connGen = hello.generation;
       shell = first;
+      syncShellProjectGenerations(first);
+      const rawScopedCaps =
+        (isPlainRecord(first.snapshot?.scopedSettingsCapabilities)
+          ? (first.snapshot.scopedSettingsCapabilities as {
+              pages?: unknown;
+              writableOps?: unknown;
+            })
+          : undefined) ??
+        (isPlainRecord(hello.scopedSettingsCapabilities)
+          ? (hello.scopedSettingsCapabilities as {
+              pages?: unknown;
+              writableOps?: unknown;
+            })
+          : undefined);
+      const scopedSettingsCapabilities =
+        rawScopedCaps &&
+        Array.isArray(rawScopedCaps.pages) &&
+        Array.isArray(rawScopedCaps.writableOps)
+          ? {
+              pages: rawScopedCaps.pages.filter((p): p is string => typeof p === "string"),
+              writableOps: rawScopedCaps.writableOps.filter(
+                (op): op is string => typeof op === "string",
+              ),
+            }
+          : undefined;
+      const nativeTasks = permitted("schedules.list") || permitted("tasks.read");
+      const managementRestartRequired = localDesktop && manage && !scopedSettingsCapabilities &&
+        (!nativeTasks || ["manage.command", "providers.command", "plugins.command"].some(method => !permitted(method)));
       authority = {
         hostId: hello.hostId,
         principal: ticket.principal,
+        nativeDesktop: !!ticket.nativeParent,
         capabilities: {
+          canOpen: hello.methods.includes("session.open"),
+          canCreate: !blocked && submit && permitted("session.create") && permitted("command.read"),
+          canManageSurface: canSurfaceBootstrap,
+          canReadNativeTasks: localDesktop && !blocked && manage && nativeTasks,
+          canTerminal,
+          diagnostic,
+          restartGuidance: older || managementRestartRequired || blocked || invalid ? guidance : undefined,
           canSend: writable,
           canCheckReceipt: permitted("command.read"),
           canLoadHistory: hello.methods.includes("session.history"),
           canInterrupt: hello.scopes.includes("submit") && permitted("turn.stop"),
+          // loopback 的 approve / submit 分别承载 answer / interrupt。
+          canAnswerTask: !blocked && hello.scopes.includes("approve") &&
+            permitted("task.question.reply") && permitted("command.read"),
+          canStopTaskRun: !blocked && hello.scopes.includes("submit") && permitted("manage.command"),
           canApprove: hello.scopes.includes("approve") && permitted("interaction.respond"),
           canManage: hello.scopes.includes("manage") && permitted("manage.command"),
+          canSurfaceBootstrap,
+          canSurfaceV2,
+          canSettingsReadOnlyBootstrap,
+          canChooseProjectlessDirectory,
+          unavailableFeatures: missing,
+          canWatchSide,
+          canSideRead,
+          canSideSubmit,
+          hostOwner,
+          canRestartHostWhenIdle: localDesktop && ticket.restartAvailable === true &&
+            hostOwner === "standalone_or_nsh_owned" && !blocked,
+          hostRestartRequired: incompatible,
+          // 聊天可以正常连接时，缺失的管理接口只影响管理页面。限域连接仍按授权解释。
+          managementRestartRequired,
+          scopedSettingsCapabilities,
+          writeMethods: Array.isArray(hello.writeMethods) ? [...hello.writeMethods] : [],
+          readMethods: [...hello.methods],
         },
       };
       established = true;
+      if (localDesktop) {
+        stopMonitor = hostStopMonitor(stopClock, () => lifecycle.observeHostStop(hello.generation),
+          state => {
+            stopListener?.(state);
+            // 停机期间协商过的能力已失效，恢复后重新握手。
+            if (state === "changed" || (blocked && state === "attachable")) void ws.close().catch(() => {});
+          }, () => lifecycle.restartHostWhenIdle(crypto.randomUUID(), hello.hostId, hello.generation));
+        if (hostOwner === "external_desktop_owner" || blocked) stopMonitor.watch();
+      }
+      const native = nativeGateway(hello.generation, hello.methods, rpc);
+      const localCall = async <T>(method: string, params: Fields = {}): Promise<T> => {
+        if (closed || socket !== ws || !ticket.nativeParent) throw preDispatchError("Native parent unavailable");
+        const raw = await SessionBridge.localSettings(hello.hostId, hello.generation, hello.connectionId, method, JSON.stringify(params));
+        if (closed || socket !== ws) throw Error("Native parent changed");
+        return JSON.parse(raw);
+      };
+      if (ticket.nativeParent && ticket.shellSettings) {
+        const lifecycle=await localCall<{desktopGeneration:string;ownedRequestIds:string[]}>("lifecycle.read",{operation:"snapshot"});
+        if (!lifecycle.desktopGeneration || !Array.isArray(lifecycle.ownedRequestIds)) throw Error("Invalid lifecycle snapshot");
+        for (const requestId of lifecycle.ownedRequestIds) {
+          await localCall("lifecycle.read",{operation:"reconcile",desktopGeneration:lifecycle.desktopGeneration,requestId});
+        }
+        if(canSideRead && hello.methods.includes("side.openOwned"))await native.read("side.openOwned");
+        const accept = desktopEvents(ticket.shellSettings, () => localCall("host.shellSettings.read"),
+          snapshot => options?.onShellSettings?.(snapshot), body => options?.onNotice?.(body));
+        const poll = async () => {
+          if (closed || socket !== ws) return;
+          try {
+            await accept(await localCall("native.events"));
+            if (!closed && socket === ws) setTimeout(poll, 350);
+          } catch (error) {
+            if (!closed && socket === ws) {
+              options?.onNotice?.(String(error));
+              await ws.close();
+            }
+          }
+        };
+        void poll();
+      }
       shellListener?.(first);
       return {
         rpc,
+        native, localCall,
+        adoptShell,
+        scheduleShellRecovery,
         permitted,
+        settingsAvailable: !blocked && localDesktop,
         methods: hello.methods,
+        negotiatedCapabilities: hello.negotiatedCapabilities,
         scopes: hello.scopes,
         generation: hello.generation,
         connectionId: hello.connectionId,
@@ -307,6 +1144,20 @@ export function createOrdinaryHostWsAdapter(
     }
     return current;
   }
+  const pagedModels = (active: Awaited<ReturnType<typeof start>>) =>
+    active.negotiatedCapabilities.includes("modelsCatalogV1") && active.permitted("project.models.page");
+  async function modelsFor<T>(active: Awaited<ReturnType<typeof start>>, projectId: string): Promise<T> {
+    return (await readModelCatalog(projectId, pagedModels(active), async (method, params) => {
+      const page = await active.rpc<unknown>(method, params, { context: { projectId } });
+      if (closed || socket !== active.ws) throw preDispatchError("Host unavailable");
+      return page;
+    })) as T;
+  }
+  async function restartHostWhenIdle() {
+    if (!authority?.capabilities.canRestartHostWhenIdle || !shell) return "detached";
+    // 原连接的 receive 会清除旧代订阅并通知 AppShell，避免覆盖已重连的新代 socket。
+    return stopMonitor?.restart() ?? "detached";
+  }
   // 所有补充操作只使用已协商的连接；等待期间切换目标即作废。
   async function scoped<T>(
     write: boolean,
@@ -315,16 +1166,35 @@ export function createOrdinaryHostWsAdapter(
     target = selected,
   ): Promise<T> {
     const active = current && (await current);
-    if (!active || closed || socket !== active.ws || selected !== target || !authority)
-      throw Error("Host unavailable");
+    // 旁路订阅只能读取自己订阅的历史，绝不能借用当前主会话的写权限。
+    const ownsTarget = () => selected === target || (!write && method === "session.history" &&
+      !!target && fields.subscriptionId === target.subscriptionId && watched.get(target.subscriptionId) === target);
+    if (!active || closed || socket !== active.ws || !ownsTarget() || !authority)
+      throw preDispatchError("Host unavailable");
     const { projectId = target?.projectId, serviceGeneration, commandId, ...params } = fields;
-    const history = method === "session.history";
+    const create = method === "session.create";
+    const generation =
+      serviceGeneration ?? (target && target.projectId === projectId ? target.serviceGeneration : undefined);
+    if (create) {
+      if (
+        !authority.capabilities.canCreate ||
+        typeof projectId !== "string" ||
+        !projectId ||
+        typeof generation !== "string" ||
+        !generation
+      )
+        throw Object.assign(preDispatchError("Creation unavailable"), { submissionUnknown: false });
+      resolveServiceGeneration(projectId, generation);
+    }
+    const history = ["session.history", "artifact.read"].includes(method);
     const mutation = write || method === "attachment.upload";
     const chat = [
       "turn.stop",
       "interaction.respond",
       "session.control",
       "attention.read",
+      "review.read",
+      "attachment.read",
       "attachment.upload",
     ].includes(method);
     const allowed = write
@@ -339,6 +1209,8 @@ export function createOrdinaryHostWsAdapter(
       : [
           "desktop.command",
           "session.history",
+          "artifact.read",
+          "attachment.read",
           "attention.read",
           "attachment.upload",
           "project.models",
@@ -354,11 +1226,18 @@ export function createOrdinaryHostWsAdapter(
       ((chat || history) &&
         (!target || projectId !== target.projectId || params.threadId !== target.threadId)) ||
       (chat && (!live || live !== target)) ||
-      (serviceGeneration &&
+      (!create &&
+        serviceGeneration &&
         target?.projectId === projectId &&
         serviceGeneration !== target.serviceGeneration)
     )
       throw Error("Operation unavailable");
+    if (method === "command.read" && commandId) params.commandId = commandId;
+    if (method === "artifact.read") {
+      if (serviceGeneration !== target?.serviceGeneration || params.subscriptionId !== target?.subscriptionId)
+        throw Error("Media target changed");
+      params.serviceGeneration = serviceGeneration;
+    }
     const workspace = method === "desktop.command";
     const library = method === "library.command" || method === "manage.command";
     if (workspace) {
@@ -378,35 +1257,970 @@ export function createOrdinaryHostWsAdapter(
     if (library) params.projectId = projectId;
     const scope = method === "interaction.respond" ? "approve" : library ? "manage" : "submit";
     if (mutation && !active.scopes.includes(scope)) throw Error("Permission required");
-    const generation =
-      serviceGeneration ?? (target?.projectId === projectId ? target.serviceGeneration : undefined);
-    if (method === "session.create" && (typeof generation !== "string" || !generation))
-      throw Object.assign(Error("Operation unavailable"), { submissionUnknown: false });
     const context = {
       projectId,
       ...(!["project.models", "command.read"].includes(method) && {
         serviceGeneration: generation,
       }),
-      ...(mutation && { gatewayGeneration: active.generation, grantRevision: 0 }),
+      ...((mutation || method === "attachment.read") && {
+        gatewayGeneration: active.generation,
+        grantRevision: 0,
+      }),
     };
     const id = write ? (commandId ?? crypto.randomUUID()) : undefined;
-    const result = await active.rpc<T>(method, params, {
+    const result = workspace && authority?.nativeDesktop
+      ? await active.native.read<T>("workspace.command",{...(params.request as Fields),projectId})
+      : method === "project.models" ? await modelsFor<T>(active, String(projectId)) : await active.rpc<T>(method, params, {
       context: workspace || library ? undefined : context,
       commandId: id,
     });
-    if (closed || socket !== active.ws || target !== selected) throw Error("Session changed");
+    if (closed || socket !== active.ws || !ownsTarget()) throw Error("Session changed");
+    if (method === "project.models" && isPlainRecord(result)) {
+      const features = isPlainRecord(result.features) ? result.features : undefined;
+      const executable = features?.sideExecutableV2 === true;
+      const projectKey = String(projectId);
+      const gen = typeof result.serviceGeneration === "string" ? result.serviceGeneration : generation;
+      // 绝不从 project.models 回写 shell 权威项目代际表，仅更新旁聊 V2 能力缓存代际。
+      if (typeof gen === "string" && gen) {
+        recordSideGeneration(projectKey, gen);
+        sideExecutableV2ByProject.set(sideCapKey(projectKey, gen), executable);
+      }
+    }
     if (write && (result as Fields)?.commandId !== id) throw Error("UNKNOWN");
     return result;
   }
+  async function surfaceRpc<T>(
+    method:
+      | "web.mintSurfaceBootstrap"
+      | "web.redeemSurfaceBootstrap"
+      | "web.revokeSurfaceBootstrap",
+    params: Fields,
+    expectedConnectionId: string,
+  ): Promise<T> {
+    const active = current && (await current);
+    if (
+      !active ||
+      closed ||
+      socket !== active.ws ||
+      (!authority?.capabilities.canSurfaceBootstrap &&
+        !authority?.capabilities.canSettingsReadOnlyBootstrap) ||
+      active.connectionId !== expectedConnectionId
+    )
+      throw Error("Host surface bootstrap unavailable");
+    // Host 端强制要求限域引导控制请求不携带 context。
+    const result = await active.rpc<T>(method, params);
+    if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId)
+      throw Error("Host connection changed");
+    return result;
+  }
+  let refreshingShell: Promise<void> | undefined;
+  function resolveServiceGeneration(projectId: string, explicit?: string): string | undefined {
+    const latest =
+      latestSideGenerationByProject.get(projectId) ??
+      authoritativeShellGenerations.get(projectId) ??
+      (live?.projectId === projectId ? live.serviceGeneration : undefined) ??
+      (
+        shell?.snapshot as
+          | { projects?: Array<{ projectId?: string; serviceGeneration?: string }> }
+          | undefined
+      )?.projects?.find((p) => p.projectId === projectId)?.serviceGeneration;
+    // 明确拒绝携带过期 serviceGeneration 的旧面板调用，杜绝旧代缓存绕过新代能力位。
+    if (explicit && latest && explicit !== latest) {
+      throw preDispatchError("Stale project serviceGeneration; resync required");
+    }
+    return latest ?? explicit;
+  }
+  function cachedSideExecutableV2(projectId: string, serviceGeneration?: string): boolean | undefined {
+    const resolved = resolveServiceGeneration(projectId, serviceGeneration);
+    if (!resolved) return undefined;
+    return sideExecutableV2ByProject.get(sideCapKey(projectId, resolved));
+  }
+  async function readSideCapabilities(
+    projectId: string,
+    serviceGeneration?: string,
+  ): Promise<SideCapabilities> {
+    const active = await ready();
+    if (closed || socket !== active.ws) throw preDispatchError("Host unavailable");
+    const knownLatest = latestSideGenerationByProject.get(projectId);
+    const fallbackGen =
+      serviceGeneration ??
+      knownLatest ??
+      authoritativeShellGenerations.get(projectId) ??
+      (live?.projectId === projectId ? live.serviceGeneration : undefined);
+    if (active.negotiatedCapabilities.includes("sideExecutableV2")) {
+      if (serviceGeneration && knownLatest && serviceGeneration !== knownLatest) {
+        return { sideExecutableV2: false };
+      }
+      if (fallbackGen) {
+        recordSideGeneration(projectId, fallbackGen);
+        sideExecutableV2ByProject.set(sideCapKey(projectId, fallbackGen), true);
+      }
+      return { sideExecutableV2: true };
+    }
+    if (!active.permitted("project.models")) {
+      if (fallbackGen) {
+        recordSideGeneration(projectId, fallbackGen);
+        sideExecutableV2ByProject.set(sideCapKey(projectId, fallbackGen), false);
+      }
+      return { sideExecutableV2: false };
+    }
+    try {
+      const result = await modelsFor<Record<string, unknown>>(active, projectId);
+      if (closed || socket !== active.ws) throw preDispatchError("Host unavailable");
+      const features = isPlainRecord(result?.features) ? result.features : undefined;
+      const sideExecutableV2 = features?.sideExecutableV2 === true;
+      const returnedGen =
+        typeof result?.serviceGeneration === "string" && result.serviceGeneration
+          ? result.serviceGeneration
+          : fallbackGen;
+      // 只读能力查询不得回写或复活 authoritativeShellGenerations，仅更新旁聊 V2 能力缓存。
+      if (returnedGen) {
+        recordSideGeneration(projectId, returnedGen);
+        sideExecutableV2ByProject.set(sideCapKey(projectId, returnedGen), sideExecutableV2);
+      }
+      // 若调用方指定了预期 serviceGeneration 且 Host 已换代，拒绝继续把旧代视为支持 V2。
+      if (serviceGeneration && returnedGen && returnedGen !== serviceGeneration) {
+        return { sideExecutableV2: false };
+      }
+      return { sideExecutableV2: Boolean(returnedGen) && sideExecutableV2 };
+    } catch {
+      if (!closed && socket === active.ws && fallbackGen) {
+        recordSideGeneration(projectId, fallbackGen);
+        sideExecutableV2ByProject.set(sideCapKey(projectId, fallbackGen), false);
+      }
+      return { sideExecutableV2: false };
+    }
+  }
+  // 普通发送与运行中排队共用同一能力修订和准入条件。旧发送流程仍交 Rust 账本结算。
+  async function submitTurn(
+    active: Awaited<ReturnType<typeof start>>,
+    owner: NonNullable<typeof live>,
+    commandId: string,
+    params: RemoteSessionSendParams,
+  ) {
+    const { projectId, gatewayGeneration, serviceGeneration } = owner;
+    const previous = owner.sessionCapabilities;
+    try {
+      return await active.rpc<RemoteCommandResult>(
+        "session.send",
+        {
+          ...params,
+          ...(active.negotiatedCapabilities.includes("sessionCapabilitiesV1") &&
+            previous && { capabilitiesRevision: previous.capabilitiesRevision }),
+        },
+        { commandId, context: { projectId, gatewayGeneration, serviceGeneration, grantRevision: 0 } },
+      );
+    } catch (error) {
+      const failure = error as { code?: string; commandId?: string; submissionUnknown?: boolean };
+      if (failure.code === "TARGET_CHANGED" && failure.commandId === commandId &&
+          failure.submissionUnknown === false && live === owner && owner.sessionCapabilities === previous)
+        delete owner.sessionCapabilities;
+      throw error;
+    }
+  }
   return {
+    schedules,
+    async activateProject(projectId, isCurrent) {
+      const active = current && (await current);
+      const previous = selected;
+      // 未指定独立导航归属的操作仍绑定原 Chat 订阅。
+      const ownsActivation = isCurrent ?? (() => selected === previous);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        !active.scopes.includes("submit") ||
+        !ownsActivation() ||
+        !active.permitted("project.activate")
+      )
+        throw preDispatchError("ACTIVATION_UNAVAILABLE");
+      const result = await active.rpc<Fields>("project.activate", {}, { context: { projectId } });
+      const { serviceGeneration } = result;
+      if (
+        closed ||
+        socket !== active.ws ||
+        !ownsActivation() ||
+        result.projectId !== projectId ||
+        result.state !== "ready" ||
+        typeof serviceGeneration !== "string" ||
+        !serviceGeneration
+      )
+        throw preDispatchError("ACTIVATION_FAILED");
+      const fresh = await active.rpc<ShellFrame>("shell.subscribe", {});
+      if (
+        !active.adoptShell(fresh) ||
+        !ownsActivation() ||
+        !Array.isArray(fresh.snapshot?.projects) ||
+        !fresh.snapshot.projects.some(
+          (p) => p.projectId === projectId && p.serviceGeneration === serviceGeneration,
+        )
+      )
+        throw preDispatchError("RESYNC_REQUIRED");
+      return { connectionId: active.connectionId, serviceGeneration };
+    },
+    async readFrozenReceipt(projectId, commandId) {
+      const active = await ready();
+      if (!active.permitted("command.read")) throw Error("Receipt permission required");
+      return active.rpc("command.read", { commandId }, { context: { projectId } });
+    },
+    async readWorkbenchCommandReceipt(
+      commandId: string,
+      expectedMethod: WorkbenchCommandMethod,
+      expectedConnectionId: string,
+    ) {
+      if (
+        typeof commandId !== "string" ||
+        commandId === "00000000-0000-0000-0000-000000000000" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(commandId) ||
+        ![
+          "library.command",
+          "worktree.command",
+          "providers.command",
+          "plugins.command",
+          "manage.command",
+          "trajectory.command",
+        ].includes(expectedMethod)
+      ) {
+        throw Error("Invalid commandId or method");
+      }
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        active.connectionId !== expectedConnectionId ||
+        !active.scopes.includes("manage") ||
+        !active.permitted("command.read")
+      ) {
+        return { status: "stillUnknown" };
+      }
+      const settledRejectionCodes = new Set([
+        "CONFLICT",
+        "REVISION_CONFLICT",
+        "TARGET_CHANGED",
+        "RESOURCE_UNAVAILABLE",
+        "COMMAND_FAILED",
+        "INVALID_PARAMS",
+        "NOT_FOUND",
+        "PROFILE_NOT_SUPPORTED",
+        "UNSUPPORTED_PROFILE",
+        "INPUT_LIMIT_EXCEEDED",
+        "PROVIDER_CREDENTIAL_REQUIRED",
+        "MODEL_CREDENTIAL_UNAVAILABLE",
+        "CREDENTIAL_UNAVAILABLE",
+        "VALIDATION_ERROR",
+        "LIMIT_EXCEEDED",
+        "INVALID_STATE",
+      ]);
+      try {
+        // 工作台写命令回执仅经受信任父连接以无 context 的 command.read 核对，绝不开放给限域 WebView。
+        const res = await active.rpc<Record<string, unknown>>("command.read", { commandId });
+        if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId) {
+          return { status: "stillUnknown" };
+        }
+        // 必须核对原 commandId、域对应 method、明确结算标记 submissionUnknown === false 及回执，缺证据一律保持 UNKNOWN。
+        if (
+          !isPlainRecord(res) ||
+          res.commandId !== commandId ||
+          res.method !== expectedMethod
+        ) {
+          return { status: "stillUnknown" };
+        }
+        if (
+          res.admissionState === "accepted" &&
+          res.submissionUnknown === false &&
+          Object.prototype.hasOwnProperty.call(res, "receipt") &&
+          res.receipt !== undefined &&
+          res.receipt !== null
+        ) {
+          return { status: "accepted", receipt: res.receipt };
+        }
+        if (res.admissionState === "rejected" && res.submissionUnknown === false) {
+          const err = isPlainRecord(res.error) ? res.error : undefined;
+          return {
+            status: "rejected",
+            code: typeof err?.code === "string" ? err.code : "REJECTED",
+            message: typeof err?.message === "string" ? err.message : undefined,
+          };
+        }
+        return { status: "stillUnknown" };
+      } catch (error) {
+        // Host 对已结算拒绝的 workbench command.read 以结构化 RPC error 返回（workbench_route.rs:531-548）；
+        // 传输断开、超时或暂态错误绝不误判为拒绝。
+        const failure = error as {
+          rpcError?: boolean;
+          code?: string;
+          rpcMessage?: string;
+          submissionUnknown?: boolean;
+        };
+        if (
+          failure?.rpcError === true &&
+          failure.submissionUnknown !== true &&
+          typeof failure.code === "string" &&
+          settledRejectionCodes.has(failure.code)
+        ) {
+          return {
+            status: "rejected",
+            code: failure.code,
+            message: failure.rpcMessage ?? failure.code,
+          };
+        }
+        return { status: "stillUnknown" };
+      }
+    },
     browser(project, thread) {
       return browser?.target.projectId === project && browser.target.threadId === thread
         ? browser
         : undefined;
     },
     httpOrigin: () => origin,
+    connectionIdentity: () =>
+      !closed && socket && shell
+        ? { connectionId: shell.connectionId, generation: shell.gatewayGeneration }
+        : null,
+    liveServiceGeneration(projectId: string): string | null {
+      // 始终以经 shell.snapshot 与 shell.updated (projects.upsert/remove) 权威维护的项目映射为准，绝不回读已过期快照或只读 RPC 缓存。
+      if (closed || !socket || !shell) return null;
+      return authoritativeShellGenerations.get(projectId) ?? null;
+    },
+    async readTaskQuestion(projectId, serviceGeneration, params) {
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        !active.permitted("task.question.read") ||
+        authoritativeShellGenerations.get(projectId) !== serviceGeneration
+      )
+        throw preDispatchError("Task question unavailable");
+      const result = await active.rpc<RemoteTaskQuestionReadResult>("task.question.read", params, {
+        context: { projectId, serviceGeneration },
+      });
+      if (
+        closed ||
+        socket !== active.ws ||
+        authoritativeShellGenerations.get(projectId) !== serviceGeneration
+      )
+        throw Error("Task owner changed");
+      return result;
+    },
+    async replyTaskQuestion(projectId, serviceGeneration, params, commandId, connectionId) {
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        connectionId !== active.connectionId ||
+        !authority?.capabilities.canAnswerTask ||
+        !LOWERCASE_UUID_PATTERN.test(commandId) ||
+        authoritativeShellGenerations.get(projectId) !== serviceGeneration
+      )
+        throw preDispatchError("Task reply unavailable");
+      const result = await active.rpc<RemoteCommandResult>("task.question.reply", params, {
+        commandId,
+        context: {
+          projectId,
+          serviceGeneration,
+          gatewayGeneration: active.generation,
+          grantRevision: 0,
+        },
+      });
+      if (
+        closed ||
+        socket !== active.ws ||
+        authoritativeShellGenerations.get(projectId) !== serviceGeneration
+      )
+        throw Error("Task owner changed");
+      return result;
+    },
+    async resolveTaskRunThread(
+      params: { sourceProjectId: string; taskId: string; runId?: string },
+      expectedConnectionId: string,
+    ): Promise<HostThreadResolution> {
+      const sourceProjectId = requireNonEmptyId(params.sourceProjectId, "sourceProjectId");
+      const taskId = requireNonEmptyId(params.taskId, "taskId");
+      const runId =
+        params.runId !== undefined ? requireNonEmptyId(params.runId, "runId") : undefined;
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        active.connectionId !== expectedConnectionId ||
+        !active.permitted("manage.read")
+      ) {
+        throw preDispatchError("Host manage.read unavailable");
+      }
+      // 复用与 Electron（useRunHistory.ts）一致的既有只读 manage.read(taskRun | task)，零壳专属 Host RPC。
+      const raw = await active.rpc<Record<string, unknown>>(
+        "manage.read",
+        runId !== undefined
+          ? { operation: "taskRun", projectId: sourceProjectId, taskId, runId }
+          : { operation: "task", projectId: sourceProjectId, taskId },
+      );
+      if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId) {
+        throw Error("Host connection changed");
+      }
+      const run =
+        runId !== undefined
+          ? isPlainRecord(raw?.run)
+            ? raw.run
+            : isPlainRecord(raw)
+              ? raw
+              : undefined
+          : Array.isArray(raw?.runs) && raw.runs.length > 0 && isPlainRecord(raw.runs[0])
+            ? raw.runs[0]
+            : undefined;
+      const threadId =
+        typeof run?.threadId === "string" && run.threadId.trim().length > 0 ? run.threadId : null;
+      if (!threadId) {
+        return { kind: "inspectorOnly", reason: "noCoreThread" };
+      }
+      const projectId =
+        typeof run?.executionProjectId === "string" && run.executionProjectId.trim().length > 0
+          ? run.executionProjectId
+          : sourceProjectId;
+      const serviceGeneration = authoritativeShellGenerations.get(projectId);
+      if (!serviceGeneration) {
+        return { kind: "inspectorOnly", reason: "noCoreThread" };
+      }
+      return { kind: "coreThread", projectId, serviceGeneration, threadId };
+    },
+    async resolveWatchTarget(
+      params: { botId: string; watchId: string },
+      expectedConnectionId: string,
+    ): Promise<HostThreadResolution> {
+      const botId = requireNonEmptyId(params.botId, "botId");
+      const watchId = requireNonEmptyId(params.watchId, "watchId");
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        active.connectionId !== expectedConnectionId ||
+        !active.permitted("bots.read")
+      ) {
+        throw preDispatchError("Host bots.read unavailable");
+      }
+      // 复用与 Electron（host-bots.ts）一致的既有只读 bots.read(request)，零壳专属 Host RPC。
+      const raw = await active.rpc<Record<string, unknown>>("bots.read", {
+        operation: "request",
+        path: `/api/v1/bots/${encodeURIComponent(botId)}/tool-ops`,
+      });
+      if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId) {
+        throw Error("Host connection changed");
+      }
+      if (!isPlainRecord(raw) || raw.ok !== true) {
+        const status = typeof raw?.status === "number" ? raw.status : 0;
+        if (status === 401 || status === 403) throw Error("FORBIDDEN");
+        if (status === 404) throw Error("NOT_FOUND");
+        throw Error("RESOURCE_UNAVAILABLE");
+      }
+      const watches = isPlainRecord(raw.body) && Array.isArray(raw.body.watches) ? raw.body.watches : null;
+      if (!watches) throw Error("INVALID_RESPONSE");
+      const matches = watches.filter((w): w is Record<string, unknown> => isPlainRecord(w) && w.id === watchId);
+      if (matches.length === 0) throw Error("NOT_FOUND");
+      if (matches.length > 1 || matches[0].botId !== botId) throw Error("FORBIDDEN");
+      const target = matches[0].coreThread;
+      if (!isPlainRecord(target)) {
+        return { kind: "inspectorOnly", reason: "noCoreThread" };
+      }
+      const projectId =
+        typeof target.projectId === "string" && target.projectId.trim().length > 0 ? target.projectId : null;
+      const serviceGeneration =
+        typeof target.serviceGeneration === "string" && target.serviceGeneration.trim().length > 0
+          ? target.serviceGeneration
+          : null;
+      const threadId =
+        typeof target.threadId === "string" && target.threadId.trim().length > 0 ? target.threadId : null;
+      if (!projectId || !serviceGeneration || !threadId) throw Error("FORBIDDEN");
+      if (authoritativeShellGenerations.get(projectId) !== serviceGeneration) {
+        return { kind: "inspectorOnly", reason: "noCoreThread" };
+      }
+      return { kind: "coreThread", projectId, serviceGeneration, threadId };
+    },
+    surfaceBootstrap: {
+      mint(params: SurfaceMintParams, expectedConnectionId: string) {
+        return surfaceRpc<SurfaceMintResult>(
+          "web.mintSurfaceBootstrap",
+          params,
+          expectedConnectionId,
+        );
+      },
+      redeem(params: SurfaceRedeemParams, expectedConnectionId: string) {
+        return surfaceRpc<SurfaceRedeemResult>(
+          "web.redeemSurfaceBootstrap",
+          params,
+          expectedConnectionId,
+        );
+      },
+      revoke(params: SurfaceRevokeParams, expectedConnectionId: string) {
+        return surfaceRpc<SurfaceRevokeResult>(
+          "web.revokeSurfaceBootstrap",
+          params,
+          expectedConnectionId,
+        );
+      },
+    },
+    async readNativeReceipt(commandId,method,connectionId) {
+      const active = current && await current;
+      if (!active || closed || socket !== active.ws || active.connectionId!==connectionId ||
+          !authority?.nativeDesktop || !active.scopes.includes("manage")) throw preDispatchError("Native receipt unavailable");
+      const result=await active.native.read<Fields|null>("native.receipt",{commandId:requireLowerUuid(commandId,"commandId")});
+      if (closed || socket!==active.ws || result?.commandId!==commandId || result.method!==method ||
+          result.submissionUnknown!==false)return {status:"stillUnknown"};
+      if(result.admissionState==="rejected")return {status:"rejected"};
+      if(result.admissionState==="accepted"&&isPlainRecord(result.receipt))return {status:"accepted",receipt:result.receipt};
+      return {status:"stillUnknown"};
+    },
+    openTerminalWindow(projectId){
+      const identity=authority;
+      const connection=current;
+      if(!connection||!identity?.nativeDesktop||!identity.capabilities.canTerminal||!shell||!origin||closed)throw preDispatchError("Terminal access denied");
+      return terminalWindow(projectId,{
+        hostId:identity.hostId,generation:shell.gatewayGeneration,
+        websocketUrl:"ws"+origin.slice(4)+"/host/socket",
+        current:()=>!closed&&current===connection&&authority===identity,
+        async localCall<T>(method:string,params:Fields){return (await connection).localCall<T>(method,params)}
+      },openSocket);
+    },
+    async resolveWorkspace(projectId,threadId) {
+      const active=await ready();
+      const value=await active.native.read<{root:string;generation:string;projectId:string}>("workspace.resolve",{projectId,threadId});
+      if(closed || socket!==active.ws || value.generation!==active.generation || value.projectId!==projectId) throw Error("Workspace changed");
+      return value.root;
+    },
+    async setProjectlessDirectory(path: string, expectedConnectionId: string) {
+      if (typeof path !== "string" || !path.startsWith("/") || path.length > 4096) {
+        throw Error("Invalid task folder path");
+      }
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        active.connectionId !== expectedConnectionId ||
+        !active.scopes.includes("manage") ||
+        !active.methods.includes("projectless.command")
+      ) throw preDispatchError("Projectless directory unavailable");
+      const result = await active.native.write("projectless.command", {operation:"directory",path},crypto.randomUUID());
+      if (closed || socket !== active.ws || active.connectionId !== expectedConnectionId) {
+        throw Error("Host connection changed");
+      }
+      return {
+        directory: typeof result?.directory === "string" ? result.directory : path,
+      };
+    },
+    settingsLocalAvailable: !!options?.settingsLocalCall,
+    async settingsRequest(target, call) {
+      const route = settingsRoute(call);
+      const { method, params, commandId } = call;
+      const active = current && await current;
+      const currentProject = () => !target.serviceGeneration || (!!target.projectId &&
+        authoritativeShellGenerations.get(target.projectId) === target.serviceGeneration);
+      const readMethod = (method === "browser.runtime.status" || method === "browser.profile.query" ||
+        method === "diagnostics.healthSummary") && active?.methods.includes(method);
+      if (!route || !active || closed || socket !== active.ws ||
+          active.connectionId !== target.connectionId || active.generation !== target.generation ||
+          authority?.hostId !== target.hostId || authority?.principal !== "local-desktop" ||
+          authority.capabilities.scopedSettingsCapabilities ||
+          isOlderManagementHost(authority.capabilities, route === "local" || readMethod ? null : method) ||
+          !active.scopes.includes("manage") || !active.settingsAvailable ||
+          (method === "desktop.command" && params.command === "configure" && !active.scopes.includes("submit")) ||
+          !currentProject() || (params.sourceId !== undefined && params.sourceId !== target.sourceId) ||
+          (commandId !== undefined && (!LOWERCASE_UUID_PATTERN.test(commandId) ||
+            commandId === "00000000-0000-0000-0000-000000000000")))
+        throw preDispatchError("Settings target unavailable");
+      let result: unknown;
+      if (route === "local") {
+        // Unix 方法不能借用 WebSocket 权限。仅允许显式绑定的同代本地桥。
+        if (!options?.settingsLocalCall ||
+            (params.expectedGeneration !== undefined && params.expectedGeneration !== active.generation))
+          throw preDispatchError("Local settings bridge unavailable");
+        result = await options.settingsLocalCall(target, method as Parameters<LocalSettingsCall>[1], params);
+      } else {
+        if (!active.permitted(method) && !readMethod)
+          throw preDispatchError("Settings method unavailable");
+        const extra: Fields = commandId ? { commandId } : {};
+        if (route === "browser") {
+          const { projectId, serviceGeneration } = target;
+          if (!projectId || !serviceGeneration || (method.startsWith("browser.profile.") &&
+              (params.projectId !== projectId || params.serviceGeneration !== serviceGeneration)))
+            throw preDispatchError("Browser project unavailable");
+          extra.context = { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 };
+        }
+        if (method === "worktree.project.add") {
+          result = await active.native.write(method, params, requireLowerUuid(commandId,"commandId"));
+        } else if (method === "desktop.command" && params.command === "resources") {
+          result = await active.native.resources(params.request as Fields, commandId);
+        } else {
+          result = await active.rpc(method, params, extra);
+        }
+      }
+      if (closed || socket !== active.ws || !currentProject()) throw Error("Settings target changed");
+      return result;
+    },
+    async localSettings(method, params, connectionId) {
+      const active = current && (await current);
+      if (!active || closed || socket !== active.ws || connectionId !== active.connectionId ||
+          authority?.principal !== "local-desktop" ||
+          !active.scopes.includes("manage")) throw preDispatchError("Local settings unavailable");
+      const raw = await SessionBridge.localSettings(authority.hostId, active.generation, connectionId, method, JSON.stringify(params));
+      if (closed || socket !== active.ws) throw Error("Host connection changed");
+      return JSON.parse(raw);
+    },
+    // resources 没有 requestId，manage 的插件操作返回 Core 原始结果，不能套用普通写回执。
+    // 命令与操作必须成对穷举校验，未知命令或错配组合一律在本地拒绝（notDispatched=true，零派发）。
+    async settingsDesktop(sourceId, command, request, connectionId) {
+      const active = current && (await current);
+      if (!active || closed || socket !== active.ws || connectionId !== active.connectionId ||
+          !active.scopes.includes("manage") || !active.permitted("desktop.command"))
+        throw preDispatchError("Settings connection unavailable");
+      let operations: readonly string[];
+      if (command === "resources") {
+        operations = ["skills", "skillRead", "skillToggle", "skillSave"];
+      } else if (command === "manage") {
+        operations = [
+          "pluginArchiveImport", "pluginHooksConfigure", "pluginAuth", "pluginAuthCredential",
+          "pluginConnection", "pluginComponentConfigure", "pluginUserConfigSave", "pluginSetup",
+          "pluginDevelopmentLink", "pluginDevelopmentUnlink", "pluginReadiness", "pluginSubmission",
+        ];
+      } else {
+        throw preDispatchError("Unexpected settings command");
+      }
+      if (!isPlainRecord(request) || !Object.hasOwn(request, "operation") ||
+          typeof request.operation !== "string" || !operations.includes(request.operation))
+        throw preDispatchError("Unexpected settings operation");
+      const result = command === "resources" ? await active.native.resources(request)
+        : request.operation === "pluginArchiveImport"
+          ? await active.native.write("plugins.importArchive", request, requireLowerUuid(request.requestId,"requestId"))
+          : await active.rpc<unknown>("desktop.command", { sourceId, command, request });
+      if (closed || socket !== active.ws) throw Error("Host connection changed");
+      return result;
+    },
+    async workbenchRead<T = Record<string, unknown>>(
+      method: WorkbenchReadMethod,
+      params: Record<string, unknown> = {},
+      context?: { projectId?: string; serviceGeneration?: string },
+    ): Promise<T> {
+      const active = current && (await current);
+      if (!active || closed || socket !== active.ws) {
+        throw preDispatchError("Host unavailable");
+      }
+      const nav = Array.isArray(shell?.snapshot?.navigation)
+        ? (shell.snapshot.navigation as Array<{ sourceId?: unknown; state?: unknown }>)
+        : [];
+      const activeSource = nav.find(
+        (entry) => typeof entry?.sourceId === "string" && entry.state === "available",
+      )?.sourceId as string | undefined;
+
+      if (authority?.nativeDesktop && method === "desktop.command" && params.command === "workspace") {
+        if (!isPlainRecord(params.request) || !["search","list"].includes(String(params.request.operation))) throw preDispatchError("Invalid workspace query");
+        const result=await active.native.read<T>("workspace.command", params.request);
+        if (closed || socket !== active.ws) throw Error("Host connection changed");
+        return result;
+      }
+      if (method === "browser.provider.effective") {
+        if (active.methods.includes("browser.provider.effective")) {
+          return active.rpc<T>("browser.provider.effective", {});
+        }
+        const snap = isPlainRecord(shell?.snapshot) ? shell.snapshot : undefined;
+        return ((snap?.browserProviderEffective ?? null) as unknown) as T;
+      }
+      if (method === "projectless.summary") {
+        if(authority?.nativeDesktop)return active.localCall<T>("projectless.summary");
+        throw preDispatchError("Projectless directory unavailable");
+      }
+      if (method === "browser.runtime.status") {
+        if (!active.methods.includes("browser.runtime.status")) {
+          throw preDispatchError("browser.runtime.status unavailable");
+        }
+        const projectId = context?.projectId ?? live?.projectId ?? selected?.projectId;
+        const serviceGeneration = projectId && authoritativeShellGenerations.get(projectId);
+        if (!projectId || !serviceGeneration) throw preDispatchError("NO_READY_PROJECT");
+        if (context?.serviceGeneration && context.serviceGeneration !== serviceGeneration)
+          throw preDispatchError("RESYNC_REQUIRED");
+        const result = await active.rpc<T>(method, {}, {
+          context: { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 },
+        });
+        if (closed || socket !== active.ws || authoritativeShellGenerations.get(projectId) !== serviceGeneration ||
+            (!context?.projectId && projectId !== (live?.projectId ?? selected?.projectId)))
+          throw Error("RESYNC_REQUIRED");
+        return result;
+      }
+      if (method === "project.models") {
+        if (!active.permitted("project.models")) {
+          throw preDispatchError("project.models unavailable");
+        }
+        const projectId = context?.projectId ?? (typeof params.projectId === "string" ? params.projectId : undefined);
+        if (!projectId) throw preDispatchError("Missing projectId for project.models");
+        return modelsFor<T>(active, projectId);
+      }
+      if (!active.permitted(method)) {
+        throw preDispatchError(`${method} unavailable`);
+      }
+      const needsSource =
+        method === "worktree.read" ||
+        method === "providers.read" ||
+        method === "manage.read" ||
+        method === "tasks.read" ||
+        method === "desktop.command";
+      const wireParams: Record<string, unknown> = { ...params };
+      if (needsSource && wireParams.sourceId === undefined && activeSource) {
+        wireParams.sourceId = activeSource;
+      }
+      const result = await active.rpc<T>(method, wireParams);
+      if (closed || socket !== active.ws) throw Error("Host connection changed");
+      return result;
+    },
+    async workbenchWrite<T = Record<string, unknown>>(
+      method: WorkbenchWriteMethod,
+      params: Record<string, unknown>,
+      writeOptions: { commandId: string; expectedConnectionId?: string },
+    ): Promise<WorkbenchWriteResult<T>> {
+      const { commandId, expectedConnectionId } = writeOptions;
+      if (
+        typeof commandId !== "string" ||
+        commandId === "00000000-0000-0000-0000-000000000000" ||
+        !LOWERCASE_UUID_PATTERN.test(commandId)
+      ) {
+        throw preDispatchError("Invalid commandId");
+      }
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        (expectedConnectionId !== undefined && active.connectionId !== expectedConnectionId)
+      ) {
+        throw preDispatchError("Host connection unavailable");
+      }
+      if (!active.scopes.includes("manage") || !active.permitted(method)) {
+        throw preDispatchError(`Permission required for ${method}`);
+      }
+      const nav = Array.isArray(shell?.snapshot?.navigation)
+        ? (shell.snapshot.navigation as Array<{ sourceId?: unknown; state?: unknown }>)
+        : [];
+      const activeSource = nav.find(
+        (entry) => typeof entry?.sourceId === "string" && entry.state === "available",
+      )?.sourceId as string | undefined;
+      const wireParams: Record<string, unknown> = { ...params };
+      if (method !== "plugins.command" && wireParams.sourceId === undefined) {
+        if (activeSource) {
+          wireParams.sourceId = activeSource;
+        } else if (method === "worktree.command") {
+          wireParams.sourceId = "host";
+        }
+      }
+      if (method === "desktop.command") {
+        // desktop.command 在 Host 侧要求无外层 commandId，幂等键必须由适配器强制注入/核对为 request.requestId === commandId。
+        const preparedParams = prepareDesktopCommandWriteParams(wireParams, commandId);
+        try {
+          const raw = await active.rpc<Record<string, unknown>>("desktop.command", preparedParams);
+          if (closed || socket !== active.ws) {
+            throw Object.assign(new Error("Host disconnected before confirmation"), {
+              submissionUnknown: true,
+              commandId,
+              method,
+            });
+          }
+          return interpretDesktopCommandWriteResponse<T>(raw, commandId, method, preparedParams);
+        } catch (error) {
+          const failure = error as {
+            rpcError?: boolean;
+            submissionUnknown?: boolean;
+            notDispatched?: boolean;
+            code?: string;
+            rpcMessage?: string;
+            message?: string;
+          };
+          if (failure?.notDispatched === true) throw error;
+          if (failure?.rpcError === true && failure.submissionUnknown === false) {
+            throw Object.assign(new Error(failure.rpcMessage || failure.code || "Command rejected"), {
+              code: failure.code,
+              submissionUnknown: false,
+              commandId,
+              method,
+            });
+          }
+          throw Object.assign(
+            new Error(
+              failure?.message ||
+                "Desktop write command outcome unknown; verify receipt before retrying.",
+            ),
+            {
+              submissionUnknown: true,
+              commandId,
+              method,
+            },
+          );
+        }
+      }
+      try {
+        const res = await active.rpc<Record<string, unknown>>(method, wireParams, { commandId });
+        if (
+          !closed &&
+          socket === active.ws &&
+          isPlainRecord(res) &&
+          res.commandId === commandId &&
+          res.method === method &&
+          res.admissionState === "rejected" &&
+          res.submissionUnknown === false
+        ) {
+          throw hostRpcError(method, res);
+        }
+        if (
+          closed ||
+          socket !== active.ws ||
+          !isPlainRecord(res) ||
+          res.commandId !== commandId ||
+          res.admissionState !== "accepted" ||
+          res.method !== method ||
+          res.submissionUnknown !== false ||
+          (method === "manage.command" &&
+            (!Object.prototype.hasOwnProperty.call(res, "receipt") ||
+              res.receipt === undefined ||
+              res.receipt === null))
+        ) {
+          throw Object.assign(new Error("Write command outcome unknown; verify receipt before retrying."), {
+            submissionUnknown: true,
+            commandId,
+            method,
+          });
+        }
+        if(method==="providers.command" && authority?.nativeDesktop){
+          try {
+            const env=await active.localCall<{configurationError:boolean}>("native.refreshEnv");
+            if(env.configurationError)options?.onNotice?.("Invalid Host configuration. Fix config.toml and reconnect.");
+          }catch(error){options?.onNotice?.(String(error))}
+        }
+        return {
+          commandId: res.commandId,
+          method: res.method as WorkbenchWriteMethod,
+          admissionState: "accepted",
+          submissionUnknown: res.submissionUnknown,
+          receipt: res.receipt as T | undefined,
+        };
+      } catch (error) {
+        const failure = error as {
+          rpcError?: boolean;
+          submissionUnknown?: boolean;
+          notDispatched?: boolean;
+          code?: string;
+          rpcMessage?: string;
+          message?: string;
+        };
+        if (failure?.notDispatched === true) throw error;
+        if (failure?.rpcError === true && failure.submissionUnknown === false) {
+          throw Object.assign(new Error(failure.rpcMessage || failure.code || "Command rejected"), {
+            code: failure.code,
+            submissionUnknown: false,
+            commandId,
+            method,
+          });
+        }
+        throw Object.assign(
+          new Error(failure?.message || "Write command outcome unknown; verify receipt before retrying."),
+          {
+            submissionUnknown: true,
+            commandId,
+            method,
+          },
+        );
+      }
+    },
+    refreshShell() {
+      if (refreshingShell) return refreshingShell;
+      const run = (async () => {
+        const active = current && (await current);
+        if (!active || closed || socket !== active.ws || !shell) return;
+        try {
+          const fresh = await active.rpc<ShellFrame>("shell.subscribe", {});
+          if (!active.adoptShell(fresh) && !closed && socket === active.ws) {
+            active.scheduleShellRecovery(0);
+          }
+        } catch (error) {
+          if (!closed && socket === active.ws) {
+            active.scheduleShellRecovery(shellRecoveryDelayMs);
+          }
+          throw error;
+        }
+      })().finally(() => {
+        if (refreshingShell === run) refreshingShell = undefined;
+      });
+      refreshingShell = run;
+      return run;
+    },
+    composerLive: (identity) => !closed && live === identity &&
+      authoritativeShellGenerations.get(identity.projectId) === identity.serviceGeneration,
+    async composerSend(identity, commandId, params) {
+      const active = current && await current;
+      if (!active?.writable || closed || socket !== active.ws || !live || live !== identity ||
+          live.threadId !== params.threadId || !Number.isSafeInteger(params.expectedConfigRevision))
+        throw preDispatchError("Session changed");
+      return submitTurn(active, live, commandId, params);
+    },
+    composerControl: (identity, commandId, params) =>
+      scoped(true, "session.control", { ...params, commandId }, identity),
+    async composerConfigure(identity, selection, alias) {
+      const active = current && await current;
+      if (!active || closed || socket !== active.ws || live !== identity ||
+          !active.permitted("desktop.command") || !active.scopes.includes("manage"))
+        throw preDispatchError("Session changed");
+      // 桌面 configure 不回显请求号，只在 submit_shared 完成后返回快照。调用方还须复读配置。
+      const raw = await active.rpc<unknown>("desktop.command", {
+        sourceId: alias?.sourceId,
+        command: "configure",
+        request: {
+          projectId: alias?.projectId ?? identity.projectId,
+          threadId: identity.threadId,
+          requestId: crypto.randomUUID(),
+          ...selection,
+        },
+      });
+      if (live !== identity || closed || socket !== active.ws || !isPlainRecord(raw) ||
+          !Array.isArray(raw.projects) || !isPlainRecord(raw.library))
+        throw Error("Configuration unconfirmed");
+    },
+    async composerModels(projectId, serviceGeneration) {
+      const active = current && await current;
+      if (!active || closed || socket !== active.ws || !active.permitted("project.models"))
+        throw preDispatchError("Catalog unavailable");
+      resolveServiceGeneration(projectId, serviceGeneration);
+      // 分页摘要只有能力位，完整目录才有强度列表、不可用原因和权限能力。
+      const [full, summary] = await Promise.all([
+        active.rpc<RemoteProjectModelsResult>("project.models", {}, { context: { projectId } }),
+        pagedModels(active) ? modelsFor<RemoteProjectModelsPageResult>(active, projectId) : undefined,
+      ]);
+      const page = summary ?? full;
+      resolveServiceGeneration(projectId, serviceGeneration);
+      if (closed || active.ws !== socket || page.projectId !== projectId || full.projectId !== projectId ||
+          full.gatewayGeneration !== active.generation ||
+          (page.serviceGeneration && page.serviceGeneration !== serviceGeneration) ||
+          (full.serviceGeneration && full.serviceGeneration !== serviceGeneration))
+        throw Error("Catalog changed");
+      if (!full.serviceGeneration) {
+        // 持久目录的 available 描述模型本身。没有实时租约时不授予会话能力，选择后另验实时目录。
+        if (!selected || live || selected.projectId !== projectId || selected.serviceGeneration !== serviceGeneration)
+          throw Error("Catalog changed");
+        return { ...full, features: undefined };
+      }
+      if (!("catalogRevision" in page)) return full;
+      const flags = new Map(page.models.map(m => [JSON.stringify([m.provider, m.id]), m.supportedParams]));
+      return {
+        ...full,
+        models: full.models.map(m => ({
+          ...m,
+          supportedParams: flags.get(JSON.stringify([m.providerId, m.modelId])),
+        })),
+      };
+    },
     request: (method, params) => scoped(false, method, params),
-    command: (method, params) => scoped(true, method, params),
+    // 审批必须经过绑定当前订阅、审阅令牌及授权范围的 SessionActions。
+    command: (method, params) =>
+      method === "interaction.respond"
+        ? Promise.reject(preDispatchError("Use session actions"))
+        : scoped(true, method, params),
     actions: (identity) =>
       sessionActions(
         identity,
@@ -418,10 +2232,34 @@ export function createOrdinaryHostWsAdapter(
       shellListener = listener;
       await ready();
     },
-    async openThread(projectId, threadId) {
+    async openThread(projectId, threadId, expectedServiceGeneration) {
       const token = ++selection;
-      const { rpc, writable, generation, connectionId, ws, permitted, methods } = await ready();
+      const {
+        rpc,
+        writable,
+        generation,
+        connectionId,
+        ws,
+        permitted,
+        methods,
+        negotiatedCapabilities,
+      } = await ready();
       if (token !== selection) throw Error("Session changed");
+      const closeOpenedSubscription = (subId: string | undefined, svcGen: string | undefined) => {
+        if (!closed && ws === socket && subId && svcGen) {
+          void rpc(
+            "subscription.close",
+            { subscriptionId: subId },
+            { context: { projectId, serviceGeneration: svcGen } },
+          ).catch(() => {});
+        }
+      };
+      if (expectedServiceGeneration !== undefined) {
+        const currentLiveGen = authoritativeShellGenerations.get(projectId);
+        if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
+          throw Error("Project serviceGeneration mismatch");
+        }
+      }
       detach();
       const previous = selected;
       selected = live = undefined;
@@ -437,12 +2275,48 @@ export function createOrdinaryHostWsAdapter(
           },
         );
         if (token !== selection || ws !== socket) throw Error("Session changed");
+        if (expectedServiceGeneration !== undefined) {
+          const currentLiveGen = authoritativeShellGenerations.get(projectId);
+          if (!currentLiveGen || currentLiveGen !== expectedServiceGeneration) {
+            throw Error("Project serviceGeneration mismatch");
+          }
+        }
       }
       const { snapshot, access, ...identity } = await rpc<OpenResult>(
         "session.open",
-        { threadId, view: "conversation", mode: "auto" },
-        { context: { projectId } },
-      );
+        { threadId, view: "conversation", mode: expectedServiceGeneration ? "live" : "auto" },
+        {
+          context: {
+            projectId,
+            ...(expectedServiceGeneration !== undefined
+              ? { serviceGeneration: expectedServiceGeneration }
+              : {}),
+          },
+        },
+      ).catch((error) => {
+        if (
+          !negotiatedCapabilities.includes("persistedHistoryV1") &&
+          error?.code === "CORE_UNAVAILABLE"
+        )
+          throw Error("PERSISTED_HISTORY_NOT_NEGOTIATED");
+        throw error;
+      });
+      if (access?.kind === "persisted" && !negotiatedCapabilities.includes("persistedHistoryV1")) {
+        closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
+        throw Error("PERSISTED_HISTORY_NOT_NEGOTIATED");
+      }
+      // 响应返回后必须同时对比预期代际与最新 shell 权威代际表，防止在途换代/移除期间迟到响应覆盖或静默打开旧代会话。
+      if (expectedServiceGeneration !== undefined) {
+        const latestAuthGen = authoritativeShellGenerations.get(projectId);
+        if (
+          identity.serviceGeneration !== expectedServiceGeneration ||
+          !latestAuthGen ||
+          latestAuthGen !== expectedServiceGeneration
+        ) {
+          closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
+          throw Error("Project serviceGeneration mismatch");
+        }
+      }
       if (
         closed ||
         ws !== socket ||
@@ -454,8 +2328,10 @@ export function createOrdinaryHostWsAdapter(
         identity.gatewayGeneration !== generation ||
         identity.projectId !== projectId ||
         identity.threadId !== threadId
-      )
+      ) {
+        closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
         throw Error("Foreign session snapshot");
+      }
       selected = identity;
       live = access && access.kind !== "live" ? undefined : identity;
       if (
@@ -503,15 +2379,30 @@ export function createOrdinaryHostWsAdapter(
           identity.serviceGeneration,
           threadId,
         ]);
+        const browserInteractiveV1 = negotiatedCapabilities.includes("browserInteractiveV1");
+        const hostSupportsRecoveryAction =
+          browserInteractiveV1 ||
+          authority?.nativeDesktop === true ||
+          (isPlainRecord(shell?.snapshot) &&
+            isPlainRecord(shell.snapshot.browserProviderEffective));
+        const pendingCommand = pendingBrowserCommands.get(browserKey);
         browser = new Viewport(
           { ...context, threadId },
           request,
           undefined,
-          pages.get(browserKey),
+          pendingCommand ? { pages: [], pendingCommand } : undefined,
           methods.includes("browser.runtime.status"),
+          browserInteractiveV1,
+          { principal: owner, gatewayGeneration: generation },
+          hostSupportsRecoveryAction,
         );
       }
-      return { snapshot, writable, access: access ?? { kind: "live" }, identity };
+      return {
+        snapshot,
+        writable: writable && (live !== undefined || permitted("project.activate")),
+        access: access ?? { kind: "live" },
+        identity,
+      };
     },
     async sendTurn({
       requestId,
@@ -547,33 +2438,29 @@ export function createOrdinaryHostWsAdapter(
           message: "Reopen the conversation",
           noMutation: true,
         };
-      const context = { projectId, gatewayGeneration, serviceGeneration, grantRevision: 0 };
       try {
         return receipt(
-          await active.rpc<unknown>(
-            "session.send",
-            {
-              threadId,
-              text,
-              expectedConfigRevision,
-              attachments,
-              ...(expectedTurnId && { enqueue: true, expectedTurnId }),
-            },
-            { commandId: requestId, context },
-          ),
+          await submitTurn(active, live, requestId, {
+            threadId,
+            text,
+            expectedConfigRevision: expectedConfigRevision!,
+            attachments,
+            ...(expectedTurnId && { enqueue: true, expectedTurnId }),
+          }),
           requestId,
           projectId,
           threadId,
         );
       } catch (error) {
         const failure = error as { code?: string; submissionUnknown?: boolean; commandId?: string };
-        if (failure.code && failure.commandId === requestId && failure.submissionUnknown === false)
+        if (failure.code && failure.commandId === requestId && failure.submissionUnknown === false) {
           return {
             outcome: "rejected",
             code: failure.code,
             message: failure.code,
             noMutation: false,
           };
+        }
         throw error;
       }
     },
@@ -609,8 +2496,201 @@ export function createOrdinaryHostWsAdapter(
         listeners.delete(listener);
       };
     },
+    async watchThread(projectId, threadId, serviceGeneration) {
+      const active = await ready();
+      if (closed || socket !== active.ws) throw Error("Host unavailable");
+      if (!active.methods.includes("session.watch") || !active.methods.includes("subscription.close")) {
+        throw Error("session.watch unavailable");
+      }
+      const resolvedGeneration = resolveServiceGeneration(projectId, serviceGeneration);
+      if (!resolvedGeneration) {
+        throw Error("Service generation required for session.watch");
+      }
+      const watchKey = JSON.stringify([projectId, threadId]);
+      const token = (watchGenerations.get(watchKey) ?? 0) + 1;
+      watchGenerations.set(watchKey, token);
+      // 同一目标重订前先释放旧 watch 槽，避免重复占用 Host MAX_WATCHED 配额。
+      for (const [oldSubId, entry] of watched) {
+        if (entry.projectId === projectId && entry.threadId === threadId) {
+          watched.delete(oldSubId);
+          watchedListeners.delete(oldSubId);
+          void active
+            .rpc(
+              "subscription.close",
+              { subscriptionId: oldSubId },
+              {
+                context: {
+                  projectId: entry.projectId,
+                  serviceGeneration: entry.serviceGeneration,
+                },
+              },
+            )
+            .catch(() => {});
+        }
+      }
+      const { snapshot, access, ...identity } = await active.rpc<OpenResult>(
+        "session.watch",
+        { threadId, view: "conversation" },
+        { context: { projectId, serviceGeneration: resolvedGeneration } },
+      );
+      const stale =
+        closed ||
+        active.ws !== socket ||
+        watchGenerations.get(watchKey) !== token;
+      const validIdentity =
+        Boolean(identity.serviceGeneration) &&
+        Boolean(identity.subscriptionId) &&
+        (snapshot.thread as { id?: string } | undefined)?.id === threadId &&
+        identity.connectionId === active.connectionId &&
+        identity.gatewayGeneration === active.generation &&
+        identity.projectId === projectId &&
+        identity.threadId === threadId &&
+        identity.subscriptionId !== live?.subscriptionId;
+      if (stale || !validIdentity) {
+        // 过期或非法响应若已在 Host 侧占槽，立即显式关闭，防止泄漏 MAX_WATCHED 名额。
+        if (!closed && active.ws === socket && identity.subscriptionId && identity.subscriptionId !== live?.subscriptionId) {
+          void active
+            .rpc(
+              "subscription.close",
+              { subscriptionId: identity.subscriptionId },
+              {
+                context: {
+                  projectId: identity.projectId || projectId,
+                  serviceGeneration: identity.serviceGeneration || resolvedGeneration,
+                },
+              },
+            )
+            .catch(() => {});
+        }
+        throw Error(stale ? "Side session changed" : "Foreign watched session snapshot");
+      }
+      watched.set(identity.subscriptionId, identity);
+      const observedPolicy = extractSnapshotSidePolicy(snapshot);
+      if (observedPolicy) {
+        watchedPolicyByThread.set(
+          watchedPolicyKey(projectId, identity.serviceGeneration, threadId),
+          observedPolicy,
+        );
+      } else {
+        watchedPolicyByThread.delete(
+          watchedPolicyKey(projectId, identity.serviceGeneration, threadId),
+        );
+      }
+      return { snapshot, writable: active.writable, access: access ?? { kind: "live" }, identity };
+    },
+    async unwatchThread(target) {
+      const existing = watched.get(target.subscriptionId);
+      watched.delete(target.subscriptionId);
+      watchedListeners.delete(target.subscriptionId);
+      if (existing) {
+        const watchKey = JSON.stringify([existing.projectId, existing.threadId]);
+        watchGenerations.set(watchKey, (watchGenerations.get(watchKey) ?? 0) + 1);
+        watchedPolicyByThread.delete(
+          watchedPolicyKey(existing.projectId, existing.serviceGeneration, existing.threadId),
+        );
+      }
+      const active = current && (await current.catch(() => undefined));
+      if (!active || closed || socket !== active.ws) return;
+      await active
+        .rpc(
+          "subscription.close",
+          { subscriptionId: target.subscriptionId },
+          {
+            context: {
+              projectId: target.projectId,
+              serviceGeneration: target.serviceGeneration,
+            },
+          },
+        )
+        .catch(() => {});
+    },
+    onWatchedSessionEvent(subscriptionId, listener) {
+      let subs = watchedListeners.get(subscriptionId);
+      if (!subs) {
+        subs = new Set();
+        watchedListeners.set(subscriptionId, subs);
+      }
+      subs.add(listener);
+      return () => {
+        const currentSubs = watchedListeners.get(subscriptionId);
+        if (!currentSubs) return;
+        currentSubs.delete(listener);
+        if (currentSubs.size === 0) watchedListeners.delete(subscriptionId);
+      };
+    },
+    sideCapabilities(projectId, serviceGeneration) {
+      return readSideCapabilities(projectId, serviceGeneration);
+    },
+    async sideCommand<T>(params: SideCommandParams): Promise<T> {
+      const active = await ready().catch((err) => {
+        throw preDispatchError(err instanceof Error ? err.message : String(err));
+      });
+      if (closed || socket !== active.ws || !authority) {
+        throw preDispatchError("Host unavailable");
+      }
+      const canManage = authority.capabilities.canSideRead === true;
+      const canSubmit = active.scopes.includes("submit");
+      const req: Record<string, unknown> | undefined = isPlainRecord(params?.request)
+        ? (params.request as Record<string, unknown>)
+        : undefined;
+      const op = typeof req?.operation === "string" ? req.operation : "";
+      const recoverMethod = typeof req?.method === "string" ? req.method : undefined;
+      const resolvedGen =
+        typeof params?.projectId === "string"
+          ? resolveServiceGeneration(params.projectId, params.serviceGeneration)
+          : undefined;
+      const targetPolicy =
+        op === "send" &&
+        typeof params?.projectId === "string" &&
+        resolvedGen &&
+        typeof req?.threadId === "string"
+          ? watchedPolicyByThread.get(watchedPolicyKey(params.projectId, resolvedGen, req.threadId))
+          : undefined;
+      const requiresExecutable =
+        op === "create" ||
+        op === "close" ||
+        (op === "send" && targetPolicy === "sideExecutableV2") ||
+        (op === "recover" &&
+          (recoverMethod === "areal/side/create" || recoverMethod === "areal/side/close"));
+      let sideExecutableV2 =
+        typeof params?.projectId === "string" && resolvedGen
+          ? cachedSideExecutableV2(params.projectId, resolvedGen)
+          : undefined;
+      if (
+        requiresExecutable &&
+        sideExecutableV2 === undefined &&
+        typeof params?.projectId === "string"
+      ) {
+        const caps = await readSideCapabilities(params.projectId, resolvedGen);
+        sideExecutableV2 = caps.sideExecutableV2;
+      }
+      const wireParams = validateSideDesktopCommand(params, {
+        sideExecutableV2: sideExecutableV2 === true,
+        canManage,
+        canSubmit,
+        targetPolicy,
+      });
+      if (closed || socket !== active.ws) {
+        throw preDispatchError("Host disconnected");
+      }
+      const {operation, ...input} = wireParams.request;
+      const result = wireParams.command === "reconcile"
+        ? await active.rpc<T>("desktop.command", wireParams)
+        : await active.native.read<T>(`side.${operation}`, {...input,projectId:params.projectId});
+      if (closed || socket !== active.ws) throw Error("Host disconnected");
+      if (
+        wireParams.command === "reconcile" &&
+        typeof req?.requestId === "string" &&
+        typeof req?.threadId === "string"
+      ) {
+        return normalizeReconcileTurnStartOutcome(result, req.requestId, req.threadId) as T;
+      }
+      return result;
+    },
     close() {
       if (closed) return;
+      stopMonitor?.dispose();
+      stopMonitor = undefined;
       detach();
       if (socket && shell) {
         const release = (method: string, subscriptionId: string, context?: Fields) =>
@@ -625,21 +2705,43 @@ export function createOrdinaryHostWsAdapter(
               }),
             )
             .catch(() => {});
+        for (const entry of watched.values()) {
+          release("subscription.close", entry.subscriptionId, {
+            projectId: entry.projectId,
+            serviceGeneration: entry.serviceGeneration,
+          });
+        }
         if (live)
           release("subscription.close", live.subscriptionId, {
             projectId: live.projectId,
             serviceGeneration: live.serviceGeneration,
           });
+        if(authority?.nativeDesktop && authority.capabilities.readMethods?.includes("side.closeOwned")){
+          void socket.write(JSON.stringify({version:1,id:crypto.randomUUID(),method:"side.closeOwned",params:{expectedGeneration:shell.gatewayGeneration}})).catch(error=>options?.onNotice?.(String(error)));
+        }
         release("shell.unsubscribe", shell.subscriptionId);
       }
       closed = true;
       origin = null;
       selected = undefined;
       live = shell = authority = shellListener = undefined;
+      watched.clear();
+      watchedListeners.clear();
+      watchGenerations.clear();
+      watchedPolicyByThread.clear();
+      authoritativeShellGenerations.clear();
+      latestSideGenerationByProject.clear();
+      sideExecutableV2ByProject.clear();
       listeners.clear();
       disconnectListeners.clear();
+      releaseParent?.();
       void socket?.close().catch(() => {});
     },
+    onHostStopState(listener) {
+      stopListener = listener;
+      return () => { if (stopListener === listener) stopListener = undefined; };
+    },
+    restartHostWhenIdle,
   };
 }
 

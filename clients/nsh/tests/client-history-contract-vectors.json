@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "identity": {
+    "connectionId": "c",
+    "gatewayGeneration": "g",
+    "subscriptionId": "sub",
+    "projectId": "p",
+    "serviceGeneration": "svc",
+    "threadId": "thread",
+    "sequence": 1
+  },
+  "snapshot": {
+    "thread": {
+      "id": "thread",
+      "turns": [
+        { "id": "T2", "status": "completed", "items": [{ "id": "T2", "text": "T2" }] },
+        { "id": "T3", "status": "completed", "items": [{ "id": "T3", "text": "T3" }] }
+      ]
+    },
+    "history": { "snapshotId": "S1", "nextCursor": "C1", "complete": false }
+  },
+  "page": {
+    "data": [
+      {
+        "sourceThreadId": "thread",
+        "sourceTurnId": "T1",
+        "sourceItemId": "T1",
+        "sourceTurnStatus": "completed",
+        "turn": { "id": "T1", "status": "completed" },
+        "item": { "id": "T1", "text": "first" }
+      }
+    ],
+    "snapshotId": "S1",
+    "nextCursor": null,
+    "complete": true
+  },
+  "slide": {
+    "head": {
+      "thread": { "id": "thread", "desktop": { "interactions": [{ "id": "approval" }] } },
+      "history": { "snapshotId": "S1", "complete": false, "nextCursor": "C2" }
+    },
+    "order": ["T3", "T4"],
+    "turns": [
+      {
+        "id": "T4",
+        "head": { "id": "T4" },
+        "items": [{ "id": "T4", "value": { "id": "T4", "text": "new" } }],
+        "order": ["T4"]
+      }
+    ]
+  },
+  "projectedTurnIds": ["T1", "T2", "T3", "T4"],
+  "disjointOrder": ["T4"],
+  "refetch": {
+    "kind": "historyRefetchRequired",
+    "threadId": "thread",
+    "snapshotId": "S1",
+    "viewGeneration": 1,
+    "nextCursor": "C1"
+  }
+}

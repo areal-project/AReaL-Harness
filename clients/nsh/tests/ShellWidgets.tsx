@@ -2,8 +2,8 @@ import { Text, View, colorScheme, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { ResizablePanel, ResizablePanelGroup, Tree } from "nsh-longbridge";
 import { Notices, notify, RowMenu } from "../ui-kit/Workbench";
-import { ActionButton } from "../ui-kit/SurfacePrimitives";
-import { surfacePalette } from "../ui-kit/tokens";
+import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
+import { surfacePalette } from "../ui-kit/desktopTokens";
 
 function Widgets() {
   const width = signal(220);
@@ -41,11 +41,11 @@ function Widgets() {
         <ResizablePanel style={{ flex: 1 }}>
           {["first", "second"].map((id) => (
             <RowMenu
-              trigger={<ActionButton label={id} onPress={() => {}} />}
+              trigger={<SurfaceButton label={id} onPress={() => {}} />}
               items={[{ label: "Choose row", onSelect: () => chosen.set(id) }]}
             />
           ))}
-          <ActionButton label="Notify" onPress={() => notify("Saved")} />
+          <SurfaceButton label="Notify" onPress={() => notify("Saved")} />
           <Text style={{ color: surfacePalette(colorScheme()).text }}>
             {"Selected " + chosen()}
           </Text>

@@ -25,7 +25,23 @@ function Fixture() {
     sessionActions(
       owner,
       async <T,>() =>
-        ({ ...owner, view: "conversation", page: { complete: true, data: turns(0) } }) as T,
+        ({
+          ...owner,
+          view: "conversation",
+          page: {
+            snapshotId: "s",
+            complete: true,
+            nextCursor: null,
+            data: turns(0).map(({ items, ...turn }) => ({
+              sourceThreadId: owner.threadId,
+              sourceTurnId: turn.id,
+              sourceItemId: items[0].id,
+              sourceTurnStatus: turn.status,
+              turn,
+              item: items[0],
+            })),
+          },
+        }) as T,
       async () => {
         throw Error("write");
       },
@@ -35,6 +51,7 @@ function Fixture() {
     <View style={{ flex: 1 }}>
       <Text>{position()}</Text>
       <ChatFeature
+        demo={true}
         adapter={adapter}
         projectId="p"
         threadId="thread"

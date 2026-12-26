@@ -173,7 +173,7 @@ try {
     const bytes = await readFile(
       join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json"),
       "utf8",
-    ).catch(() => null);
+    ).catch(error => { if (error.code !== "ENOENT") throw error; });
     if (!bytes) return false;
     const identity = JSON.parse(bytes).identity;
     if (identity.pid !== hostProc.pid) return false;
@@ -309,6 +309,7 @@ try {
   } finally {
     model.closeAllConnections();
     if (model.listening) await new Promise((done) => model.close(done));
+    await promisify(execFile)("chmod", ["-R", "u+rwX", root]);
     await rm(root, { recursive: true, force: true });
   }
   console.log("Cleanup complete: isolated Host, Core and temporary directory removed.");

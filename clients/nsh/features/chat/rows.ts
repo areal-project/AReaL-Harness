@@ -1,44 +1,85 @@
+import {
+  groupTurnExecutionItems,
+  projectItem,
+  turnActivity,
+  turnFailure,
+  type ExecutionGroup,
+  type RowView,
+} from "./projection";
 import { MarkdownDocument } from "areal-nsh-native";
 import type { ReadonlyListSource } from "nsh";
-import type { TextViewDocument } from "nsh/base";
-import type { ReadingSnapshot, TimelineItem } from "./types";
+import { TextView, type TextViewDocument } from "nsh/base";
+import {
+  executionGroupSearchText,
+  formatDurationMs,
+  hasTurnActivityData,
+} from "./chatFormat";
+import { plainTextOfDocument, type Anchor } from "./readingAnchor";
+import type { ReadingSnapshot, TimelineItem, TimelineTurn } from "./types";
 
 export type Hit = { rowKey: string; revision: number; startUtf16: number; endUtf16: number };
-export type Anchor = { firstVisibleKey: string | null; offsetPt: number; atEnd: boolean };
+export type { Anchor };
 
-function content(item: TimelineItem) {
-  if (item.type === "userMessage" && Array.isArray(item.content)) {
-    return item.content.map((part) => part.text ?? part.name ?? part.type).join("\n");
+export type ExecutionGroupRowView = {
+  kind: "executionGroup";
+  group: ExecutionGroup;
+  text: string;
+};
+
+export type TurnFileSummaryRowView = {
+  kind: "turnFileSummary";
+  turnId: string;
+  filesEdited: number;
+  text: string;
+};
+
+export type TurnActivityRowView = {
+  kind: "turnActivity";
+  activity: ReturnType<typeof turnActivity>;
+  text: string;
+};
+
+export type TranscriptRowView =
+  | RowView
+  | ExecutionGroupRowView
+  | TurnFileSummaryRowView
+  | TurnActivityRowView;
+
+export function extractItemText(item: TimelineItem): string {
+  return projectItem(item, "").text;
+}
+
+function encodeItemSegment(type: string, itemId: string): string {
+  if (type === "turnFailure") return "failure";
+  if (type === "turnFileSummary") return "files";
+  if (type === "turnActivity") return "activity";
+  if (type === "executionGroup") return "group:" + encodeURIComponent(itemId);
+  if (itemId === "failure") return "%66ailure";
+  if (itemId === "files") return "%66iles";
+  if (itemId === "activity") return "%61ctivity";
+  if (itemId.startsWith("group:")) return "%67roup:" + encodeURIComponent(itemId.slice(6));
+  return encodeURIComponent(itemId);
+}
+
+function turnActivitySearchText(activity: ReturnType<typeof turnActivity>): string {
+  const parts: string[] = [];
+  if (activity.liveCompaction) parts.push("Compacting");
+  if (activity.retry) parts.push(`Retry ${activity.retry.attempt}`);
+  if (activity.retries.length) parts.push(`Retries ${activity.retries.length}`);
+  if (activity.compactions.length) parts.push(`Compactions ${activity.compactions.length}`);
+  if (activity.usage) {
+    parts.push(`${activity.usage.inputTokens + activity.usage.outputTokens} tokens`);
   }
-  if (item.type === "agentMessage" || item.type === "userMessage")
-    return item.text ?? item.preview ?? "";
-  const fields = item as TimelineItem & Record<string, unknown>;
-  return (
-    [
-      "tool",
-      "name",
-      "status",
-      "progress",
-      "summary",
-      "question",
-      "questions",
-      "text",
-      "output",
-      "execution",
-      "contentItems",
-      "error",
-    ]
-      .map((k) => fields[k])
-      .filter((v) => v != null)
-      .map((v) => (typeof v === "string" ? v : JSON.stringify(v)))
-      .join(" · ") || item.type
-  );
+  const dur = formatDurationMs(activity.durationMs);
+  if (dur) parts.push(dur);
+  return parts.join(" · ");
 }
 
 export class Row {
   readonly key: string;
   private parsed?: TextViewDocument;
   private parser?: MarkdownDocument;
+  private cachedSearchable?: string;
   constructor(
     readonly turnId: string,
     readonly itemId: string,
@@ -46,9 +87,12 @@ export class Row {
     readonly text: string,
     readonly rowKey: string,
     readonly revision: number,
+    readonly view: TranscriptRowView,
     previous?: Row,
+    readonly source?: TimelineItem,
+    readonly turn?: TimelineTurn,
   ) {
-    this.key = "chat.turn/" + encodeURIComponent(turnId) + "/" + encodeURIComponent(itemId);
+    this.key = "chat.turn/" + encodeURIComponent(turnId) + "/" + encodeItemSegment(type, itemId);
     if (previous?.parser && text.startsWith(previous.text)) {
       this.parser = previous.parser;
       this.parsed = this.parser.append(text.slice(previous.text.length));
@@ -61,6 +105,26 @@ export class Row {
     }
     return this.parsed;
   }
+  /** 返回与 `<TextView searchMatches>` UTF-16 偏移完全对齐的可搜索纯文本。 */
+  searchableText(): string {
+    if (this.cachedSearchable !== undefined) return this.cachedSearchable;
+    if (this.type !== "agentMessage") {
+      this.cachedSearchable = this.text;
+      return this.cachedSearchable;
+    }
+    const doc = this.document();
+    try {
+      const nativePlain = TextView.plainText(doc);
+      if (typeof nativePlain === "string" && (nativePlain.length > 0 || this.text.trim() === "")) {
+        this.cachedSearchable = nativePlain;
+        return this.cachedSearchable;
+      }
+    } catch {
+      // 无头或降级环境使用纯 TS 文档纯文本提取器。
+    }
+    this.cachedSearchable = plainTextOfDocument(doc);
+    return this.cachedSearchable;
+  }
 }
 
 export class Rows implements ReadonlyListSource<Row> {
@@ -69,21 +133,199 @@ export class Rows implements ReadonlyListSource<Row> {
   readonly generation: number;
   constructor(snapshot: ReadingSnapshot, previous?: Rows) {
     this.generation = snapshot.generation ?? 0;
-    for (const turn of snapshot.turns)
-      for (const item of turn.items) {
-        const key = JSON.stringify([snapshot.threadId, turn.id, item.id]);
-        const old =
-          previous?.generation === this.generation
-            ? previous.rows[previous.index.get(key) ?? -1]
-            : undefined;
-        const text = content(item);
-        this.index.set(key, this.rows.length);
-        this.rows.push(
-          old && old.text === text && old.type === item.type
-            ? old
-            : new Row(turn.id, item.id, item.type, text, key, (old?.revision ?? 0) + 1, old),
+    const append = (
+      turn: TimelineTurn,
+      itemId: string,
+      type: string,
+      view: TranscriptRowView,
+      key: string,
+      source?: TimelineItem,
+      attachTurn?: TimelineTurn,
+    ) => {
+      const text = view.text;
+      const old =
+        previous?.generation === this.generation
+          ? previous.rows[previous.index.get(key) ?? -1]
+          : undefined;
+      this.index.set(key, this.rows.length);
+      const reusable =
+        old &&
+        old.text === text &&
+        old.type === type &&
+        (type === "agentMessage" ||
+          (source && old.source === source) ||
+          (type === "userMessage" && !source?.content && !old.source?.content) ||
+          (attachTurn && old.turn === attachTurn) ||
+          JSON.stringify(old.view) === JSON.stringify(view));
+      this.rows.push(
+        reusable
+          ? old
+          : new Row(
+              turn.id,
+              itemId,
+              type,
+              text,
+              key,
+              (old?.revision ?? 0) + 1,
+              view,
+              old,
+              source,
+              attachTurn,
+            ),
+      );
+    };
+
+    for (const turn of snapshot.turns) {
+      let hasToolCalls = false;
+      for (let i = 0; i < turn.items.length; i++) {
+        const it = turn.items[i];
+        if ((it.originalType ?? it.type) === "dynamicToolCall") {
+          hasToolCalls = true;
+          break;
+        }
+      }
+
+      let hasEditedFiles = false;
+      let filesEditedCount = 0;
+
+      if (!hasToolCalls) {
+        // 纯文本轮次零额外分配快路径，保障 1,500 轮 / 64 KiB 追加性能不退化。
+        for (const item of turn.items) {
+          if (item.type === "modelContext") continue;
+          const key = JSON.stringify([snapshot.threadId, turn.id, item.id]);
+          append(
+            turn,
+            item.id,
+            item.originalType ?? item.type,
+            projectItem(item, turn.id),
+            key,
+            item,
+          );
+        }
+      } else {
+        const groups = groupTurnExecutionItems(turn.items);
+        const groupByFirstId = new Map<string, ExecutionGroup>();
+        const consumedIds = new Set<string>();
+        for (const group of groups) {
+          if (group.filesEdited > 0) {
+            hasEditedFiles = true;
+            filesEditedCount += group.filesEdited;
+          }
+          for (const t of group.tools) {
+            if (
+              t.category === "fileEdit" &&
+              t.status === "completed" &&
+              t.success !== false &&
+              !["denied", "failed", "unknown", "rejected"].includes(t.execution?.outcome ?? "")
+            ) {
+              hasEditedFiles = true;
+            }
+          }
+          const first = group.items[0];
+          if (first) groupByFirstId.set(first.id, group);
+          for (const member of group.items) {
+            consumedIds.add(member.id);
+            const memberRecords =
+              member.processRecords ??
+              (typeof member.preview === "object" ? member.preview?.processRecords : undefined);
+            for (const rec of memberRecords ?? []) {
+              consumedIds.add(rec.id);
+            }
+          }
+        }
+
+        for (const item of turn.items) {
+          const itemKind = item.originalType ?? item.type;
+          if (itemKind === "reasoning") {
+            const key = JSON.stringify([snapshot.threadId, turn.id, item.id]);
+            append(turn, item.id, "reasoning", projectItem(item, turn.id), key, item);
+            continue;
+          }
+          const group = groupByFirstId.get(item.id);
+          if (group) {
+            if (group.collapsible) {
+              // 使用与 Rust find.rs 严格对齐的 3 段索引键 [threadId, turnId, itemId]，确保折叠组内命中可直接定位。
+              const syntheticItemId = "__group:" + group.id;
+              const key = JSON.stringify([snapshot.threadId, turn.id, syntheticItemId]);
+              append(
+                turn,
+                syntheticItemId,
+                "executionGroup",
+                {
+                  kind: "executionGroup",
+                  group,
+                  text: executionGroupSearchText(group),
+                },
+                key,
+              );
+            } else {
+              for (const member of group.items) {
+                const key = JSON.stringify([snapshot.threadId, turn.id, member.id]);
+                append(
+                  turn,
+                  member.id,
+                  member.originalType ?? member.type,
+                  projectItem(member, turn.id),
+                  key,
+                  member,
+                );
+              }
+            }
+            continue;
+          }
+          if (consumedIds.has(item.id) || item.type === "modelContext") {
+            continue;
+          }
+          const key = JSON.stringify([snapshot.threadId, turn.id, item.id]);
+          append(turn, item.id, itemKind, projectItem(item, turn.id), key, item);
+        }
+      }
+
+      if (turn.status === "completed" && hasEditedFiles) {
+        const key = JSON.stringify([snapshot.threadId, turn.id, "__files"]);
+        append(
+          turn,
+          "__files",
+          "turnFileSummary",
+          {
+            kind: "turnFileSummary",
+            turnId: turn.id,
+            filesEdited: filesEditedCount,
+            text:
+              filesEditedCount === 1
+                ? "1 file changed"
+                : filesEditedCount > 1
+                  ? `${filesEditedCount} files changed`
+                  : "Changed files",
+          },
+          key,
         );
       }
+
+      if (turn.status === "failed") {
+        // 空 item ID 不属于合法历史条目，用它保留独立的终态行身份。
+        const key = JSON.stringify([snapshot.threadId, turn.id, ""]);
+        if (!this.index.has(key)) {
+          append(turn, "", "turnFailure", turnFailure(turn), key, undefined, turn);
+        }
+      } else if (hasTurnActivityData(turn)) {
+        const activity = turnActivity(turn);
+        const key = JSON.stringify([snapshot.threadId, turn.id, "__activity"]);
+        append(
+          turn,
+          "__activity",
+          "turnActivity",
+          {
+            kind: "turnActivity",
+            activity,
+            text: turnActivitySearchText(activity),
+          },
+          key,
+          undefined,
+          turn,
+        );
+      }
+    }
   }
   get length() {
     return this.rows.length;

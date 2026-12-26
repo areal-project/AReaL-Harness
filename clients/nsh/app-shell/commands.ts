@@ -3,6 +3,8 @@ import type { Mutation } from "../features/sidebar/Sidebar";
 import type { Target, WorkbenchHost } from "./contracts";
 
 type Receipt = {
+  commandId?: string;
+  projectId?: string;
   admissionState: string;
   submissionUnknown?: boolean;
   threadId?: string;
@@ -14,8 +16,15 @@ export function commands(
   select: (target: Target) => void,
   report: (message: string) => void,
 ) {
-  let pending: { confirm: () => boolean; epoch: number } | undefined;
+  type Pending = {
+    confirm: () => boolean;
+    epoch: number;
+    creating?: boolean;
+    recover?: () => Promise<void>;
+  };
+  let pending: Pending | undefined;
   let revision = 0;
+  let diagnostic: { stage: string; method: string; generation?: string; code: string } | undefined;
   function settle(message = "") {
     pending = undefined;
     report(message);
@@ -23,8 +32,9 @@ export function commands(
   function check() {
     if (pending && pending.epoch < revision && pending.confirm()) settle();
   }
-  async function run(group: Group, change?: Mutation) {
-    if (pending || !host.command) return;
+  async function run(group: Group, change?: Mutation, options?: { shouldSelect?: () => boolean }) {
+    if (pending) return change ? undefined : pending.recover?.();
+    if (!host.command) return;
     const { projectId, alias, serviceGeneration } = group.project;
     const row = change?.row;
     if (row && locate(groups(), row.target) !== row) return;
@@ -39,12 +49,136 @@ export function commands(
           ...(change.operation === "orderSidebarThread" ? { before: change.before } : {}),
         }
       : {};
-    const token = { confirm: (): boolean => false, epoch: revision };
+    const token: Pending = { confirm: (): boolean => false, epoch: revision };
     pending = token;
     report("Waiting for confirmation…");
+    if (!change) {
+      token.creating = true;
+      const commandId = crypto.randomUUID();
+      const owner = host.authority?.();
+      let reading = false;
+      let generation = serviceGeneration;
+      diagnostic = undefined;
+      function record(stage: string, method: string, error: unknown) {
+        if (pending !== token) return;
+        const code = (error as { code?: unknown })?.code;
+        diagnostic = {
+          stage,
+          method,
+          generation:
+            generation && /^[a-zA-Z0-9_-]{1,64}$/.test(generation) ? generation : undefined,
+          code: typeof code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "UNKNOWN",
+        };
+      }
+      async function refreshCreated() {
+        try {
+          await host.refreshShell?.();
+        } catch (error) {
+          if (pending !== token) return;
+          record("refresh", "shell.subscribe", error);
+          report("Created · click New to refresh");
+        }
+      }
+      function accept(result: Receipt) {
+        if (
+          pending !== token ||
+          !result ||
+          (result.projectId && result.projectId !== projectId) ||
+          (result.commandId && result.commandId !== commandId)
+        )
+          return false;
+        if (result.admissionState === "rejected" && !result.submissionUnknown) {
+          settle("Request declined");
+          return true;
+        }
+        const threadId =
+          result.threadId ?? result.receipt?.threadId ?? result.receipt?.result?.threadId;
+        if (result.admissionState !== "accepted" || result.submissionUnknown || !threadId)
+          return false;
+        token.confirm = () => {
+          if (!locate(groups(), { projectId, threadId })) return false;
+          // 保留原 commandId 创建结算，仅当发起新建时的导航纪元仍有效时才自动选中，避免迟到结果关闭较新的槽或劫持切换。
+          if (!options?.shouldSelect || options.shouldSelect()) {
+            select({ projectId, threadId });
+          }
+          return true;
+        };
+        token.recover = refreshCreated;
+        check();
+        return true;
+      }
+      if (!generation && host.activateProject) {
+        try {
+          const activated = await host.activateProject(projectId);
+          if (pending !== token) return;
+          generation = activated.serviceGeneration;
+          if (
+            host.connectionIdentity?.()?.connectionId !== activated.connectionId ||
+            groups().find((g) => g.project.projectId === projectId)?.project.serviceGeneration !==
+              generation
+          )
+            throw Error("RESYNC_REQUIRED");
+        } catch (error) {
+          record("activate", "project.activate", error);
+          if (pending === token) settle("Not sent · project.activate/RESYNC_REQUIRED");
+          return;
+        }
+      }
+      token.epoch = revision;
+      const recover = async () => {
+        const now = host.authority?.();
+        if (
+          reading ||
+          pending !== token ||
+          !host.readFrozenReceipt ||
+          now?.hostId !== owner?.hostId ||
+          now?.principal !== owner?.principal
+        )
+          return;
+        reading = true;
+        try {
+          const result = (await host.readFrozenReceipt(projectId, commandId)) as Receipt;
+          if (result?.commandId === commandId && accept(result) && pending === token)
+            await token.recover?.();
+        } catch (error) {
+          record("receipt", "command.read", error);
+          // 无法核对时只保留原操作，下一次点击或重连只查回执。
+        } finally {
+          reading = false;
+        }
+      };
+      let result: Receipt | undefined;
+      try {
+        result = await host.command<Receipt>(method, {
+          projectId,
+          serviceGeneration: generation,
+          commandId,
+        });
+      } catch (error) {
+        if (pending !== token) return;
+        record("admission", method, error);
+        const failure = error as {
+          commandId?: string;
+          notDispatched?: boolean;
+          submissionUnknown?: boolean;
+        };
+        if (failure?.notDispatched) return settle("Not sent · session.create/RESYNC_REQUIRED");
+        if (failure?.submissionUnknown === false && failure.commandId === commandId)
+          return settle("Request declined");
+      }
+      if (pending !== token) return;
+      if (result && accept(result)) {
+        if (pending === token) await token.recover?.();
+        return;
+      }
+      if (result) record("admission", method, result);
+      token.recover = recover;
+      report("Outcome unknown · click New to check receipt");
+      return recover();
+    }
     try {
       const result = await host.command<Receipt>(method, {
-        projectId: change ? (alias?.projectId ?? projectId) : projectId,
+        projectId: alias?.projectId ?? projectId,
         serviceGeneration,
         ...fields,
       });
@@ -54,14 +188,7 @@ export function commands(
         report("Outcome unknown · check before retrying");
         return;
       }
-      const threadId =
-        result.threadId ?? result.receipt?.threadId ?? result.receipt?.result?.threadId;
       token.confirm = () => {
-        if (!change) {
-          if (!threadId || !locate(groups(), { projectId, threadId })) return false;
-          select({ projectId, threadId });
-          return true;
-        }
         const next = locate(groups(), change.row.target);
         if (!next) return false;
         if (manage) return next.archived === (change.operation === "archive");
@@ -84,12 +211,16 @@ export function commands(
   }
   return {
     run,
+    lastCreateDiagnostic: () => diagnostic,
     updated() {
       revision++;
       check();
     },
+    reconnected() {
+      void pending?.recover?.();
+    },
     reset() {
-      settle();
+      if (!pending?.recover && !pending?.creating) settle();
     },
   };
 }

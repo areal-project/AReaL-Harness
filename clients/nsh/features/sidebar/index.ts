@@ -1,4 +1,6 @@
+import { tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
+import { computeProjectLabels, isTemporaryProjectLeaf } from "./projectLabels";
 export type Target = { projectId: string; threadId: string };
 export const keyOf = (target: Target) => JSON.stringify([target.projectId, target.threadId]);
 
@@ -17,9 +19,11 @@ export type ShellProjectRow = {
   projectId: string;
   name?: string;
   workspace?: string;
+  state?: string;
   serviceGeneration?: string;
+  scheduleActivationSuppressed?: boolean;
   alias?: { sourceId: string; projectId: string };
-  summaries?: { items?: Summary[] };
+  summaries?: { state?: string; items?: Summary[] };
 };
 export type Navigation = {
   sourceId: string;
@@ -28,6 +32,7 @@ export type Navigation = {
   sidebarThreadOrder?: string[];
   projectOrder?: string[];
   preferences?: { sidebarSort?: Sort; sidebarSortProjects?: Sort };
+  settings?: Record<string, unknown>;
 };
 export type Sort = "manual" | "updated_at" | "priority";
 
@@ -46,12 +51,28 @@ export function navigationAfter(
 }
 
 export function projectIndex(projects: ShellProjectRow[], navigation: Navigation[]) {
-  return projects
+  const labelOwners = projects.map((project) => {
+    const ownerId = project.alias?.projectId ?? project.projectId;
+    const nav = navigation.find((n) => n.sourceId === project.alias?.sourceId);
+    const meta = nav?.projects?.[ownerId];
+    return {
+      id: ownerId,
+      root: project.workspace,
+      name: project.name,
+      title: meta?.name,
+    };
+  });
+  const labels = computeProjectLabels(labelOwners);
+  const groups = projects
     .map((project) => {
       const owner = { id: project.alias?.projectId ?? project.projectId };
       const nav = navigation.find((n) => n.sourceId === project.alias?.sourceId);
       const meta = nav?.projects?.[owner.id];
-      const name = meta?.name || project.name || project.workspace?.split("/").pop() || owner.id;
+      const name =
+        labels.get(owner.id) || meta?.name || project.name || project.workspace?.split("/").pop() || owner.id;
+      const temporary =
+        !meta?.name &&
+        (isTemporaryProjectLeaf(project.workspace) || isTemporaryProjectLeaf(project.name));
       const order = new Map(nav?.sidebarThreadOrder?.map((key, i) => [key, i]));
       const rank = new Map(meta?.threadOrder?.map((key, i) => [key, i]));
       const rows = (project.summaries?.items ?? [])
@@ -60,7 +81,8 @@ export function projectIndex(projects: ShellProjectRow[], navigation: Navigation
           const target = { projectId: project.projectId, threadId: summary.id };
           const key = owner.id + ":" + summary.id;
           const info = nav?.threads?.[key];
-          const title = info?.title || summary.name || summary.preview || summary.id;
+          const title =
+            info?.title?.trim() || summary.name?.trim() || summary.preview?.trim() || tr("New conversation");
           return {
             target,
             id: keyOf(target),
@@ -83,6 +105,7 @@ export function projectIndex(projects: ShellProjectRow[], navigation: Navigation
       const position = nav?.projectOrder?.indexOf(owner.id) ?? -1;
       return {
         project,
+        temporary,
         name,
         rows,
         hidden: meta?.hidden,
@@ -92,6 +115,7 @@ export function projectIndex(projects: ShellProjectRow[], navigation: Navigation
       };
     })
     .sort((a, b) => a.position - b.position);
+  return groups;
 }
 export type Group = ReturnType<typeof projectIndex>[number];
 export type Row = Group["rows"][number];

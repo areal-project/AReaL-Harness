@@ -1,20 +1,25 @@
 //! `areal-nsh-native`：连接 NSH TSX 与纯 Rust 共享内核 `areal-client-core` 的薄绑定层。
-//! 不持有任何 Electron/Host 原生前端租约，只通过同用户控制连接发现端点，持有独立设备密钥。
+//! 本地控制连接持有原生父身份，窗口只使用单次票据。
 
-use areal_client_core::{
-    HistoryPageResponse, ReceiptOutcome, SessionAccess, SessionClientCore, SessionEvent,
-    SessionFreshness, ShellDelta, ShellSubscriptionIdentity, ShellView, SubmissionLedger,
-    SubscriptionIdentity,
-};
+use areal_client_core::{ReceiptOutcome, SessionClientCore, SessionFreshness};
+mod projection;
 use areal_client_core::{command, find, recovery, sidebar};
 use nsh_base::text_view::{Document, MarkdownStream, Parser};
 use nsh_core::prelude::*;
+use projection::Projection;
 use serde_json::{Value, json};
+mod assets;
 mod auth;
 mod browser;
+mod mode_a;
+mod stream;
+mod updater;
 mod uploads;
 fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
     serde_json::from_str(raw).map_err(|_| "Invalid bridge input".into())
+}
+fn encode<T: serde::Serialize>(value: &T) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| e.to_string())
 }
 
 // 多选对话框取消时返回空列表，桥接层沿用空值，避免触发上传。
@@ -29,6 +34,12 @@ pub struct MarkdownDocument {
     stream: MarkdownStream,
     text: String,
 }
+impl Default for MarkdownDocument {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[class]
 impl MarkdownDocument {
     /// 创建空文档。
@@ -54,13 +65,20 @@ impl MarkdownDocument {
 fn native(registry: &mut Registry) {
     registry.class::<SessionBridge>();
     registry.class::<MarkdownDocument>();
+    registry.class::<mode_a::ModeAWindow>();
 }
 
 /// 暴露给 NSH TSX 的纯状态机桥接类，内部委托给 `areal_client_core::SessionClientCore`。
 #[class]
 pub struct SessionBridge {
-    core: SessionClientCore,
+    core: Projection,
     index: find::ThreadIndex,
+}
+
+impl Default for SessionBridge {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[class]
@@ -68,7 +86,7 @@ impl SessionBridge {
     /// 创建一个空的会话状态机实例。
     pub fn new() -> Self {
         Self {
-            core: SessionClientCore::new(),
+            core: Projection::default(),
             index: Default::default(),
         }
     }
@@ -80,33 +98,68 @@ impl SessionBridge {
         access_json: String,
         snapshot_json: String,
     ) -> Result<(), String> {
-        let identity: SubscriptionIdentity =
-            serde_json::from_str(&identity_json).map_err(|e| format!("invalid identity: {e}"))?;
-        let access: SessionAccess =
-            serde_json::from_str(&access_json).map_err(|e| format!("invalid access: {e}"))?;
-        let snapshot: serde_json::Value =
-            serde_json::from_str(&snapshot_json).map_err(|e| format!("invalid snapshot: {e}"))?;
-        self.core.install_session(identity, access, snapshot);
+        self.core.install_session(
+            parse(&identity_json)?,
+            parse(&access_json)?,
+            parse(&snapshot_json)?,
+        );
         Ok(())
     }
 
     /// 合入 Host 推送的 `session.updated` / `session.invalidated` 事件，返回声明式副作用 JSON。
     pub fn apply_event(&mut self, event_json: String) -> Result<String, String> {
-        let event: SessionEvent =
-            serde_json::from_str(&event_json).map_err(|e| format!("invalid event: {e}"))?;
-        let effects = self.core.apply_event(event);
-        serde_json::to_string(&effects).map_err(|e| e.to_string())
+        encode(&self.core.apply_event(parse(&event_json)?))
+    }
+
+    /// 读取当前历史游标与本地代次。
+    #[getter]
+    pub fn history_state_json(&self) -> String {
+        stream::state(&self.core).to_string()
+    }
+
+    /// 安装订阅行基线。
+    pub fn install_commit_rows(&mut self, generation: u32, rows: String) -> Result<(), String> {
+        self.core
+            .install_commit_rows(generation.into(), parse(&rows)?)
+            .map_err(str::to_owned)
+    }
+
+    /// 翻页后按当前序号同步行键。
+    pub fn reconcile_commit_rows(&mut self, generation: u32, rows: String) -> Result<(), String> {
+        self.core
+            .reconcile_commit_rows(generation.into(), parse(&rows)?)
+            .map_err(str::to_owned)
+    }
+
+    /// 按代次和序号入队，返回需立即发布的批次。
+    pub fn enqueue_commit(&mut self, delta: String) -> Result<String, String> {
+        Ok(json!(self.core.enqueue_commit(parse(&delta)?)?).to_string())
+    }
+
+    /// 定时器只可冲刷本代。
+    pub fn flush_commits(&mut self, generation: u32) -> Result<String, String> {
+        Ok(json!(self.core.flush_commits(generation.into())?).to_string())
+    }
+
+    /// 原子应用事件并生成投影增量。
+    pub fn apply_stream_event(&mut self, event: String) -> Result<String, String> {
+        stream::apply(&mut self.core, parse(&event)?)
+    }
+
+    /// 按原请求代次校验并接续历史条目正文。
+    pub fn apply_history_fragment(&mut self, request: String, page: String) -> Result<(), String> {
+        self.core
+            .apply_history_fragment(&parse(&request)?, parse(&page)?)
+            .map_err(str::to_owned)
     }
 
     /// 校验并前置合入历史分页响应。
     pub fn apply_history_page(&mut self, page_json: String) -> Result<String, String> {
-        let page: HistoryPageResponse =
-            serde_json::from_str(&page_json).map_err(|e| format!("invalid history page: {e}"))?;
         let effects = self
             .core
-            .apply_history_page(page)
+            .apply_history_page(parse(&page_json)?)
             .map_err(|e| e.to_owned())?;
-        serde_json::to_string(&effects).map_err(|e| e.to_string())
+        encode(&effects)
     }
 
     /// 登记一次逻辑发送，重复 `request_id` 返回 `false`。
@@ -123,14 +176,12 @@ impl SessionBridge {
 
     /// 传输断开：将所有在途提交收敛为 `UNKNOWN`，不发出任何自动重发副作用。
     pub fn on_transport_lost(&mut self, reason: String) -> Result<String, String> {
-        let effects = self.core.on_transport_lost(reason);
-        serde_json::to_string(&effects).map_err(|e| e.to_string())
+        encode(&self.core.on_transport_lost(reason))
     }
 
     /// 重连后为全部 `UNKNOWN` 提交生成只读回执核查副作用。
     pub fn on_connected(&self) -> Result<String, String> {
-        let effects = self.core.on_connected();
-        serde_json::to_string(&effects).map_err(|e| e.to_string())
+        encode(&self.core.on_connected())
     }
 
     /// 用 Host 权威回执结算原提交；若用户已继续编辑草稿则不触发误清草稿。
@@ -140,26 +191,22 @@ impl SessionBridge {
         outcome_json: String,
         current_draft_revision: u32,
     ) -> Result<String, String> {
-        let outcome: ReceiptOutcome =
-            serde_json::from_str(&outcome_json).map_err(|e| format!("invalid outcome: {e}"))?;
-        let effects = self.core.settle_submission_receipt(
+        encode(&self.core.settle_submission_receipt(
             &request_id,
-            outcome,
+            parse(&outcome_json)?,
             u64::from(current_draft_revision),
-        );
-        serde_json::to_string(&effects).map_err(|e| e.to_string())
+        ))
     }
 
     /// 导出可持久化的提交账本 JSON（用于客户端重启恢复）。
     pub fn export_ledger_json(&self) -> Result<String, String> {
-        serde_json::to_string(&self.core.submissions).map_err(|e| e.to_string())
+        encode(&self.core.submissions)
     }
 
     /// 模拟或执行重启恢复：还原账本并将残留 `InFlight` 收敛为 `UNKNOWN`。
     pub fn restore_ledger_json(&mut self, ledger_json: String) -> Result<(), String> {
-        let ledger: SubmissionLedger =
-            serde_json::from_str(&ledger_json).map_err(|e| format!("invalid ledger: {e}"))?;
-        self.core.submissions = SessionClientCore::restore_with_ledger(ledger).submissions;
+        self.core.submissions =
+            SessionClientCore::restore_with_ledger(parse(&ledger_json)?).submissions;
         Ok(())
     }
 
@@ -167,9 +214,8 @@ impl SessionBridge {
     #[getter]
     pub fn snapshot_json(&self) -> String {
         self.core
-            .session
-            .as_ref()
-            .and_then(|s| serde_json::to_string(&s.snapshot).ok())
+            .projected_snapshot()
+            .and_then(|s| encode(&s).ok())
             .unwrap_or_else(|| "null".to_owned())
     }
 
@@ -195,13 +241,9 @@ impl SessionBridge {
         identity_json: String,
         view_json: String,
     ) -> Result<(), String> {
-        let identity: ShellSubscriptionIdentity = serde_json::from_str(&identity_json)
-            .map_err(|e| format!("invalid shell identity: {e}"))?;
-        let view: ShellView =
-            serde_json::from_str(&view_json).map_err(|e| format!("invalid shell view: {e}"))?;
         self.core
             .shell
-            .install_snapshot(identity, view)
+            .install_snapshot(parse(&identity_json)?, parse(&view_json)?)
             .map_err(|e| e.to_string())
     }
 
@@ -211,13 +253,9 @@ impl SessionBridge {
         identity_json: String,
         delta_json: String,
     ) -> Result<bool, String> {
-        let identity: ShellSubscriptionIdentity = serde_json::from_str(&identity_json)
-            .map_err(|e| format!("invalid shell identity: {e}"))?;
-        let delta: ShellDelta =
-            serde_json::from_str(&delta_json).map_err(|e| format!("invalid shell delta: {e}"))?;
         self.core
             .shell
-            .apply_delta(identity, delta)
+            .apply_delta(parse(&identity_json)?, parse(&delta_json)?)
             .map_err(|e| e.to_string())
     }
 
@@ -228,7 +266,7 @@ impl SessionBridge {
             .shell
             .view
             .as_ref()
-            .and_then(|view| serde_json::to_string(&view.projects).ok())
+            .and_then(|v| encode(&v.projects).ok())
             .unwrap_or_else(|| "[]".to_owned())
     }
 
@@ -263,14 +301,64 @@ impl SessionBridge {
         Ok(raw)
     }
 
-    /// 后台核验本代 JPEG，像素由调用方按订阅生命周期持有。
+    /// 后台核验本代 JPEG/PNG，返回含 CSS viewport 的帧头，像素由调用方按订阅生命周期持有。
     pub async fn browser_frame(bytes: Vec<u8>, subscription: String, last: f64) -> Option<String> {
         browser::frame(bytes, subscription, last).await
     }
 
-    /// 发现同用户 Host，返回待批准请求或本次连接的单次票据。
+    /// 仅允许本机设置控制请求，不回传包含请求参数的错误信息。
+    pub async fn local_settings(
+        host: String,
+        generation: String,
+        connection: String,
+        method: String,
+        params: String,
+    ) -> Result<String, String> {
+        auth::settings(host, generation, connection, method, params).await
+    }
+
+    /// 发现同用户 Host 并无状态签发本次连接的单次票据。
     pub async fn connect_host() -> Result<String, String> {
         auth::connect().await
+    }
+
+    /// 仅在原生主连接协商完成后绑定限域资源。
+    pub fn confirm_surface_parent(handle: String, connection: String) -> bool {
+        auth::confirm(&handle, connection)
+    }
+
+    /// 关闭本次桌面票据的控制连接，Host 同步撤销派生授权。
+    pub fn release_native_parent(handle: String) {
+        auth::release_parent(&handle);
+    }
+
+    /// 普通退出只解绑当前桌面。
+    pub async fn quit_host(request: String) -> bool {
+        auth::close_parents();
+        auth::lifecycle::quit(request).await
+    }
+
+    /// 仅对 NSH 自有 standalone Host 执行 ifIdle 停机、对账、释放锁和单次重启。
+    pub async fn restart_host_when_idle(
+        request: String,
+        host: String,
+        generation: String,
+    ) -> String {
+        auth::lifecycle::restart_when_idle(request, host, generation).await
+    }
+    /// 只读观察外部拥有者发起的停机，绝不转交控制权限。
+    pub async fn observe_host_stop(generation: String) -> String {
+        auth::lifecycle::observe(generation).await
+    }
+
+    /// 离线扫描占用目标应用包路径的进程（基于 macOS libproc proc_pidpath）。
+    pub fn check_bundle_holders(bundle_path: String) -> Result<String, String> {
+        updater::check_bundle_holders(&bundle_path)
+    }
+
+    /// 严格校验待激活应用包的 macOS codesign 签名。
+    pub fn verify_bundle_codesign(bundle_path: String) -> Result<String, String> {
+        updater::verify_bundle_codesign(&bundle_path)
     }
 
     /// 只返回系统选择器选中的路径，取消时返回空值。
@@ -427,8 +515,7 @@ impl SessionBridge {
     }
     /// 确认命中行和修订号仍有效。
     pub fn is_current_hit(&self, row_key: String, revision: f64) -> bool {
-        revision >= 0.0
-            && revision <= 9007199254740991.0
+        (0.0..=9007199254740991.0).contains(&revision)
             && revision.fract() == 0.0
             && self.index.is_current(&find::Hit {
                 row_key,
@@ -439,11 +526,27 @@ impl SessionBridge {
     }
     /// 清除失效订阅的实时字段，仅保留显示数据。
     pub fn sanitized_display(&self) -> String {
-        self.core
-            .session
-            .as_ref()
-            .map(|s| areal_client_core::sanitize_session_display(&json!({"snapshot":s.snapshot}))["snapshot"].to_string())
+        self.core.projected_snapshot()
+            .map(|snapshot| areal_client_core::sanitize_session_display(&json!({"snapshot":snapshot}))["snapshot"].to_string())
             .unwrap_or_else(|| "null".into())
+    }
+    /// 只读探测 macOS 屏幕录制与辅助功能权限状态（不触发系统弹窗）。
+    pub fn check_macos_permissions() -> String {
+        #[cfg(target_os = "macos")]
+        let (screen, ax) = {
+            #[link(name = "CoreGraphics", kind = "framework")]
+            unsafe extern "C" {
+                fn CGPreflightScreenCaptureAccess() -> bool;
+            }
+            #[link(name = "ApplicationServices", kind = "framework")]
+            unsafe extern "C" {
+                fn AXIsProcessTrusted() -> bool;
+            }
+            unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (screen, ax) = (false, false);
+        json!({"screenAccess": screen, "accessibility": ax}).to_string()
     }
 }
 

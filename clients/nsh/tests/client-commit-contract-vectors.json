@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "initialRows": [
+    { "rowKey": "a", "value": { "text": "A" } },
+    { "rowKey": "b", "value": { "text": "B" } }
+  ],
+  "frames": [
+    {
+      "name": "pending suffix",
+      "delta": {
+        "subscriptionGeneration": 1,
+        "sequence": 2,
+        "structuralChange": false,
+        "rowOrder": [],
+        "deletedRowKeys": [],
+        "replacedRows": [],
+        "textSuffixes": [{ "rowKey": "a", "suffix": "中文" }]
+      },
+      "flush": []
+    },
+    {
+      "name": "approval and insertion flush pending suffix first",
+      "delta": {
+        "subscriptionGeneration": 1,
+        "sequence": 3,
+        "structuralChange": true,
+        "rowOrder": ["a", "b", "c"],
+        "deletedRowKeys": [],
+        "replacedRows": [{ "rowKey": "c", "value": { "text": "C" } }],
+        "textSuffixes": [],
+        "approvals": [{ "id": "approval" }]
+      },
+      "flush": [2, 3],
+      "expectedTexts": ["A中文", "B", "C"]
+    },
+    {
+      "name": "pure reorder",
+      "delta": {
+        "subscriptionGeneration": 1,
+        "sequence": 4,
+        "structuralChange": true,
+        "rowOrder": ["c", "a", "b"],
+        "deletedRowKeys": [],
+        "replacedRows": [],
+        "textSuffixes": []
+      },
+      "flush": [4],
+      "expectedTexts": ["C", "A中文", "B"]
+    },
+    {
+      "name": "pure deletion",
+      "delta": {
+        "subscriptionGeneration": 1,
+        "sequence": 5,
+        "structuralChange": true,
+        "rowOrder": ["c", "a"],
+        "deletedRowKeys": ["b"],
+        "replacedRows": [],
+        "textSuffixes": []
+      },
+      "flush": [5],
+      "expectedTexts": ["C", "A中文"]
+    },
+    {
+      "name": "second suffix",
+      "delta": {
+        "subscriptionGeneration": 1,
+        "sequence": 6,
+        "structuralChange": false,
+        "rowOrder": [],
+        "deletedRowKeys": [],
+        "replacedRows": [],
+        "textSuffixes": [{ "rowKey": "c", "suffix": "!" }]
+      },
+      "flush": []
+    },
+    {
+      "name": "approval cleared without structural change",
+      "delta": {
+        "subscriptionGeneration": 1,
+        "sequence": 7,
+        "structuralChange": false,
+        "rowOrder": [],
+        "deletedRowKeys": [],
+        "replacedRows": [],
+        "textSuffixes": [],
+        "approvals": []
+      },
+      "flush": [6, 7],
+      "expectedTexts": ["C!", "A中文"]
+    }
+  ]
+}

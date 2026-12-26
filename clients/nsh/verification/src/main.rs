@@ -17,22 +17,7 @@ fn main() -> Result<(), String> {
     ];
     let mut app = Headless::start(config).map_err(|e| e.to_string())?;
     let expected = env::args().nth(2).ok_or("missing expected text")?;
-    if let Some(marker) = env::var_os("NSH_PAIR_MARKER") {
-        app.wait_until("pairing", Duration::from_secs(8), |screen| {
-            screen
-                .texts()
-                .iter()
-                .any(|text| text.contains("areal host web approve "))
-        })?;
-        for line in app.screen().texts() {
-            if let Some((_, rest)) = line.split_once("areal host web approve ") {
-                fs::write(
-                    &marker,
-                    rest.split_whitespace().next().ok_or("missing request")?,
-                )
-                .map_err(|e| e.to_string())?;
-            }
-        }
+    if let Some(marker) = env::var_os("NSH_CONNECTION_MARKER") {
         app.wait_for_within(&expected, Duration::from_secs(18))?;
         fs::write(&marker, "connected").map_err(|e| e.to_string())?;
         app.wait_for_gone(&expected, Duration::from_secs(45))?;

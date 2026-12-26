@@ -1,13 +1,20 @@
-import { BrowserPane } from "../features/browser/BrowserPane";
-import { Application, Window, windowState } from "nsh/desktop";
+import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
+import { restartConnectedHost, type StopDiagnostic } from "./hostRestart";
+import { BrowserPane, type BrowserPaneObserver } from "../features/browser/BrowserPane";
+import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
+import type { ThreadDraftMutation } from "../features/chat/types";
+import type { BrowserProviderEffective } from "../../gui/packages/client/generated/host-protocol";
+import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import {
   Scroll,
   Storage,
   Text,
   View,
+  batch,
   cleanup,
   computed,
+  effect,
   untracked,
   colorScheme,
   perfStats,
@@ -16,26 +23,126 @@ import {
   setFpsMode,
   signal,
 } from "nsh";
-import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { Button as BaseButton, Input, ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
+import { Icon } from "nsh-icon";
+import {
+  Cloud,
+  Folder,
+  GitCompareArrows,
+  Globe,
+  MessageSquare,
+  MoreHorizontal,
+  PanelLeft,
+  Settings,
+  Sparkles,
+  Terminal,
+  WifiOff,
+  X,
+} from "nsh-icon-lucide";
+import {
+  Accordion,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+  Button,
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  ThemeScope,
+  Tooltip,
+} from "nsh-longbridge";
 import { installActions, shellActions } from "./actions";
 import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
-import { Sidebar } from "../features/sidebar/Sidebar";
+import { WindowFocusGuard, type FocusRequest, type FocusToken } from "./focusGuard";
+import { NotificationDispatcher, notificationThreadKey } from "./notifications";
+import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
 import {
   locate,
+  ordered,
   navigationAfter,
   projectIndex,
   type Navigation,
   type ShellProjectRow,
 } from "../features/sidebar/index";
+import { windowChannel } from "../features/terminal/windowChannel";
+import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
-import { launch, surfaceUrl, type Surface, type BoundSession } from "../features/surfaces/launch";
+import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
+import {
+  createSideChatStore,
+  createSideParentOwner,
+  type SideChatStore,
+  type SideParentOwner,
+  type SideSelectionState,
+} from "../features/side/sideController";
+import {
+  type BoundSession,
+  type ManageSurface,
+  type ManageSurfaceTarget,
+} from "../features/surfaces/launch";
+import {
+  ManageCloseFocusCoordinator,
+  ManageUnavailableCard,
+  ManageWindow,
+  ManageWindowSession,
+  PendingSurfaceRevocationTracker,
+  openModeAInApp,
+  reconcileScopedSettingsCommand,
+  runScopedTaskFolderPicker,
+  supportsIsolatedWebViewStore,
+  type ManageTerminateReason,
+  type ManageUnavailableInfo,
+  type ManageWindowObserver,
+  type ModeABinding,
+  type ModeAWindowRole,
+  type ScopedAppearancePreference,
+  type ScopedOpenSourceHint,
+  type ScopedPendingUnknownRecord,
+} from "../features/surfaces/ManageWindow";
+import type { ModeAPolicy } from "../ext/areal-nsh-native/modeA";
+import {
+  WorkspaceSlot,
+  resolveOpenSourceHint,
+  type OpenSourceResolutionOutcome,
+  type WorkspaceSlotSurface,
+  type WorkspaceSurfaceOwner,
+} from "../features/surfaces/WorkspaceSlot";
+import {
+  NATIVE_SETTINGS_WINDOW_ID,
+  NativeSettingsWindow,
+  type NativeSettingsSnapshot,
+  type SkillDraftBinding,
+} from "../features/settings";
+import type { SettingsPageId } from "../features/settings/copy";
+import { NativeTasksWorkspace } from "../features/tasks";
+import type { SettingsLocale } from "../components/settings-kit/types";
+import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
+import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
-import { ChatFeature } from "../features/chat/ChatFeature";
+import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
+import { DraftComposerView } from "../features/chat/DraftComposerView";
+import type { Project as ComposerProject } from "../features/chat/composer/catalog";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
-import { ActionButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
-import { surfacePalette, tokens } from "../ui-kit/tokens";
+import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
+import {
+  BREAKPOINTS,
+  SIDEBAR_BACKDROP,
+  TITLE_BAR_HEIGHT,
+  calmNoticeColors,
+  iconClassFor,
+  sidebarSurfaceTint,
+  workspaceHeaderPaddingLeft,
+} from "../ui-kit/design";
+import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
 
 export type ShellSlotProps = {
   adapter: ShellHostAdapter;
@@ -43,6 +150,68 @@ export type ShellSlotProps = {
   active: { projectId: string; threadId: string } | null;
   select(target: { projectId: string; threadId: string }): void;
 };
+export type AppShellManageObserver = ManageWindowObserver & {
+  onOpenSurfaceReady?: (
+    open: (kind: ManageSurface, options?: { role?: ModeAWindowRole }) => Promise<void>,
+  ) => void;
+  onCloseSlotReady?: (
+    closeSlot: (reason?: ManageTerminateReason, restoreFocus?: boolean) => Promise<void>,
+  ) => void;
+  onSelectThreadReady?: (selectThread: (target: Target) => Promise<void>) => void;
+  onNewConversationReady?: (triggerNew: () => void) => void;
+  onSessionChange?: (session: ManageWindowSession | null) => void;
+  onSlotSessionChange?: (session: ManageWindowSession | null) => void;
+  onSlotWebViewAttach?: ManageWindowObserver["onWebViewAttach"];
+  onSurfaceOwnerChange?: (owner: WorkspaceSurfaceOwner) => void;
+  onOpenSourceResolved?: (outcome: OpenSourceResolutionOutcome) => void;
+  onOpenedThreadIdentity?: (info: {
+    ok: boolean;
+    projectId: string;
+    threadId: string;
+    serviceGeneration?: string;
+    connectionId?: string;
+    gatewayGeneration?: string;
+    error?: string;
+  }) => void;
+  onComposerFocusApplied?: (applied: boolean) => void;
+  onComposerFocusState?: (state: {
+    focused: boolean;
+    projectId: string;
+    threadId: string;
+  }) => void;
+  onPendingRevocationCountChange?: (count: number) => void;
+  onNavigationSnapshot?: (navigation: Navigation[]) => void;
+  onShellSnapshot?: (info: { subscriptionId: string; navigation: Navigation[] }) => void;
+  onRefreshHintReceived?: () => void;
+  onComposerFocusRestored?: () => void;
+};
+
+export type AppShellBrowserObserver = BrowserPaneObserver & {
+  onShellControlsReady?: (controls: {
+    openBrowser: () => void;
+    closeBrowser: () => void;
+    selectThread: (target: Target) => Promise<void>;
+    openFind: () => void;
+    closeFind: () => void;
+    getFocusResponder: () => ReturnType<WindowFocusGuard["getFirstResponder"]>;
+    flushStore: () => Promise<void>;
+  }) => void;
+  onComposerReady?: (threadKey: string, handle: ChatComposerHandle | null) => void;
+  onComposerFocusOutcome?: (allowed: boolean, reason?: string) => void;
+};
+
+export type AppShellSideObserver = SidePaneObserver & {
+  onShellControlsReady?: (controls: {
+    openSide: () => void;
+    closeSide: () => void;
+    selectThread: (target: Target) => Promise<void>;
+    openFind: () => void;
+    closeFind: () => void;
+    getFocusResponder: () => ReturnType<WindowFocusGuard["getFirstResponder"]>;
+    isComposing: (owner?: Parameters<WindowFocusGuard["isComposing"]>[0]) => boolean;
+  }) => void;
+};
+
 export type AppShellProps = {
   slots?: Partial<
     Record<
@@ -52,11 +221,58 @@ export type AppShellProps = {
   > & { chat?: typeof ChatFeature };
   adapter: ShellHostAdapter;
   demo: boolean;
+  pickProjectlessDirectory?: () => Promise<string | null>;
+  manageObserver?: AppShellManageObserver;
+  browserObserver?: AppShellBrowserObserver;
+  sideObserver?: AppShellSideObserver;
+  /** 可选注入持久化草稿/账本存储（测试延迟读盘与切换线程合并时使用）。 */
+  store?: ReturnType<typeof createThreadPersistenceStore>;
+  /** 可选注入独立 Side-chat 草稿与 journal 恢复存储。 */
+  sideStore?: SideChatStore;
+  /** 可选终端预览态（仅用于离线视觉矩阵复现运行输出与诊断态）。 */
+  terminalPreview?: Parameters<typeof TerminalPane>[0]["initialPreview"];
+  /** 可选终端通道工厂（供集成测试验证切槽不终止运行中 PTY）。 */
+  terminalChannelFactory?: () => TerminalChannelLike;
+  /** 可选显式管理面承载模式：默认 main_slot（Bots/Trajectory 进主窗槽），可切换 child_window 独立窗。 */
+  managePresentation?: ModeAWindowRole;
+  /** 可选初始语言（用于原生 Settings 与 Tasks 统一文案）。 */
+  nativeLocale?: SettingsLocale;
+  /** 可选测试/隔离注入：覆盖隔离非持久仓检测与 G1 策略注册（生产默认真实原生守卫）。 */
+  supportsIsolatedStore?: () => Promise<boolean>;
+  registerModeAPolicy?: (policy: ModeAPolicy) => ModeABinding;
 };
+
+export type SurfaceRuntimeMode = "native" | "mode_a_webview";
+
+/**
+ * 统一管理面路由缝：
+ * - Settings / Tasks 永久走纯原生界面（已退役双轨 WebView 回退）；
+ * - 长尾 Bots / Trajectory 按需挂载 Mode A WKWebView（关闭即销毁释放内存）。
+ */
+export function resolveSurfaceRuntimeMode(kind: ManageSurface): SurfaceRuntimeMode {
+  if (kind === "bots" || kind === "trajectory") {
+    return "mode_a_webview";
+  }
+  return "native";
+}
 
 export type { ShellProjectRow };
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
+
+/** 统一判定当前窗口宽度能否同时容纳侧栏、最小主对话宽度与右侧 Inspector。 */
+export function canFitSidebarWithInspector(options: {
+  windowWidth: number;
+  sidebarWidth: number;
+  inspectorWidth: number;
+  demo: boolean;
+}): boolean {
+  if (options.demo) return options.windowWidth >= BREAKPOINTS.compactWidth;
+  return (
+    options.windowWidth >=
+    options.sidebarWidth + options.inspectorWidth + BREAKPOINTS.minMainWidth
+  );
+}
 
 export function clampSidebarWidth(width: number): number {
   return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(width)));
@@ -76,24 +292,75 @@ function formatMemoryMiB(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-/** 跨 Thread 切换和进程重启的未决账本/草稿存储：内存即时命中 + NSH Storage 落盘。 */
-export function createThreadPersistenceStore(namespace: string): ThreadPersistenceStore & {
+export type DraftStorageBackend = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+};
+
+/** 跨 Thread 切换和进程重启的未决账本/草稿存储：按线程串行串联读盘、变更合并与落盘，切线程/退出时由 flush() 统一等待。 */
+export function createThreadPersistenceStore(
+  namespace: string,
+  storage: DraftStorageBackend = Storage,
+): ThreadPersistenceStore & {
   flush(): Promise<void>;
 } {
   let pending = Promise.resolve();
+  const track = <T,>(task: Promise<T>): Promise<T> => {
+    const next = pending.then(() => task.then(() => {}, () => {}));
+    pending = next;
+    return task;
+  };
   const save = (key: string, value: string) => {
     // Storage 异步完成，按编辑顺序提交，退出时等待已入队的保存。
-    const write = pending.then(() => Storage.setItem(key, value));
+    const write = pending.then(() => storage.setItem(key, value));
     pending = write.catch(() => {});
     return write;
   };
   const memoryLedgers = new Map<string, string>();
   type Draft = Parameters<ThreadPersistenceStore["saveDraft"]>[2];
   const memoryDrafts = new Map<string, Draft>();
+  const serializeDraft = ({ files: _memoryOnly, ...rest }: Draft) => JSON.stringify(rest);
+  const draftChains = new Map<string, Promise<Draft | null>>();
   const ledgerKey = (projectId: string, threadId: string) =>
     JSON.stringify(["areal:nsh", namespace, "ledger", projectId, threadId]);
   const draftKey = (projectId: string, threadId: string) =>
     JSON.stringify(["areal:nsh", namespace, "draft", projectId, threadId]);
+
+  const readDraftFromStorage = async (key: string): Promise<Draft | null> => {
+    if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
+    try {
+      const raw = await storage.getItem(key);
+      if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        text?: unknown;
+        revision?: unknown;
+        attachments?: unknown;
+        pastedBlocks?: unknown;
+      };
+      if (typeof parsed.text === "string" && typeof parsed.revision === "number") {
+        const entry: Draft = {
+          text: parsed.text,
+          revision: parsed.revision,
+          ...(Array.isArray(parsed.attachments) ? { attachments: parsed.attachments } : {}),
+          ...(Array.isArray(parsed.pastedBlocks) ? { pastedBlocks: parsed.pastedBlocks } : {}),
+        };
+        memoryDrafts.set(key, entry);
+        return entry;
+      }
+    } catch {
+      // 忽略损坏草稿。
+    }
+    return null;
+  };
+
+  const ensureDraftChain = (key: string): Promise<Draft | null> => {
+    const existing = draftChains.get(key);
+    if (existing) return existing;
+    const initial = readDraftFromStorage(key);
+    draftChains.set(key, initial);
+    return initial;
+  };
 
   return {
     flush: () => pending,
@@ -101,7 +368,7 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
       const key = ledgerKey(projectId, threadId);
       if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
       try {
-        const stored = await Storage.getItem(key);
+        const stored = await storage.getItem(key);
         if (memoryLedgers.has(key)) return memoryLedgers.get(key) ?? null;
         if (stored) memoryLedgers.set(key, stored);
         return stored ?? null;
@@ -114,38 +381,37 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
       await save(key, ledgerJson);
       memoryLedgers.set(key, ledgerJson);
     },
-    async loadDraft(projectId, threadId) {
+    loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
-      if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
-      try {
-        const raw = await Storage.getItem(key);
-        if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as {
-          text?: unknown;
-          revision?: unknown;
-          attachments?: unknown;
-        };
-        if (typeof parsed.text === "string" && typeof parsed.revision === "number") {
-          const entry: Draft = {
-            text: parsed.text,
-            revision: parsed.revision,
-            ...(Array.isArray(parsed.attachments) ? { attachments: parsed.attachments } : {}),
-          };
-          memoryDrafts.set(key, entry);
-          return entry;
-        }
-      } catch {
-        // 忽略损坏草稿。
-      }
-      return null;
+      return ensureDraftChain(key);
     },
     async saveDraft(projectId, threadId, draft) {
       const key = draftKey(projectId, threadId);
-      memoryDrafts.set(key, draft);
-      await save(key, JSON.stringify(draft)).catch(() =>
-        notify("Draft kept in memory. Storage unavailable."),
-      );
+      const prev = ensureDraftChain(key);
+      const next = prev.then(async () => {
+        memoryDrafts.set(key, draft);
+        await storage
+          .setItem(key, serializeDraft(draft))
+          .catch(() => notify(() => tr("Draft kept in memory. Storage unavailable.")));
+        return draft;
+      });
+      draftChains.set(key, next);
+      await track(next);
+    },
+    mutateDraft(projectId, threadId, mutation: ThreadDraftMutation) {
+      const key = draftKey(projectId, threadId);
+      const prev = ensureDraftChain(key);
+      // 无论组件是否已卸载，所有正文/附件/引用变更都串联在按线程持久链上，合并完再落盘。
+      const next = prev.then(async (current) => {
+        const updated = applyThreadDraftMutation(current, mutation);
+        memoryDrafts.set(key, updated);
+        await storage
+          .setItem(key, serializeDraft(updated))
+          .catch(() => notify(() => tr("Draft kept in memory. Storage unavailable.")));
+        return updated;
+      });
+      draftChains.set(key, next);
+      return track(next);
     },
   };
 }
@@ -156,19 +422,145 @@ export function createThreadPersistenceStore(namespace: string): ThreadPersisten
  */
 export function AppShell(props: AppShellProps) {
   const shellBridge = new SessionBridge();
-  let threadStore: ReturnType<typeof createThreadPersistenceStore>;
+  let threadStore: ReturnType<typeof createThreadPersistenceStore> = props.store!;
+  let sideStore: SideChatStore | undefined = props.sideStore;
   const Chat: (
     props: Parameters<typeof ChatFeature>[0] & ChatActions,
   ) => ReturnType<typeof ChatFeature> = props.slots?.chat ?? ChatFeature;
   const host: WorkbenchHost = props.adapter;
-  const sidebarWidth = signal(220);
-  const browserOpen = signal(false);
+  const sidebarWidth = signal<number>(
+    props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
+  );
+  const sidebarCollapsed = signal(false);
+  const inspectorMode = signal<"changes" | "browser" | "side">("changes");
+  const browserOpen = () => inspectorMode() === "browser";
+  const sideOpen = () => inspectorMode() === "side";
+  const terminalOpen = signal(false);
+  const missing = signal<readonly string[]>([]);
+  const showRecovery = signal(false);
+  const diagnostic = signal<Parameters<typeof hostDiagnosticText>[0]>(undefined);
+  const restartingHost = signal(false);
+  const restartDetail = signal<StopDiagnostic | undefined>(undefined);
+  const manageUnavailable = signal<ManageUnavailableInfo | null>(null);
+  const canReadOnlySettingsSurface = () =>
+    host.authority?.()?.capabilities.canSettingsReadOnlyBootstrap === true;
+  const managementUnavailable = () =>
+    host.authority?.()?.capabilities.canManageSurface === false ||
+    missing().includes("Management windows");
+  // 原生任务页使用父连接读取，不需要 WebView 的限域入口票。
+  const tasksUnavailable = () => managementUnavailable() &&
+    host.authority?.()?.capabilities.canReadNativeTasks !== true;
+  const settingsSurfaceUnavailable = () =>
+    managementUnavailable() && !canReadOnlySettingsSurface();
+  const restartHostWhenIdle = () => {
+    if (disposed || restartingHost()) return;
+    return restartConnectedHost(host, () => disposed, (busy) => restartingHost.set(busy), (text, detail) => {
+      restartDetail.set(detail);
+      diagnostic.set(detail ? { diagnostic: text } : host.authority?.()?.capabilities);
+    });
+  };
+  const connectionPhase = signal<"connecting" | "connected" | "offline">("connecting");
+  // 连接前没有可信项目或线程。只接收本窗内的临时输入，用户明确选择新会话后才交给草稿。
+  const startupText = signal("");
+  const startupEditing = signal(false);
+  const startupComposing = signal(false);
+  const rawError = signal("");
+  const detailsOpen = signal<string[]>([]);
   const browserSession = signal("");
+  const browserProviderEffective = signal<BrowserProviderEffective | null>(null);
+  const activeRouteABrowser = () => {
+    const target = active();
+    return target && browserSession()
+      ? host.browser?.(target.projectId, target.threadId)
+      : undefined;
+  };
+  const syncActiveThreadGuard = (threadKey: string | null) =>
+    threadKey ? focusGuard.setActiveThread(threadKey) : focusGuard.invalidateThread();
+  // 按主线程持有跨面板 SideParentOwner（保存选中态、New 模式与可管理 V2 列表），卸载面板/重连均不丢 V2 结果。
+  const sideOwnersByParent = new Map<string, SideParentOwner>();
+  const getSideParentOwner = (parentKey: string): SideParentOwner => {
+    let existing = sideOwnersByParent.get(parentKey);
+    if (!existing) {
+      existing = createSideParentOwner();
+      sideOwnersByParent.set(parentKey, existing);
+    }
+    return existing;
+  };
+
+  props.browserObserver?.onShellControlsReady?.({
+    openBrowser: () => {
+      inspectorMode.set("browser");
+      inspectorOpen.set(true);
+    },
+    closeBrowser: () => {
+      inspectorOpen.set(false);
+    },
+    selectThread: (target) => select(target),
+    openFind: () => {
+      preOverlayToken = focusGuard.captureToken();
+      focusGuard.setFirstResponder("find");
+      findOpen.set(true);
+    },
+    closeFind: () => {
+      findOpen.set(false);
+      focusGuard.setFirstResponder("other");
+      const token = preOverlayToken ?? focusGuard.captureToken();
+      preOverlayToken = undefined;
+      requestComposerFocus(token);
+    },
+    getFocusResponder: () => focusGuard.getFirstResponder(),
+    flushStore: () => threadStore.flush(),
+  });
+  props.sideObserver?.onShellControlsReady?.({
+    openSide: () => {
+      inspectorMode.set("side");
+      inspectorOpen.set(true);
+    },
+    closeSide: () => {
+      inspectorOpen.set(false);
+    },
+    selectThread: (target) => select(target),
+    openFind: () => {
+      preOverlayToken = focusGuard.captureToken();
+      focusGuard.setFirstResponder("find");
+      findOpen.set(true);
+    },
+    closeFind: () => {
+      findOpen.set(false);
+      focusGuard.setFirstResponder("other");
+      const token = preOverlayToken ?? focusGuard.captureToken();
+      preOverlayToken = undefined;
+      requestComposerFocus(token);
+    },
+    getFocusResponder: () => focusGuard.getFirstResponder(),
+    isComposing: (owner?: Parameters<WindowFocusGuard["isComposing"]>[0]) =>
+      focusGuard.isComposing(owner),
+  });
   const inspectorOpen = signal(false);
   const fpsOverlay = signal(false);
   const active = signal<{ projectId: string; threadId: string } | null>(null);
   const projects = signal<ShellProjectRow[]>([]);
-  const status = signal("Connecting to Host…");
+  // 首帧快照可能在 Host read_online 尚未完成前先返回 ready/starting 项目且 summaries.state="unknown"；
+  // 此时继续保留本地启动输入框，避免闪出假空态并在首帧丢失输入能力。
+  const awaitingInitialSummaries = computed(
+    () =>
+      !props.demo &&
+      connectionPhase() === "connected" &&
+      !active() &&
+      projects().some(
+        (p) =>
+          (p.state === "ready" || p.state === "starting") &&
+          p.summaries?.state === "unknown",
+      ),
+  );
+  const startupVisible = computed(
+    () =>
+      !props.demo &&
+      (connectionPhase() === "connecting" ||
+        awaitingInitialSummaries() ||
+        (startupEditing() && connectionPhase() === "connected")),
+  );
+  const status = signal(tr("Connecting to Host…"));
   const metrics = signal<BenchmarkMetrics>({ turnCount: 0, streaming: false });
   let disposed = false;
 
@@ -187,46 +579,808 @@ export function AppShell(props: AppShellProps) {
   const findOpen = signal(false);
   const step = signal<ChatActions["findStepSignal"]>(undefined);
   const focus = signal(0);
+  const focusRequest = signal<FocusRequest | undefined>(undefined);
+  const focusGuard = new WindowFocusGuard("main");
+  const notifications = new NotificationDispatcher();
   const turns = signal<string[]>([]);
   const anchors = new Map<string, Anchor>();
   let connection = "",
     generation = "";
-  let switchId = 0;
-  const select = async (target: Target) => {
-    const id = ++switchId;
-    if (!locate(groups(), target)) return;
-    await threadStore.flush();
-    if (disposed || id !== switchId || !locate(groups(), target)) return;
-    findOpen.set(false);
-    step.set(undefined);
-    if (!active() || keyOf(active()!) !== keyOf(target)) {
-      turns.set([]);
-      active.set(target);
-    }
-    focus.update((n) => n + 1);
+  // 统一单调导航序号：覆盖用户选线程、主窗槽切换/退出、点击回跳 Chat、新建会话与断连，防止任何迟到 await 覆盖新导航。
+  let navEpoch = 0;
+  let focusRequestSeq = 0;
+  type PendingCoreThreadJump = {
+    navEpoch: number;
+    projectId: string;
+    serviceGeneration: string;
+    threadId: string;
+    resolve: (ok: boolean) => void;
+    settled: boolean;
+    result?: boolean;
   };
+  let pendingCoreJump: PendingCoreThreadJump | null = null;
+  let nextChatInstanceId = 0;
+  let activeChatInstanceId = 0;
+  let activateBrowser: (() => Promise<boolean>) | undefined;
+  let browserActivation: Promise<boolean> | undefined;
+  const browserConnecting = signal(false);
+  async function showBrowser() {
+    inspectorMode.set("browser");
+    inspectorOpen.set(true);
+    if (activeRouteABrowser() || !activateBrowser || browserActivation) return;
+    const pending = activateBrowser();
+    browserActivation = pending;
+    browserConnecting.set(true);
+    try {
+      await pending;
+    } catch {
+      // 保持右侧面板可关闭、可重试，迟到的激活结果不能重新打开面板。
+    } finally {
+      if (browserActivation === pending) {
+        browserActivation = undefined;
+        browserConnecting.set(false);
+      }
+    }
+  }
+  // 仅绑定于当前仍存活且已通过 ChatFeature.onSessionOpened 安装成功的实例；卸载或进入主槽时立即失效。
+  let openedThreadIdentity: {
+    chatInstanceId: number;
+    projectId: string;
+    serviceGeneration: string;
+    threadId: string;
+    connectionId: string;
+    gatewayGeneration: string;
+  } | null = null;
+  const chatOpenNonce = signal(0);
+
+  const settleCoreJump = (jump: PendingCoreThreadJump | null, ok: boolean) => {
+    if (!jump || jump.settled) return;
+    jump.settled = true;
+    jump.result = ok;
+    if (pendingCoreJump === jump) pendingCoreJump = null;
+    jump.resolve(ok);
+  };
+  const cancelPendingCoreJump = () => {
+    settleCoreJump(pendingCoreJump, false);
+  };
+
+  const requestComposerFocus = (token = focusGuard.captureToken()) => {
+    const decision = focusGuard.restoreIfSafe(
+      token,
+      () => {
+        const id = ++focusRequestSeq;
+        focusRequest.set({ id, token, targetResponder: "composer" });
+        focus.set(id);
+        props.manageObserver?.onComposerFocusRestored?.();
+      },
+      "composer",
+    );
+    props.browserObserver?.onComposerFocusOutcome?.(
+      decision.allowed,
+      decision.allowed ? undefined : decision.reason,
+    );
+    return decision;
+  };
+
+  const select = async (target: Target) => {
+    const myNav = ++navEpoch;
+    cancelPendingCoreJump();
+    if (!locate(groups(), target)) return;
+    if (slotSession() || surfaceOwner() !== "chat") {
+      await leaveWorkspaceSlot("surface_switch", false, myNav);
+      if (disposed || navEpoch !== myNav || !locate(groups(), target)) return;
+    }
+    await threadStore.flush();
+    if (disposed || navEpoch !== myNav || !locate(groups(), target)) return;
+    // 切换线程关闭 Find 时仅清理 Find 自己的第一响应者与组合态，绝不清空其它输入框组合态。
+    if (findOpen() || focusGuard.getFirstResponder() === "find") {
+      findOpen.set(false);
+      preOverlayToken = undefined;
+      focusGuard.clearComposingOwner("find");
+      if (focusGuard.getFirstResponder() === "find") {
+        focusGuard.setFirstResponder("other");
+      }
+    }
+    step.set(undefined);
+    if (draftTarget()) {
+      draftTarget.set(null);
+    }
+    if (!active() || keyOf(active()!) !== keyOf(target)) {
+      openedThreadIdentity = null;
+      turns.set([]);
+      browserSession.set("");
+      active.set(target);
+      syncActiveThreadGuard(keyOf(target));
+    }
+    void notifications.clearThread(target.projectId, target.threadId);
+    requestComposerFocus();
+  };
+  props.manageObserver?.onSelectThreadReady?.(select);
   const mutations = commands(host, groups, select, (message) => {
-    if (message === "Request declined") {
+    if (
+      message === "Request declined" ||
+      message.startsWith("Not sent") ||
+      message.startsWith("Created ·") ||
+      message.startsWith("Outcome unknown")
+    ) {
       busy.set("");
       notify(message);
     } else busy.set(message);
   });
+  let preOverlayToken: FocusToken | undefined;
+  const draftTarget = signal<{
+    project: ComposerProject;
+    name: string;
+    sourceRoot: string;
+    navEpoch: number;
+    initialText?: string;
+    initialSkillBinding?: SkillDraftBinding;
+  } | null>(null);
+  const modelsCatalogRevision = signal(0);
+  const addingProject = signal(false);
+  const canAddProject = () => {
+    if (props.demo || connectionPhase() !== "connected" || addingProject()) return false;
+    const authCaps = host.authority?.()?.capabilities;
+    if (!authCaps?.canManage) return false;
+    if (authCaps.writeMethods && !authCaps.writeMethods.includes("worktree.project.add")) return false;
+    return typeof (host as { settingsRequest?: unknown }).settingsRequest === "function";
+  };
+  const addProject = async () => {
+    if (disposed || addingProject()) return;
+    if (!canAddProject()) {
+      notify(() => tr("Could not add project"));
+      return;
+    }
+    const picker =
+      props.pickProjectlessDirectory ??
+      (() => FileDialog.openFolder({ title: tr("Open project") }));
+    addingProject.set(true);
+    try {
+      const picked = await picker();
+      if (disposed || !picked) return;
+      const { context, transportAvailable } = buildSettingsContext({
+        host,
+        sourceId: settingsSource,
+      });
+      if (!transportAvailable) {
+        notify(() => tr("Could not add project"));
+        return;
+      }
+      busy.set(tr("Opening project…"));
+      const wt = createWorktreeController(context);
+      const ok = await wt.addProject(picked);
+      if (disposed) return;
+      if (!ok) {
+        const errs = Object.values(wt.snapshot().errors);
+        notify(() => errs[0] ? statusText(errs[0]) : tr("Could not add project"));
+        return;
+      }
+      await host.refreshShell?.();
+      notify(() => tr("Project added"));
+    } catch (err) {
+      if (!disposed) {
+        notify(() =>
+          err instanceof Error && err.message ? statusText(err.message) : tr("Could not add project"),
+        );
+      }
+    } finally {
+      if (!disposed) {
+        addingProject.set(false);
+        if (busy() === tr("Opening project…")) busy.set("");
+      }
+    }
+  };
+  const sideSelections = new Map<string, SideSelectionState>();
+  // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
+  const newConversation = () => {
+    if (disposed || focusGuard.isComposing()) return;
+    // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
+    const createNav = ++navEpoch;
+    cancelPendingCoreJump();
+    if (slotSession() || surfaceOwner() !== "chat") {
+      void leaveWorkspaceSlot("surface_switch", false, createNav);
+    }
+    const group = groups().find((g) => g.project.projectId === active()?.projectId) ?? groups()[0];
+    const authCaps = host.authority?.()?.capabilities;
+    if (!group) {
+      if (canAddProject()) {
+        void addProject();
+        return;
+      }
+      return notify(() => tr("Select a project to start a conversation."));
+    }
+    if (!host.command || !authCaps?.canCreate)
+      return notify(() => tr("New conversation unavailable"));
+    // 本机 Host 在 gui-write-v1 下将 project.models 发布到 writeMethods。
+    const supportsDraftCatalog = host.composerModels &&
+      (!authCaps.readMethods || authCaps.readMethods.includes("project.models") ||
+        authCaps.writeMethods?.includes("project.models"));
+    if (supportsDraftCatalog) {
+      const { projectId, serviceGeneration } = group.project;
+      const owner = host.connectionIdentity?.();
+      const current = () => !disposed && navEpoch === createNav &&
+        host.connectionIdentity?.()?.connectionId === owner?.connectionId;
+      const openDraft = async (generation: string) => {
+        let root: string | undefined;
+        if (host.authority?.()?.nativeDesktop && host.resolveWorkspace) {
+          try {
+            root = await host.resolveWorkspace(projectId);
+          } catch (error) {
+            if (current()) notify(String(error));
+            return;
+          }
+        }
+        if (!current()) return;
+        const latest = groups().find(g => g.project.projectId === projectId);
+        if (!latest || latest.project.serviceGeneration !== generation ||
+            !host.authority?.()?.capabilities.canCreate) {
+          return notify(() => tr("New conversation unavailable"));
+        }
+        draftTarget.set({
+          project: { projectId, serviceGeneration: generation, alias: latest.project.alias },
+          name: latest.name,
+          sourceRoot: root ?? latest.project.workspace ?? "",
+          navEpoch: createNav,
+          initialText: startupText() || undefined,
+        });
+        startupText.set("");
+        startupEditing.set(false);
+      };
+      if (serviceGeneration) return void openDraft(serviceGeneration);
+      if (!host.activateProject) return notify(() => tr("New conversation unavailable"));
+      void host.activateProject(projectId, current).then(result => {
+        if (result.connectionId === owner?.connectionId) openDraft(result.serviceGeneration);
+      }).catch(() => {
+        if (current()) notify(() => tr("New conversation unavailable"));
+      });
+      return;
+    }
+    if (startupText()) return notify(() => tr("New conversation unavailable"));
+    void mutations.run(group, undefined, {
+      shouldSelect: () => !disposed && navEpoch === createNav,
+    });
+  };
+  props.manageObserver?.onNewConversationReady?.(newConversation);
   const actions = shellActions(
-    () => palette.set(true),
     () => {
-      const group =
-        groups().find((g) => g.project.projectId === active()?.projectId) ?? groups()[0];
-      if (!group || !host.command || !host.authority?.()?.capabilities.canSend)
-        return notify("New conversation unavailable");
-      void mutations.run(group);
+      preOverlayToken = focusGuard.captureToken();
+      focusGuard.setFirstResponder("palette");
+      palette.set(true);
     },
-    () => findOpen.set(true),
+    newConversation,
+    () => {
+      preOverlayToken = focusGuard.captureToken();
+      focusGuard.setFirstResponder("find");
+      findOpen.set(true);
+    },
     (direction) => {
       findOpen.set(true);
       step.set({ seq: (step()?.seq ?? 0) + 1, direction });
     },
+    focusGuard,
   );
-  installActions(actions);
+  // 独立管理窗承载 Settings（以及显式选择的 child_window 回退路径），与主窗口受控管理槽完全并行共存。
+  const manageSession = signal<ManageWindowSession | null>(null);
+  const nativeSettingsOpen = signal(false);
+  const nativeSettingsInitialPage = signal<SettingsPageId>("general");
+  const nativeSettingsReadOnly = signal(false);
+  const settingsLocale = uiLocale;
+  if (props.nativeLocale) settingsLocale.set(props.nativeLocale);
+  let languageChosen = false;
+  const surfaceOwner = signal<WorkspaceSurfaceOwner>("chat");
+  const slotSession = signal<ManageWindowSession | null>(null);
+  // 用布尔派生隔离子槽与原生 Tasks 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
+  const nativeTasksActive = computed(() => surfaceOwner() === "tasks");
+  void Storage.getItem("areal:nsh:settings-locale")
+    .then((raw) => {
+      if (!disposed && (raw === "en" || raw === "zh-CN") && !props.nativeLocale && !languageChosen) {
+        settingsLocale.set(raw);
+      }
+    })
+    .catch(() => {});
+  const applySettingsLocale = (next: SettingsLocale) => {
+    languageChosen = true;
+    settingsLocale.set(next);
+    void Storage.setItem("areal:nsh:settings-locale", next).catch(() => {});
+  };
+  effect(() => {
+    settingsLocale();
+    slotSession()?.deliverLocale();
+    manageSession()?.deliverLocale();
+  });
+  const closeNativeSettings = (restoreFocus = false) => {
+    if (!nativeSettingsOpen()) return;
+    const closeSeq = manageFocusCoordinator.nextSequence();
+    nativeSettingsOpen.set(false);
+    const token = restoreFocus ? manageReturnToken : undefined;
+    manageReturnToken = undefined;
+    if (restoreFocus) restoreMainAfterManageClose(token, closeSeq);
+  };
+  const settingsNavigation = () => {
+    const navList = navigation() as Array<{
+      sourceId?: string;
+      state?: string;
+      settings?: Record<string, unknown>;
+    }>;
+    return navList.find((n) => n.state === "available") ?? navList[0];
+  };
+  const chatSource = computed(() => {
+    const current = settingsNavigation();
+    return navigation().length === 1 && current?.state === "available" ? current.sourceId : undefined;
+  });
+  const settingsSource = () => settingsNavigation()?.sourceId ?? groups()[0]?.project.alias?.sourceId ?? "local";
+  const buildNativeSettingsSnapshot = (): NativeSettingsSnapshot => {
+    const firstNav = settingsNavigation();
+    const auth = host.authority?.();
+    return {
+      sourceId: settingsSource(),
+      nativeDesktop: auth?.nativeDesktop === true,
+      librarySettings: firstNav?.settings ?? {},
+      browserProviderEffective: browserProviderEffective() as Record<string, unknown> | null,
+      projects: groups().map((g) => ({
+        projectId: g.project.projectId,
+        serviceGeneration: g.project.serviceGeneration,
+        alias: g.project.alias,
+        name: g.name,
+        threads: g.rows.map((row) => ({
+          threadId: row.summary.id,
+          title: row.title,
+        })),
+      })),
+      activeTarget: active(),
+    };
+  };
+  // 桌面已提供 Bots 入口；与 Labs 共用同一 Host、来源和持久化偏好。
+  const botsEnabled = signal(false);
+  let labsKey = "";
+  let unsubscribeLabs: (() => void) | undefined;
+  const bindLabs = () => {
+    const { context, targetKey } = buildSettingsContext({
+      host, sourceId: settingsSource,
+    });
+    if (labsKey === targetKey) return;
+    unsubscribeLabs?.();
+    labsKey = targetKey;
+    const labs = createLabsController(context, true);
+    const sync = () => {
+      const prefs = labs.snapshot().values.preferences as { bots?: boolean };
+      if (labsKey !== targetKey) return;
+      botsEnabled.set(prefs.bots === true);
+      if (!prefs.bots && surfaceOwner() === "bots") void leaveWorkspaceSlot("surface_switch", false);
+    };
+    unsubscribeLabs = labs.subscribe(sync);
+    sync();
+    void labs.restore();
+  };
+  cleanup(() => unsubscribeLabs?.());
+  let slotRouteEpoch = 0;
+  let childRouteEpoch = 0;
+  let slotReturnToken: FocusToken | undefined;
+  // 受信任父壳跨文档、跨重连与跨重开保留未结算的限域 Settings UNKNOWN 写命令锁（按 Host generation 隔离）。
+  const pendingScopedUnknowns = new Map<
+    string,
+    ScopedPendingUnknownRecord & { hostGeneration: string }
+  >();
+  let appearanceEdited = false;
+  const settingsAppearance = signal<ScopedAppearancePreference>({
+    theme: "system",
+    uiFontSize: 14,
+  });
+  const canPickTaskFolderNow = (readOnly: boolean) =>
+    !readOnly &&
+    Boolean(host.setProjectlessDirectory) &&
+    host.authority?.()?.capabilities.canChooseProjectlessDirectory === true;
+  const applySettingsAppearance = (
+    pref: ScopedAppearancePreference,
+    options?: { persist?: boolean; syncSettingsSession?: boolean; syncSlotSession?: boolean },
+  ) => {
+    settingsAppearance.set(pref);
+    try {
+      setColorScheme(pref.theme);
+    } catch {
+      // 无图形运行环境忽略配色切换。
+    }
+    if (options?.persist !== false) {
+      appearanceEdited = true;
+      void Storage.setItem("areal:nsh:settings-appearance", JSON.stringify(pref)).catch(() => {});
+    }
+    const resolvedScheme = colorScheme();
+    if (options?.syncSettingsSession) {
+      const current = manageSession();
+      if (current && !current.isClosed() && current.target.surface === "settings") {
+        current.deliverAppearance({
+          ...pref,
+          resolvedScheme,
+          canChooseTaskFolder: canPickTaskFolderNow(current.readOnly),
+        });
+      }
+    }
+    if (options?.syncSlotSession) {
+      const currentSlot = slotSession();
+      if (currentSlot && !currentSlot.isClosed()) {
+        currentSlot.deliverAppearance({ ...pref, resolvedScheme });
+      }
+      const currentChild = manageSession();
+      if (currentChild && !currentChild.isClosed() && currentChild.target.surface !== "settings") {
+        currentChild.deliverAppearance({ ...pref, resolvedScheme });
+      }
+    }
+  };
+  void Storage.getItem("areal:nsh:settings-appearance")
+    .then((raw) => {
+      if (disposed || appearanceEdited || !raw) return;
+      const parsed = JSON.parse(raw) as { theme?: unknown; uiFontSize?: unknown };
+      if (
+        (parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system") &&
+        typeof parsed.uiFontSize === "number" &&
+        Number.isInteger(parsed.uiFontSize) &&
+        parsed.uiFontSize >= 12 &&
+        parsed.uiFontSize <= 18
+      ) {
+        applySettingsAppearance(
+          { theme: parsed.theme, uiFontSize: parsed.uiFontSize },
+          { persist: false, syncSettingsSession: true, syncSlotSession: true },
+        );
+      }
+    })
+    .catch(() => {});
+  const pendingRevocations = new PendingSurfaceRevocationTracker();
+  const manageFocusCoordinator = new ManageCloseFocusCoordinator();
+  let manageReturnToken: FocusToken | undefined;
+
+  const setActiveManageSession = (next: ManageWindowSession | null) => {
+    manageSession.set(next);
+    props.manageObserver?.onSessionChange?.(next);
+  };
+
+  const setActiveSlotSession = (
+    owner: WorkspaceSurfaceOwner,
+    next: ManageWindowSession | null,
+  ) => {
+    // 先更新 slotSession 再更新 surfaceOwner，避免卸载 WorkspaceSlot 触发 cleanup 时 slotSession() 仍指向旧会话并误推 navEpoch。
+    slotSession.set(next);
+    surfaceOwner.set(owner);
+    props.manageObserver?.onSurfaceOwnerChange?.(owner);
+    props.manageObserver?.onSlotSessionChange?.(next);
+  };
+
+  const recordRevocationOutcome = (
+    session: ManageWindowSession,
+    outcome: Awaited<ReturnType<ManageWindowSession["terminate"]>>,
+  ) => {
+    if (pendingRevocations.recordOutcome(session, outcome)) {
+      notify(() => tr("Previous management session revocation unconfirmed; will retry cleanup."));
+    }
+    props.manageObserver?.onPendingRevocationCountChange?.(pendingRevocations.size());
+  };
+
+  const settlePendingRevocations = async () => {
+    await pendingRevocations.retryAll();
+    props.manageObserver?.onPendingRevocationCountChange?.(pendingRevocations.size());
+  };
+
+  const restoreMainAfterManageClose = (
+    token: FocusToken | undefined,
+    closeSequence: number,
+  ) => {
+    if (!token) return;
+    if (surfaceOwner() !== "chat") {
+      if (
+        !disposed &&
+        closeSequence === manageFocusCoordinator.currentSequence() &&
+        manageSession() === null &&
+        focusGuard.isAppActive()
+      ) {
+        Window.get("main")?.focus();
+      }
+      return;
+    }
+    manageFocusCoordinator.restoreMainIfCurrent({
+      closeSequence,
+      disposed,
+      hasOpenManageWindow: manageSession() !== null,
+      isAppActive: focusGuard.isAppActive(),
+      mainWindow: Window.get("main"),
+      scheduleOnMainFocus: (callback) => {
+        returning = async () => {
+          callback();
+        };
+      },
+      restoreComposer: () => {
+        // 独立 Settings 共存期间若主窗切换过会话，Cmd+W 关窗后按当前活动会话刷新焦点令牌，不因旧线程令牌失配丢失回焦。
+        const currentToken =
+          token.threadGeneration === focusGuard.getThreadGeneration()
+            ? token
+            : focusGuard.captureToken();
+        requestComposerFocus(currentToken);
+      },
+    });
+  };
+
+  const restoreComposerAfterSlotExit = (
+    token: FocusToken | undefined,
+    expectedNavEpoch?: number,
+  ) => {
+    if (
+      disposed ||
+      surfaceOwner() !== "chat" ||
+      (expectedNavEpoch !== undefined && navEpoch !== expectedNavEpoch)
+    ) {
+      return;
+    }
+    // 绝不在延迟退出回调里清空用户已开始的新 IME 组合态，也绝不从新打开的独立 Settings 窗口抢焦点。
+    if (focusGuard.isComposing()) return;
+    const restoreToken = token ?? focusGuard.captureToken();
+    const mainWindow = Window.get("main");
+    if (mainWindow && !mainWindow.state()?.focused) {
+      if (manageSession() !== null || !focusGuard.isAppActive()) return;
+      returning = async () => {
+        if (
+          !disposed &&
+          surfaceOwner() === "chat" &&
+          (expectedNavEpoch === undefined || navEpoch === expectedNavEpoch) &&
+          !focusGuard.isComposing()
+        ) {
+          requestComposerFocus(restoreToken);
+        }
+      };
+      mainWindow.focus();
+      return;
+    }
+    requestComposerFocus(restoreToken);
+  };
+
+  const closeManageSession = async (
+    reason: ManageTerminateReason,
+    restoreFocus = false,
+    expectedSequence?: number,
+  ) => {
+    const current = manageSession();
+    if (!current) return;
+    const closeSequence = expectedSequence ?? manageFocusCoordinator.nextSequence();
+    childRouteEpoch += 1;
+    setActiveManageSession(null);
+    const token = restoreFocus ? manageReturnToken : undefined;
+    if (restoreFocus || reason !== "surface_switch") {
+      manageReturnToken = undefined;
+    }
+    const outcome = await current.terminate(reason);
+    recordRevocationOutcome(current, outcome);
+    if (restoreFocus) restoreMainAfterManageClose(token, closeSequence);
+  };
+
+  const leaveWorkspaceSlot = async (
+    reason: ManageTerminateReason = "button_close",
+    restoreFocus = true,
+    inheritedNavEpoch?: number,
+    preserveReturnToken = false,
+  ) => {
+    const current = slotSession();
+    const wasNonChat = surfaceOwner() !== "chat";
+    if (!current && !wasNonChat) {
+      if (!preserveReturnToken) slotReturnToken = undefined;
+      return;
+    }
+    const myNav = inheritedNavEpoch !== undefined ? inheritedNavEpoch : ++navEpoch;
+    if (inheritedNavEpoch === undefined) {
+      cancelPendingCoreJump();
+    }
+    // 每次离开槽位单调递增 routeEpoch，立即作废旧槽所有迟到提示与在途解析响应。
+    slotRouteEpoch += 1;
+    setActiveSlotSession("chat", null);
+    const token = restoreFocus ? slotReturnToken : undefined;
+    // 仅在连续槽到槽直接切换（Tasks <-> Bots）时保留 slotReturnToken；实际回到 Chat 一律清除，避免跨线程回跳后沿用旧令牌。
+    if (!preserveReturnToken) {
+      slotReturnToken = undefined;
+    }
+    if (current) {
+      const outcome = await current.terminate(reason);
+      recordRevocationOutcome(current, outcome);
+    }
+    if (restoreFocus && !disposed && navEpoch === myNav && surfaceOwner() === "chat") {
+      restoreComposerAfterSlotExit(token, myNav);
+    }
+  };
+
+  const getLiveServiceGeneration = (projectId: string): string | null => {
+    // 若适配器提供增量维护的 liveServiceGeneration，以其为唯一权威（含移除/离线返回 null），不回读陈旧列表。
+    if (host.liveServiceGeneration) {
+      return host.liveServiceGeneration(projectId);
+    }
+    const row = projects().find((p) => p.projectId === projectId);
+    return typeof row?.serviceGeneration === "string" && row.serviceGeneration.length > 0
+      ? row.serviceGeneration
+      : null;
+  };
+
+  const handleOpenSourceHint = async (
+    hint: ScopedOpenSourceHint,
+    sourceSession: ManageWindowSession,
+  ) => {
+    const result = await resolveOpenSourceHint({
+      hint,
+      session: sourceSession,
+      getActiveSession: () =>
+        sourceSession.windowRole === "main_slot" ? slotSession() : manageSession(),
+      getCurrentRouteEpoch: () =>
+        sourceSession.windowRole === "main_slot" ? slotRouteEpoch : childRouteEpoch,
+      allocateNavEpoch: () => {
+        cancelPendingCoreJump();
+        return ++navEpoch;
+      },
+      getCurrentNavEpoch: () => navEpoch,
+      isDisposed: () => disposed,
+      getParentIdentity: () => {
+        const identity = host.connectionIdentity?.();
+        if (identity) return identity;
+        return connection && generation ? { connectionId: connection, generation } : null;
+      },
+      resolveTaskRunThread: host.resolveTaskRunThread,
+      resolveWatchTarget: host.resolveWatchTarget,
+      getLiveServiceGeneration,
+      leaveSlotAndOpenThread: async ({
+        projectId,
+        serviceGeneration,
+        threadId,
+        expectedNavEpoch,
+      }) => {
+        const stillOriginValid = () => {
+          const identity = host.connectionIdentity?.();
+          const connOk = identity
+            ? identity.connectionId === sourceSession.parentConnectionId &&
+              identity.generation === sourceSession.parentGeneration
+            : connection === sourceSession.parentConnectionId &&
+              generation === sourceSession.parentGeneration;
+          return (
+            !disposed &&
+            (expectedNavEpoch === undefined || navEpoch === expectedNavEpoch) &&
+            connOk &&
+            getLiveServiceGeneration(projectId) === serviceGeneration
+          );
+        };
+        const stillChatCurrent = () => stillOriginValid() && surfaceOwner() === "chat";
+        if (!stillOriginValid()) return false;
+
+        // 绑定本次点击回跳专属待完成记录，确保离开主槽恢复 Chat 或同线程重开时都严格携带预期 serviceGeneration 并在真实打开完成后结算。
+        cancelPendingCoreJump();
+        let resolveJump!: (ok: boolean) => void;
+        const jumpPromise = new Promise<boolean>((resolve) => {
+          resolveJump = resolve;
+        });
+        const myJump: PendingCoreThreadJump = {
+          navEpoch: expectedNavEpoch ?? navEpoch,
+          projectId,
+          serviceGeneration,
+          threadId,
+          resolve: resolveJump,
+          settled: false,
+        };
+        pendingCoreJump = myJump;
+
+        try {
+          if (sourceSession.windowRole === "main_slot") {
+            if (slotSession() !== sourceSession) {
+              settleCoreJump(myJump, false);
+              return false;
+            }
+            await leaveWorkspaceSlot("surface_switch", false, expectedNavEpoch, false);
+          } else {
+            if (manageSession() === sourceSession) {
+              await closeManageSession("surface_switch", false);
+            }
+            // 混合角色路径：等待子窗撤权后必须先复验序号与连接，严禁误关等待期间新开的主窗槽。
+            if (!stillOriginValid()) {
+              settleCoreJump(myJump, false);
+              return false;
+            }
+            if (slotSession() || surfaceOwner() !== "chat") {
+              await leaveWorkspaceSlot("surface_switch", false, expectedNavEpoch, false);
+            }
+          }
+          // 撤权 await 返回后立即复验统一导航序号、槽归属、父连接与实时项目代次；旧回跳绝不覆盖用户新选择或关闭新槽。
+          if (!stillChatCurrent()) {
+            settleCoreJump(myJump, false);
+            return false;
+          }
+
+          const target: Target = { projectId, threadId };
+          if (!locate(groups(), target)) {
+            // 新任务线程可能尚未进入侧栏摘要，经可信父连接刷新 shell 后再次全量复验。
+            await host.refreshShell?.().catch(() => {});
+            if (!stillChatCurrent()) {
+              settleCoreJump(myJump, false);
+              return false;
+            }
+          }
+          await threadStore.flush();
+          if (!stillChatCurrent()) {
+            settleCoreJump(myJump, false);
+            return false;
+          }
+
+          if (findOpen() || focusGuard.getFirstResponder() === "find") {
+            findOpen.set(false);
+            preOverlayToken = undefined;
+            focusGuard.clearComposingOwner("find");
+            if (focusGuard.getFirstResponder() === "find") {
+              focusGuard.setFirstResponder("other");
+            }
+          }
+          step.set(undefined);
+
+          const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
+          if (sameAsActive) {
+            const alreadyVerified =
+              openedThreadIdentity !== null &&
+              openedThreadIdentity.chatInstanceId === activeChatInstanceId &&
+              openedThreadIdentity.projectId === projectId &&
+              openedThreadIdentity.threadId === threadId &&
+              openedThreadIdentity.serviceGeneration === serviceGeneration &&
+              openedThreadIdentity.connectionId === sourceSession.parentConnectionId &&
+              openedThreadIdentity.gatewayGeneration === sourceSession.parentGeneration;
+            if (myJump.settled) {
+              if (!myJump.result || !stillChatCurrent() || !alreadyVerified) return false;
+            } else if (sourceSession.windowRole === "child_window" && alreadyVerified) {
+              // 独立管理窗路径中主 Chat 实例从未卸载，仅在当前存活实例已完成安装且三元组/代际一致时可复用。
+              settleCoreJump(myJump, true);
+            } else {
+              // 主槽恢复（旧 Chat 已卸载，须等新挂载实例安装回执）或独立窗同线程代际变更/未安装：强制等待本次安装完成回执。
+              if (sourceSession.windowRole === "child_window") {
+                openedThreadIdentity = null;
+                chatOpenNonce.set(chatOpenNonce() + 1);
+              }
+              const openedOk = await jumpPromise;
+              if (!openedOk || !stillChatCurrent()) return false;
+            }
+          } else {
+            openedThreadIdentity = null;
+            turns.set([]);
+            active.set(target);
+            syncActiveThreadGuard(keyOf(target));
+            const openedOk = await jumpPromise;
+            if (!openedOk || !stillChatCurrent()) return false;
+          }
+
+          if (
+            !openedThreadIdentity ||
+            openedThreadIdentity.chatInstanceId !== activeChatInstanceId ||
+            openedThreadIdentity.projectId !== projectId ||
+            openedThreadIdentity.threadId !== threadId ||
+            openedThreadIdentity.serviceGeneration !== serviceGeneration
+          ) {
+            return false;
+          }
+          void notifications.clearThread(projectId, threadId);
+          restoreComposerAfterSlotExit(focusGuard.captureToken(), expectedNavEpoch);
+          return true;
+        } finally {
+          if (pendingCoreJump === myJump) {
+            settleCoreJump(myJump, false);
+          }
+        }
+      },
+    });
+    props.manageObserver?.onOpenSourceResolved?.(result);
+  };
+
+  installActions(
+    actions,
+    props.demo
+      ? undefined
+      : [
+          {
+            id: "settings",
+            get label() { return tr("Settings…"); },
+            shortcut: "mod+,",
+            onSelect: () => {
+              if (!focusGuard.isComposing()) void openSurface("settings");
+            },
+          },
+          { id: "tasks", get label() { return tr("Tasks"); }, onSelect: () => void openSurface("tasks") },
+          { id: "bots", visible: botsEnabled, label: "Bots", onSelect: () => void openSurface("bots") },
+          { id: "trajectory", get label() { return tr("Trajectory"); }, onSelect: () => void openSurface("trajectory") },
+        ],
+  );
 
   function bound(): BoundSession | null {
     const origin = host.httpOrigin?.();
@@ -247,44 +1401,561 @@ export function AppShell(props: AppShellProps) {
       return null;
     return { origin, generation, connection, target, webProjectId };
   }
-  let returning: (() => Promise<void>) | undefined;
-  async function openSurface(kind: Surface) {
-    const session = bound();
-    if (!session) return notify("Reconnect to open in browser");
-    const target = session.target;
-    const readDraft = async () =>
-      target ? JSON.stringify(await threadStore.loadDraft(target.projectId, target.threadId)) : "";
-    const draft = await readDraft();
-    const anchor = target && JSON.stringify(anchors.get(keyOf(target)));
-    const resume = async () => {
-      const current = await readDraft();
-      if (disposed) return;
-      try {
-        surfaceUrl(kind, session, bound());
-        if (target && (current !== draft || JSON.stringify(anchors.get(keyOf(target))) !== anchor))
-          return;
-        if (target) focus.update((n) => n + 1);
-      } catch {
-        notify("Conversation changed while away");
-      }
-    };
-    returning = resume;
-    try {
-      await launch(kind, session, bound);
-    } catch {
-      if (returning === resume) returning = undefined;
-      notify("Cannot open browser. Reconnect and retry.");
+  function buildSurfaceTarget(
+    kind: ManageSurface,
+    session: BoundSession,
+  ): ManageSurfaceTarget | null {
+    if (kind === "trajectory") {
+      if (!session.target) return null;
+      return {
+        surface: "trajectory",
+        projectId: session.target.projectId,
+        threadId: session.target.threadId,
+        webProjectId: session.webProjectId,
+      };
     }
+    return { surface: kind };
   }
+  let returning: (() => Promise<void>) | undefined;
+  function showManageUnavailable(
+    surface: ManageSurface,
+    reason: ManageUnavailableInfo["reason"],
+  ) {
+    manageUnavailable.set({ surface, reason });
+  }
+  // 限域 web.surfaceSession 只能读取运行中的 Core。仅在用户打开轨迹时由父连接唤醒，
+  // 普通历史浏览、WebView 重连和票据续期都不触发激活。
+  async function activateTrajectory(session: BoundSession, stillCurrent: () => boolean) {
+    const target = session.target;
+    if (!target) return false;
+    // 启动中的 shell 更新会让 Chat 重订同一线程。轨迹归属由导航和目标决定，独立于 Chat 订阅。
+    const current = () => {
+      if (disposed || !stillCurrent()) return false;
+      const latest = bound();
+      return latest?.target === target &&
+        latest.connection === session.connection &&
+        latest.generation === session.generation &&
+        latest.origin === session.origin;
+    };
+    const result = await host.activateProject?.(target.projectId, current).catch(() => undefined);
+    if (!current()) return false;
+    if (
+      !result ||
+      result.connectionId !== session.connection ||
+      result.serviceGeneration !== getLiveServiceGeneration(target.projectId)
+    ) {
+      showManageUnavailable("trajectory", "error");
+      return false;
+    }
+    return true;
+  }
+  async function openWorkspaceSlot(kind: WorkspaceSlotSurface) {
+    const myNav = ++navEpoch;
+    cancelPendingCoreJump();
+    returning = undefined;
+    const session = bound();
+    if (!session) return notify(() => tr("Reconnect to open management view"));
+    const target = buildSurfaceTarget(kind, session);
+    if (!target) return notify(() => tr("Select a conversation"));
+    if (managementUnavailable()) {
+      showManageUnavailable(kind, "missing_capability");
+      return;
+    }
+    const existing = slotSession();
+    if (existing && !existing.isClosed() && existing.matchesTarget(target)) {
+      manageUnavailable.set(null);
+      Window.get("main")?.focus();
+      return;
+    }
+    if (
+      target.surface === "trajectory" &&
+      !getLiveServiceGeneration(target.projectId) &&
+      !(await activateTrajectory(session, () => navEpoch === myNav))
+    ) return;
+    // 仅在由 Chat 进入管理槽时清理离开 Chat 遗留的 composer 组合态并捕获当次线程焦点令牌；连续槽到槽切换复用该令牌。
+    focusGuard.clearComposingOwner("composer");
+    const returnToken = existing && slotReturnToken ? slotReturnToken : focusGuard.captureToken();
+    void settlePendingRevocations();
+    if (existing) {
+      await leaveWorkspaceSlot("surface_switch", false, myNav, true);
+      if (disposed || navEpoch !== myNav) return;
+    }
+    const latest = bound();
+    if (
+      !latest ||
+      latest.connection !== session.connection ||
+      latest.generation !== session.generation ||
+      latest.origin !== session.origin
+    ) {
+      slotReturnToken = undefined;
+      return notify(() => tr("Session expired. Retry opening management view."));
+    }
+    slotReturnToken = returnToken;
+    const caps = host.authority?.()?.capabilities;
+    const hasSurfaceBootstrap = Boolean(host.surfaceBootstrap && caps?.canSurfaceBootstrap);
+    const nextEpoch = ++slotRouteEpoch;
+    const outcome = await openModeAInApp({
+      supportsIsolatedStore: props.supportsIsolatedStore ?? supportsIsolatedWebViewStore,
+      hasSurfaceBootstrap,
+      createSession: () => {
+        const created = ManageWindowSession.create({
+          target,
+          origin: latest.origin,
+          hostId: host.authority?.()?.hostId,
+          surfaceV2: caps?.canSurfaceV2,
+          parentConnectionId: latest.connection,
+          parentGeneration: latest.generation,
+          windowRole: "main_slot",
+          routeEpoch: nextEpoch,
+          registerPolicy: props.registerModeAPolicy,
+          getParentState: () => {
+            const identity = host.connectionIdentity?.();
+            if (identity) {
+              return { ...identity, origin: host.httpOrigin?.() };
+            }
+            return connection && generation
+              ? { connectionId: connection, generation, origin: host.httpOrigin?.() }
+              : null;
+          },
+          bootstrap: host.surfaceBootstrap!,
+          onRefreshHint: () => {
+            props.manageObserver?.onRefreshHintReceived?.();
+            void host.refreshShell?.().catch(() => {
+              notify(() => tr("Refreshing Host state; syncing connection…"));
+            });
+          },
+          getAppearance: () => ({
+            ...settingsAppearance(),
+            resolvedScheme: colorScheme(),
+          }),
+          onOpenSourceHint: (hint, srcSession) => handleOpenSourceHint(hint, srcSession),
+          onNavigationBlocked: () => {
+            notify(() => tr("Blocked navigation outside management surface"));
+          },
+          onRevocationSettled: (settledSession, revOutcome) => {
+            recordRevocationOutcome(settledSession, revOutcome);
+          },
+          onClosed: (reason) => {
+            if (slotSession() === created) {
+              const closeNav = ++navEpoch;
+              cancelPendingCoreJump();
+              slotRouteEpoch += 1;
+              setActiveSlotSession("chat", null);
+              const token = slotReturnToken;
+              slotReturnToken = undefined;
+              if (
+                reason === "window_close" ||
+                reason === "button_close" ||
+                reason === "page_close"
+              ) {
+                restoreComposerAfterSlotExit(token, closeNav);
+              }
+            }
+          },
+        });
+        return created;
+      },
+    });
+    if (disposed || navEpoch !== myNav || nextEpoch !== slotRouteEpoch ||
+        (kind === "bots" && !botsEnabled())) {
+      if (outcome.kind === "embedded") {
+        void outcome.session.terminate("surface_switch");
+      }
+      return;
+    }
+    if (outcome.kind === "embedded") {
+      manageUnavailable.set(null);
+      setActiveSlotSession(kind, outcome.session);
+      return;
+    }
+    slotReturnToken = undefined;
+    if (outcome.kind === "unavailable") {
+      showManageUnavailable(kind, outcome.reason);
+      return;
+    }
+    showManageUnavailable(kind, outcome.reason);
+  }
+  const openResolvedThreadFromNativeTasks = async (targetInfo: {
+    projectId: string;
+    serviceGeneration: string;
+    threadId: string;
+    expectedNavEpoch: number;
+  }): Promise<boolean> => {
+    const { projectId, serviceGeneration, threadId, expectedNavEpoch } = targetInfo;
+    const stillValid = () =>
+      !disposed &&
+      navEpoch === expectedNavEpoch &&
+      getLiveServiceGeneration(projectId) === serviceGeneration;
+    if (!stillValid()) return false;
+
+    cancelPendingCoreJump();
+    let resolveJump!: (ok: boolean) => void;
+    const jumpPromise = new Promise<boolean>((resolve) => {
+      resolveJump = resolve;
+    });
+    const myJump: PendingCoreThreadJump = {
+      navEpoch: expectedNavEpoch,
+      projectId,
+      serviceGeneration,
+      threadId,
+      resolve: resolveJump,
+      settled: false,
+    };
+    pendingCoreJump = myJump;
+
+    try {
+      await leaveWorkspaceSlot("surface_switch", false, expectedNavEpoch, false);
+      if (!stillValid() || surfaceOwner() !== "chat") {
+        settleCoreJump(myJump, false);
+        return false;
+      }
+      const target: Target = { projectId, threadId };
+      if (!locate(groups(), target)) {
+        await host.refreshShell?.().catch(() => {});
+        if (!stillValid() || surfaceOwner() !== "chat") {
+          settleCoreJump(myJump, false);
+          return false;
+        }
+      }
+      await threadStore.flush();
+      if (!stillValid() || surfaceOwner() !== "chat") {
+        settleCoreJump(myJump, false);
+        return false;
+      }
+      if (findOpen() || focusGuard.getFirstResponder() === "find") {
+        findOpen.set(false);
+        preOverlayToken = undefined;
+        focusGuard.clearComposingOwner("find");
+        if (focusGuard.getFirstResponder() === "find") {
+          focusGuard.setFirstResponder("other");
+        }
+      }
+      step.set(undefined);
+      const sameAsActive = Boolean(active() && keyOf(active()!) === keyOf(target));
+      if (sameAsActive) {
+        openedThreadIdentity = null;
+        chatOpenNonce.set(chatOpenNonce() + 1);
+      } else {
+        openedThreadIdentity = null;
+        turns.set([]);
+        active.set(target);
+        syncActiveThreadGuard(keyOf(target));
+      }
+      const openedOk = await jumpPromise;
+      if (!openedOk || !stillValid() || surfaceOwner() !== "chat") return false;
+      const verified = openedThreadIdentity as {
+        chatInstanceId: number;
+        projectId: string;
+        serviceGeneration: string;
+        threadId: string;
+      } | null;
+      if (
+        !verified ||
+        verified.chatInstanceId !== activeChatInstanceId ||
+        verified.projectId !== projectId ||
+        verified.threadId !== threadId ||
+        verified.serviceGeneration !== serviceGeneration
+      ) {
+        return false;
+      }
+      void notifications.clearThread(projectId, threadId);
+      restoreComposerAfterSlotExit(focusGuard.captureToken(), expectedNavEpoch);
+      return true;
+    } finally {
+      if (pendingCoreJump === myJump) {
+        settleCoreJump(myJump, false);
+      }
+    }
+  };
+
+  async function openNativeTasksView() {
+    const myNav = ++navEpoch;
+    cancelPendingCoreJump();
+    returning = undefined;
+    const session = bound();
+    if (!session) return notify(() => tr("Reconnect to open management view"));
+    if (tasksUnavailable()) {
+      showManageUnavailable("tasks", "missing_capability");
+      return;
+    }
+    if (surfaceOwner() === "tasks" && !slotSession()) {
+      manageUnavailable.set(null);
+      Window.get("main")?.focus();
+      return;
+    }
+    focusGuard.clearComposingOwner("composer");
+    const existing = slotSession();
+    const returnToken = existing && slotReturnToken ? slotReturnToken : focusGuard.captureToken();
+    if (existing) {
+      await leaveWorkspaceSlot("surface_switch", false, myNav, true);
+      if (disposed || navEpoch !== myNav) return;
+    }
+    slotReturnToken = returnToken;
+    slotRouteEpoch += 1;
+    manageUnavailable.set(null);
+    setActiveSlotSession("tasks", null);
+  }
+
+  async function openNativeSettingsWindow(initialPage: SettingsPageId = "general") {
+    const seq = manageFocusCoordinator.nextSequence();
+    returning = undefined;
+    const session = bound();
+    if (!session) return notify(() => tr("Reconnect to open management view"));
+    if (host.authority?.()?.principal !== "local-desktop" && settingsSurfaceUnavailable()) {
+      showManageUnavailable("settings", "missing_capability");
+      return;
+    }
+    nativeSettingsInitialPage.set(initialPage);
+    if (nativeSettingsOpen()) {
+      manageUnavailable.set(null);
+      Window.get(NATIVE_SETTINGS_WINDOW_ID)?.focus();
+      return;
+    }
+    const returnToken = manageReturnToken ?? focusGuard.captureToken();
+    if (manageSession()) {
+      await closeManageSession("surface_switch", false, seq);
+      if (disposed || seq !== manageFocusCoordinator.currentSequence()) return;
+    }
+    const caps = host.authority?.()?.capabilities;
+    const readOnly =
+      caps?.canManage === false || (!caps?.canSurfaceBootstrap && caps?.canSettingsReadOnlyBootstrap === true);
+    manageReturnToken = returnToken;
+    manageUnavailable.set(null);
+    nativeSettingsReadOnly.set(readOnly);
+    nativeSettingsOpen.set(true);
+  }
+
+  async function openSurface(kind: ManageSurface, options?: { role?: ModeAWindowRole }) {
+    const runtimeMode = resolveSurfaceRuntimeMode(kind);
+    if (runtimeMode === "native") {
+      if (kind === "settings") {
+        await openNativeSettingsWindow();
+        return;
+      }
+      if (kind === "tasks") {
+        await openNativeTasksView();
+        return;
+      }
+    }
+    // Settings 永久保持独立 macOS 窗口；Tasks / Bots / Trajectory 默认进主窗管理槽，亦支持显式 child_window 独立窗回退路径。
+    const desiredRole: ModeAWindowRole =
+      kind === "settings" ? "child_window" : (options?.role ?? props.managePresentation ?? "main_slot");
+    if (desiredRole === "main_slot" && kind !== "settings") {
+      await openWorkspaceSlot(kind);
+      return;
+    }
+    // 打开独立管理窗（Settings 或显式 child_window 回退）时推进独立窗序号，不打断主窗管理槽。
+    const seq = manageFocusCoordinator.nextSequence();
+    returning = undefined;
+    const session = bound();
+    if (!session) return notify(() => tr("Reconnect to open management view"));
+    const target = buildSurfaceTarget(kind, session);
+    if (!target) return notify(() => tr("Select a conversation"));
+    if (kind === "settings" ? settingsSurfaceUnavailable() : managementUnavailable()) {
+      showManageUnavailable(kind, "missing_capability");
+      return;
+    }
+    const existing = manageSession();
+    if (existing && !existing.isClosed() && existing.matchesTarget(target)) {
+      manageUnavailable.set(null);
+      Window.get(existing.windowId)?.focus();
+      return;
+    }
+    if (
+      target.surface === "trajectory" &&
+      !getLiveServiceGeneration(target.projectId) &&
+      !(await activateTrajectory(session, () => seq === manageFocusCoordinator.currentSequence()))
+    ) return;
+    const returnToken = manageReturnToken ?? focusGuard.captureToken();
+    void settlePendingRevocations();
+    if (existing) {
+      await closeManageSession("surface_switch", false, seq);
+      if (disposed || seq !== manageFocusCoordinator.currentSequence()) return;
+    }
+    const latest = bound();
+    if (
+      !latest ||
+      latest.connection !== session.connection ||
+      latest.generation !== session.generation ||
+      latest.origin !== session.origin
+    ) {
+      return notify(() => tr("Session expired. Retry opening management view."));
+    }
+    manageReturnToken = returnToken;
+    const caps = host.authority?.()?.capabilities;
+    const readOnlySettings =
+      kind === "settings" &&
+      !caps?.canSurfaceBootstrap &&
+      caps?.canSettingsReadOnlyBootstrap === true;
+    const hasSurfaceBootstrap = Boolean(
+      host.surfaceBootstrap &&
+        (caps?.canSurfaceBootstrap || readOnlySettings),
+    );
+    const nextChildEpoch = ++childRouteEpoch;
+    const outcome = await openModeAInApp({
+      supportsIsolatedStore: props.supportsIsolatedStore ?? supportsIsolatedWebViewStore,
+      hasSurfaceBootstrap,
+      createSession: () => {
+        const created = ManageWindowSession.create({
+          target,
+          origin: latest.origin,
+          hostId: host.authority?.()?.hostId,
+          surfaceV2: caps?.canSurfaceV2,
+          parentConnectionId: latest.connection,
+          parentGeneration: latest.generation,
+          windowRole: "child_window",
+          ...(kind === "tasks" || kind === "bots" ? { routeEpoch: nextChildEpoch } : {}),
+          readOnly: readOnlySettings,
+          registerPolicy: props.registerModeAPolicy,
+          getParentState: () => {
+            const identity = host.connectionIdentity?.();
+            if (identity) {
+              return { ...identity, origin: host.httpOrigin?.() };
+            }
+            return connection && generation
+              ? { connectionId: connection, generation, origin: host.httpOrigin?.() }
+              : null;
+          },
+          bootstrap: host.surfaceBootstrap!,
+          onRefreshHint: () => {
+            props.manageObserver?.onRefreshHintReceived?.();
+            void host.refreshShell?.().catch(() => {
+              notify(() => tr("Refreshing Host state; syncing connection…"));
+            });
+          },
+          getAppearance: () => ({
+            ...settingsAppearance(),
+            resolvedScheme: colorScheme(),
+            ...(kind === "settings"
+              ? { canChooseTaskFolder: canPickTaskFolderNow(readOnlySettings) }
+              : {}),
+          }),
+          onAppearanceHint: (pref) => {
+            // 显式深浅色或字号切换始终同步给并行开启的主窗管理槽（无需重载），Settings 自身仅在 system 时回推解析配色。
+            applySettingsAppearance(pref, {
+              persist: true,
+              syncSettingsSession: pref.theme === "system",
+              syncSlotSession: true,
+            });
+          },
+          ...(kind === "tasks" || kind === "bots"
+            ? {
+                onOpenSourceHint: (hint: ScopedOpenSourceHint, srcSession: ManageWindowSession) =>
+                  handleOpenSourceHint(hint, srcSession),
+              }
+            : {}),
+          getPendingUnknowns: () =>
+            Array.from(pendingScopedUnknowns.values())
+              .filter((entry) => entry.hostGeneration === latest.generation)
+              .map(({ commandId, domain, controlKey }) => ({
+                commandId,
+                domain,
+                ...(controlKey ? { controlKey } : {}),
+              })),
+          onReconcileCommandHint: async ({
+            commandId,
+            domain,
+            controlKey,
+            session: settingsSession,
+          }) => {
+            const existing = pendingScopedUnknowns.get(commandId);
+            pendingScopedUnknowns.set(commandId, {
+              commandId,
+              domain,
+              controlKey: controlKey ?? existing?.controlKey,
+              hostGeneration: settingsSession.parentGeneration,
+            });
+            await reconcileScopedSettingsCommand({
+              session: settingsSession,
+              commandId,
+              domain,
+              controlKey: controlKey ?? existing?.controlKey,
+              isDisposed: () => disposed,
+              getIdentity: () => host.connectionIdentity?.() ?? null,
+              canReconcile: () => {
+                const capsNow = host.authority?.()?.capabilities;
+                return Boolean(capsNow?.canCheckReceipt && capsNow?.canManageSurface);
+              },
+              readReceipt: host.readWorkbenchCommandReceipt,
+              refreshShell: host.refreshShell,
+              onSettled: (settledStatus) => {
+                if (settledStatus === "accepted" || settledStatus === "rejected") {
+                  pendingScopedUnknowns.delete(commandId);
+                }
+              },
+            });
+          },
+          onNavigationBlocked: () => {
+            notify(() => tr("Blocked navigation outside management surface"));
+          },
+          onRevocationSettled: (settledSession, outcome) => {
+            recordRevocationOutcome(settledSession, outcome);
+          },
+          onClosed: (reason) => {
+            if (manageSession() === created) {
+              const closeSeq = manageFocusCoordinator.nextSequence();
+              childRouteEpoch += 1;
+              setActiveManageSession(null);
+              if (
+                reason === "window_close" ||
+                reason === "button_close" ||
+                reason === "page_close"
+              ) {
+                const token = manageReturnToken;
+                manageReturnToken = undefined;
+                restoreMainAfterManageClose(token, closeSeq);
+              } else if (reason !== "surface_switch") {
+                manageReturnToken = undefined;
+              }
+            }
+          },
+        });
+        return created;
+      },
+    });
+    if (disposed || seq !== manageFocusCoordinator.currentSequence()) {
+      if (outcome.kind === "embedded") {
+        void outcome.session.terminate("surface_switch");
+      }
+      return;
+    }
+    if (outcome.kind === "embedded") {
+      manageUnavailable.set(null);
+      setActiveManageSession(outcome.session);
+      return;
+    }
+    manageReturnToken = undefined;
+    if (outcome.kind === "unavailable") {
+      showManageUnavailable(kind, outcome.reason);
+      return;
+    }
+    showManageUnavailable(kind, outcome.reason);
+  }
+  props.manageObserver?.onOpenSurfaceReady?.(openSurface);
+  props.manageObserver?.onCloseSlotReady?.((reason, restoreFocus) =>
+    leaveWorkspaceSlot(reason, restoreFocus),
+  );
   const stopFocus = Window.get("main")?.on("focusChange", ({ focused }) => {
     if (!focused || !returning) return;
     const run = returning;
     returning = undefined;
     void run();
   });
+  // Chat 主动激活时由 ensureLive 校验新代并原地换订阅，避免 shell 增量抢先卸载它。
+  const chatActivations = new Set<{ target: Target }>();
   function chatAdapter(target: Target): WorkbenchHost {
+    const activate = host.activateProject;
     return {
       ...host,
+      activateProject: activate && (async (projectId, current) => {
+        const operation = { target };
+        chatActivations.add(operation);
+        try {
+          return await activate.call(host, projectId, current);
+        } finally {
+          chatActivations.delete(operation);
+        }
+      }),
       onSessionEvent(listener) {
         return host.onSessionEvent((raw) => {
           if (disposed || active() !== target) return;
@@ -300,14 +1971,29 @@ export function AppShell(props: AppShellProps) {
           }
         });
       },
-      async openThread(projectId, threadId) {
-        const opened = await host.openThread(projectId, threadId);
-        if (!disposed && active() === target) {
-          browserSession.set(opened.identity.subscriptionId);
-          const thread = opened.snapshot.thread as { turns?: Array<{ id: string }> };
-          turns.set((thread.turns ?? []).map((t) => t.id).reverse());
+      async openThread(projectId, threadId, expectedGeneration) {
+        const jump =
+          pendingCoreJump &&
+          !pendingCoreJump.settled &&
+          pendingCoreJump.navEpoch === navEpoch &&
+          pendingCoreJump.projectId === projectId &&
+          pendingCoreJump.threadId === threadId
+            ? pendingCoreJump
+            : null;
+        try {
+          const opened = await host.openThread(projectId, threadId, jump?.serviceGeneration ?? expectedGeneration);
+          if (!disposed && active() === target) {
+            // 绝不在 installSession 之前提前写入 openedThreadIdentity；必须由 ChatFeature.onSessionOpened 在安装成功后唯一登记。
+            const thread = opened.snapshot.thread as { turns?: Array<{ id: string }> };
+            turns.set((thread.turns ?? []).map((t) => t.id).reverse());
+          }
+          return opened;
+        } catch (error) {
+          if (!disposed && active() === target) {
+            openedThreadIdentity = null;
+          }
+          throw error;
         }
-        return opened;
       },
     };
   }
@@ -325,69 +2011,217 @@ export function AppShell(props: AppShellProps) {
     void props.adapter
       .subscribeShell(({ snapshot, delta, ...identity }) => {
         if (disposed) return;
+        const reconnected = snapshot && !connection;
+        let owner: ReturnType<NonNullable<typeof props.adapter.authority>> | undefined;
+        let nextBrowserProvider: BrowserProviderEffective | null | undefined;
         if (snapshot) {
-          const owner = props.adapter.authority?.();
-          if (!props.demo && !owner) throw Error("Missing Host identity");
+          owner = props.adapter.authority?.();
+          if (!props.demo && !owner) throw Error(tr("Missing Host identity"));
           threadStore ??= createThreadPersistenceStore(
             owner ? JSON.stringify([owner.hostId, owner.principal]) : "demo",
           );
+          sideStore ??= createSideChatStore(
+            owner ? JSON.stringify([owner.hostId, owner.principal]) : "demo",
+          );
           shellBridge.installShellSnapshot(JSON.stringify(identity), JSON.stringify(snapshot));
+          const rawProvider = snapshot.browserProviderEffective;
+          nextBrowserProvider =
+            rawProvider && typeof rawProvider === "object" && !Array.isArray(rawProvider)
+              ? (rawProvider as BrowserProviderEffective)
+              : null;
           connection = identity.connectionId;
           generation = identity.gatewayGeneration;
+          for (const [cmdId, entry] of Array.from(pendingScopedUnknowns.entries())) {
+            if (entry.hostGeneration !== generation) {
+              pendingScopedUnknowns.delete(cmdId);
+            }
+          }
         } else if (
           !delta ||
           !shellBridge.applyShellDelta(JSON.stringify(identity), JSON.stringify(delta))
         )
           return;
-        navigation.set(navigationAfter(navigation(), snapshot, delta));
+        const nextNav = navigationAfter(untracked(navigation), snapshot, delta);
         const rows = parseShellProjects(shellBridge.shellProjectsJson);
-        projects.set(rows);
-        if (delta) mutations.updated();
-        if (active() && !locate(groups(), active())) {
-          switchId++;
-          active.set(null);
-          turns.set([]);
-        }
-        status.set("No conversations available");
-        if (!active()) {
-          const restored = locate(groups(), previous);
-          const first = groups()
+        const currentTarget = untracked(active);
+        const previousGeneration = untracked(projects).find(
+          (p) => p.projectId === currentTarget?.projectId,
+        )?.serviceGeneration;
+        const nextGroups = projectIndex(rows, nextNav);
+        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget));
+        const shouldReopenChat =
+          Boolean(currentTarget) &&
+          !targetLost &&
+          previousGeneration !==
+            rows.find((p) => p.projectId === currentTarget!.projectId)?.serviceGeneration &&
+          ![...chatActivations].some((op) => op.target === currentTarget);
+        let nextActive = targetLost ? null : currentTarget;
+        if (!nextActive) {
+          const restored = locate(nextGroups, previous);
+          const first = nextGroups
             .filter((group) => !group.hidden)
-            .flatMap((group) => group.rows)
+            .flatMap((group) => ordered(group.rows, false, group.sort))
             .find((row) => !row.archived);
-          active.set(restored?.target ?? first?.target ?? null);
+          nextActive = restored?.target ?? first?.target ?? null;
           previous = null;
+        }
+        // 原子提交侧栏项目、当前选中线程与连接态，保证首帧同批次绘制侧栏与输入区，消除项目早于输入框出现的竞态。
+        batch(() => {
+          if (snapshot) {
+            rawError.set("");
+            detailsOpen.set([]);
+            if (reconnected) {
+              restartDetail.set(undefined);
+              restartingHost.set(false);
+            }
+            if (!untracked(restartDetail)) diagnostic.set(owner?.capabilities);
+            missing.set(owner?.capabilities.unavailableFeatures ?? []);
+            browserProviderEffective.set(nextBrowserProvider ?? null);
+          }
+          navigation.set(nextNav);
+          projects.set(rows);
+          // 轨迹页等外部入口切换项目代际时，旧会话仍需重新订阅。仅标题、排序等变化不影响会话。
+          if (shouldReopenChat) {
+            browserSession.set("");
+            chatOpenNonce.set(untracked(chatOpenNonce) + 1);
+          }
+          if (targetLost) {
+            navEpoch++;
+            cancelPendingCoreJump();
+            openedThreadIdentity = null;
+            turns.set([]);
+          }
+          status.set(tr("No conversations available"));
+          if (nextActive !== currentTarget) {
+            active.set(nextActive);
+            syncActiveThreadGuard(nextActive ? keyOf(nextActive) : null);
+          }
+          // 身份与初始选择同批次就绪后再切换连接态，避免先卸载本地草稿或分帧绘制。
+          if (snapshot) connectionPhase.set("connected");
+        });
+        props.manageObserver?.onNavigationSnapshot?.(nextNav);
+        if (snapshot) {
+          props.manageObserver?.onShellSnapshot?.({
+            subscriptionId: identity.subscriptionId,
+            navigation: nextNav,
+          });
+        }
+        if (!props.demo) untracked(bindLabs);
+        mutations.updated();
+        if (reconnected) mutations.reconnected();
+        if (!props.demo) {
+          const validThreads = new Set<string>();
+          for (const group of nextGroups) {
+            for (const row of group.rows) {
+              validThreads.add(notificationThreadKey(row.target.projectId, row.target.threadId));
+            }
+          }
+          notifications.pruneThreads(validThreads);
+          const currentActiveKey = nextActive ? keyOf(nextActive) : null;
+          const windowFocused = Window.get("main")?.state()?.focused ?? true;
+          for (const group of nextGroups) {
+            for (const row of group.rows) {
+              if (!row.attention && !row.failed) continue;
+              const isVisibleActive = windowFocused && keyOf(row.target) === currentActiveKey;
+              if (isVisibleActive) continue;
+              void notifications.dispatch(
+                {
+                  projectId: row.target.projectId,
+                  threadId: row.target.threadId,
+                  event: row.attention ? "needsYou" : "failed",
+                },
+                {
+                  title: row.attention ? tr("Action needed in AReaL") : tr("Conversation failed"),
+                  body: row.title,
+                },
+              );
+            }
+          }
         }
       })
       .catch((error) => {
         if (disposed) return;
-        status.set(String(error));
+        const text = String(error);
+        batch(() => {
+          connectionPhase.set("offline");
+          rawError.set(text);
+          status.set(text);
+        });
         retry = setTimeout(reconnect, 5000);
       });
   };
+  const stopObserving = props.adapter.onHostStopState?.((state) => {
+    if (!state || disposed) return;
+    if (state === "attachable") {
+      if (restartDetail()?.category === "globalStopPending") restartDetail.set(undefined);
+      diagnostic.set(host.authority?.()?.capabilities);
+      return;
+    }
+    if (host.authority?.()?.capabilities.hostOwner !== "external_desktop_owner") return;
+    if (["stopping", "acceptedPending", "completed", "changed"].includes(state))
+      diagnostic.set({ diagnostic: tr("The desktop app is restarting Host. NSH will reconnect automatically.") });
+    else if (["partial", "unsettled", "settlementIncomplete", "admissionUnknown"].includes(state))
+      diagnostic.set({ diagnostic: tr("The desktop app is checking the original Host stop. Keep that app open.") });
+    else diagnostic.set(host.authority?.()?.capabilities);
+  });
   const stop = props.adapter.onDisconnect?.(() => {
-    previous = active();
+    const disconnectNav = ++navEpoch;
+    cancelPendingCoreJump();
+    openedThreadIdentity = null;
+    void leaveWorkspaceSlot("parent_disconnect", false, disconnectNav, false);
+    void closeManageSession("parent_disconnect", false);
+    closeNativeSettings(false);
+    void settlePendingRevocations();
+    previous = untracked(active);
     connection = "";
-    switchId++;
-    turns.set([]);
+    unsubscribeLabs?.();
+    labsKey = "";
     mutations.reset();
-    projects.set([]);
-    active.set(null);
-    status.set("Start AReaL Host or reconnect");
+    batch(() => {
+      restartingHost.set(false);
+      restartDetail.set(undefined);
+      missing.set([]);
+      diagnostic.set({ diagnostic: tr("Host disconnected or stopped.") });
+      terminalOpen.set(false);
+      browserSession.set("");
+      browserProviderEffective.set(null);
+      if (untracked(browserOpen)) {
+        inspectorOpen.set(false);
+        inspectorMode.set("changes");
+      }
+      botsEnabled.set(false);
+      turns.set([]);
+      projects.set([]);
+      active.set(null);
+      syncActiveThreadGuard(null);
+      connectionPhase.set("offline");
+      rawError.set(tr("Local AReaL background service disconnected."));
+      status.set(tr("Start AReaL Host or reconnect"));
+    });
     retry = setTimeout(reconnect, 750);
   });
   reconnect();
 
   const unsubscribeQuit = Application.on("quit", async () => {
+    await Promise.all([
+      leaveWorkspaceSlot("unmount", false),
+      closeManageSession("unmount", false),
+    ]);
     props.adapter.close();
-    await threadStore?.flush();
+    await Promise.all([threadStore?.flush(), sideStore?.flush()]);
   });
   cleanup(() => {
+    cancelPendingCoreJump();
+    void leaveWorkspaceSlot("unmount", false);
+    void closeManageSession("unmount", false);
+    closeNativeSettings(false);
+    focusGuard.bumpWindowGeneration();
     unsubscribeQuit();
     stopFocus?.();
     disposed = true;
     clearTimeout(retry);
     stop?.();
+    stopObserving?.();
     props.adapter.close();
   });
 
@@ -397,7 +2231,8 @@ export function AppShell(props: AppShellProps) {
 
   const toggleTheme = () => {
     try {
-      setColorScheme(colorScheme() === "dark" ? "light" : "dark");
+      applySettingsAppearance({ ...settingsAppearance(), theme: colorScheme() === "dark" ? "light" : "dark" },
+        { syncSettingsSession: true, syncSlotSession: true });
     } catch {
       // 忽略无外观切换能力的 headless 环境。
     }
@@ -413,11 +2248,160 @@ export function AppShell(props: AppShellProps) {
     }
   };
 
-  return (
+  const inspectorDefaultWidth = () => (browserOpen() ? 420 : sideOpen() ? 360 : 340);
+
+  const sidebarFitsWithInspector = () =>
+    canFitSidebarWithInspector({
+      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
+      sidebarWidth: sidebarWidth(),
+      inspectorWidth: inspectorDefaultWidth(),
+      demo: props.demo,
+    });
+
+  const sidebarVisible = () => {
+    if (sidebarCollapsed()) return false;
+    if (!inspectorOpen()) return true;
+    return sidebarFitsWithInspector();
+  };
+
+  const activeRowInfo = () => {
+    const target = active();
+    if (!target) return null;
+    for (const g of groups()) {
+      if (g.project.projectId !== target.projectId) continue;
+      const row = g.rows.find((r) => r.summary.id === target.threadId);
+      if (row) return { group: g, row };
+    }
+    return null;
+  };
+
+  const renderEmptyWorkspace = () => {
+    const phase = connectionPhase();
+    const scheme = colorScheme();
+    const palette = surfacePalette(scheme);
+    if (phase === "offline") {
+      return (
+        <View
+          testID="workspace.offline"
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            padding: tokens.spacing.xl,
+          }}
+        >
+          <View style={{ width: "100%", maxWidth: 420, gap: tokens.spacing.md }}>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Icon icon={WifiOff} size={20} class={iconClassFor(scheme, "muted")} />
+                </EmptyMedia>
+                <EmptyTitle>{tr("AReaL background service is offline")}</EmptyTitle>
+                <EmptyDescription>
+                  {tr("Unable to reach the local AReaL service right now. Your conversations and unsent drafts are safely preserved on disk. Reconnect to resume.")}</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <View style={{ flexDirection: "row", justifyContent: "center" }}>
+                  <Button
+                    variant="default"
+                    size="md"
+                    testID="connection.reconnect"
+                    onPress={reconnect}
+                  >
+                    {tr("Reconnect")}</Button>
+                </View>
+              </EmptyContent>
+            </Empty>
+            {rawError() ? (
+              <View style={{ width: "100%", maxWidth: 340, alignSelf: "center" }}>
+                <Accordion
+                  value={detailsOpen()}
+                  onChange={(e) => detailsOpen.set(e.value)}
+                >
+                  <AccordionItem value="details">
+                    <AccordionTrigger
+                      testID="connection.details.toggle"
+                      labelStyle={{ fontSize: tokens.typography.meta, color: palette.muted }}
+                    >
+                      {tr("Technical details")}</AccordionTrigger>
+                    <AccordionPanel>
+                      <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                        {statusText(rawError())}
+                      </Text>
+                    </AccordionPanel>
+                  </AccordionItem>
+                </Accordion>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      );
+    }
+    const primaryProject = groups()[0]?.name;
+    const hasAnyProject = groups().length > 0;
+    return (
+      <View
+        testID="workspace.empty"
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          padding: tokens.spacing.xl,
+        }}
+      >
+        <View style={{ width: "100%", maxWidth: 420 }}>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Icon icon={hasAnyProject ? Sparkles : Folder} size={20} class={iconClassFor(scheme, "muted")} />
+              </EmptyMedia>
+              <EmptyTitle>
+                {hasAnyProject ? tr("Start a conversation") : tr("Open a project to get started")}
+              </EmptyTitle>
+              <EmptyDescription>
+                {primaryProject
+                  ? tr("No conversations available in {0} yet. Start a new conversation to begin working.", primaryProject)
+                  : tr("Choose a local folder to add as a project and start a conversation.")}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <View style={{ flexDirection: "row", justifyContent: "center", gap: tokens.spacing.sm }}>
+                {hasAnyProject ? (
+                  <Button
+                    variant="default"
+                    size="md"
+                    testID="empty.newConversation"
+                    disabled={!!busy()}
+                    onPress={newConversation}
+                  >
+                    {tr("New conversation")}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="default"
+                    size="md"
+                    testID="empty.addProject"
+                    disabled={!canAddProject() || !!busy()}
+                    onPress={() => void addProject()}
+                  >
+                    {tr("Open project")}
+                  </Button>
+                )}
+              </View>
+            </EmptyContent>
+          </Empty>
+        </View>
+      </View>
+    );
+  };
+
+  const panelGroup = (
     <ResizablePanelGroup
       axis="horizontal"
       handleStyle={{
-        backgroundColor: surfacePalette(colorScheme()).borderStrong,
+        backgroundColor: props.demo
+          ? surfacePalette(colorScheme()).borderStrong
+          : surfacePalette(colorScheme()).border,
         width: 1,
       }}
       style={{
@@ -429,46 +2413,78 @@ export function AppShell(props: AppShellProps) {
         fixed
         testID="sidebar.root"
         role="navigation"
-        accessibilityLabel="Conversations"
-        visible={!inspectorOpen() || (windowState()?.contentBounds.size.width ?? 1120) >= 840}
+        accessibilityLabel={tr("Conversations")}
+        macos={{ backdrop: SIDEBAR_BACKDROP }}
+        visible={sidebarVisible()}
         size={sidebarWidth()}
-        minSize={MIN_SIDEBAR_WIDTH}
+        minSize={props.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth}
         maxSize={Math.max(
-          MIN_SIDEBAR_WIDTH,
-          Math.min(MAX_SIDEBAR_WIDTH, (windowState()?.contentBounds.size.width ?? 1120) - 380),
+          props.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth,
+          Math.min(
+            MAX_SIDEBAR_WIDTH,
+            (windowState()?.contentBounds.size.width ?? 1120) - BREAKPOINTS.minMainWidth,
+          ),
         )}
         onResize={(event) => sidebarWidth.set(clampSidebarWidth(event.size))}
-        style={{
-          padding: tokens.spacing.md,
-          gap: tokens.spacing.sm,
-          backgroundColor: surfacePalette(colorScheme()).sidebarBg,
-        }}
+        style={
+          props.demo
+            ? {
+                padding: tokens.spacing.md,
+                gap: tokens.spacing.sm,
+                backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
+              }
+            : {
+                padding: 0,
+                backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
+              }
+        }
       >
-        <Text
-          style={{
-            fontSize: tokens.typography.title,
-            color: surfacePalette(colorScheme()).text,
-          }}
-        >
-          {props.demo ? "AReaL NSH" : "AReaL"}
-        </Text>
-        {props.demo && <StatusPill label={`Sidebar: ${sidebarWidth()}px`} />}
+        {props.demo && (
+          <Text
+            style={{
+              fontSize: tokens.typography.title,
+              fontWeight: "700",
+              color: surfacePalette(colorScheme()).text,
+            }}
+          >
+            AReaL NSH
+          </Text>
+        )}
+        {props.demo && <StatusPill label={tr("Sidebar: {0}px", sidebarWidth())} />}
         {props.slots?.sidebar ? (
           () => props.slots!.sidebar!(slotProps())
         ) : (
           <Sidebar
+            demo={props.demo}
             groups={groups()}
             active={active()}
             select={select}
             actions={actions}
+            newConversation={newConversation}
+            onAddProject={props.demo ? undefined : () => void addProject()}
+            canAddProject={canAddProject()}
             open={palette()}
-            close={() => palette.set(false)}
+            close={() => {
+              palette.set(false);
+              focusGuard.setFirstResponder("other");
+              if (preOverlayToken) {
+                const token = preOverlayToken;
+                preOverlayToken = undefined;
+                requestComposerFocus(token);
+              }
+            }}
             busy={busy()}
             manage={
               projects().length > 0 &&
               !!host.command &&
               !!host.authority?.()?.capabilities.canManage
             }
+            onCollapseSidebar={props.demo ? undefined : () => sidebarCollapsed.set(true)}
+            botsEnabled={botsEnabled}
+            onOpenSurface={props.demo ? undefined : (kind) => void openSurface(kind)}
+            activeSurface={surfaceOwner()}
+            managementUnavailable={managementUnavailable()}
+            tasksUnavailable={tasksUnavailable()}
             change={(change) => {
               const group = groups().find(
                 (g) => g.project.projectId === change.row.target.projectId,
@@ -477,70 +2493,602 @@ export function AppShell(props: AppShellProps) {
             }}
           />
         )}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
-          {!props.demo && (
-            <ActionButton label="Bots" variant="ghost" onPress={() => void openSurface("bots")} />
-          )}
-          {!props.demo && (
-            <ActionButton
-              label="Trajectory"
-              variant="ghost"
-              onPress={() => void openSurface("trajectory")}
+        {() =>
+          !manageUnavailable() && !slotSession() && !manageSession() &&
+          (missing().some(item => item !== "Terminal") || diagnostic()?.diagnostic) ? (
+            <RestartNotice
+              demo={!!props.demo}
+              message={(!restartDetail() && missing().length ? missing().map(statusText).join(", ") + tr(" unavailable. ") : "") + hostDiagnosticText(diagnostic())}
+              detail={restartDetail()}
+              projectName={groups().find(g => g.project.projectId === restartDetail()?.projectId)?.name}
+              busy={restartingHost()}
+              retry={host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
+                ? () => void restartHostWhenIdle() : undefined}
             />
-          )}
-          {!props.demo && (
-            <ActionButton
-              label="Browser"
-              testID="browser.toggle"
-              active={browserOpen() && inspectorOpen()}
+          ) : null
+        }
+        {props.demo ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
+            <SurfaceButton
+              label={
+                inspectorOpen() && !browserOpen() && !sideOpen()
+                  ? tr("Hide Inspector")
+                  : tr("Show Inspector")
+              }
+              active={inspectorOpen() && !browserOpen() && !sideOpen()}
               onPress={() => {
-                if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
-                else {
-                  browserOpen.set(true);
+                if (inspectorOpen() && inspectorMode() === "changes") {
+                  inspectorOpen.set(false);
+                } else {
+                  inspectorMode.set("changes");
                   inspectorOpen.set(true);
                 }
               }}
             />
-          )}
-          <ActionButton
-            label={
-              inspectorOpen() && !browserOpen()
-                ? "Hide Inspector"
-                : props.demo
-                  ? "Show Inspector"
-                  : "Changes"
-            }
-            active={inspectorOpen() && !browserOpen()}
-            onPress={() => {
-              inspectorOpen.set(browserOpen() || !inspectorOpen());
-              browserOpen.set(false);
-            }}
-          />
-          <ActionButton
-            label={colorScheme() === "dark" ? "Light Theme" : "Dark Theme"}
-            onPress={toggleTheme}
-          />
-          <ActionButton label="Narrow" onPress={() => adjustSidebar(-24)} />
-          <ActionButton testID="sidebar.resize" label="Widen" onPress={() => adjustSidebar(24)} />
-          {props.demo && (
-            <ActionButton
-              label={fpsOverlay() ? "Hide FPS Pill" : "FPS Overlay"}
+            <SurfaceButton
+              label={colorScheme() === "dark" ? tr("Light Theme") : tr("Dark Theme")}
+              onPress={toggleTheme}
+            />
+            <SurfaceButton label={tr("Narrow")} onPress={() => adjustSidebar(-24)} />
+            <SurfaceButton testID="sidebar.resize" label={tr("Widen")} onPress={() => adjustSidebar(24)} />
+            <SurfaceButton
+              label={fpsOverlay() ? tr("Hide FPS Pill") : tr("FPS Overlay")}
               onPress={toggleFpsOverlay}
             />
-          )}
-        </View>
+          </View>
+        ) : (
+          <View
+            testID="sidebar.footer"
+            style={{
+              height: 44,
+              borderTopWidth: 1,
+              borderColor: surfacePalette(colorScheme()).border,
+              paddingLeft: 8,
+              paddingRight: 8,
+              justifyContent: "center",
+            }}
+          >
+            <BaseButton
+              testID="surface.settings"
+              accessibilityLabel={tr("Settings")}
+              onPress={() => void openSurface("settings")}
+              class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+              style={{
+                height: 30,
+                borderRadius: 8,
+                opacity: settingsSurfaceUnavailable() ? 0.65 : 1,
+              }}
+            >
+              <Icon icon={Settings} size={15} class={iconClassFor(colorScheme(), "muted")} />
+              <Text
+                style={{
+                  flex: 1,
+                  fontSize: 13,
+                  color: surfacePalette(colorScheme()).text,
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {tr("Settings")}</Text>
+            </BaseButton>
+          </View>
+        )}
       </ResizablePanel>
 
-      <ResizablePanel style={{ flex: 1 }}>
+      <ResizablePanel style={{ flex: 1, position: "relative" }}>
         {() => {
+          const currentSlot = slotSession();
+          if (currentSlot) {
+            return (
+              <WorkspaceSlot
+                session={currentSlot}
+                sidebarVisible={sidebarVisible()}
+                headerPaddingLeft={workspaceHeaderPaddingLeft({
+                  sidebarVisible: sidebarVisible(),
+                  windowMode: windowState()?.mode,
+                  titleBarLeftInset: titleBar()?.left,
+                })}
+                onExpandSidebar={() => {
+                  sidebarCollapsed.set(false);
+                  if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                    inspectorOpen.set(false);
+                  }
+                }}
+                onBackToChat={(reason) => void leaveWorkspaceSlot(reason, true)}
+                observer={
+                  props.manageObserver
+                    ? {
+                        onWebViewAttach: (ref, instanceId) => {
+                          props.manageObserver?.onSlotWebViewAttach?.(ref, instanceId);
+                        },
+                        onWebViewMessage: props.manageObserver.onWebViewMessage,
+                        onWebViewError: props.manageObserver.onWebViewError,
+                      }
+                    : undefined
+                }
+              />
+            );
+          }
+          if (nativeTasksActive()) {
+            return (
+              <NativeTasksWorkspace
+                host={host}
+                onRestartHostWhenIdle={host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
+                  ? () => void restartHostWhenIdle() : undefined}
+                projects={groups().map((g) => ({
+                  projectId: g.project.projectId,
+                  alias: g.project.alias,
+                  name: g.name,
+                  projectless: Boolean(
+                    (g.project as { projectless?: boolean }).projectless,
+                  ),
+                  scheduleActivationSuppressed: Boolean(
+                    (g.project as { scheduleActivationSuppressed?: boolean })
+                      .scheduleActivationSuppressed,
+                  ),
+                }))}
+                locale={settingsLocale()}
+                chrome={{
+                  sidebarVisible: sidebarVisible(),
+                  headerPaddingLeft: workspaceHeaderPaddingLeft({
+                    sidebarVisible: sidebarVisible(),
+                    windowMode: windowState()?.mode,
+                    titleBarLeftInset: titleBar()?.left,
+                  }),
+                  onExpandSidebar: () => {
+                    sidebarCollapsed.set(false);
+                    if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                      inspectorOpen.set(false);
+                    }
+                  },
+                  onBackToChat: () => void leaveWorkspaceSlot("button_close", true),
+                  onPickFolder:
+                    props.pickProjectlessDirectory ??
+                    (() => FileDialog.openFolder({ title: tr("Choose Task Folder") })),
+                }}
+                navigation={{
+                  allocateNavEpoch: () => {
+                    cancelPendingCoreJump();
+                    return ++navEpoch;
+                  },
+                  getCurrentNavEpoch: () => navEpoch,
+                  getLiveServiceGeneration,
+                  openResolvedThread: openResolvedThreadFromNativeTasks,
+                  onJumpResolved: (outcome) => {
+                    if (outcome.outcome === "navigated") {
+                      props.manageObserver?.onOpenSourceResolved?.(outcome);
+                    } else if (outcome.outcome === "inspector_only") {
+                      props.manageObserver?.onOpenSourceResolved?.({
+                        outcome: "inspector_only",
+                        reason: outcome.reason,
+                      });
+                    } else if (outcome.outcome === "rejected_stale") {
+                      props.manageObserver?.onOpenSourceResolved?.(outcome);
+                    } else {
+                      props.manageObserver?.onOpenSourceResolved?.(outcome);
+                    }
+                  },
+                }}
+              />
+            );
+          }
+          return (
+            <View style={{ flex: 1 }}>
+              {!props.demo ? (
+                <TitleBar
+                  testID="workspace.titlebar"
+            style={{
+              height: TITLE_BAR_HEIGHT,
+              borderBottomWidth: 1,
+              borderColor: surfacePalette(colorScheme()).border,
+              backgroundColor: surfacePalette(colorScheme()).bg,
+              paddingLeft: workspaceHeaderPaddingLeft({
+                sidebarVisible: sidebarVisible(),
+                windowMode: windowState()?.mode,
+                titleBarLeftInset: titleBar()?.left,
+              }),
+              paddingRight: 12,
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <View
+              style={{
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                minWidth: 0,
+              }}
+            >
+              {() =>
+                !sidebarVisible() ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
+                    testID="sidebar.expand"
+                    accessibilityLabel={tr("Show sidebar")}
+                    tooltip={<Tooltip>{tr("Show sidebar")}</Tooltip>}
+                    onPress={() => {
+                      sidebarCollapsed.set(false);
+                      if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                        inspectorOpen.set(false);
+                      }
+                    }}
+                  >
+                    <Icon icon={PanelLeft} size={15} class={iconClassFor(colorScheme(), "muted")} />
+                  </Button>
+                ) : null
+              }
+              {() => {
+                const target = active();
+                if (!target) return null;
+                const info = activeRowInfo();
+                const isCloud = Boolean(info?.group.project.alias);
+                const title = draftTarget() ? tr("New conversation") : info?.row.title?.trim() || tr("New conversation");
+                return (
+                  <View
+                    style={{
+                      flex: 1,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      minWidth: 0,
+                    }}
+                  >
+                    <Icon
+                      icon={isCloud ? Cloud : Folder}
+                      size={15}
+                      class={iconClassFor(colorScheme(), "muted")}
+                    />
+                    {draftTarget()?.name || info?.group.name ? (
+                      <Text testID="workspace.project" style={{fontSize: 13, color: surfacePalette(colorScheme()).muted, maxWidth: 150, numberOfLines: 1, textOverflow: "ellipsis"}}>
+                        {draftTarget()?.name ?? info?.group.name} /
+                      </Text>
+                    ) : null}
+                    <Text
+                      testID="workspace.title"
+                      style={{
+                        flex: 1,
+                        fontSize: 14,
+                        fontWeight: "500",
+                        color: surfacePalette(colorScheme()).text,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {title}
+                    </Text>
+                  </View>
+                );
+              }}
+            </View>
+            <View
+              testID="workspace.toolbar"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 2,
+              }}
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                style={{ width: 28, height: 28 }}
+                testID="changes.toggle"
+                accessibilityLabel={tr("Changes")}
+                tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
+                selected={inspectorOpen() && inspectorMode() === "changes"}
+                disabled={!active()}
+                onPress={() => {
+                  if (inspectorOpen() && inspectorMode() === "changes") {
+                    inspectorOpen.set(false);
+                  } else {
+                    inspectorMode.set("changes");
+                    inspectorOpen.set(true);
+                  }
+                }}
+              >
+                <Icon
+                  icon={GitCompareArrows}
+                  size={16}
+                  class={iconClassFor(
+                    colorScheme(),
+                    inspectorOpen() && inspectorMode() === "changes" ? "default" : "muted",
+                  )}
+                />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                style={{ width: 28, height: 28 }}
+                testID="browser.toggle"
+                accessibilityLabel={tr("Browser")}
+                tooltip={<Tooltip>{tr("Browser")}</Tooltip>}
+                selected={inspectorOpen() && inspectorMode() === "browser"}
+                disabled={missing().includes("Browser")}
+                onPress={() => {
+                  if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
+                  else void showBrowser();
+                }}
+              >
+                <Icon
+                  icon={Globe}
+                  size={16}
+                  class={iconClassFor(
+                    colorScheme(),
+                    inspectorOpen() && inspectorMode() === "browser" ? "default" : "muted",
+                  )}
+                />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                style={{ width: 28, height: 28 }}
+                testID="side.toggle"
+                accessibilityLabel={tr("Side Chat")}
+                tooltip={<Tooltip>{tr("Side Chat")}</Tooltip>}
+                selected={inspectorOpen() && inspectorMode() === "side"}
+                disabled={!active()}
+                onPress={() => {
+                  if (sideOpen() && inspectorOpen()) inspectorOpen.set(false);
+                  else {
+                    inspectorMode.set("side");
+                    inspectorOpen.set(true);
+                  }
+                }}
+              >
+                <Icon
+                  icon={MessageSquare}
+                  size={16}
+                  class={iconClassFor(
+                    colorScheme(),
+                    inspectorOpen() && inspectorMode() === "side" ? "default" : "muted",
+                  )}
+                />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                style={{ width: 28, height: 28 }}
+                testID="terminal.toggle"
+                accessibilityLabel={tr("Terminal")}
+                tooltip={<Tooltip>{missing().includes("Terminal") ? tr("Terminal") + tr(" unavailable. ") : tr("Terminal")}</Tooltip>}
+                selected={terminalOpen()}
+                disabled={
+                  !active() ||
+                  host.authority?.()?.capabilities.canTerminal === false ||
+                  missing().includes("Terminal")
+                }
+                onPress={() => terminalOpen.set(!terminalOpen())}
+              >
+                <Icon
+                  icon={Terminal}
+                  size={16}
+                  class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
+                />
+              </Button>
+              <DropdownMenu
+                placement="bottom"
+                align="end"
+                contentStyle={{
+                  backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
+                  borderColor: surfacePalette(colorScheme()).borderStrong,
+                  borderWidth: 1,
+                }}
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
+                    testID="workspace.more"
+                    accessibilityLabel={tr("More options")}
+                    tooltip={<Tooltip>{tr("More")}</Tooltip>}
+                  >
+                    <Icon
+                      icon={MoreHorizontal}
+                      size={15}
+                      class={iconClassFor(colorScheme(), "muted")}
+                    />
+                  </Button>
+                }
+              >
+                <DropdownMenuItem
+                  testID="surface.trajectory"
+                  disabled={!active()}
+                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
+                  onSelect={() => void openSurface("trajectory")}
+                >
+                  {tr("View Trajectory")}</DropdownMenuItem>
+                <DropdownMenuItem
+                  testID="workspace.find"
+                  disabled={!active()}
+                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
+                  onSelect={() => {
+                    preOverlayToken = focusGuard.captureToken();
+                    focusGuard.setFirstResponder("find");
+                    findOpen.set(true);
+                  }}
+                >
+                  {tr("Find in thread")}<DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  testID="recovery.toggle"
+                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
+                  onSelect={() => showRecovery.set(!showRecovery())}
+                >
+                  {tr("Older GUI data")}</DropdownMenuItem>
+              </DropdownMenu>
+            </View>
+          </TitleBar>
+        ) : null}
+        <View style={{ flex: 1, position: "relative" }}>
+        {() =>
+          !props.demo && showRecovery() ? (
+            <View
+              testID="recovery.guide"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: tokens.spacing.sm,
+                paddingLeft: tokens.spacing.lg,
+                paddingRight: tokens.spacing.md,
+                paddingTop: tokens.spacing.sm,
+                paddingBottom: tokens.spacing.sm,
+                borderBottomWidth: 1,
+                borderColor: calmNoticeColors(colorScheme()).border,
+                backgroundColor: calmNoticeColors(colorScheme()).bg,
+              }}
+            >
+              <Text
+                style={{
+                  flex: 1,
+                  fontSize: tokens.typography.meta,
+                  color: surfacePalette(colorScheme()).text,
+                }}
+              >
+                {tr("To recover older GUI data, open the Electron desktop app and review its recovery prompt if shown. A backup does not import conversations.")}</Text>
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                accessibilityLabel={tr("Dismiss recovery guide")}
+                onPress={() => showRecovery.set(false)}
+              >
+                <Icon icon={X} size={13} class={iconClassFor(colorScheme(), "muted")} />
+              </Button>
+            </View>
+          ) : null
+        }
+        {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
+            配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
+        {(() => {
+          const renderChatSlot = () => {
+          const currentDraft = draftTarget();
+          if (currentDraft && !props.demo) {
+            activeChatInstanceId = 0;
+            openedThreadIdentity = null;
+            // 新建回执前可能先收到侧栏快照。引用候选只在打开草稿时取样，避免重挂载中断首发。
+            const draftGroup = untracked(() => groups()).find(
+              (g) => g.project.projectId === currentDraft.project.projectId,
+            );
+            return (
+              <DraftComposerView
+                host={host}
+                project={currentDraft.project}
+                currentGeneration={() => {
+                  const id = currentDraft.project.projectId;
+                  return projects().some(p => p.projectId === id) ? getLiveServiceGeneration(id) : null;
+                }}
+                projectName={currentDraft.name}
+                sourceRoot={currentDraft.sourceRoot}
+                initialText={currentDraft.initialText}
+                initialSkillBinding={currentDraft.initialSkillBinding}
+                projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
+                  threadId: row.summary.id,
+                  title: row.title,
+                }))}
+                modelsCatalogRevision={() => modelsCatalogRevision()}
+                onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+                onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
+                onCancel={() => draftTarget.set(null)}
+                onCreated={async (created, preservedDraft, isCurrent) => {
+                  if (disposed) return false;
+                  if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
+                  if (!isCurrent()) return false;
+                  if (disposed || draftTarget() !== currentDraft) return true;
+                  draftTarget.set(null);
+                  if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
+                    if (locate(groups(), created)) {
+                      void select(created);
+                    } else {
+                      openedThreadIdentity = null;
+                      turns.set([]);
+                      active.set(created);
+                      syncActiveThreadGuard(keyOf(created));
+                      void host.refreshShell?.();
+                    }
+                  }
+                  return true;
+                }}
+              />
+            );
+          }
+          if (!props.demo && startupVisible()) return null;
           const target = active();
-          return target ? (
+          const _openNonce = chatOpenNonce();
+          void _openNonce;
+          if (!target) {
+            activeChatInstanceId = 0;
+            openedThreadIdentity = null;
+            return props.demo ? (
+              <View style={{ flex: 1, padding: tokens.spacing.lg }}>
+                <Text style={{ color: surfacePalette(colorScheme()).muted }}>{statusText(status())}</Text>
+                <SurfaceButton label={tr("Reconnect")} onPress={reconnect} />
+              </View>
+            ) : (
+              renderEmptyWorkspace()
+            );
+          }
+          const chatInstanceId = ++nextChatInstanceId;
+          activeChatInstanceId = chatInstanceId;
+          openedThreadIdentity = null;
+          // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
+          const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
+          return (
             <Chat
               adapter={chatAdapter(target)}
+              host={host}
+              projectAlias={activeGroup()?.project.alias}
+              workbenchSourceId={chatSource()}
+              projectThreads={ordered(activeGroup()?.rows ?? [], false, "updated_at").map((row) => ({
+                threadId: row.summary.id,
+                title: row.title,
+              }))}
+              modelsCatalogRevision={() => modelsCatalogRevision()}
+              onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+              onOpenForkThread={({ projectId, threadId }) => {
+                const serviceGeneration = getLiveServiceGeneration(projectId);
+                if (serviceGeneration && activeChatInstanceId === chatInstanceId)
+                  void openResolvedThreadFromNativeTasks({
+                    projectId, threadId, serviceGeneration, expectedNavEpoch: ++navEpoch,
+                  });
+              }}
+              onOpenSideThread={({ threadId }) => {
+                sideSelections.set(keyOf(target), {
+                  mode: "thread",
+                  sideId: threadId,
+                });
+                inspectorMode.set("side");
+                inspectorOpen.set(true);
+              }}
               findOpen={findOpen()}
               findStepSignal={step()}
-              onFindClose={() => findOpen.set(false)}
+              onFindOpen={() => {
+                preOverlayToken = focusGuard.captureToken();
+                focusGuard.setFirstResponder("find");
+                findOpen.set(true);
+              }}
+              onFindClose={() => {
+                findOpen.set(false);
+                focusGuard.setFirstResponder("other");
+                const token = preOverlayToken ?? focusGuard.captureToken();
+                preOverlayToken = undefined;
+                requestComposerFocus(token);
+              }}
               focusComposerSignal={focus()}
+              focusComposerRequest={focusRequest()}
+              focusGuard={focusGuard}
+              onComposingChange={(composing, owner = "composer") =>
+                focusGuard.setComposing(composing, owner)
+              }
+              onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
               onAnchorChange={(anchor) => {
                 if (active() === target) anchors.set(keyOf(target), anchor);
               }}
@@ -551,6 +3099,70 @@ export function AppShell(props: AppShellProps) {
               }
               projectId={target.projectId}
               threadId={target.threadId}
+              onBrowserActivationReady={(activate) => {
+                if (activeChatInstanceId === chatInstanceId) activateBrowser = activate;
+              }}
+              onComposerObserver={(handle) => {
+                props.browserObserver?.onComposerReady?.(keyOf(target), handle);
+              }}
+              onDispose={() => {
+                if (openedThreadIdentity?.chatInstanceId === chatInstanceId) {
+                  openedThreadIdentity = null;
+                }
+                if (activeChatInstanceId === chatInstanceId) {
+                  activeChatInstanceId = 0;
+                  activateBrowser = undefined;
+                  browserActivation = undefined;
+                  browserConnecting.set(false);
+                }
+              }}
+              onSessionOpened={(res) => {
+                props.manageObserver?.onOpenedThreadIdentity?.(res);
+                if (
+                  !disposed &&
+                  activeChatInstanceId === chatInstanceId &&
+                  surfaceOwner() === "chat"
+                ) {
+                  browserSession.set(res.ok ? res.subscriptionId ?? "" : "");
+                  if (
+                    res.ok &&
+                    res.serviceGeneration &&
+                    res.connectionId &&
+                    res.gatewayGeneration
+                  ) {
+                    openedThreadIdentity = {
+                      chatInstanceId,
+                      projectId: res.projectId,
+                      serviceGeneration: res.serviceGeneration,
+                      threadId: res.threadId,
+                      connectionId: res.connectionId,
+                      gatewayGeneration: res.gatewayGeneration,
+                    };
+                  } else {
+                    openedThreadIdentity = null;
+                  }
+                }
+                if (
+                  pendingCoreJump &&
+                  !pendingCoreJump.settled &&
+                  pendingCoreJump.projectId === res.projectId &&
+                  pendingCoreJump.threadId === res.threadId
+                ) {
+                  const matched =
+                    res.ok &&
+                    activeChatInstanceId === chatInstanceId &&
+                    res.serviceGeneration === pendingCoreJump.serviceGeneration &&
+                    navEpoch === pendingCoreJump.navEpoch &&
+                    surfaceOwner() === "chat";
+                  settleCoreJump(pendingCoreJump, matched);
+                }
+              }}
+              onComposerFocusApplied={(applied) => {
+                props.manageObserver?.onComposerFocusApplied?.(applied);
+              }}
+              onComposerFocusState={(state) => {
+                props.manageObserver?.onComposerFocusState?.(state);
+              }}
               demo={props.demo}
               store={threadStore}
               onBenchmarkMetrics={(next) => metrics.set(next)}
@@ -562,45 +3174,341 @@ export function AppShell(props: AppShellProps) {
                 }
               }
             />
+          );
+          };
+          return props.demo ? (
+            <>{() => renderChatSlot()}</>
           ) : (
-            <View style={{ flex: 1, padding: tokens.spacing.lg }}>
-              <Text style={{ color: surfacePalette(colorScheme()).muted }}>{status()}</Text>
-              <ActionButton label="Reconnect" onPress={reconnect} />
+            <View
+              style={
+                startupVisible() && !draftTarget()
+                  ? { height: 0, overflow: "hidden" }
+                  : { flex: 1 }
+              }
+            >
+              {() => renderChatSlot()}
+            </View>
+          );
+        })()}
+        {!props.demo ? (
+          <View
+            style={
+              startupVisible() && !draftTarget()
+                ? { flex: 1 }
+                : { height: 0, overflow: "hidden" }
+            }
+          >
+            {() =>
+              startupVisible() && !draftTarget() ? (
+                <View testID="workspace.connecting" style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", padding: 20 }}>
+                  <View style={{
+                    width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, padding: 12,
+                    borderWidth: 1, borderRadius: 20, borderColor: surfacePalette(colorScheme()).border,
+                    backgroundColor: surfacePalette(colorScheme()).surface,
+                  }}>
+                    <Input testID="workspace.startupDraft" role="textbox" multiline submitBehavior="newline"
+                      accessibilityLabel={tr("New conversation")} placeholder={tr("Ask anything...")}
+                      value={startupText()}
+                      onFocus={() => startupEditing.set(true)}
+                      onCompositionChange={e => startupComposing.set(e.composing)}
+                      onChange={e => { startupText.set(e.value); startupEditing.set(true); }}
+                      style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+                        {() => connectionPhase() === "connecting" ? tr("Connecting to AReaL…") :
+                          groups().find(g => g.project.projectId === active()?.projectId)?.name ?? groups()[0]?.name ?? ""}
+                      </Text>
+                      {() => connectionPhase() === "connected" ? (
+                        <Button variant="ghost" size="sm" disabled={startupComposing()} onPress={() => {
+                          startupText.set("");
+                          startupEditing.set(false);
+                        }}>{tr("Discard")}</Button>
+                      ) : null}
+                      <Button testID="workspace.startDraft" size="sm"
+                        disabled={connectionPhase() !== "connected" || startupComposing() || !groups().length}
+                        onPress={newConversation}>{tr("New conversation")}</Button>
+                    </View>
+                  </View>
+                </View>
+              ) : null
+            }
+          </View>
+        ) : null}
+        {() => props.slots?.surfaces?.(slotProps()) ?? null}
+        {props.demo ? <Notices /> : null}
+        </View>
             </View>
           );
         }}
-        {() => props.slots?.surfaces?.(slotProps()) ?? null}
-        <Notices />
+        <View
+          style={{
+            height: !terminalOpen() || surfaceOwner() !== "chat" ? 0 : 224,
+            overflow: "hidden",
+          }}
+        >
+          {() => {
+            // 终端归属在主窗槽切换之外：仅在切线程、显式关闭或断连时卸载并终止 PTY，查看 Tasks/Bots/Trajectory 仅折叠外层容器不杀进程。
+            const target = active();
+            const owner = host.authority?.();
+            return terminalOpen() && target && owner ? (
+              <TerminalPane
+                focusGuard={focusGuard}
+                hostId={owner.hostId}
+                principal={owner.principal}
+                projectId={target.projectId}
+                threadId={target.threadId}
+                connectChannel={props.terminalChannelFactory ?? (() => windowChannel(host,
+                  groups().find(g => g.project.projectId === target.projectId)?.project.alias, error => notify(String(error))))}
+                initialPreview={props.terminalPreview}
+                close={() => terminalOpen.set(false)}
+              />
+            ) : null;
+          }}
+        </View>
+        {() =>
+          nativeSettingsOpen() ? (() => {
+            const canRestart = Boolean(
+              host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle,
+            );
+            const readPerms = () => {
+              try {
+                const parsed = JSON.parse(SessionBridge.checkMacosPermissions()) as {
+                  screenAccess?: boolean;
+                  accessibility?: boolean;
+                };
+                return {
+                  screenAccess: parsed.screenAccess === true,
+                  accessibility: parsed.accessibility === true,
+                };
+              } catch {
+                return { screenAccess: false, accessibility: false };
+              }
+            };
+            const settingsNative: SettingsContext["native"] = {
+              ...(canRestart
+                ? {
+                    relaunch: async () => {
+                      await restartHostWhenIdle();
+                      return { restarted: true };
+                    },
+                  }
+                : {}),
+              screenAccess: async () => ({ granted: readPerms().screenAccess }),
+              accessibility: async () => ({ granted: readPerms().accessibility }),
+            };
+            return (
+            <NativeSettingsWindow
+              host={host}
+              native={settingsNative}
+              onRestartHostWhenIdle={canRestart ? () => void restartHostWhenIdle() : undefined}
+              snapshot={buildNativeSettingsSnapshot()}
+              appearance={settingsAppearance()}
+              locale={settingsLocale()}
+              initialPage={nativeSettingsInitialPage()}
+              readOnly={nativeSettingsReadOnly()}
+              onAppearanceChange={(pref) =>
+                applySettingsAppearance(pref, {
+                  persist: true,
+                  syncSettingsSession: false,
+                  syncSlotSession: true,
+                })
+              }
+              onLocaleChange={applySettingsLocale}
+              onPickFolder={
+                props.pickProjectlessDirectory ??
+                (() => FileDialog.openFolder({ title: tr("Choose Folder") }))
+              }
+              onRefreshShell={host.refreshShell}
+              onModelsChanged={() => modelsCatalogRevision.set(modelsCatalogRevision() + 1)}
+              onTrySkillInDraft={(binding) => {
+                if (disposed) return;
+                const createNav = ++navEpoch;
+                const wantedProjectId = binding.targetProjectId ?? binding.standalone?.projectId;
+                const group = wantedProjectId
+                  ? groups().find(
+                      (g) =>
+                        (g.project.projectId === wantedProjectId ||
+                          g.project.alias?.projectId === wantedProjectId) &&
+                        (!g.project.alias?.sourceId ||
+                          g.project.alias.sourceId === binding.sourceId),
+                    )
+                  : groups().find((g) => g.project.projectId === active()?.projectId) ??
+                    groups()[0];
+                if (!group || !group.project.serviceGeneration) {
+                  notify(() =>
+                    wantedProjectId
+                      ? tr("Target project is unavailable for this skill. Re-open the project and try again.")
+                      : tr("Select an active project before starting a conversation."),
+                  );
+                  return;
+                }
+                closeNativeSettings(false);
+                if (slotSession() || surfaceOwner() !== "chat") {
+                  void leaveWorkspaceSlot("surface_switch", false, createNav);
+                }
+                draftTarget.set({
+                  project: {
+                    projectId: group.project.projectId,
+                    serviceGeneration: group.project.serviceGeneration,
+                    alias: group.project.alias,
+                  },
+                  name: group.name,
+                  sourceRoot: group.project.workspace ?? "",
+                  navEpoch: createNav,
+                  initialText: binding.text,
+                  initialSkillBinding: binding,
+                });
+              }}
+              onClose={() => closeNativeSettings(true)}
+            />
+            );
+          })() : null
+        }
+        {() => {
+          const current = manageSession();
+          if (!current) return null;
+          const canPickTaskFolder =
+            current.target.surface === "settings" &&
+            !current.readOnly &&
+            Boolean(host.setProjectlessDirectory) &&
+            host.authority?.()?.capabilities.canChooseProjectlessDirectory === true;
+          return (
+            <ManageWindow
+              session={current}
+              canTrajectory={active() !== null}
+              onSwitchSurface={(surface) =>
+                void openSurface(surface, {
+                  role: surface === "settings" ? "child_window" : "child_window",
+                })
+              }
+              onRequestClose={(reason) => void closeManageSession(reason, true)}
+              onChooseProjectlessDirectory={
+                canPickTaskFolder
+                  ? async (settingsSession) => {
+                      await runScopedTaskFolderPicker({
+                        session: settingsSession,
+                        pickFolder:
+                          props.pickProjectlessDirectory ??
+                          (() => FileDialog.openFolder({ title: tr("Choose Task Folder") })),
+                        isDisposed: () => disposed,
+                        getIdentity: () => host.connectionIdentity?.() ?? null,
+                        setProjectlessDirectory: host.setProjectlessDirectory!,
+                        refreshShell: host.refreshShell,
+                        notify,
+                      });
+                    }
+                  : undefined
+              }
+              observer={props.manageObserver}
+            />
+          );
+        }}
+        {() => {
+          const unavailable = manageUnavailable();
+          if (!unavailable) return null;
+          return (
+            <ManageUnavailableCard
+              surface={unavailable.surface}
+              testID="manage.unavailable"
+              onRetry={() => {
+                const surface = unavailable.surface;
+                manageUnavailable.set(null);
+                void openSurface(surface);
+              }}
+              onDismiss={() => manageUnavailable.set(null)}
+            />
+          );
+        }}
       </ResizablePanel>
 
       <ResizablePanel
         fixed
-        size={280}
-        minSize={220}
-        maxSize={400}
-        visible={inspectorOpen()}
-        style={{
-          padding: tokens.spacing.md,
-          gap: tokens.spacing.sm,
-          backgroundColor: surfacePalette(colorScheme()).sidebarBg,
-        }}
+        testID="inspector.root"
+        size={inspectorDefaultWidth()}
+        minSize={260}
+        maxSize={640}
+        visible={inspectorOpen() && surfaceOwner() === "chat"}
+        style={
+          props.demo
+            ? {
+                padding: tokens.spacing.md,
+                gap: tokens.spacing.sm,
+                backgroundColor: surfacePalette(colorScheme()).sidebarBg,
+              }
+            : {
+                padding: 0,
+                backgroundColor: surfacePalette(colorScheme()).bg,
+              }
+        }
       >
         {() => {
           if (!inspectorOpen()) return null;
           if (props.slots?.diff) return props.slots.diff(slotProps());
+          // 右侧统一由 Host Chromium 承载浏览器预览与控制，已退场原生 <WebView> 与不可信引用。
+          if (browserOpen())
+            return (
+              <BrowserPane
+                browser={activeRouteABrowser()}
+                connecting={browserConnecting()}
+                onReconnect={() => void showBrowser()}
+                providerEffective={browserProviderEffective()}
+                onRestartHostWhenIdle={host.authority?.()?.capabilities.canRestartHostWhenIdle
+                  ? () => void restartHostWhenIdle()
+                  : undefined}
+                close={() => {
+                  inspectorOpen.set(false);
+                }}
+                observer={props.browserObserver}
+                onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
+                onCloseFocusReturn={() => {
+                  // 仅在 Find / Palette 未激活时回焦输入框，绝不强行抹除 Find 第一响应者。
+                  const currentResponder = focusGuard.getFirstResponder();
+                  if (currentResponder !== "find" && currentResponder !== "palette") {
+                    requestComposerFocus(focusGuard.captureToken());
+                  }
+                }}
+              />
+            );
           const target = active();
           const project = untracked(() =>
             projects().find((p) => p.projectId === target?.projectId),
           );
-          if (!props.demo && (!target || !project))
-            return <ActionButton label="Close changes" onPress={() => inspectorOpen.set(false)} />;
-          if (browserOpen() && target && browserSession())
+          if (sideOpen()) {
+            if (!target) {
+              return (
+                <SurfaceButton label={tr("Close Side Chat")} onPress={() => inspectorOpen.set(false)} />
+              );
+            }
+            const parentKey = keyOf(target);
+            const parentOwner = getSideParentOwner(parentKey);
+            const targetProjectId = target.projectId;
             return (
-              <BrowserPane
-                browser={host.browser?.(target.projectId, target.threadId)}
+              <SidePane
+                host={host}
+                target={target}
+                project={project}
+                getServiceGeneration={() =>
+                  projects().find((p) => p.projectId === targetProjectId)?.serviceGeneration
+                }
+                store={sideStore}
+                owner={parentOwner}
+                initialSelection={sideSelections.get(parentKey)}
+                onSelectionChange={(sel) => sideSelections.set(parentKey, sel)}
+                observer={props.sideObserver}
                 close={() => inspectorOpen.set(false)}
+                onFocusAreaChange={(area) => focusGuard.setFirstResponder(area)}
+                onComposingChange={(composing) => focusGuard.setComposing(composing, "side")}
+                onCloseFocusReturn={() => {
+                  const currentResponder = focusGuard.getFirstResponder();
+                  if (currentResponder !== "find" && currentResponder !== "palette") {
+                    requestComposerFocus(focusGuard.captureToken());
+                  }
+                }}
               />
             );
+          }
+          if (!props.demo && (!target || !project))
+            return <SurfaceButton label={tr("Close changes")} onPress={() => inspectorOpen.set(false)} />;
           if (!props.demo && target && project)
             return (
               <ReviewPane
@@ -613,7 +3521,7 @@ export function AppShell(props: AppShellProps) {
             );
           return null;
         }}
-        {props.demo && <ActionButton label="Close" onPress={() => inspectorOpen.set(false)} />}
+        {props.demo && <SurfaceButton label={tr("Close")} onPress={() => inspectorOpen.set(false)} />}
         {props.demo && (
           <Scroll style={{ flex: 1 }}>
             <View style={{ gap: tokens.spacing.sm }}>
@@ -623,56 +3531,54 @@ export function AppShell(props: AppShellProps) {
                   color: surfacePalette(colorScheme()).text,
                 }}
               >
-                Inspector
-              </Text>
-              <StatusPill label={props.demo ? "Mode: offline demo" : "Mode: ordinary-host-ws"} />
+                {tr("Inspector")}</Text>
+              <StatusPill label={props.demo ? tr("Mode: offline demo") : tr("Mode: ordinary-host-ws")} />
               <Text
                 style={{
                   fontSize: tokens.typography.micro,
                   color: surfacePalette(colorScheme()).muted,
                 }}
               >
-                NSH LIVE TELEMETRY
-              </Text>
+                {tr("NSH LIVE TELEMETRY")}</Text>
               {() => {
                 const stats = perfStats();
                 const bench = metrics();
                 const fpsLabel = stats
-                  ? `${Math.round(stats.fps)} fps${stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : ""}`
-                  : "waiting for frames…";
+                  ? tr("{0} fps{1}", Math.round(stats.fps), stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : "")
+                  : tr("waiting for frames…");
                 const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
                 return (
                   <View style={{ gap: tokens.spacing.xs }}>
                     <MetricRow
-                      label="Frame Rate"
+                      label={tr("Frame Rate")}
                       value={fpsLabel}
-                      hint={`Dropped frames: ${dropLabel}`}
+                      hint={tr("Dropped frames: {0}", dropLabel)}
                     />
                     <MetricRow
-                      label="NSH Physical Memory"
+                      label={tr("NSH Physical Memory")}
                       value={formatMemoryMiB(stats?.memory)}
-                      hint="Electron renderer working set: 401–508 MiB"
+                      hint={tr("Electron renderer working set: 401–508 MiB")}
                     />
                     <MetricRow
-                      label="Loaded Turns (Native List)"
+                      label={tr("Loaded Turns (Native List)")}
                       value={`${bench.turnCount} turns`}
                       hint={
                         bench.installMs !== undefined
-                          ? `Last install: ${bench.installMs} ms (Electron P50: 67.3 ms)`
-                          : "Click Load 1,500 Turns to measure"
+                          ? tr("Last install: {0} ms (Electron P50: 67.3 ms)", bench.installMs)
+                          : tr("Click Load 1,500 Turns to measure")
                       }
                     />
                     <MetricRow
-                      label="64 KiB textAppend Stream"
+                      label={tr("64 KiB textAppend Stream")}
                       value={
                         bench.streamSteps !== undefined
                           ? `${bench.streamSteps}/${bench.streamTotalSteps ?? 200} · ${((bench.streamWireBytes ?? 0) / 1024).toFixed(1)} KB`
-                          : "Idle"
+                          : tr("Idle")
                       }
                       hint={
                         bench.streamMs !== undefined
-                          ? `Elapsed: ${bench.streamMs} ms (Electron WS: 214.7 KB)`
-                          : "Click Stream 64 KiB (Live) to watch Markdown stream"
+                          ? tr("Elapsed: {0} ms (Electron WS: 214.7 KB)", bench.streamMs)
+                          : tr("Click Stream 64 KiB (Live) to watch Markdown stream")
                       }
                     />
                   </View>
@@ -685,27 +3591,47 @@ export function AppShell(props: AppShellProps) {
                   marginTop: tokens.spacing.xs,
                 }}
               >
-                WHAT TO CHECK VS ELECTRON
-              </Text>
+                {tr("WHAT TO CHECK VS ELECTRON")}</Text>
               <MetricRow
-                label="1. 1,500-Turn Markdown Scroll"
+                label={tr("1. 1,500-Turn Markdown Scroll")}
                 value="Load 1,500 Turns → scroll fast"
-                hint="Watch FPS & dropped % in this panel."
+                hint={tr("Watch FPS & dropped % in this panel.")}
               />
               <MetricRow
-                label="2. Concurrent 64 KiB Stream + IME"
+                label={tr("2. Concurrent 64 KiB Stream + IME")}
                 value="Stream 64 KiB → type Chinese"
-                hint="Verify Enter during Pinyin composition never sends early."
+                hint={tr("Verify Enter during Pinyin composition never sends early.")}
               />
               <MetricRow
-                label="3. Split Pane Resize"
+                label={tr("3. Split Pane Resize")}
                 value="Drag divider between panes"
-                hint="Compare native AppKit frame pacing against Electron."
+                hint={tr("Compare native AppKit frame pacing against Electron.")}
               />
             </View>
           </Scroll>
         )}
       </ResizablePanel>
     </ResizablePanelGroup>
+  );
+
+  if (props.demo) return panelGroup;
+
+  const lightTokens = surfacePalette("light");
+  const darkTokens = surfacePalette("dark");
+  return (
+    <ThemeScope
+      tokens={{
+        primary: { light: lightTokens.accent, dark: darkTokens.accent },
+        "primary-foreground": { light: lightTokens.accentText, dark: darkTokens.accentText },
+        background: { light: lightTokens.bg, dark: darkTokens.bg },
+        foreground: { light: lightTokens.text, dark: darkTokens.text },
+        "muted-foreground": { light: lightTokens.muted, dark: darkTokens.muted },
+        border: { light: lightTokens.border, dark: darkTokens.border },
+      }}
+      style={{ flex: 1 }}
+    >
+      {panelGroup}
+      <Notices topOffset={116} />
+    </ThemeScope>
   );
 }

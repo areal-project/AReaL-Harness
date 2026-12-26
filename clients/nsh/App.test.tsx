@@ -130,6 +130,8 @@ test("streams 200 conversationTextAppendV1 deltas to 64 KiB cleanly via Rust Ses
     adapter.emitEvent(event);
   }
 
+  expect(latest.turns[0].items[0].text).toBe(initialText);
+  workflow.flush((next) => { latest = next; });
   const finalText = latest.turns[0].items[0].text;
   expect(finalText.length).toBe(initialText.length + chunk.length * steps);
   expect(finalText.startsWith(initialText)).toBe(true);
@@ -382,7 +384,7 @@ test("persists UNKNOWN ledger across thread switch/recreate and auto-resubscribe
 });
 
 test("supports interactive UI smoke actions (sidebar resize, inspector toggle, draft edit, send)", async () => {
-  const app = await open("./verification/Demo.tsx");
+  const app = await open("./verification/Demo.tsx", { width: 1120, height: 740 });
   expect(app.texts()).toContain("Sidebar: 220px");
   await app.press("Widen");
   expect(app.texts()).toContain("Sidebar: 244px");
@@ -440,4 +442,25 @@ test("draft keys isolate principal and ambiguous project/thread delimiters", asy
     const foreign = createThreadPersistenceStore(JSON.stringify(scope));
     expect(await foreign.loadDraft("a:b", "c")).toBe(null);
   }
+});
+
+test("paused clock stops the demo without another stream tick", async () => {
+  const app = await open("./verification/Demo.tsx", { clock: {} });
+  if (!app.clock) throw Error("missing manual clock");
+  app.clock.pause();
+  await app.press("Stream 64 KiB (Live)");
+  await app.clock.runFor(64);
+  const progress = () => app.texts().find((line) => /^Stream \d+\/200\b/.test(line));
+  const current = progress();
+  expect(current).toBeTruthy();
+  const step = Number(current!.match(/^Stream (\d+)\/200\b/)![1]);
+  expect(step).toBeGreaterThan(0);
+  expect(step).toBeLessThan(200);
+  console.log("virtual progress", current);
+  expect(app.count("id:composer.stop")).toBe(1);
+  await app.press("id:composer.stop");
+  await app.clock.runFor(200);
+  expect(progress()).toBe(current);
+  expect(app.count("id:composer.stop")).toBe(0);
+  expect(app.enabled("Stream 64 KiB (Live)")).toBe(true);
 });
