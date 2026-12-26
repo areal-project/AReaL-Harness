@@ -68,6 +68,18 @@ fn deleted(reg: &ProjectRegistration) -> bool {
     matches!(reg.workspace.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
 }
 
+fn stop_target_key(
+    registration: &ProjectRegistration,
+    record: &Operation,
+    target: &Value,
+) -> Result<String> {
+    Ok(storage::digest(&serde_json::to_vec(&(
+        registration,
+        record,
+        target,
+    ))?))
+}
+
 impl Host {
     pub(super) fn inventory(&self) -> Result<Option<Inventory>> {
         if !inventory::tracked(&self.home)? && !self.stop_admission.inventory_required {
@@ -172,6 +184,106 @@ impl Host {
                 Some("admissionUnknown" | "acceptedPending")
             )
             && self.verify_live_owners().is_ok()
+    }
+
+    pub(super) fn remapped_stop_retired(&self, record: &Operation, target: &Value) -> Result<bool> {
+        let slots = self.slots.borrow();
+        let Some(slot) = target["projectId"].as_str().and_then(|id| slots.get(id)) else {
+            return Ok(false);
+        };
+        Ok(!slot.retired_stop_targets.is_empty()
+            && slot.retired_stop_targets.contains(&stop_target_key(
+                &slot.registration,
+                record,
+                target,
+            )?))
+    }
+
+    pub(super) fn retire_remapped_stop(
+        &self,
+        only_locked: Option<&str>,
+        current: &str,
+        record: &Operation,
+        target: &Value,
+    ) -> Result<()> {
+        use areal_local_service::retirement::{
+            RetirementLocks, process_gone, verify_cutover_registry,
+        };
+        let project = target["projectId"].as_str().context("missing target")?;
+        let key = {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots.get_mut(project).context("missing project")?;
+            // 新代启动后，发送和停止仍须能识别同一份旧回执；冷启动前则每次重新取证。
+            if slot.writer.is_some()
+                && slot.service.as_ref().is_some_and(|service| {
+                    service.owner.as_ref() == Some(&self.owner()) && service.state == State::Ready
+                })
+            {
+                return Ok(());
+            }
+            let key = stop_target_key(&slot.registration, record, target)?;
+            slot.retired_stop_targets.remove(&key);
+            key
+        };
+        let r = &record.receipt;
+        ensure!(
+            self.previous_generation_stop(r)
+                && r["state"] == "admissionUnknown"
+                && record.evidence["schedulingIntentPending"] != true
+                && matches!(target["dispatch"].as_str(), Some("started" | "notStarted"))
+                && target["requestId"]
+                    .as_str()
+                    .is_some_and(|s| wire::request_id(s).is_ok())
+                && target["serviceGeneration"]
+                    .as_str()
+                    .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok())
+        );
+        self.verify_epoch()?;
+        let _peer = if only_locked.is_some_and(|locked| project != locked) {
+            Some(self.gate(project)?.try_write_owned()?)
+        } else {
+            None
+        };
+        let (old, new) = crate::workbench_cutover::routes(&self.home)?
+            .remove(project)
+            .context("missing committed route")?;
+        let old_id = Self::service_id(&old);
+        let new_id = Self::service_id(&new);
+        ensure!(old_id != new_id && target["serviceId"] == old_id);
+        let inv = self.inventory()?.context("missing inventory")?;
+        let mut slots = self.slots.borrow_mut();
+        let slot = slots.get_mut(project).context("missing project")?;
+        ensure!(
+            slot.registration == new
+                && slot.writer.is_none()
+                && !slot.uncertain_start
+                && slot
+                    .live_ensure
+                    .as_ref()
+                    .is_none_or(|e| e.request_id == current)
+                && slot.live_idle_stop.is_none()
+                && slot.migration.is_none()
+                && slot.state == "stopped"
+        );
+        // 旧锁不能由已迁移的清单代证。新旧两组锁同时持有时才可解除这一项的阻塞。
+        let old_dir = storage::registry(&self.home, &old_id)?;
+        let old_locks = RetirementLocks::acquire_for_schedule(
+            &old_dir,
+            &old.data_dir,
+            &old.workspace,
+            &old_id,
+        )?;
+        let _current = inv.hold_project(project)?;
+        let new_dir = storage::registry(&self.home, &new_id)?;
+        verify_cutover_registry(&new_dir, &new_id, &new.data_dir, &new.workspace)?;
+        for dir in [old_dir, new_dir] {
+            if let Some(service) = storage::read_optional::<Service>(&dir.join("service.json"))? {
+                ensure!(process_gone(service.host_pid) && process_gone(service.core_pid));
+            }
+        }
+        old_locks.verify()?;
+        slot.retired_stop_targets.insert(key);
+        Ok(())
     }
 
     pub(super) fn retired(&self, project: &str, record: &Operation) -> bool {

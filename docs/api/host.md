@@ -273,7 +273,7 @@ GUI 的 `LaunchInputs.schedulePreparation` 显式选择 `managed` 或 `external`
 - `{projectId,state:"observed",activeTasks,activeTurns,activeGoals,pendingQueueItems,idleAllowed}`。计数来自认证 Core 的 `areal/server/status`。`idleAllowed` 使用 Core 的 `lifecycle.ifIdle.allowed`，不能仅根据任务数推断。
 - `{projectId,state:"unavailable"}`。正在迁移或启动、身份不匹配、无法核查锁或清理回执、状态查询失败均保留为不可用，不填零。
 
-尚未启动且没有服务记录、生命期不确定性或占用锁的项目返回空闲零计数。已停止项目还必须有匹配原代际的清理回执及释放的服务与 Store 锁。查询不创建锁文件、Store 或服务记录，也不清除停止意图。
+尚未启动且没有服务记录、生命期不确定性或占用锁的项目返回空闲零计数。V2 清单已核对登记、保存的启动输入匹配工作区和新数据目录时，迁移后首次启动前也按此规则观察。已停止项目还必须有匹配原代际的清理回执及释放的服务与 Store 锁。查询不创建锁文件、Store 或服务记录，也不清除停止意图。
 
 并发的活动与状态查询共享项目读锁，不因另一个只读查询而报告不可用。启动、停止和凭据切换仍独占项目，期间无法完成的观察保留为不可用。
 
@@ -290,6 +290,8 @@ Host 换代后，没有原子进程退出证明的未完成 Relay 目标保持 `
 `StopReceipt` 包含 `version:1`、`requestId`、`projectId`、`serviceId`、`serviceGeneration`、`strategy`、`state`，以及可选 `message`、`lifecycle`。状态沿用既有服务停止语义，即 `acceptedPending`、`blocked`、`admissionUnknown`、`settlementIncomplete`、`completed`。
 
 `HostStopReceipt` 包含 `version:1`、`requestId`、`hostId`、`generation`、`strategy`、`state`、`projects:StopTarget[]`。`StopTarget` 包含 `projectId`、`serviceId`、`serviceGeneration`、子操作 `requestId`、`dispatch:"notStarted"|"started"` 和可选 `receipt:StopReceipt`。`notStarted` 只表示 Host 尚未下发，不能伪装 Core 已受理。Host 在发送前持久化 `started`；崩溃后没有下层回执时按 UNKNOWN 对账，不假定未发送。汇总状态为 `acceptedPending`、`blocked`、`partial`、`admissionUnknown`、`settlementIncomplete` 或 `completed`。`partial` 表示至少一个目标完成且至少一个未完成；每个目标保留精确状态。`completed` 要求所有目标完成，且 Host 退出交接已持久化。已知忙碌拒绝为 `blocked`，不算 UNKNOWN。`admissionUnknown` 表示尚不能判定受理。UNKNOWN 只能用原 ID 查询，不能重放或自动改成新请求。
+
+切换后，Host 按已提交的项目映射核对旧代多项目停机的每个相关目标。新旧服务的启动锁、服务锁和 Store 锁均可独占，且没有存活进程或冲突中的生命周期操作时，才解除该目标对当前项目的准入限制。原停机回执仍为 UNKNOWN。
 
 全局退出先封闭新准入，再持项目锁检查原操作和当前资源。旧代启动的目标身份和配置证据必须匹配，启动锁、服务锁和 Store 锁均须空闲，且没有活跃写端或迁移。已发布的服务须有 Runtime 清理证明。首次派发且无前代服务时，只有在安全目录中确认服务描述与控制套接字均不存在，没有待定调度意图，并能证明该请求未获启动授权或对应服务已退出且完整清理，才可在锁内持久写入 `host/retirements/` 下的 `retiredForHostStop` 审计。同一项目的多条判定共用一组锁。全部目标通过核验后，同一停止的多条判定在一个文件的 `retirements` 数组内原子提交。仅本次停止可排除该目标，下次必须重验。缺少子树证明时保留 `cleanupUnconfirmed` 并阻断退出。原 `admissionUnknown` 保留，禁止重放。协商本地 `stopBlockersV1` 的客户端收到持久的预检拒绝时，`state` 为 `blocked`，`hostBlocked` 为 true，`projects` 为空。顶层 `requestId` 属于新停止，`blocker` 包含原操作的 `projectId`、`method`、`blockerRequestId`、`generation` 和 `stage`。原阶段不可考时返回 `unknown`。用新 ID 查询原停止拒绝，用阻塞 ID 核对原项目操作。未协商的连接仍收到 `admissionUnknown` 错误，并将该停止 ID 查询为 null。
 
@@ -544,7 +546,7 @@ Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appR
 
 Main 只在启动、连接断开和明确的生命周期操作时异步调用以下命令，不轮询 CLI。应用换包后，新 CLI 根据现有 Host 的 v1 `hello` 版本和能力协商，沿用上一版的 `host.stopState`、`host.updateStatus`、`host.release`、`host.stop` 和 `host.operation` 等控制方法。
 
-- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。
+- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。等待超时时，若启动者仍持有 Host 锁且尚未发布认证绑定，返回 `HOST_STARTING`。Electron 仅以 `--attach-only` 继续等待，启动者退出或认证失败时报告错误。
 - `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
 - `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
 

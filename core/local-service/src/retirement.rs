@@ -175,7 +175,7 @@ pub fn verify_cutover_registry(dir: &Path, id: &str, data: &Path, workspace: &Pa
     verify_registry_inner(dir, Some((id, data, workspace)), true)
 }
 
-fn gone(pid: u32) -> bool {
+pub fn process_gone(pid: u32) -> bool {
     pid > 1
         && pid <= i32::MAX as u32
         && unsafe { libc::kill(pid as i32, 0) } == -1
@@ -193,8 +193,8 @@ fn verify_registry_inner(
         if let Some(service) = storage::read_optional::<areal_protocol::service::Service>(&path)? {
             if cutover
                 && service.state == areal_protocol::service::State::Ready
-                && gone(service.host_pid)
-                && gone(service.core_pid)
+                && process_gone(service.host_pid)
+                && process_gone(service.core_pid)
                 && matches!(workspace.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
                 && (data.symlink_metadata().is_ok_and(|m| m.is_dir())
                     || matches!(data.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound))

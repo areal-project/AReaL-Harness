@@ -754,16 +754,20 @@ async function ensureHost(
   signal?: AbortSignal,
   desktop?: DesktopConfig,
 ) {
-  const reply = await hostLifecycle(
-    binary,
-    home,
-    "ensure-running",
-    args,
-    profile,
-    signal,
-    140000,
-    desktop,
-  );
+  const ensure = (options: string[]) =>
+    hostLifecycle(binary, home, "ensure-running", options, profile, signal, 140000, desktop);
+  let reply = await ensure(args);
+  // 大型切换可能跨过多轮等待。后续只允许附着，启动者退出时不能再次拉起。
+  const attach = args.includes("--attach-only") ? args : [...args, "--attach-only"];
+  while (
+    reply.outcome === "UNKNOWN" &&
+    reply.code === "HOST_STARTING" &&
+    !reply.operation &&
+    !reply.requestId
+  ) {
+    signal?.throwIfAborted();
+    reply = await ensure(attach);
+  }
   if (reply.outcome !== "attached" || !reply.target)
     throw Object.assign(new Error("后台尚未就绪，请检查原操作"), {
       code: reply.code ?? "LIFECYCLE_INCOMPLETE",

@@ -87,7 +87,14 @@ pub async fn execute(home: &Path, request: Request) -> Value {
                 }
                 _ => unreachable!(),
             };
-            value["code"] = json!(code);
+            // 只允许继续等待尚未发布端点的启动者。未知停机回执和认证失败不能触发重试。
+            let starting = code == "TIMEOUT"
+                && matches!(request.command, Command::Ensure { .. })
+                && active.is_none()
+                && request.request_id.is_none()
+                && matches!(home.join("host/auth-binding.json").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                && matches!(crate::launch_available(home).await, Ok(false));
+            value["code"] = json!(if starting { "HOST_STARTING" } else { code });
             if let Some(mut authenticated) = online {
                 authenticated
                     .as_object_mut()

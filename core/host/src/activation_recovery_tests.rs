@@ -1910,3 +1910,160 @@ async fn superseded_dispatch_rejects_predecessor_and_propagates_lease_loss() {
             .contains("readError")
     );
 }
+
+fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf, Vec<std::fs::File>)> {
+    let host = schedules::tests::fixture(root);
+    let mut routes = vec![];
+    let mut targets = vec![];
+    let mut locks = vec![];
+    for project in ["project", "peer"] {
+        let new = ProjectRegistration {
+            project_id: project.into(),
+            data_dir: host.home.join("projects").join(project).join("state"),
+            ..host.slots.borrow()["project"].registration.clone()
+        };
+        host.slots
+            .borrow_mut()
+            .insert(project.into(), Slot::imported(new.clone()));
+        let old = ProjectRegistration {
+            data_dir: host.home.join("old").join(project),
+            ..new.clone()
+        };
+        let instance = Host::service_id(&old);
+        let registry = storage::registry(&host.home, &instance)?;
+        storage::private_dir(&registry)?;
+        storage::private_dir(&old.data_dir)?;
+        for path in [
+            registry.join("start.lock"),
+            old.data_dir.join("service.lock"),
+            old.data_dir.join("owner.lock"),
+        ] {
+            locks.push(storage::open_private(&path, true)?);
+        }
+        routes.push(json!({"old":old,"new":new,"old_binding":crate::workbench_cutover::binding(&old)?,"new_binding":crate::workbench_cutover::binding(&new)?}));
+        targets.push(json!({"projectId":project,"serviceId":instance,"serviceGeneration":id(),"requestId":id(),"dispatch":"started","receipt":{"state":"admissionUnknown"}}));
+    }
+    storage::open_private(&host.home.join("host.lock"), true)?;
+    lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
+    let job = id();
+    storage::write(
+        &host.home.join("host/cutover-v2.json"),
+        &json!({"version":2,"phase":"committed","host_owner_id":host.identity.host_id,"job":job,"projects":2}),
+    )?;
+    storage::write(
+        &host.home.join("host/workbench-identities-v2.json"),
+        &json!({"version":2,"host_owner_id":host.identity.host_id,"job":job,"routes":routes}),
+    )?;
+    let original = id();
+    let path = wire::operation_path(&host.home, &original);
+    storage::write(
+        &path,
+        &Operation {
+            digest: "fixture".into(),
+            receipt: json!({"version":VERSION,"hostId":host.identity.host_id,"generation":id(),"strategy":"ifIdle","requestId":original,"state":"admissionUnknown","projects":targets}),
+            evidence: Value::Null,
+        },
+    )?;
+    Ok((host, path, locks))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn post_cutover_activation_rechecks_old_and_current_stop_targets() -> Result<()> {
+    use fs2::FileExt;
+    let root = tempfile::tempdir()?;
+    let (host, path, mut locks) = post_cutover_host(root.path())?;
+    let host = Rc::new(host);
+    let bytes = std::fs::read(&path)?;
+    let op: Operation = storage::read(&path)?;
+    let original = op.receipt["requestId"].as_str().unwrap();
+    let current = host.slots.borrow()["project"].registration.clone();
+    locks.push(storage::open_private(
+        &current.data_dir.join("service.lock"),
+        false,
+    )?);
+    let request = input(&host);
+    let live = host.install_live_ensure("project", &request.request_id)?;
+    let activate = || host.admit_ensure(&request, false, None, Some(&live.entry));
+    for lock in locks {
+        lock.try_lock_exclusive()?;
+        let error = activate().await.unwrap_err();
+        assert!(format!("{error:#}").contains(original), "{error:#}");
+        assert!(!live.entry.admitted.get());
+    }
+    let mut service = cleaned_service(&host);
+    let file = storage::registry(&host.home, &service.identity.service_id)?.join("service.json");
+    service.host_pid = std::process::id();
+    service.core_pid = i32::MAX as u32;
+    storage::write(&file, &service)?;
+    assert!(activate().await.unwrap_err().to_string().contains(original));
+    service.host_pid = i32::MAX as u32;
+    storage::write(&file, &service)?;
+    let (_guard, _, prior) = activate().await?;
+    assert!(prior.is_none() && live.entry.admitted.get());
+    assert_eq!(std::fs::read(path)?, bytes);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
+async fn post_cutover_real_project_activate() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation())).await
+}
+
+async fn run_post_cutover_activation() -> Result<()> {
+    let root = tempfile::tempdir_in("/tmp")?;
+    let (mut host, path, _) = post_cutover_host(root.path())?;
+    let _lease = hold_host_lease(&mut host);
+    let bytes = std::fs::read(&path)?;
+    let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
+    host.bin = bin.parent().unwrap().canonicalize()?;
+    let host = Rc::new(host);
+    let r = host.slots.borrow()["project"].registration.clone();
+    let config = host.home.join("config.toml");
+    std::fs::write(
+        &config,
+        r#"schema_version = 1
+[model]
+name = "fixture"
+[model.providers.default]
+protocol = "chat-completions"
+endpoint = "http://127.0.0.1:9"
+"#,
+    )?;
+    let inputs = LaunchInputs {
+        workspace: r.workspace.clone(),
+        cwd: r.workspace.clone(),
+        config_home: host.home.clone(),
+        homedir: Some(host.home.clone()),
+        config_path: Some(config),
+        deployment_path: None,
+        schedule_preparation: None,
+        environment: BTreeMap::new(),
+        credential_names: vec![],
+        options: areal_local_service::LocalArgs {
+            data_dir: Some(r.data_dir),
+            ..Default::default()
+        },
+    };
+    let launch = host
+        .home
+        .join("host/launch")
+        .join(storage::digest(b"project"));
+    storage::private_dir(&launch)?;
+    storage::write(&launch.join("inputs.json"), &inputs)?;
+    let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
+    let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
+    session.set_activation_errors(true);
+    let activated = session.request(&json!({"id":"activate","method":"project.activate","params":{},"context":{"projectId":"project"}})).await?;
+    assert_eq!(activated["state"], "ready", "{activated}");
+    assert_eq!(
+        activated["serviceGeneration"],
+        host.ready_generation("project").unwrap()
+    );
+    host.check_send_recovery("project").await?;
+    assert_eq!(std::fs::read(path)?, bytes);
+    let stopped = host.stop_host(quit(&host)).await?;
+    assert_eq!(stopped["state"], "completed", "{stopped}");
+    runner.abort();
+    Ok(())
+}

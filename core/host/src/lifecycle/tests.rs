@@ -505,3 +505,29 @@ async fn idle_install_forced_exit_requires_original_pid_and_fences() -> Result<(
     assert_eq!(result["stopped"], true);
     Ok(())
 }
+
+#[tokio::test]
+async fn post_cutover_wait_reports_only_a_live_bootstrap_as_starting() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let lock = crate::service_run::acquire_host_lock(&home, false)
+        .await?
+        .unwrap();
+    let request = || Request {
+        command: Command::Ensure {
+            attach_only: true,
+            automatic: false,
+        },
+        timeout: Duration::from_millis(100),
+        ..status(None)
+    };
+    let waiting = execute(&home, request()).await;
+    assert_eq!(waiting["code"], "HOST_STARTING", "{waiting}");
+    drop(lock);
+    let crashed = execute(&home, request()).await;
+    assert_eq!(
+        crashed["code"], "credentialHostRestartRequired",
+        "{crashed}"
+    );
+    Ok(())
+}

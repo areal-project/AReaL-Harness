@@ -570,7 +570,7 @@ impl Host {
         input: &Stop,
         guards: Option<&Guards>,
     ) -> Result<Option<Value>> {
-        self.reconcile_pending_blockers_locked(project, &input.request_id)
+        self.reconcile_pending_under_gates(project, &input.request_id, guards.is_some())
             .await?;
         let Some(reason) = self
             .find_pending_blocker(

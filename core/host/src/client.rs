@@ -180,8 +180,13 @@ impl Client {
             }
             ensure!(
                 tokio::time::Instant::now() < deadline,
-                "Host startup timed out; {}",
-                crate::diagnostics::launch_failure_hint(&home)
+                wire::error(
+                    "TIMEOUT",
+                    format!(
+                        "Host startup timed out; {}",
+                        crate::diagnostics::launch_failure_hint(&home)
+                    )
+                )
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
