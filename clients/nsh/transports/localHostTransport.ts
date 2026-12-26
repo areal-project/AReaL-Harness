@@ -15,6 +15,7 @@ import {
 } from "../features/browser/viewport";
 import type {
   RemoteMethodMap,
+  RemoteProjectActivateResult,
   RemoteProjectModelsResult,
   RemoteProjectModelsPageResult,
   RemoteCommandResult,
@@ -806,6 +807,7 @@ export function createOrdinaryHostWsAdapter(
         "gui-write-v1",
         "persistedHistoryV1",
         "sessionOpenAutoV1",
+        "activationErrorV1",
         "conversationTextAppendV1",
         "modelsCatalogV1",
         "sessionCapabilitiesV1",
@@ -1040,6 +1042,7 @@ export function createOrdinaryHostWsAdapter(
         scheduleShellRecovery,
         permitted,
         settingsAvailable: !blocked && localDesktop,
+        localRuntime: !!ticket.nativeParent && local?.includes("browserRuntimeV1"),
         methods: hello.methods,
         negotiatedCapabilities: hello.negotiatedCapabilities,
         scopes: hello.scopes,
@@ -1353,19 +1356,30 @@ export function createOrdinaryHostWsAdapter(
         !ownsActivation() ||
         !active.permitted("project.activate")
       )
-        throw preDispatchError("ACTIVATION_UNAVAILABLE");
-      const result = await active.rpc<Fields>("project.activate", {}, { context: { projectId } });
+        throw Object.assign(preDispatchError("ACTIVATION_UNAVAILABLE"), { code: "ACTIVATION_UNAVAILABLE" });
+      const result = await active.rpc<RemoteProjectActivateResult>("project.activate", {}, { context: { projectId } });
       const { serviceGeneration } = result;
       if (
         closed ||
         socket !== active.ws ||
         !ownsActivation() ||
-        result.projectId !== projectId ||
-        result.state !== "ready" ||
-        typeof serviceGeneration !== "string" ||
-        !serviceGeneration
+        result.projectId !== projectId
       )
         throw preDispatchError("ACTIVATION_FAILED");
+      if (result.state !== "ready" || typeof serviceGeneration !== "string" || !serviceGeneration) {
+        const codes = {
+          workspaceMissing: "WORKSPACE_MISSING",
+          credentialHostRestartRequired: "CREDENTIAL_HOST_RESTART_REQUIRED",
+          storageLocked: "STORAGE_LOCKED",
+          storageAuthorizationRequired: "STORAGE_AUTHORIZATION_REQUIRED",
+          migrationBlocked: "MIGRATION_BLOCKED",
+        };
+        const reason = result.error?.code;
+        const code = reason && Object.hasOwn(codes, reason) ? codes[reason]
+          : result.state === "pending" ? "ACTIVATION_PENDING"
+          : result.reason === "explicitlyStopped" ? "PROJECT_STOPPED" : "ACTIVATION_FAILED";
+        throw Object.assign(preDispatchError(code), { code });
+      }
       const fresh = await active.rpc<ShellFrame>("shell.subscribe", {});
       if (
         !active.adoptShell(fresh) ||
@@ -1737,14 +1751,25 @@ export function createOrdinaryHostWsAdapter(
         if (!active.permitted(method) && !readMethod)
           throw preDispatchError("Settings method unavailable");
         const extra: Fields = commandId ? { commandId } : {};
-        if (route === "browser") {
+        // loopback 运行时要求活动 Core，空项目和停机项目使用同一代本机父连接。
+        // 桌面预取只由 loopback 授权，不得转换为用户安装请求。
+        const localRuntime = route === "browser" && method.startsWith("browser.runtime.") &&
+          !target.serviceGeneration;
+        if (localRuntime) {
+          if (!active.localRuntime || !options?.settingsLocalCall || params.trigger !== undefined ||
+              params.expectedGeneration !== undefined || params.commandId !== undefined)
+            throw preDispatchError("Local browser runtime unavailable");
+          result = await options.settingsLocalCall(target, method as Extract<typeof method, `browser.runtime.${string}`>, {
+            ...params, expectedGeneration: active.generation, ...(commandId && { commandId }),
+          });
+        } else if (route === "browser") {
           const { projectId, serviceGeneration } = target;
           if (!projectId || !serviceGeneration || (method.startsWith("browser.profile.") &&
               (params.projectId !== projectId || params.serviceGeneration !== serviceGeneration)))
             throw preDispatchError("Browser project unavailable");
           extra.context = { projectId, serviceGeneration, gatewayGeneration: active.generation, grantRevision: 0 };
-        }
-        if (method === "worktree.project.add") {
+          result = await active.rpc(method, params, extra);
+        } else if (method === "worktree.project.add") {
           result = await active.native.write(method, params, requireLowerUuid(commandId,"commandId"));
         } else if (method === "desktop.command" && params.command === "resources") {
           result = await active.native.resources(params.request as Fields, commandId);

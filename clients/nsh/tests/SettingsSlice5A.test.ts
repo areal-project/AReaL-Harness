@@ -537,3 +537,23 @@ test("browser prefetch follows Host policy, is attempted once and stays distinct
   await controller.install();
   expect(calls[3].params).toEqual({userIntent:true});
 });
+
+test("inspect retries a stale live project once, never retries unrelated errors", async () => {
+  for (const code of ["RESOURCE_UNAVAILABLE", "FORBIDDEN"]) {
+    let reads = 0, activations = 0;
+    const ctx = fixture("inspect-" + code, async () => {
+      ++reads;
+      throw Object.assign(Error(code), { code });
+    });
+    ctx.host.activateProject = async (id) => {
+      expect(id).toBe("p");
+      activations++;
+      return { connectionId: "a", serviceGeneration: "service" };
+    };
+    const controller = createSessionController(ctx);
+    expect(await controller.refresh()).toBe(false);
+    expect(activations).toBe(code === "RESOURCE_UNAVAILABLE" ? 1 : 0);
+    expect(reads).toBe(1 + activations);
+    expect(controller.snapshot().errors.inspect).toBe(code);
+  }
+});

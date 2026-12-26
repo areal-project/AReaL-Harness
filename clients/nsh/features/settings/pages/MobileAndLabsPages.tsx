@@ -75,6 +75,13 @@ export function MobilePage(props: {
   });
 
   const gateway = () => (snapshot().values.gateway as GatewaySnapshot | undefined) ?? {};
+  const gatewayDescription = () => {
+    const { enabled, network } = gateway();
+    const access = network?.phoneAccess;
+    const detail = network?.publicOrigin ||
+      (access === "unknown" ? tr("Phone access status unknown") : access && statusText(access));
+    return [enabled ? props.ctx.copy().enabled : props.ctx.copy().disabled, detail].filter(Boolean).join(" · ");
+  };
   const webDevices = () =>
     (snapshot().values.devices as Array<{ deviceId: string; scopes?: string[] }> | undefined) ??
     [];
@@ -144,11 +151,11 @@ export function MobilePage(props: {
         <SettingsRow
           testID="settings.mobile.gatewayStatus"
           title={props.ctx.copy().mobile.gatewayStatus}
-          description={gateway().network?.publicOrigin || gateway().network?.phoneAccess || undefined}
+          description={gatewayDescription()}
           control={
             <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
               <Badge variant={gateway().connected ? "success" : "secondary"}>
-                {gateway().connected ? props.ctx.copy().enabled : props.ctx.copy().disabled}
+                {gateway().connected ? tr("Connected") : tr("Disconnected")}
               </Badge>
               <Button
                 testID="settings.mobile.toggleGateway"

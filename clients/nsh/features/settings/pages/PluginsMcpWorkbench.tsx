@@ -67,6 +67,7 @@ import {
   connectionLabel,
   diagnosticLabel,
   pluginRows,
+  activeServiceGeneration,
   type NativeSettingsProjectItem,
   type SettingsTarget,
 } from "../settingsController";
@@ -1340,14 +1341,15 @@ export function PluginsMcpPage(props: {
     };
   };
 
-  let pluginCtrl = new PluginController(props.ctx.host, resolveTarget());
+  const liveGeneration = () => activeServiceGeneration(resolveProject());
+  let pluginCtrl = new PluginController(props.ctx.host, resolveTarget(), liveGeneration());
   let skillsCtrl = new SkillsController(props.ctx.host, resolveTarget());
   const catalogReader = new SettingsReader<WorkbenchManagedPluginsResult & { userOnly: boolean }>();
   const directReader = new SettingsReader<WorkbenchLocalMcpList>();
   const connectionsReader = new SettingsReader<WorkbenchManagedPluginMcpResult>();
   const hooksReader = new SettingsReader<WorkbenchManagedPluginHooksResult>();
   const tick = signal(0);
-  const bump = () => tick.set(tick() + 1);
+  const bump = () => tick.update(value => value + 1);
 
   let disposed = false;
   let unsubPlugin = pluginCtrl.subscribe(() => {
@@ -1371,11 +1373,12 @@ export function PluginsMcpPage(props: {
     const nextTarget = resolveTarget();
     if (
       nextTarget.sourceId !== pluginCtrl.target.sourceId ||
-      nextTarget.projectId !== pluginCtrl.target.projectId
+      nextTarget.projectId !== pluginCtrl.target.projectId ||
+      liveGeneration() !== pluginCtrl.serviceGeneration
     ) {
       unsubPlugin();
       unsubSkills();
-      pluginCtrl = new PluginController(props.ctx.host, nextTarget);
+      pluginCtrl = new PluginController(props.ctx.host, nextTarget, liveGeneration());
       skillsCtrl = new SkillsController(props.ctx.host, nextTarget);
       unsubPlugin = pluginCtrl.subscribe(() => {
         if (!disposed) bump();
@@ -1387,23 +1390,30 @@ export function PluginsMcpPage(props: {
   };
 
   const loadAll = async () => {
-    if (disposed || !props.ctx.host.workbenchRead) return;
+    if (disposed) return;
     rebindControllers();
     errorText.set("");
-    const proj = resolveProject();
     const tasks: Array<Promise<unknown>> = [
-      catalogReader.load(() => pluginCtrl.catalogView()),
-      directReader.load(() => pluginCtrl.direct()),
+      catalogReader.load(() => {
+        if (!props.ctx.host.workbenchRead) throw Error("UNAVAILABLE");
+        return pluginCtrl.catalogView();
+      }),
     ];
-    if (proj?.projectId) {
+    if (props.ctx.host.workbenchRead) tasks.push(directReader.load(() => pluginCtrl.direct()));
+    else directReader.invalidate();
+    if (props.ctx.host.workbenchRead && pluginCtrl.target.projectId && pluginCtrl.serviceGeneration) {
       tasks.push(connectionsReader.load(() => pluginCtrl.connections()));
       tasks.push(hooksReader.load(() => pluginCtrl.hooks()));
     } else {
       connectionsReader.invalidate();
       hooksReader.invalidate();
     }
-    await Promise.allSettled(tasks);
-    if (!disposed) bump();
+    // 每个 reader 独立发布结果，目录与上传权限不等待 MCP 或钩子。
+    bump();
+    await Promise.all(tasks.map(async task => {
+      await task;
+      if (!disposed) bump();
+    }));
   };
 
   queueMicrotask(() => {
@@ -1411,18 +1421,20 @@ export function PluginsMcpPage(props: {
   });
 
   const handleUploadZip = async () => {
-    if (busy() || pluginCtrl.pending) return;
+    if (busy() || pluginCtrl.pending || !getCanWrite()) return;
+    const owner = pluginCtrl;
+    const catalog = getCatalog();
     errorText.set("");
     noticeText.set("");
     try {
-      const archivePath = await pluginCtrl.pickArchive();
-      if (!archivePath || disposed) return;
-      const rev = catalogReader.state.kind === "ready" ? catalogReader.state.value.revision : 0;
       busy.set(true);
-      await pluginCtrl.manage({
+      const archivePath = await owner.pickArchive();
+      if (!archivePath || disposed || owner !== pluginCtrl || !getCanWrite() ||
+          !catalog || catalog !== getCatalog()) return;
+      await owner.manage({
         operation: "pluginArchiveImport",
         path: archivePath,
-        expectedRevision: rev,
+        expectedRevision: catalog.revision,
       });
       if (!disposed) {
         noticeText.set(tr("Plugin archive imported."));
@@ -1493,6 +1505,8 @@ export function PluginsMcpPage(props: {
         const palette = surfacePalette(scheme);
         const canWrite = canManage() && (activeSegment() !== "plugins" || !getCatalog()?.userOnly);
         const projects = props.projects();
+        const readFailure = [directReader.state, connectionsReader.state, hooksReader.state]
+          .find(state => state.kind === "error");
         const pPending = pluginCtrl.pending;
         const sPending = skillsCtrl.pending;
 
@@ -1555,6 +1569,9 @@ export function PluginsMcpPage(props: {
               />
             ) : null}
 
+            {readFailure?.kind === "error" ? (
+              <SettingsNotice testID="settings.plugins.readError" tone="error" message={errMsg(readFailure.error)} />
+            ) : null}
             {errorText() ? (
               <SettingsNotice testID="settings.plugins.error" tone="error" message={errorText()} />
             ) : null}
@@ -1740,7 +1757,7 @@ export function PluginsMcpPage(props: {
                           />
                         ) : null}
 
-                        {catalogReader.state.kind === "loading" && !catalog ? (
+                        {catalogReader.state.kind === "idle" || catalogReader.state.kind === "loading" ? (
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 8 }}>
                             <Spinner size="sm" />
                             <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
@@ -1750,8 +1767,8 @@ export function PluginsMcpPage(props: {
                         ) : catalogReader.state.kind === "error" ? (
                           <SettingsNotice
                             testID="settings.plugins.loadError"
-                            tone="info"
-                            message={tr("Could not load plugins. Try refreshing.")}
+                            tone="error"
+                            message={errMsg(catalogReader.state.error) || tr("Could not load plugins. Try refreshing.")}
                           />
                         ) : catalog ? (
                           (() => {

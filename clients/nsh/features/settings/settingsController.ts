@@ -248,12 +248,17 @@ export async function reconcilePendingSettingsWrite(params: {
 }
 
 export type NativeSettingsProjectItem = {
+  state?: string;
   alias?: { projectId: string; sourceId: string };
   projectId: string;
   serviceGeneration?: string;
   name: string;
   threads: Array<{ threadId: string; title: string }>;
 };
+
+export function activeServiceGeneration(project?: NativeSettingsProjectItem) {
+  return project?.state === "stopped" ? undefined : project?.serviceGeneration;
+}
 
 export type NativeSettingsSnapshot = {
   sourceId?: string;

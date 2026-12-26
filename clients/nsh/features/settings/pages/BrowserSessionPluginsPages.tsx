@@ -28,7 +28,7 @@ import {
   createSessionController,
   type SessionDraft,
 } from "../controls";
-import { executeGuardedSettingsWrite, type NativeSettingsProjectItem } from "../settingsController";
+import { activeServiceGeneration, executeGuardedSettingsWrite, type NativeSettingsProjectItem } from "../settingsController";
 import {
   PendingUnknownBannerList,
   type SharedSettingsPageContext,
@@ -73,11 +73,12 @@ export function BrowserPage(props: {
       (active ? list.find((p) => p.projectId === active.projectId) : null) ?? list[0];
     return buildSettingsContext(props.ctx, {
       projectId: proj?.projectId,
-      serviceGeneration: proj?.serviceGeneration,
+      serviceGeneration: activeServiceGeneration(proj),
       aliasProjectId: proj?.alias?.projectId,
     });
   };
 
+  const profileBusy = signal(false);
   const { controller, snapshot, transportAvailable } = useScopedController({
     resolve: resolveBrowserTarget,
     create: createBrowserController,
@@ -85,14 +86,12 @@ export function BrowserPage(props: {
       await ctrl.preferences.restore();
       if (!canRemote) return;
       const target = resolveBrowserTarget().context.target;
-      // 浏览器运行时与配置文件接口需要已就绪项目上下文；0 项目时避免误报红条错误。
-      if (!target.projectId || !target.serviceGeneration) return;
       const stopWatch = ctrl.watch();
       // 仅在浏览器运行时已就绪时自动探测配置文件状态，避免未安装运行时在首屏误报 SERVICE_UNAVAILABLE。
       await ctrl.refresh();
       const rt = ctrl.snapshot().values.runtime as BrowserRuntimePayload | undefined;
       if (props.ctx.nativeDesktop?.() && !props.ctx.caps().readOnly && rt?.phase==="missing") await ctrl.prefetch();
-      if (rt?.phase === "ready") {
+      if (rt?.phase === "ready" && target.serviceGeneration && !profileBusy()) {
         void ctrl.profile();
       }
       return stopWatch;
@@ -142,6 +141,8 @@ export function BrowserPage(props: {
   const archiveDraft = signal("");
   const descriptorDraft = signal("");
   const confirmClearAllOpen = signal(false);
+  // 原生对话框可先关闭再回调确认，单独保留发起时的项目和代际。
+  let clearAllOwner: ReturnType<typeof controller> | undefined;
 
   let disposed = false;
   cleanup(() => {
@@ -224,13 +225,48 @@ export function BrowserPage(props: {
         entry.method === "library.command" && entry.controlKey.startsWith("library:browser"),
     );
 
-  const hasReadyBrowserProject = () => {
-    const target = resolveBrowserTarget().context.target;
-    return Boolean(target.projectId && target.serviceGeneration);
+  const hasBrowserProject = () => Boolean(resolveBrowserTarget().context.target.projectId);
+  const profileAction = async (op?: "clearCache" | "clearAll") => {
+    const { target, host } = resolveBrowserTarget().context;
+    if (!target.projectId || profileBusy()) return;
+    const current = () => {
+      if (disposed) return false;
+      const next = resolveBrowserTarget().context.target;
+      return next.projectId === target.projectId && next.connectionId === target.connectionId &&
+        next.generation === target.generation && next.sourceId === target.sourceId;
+    };
+    errorText.set("");
+    noticeText.set("");
+    profileBusy.set(true);
+    try {
+      if (!target.serviceGeneration) {
+        if (!host.activateProject) throw Error("CORE_UNAVAILABLE");
+        const active = await host.activateProject(target.projectId, current);
+        if (!current()) return;
+        if (active.connectionId !== target.connectionId ||
+            resolveBrowserTarget().context.target.serviceGeneration !== active.serviceGeneration)
+          throw Error("RESYNC_REQUIRED");
+      }
+      const ctrl = controller();
+      // 即使从停机状态直接清除，也必须先取得当前配置文件及其代际。
+      if (!op || !profile()) {
+        if (!await ctrl.profile() || !current() || controller() !== ctrl) return;
+      }
+      if (op && !actionDisabled("browser.profile.command")) {
+        if (profile()?.busy) throw Error(tr("Profile is busy. Try again when it is idle."));
+        if (await ctrl.clear(op, op === "clearAll") && current()) noticeText.set(props.ctx.copy().saved);
+      }
+    } catch (error) {
+      if (current()) errorText.set(statusText(error instanceof Error ? error.message : "UNAVAILABLE"));
+    } finally {
+      if (!disposed) profileBusy.set(false);
+    }
   };
 
   const actionDisabled = (method: string) =>
-    !transportAvailable() || !hasReadyBrowserProject() || opLocked() || props.ctx.caps().readOnly || props.ctx.caps().missingMethod(method);
+    !transportAvailable() || opLocked() || props.ctx.caps().readOnly || props.ctx.caps().missingMethod(method);
+  const clearDisabled = () => !hasBrowserProject() || profileBusy() ||
+    actionDisabled("browser.profile.command") || profile()?.busy === true;
 
   const disabledFor = (key: string) =>
     !props.ctx.caps().canWriteLibrary || busy() || props.ctx.isLocked(`library:${key}`);
@@ -255,12 +291,12 @@ export function BrowserPage(props: {
         localNotice={noticeText}
       />
       {() =>
-        transportAvailable() && !hasReadyBrowserProject() ? (
+        transportAvailable() && props.projects?.().length === 0 ? (
           <SettingsNotice
             testID="settings.browser.noProjectNotice"
             tone="info"
             compact
-            message={tr("Add a project to manage browser runtime and profiles.")}
+            message={tr("Add a project to manage browser profiles.")}
           />
         ) : null
       }
@@ -462,8 +498,8 @@ export function BrowserPage(props: {
                 testID="settings.browser.profile.refresh"
                 variant="outline"
                 size="xs"
-                disabled={!transportAvailable() || !hasReadyBrowserProject() || opLocked()}
-                onPress={() => void runRuntimeAction(() => controller().profile())}
+                disabled={!transportAvailable() || !hasBrowserProject() || profileBusy() || opLocked()}
+                onPress={() => void profileAction()}
               >
                 {props.ctx.copy().browser.loadProfile}
               </Button>
@@ -471,10 +507,8 @@ export function BrowserPage(props: {
                 testID="settings.browser.clearCache"
                 variant="outline"
                 size="xs"
-                disabled={
-                  actionDisabled("browser.profile.command") || !profile() || profile()?.busy === true
-                }
-                onPress={() => void runRuntimeAction(() => controller().clear("clearCache"))}
+                disabled={clearDisabled()}
+                onPress={() => void profileAction("clearCache")}
               >
                 {props.ctx.copy().browser.clearCache}
               </Button>
@@ -482,10 +516,11 @@ export function BrowserPage(props: {
                 testID="settings.browser.clearAll"
                 variant="destructive"
                 size="xs"
-                disabled={
-                  actionDisabled("browser.profile.command") || !profile() || profile()?.busy === true
-                }
-                onPress={() => confirmClearAllOpen.set(true)}
+                disabled={clearDisabled()}
+                onPress={() => {
+                  clearAllOwner = controller();
+                  confirmClearAllOpen.set(true);
+                }}
               >
                 {props.ctx.copy().browser.clearAll}
               </Button>
@@ -572,7 +607,7 @@ export function BrowserPage(props: {
       </SettingsGroup>
 
       <AlertDialog
-        open={confirmClearAllOpen()}
+        open={confirmClearAllOpen() && clearAllOwner === controller()}
         onOpenChange={(e) => {
           if (!e.open) confirmClearAllOpen.set(false);
         }}
@@ -592,7 +627,7 @@ export function BrowserPage(props: {
               testID="settings.browser.clearAllConfirm"
               onPress={() => {
                 confirmClearAllOpen.set(false);
-                void runRuntimeAction(() => controller().clear("clearAll", true));
+                if (clearAllOwner === controller() && !clearDisabled()) void profileAction("clearAll");
               }}
             >
               {props.ctx.copy().confirm}
@@ -628,7 +663,7 @@ export function SessionConfigPage(props: {
       project.threads.map((thread) => ({
         key: `${project.projectId}\0${thread.threadId}`,
         projectId: project.projectId,
-        serviceGeneration: project.serviceGeneration,
+        serviceGeneration: activeServiceGeneration(project),
         alias: project.alias,
         threadId: thread.threadId,
         label: `${project.name} / ${thread.title}`,
@@ -662,7 +697,11 @@ export function SessionConfigPage(props: {
         threadId: entry?.threadId ?? "none",
       });
     },
-    create: createSessionController,
+    create: (ctx) => createSessionController(ctx, () => {
+      const entry = activeEntry();
+      return !disposed && entry?.projectId === ctx.target.projectId &&
+        entry?.threadId === ctx.target.threadId && entry?.serviceGeneration === ctx.target.serviceGeneration;
+    }),
     onStart: async (ctrl, canRemote) => {
       await ctrl.restore();
       if (canRemote && activeEntry()) {

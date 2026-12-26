@@ -771,9 +771,9 @@ export function RestartNotice(props: {
       <Text testID="host.upgrade.message" style={{ width: "100%", numberOfLines: 4, textOverflow: "ellipsis", fontSize: 12, color: surfacePalette(colorScheme()).muted }}>
         {message()}{project ? "\n" + project : ""}
       </Text>
-      <BaseButton testID="host.upgrade.dismiss" onPress={() => dismissed.set(true)}>
-        <Text style={{ fontSize: 12, color: surfacePalette(colorScheme()).muted }}>{tr("Dismiss")}</Text>
-      </BaseButton>
+      <Button testID="host.upgrade.dismiss" variant="outline" size="sm" onPress={() => dismissed.set(true)}>
+        {tr("Dismiss")}
+      </Button>
       {props.retry ? (
         <BaseButton
           testID="host.upgrade.restart-when-idle"

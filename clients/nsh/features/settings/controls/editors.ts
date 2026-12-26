@@ -86,7 +86,7 @@ export function validateSessionDraft(draft: SessionDraft) {
     ids.add(s.id);
   }
 }
-export function createSessionController(ctx: SettingsContext) {
+export function createSessionController(ctx: SettingsContext, ownsTarget = () => true) {
   const p = page(ctx, "session", { dirty: false, conflict: false });
   const threadId = ctx.target.threadId;
   text(threadId);
@@ -94,9 +94,25 @@ export function createSessionController(ctx: SettingsContext) {
   const draft = () => copy(p.values.draft as SessionDraft);
   const locked = () => object(object(p.values.latest).profile ?? {}).readOnly === true;
   function refresh() {
-    return p.query(
+    const call = p.desktop("manage", { operation: "inspect", projectId, threadId });
+    const { target, host } = ctx;
+    const current = () => ownsTarget() && host.connectionIdentity()?.connectionId === target.connectionId;
+    return p.read(
       "inspect",
-      p.desktop("manage", { operation: "inspect", projectId, threadId }),
+      async () => {
+        if (target.serviceGeneration) {
+          try {
+            return await p.request(call);
+          } catch (error) {
+            if ((error as { code?: string })?.code !== "RESOURCE_UNAVAILABLE") throw error;
+          }
+        }
+        // 激活会同步刷新 shell。若页面已随代际重建，由新控制器负责读取。
+        requireValue(current() && host.activateProject && target.projectId);
+        const active = await host.activateProject(target.projectId, current);
+        requireValue(current() && active.connectionId === target.connectionId && active.serviceGeneration);
+        return host.settingsRequest({ ...target, serviceGeneration: active.serviceGeneration }, call);
+      },
       (raw) => {
         const inspect = object(raw),
           latest = object(inspect.configuration);

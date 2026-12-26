@@ -230,8 +230,12 @@ export type StoreWrite =
   | { operation: "mcpSave"; name: string; server: unknown }
   | { operation: "mcpRemove"; name: string };
 export class PluginController extends CrudSession {
-  constructor(host: ShellHostAdapter, target: SettingsTarget) {
+  constructor(host: ShellHostAdapter, target: SettingsTarget, readonly serviceGeneration?: string) {
     super(host, target, "plugins");
+  }
+  private liveProject() {
+    requireValue(this.serviceGeneration, "CORE_UNAVAILABLE");
+    return this.project();
   }
   async catalog() {
     const r = await this.read<Catalog>("plugins.read", {
@@ -268,17 +272,17 @@ export class PluginController extends CrudSession {
   connections() {
     return this.read<Connections>("manage.read", {
       operation: "pluginMcp",
-      projectId: this.project(),
+      projectId: this.liveProject(),
     });
   }
   hooks() {
-    return this.read<Hooks>("manage.read", { operation: "pluginHooks", projectId: this.project() });
+    return this.read<Hooks>("manage.read", { operation: "pluginHooks", projectId: this.liveProject() });
   }
   components(id: string) {
     text(id);
     return this.read<Components>("manage.read", {
       operation: "pluginComponents",
-      projectId: this.project(),
+      projectId: this.liveProject(),
       id,
     });
   }
