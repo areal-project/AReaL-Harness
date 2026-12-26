@@ -22,7 +22,7 @@ import {
   readRuntimeContract,
   runtimeDownloadSources,
 } from "./browser-runtime.mts";
-import { stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
+import { DESKTOP_ASAR_UNPACK, stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
 import { parseArgs } from "node:util";
 import { buildRelayResources } from "./relay-resources.mts";
@@ -334,10 +334,7 @@ try {
             electronVersion: require("electron/package.json").version,
             electronDist: join(require.resolve("electron/package.json"), "../dist"),
             asar: true,
-            asarUnpack: [
-              "src/core/snapshots/build/SnapShotAccessibilityWorker.cjs",
-              "node_modules/@crowecawcaw/xa11y*/**/*",
-            ],
+            asarUnpack: [...DESKTOP_ASAR_UNPACK],
             npmRebuild: false,
             nodeGypRebuild: false,
             files: ["**/*"],
