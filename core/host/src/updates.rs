@@ -1075,6 +1075,10 @@ impl Host {
                     input.strategy.is_some(),
                     wire::error("invalidRequest", "apply requires an explicit strategy")
                 );
+                if matches!(input.strategy, Some(StopStrategy::IfIdle)) {
+                    // 在写入 apply 预约前拒绝已知忙态，停止门内还会复核。
+                    self.registry.vault.idle()?;
+                }
                 let pending = pending(&self.home)?.context(wire::error(
                     "updateUnavailable",
                     "prepare an installed target first",

@@ -1911,6 +1911,68 @@ async fn superseded_dispatch_rejects_predecessor_and_propagates_lease_loss() {
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir()?;
+    let (mut host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let cleanup_path = dir.join("cleanup.json");
+    let cleanup: storage::CleanupReceipt = storage::read(&cleanup_path)?;
+    let mut previous = cleaned_service(&host);
+    storage::write(&cleanup_path, &cleanup)?;
+    storage::write(
+        &dir.join("components.json"),
+        &json!({"runtime":"predecessor"}),
+    )?;
+    previous.host_pid = i32::MAX as u32;
+    previous.core_pid = i32::MAX as u32 - 1;
+    let reg = host.slots.borrow()["project"].registration.clone();
+    storage::write(&host.record_path("project"), &reg)?;
+    storage::write(&dir.join("service.json"), &previous)?;
+    std::fs::set_permissions(&reg.data_dir, std::fs::Permissions::from_mode(0o755))?;
+    storage::write(&reg.data_dir.join("service-workspace"), &reg.workspace)?;
+    lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
+    host.stop_admission.inventory_required = true;
+    let mut op = host.receipt(&request)?.unwrap();
+    op.evidence["origin"] = json!("activation");
+    op.evidence["previousService"] = json!(previous);
+    assert!(op.evidence.get("continuousLaunch").is_none());
+    assert_eq!(op.evidence["launchHandoff"]["state"], "granted");
+    let path = wire::operation_path(&host.home, &request);
+    host.write_operation(&request, &op)?;
+    let bytes = std::fs::read(&path)?;
+    for lock in [
+        dir.join("start.lock"),
+        reg.data_dir.join("service.lock"),
+        reg.data_dir.join("owner.lock"),
+    ] {
+        let held = storage::open_private(&lock, false)?;
+        held.try_lock_exclusive()?;
+        let refused = host.stop_host(quit(&host)).await?;
+        assert_eq!(refused["state"], "blocked", "{refused}");
+        assert_eq!(refused["blocker"]["blockerRequestId"], request);
+    }
+    let mut wrong = json!(cleanup);
+    wrong["identity"]["generation"] = json!(id());
+    storage::write(&cleanup_path, &wrong)?;
+    assert_eq!(host.stop_host(quit(&host)).await?["state"], "blocked");
+    storage::write(&cleanup_path, &cleanup)?;
+    let dead = previous.host_pid;
+    previous.host_pid = std::process::id();
+    op.evidence["previousService"] = json!(previous);
+    host.write_operation(&request, &op)?;
+    storage::write(&dir.join("service.json"), &previous)?;
+    assert_eq!(host.stop_host(quit(&host)).await?["state"], "blocked");
+    previous.host_pid = dead;
+    op.evidence["previousService"] = json!(previous);
+    host.write_operation(&request, &op)?;
+    storage::write(&dir.join("service.json"), &previous)?;
+    let stopped = host.stop_host(quit(&host)).await?;
+    assert_eq!(stopped["state"], "completed", "{stopped}");
+    assert_eq!(std::fs::read(path)?, bytes);
+    Ok(())
+}
+
 fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf, Vec<std::fs::File>)> {
     let host = schedules::tests::fixture(root);
     let mut routes = vec![];
@@ -1933,6 +1995,9 @@ fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf, Vec<std::
         let registry = storage::registry(&host.home, &instance)?;
         storage::private_dir(&registry)?;
         storage::private_dir(&old.data_dir)?;
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if project == "project" { 0o755 } else { 0o750 };
+        std::fs::set_permissions(&old.data_dir, std::fs::Permissions::from_mode(mode))?;
         for path in [
             registry.join("start.lock"),
             old.data_dir.join("service.lock"),

@@ -30,6 +30,10 @@ Clients negotiating `lifecycleV2` receive the current `livePhase` and `observati
 
 A new stop verifies and holds the registered startup, service, Store and Relay writer locks and excludes active credential helpers. Missing checkouts become `workspaceUnavailable` and automatic wake pauses. Current dispatches, unidentifiable old grants and live writer leases block conflicting operations.
 
+For stop targets still bound to a former path after cutover, the Host accepts a readable former data directory only if the current user owns it, no path component is a symlink, and the directory has no special or world-write bits. The Host must acquire the old and new execution locks together. When a prior launch was granted but the descriptor still names its predecessor, a stop may exclude that target only if the predecessor matches the original record, both PIDs have exited, path and lock identities match, and the cleanup receipt matches the granted generation, owner, configuration and components. The historical launch outcome remains unknown.
+
+An idle update returns `storageBusy` before reserving a stop if credential work is in flight. During shutdown the Vault closes admission and waits for outstanding operations to exit. The Host retains its lock and rechecks outstanding operations and execution locks before handoff.
+
 `host/inventory-manifest.json` records device and inode pairs for roots and locks, registration digests and managed stop state. Publication retains both versions and the stricter stop latch and verifies an independent generation digest. Missing or stale evidence, changed identities or an incomplete inventory yield `inventoryUnverifiable`. Restore the trusted directories and original locks before proceeding.
 
 - `areal host status --offline [--request-id UUID]` reads original receipts, lock state and repair digests without starting Host or connecting to SQLite.

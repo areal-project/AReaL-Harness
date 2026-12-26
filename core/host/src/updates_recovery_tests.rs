@@ -397,3 +397,165 @@ async fn only_retired_update_without_live_leases_releases_new_stop_and_staged_ad
     assert_eq!(std::fs::read(wire::operation_path(home, "apply"))?, old);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "仅由隔离的升级测试子进程运行"]
+async fn apply_server_peer() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("AREAL_TEST_UPDATE_ROOT").unwrap());
+    crate::server::run(crate::server::RunOptions {
+        home: root.join("home"),
+        bin_dir: root.join("current"),
+    })
+    .await?;
+    anyhow::bail!("expected controlled exec")
+}
+
+fn installed_target(root: &Path) -> Result<PathBuf> {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+    let suffix = if cfg!(target_os = "macos") {
+        "macos-arm64"
+    } else {
+        "linux-x86_64"
+    };
+    let versions = root.join("lib/areal");
+    let current = versions.join(format!("{}-{suffix}/bin", env!("CARGO_PKG_VERSION")));
+    fs::create_dir_all(&current)?;
+    fs::write(current.join("areal"), "old")?;
+    symlink(&current, root.join("current"))?;
+    let bundle = versions.join(format!("9.0.0-{suffix}"));
+    super::tests::write_target_bundle(&bundle);
+    let entry = bundle.join("bin/areal");
+    fs::write(
+        &entry,
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'areal 9.0.0'; exit 0; fi
+[ "$1 $2" = "host run" ] || exit 2
+umask 077
+echo $$ > "$AREAL_HARNESS_HOME/after-exec"
+"#,
+    )?;
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o700))?;
+    let path = bundle.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    manifest["files"]["bin/areal"] = json!(storage::file_digest(&entry)?);
+    storage::write(&path, &manifest)?;
+    fs::create_dir(root.join("bin"))?;
+    symlink(entry, root.join("bin/areal"))?;
+    Ok(current)
+}
+
+#[tokio::test]
+async fn if_idle_apply_crosses_server_shutdown_and_execs_target() -> Result<()> {
+    let tmp = tempfile::tempdir_in("/tmp")?;
+    let root = tmp.path().canonicalize()?;
+    let home = root.join("home");
+    installed_target(&root)?;
+    let mut child = tokio::process::Command::new(std::env::current_exe()?)
+        .env_clear()
+        .env("HOME", &root)
+        .env("AREAL_TEST_UPDATE_ROOT", &root)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_HARNESS_SERVICE_HOME", &home)
+        .args([
+            "--exact",
+            "server::updates::recovery_tests::apply_server_peer",
+            "--ignored",
+            "--nocapture",
+        ])
+        .kill_on_drop(true)
+        .spawn()?;
+    let pid = child.id().unwrap();
+    let client = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Ok(client) = crate::Client::connect_at(home.clone()).await {
+                return Ok::<_, anyhow::Error>(client);
+            }
+            ensure!(child.try_wait()?.is_none(), "Host exited before serving");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    let generation = &client.identity().generation;
+    let prepare = uuid::Uuid::new_v4().to_string();
+    let apply = uuid::Uuid::new_v4().to_string();
+    let prepared = client.prepare_update(&prepare, generation, "9.0.0").await?;
+    assert_eq!(prepared["state"], "prepared");
+    let applied = client
+        .apply_update(&apply, generation, "9.0.0", StopStrategy::IfIdle)
+        .await?;
+    assert_eq!(applied["state"], "acceptedPending", "{applied}");
+    let status = tokio::time::timeout(Duration::from_secs(30), child.wait()).await??;
+    assert!(status.success(), "{status}");
+    assert_eq!(storage::read::<u32>(&home.join("after-exec"))?, pid);
+    let op: Operation = storage::read(&wire::operation_path(&home, &apply))?;
+    assert_eq!(
+        op.evidence["upgradeTransition"]["original_request_id"],
+        apply
+    );
+    assert_eq!(
+        op.evidence["upgradeTransition"]["old_boot_uuid"],
+        *generation
+    );
+    assert!(super::super::clean_stop_exit(
+        &home,
+        &client.identity().host_id,
+        generation,
+        applied["stopRequestId"].as_str().unwrap()
+    ));
+    assert!(storage::available(&home.join("host.lock"))?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn if_idle_apply_refuses_in_flight_vault_work() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let mut host = schedules::tests::fixture(&root);
+    host.bin = installed_target(&root)?;
+    host.identity.executable_version = env!("CARGO_PKG_VERSION").into();
+    host.slots.borrow_mut().clear();
+    storage::open_private(&host.home.join("host.lock"), true)?;
+    areal_local_service::inventory::initialize(&host.home, &[])?;
+    let apply = uuid::Uuid::new_v4().to_string();
+    host.update(Request {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        action: Action::Prepare,
+        target_version: "9.0.0".into(),
+        strategy: None,
+    })
+    .await?;
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let work = host
+        .registry
+        .vault
+        .run(json!({"requestId":"credential"}), move |_| {
+            let _ = entered.send(());
+            resume.recv()?;
+            Ok(())
+        });
+    let (work, result) = tokio::join!(work, async {
+        waiting.await.unwrap();
+        let result = host
+            .update(Request {
+                request_id: apply.clone(),
+                expected_generation: host.identity.generation.clone(),
+                action: Action::Apply,
+                target_version: "9.0.0".into(),
+                strategy: Some(StopStrategy::IfIdle),
+            })
+            .await;
+        release.send(()).unwrap();
+        result
+    });
+    work?;
+    let err = result.unwrap_err();
+    assert!(err.to_string().contains("storageBusy"), "{err:#}");
+    assert!(host.receipt(&apply)?.is_none());
+    assert!(host.stop.borrow().is_none());
+    Ok(())
+}

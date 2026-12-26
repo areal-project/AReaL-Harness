@@ -145,7 +145,7 @@ impl Host {
 
     pub(super) fn hold_exit(&self) -> Result<()> {
         if let Some(inventory) = self.inventory()? {
-            self.registry.vault.idle()?;
+            self.registry.vault.drained()?;
             let mut held = self.stop_admission.fences.borrow_mut();
             if held.is_empty() {
                 *held = inventory.hold_all(&self.home)?;
@@ -272,7 +272,7 @@ impl Host {
         );
         // 旧锁不能由已迁移的清单代证。新旧两组锁同时持有时才可解除这一项的阻塞。
         let old_dir = storage::registry(&self.home, &old_id)?;
-        let old_locks = RetirementLocks::acquire_for_schedule(
+        let old_locks = RetirementLocks::acquire_for_remapped_stop(
             &old_dir,
             &old.data_dir,
             &old.workspace,

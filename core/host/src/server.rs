@@ -4464,15 +4464,30 @@ impl Host {
             }
             if let Some(targets) = record.receipt["projects"].as_array() {
                 for target in targets {
-                    if self.related_target(project_id, target)
-                        && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+                    if !self.related_target(project_id, target)
+                        || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
                     {
-                        // 证据不全时保留阻塞，交给 check_pending 返回原请求编号。
-                        let _ = self.retire_remapped_stop(
-                            (!all_locked).then_some(project_id),
-                            current,
-                            &record,
-                            target,
+                        continue;
+                    }
+                    // 证据不全时保留阻塞，交给 check_pending 返回原请求编号。
+                    if let Err(cause) = self.retire_remapped_stop(
+                        (!all_locked).then_some(project_id),
+                        current,
+                        &record,
+                        target,
+                    ) {
+                        // 错误链可能含原始路径和记录内容，只报告类别和脱敏目标。
+                        let code = match cause.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
+                            Some(std::io::ErrorKind::WouldBlock) => "remappedStopLockBusy",
+                            Some(_) => "remappedStopIoError",
+                            None => "remappedStopUnverified",
+                        };
+                        crate::fault_events::record_and_log(
+                            code,
+                            "host.retireRemappedStop",
+                            "project",
+                            target["projectId"].as_str().unwrap_or(project_id),
+                            false,
                         );
                     }
                 }
