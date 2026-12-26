@@ -288,6 +288,21 @@ class HostProtocolSchemaTests(unittest.TestCase):
                 "properties": {"known": {"type": "string"}},
                 "additionalProperties": {"type": "integer"},
             },
+            {
+                "type": "object",
+                "properties": {"a": {"type": "string"}},
+                "not": {"required": ["a"]},
+            },
+            {
+                "type": "object",
+                "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+                "allOf": [{"required": ["a"]}],
+            },
+            {
+                "type": "object",
+                "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+                "allOf": [{"not": {"required": ["a", "undeclared"]}}],
+            },
         ):
             with self.subTest(shape=shape):
                 changed = copy.deepcopy(self.schema)
@@ -472,6 +487,56 @@ validate('#/$defs/RemoteSessionSendParams', {text:'missing-both-targets'}, false
 validate('#/$defs/RemoteSessionSendParams', {threadId:'thread-1', text:'missing-revision'}, false);
 validate('#/$defs/RemoteSessionSendParams', {threadId:'thread-1', expectedConfigRevision:0, creationCommandId:canonicalUuid, text:'both-targets'}, false);
 validate('#/$defs/RemoteSessionSendParams', {creationCommandId:canonicalUuid, expectedConfigRevision:0, text:'creation-with-revision'}, false);
+const reviewCommentPart = {
+  type: 'reviewComment',
+  comment: {
+    id: 'c1', path: 'a.rs', root: '/repo', scope: 'staged', ref: 'HEAD',
+    token: 'tok', head: 'h', base: 'b', side: 'additions', start: 1, end: 1,
+    snippet: 'let x = 1;', body: 'fix'
+  }
+};
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello'});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', conversationQuotes:[{text:'quote'}]});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', contextParts:[]});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'', conversationQuotes:[{text:'quote'}]});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'', mcpContent:[{type:'text', text:'block'}]});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'', contextParts:[reviewCommentPart]});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:''}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'   \t\n'}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'', contextParts:[]}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'   ', contextParts:[]}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'', conversationQuotes:[]}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'', mcpContent:[]}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', attachments:[{type:'image', url:'areal://blob/abc'}]}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', unknownField:true}, false);
+validate('#/$defs/RemoteSessionCreateParams', {});
+validate('#/$defs/RemoteSessionCreateParams', {firstMessage:{text:'hello'}});
+validate('#/$defs/RemoteSessionCreateParams', {model:null, firstMessage:{text:'hello'}});
+validate('#/$defs/RemoteSessionCreateParams', {firstMessage:{text:'hello', model:null}});
+validate('#/$defs/RemoteSessionCreateParams', {model:{providerId:'p', modelId:'m'}, firstMessage:{text:'hello'}});
+validate('#/$defs/RemoteSessionCreateParams', {worktree:{mode:'source'}, firstMessage:{text:'hello'}});
+validate('#/$defs/RemoteSessionCreateParams', {worktree:{mode:'worktree', environmentId:'env-1'}, firstMessage:{text:'hello'}});
+validate('#/$defs/RemoteSessionCreateParams', {permissionPreset:'ask', firstMessage:{text:'hello'}});
+for (const invalidCreate of [
+  {model:null, firstMessage:{text:'hello', model:null}},
+  {model:{providerId:'p', modelId:'m'}, firstMessage:{text:'hello', model:null}},
+  {model:null, firstMessage:{text:'hello', model:{providerId:'p', modelId:'m'}}},
+  {model:{providerId:'p', modelId:'m'}, firstMessage:{text:'hello', model:{providerId:'p', modelId:'m'}}},
+  {parameters:{reasoningEffort:'high'}, firstMessage:{text:'hello', parameters:{reasoningEffort:'low'}}},
+  {options:{permissionPreset:'ask'}, firstMessage:{text:'hello', options:{permissionPreset:'ask'}}},
+  {permissionPreset:'ask', firstMessage:{text:'hello', options:{permissionPreset:'ask'}}},
+  {permissionPreset:'ask', worktree:{mode:'source'}, firstMessage:{text:'hello'}},
+  {agentProfile:{id:'a', revision:'1'}, worktree:{mode:'source'}, firstMessage:{text:'hello'}},
+  {permissionPreset:'ask', model:null},
+  {worktree:{mode:'source', environmentId:'env-1'}, firstMessage:{text:'hello'}},
+  {worktree:{environmentId:'env-1'}, firstMessage:{text:'hello'}},
+  {worktree:{mode:'source'}, firstMessage:{text:'', contextParts:[]}},
+]) {
+  validate('#/$defs/RemoteSessionCreateParams', invalidCreate, false);
+}
+validate('#/$defs/WorkbenchDesktopCreateParams', {projectId:'p', requestId:canonicalUuid, model:null, firstMessage:{text:'hello'}});
+validate('#/$defs/WorkbenchDesktopCreateParams', {projectId:'p', requestId:canonicalUuid, model:null, firstMessage:{text:'hello', model:null}}, false);
+validate('#/$defs/WorkbenchDesktopCreateParams', {projectId:'p', requestId:canonicalUuid, worktree:{mode:'source', environmentId:'env-1'}, firstMessage:{text:'hello'}}, false);
 const open = structuredClone(schema.$defs.RemoteSessionOpenRequest.examples[0]);
 open.context.unknown = true;
 validate('#/$defs/RemoteSessionOpenRequest', open);

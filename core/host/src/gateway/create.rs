@@ -11,12 +11,18 @@ impl std::error::Error for OutcomeWrite {}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FirstMessage {
+struct RawFirstMessage {
     text: String,
     model: Option<areal_protocol::desktop::ModelRef>,
     #[serde(default)]
-    parameters: areal_protocol::desktop::ModelParameters,
+    parameters: Option<areal_protocol::desktop::ModelParameters>,
     options: Option<FirstMessageOptions>,
+    #[serde(default)]
+    conversation_quotes: Option<Value>,
+    #[serde(default)]
+    mcp_content: Option<Value>,
+    #[serde(default)]
+    context_parts: Option<Vec<areal_protocol::ContextPart>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -25,13 +31,117 @@ struct FirstMessageOptions {
     permission_preset: areal_protocol::desktop::PermissionPreset,
 }
 
+pub(crate) struct ParsedFirstMessage {
+    pub(crate) input: Vec<areal_protocol::Input>,
+    pub(crate) model: Option<areal_protocol::desktop::ModelRef>,
+    pub(crate) has_model: bool,
+    pub(crate) parameters: Option<areal_protocol::desktop::ModelParameters>,
+    pub(crate) permission_preset: Option<areal_protocol::desktop::PermissionPreset>,
+}
+
+/// 校验并组装 `session.create.params.firstMessage`。
+/// 非 gui-write 客户端仅允许非空纯文本与受限参数；gui-write 客户端支持与 `session.send` 同源的富输入，
+/// 同时禁止顶层与 `firstMessage` 重复声明同一配置分组。
+pub(crate) fn parse_first_message(
+    params: &Value,
+    allow_rich: bool,
+    max_text_bytes: usize,
+) -> Result<Option<ParsedFirstMessage>> {
+    let Some(first_value) = params.get("firstMessage") else {
+        return Ok(None);
+    };
+    let raw: RawFirstMessage =
+        serde_json::from_value(first_value.clone()).context("INVALID_PARAMS")?;
+    ensure!(raw.text.len() <= max_text_bytes, "INVALID_PARAMS");
+    if let Some(model) = &raw.model {
+        ensure!(
+            !model.provider_id.is_empty()
+                && model.provider_id.len() <= 128
+                && !model.model_id.is_empty()
+                && model.model_id.len() <= 128,
+            "INVALID_PARAMS"
+        );
+    }
+    let has_model = first_value.get("model").is_some();
+    ensure!(
+        !(params.get("model").is_some() && has_model),
+        "INVALID_PARAMS"
+    );
+    let has_parameters = first_value.get("parameters").is_some();
+    ensure!(
+        !(params.get("parameters").is_some() && has_parameters),
+        "INVALID_PARAMS"
+    );
+    if let Some(parameters) = first_value.get("parameters") {
+        ensure!(exact(parameters, &["reasoningEffort"]), "INVALID_PARAMS");
+        ensure!(
+            matches!(
+                parameters["reasoningEffort"].as_str(),
+                Some(
+                    "default"
+                        | "none"
+                        | "minimal"
+                        | "low"
+                        | "medium"
+                        | "high"
+                        | "xhigh"
+                        | "max"
+                        | "ultra"
+                )
+            ),
+            "INVALID_PARAMS"
+        );
+    }
+    let has_options = first_value.get("options").is_some();
+    ensure!(
+        !((params.get("options").is_some() || params.get("permissionPreset").is_some())
+            && has_options),
+        "INVALID_PARAMS"
+    );
+    if !allow_rich {
+        ensure!(
+            raw.conversation_quotes.is_none()
+                && raw.mcp_content.is_none()
+                && raw.context_parts.is_none()
+                && !raw.text.trim().is_empty(),
+            "INVALID_PARAMS"
+        );
+    } else if first_value.get("contextParts").is_some() {
+        ensure!(first_value["contextParts"].is_array(), "INVALID_PARAMS");
+    }
+    let input = send::rich_message_input(&raw.text, first_value).context("INVALID_PARAMS")?;
+    Ok(Some(ParsedFirstMessage {
+        input,
+        model: raw.model,
+        has_model,
+        parameters: has_parameters.then(|| raw.parameters.unwrap_or_default()),
+        permission_preset: raw.options.map(|options| options.permission_preset),
+    }))
+}
+
+fn creation_target(params: &Value) -> Value {
+    let Some(object) = params.as_object() else {
+        return json!({});
+    };
+    let mut target = object.clone();
+    target.remove("firstMessage");
+    Value::Object(target)
+}
+
 // 配对草稿只选择项目内已有配置。客户端 requestId 参与原命令摘要，
 // Core 请求 ID 仍由 Host 分配，避免不同设备共用同一原生请求槽。
 fn validate_paired_draft(params: &Value) -> Result<()> {
     ensure!(
         exact(
             params,
-            &["requestId", "parameters", "options", "profile", "model"]
+            &[
+                "requestId",
+                "parameters",
+                "options",
+                "profile",
+                "model",
+                "firstMessage"
+            ]
         ),
         "INVALID_PARAMS"
     );
@@ -184,50 +294,7 @@ impl NativeSession<'_> {
         request: &Value,
     ) -> Result<Value> {
         let params = &request["params"];
-        let first: Option<FirstMessage> = params
-            .get("firstMessage")
-            .map(|value| serde_json::from_value(value.clone()).context("INVALID_PARAMS"))
-            .transpose()?;
-        if let Some(first) = &first {
-            if let Some(model) = &first.model {
-                ensure!(
-                    !model.provider_id.is_empty()
-                        && model.provider_id.len() <= 128
-                        && !model.model_id.is_empty()
-                        && model.model_id.len() <= 128,
-                    "INVALID_PARAMS"
-                );
-            }
-            ensure!(
-                !first.text.trim().is_empty() && first.text.len() <= self.command_text_bytes(),
-                "INVALID_PARAMS"
-            );
-            ensure!(
-                exact(&params["firstMessage"]["parameters"], &["reasoningEffort"])
-                    || params["firstMessage"].get("parameters").is_none(),
-                "INVALID_PARAMS"
-            );
-            if let Some(parameters) = params["firstMessage"].get("parameters") {
-                ensure!(
-                    matches!(
-                        parameters["reasoningEffort"].as_str(),
-                        Some(
-                            "default"
-                                | "none"
-                                | "minimal"
-                                | "low"
-                                | "medium"
-                                | "high"
-                                | "xhigh"
-                                | "max"
-                                | "ultra"
-                        )
-                    ),
-                    "INVALID_PARAMS"
-                );
-            }
-        }
-        // 首条输入随创建一起受理，不能混用工作台草稿选项。
+        let first = parse_first_message(params, self.gui_write, self.command_text_bytes())?;
         ensure!(
             (exact(params, &[])
                 || (first.is_some() && exact(params, &["firstMessage"]))
@@ -243,7 +310,8 @@ impl NativeSession<'_> {
                             "profile",
                             "model",
                             "worktree",
-                            "browserEnabled"
+                            "browserEnabled",
+                            "firstMessage"
                         ]
                     )
                     && params.get("permissionPreset").is_none_or(|preset| matches!(
@@ -276,7 +344,10 @@ impl NativeSession<'_> {
         self.authorize_permission_options(project, params)?;
         self.authorize_permission_options(project, &params["options"])?;
         self.authorize_permission_options(project, &params["firstMessage"]["options"])?;
-        let draft = first.is_none() && !exact(params, &["permissionPreset", "agentProfile"]);
+        let draft = !exact(
+            params,
+            &["permissionPreset", "agentProfile", "firstMessage"],
+        );
         if draft && !self.local {
             validate_paired_draft(params)?;
         }
@@ -307,29 +378,29 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)?;
         ensure!(scope.1 == generation, "RESYNC_REQUIRED");
-        let mut pending_guard =
-            PendingCreationGuard::new(self.host.gateway.register_pending_creation(
-                &self.host_peer,
-                &self.peer,
-                project,
-                &command,
-            ));
+        let mut pending_guard = self
+            .host
+            .gateway
+            .try_register_pending_creation(&self.host_peer, &self.peer, project, &command, &digest)?
+            .map(PendingCreationGuard::new);
         let outcome = self
             .create_session_inner(
                 project, &id, scope, generation, request, params, first, draft, &command, &digest,
             )
             .await;
-        match &outcome {
-            Ok(view) => pending_guard.settle_from_record(project, view),
-            Err(error) => {
-                let code = error_code(&error.to_string()).to_owned();
-                if gateway_owner::settled_failure(&code) {
-                    pending_guard.settle(gateway_owner::PendingCreationOutcome::Rejected {
-                        code,
-                        message: error.to_string(),
-                    });
-                } else {
-                    pending_guard.settle(gateway_owner::PendingCreationOutcome::Unknown);
+        if let Some(guard) = pending_guard.as_mut() {
+            match &outcome {
+                Ok(view) => guard.settle_from_record(project, view),
+                Err(error) => {
+                    let code = error_code(&error.to_string()).to_owned();
+                    if code != "COMMAND_CONFLICT" && gateway_owner::settled_failure(&code) {
+                        guard.settle(gateway_owner::PendingCreationOutcome::Rejected {
+                            code,
+                            message: error.to_string(),
+                        });
+                    } else {
+                        guard.settle(gateway_owner::PendingCreationOutcome::Unknown);
+                    }
                 }
             }
         }
@@ -344,7 +415,7 @@ impl NativeSession<'_> {
         _generation: &str,
         _request: &Value,
         params: &Value,
-        first: Option<FirstMessage>,
+        first: Option<ParsedFirstMessage>,
         draft: bool,
         command: &str,
         digest: &str,
@@ -422,7 +493,7 @@ impl NativeSession<'_> {
             );
             let record = json!({"method":"workbench/thread/create","workbenchJournal":true,"operationId":operation,"params":execution.params,"backendSource":execution.source,
                 "coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2},
-                "remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.create","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":params}});
+                "remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.create","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":creation_target(params)}});
             ensure!(
                 serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
                 "LIMIT_EXCEEDED"
@@ -470,9 +541,7 @@ impl NativeSession<'_> {
             );
             return self.command_result(project, Some(&record), command).await;
         }
-        let caps = self
-            .rpc(project, generation, "areal/capabilities", json!({}))
-            .await?;
+        let caps = self.capabilities(project, generation).await?;
         if let Some(record) = self.command_record(project, command)? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
@@ -563,12 +632,15 @@ impl NativeSession<'_> {
             }
         }
         if let Some(first) = first {
-            native["firstInput"] = json!([{"type":"text","text":first.text}]);
-            native["model"] = serde_json::to_value(first.model)?;
-            native["parameters"] = serde_json::to_value(first.parameters)?;
-            if let Some(options) = first.options {
-                native["options"]["permissionPreset"] =
-                    serde_json::to_value(options.permission_preset)?;
+            native["firstInput"] = serde_json::to_value(first.input)?;
+            if first.has_model {
+                native["model"] = serde_json::to_value(first.model)?;
+            }
+            if let Some(parameters) = first.parameters {
+                native["parameters"] = serde_json::to_value(parameters)?;
+            }
+            if let Some(permission_preset) = first.permission_preset {
+                native["options"]["permissionPreset"] = serde_json::to_value(permission_preset)?;
             }
         }
         self.authorize_permission_options(project, &native["options"])?;
@@ -641,7 +713,7 @@ impl NativeSession<'_> {
             );
             return self.command_result(project, Some(&record), command).await;
         }
-        let record = json!({"method":"areal/thread/start","operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2},"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.create","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":if exact(params, &[]) || params.get("firstMessage").is_some() {json!({})} else {params.clone()}}});
+        let record = json!({"method":"areal/thread/start","operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2},"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.create","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":creation_target(params)}});
         ensure!(
             serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"
@@ -700,6 +772,12 @@ impl NativeSession<'_> {
                 }
                 settled["receipt"] = Self::creation_receipt(&operation, thread);
                 Self::creation_turn_receipt(&mut settled);
+                if let Some(revision) = value["thread"]["desktop"]["configuration"]["revision"]
+                    .as_u64()
+                    .or_else(|| value["configRevision"].as_u64())
+                {
+                    Self::creation_config_revision(&mut settled, revision);
+                }
                 settled["admissionState"] = json!("accepted");
             }
             Err(error) => {
@@ -751,6 +829,11 @@ impl NativeSession<'_> {
             settled["receipt"]["turnId"] = turn.clone();
             settled["receipt"]["result"]["turnId"] = turn;
         }
+    }
+    fn creation_config_revision(settled: &mut Value, revision: u64) {
+        settled["configRevision"] = json!(revision);
+        settled["receipt"]["configRevision"] = json!(revision);
+        settled["receipt"]["result"]["configRevision"] = json!(revision);
     }
 }
 impl Session {
@@ -806,14 +889,33 @@ impl NativeSession<'_> {
                 };
                 let operation = record["operationId"].as_str().context("INVALID_RESPONSE")?;
                 settled["threadId"] = json!(thread);
+                if record["params"].get("firstMessage").is_some() {
+                    let Some(turn) = result["turnId"].as_str().filter(|value| !value.is_empty())
+                    else {
+                        return Ok(record.clone());
+                    };
+                    settled["turnId"] = json!(turn);
+                }
                 settled["receipt"] = Self::creation_receipt(operation, thread);
+                Self::creation_turn_receipt(&mut settled);
+                if let Some(revision) = result["configRevision"].as_u64() {
+                    Self::creation_config_revision(&mut settled, revision);
+                }
                 settled["receipt"]["result"]["executionProjectId"] =
                     result["executionProjectId"].clone();
                 settled["admissionState"] = json!("accepted");
             } else if result["state"] == "rejected" {
                 settled["admissionState"] = json!("rejected");
                 settled["error"] = if result["error"].is_object() {
-                    result["error"].clone()
+                    if result["error"]["code"] == -32602
+                        && result["error"]["message"]
+                            .as_str()
+                            .is_some_and(|message| message.contains("UNSUPPORTED_PROFILE:"))
+                    {
+                        json!({"code":"UNSUPPORTED_PROFILE","coreCode":-32602})
+                    } else {
+                        result["error"].clone()
+                    }
                 } else {
                     json!({"code":"CREATION_REJECTED","message":result["message"]})
                 };
@@ -908,7 +1010,7 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)
             .ok()
-            != Some((service, generation, connection))
+            != Some((service.clone(), generation.clone(), connection.clone()))
         {
             return Ok(record.clone());
         }
@@ -980,6 +1082,50 @@ impl NativeSession<'_> {
         }
         settled["receipt"] = Self::creation_receipt(operation, thread);
         Self::creation_turn_receipt(&mut settled);
+        let mut config_revision = receipt["configRevision"]
+            .as_u64()
+            .or_else(|| receipt["result"]["configRevision"].as_u64());
+        let supports_thread_read = caps["methods"]
+            .as_array()
+            .is_some_and(|methods| methods.iter().any(|method| method == "thread/read"));
+        if config_revision.is_none() && supports_thread_read {
+            // 丢失 start 响应后若 Core 回执仅含 threadId/turnId，向同一在线连接补读权威 configuration.revision；
+            // 补读失败或缺少 revision 时保持未封口状态，由后续 command.read 重试。
+            let read = self
+                .host
+                .schedules
+                .connections
+                .remote_request(
+                    &self.host,
+                    &id,
+                    (&service, &generation, &connection),
+                    "thread/read",
+                    json!({"threadId": thread, "includeTurns": false}),
+                )
+                .await;
+            self.authorize(Some(project), "submit")?;
+            if self
+                .host
+                .schedules
+                .connections
+                .shared_identity(&self.host, &id)
+                .ok()
+                != Some((service, generation, connection))
+            {
+                return Ok(record.clone());
+            }
+            let Ok(read) = read else {
+                return Ok(record.clone());
+            };
+            let Some(revision) = read["thread"]["desktop"]["configuration"]["revision"].as_u64()
+            else {
+                return Ok(record.clone());
+            };
+            config_revision = Some(revision);
+        }
+        if let Some(revision) = config_revision {
+            Self::creation_config_revision(&mut settled, revision);
+        }
         settled["admissionState"] = json!("accepted");
         let settled = self.settle_command(&id, settled)?;
         if let Some(command_id) = settled["remote"]["commandId"].as_str() {

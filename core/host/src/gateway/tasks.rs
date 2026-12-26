@@ -114,9 +114,7 @@ impl Session {
             );
             Ok(())
         };
-        let caps = self
-            .rpc(project, generation, "areal/capabilities", json!({}))
-            .await?;
+        let caps = self.capabilities(project, generation).await?;
         ensure!(
             ["areal/task/read"]
                 .into_iter()

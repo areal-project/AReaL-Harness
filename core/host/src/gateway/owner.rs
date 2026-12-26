@@ -14,7 +14,8 @@ mod push;
 mod session;
 pub(crate) use session::models::projectless_models;
 pub(crate) use session::{
-    CATALOG_METHODS, UploadAdmissions, error_code, rich_message_input_with_command, write_limits,
+    CATALOG_METHODS, UploadAdmissions, error_code, parse_first_message,
+    rich_message_input_with_command, write_limits,
 };
 
 /// 执行方明确报出的失败：结果已知，不记成“结果未知”，也不需要事后核对。
@@ -102,6 +103,227 @@ pub(super) struct Gateway {
     completion_changed: Notify,
     sending: Rc<RefCell<std::collections::BTreeSet<String>>>,
     pub(super) pending_creations: RefCell<BTreeMap<PendingCreationKey, Rc<PendingCreationEntry>>>,
+    pub(crate) capabilities_cache: CapabilitiesCache,
+}
+
+/// 按项目与在线 Core 连接代际严格隔离的 `areal/capabilities` 缓存键。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CapabilitiesCacheKey {
+    project_id: String,
+    service_id: String,
+    generation: String,
+    connection_id: String,
+}
+
+impl CapabilitiesCacheKey {
+    pub(crate) fn new(
+        project_id: &str,
+        service_id: &str,
+        generation: &str,
+        connection_id: &str,
+    ) -> Self {
+        Self {
+            project_id: project_id.to_owned(),
+            service_id: service_id.to_owned(),
+            generation: generation.to_owned(),
+            connection_id: connection_id.to_owned(),
+        }
+    }
+}
+
+struct CapabilitiesFlight {
+    id: u64,
+    notify: Notify,
+    invalidated: std::cell::Cell<bool>,
+}
+
+enum CapabilitiesCacheEntry {
+    InFlight(Rc<CapabilitiesFlight>),
+    Ready(Value),
+}
+
+fn is_valid_capabilities(value: &Value) -> bool {
+    value["features"].is_object()
+        && value["methods"].as_array().is_some_and(|methods| {
+            methods
+                .iter()
+                .all(|method| method.as_str().is_some_and(|name| !name.is_empty()))
+        })
+}
+
+/// 同一 `(project_id, service_id, generation, connection_id)` 内单飞合并并缓存能力快照；
+/// 失败、取消或畸形响应绝不写入缓存，换代、断连或同连接刷新时立即失效。
+#[derive(Default)]
+pub(crate) struct CapabilitiesCache {
+    next_flight_id: std::cell::Cell<u64>,
+    entries: RefCell<BTreeMap<CapabilitiesCacheKey, CapabilitiesCacheEntry>>,
+}
+
+struct CapabilitiesFlightGuard<'a> {
+    cache: &'a CapabilitiesCache,
+    key: CapabilitiesCacheKey,
+    flight: Rc<CapabilitiesFlight>,
+    completed: bool,
+}
+
+impl Drop for CapabilitiesFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let mut entries = self.cache.entries.borrow_mut();
+        let matches = matches!(
+            entries.get(&self.key),
+            Some(CapabilitiesCacheEntry::InFlight(current))
+                if Rc::ptr_eq(current, &self.flight) && current.id == self.flight.id
+        );
+        if matches {
+            entries.remove(&self.key);
+        }
+        drop(entries);
+        self.flight.notify.notify_waiters();
+    }
+}
+
+impl CapabilitiesCache {
+    pub(crate) fn invalidate_project(&self, project_id: &str) {
+        let mut waiters = Vec::new();
+        {
+            let mut entries = self.entries.borrow_mut();
+            let stale: Vec<_> = entries
+                .keys()
+                .filter(|key| key.project_id == project_id)
+                .cloned()
+                .collect();
+            for key in stale {
+                if let Some(CapabilitiesCacheEntry::InFlight(flight)) = entries.remove(&key) {
+                    flight.invalidated.set(true);
+                    waiters.push(flight);
+                }
+            }
+        }
+        for flight in waiters {
+            flight.notify.notify_waiters();
+        }
+    }
+
+    pub(crate) async fn get_or_fetch<F, Fut>(
+        &self,
+        key: CapabilitiesCacheKey,
+        fetch: F,
+    ) -> Result<Value>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        let mut waiter_retry = false;
+        loop {
+            let existing = {
+                let entries = self.entries.borrow();
+                match entries.get(&key) {
+                    Some(CapabilitiesCacheEntry::Ready(caps)) => {
+                        return Ok(caps.clone());
+                    }
+                    Some(CapabilitiesCacheEntry::InFlight(flight)) => Some(flight.clone()),
+                    None => None,
+                }
+            };
+            if let Some(flight) = existing {
+                flight.notify.notified().await;
+                if flight.invalidated.get() {
+                    // 已失效的陈旧等待者绝不能回环驱逐新代际的新建单飞条目，直接走原 fetch 收敛。
+                    return fetch().await;
+                }
+                waiter_retry = true;
+                continue;
+            }
+            let flight_id = self.next_flight_id.get().wrapping_add(1);
+            self.next_flight_id.set(flight_id);
+            let flight = Rc::new(CapabilitiesFlight {
+                id: flight_id,
+                notify: Notify::new(),
+                invalidated: std::cell::Cell::new(false),
+            });
+            let mut stale_waiters = Vec::new();
+            let bypass_cache = {
+                let mut entries = self.entries.borrow_mut();
+                let other_keys: Vec<_> = entries
+                    .keys()
+                    .filter(|candidate| {
+                        candidate.project_id == key.project_id && *candidate != &key
+                    })
+                    .cloned()
+                    .collect();
+                if waiter_retry && !other_keys.is_empty() {
+                    true
+                } else {
+                    // 仅由新发起的调用清理同一项目的旧代际或旧连接条目，避免换代后残留。
+                    for old in other_keys {
+                        if let Some(CapabilitiesCacheEntry::InFlight(old_flight)) =
+                            entries.remove(&old)
+                        {
+                            old_flight.invalidated.set(true);
+                            stale_waiters.push(old_flight);
+                        }
+                    }
+                    entries.insert(
+                        key.clone(),
+                        CapabilitiesCacheEntry::InFlight(flight.clone()),
+                    );
+                    false
+                }
+            };
+            for old_flight in stale_waiters {
+                old_flight.notify.notify_waiters();
+            }
+            if bypass_cache {
+                return fetch().await;
+            }
+            let mut guard = CapabilitiesFlightGuard {
+                cache: self,
+                key: key.clone(),
+                flight: flight.clone(),
+                completed: false,
+            };
+            let fetched = fetch().await?;
+            {
+                let mut entries = self.entries.borrow_mut();
+                let still_owner = matches!(
+                    entries.get(&key),
+                    Some(CapabilitiesCacheEntry::InFlight(current))
+                        if Rc::ptr_eq(current, &flight) && current.id == flight.id
+                );
+                if still_owner {
+                    if is_valid_capabilities(&fetched) {
+                        entries.insert(key, CapabilitiesCacheEntry::Ready(fetched.clone()));
+                    } else {
+                        entries.remove(&key);
+                    }
+                }
+            }
+            guard.completed = true;
+            flight.notify.notify_waiters();
+            return Ok(fetched);
+        }
+    }
+}
+
+impl Gateway {
+    pub(crate) fn invalidate_capabilities(&self, project_id: &str) {
+        self.capabilities_cache.invalidate_project(project_id);
+    }
+
+    pub(crate) async fn cached_capabilities<F, Fut>(
+        &self,
+        key: CapabilitiesCacheKey,
+        fetch: F,
+    ) -> Result<Value>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        self.capabilities_cache.get_or_fetch(key, fetch).await
+    }
 }
 
 /// 待结算建会表按主体、项目与小写命令 ID 隔离，与持久化命令日志的归属范围一致。
@@ -142,6 +364,7 @@ pub(super) enum PendingCreationOutcome {
 pub(super) struct PendingCreationEntry {
     pub(super) host_peer: String,
     pub(super) device_peer: String,
+    pub(super) semantic_digest: String,
     pub(super) outcome: RefCell<PendingCreationOutcome>,
     pub(super) notify: Rc<Notify>,
     pub(super) fifo: RefCell<std::collections::VecDeque<(String, String)>>,
@@ -150,13 +373,17 @@ pub(super) struct PendingCreationEntry {
 }
 
 impl Gateway {
-    pub(super) fn register_pending_creation(
+    /// 仅由首个成功登记该在途建会槽位的调用方返回 `Ok(Some(entry))` 并持有结算守卫；
+    /// 语义冲突的并发重试直接返回 `COMMAND_CONFLICT` 且不触碰原槽位；
+    /// 同语义并发重试返回 `Ok(None)`，避免非拥有者在出错或取消时毒化原在途建会。
+    pub(super) fn try_register_pending_creation(
         &self,
         host_peer: &str,
         device_peer: &str,
         project: &str,
         command_id: &str,
-    ) -> Rc<PendingCreationEntry> {
+        semantic_digest: &str,
+    ) -> Result<Option<Rc<PendingCreationEntry>>> {
         let mut map = self.pending_creations.borrow_mut();
         // 清理最旧的已结算且无待发追发项的条目，避免长时间运行后无界增长。
         while map.len() >= 128 {
@@ -175,11 +402,16 @@ impl Gateway {
         if let Some(existing) = map.get(&key)
             && matches!(*existing.outcome.borrow(), PendingCreationOutcome::InFlight)
         {
-            return existing.clone();
+            ensure!(
+                existing.semantic_digest == semantic_digest,
+                "COMMAND_CONFLICT"
+            );
+            return Ok(None);
         }
         let entry = Rc::new(PendingCreationEntry {
             host_peer: host_peer.to_owned(),
             device_peer: device_peer.to_owned(),
+            semantic_digest: semantic_digest.to_owned(),
             outcome: RefCell::new(PendingCreationOutcome::InFlight),
             notify: Rc::new(Notify::new()),
             fifo: RefCell::new(std::collections::VecDeque::new()),
@@ -187,7 +419,7 @@ impl Gateway {
             created_at: now_ms(),
         });
         map.insert(key, entry.clone());
-        entry
+        Ok(Some(entry))
     }
 
     pub(super) fn get_pending_creation(
@@ -239,7 +471,12 @@ impl Gateway {
             _ => return,
         };
         let key = PendingCreationKey::new(host_peer, device_peer, project, command_id);
-        if let Some(entry) = self.pending_creations.borrow().get(&key).cloned() {
+        if let Some(entry) = self.pending_creations.borrow().get(&key).cloned()
+            && !matches!(
+                *entry.outcome.borrow(),
+                PendingCreationOutcome::Accepted { .. }
+            )
+        {
             *entry.outcome.borrow_mut() = outcome;
             entry.notify.notify_waiters();
         }
@@ -1671,5 +1908,177 @@ mod local_relay_tests {
             begin_bot_enrollment_intent(dir.path(), "req-a4", base, "user-a", false),
             Err(BotEnrollmentBeginError::LedgerUnavailable)
         ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn capabilities_cache_rejects_malformed_payload_and_prevents_stale_waiter_eviction() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let cache = Rc::new(CapabilitiesCache::default());
+                let key1 = CapabilitiesCacheKey::new("proj", "svc", "gen1", "conn1");
+                let key2 = CapabilitiesCacheKey::new("proj", "svc", "gen2", "conn2");
+                let valid_caps = json!({"methods": ["areal/thread/start"], "features": {"threadStartFirstInput": true}});
+
+                // 1. 畸形能力响应（缺字段、methods 含 null/空串/非字符串）绝不能写入缓存；下一次调用重新拉取并缓存合法响应。
+                let calls = Rc::new(std::cell::Cell::new(0usize));
+                for malformed in [
+                    json!({}),
+                    json!({"methods": [null], "features": {}}),
+                    json!({"methods": [""], "features": {}}),
+                    json!({"methods": ["areal/thread/start", 42], "features": {}}),
+                ] {
+                    let expected_calls = calls.get() + 1;
+                    let c = calls.clone();
+                    let payload = malformed.clone();
+                    let bad = cache
+                        .get_or_fetch(key1.clone(), move || {
+                            let c = c.clone();
+                            let payload = payload.clone();
+                            async move {
+                                c.set(c.get() + 1);
+                                Ok(payload)
+                            }
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(bad, malformed);
+                    assert_eq!(calls.get(), expected_calls);
+                }
+                let after_malformed = calls.get();
+
+                let c = calls.clone();
+                let vc = valid_caps.clone();
+                let good1 = cache
+                    .get_or_fetch(key1.clone(), move || {
+                        let c = c.clone();
+                        let vc = vc.clone();
+                        async move {
+                            c.set(c.get() + 1);
+                            Ok(vc)
+                        }
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(good1, valid_caps);
+                assert_eq!(calls.get(), after_malformed + 1);
+
+                let c = calls.clone();
+                let good2 = cache
+                    .get_or_fetch(key1.clone(), move || {
+                        let c = c.clone();
+                        async move {
+                            c.set(c.get() + 1);
+                            Ok(json!({}))
+                        }
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(good2, valid_caps);
+                assert_eq!(
+                    calls.get(),
+                    after_malformed + 1,
+                    "valid capabilities must hit cache"
+                );
+
+                // 显式失效（同连接刷新）清除缓存并触发重新拉取。
+                cache.invalidate_project("proj");
+                let c = calls.clone();
+                let vc = valid_caps.clone();
+                let refreshed = cache
+                    .get_or_fetch(key1.clone(), move || {
+                        let c = c.clone();
+                        let vc = vc.clone();
+                        async move {
+                            c.set(c.get() + 1);
+                            Ok(vc)
+                        }
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(refreshed, valid_caps);
+                assert_eq!(calls.get(), after_malformed + 2);
+
+                // 2. 陈旧等待者被换代失效唤醒后，绝不能回环驱逐新代际正在进行的单飞拉取。
+                cache.invalidate_project("proj");
+                let (gen1_tx, gen1_rx) = tokio::sync::oneshot::channel::<Value>();
+                let gen1_rx = Rc::new(RefCell::new(Some(gen1_rx)));
+                let cache_a = cache.clone();
+                let key1_a = key1.clone();
+                let owner1 = tokio::task::spawn_local(async move {
+                    cache_a
+                        .get_or_fetch(key1_a, move || {
+                            let rx = gen1_rx.borrow_mut().take().unwrap();
+                            async move { Ok(rx.await.unwrap()) }
+                        })
+                        .await
+                });
+                tokio::task::yield_now().await;
+
+                // waiter1 加入 gen1 单飞等待。
+                let cache_w1 = cache.clone();
+                let key1_w = key1.clone();
+                let waiter1 = tokio::task::spawn_local(async move {
+                    cache_w1
+                        .get_or_fetch(key1_w, || async { anyhow::bail!("RESYNC_REQUIRED") })
+                        .await
+                });
+                tokio::task::yield_now().await;
+
+                // gen2 发起新代际拉取（挂起在 gen2_rx），立即失效 gen1 并唤醒 waiter1。
+                let gen2_fetches = Rc::new(std::cell::Cell::new(0usize));
+                let (gen2_tx, gen2_rx) = tokio::sync::oneshot::channel::<Value>();
+                let gen2_rx = Rc::new(RefCell::new(Some(gen2_rx)));
+                let cache_g2 = cache.clone();
+                let key2_a = key2.clone();
+                let g2_count = gen2_fetches.clone();
+                let owner2 = tokio::task::spawn_local(async move {
+                    cache_g2
+                        .get_or_fetch(key2_a, move || {
+                            let rx = gen2_rx.borrow_mut().take().unwrap();
+                            let g2_count = g2_count.clone();
+                            async move {
+                                g2_count.set(g2_count.get() + 1);
+                                Ok(rx.await.unwrap())
+                            }
+                        })
+                        .await
+                });
+                tokio::task::yield_now().await;
+
+                // 让 waiter1 完成（返回陈旧 RESYNC_REQUIRED），不得驱逐 gen2！
+                let w1_res = waiter1.await.unwrap();
+                assert_eq!(w1_res.unwrap_err().to_string(), "RESYNC_REQUIRED");
+
+                // 此时 waiter2 请求 gen2 必须命中 owner2 的单飞，不得触发第二次 gen2 拉取。
+                let cache_w2 = cache.clone();
+                let key2_w = key2.clone();
+                let g2_count2 = gen2_fetches.clone();
+                let waiter2 = tokio::task::spawn_local(async move {
+                    cache_w2
+                        .get_or_fetch(key2_w, move || {
+                            let g2_count2 = g2_count2.clone();
+                            async move {
+                                g2_count2.set(g2_count2.get() + 1);
+                                Ok(json!({"methods": [], "features": {}}))
+                            }
+                        })
+                        .await
+                });
+                tokio::task::yield_now().await;
+
+                let gen2_caps = json!({"methods": ["areal/thread/start", "thread/read"], "features": {"v": 2}});
+                gen2_tx.send(gen2_caps.clone()).unwrap();
+                gen1_tx.send(valid_caps).unwrap();
+
+                assert_eq!(owner2.await.unwrap().unwrap(), gen2_caps);
+                assert_eq!(waiter2.await.unwrap().unwrap(), gen2_caps);
+                let _ = owner1.await.unwrap();
+                assert_eq!(
+                    gen2_fetches.get(),
+                    1,
+                    "stale gen1 waiter must never evict gen2 in-flight fetch"
+                );
+            })
+            .await;
     }
 }

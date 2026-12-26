@@ -54,6 +54,8 @@ KEYWORDS = (
         "required",
         "if",
         "then",
+        "allOf",
+        "not",
         "additionalProperties",
         "items",
         "prefixItems",
@@ -140,11 +142,13 @@ def validate_schema(document, root=ROOT):
                 raise ValueError(f"{path}: reference siblings are unsupported")
             return
         if value.get("x-opaque"):
-            if "if" in value or "then" in value:
+            if any(key in value for key in ("if", "then", "allOf", "not")):
                 raise ValueError(f"{path}: opaque values cannot declare a conditional refinement")
             if not value.get("description") or not value.get("x-source"):
                 raise ValueError(f"{path}: opaque leaves require rationale and owner")
             return
+        if "not" in value:
+            raise ValueError(f"{path}: standalone not is unsupported")
         combinations = [key for key in ("oneOf", "anyOf") if key in value]
         if combinations:
             if len(combinations) != 1 or set(value) - ANNOTATIONS != set(combinations):
@@ -204,6 +208,76 @@ def validate_schema(document, root=ROOT):
                 raise ValueError(
                     f"{path}: conditional refinement must constrain a required integer to a constant"
                 )
+        if "allOf" in value:
+            clauses = value["allOf"]
+            properties = value.get("properties", {})
+            required = set(value.get("required", []))
+            if kind != "object" or not isinstance(clauses, list) or not clauses:
+                raise ValueError(f"{path}: unsupported allOf refinement")
+
+            def declared_optional_nested(schema_node, field_name):
+                if "$ref" in schema_node:
+                    ref = schema_node["$ref"]
+                    if not ref.startswith("#/$defs/") or ref[8:] not in definitions:
+                        return False
+                    schema_node = definitions[ref[8:]]
+                if "anyOf" in schema_node or "oneOf" in schema_node:
+                    variants = schema_node.get("anyOf", schema_node.get("oneOf"))
+                    return bool(variants) and all(
+                        declared_optional_nested(variant, field_name) for variant in variants
+                    )
+                return (
+                    schema_node.get("type") == "object"
+                    and field_name in schema_node.get("properties", {})
+                    and field_name not in schema_node.get("required", [])
+                )
+
+            for idx, clause in enumerate(clauses):
+                if not isinstance(clause, dict) or set(clause) != {"not"}:
+                    raise ValueError(
+                        f"{path}/allOf/{idx}: only mutual-exclusion not clauses are supported"
+                    )
+                exclusion = clause["not"]
+                if (
+                    not isinstance(exclusion, dict)
+                    or not set(exclusion).issubset({"required", "properties"})
+                    or "required" not in exclusion
+                ):
+                    raise ValueError(f"{path}/allOf/{idx}: unsupported exclusion shape")
+                pair = exclusion["required"]
+                if (
+                    not isinstance(pair, list)
+                    or len(pair) != 2
+                    or len(set(pair)) != 2
+                    or not all(
+                        isinstance(name, str) and name in properties and name not in required
+                        for name in pair
+                    )
+                ):
+                    raise ValueError(
+                        f"{path}/allOf/{idx}: exclusion must name two distinct optional properties"
+                    )
+                if "properties" in exclusion:
+                    nested_props = exclusion["properties"]
+                    if not isinstance(nested_props, dict) or len(nested_props) != 1:
+                        raise ValueError(
+                            f"{path}/allOf/{idx}: nested exclusion must target one property"
+                        )
+                    nested_key, nested_rule = next(iter(nested_props.items()))
+                    if (
+                        nested_key not in pair
+                        or not isinstance(nested_rule, dict)
+                        or set(nested_rule) != {"required"}
+                        or not isinstance(nested_rule["required"], list)
+                        or len(nested_rule["required"]) != 1
+                        or not isinstance(nested_rule["required"][0], str)
+                        or not declared_optional_nested(
+                            properties[nested_key], nested_rule["required"][0]
+                        )
+                    ):
+                        raise ValueError(
+                            f"{path}/allOf/{idx}: nested exclusion must target one declared optional field"
+                        )
         if kind == "object":
             properties = value.get("properties", {})
             if not set(value.get("required", [])).issubset(properties):
@@ -455,6 +529,34 @@ class Emitter:
         }[value["type"]]
 
     def ts_type(self, value):
+        if "allOf" in value:
+            base = self.ts_type({k: v for k, v in value.items() if k != "allOf"})
+            nested_groups = {}
+            pair_groups = {}
+            for item in value["allOf"]:
+                excl = item["not"]
+                a, b = excl["required"]
+                if "properties" in excl:
+                    nested_key, nested_rule = next(iter(excl["properties"].items()))
+                    other = b if nested_key == a else a
+                    sub = nested_rule["required"][0]
+                    nested_groups.setdefault((nested_key, sub), []).append(other)
+                else:
+                    pair_groups.setdefault(a, []).append(b)
+            clauses = []
+            for (nested_key, sub), others in nested_groups.items():
+                never_others = " ".join(f"{json.dumps(k)}?: never;" for k in sorted(set(others)))
+                clauses.append(
+                    f"({{ {never_others} }} | {{ {json.dumps(nested_key)}?: never; }} | {{ {json.dumps(nested_key)}: {{ {json.dumps(sub)}?: never; }}; }})"
+                )
+            bipartite = {}
+            for left, rights in pair_groups.items():
+                bipartite.setdefault(tuple(sorted(set(rights))), []).append(left)
+            for rights, lefts in bipartite.items():
+                never_left = " ".join(f"{json.dumps(k)}?: never;" for k in sorted(set(lefts)))
+                never_right = " ".join(f"{json.dumps(k)}?: never;" for k in rights)
+                clauses.append(f"({{ {never_left} }} | {{ {never_right} }})")
+            return "(" + " & ".join([base, *clauses]) + ")"
         if "if" in value:
             guard = json.dumps(value["if"]["required"][0])
             field, rule = next(iter(value["then"]["properties"].items()))

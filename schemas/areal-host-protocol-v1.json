@@ -6877,6 +6877,11 @@
           "minimum": 0,
           "maximum": 18446744073709551615
         },
+        "configRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "accepted": {
           "type": "boolean"
         }
@@ -6941,6 +6946,11 @@
         },
         "turnId": {
           "type": "string"
+        },
+        "configRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "receipt": {
           "anyOf": [
@@ -7890,7 +7900,7 @@
     },
     "RemoteSessionCreateParams": {
       "type": "object",
-      "description": "Optional firstMessage creates the ordinary session and admits its first turn in one Core journaled operation. Local gui-write-v1 also supports complete desktop creation options. fullAccess requires manage.",
+      "description": "Optional firstMessage creates the ordinary session and admits its first turn in one Core journaled operation. Local gui-write-v1 supports full desktop/workbench creation options (including worktree and browserEnabled) alongside firstMessage; paired gui-write-v1 supports draft creation options (requestId, parameters, options, profile, model) alongside firstMessage and rejects worktree and browserEnabled. Top-level model, parameters, and options/permissionPreset must not duplicate the corresponding group inside firstMessage. Worktree environments with a configured setup script require 2-step creation without firstMessage. fullAccess requires manage.",
       "properties": {
         "permissionPreset": {
           "type": "string",
@@ -7978,6 +7988,180 @@
           "minLength": 1
         }
       },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "model",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "model"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "parameters",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "parameters"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "options",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "options"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "options"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "requestId"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "parameters"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "options"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "profile"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "model"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "worktree"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "permissionPreset",
+              "browserEnabled"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "requestId"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "parameters"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "options"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "profile"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "model"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "worktree"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "agentProfile",
+              "browserEnabled"
+            ]
+          }
+        }
+      ],
       "required": [],
       "additionalProperties": false
     },
@@ -36712,53 +36896,97 @@
       ]
     },
     "RemoteCreationWorktree": {
-      "type": "object",
-      "properties": {
-        "sourceRoot": {
-          "type": "string",
-          "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sourceRoot": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "ref": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "worktreeRoot": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "branch": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "branchPrefix": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "environmentId": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "mode": {
+              "type": "string",
+              "const": "worktree"
+            },
+            "environmentRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
         },
-        "ref": {
-          "type": "string",
-          "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
-        },
-        "worktreeRoot": {
-          "type": "string",
-          "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
-        },
-        "branch": {
-          "type": "string",
-          "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
-        },
-        "branchPrefix": {
-          "type": "string",
-          "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
-        },
-        "environmentId": {
-          "type": "string",
-          "maxLength": 4096,
-          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "source",
-            "worktree"
-          ]
-        },
-        "environmentRevision": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+        {
+          "type": "object",
+          "properties": {
+            "sourceRoot": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "ref": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "worktreeRoot": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "branch": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "branchPrefix": {
+              "type": "string",
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+            },
+            "mode": {
+              "type": "string",
+              "const": "source"
+            },
+            "environmentRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [],
+          "additionalProperties": false
         }
-      },
-      "required": [],
-      "additionalProperties": false
+      ]
     },
     "WorkbenchDesktopCreateParams": {
       "type": "object",
@@ -36811,8 +37039,58 @@
         },
         "worktree": {
           "$ref": "#/$defs/RemoteCreationWorktree"
+        },
+        "firstMessage": {
+          "$ref": "#/$defs/RemoteSessionCreateFirstMessage"
         }
       },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "model",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "model"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "parameters",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "parameters"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "options",
+              "firstMessage"
+            ],
+            "properties": {
+              "firstMessage": {
+                "required": [
+                  "options"
+                ]
+              }
+            }
+          }
+        }
+      ],
       "required": [
         "projectId",
         "requestId"
@@ -48970,70 +49248,264 @@
         }
       ]
     },
-    "RemoteSessionCreateFirstMessage": {
+    "RemoteSessionCreateFirstMessageQuote": {
       "type": "object",
       "properties": {
         "text": {
           "type": "string",
-          "minLength": 1,
-          "x-maxUtf8Bytes": 65536,
-          "x-nonWhitespace": true
-        },
-        "model": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WorkbenchExecutionCoreModelRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "reasoningEffort": {
-              "type": "string",
-              "enum": [
-                "default",
-                "none",
-                "minimal",
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-                "ultra"
-              ]
-            }
-          },
-          "required": [
-            "reasoningEffort"
-          ],
-          "additionalProperties": false
-        },
-        "options": {
-          "type": "object",
-          "properties": {
-            "permissionPreset": {
-              "type": "string",
-              "enum": [
-                "ask",
-                "autoReview",
-                "fullAccess"
-              ]
-            }
-          },
-          "required": [
-            "permissionPreset"
-          ],
-          "additionalProperties": false
+          "pattern": "\\S"
         }
       },
       "required": [
         "text"
       ],
       "additionalProperties": false
+    },
+    "RemoteSessionCreateFirstMessageModel": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkbenchExecutionCoreModelRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "RemoteSessionCreateFirstMessageParameters": {
+      "type": "object",
+      "properties": {
+        "reasoningEffort": {
+          "type": "string",
+          "enum": [
+            "default",
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        }
+      },
+      "required": [
+        "reasoningEffort"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteSessionCreateFirstMessageOptions": {
+      "type": "object",
+      "properties": {
+        "permissionPreset": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "autoReview",
+            "fullAccess"
+          ]
+        }
+      },
+      "required": [
+        "permissionPreset"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteSessionCreateFirstMessage": {
+      "description": "First user message admitted atomically with session creation. Blob attachments are not supported on session.create (upload blobs after thread creation and send via session.send). Released clients must send non-whitespace text; gui-write-v1 clients may send empty text only with non-empty conversationQuotes, mcpContent, or contextParts.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "pattern": "\\S",
+              "x-maxUtf8Bytes": 65536
+            },
+            "conversationQuotes": {
+              "type": "array",
+              "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/RemoteSessionCreateFirstMessageQuote"
+              }
+            },
+            "mcpContent": {
+              "type": "array",
+              "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
+              "maxItems": 32,
+              "items": {
+                "type": "object"
+              }
+            },
+            "contextParts": {
+              "type": "array",
+              "description": "gui-write-v1 only. Structured context parts retained with the user message.",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/ContextPart"
+              }
+            },
+            "model": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageModel"
+            },
+            "parameters": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageParameters"
+            },
+            "options": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageOptions"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "x-maxUtf8Bytes": 65536
+            },
+            "conversationQuotes": {
+              "type": "array",
+              "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/RemoteSessionCreateFirstMessageQuote"
+              }
+            },
+            "mcpContent": {
+              "type": "array",
+              "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
+              "maxItems": 32,
+              "items": {
+                "type": "object"
+              }
+            },
+            "contextParts": {
+              "type": "array",
+              "description": "gui-write-v1 only. Structured context parts retained with the user message.",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/ContextPart"
+              }
+            },
+            "model": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageModel"
+            },
+            "parameters": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageParameters"
+            },
+            "options": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageOptions"
+            }
+          },
+          "required": [
+            "text",
+            "conversationQuotes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "x-maxUtf8Bytes": 65536
+            },
+            "conversationQuotes": {
+              "type": "array",
+              "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/RemoteSessionCreateFirstMessageQuote"
+              }
+            },
+            "mcpContent": {
+              "type": "array",
+              "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "object"
+              }
+            },
+            "contextParts": {
+              "type": "array",
+              "description": "gui-write-v1 only. Structured context parts retained with the user message.",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/ContextPart"
+              }
+            },
+            "model": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageModel"
+            },
+            "parameters": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageParameters"
+            },
+            "options": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageOptions"
+            }
+          },
+          "required": [
+            "text",
+            "mcpContent"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "x-maxUtf8Bytes": 65536
+            },
+            "conversationQuotes": {
+              "type": "array",
+              "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/RemoteSessionCreateFirstMessageQuote"
+              }
+            },
+            "mcpContent": {
+              "type": "array",
+              "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
+              "maxItems": 32,
+              "items": {
+                "type": "object"
+              }
+            },
+            "contextParts": {
+              "type": "array",
+              "description": "gui-write-v1 only. Structured context parts retained with the user message.",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/ContextPart"
+              }
+            },
+            "model": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageModel"
+            },
+            "parameters": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageParameters"
+            },
+            "options": {
+              "$ref": "#/$defs/RemoteSessionCreateFirstMessageOptions"
+            }
+          },
+          "required": [
+            "text",
+            "contextParts"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "DiagnosticsPanicFrame": {
       "type": "object",

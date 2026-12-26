@@ -1412,7 +1412,11 @@ fn platform_script(value: &Value) -> Result<String> {
     Ok(value[platform]
         .as_str()
         .filter(|script| !script.trim().is_empty())
-        .or_else(|| value["default"].as_str())
+        .or_else(|| {
+            value["default"]
+                .as_str()
+                .filter(|script| !script.trim().is_empty())
+        })
         .unwrap_or_default()
         .to_owned())
 }
@@ -1911,7 +1915,28 @@ fn thread_signature(request: &Value) -> Value {
             signature[key] = value.clone();
         }
     }
+    // 仅持久化首条消息的 SHA-256 摘要，避免大块 MCP/引用内容在目录记录里重复膨胀超过 1 MiB 上限。
+    if let Some(first) = request.get("firstMessage") {
+        signature["firstMessageDigest"] = json!(storage::digest(
+            &serde_json::to_vec(first).unwrap_or_default()
+        ));
+    }
     signature
+}
+
+fn compact_binding_params(core_params: &Value) -> Value {
+    let mut compact = core_params.clone();
+    if let Some(object) = compact.as_object_mut()
+        && let Some(first_input) = object.remove("firstInput")
+    {
+        object.insert(
+            "firstInputDigest".into(),
+            json!(storage::digest(
+                &serde_json::to_vec(&first_input).unwrap_or_default()
+            )),
+        );
+    }
+    compact
 }
 
 fn thread_checkout_params(logical: &str, id: &str, worktree: &Value) -> Result<Value> {
@@ -1984,6 +2009,19 @@ pub(super) async fn prepare_thread_target(
                 return Err(error);
             }
             if input["worktree"]["mode"] == "worktree" {
+                if input.get("firstMessage").is_some()
+                    && let Some(env_id) = input["worktree"]["environmentId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                {
+                    let lib = library(&home)?;
+                    let env = lib["projects"][logical]["worktreeEnvironments"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|row| row["id"] == env_id));
+                    if let Some(env) = env {
+                        ensure!(platform_script(&env["setup"])?.is_empty(), "INVALID_PARAMS");
+                    }
+                }
                 let params = thread_checkout_params(logical, &id, &input["worktree"])?;
                 let mut value = command(host, source, params).await?;
                 ensure!(value["state"] == "created", "SUBMISSION_UNKNOWN");
@@ -2092,9 +2130,14 @@ pub(super) async fn bind_thread_target_with_lease(
         "worktree cwd changed"
     );
     core_params["cwd"] = json!(execution.workspace);
+    let script = platform_script(&value["environment"]["setup"])?;
+    let has_first_input =
+        core_params.get("firstInput").is_some() || core_params.get("firstInputDigest").is_some();
+    ensure!(!has_first_input || script.is_empty(), "INVALID_PARAMS");
     let recovered = value["state"] == "binding" || value["state"] == "settingUp";
+    let compact_params = compact_binding_params(&core_params);
     if let Some(original) = value.get("bindingParams") {
-        ensure!(*original == core_params, "COMMAND_CONFLICT");
+        ensure!(*original == compact_params, "COMMAND_CONFLICT");
     }
     let reply = if recovered {
         let receipts = request(
@@ -2129,7 +2172,7 @@ pub(super) async fn bind_thread_target_with_lease(
                 "RESYNC_REQUIRED"
             );
         }
-        value["bindingParams"] = core_params.clone();
+        value["bindingParams"] = compact_params;
         event(&mut value, "binding");
         persist_and_notify(host, &home, &mut value)?;
         let started = if let Some(lease) = browser_lease {
@@ -2191,12 +2234,48 @@ pub(super) async fn bind_thread_target_with_lease(
         .or_else(|| reply["threadId"].as_str())
         .context("INVALID_RESPONSE")?
         .to_owned();
+    if has_first_input {
+        let turn = reply["turn"]["id"]
+            .as_str()
+            .or_else(|| reply["turnId"].as_str())
+            .or_else(|| reply["result"]["turnId"].as_str())
+            .filter(|id| !id.is_empty())
+            .context("INVALID_RESPONSE")?
+            .to_owned();
+        value["turnId"] = json!(turn);
+    }
+    let mut config_revision = reply["thread"]["desktop"]["configuration"]["revision"]
+        .as_u64()
+        .or_else(|| reply["configRevision"].as_u64())
+        .or_else(|| reply["result"]["configRevision"].as_u64())
+        .or_else(|| value["configRevision"].as_u64());
+    if recovered && config_revision.is_none() {
+        // 丢失 start 响应后经 areal/request/read 恢复时，若回执仅含 threadId/turnId，
+        // 从权威 thread/read 补回 configuration.revision；拉取失败或缺失时保持可重试状态，绝不无 revision 封口。
+        let caps = super::session_commands::core_capabilities(host, &execution.project_id).await?;
+        if super::session_commands::has_method(&caps, "thread/read") {
+            let read = request(
+                host,
+                &execution.project_id,
+                "thread/read",
+                json!({"threadId": thread, "includeTurns": false}),
+            )
+            .await?;
+            config_revision = Some(
+                read["thread"]["desktop"]["configuration"]["revision"]
+                    .as_u64()
+                    .context("INVALID_RESPONSE")?,
+            );
+        }
+    }
+    if let Some(revision) = config_revision {
+        value["configRevision"] = json!(revision);
+    }
     // 在可能失败的 setup 之前记录 Core 创建事实，读取旧回执不能为旧线程授予新视图。
     if !recovered && let Some(pending) = pending {
         pending.commit(&host.browsers().router, &thread, browser_lease);
     }
     value["threadId"] = json!(thread);
-    let script = platform_script(&value["environment"]["setup"])?;
     if script.is_empty() {
         event(&mut value, "ready");
         persist_and_notify(host, &home, &mut value)?;
@@ -2266,7 +2345,14 @@ pub(super) async fn read_thread_target(
             && value["threadId"].is_string()
             && value["executionProjectId"].is_string()
         {
-            json!({"state":"ready","requestId":id,"threadId":value["threadId"],"executionProjectId":value["executionProjectId"]})
+            let mut ready = json!({"state":"ready","requestId":id,"threadId":value["threadId"],"executionProjectId":value["executionProjectId"]});
+            if let Some(turn) = value.get("turnId").filter(|v| v.is_string()) {
+                ready["turnId"] = turn.clone();
+            }
+            if let Some(revision) = value.get("configRevision").filter(|v| v.is_u64()) {
+                ready["configRevision"] = revision.clone();
+            }
+            ready
         } else if matches!(value["state"].as_str(), Some("failed" | "cancelled")) {
             let message = value
                 .get("message")
@@ -2796,6 +2882,92 @@ mod tests {
         assert_eq!(
             state["projects"]["p"]["worktreeEnvironments"][0]["id"],
             "env"
+        );
+    }
+
+    #[test]
+    fn large_first_message_persists_compact_digest_well_under_catalog_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let id = uuid::Uuid::new_v4().to_string();
+        let large_block = "x".repeat(61_000);
+        let mcp_content: Vec<Value> = (0..6)
+            .map(|i| json!({"type": "text", "text": format!("{i}:{large_block}")}))
+            .collect();
+        let request = json!({
+            "requestId": id,
+            "worktree": {"mode": "source"},
+            "firstMessage": {
+                "text": "large mcp payload",
+                "mcpContent": mcp_content
+            }
+        });
+        let sig = thread_signature(&request);
+        assert!(sig.get("firstMessage").is_none());
+        assert!(
+            sig["firstMessageDigest"]
+                .as_str()
+                .is_some_and(|d| d.len() == 64)
+        );
+
+        let mut mutated = request.clone();
+        mutated["firstMessage"]["text"] = json!("large mcp payload mutated");
+        assert_ne!(sig, thread_signature(&mutated));
+
+        let core_params = json!({
+            "requestId": id,
+            "cwd": "/tmp/project",
+            "firstInput": (0..6).map(|i| json!({"type": "text", "text": format!("{i}:{large_block}")})).collect::<Vec<_>>()
+        });
+        let compact = compact_binding_params(&core_params);
+        assert!(compact.get("firstInput").is_none());
+        assert!(
+            compact["firstInputDigest"]
+                .as_str()
+                .is_some_and(|d| d.len() == 64)
+        );
+        assert_eq!(compact, compact_binding_params(&compact));
+
+        let mut record = json!({
+            "kind": "thread",
+            "requestId": id,
+            "projectId": "project",
+            "parameters": sig,
+            "bindingParams": compact,
+            "state": "binding",
+            "executionProjectId": "project",
+            "usesSource": true,
+            "intent": "continue",
+            "events": [],
+            "createdAt": timestamp()
+        });
+        persist(home, &mut record).unwrap();
+        let persisted_bytes =
+            std::fs::read(home.join("worktree-requests").join(format!("{id}.json"))).unwrap();
+        assert!(
+            persisted_bytes.len() < 4096,
+            "persisted catalog record must stay compact (got {} bytes)",
+            persisted_bytes.len()
+        );
+        let rows = operations(home).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["requestId"], id);
+    }
+
+    #[test]
+    fn platform_script_treats_whitespace_only_default_as_empty() {
+        assert_eq!(platform_script(&json!({"default": ""})).unwrap(), "");
+        assert_eq!(
+            platform_script(&json!({"default": "   \n\t "})).unwrap(),
+            ""
+        );
+        assert_eq!(
+            platform_script(&json!({"default": "  ", "macos": "  ", "linux": ""})).unwrap(),
+            ""
+        );
+        assert_eq!(
+            platform_script(&json!({"default": "echo setup"})).unwrap(),
+            "echo setup"
         );
     }
 }

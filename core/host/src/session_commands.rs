@@ -330,13 +330,26 @@ pub(super) async fn shared_rpc(
 }
 
 pub(super) async fn core_capabilities(host: &Host, project: &str) -> Result<Value> {
-    shared_rpc(
-        host,
-        project,
-        "areal/capabilities",
-        json!({"apiVersion": "areal.core.v1"}),
-    )
-    .await
+    let scope = host.schedules.connections.shared_identity(host, project)?;
+    let key =
+        super::gateway_owner::CapabilitiesCacheKey::new(project, &scope.0, &scope.1, &scope.2);
+    let caps = host
+        .gateway
+        .cached_capabilities(key, || async {
+            shared_rpc(
+                host,
+                project,
+                "areal/capabilities",
+                json!({"apiVersion": "areal.core.v1"}),
+            )
+            .await
+        })
+        .await?;
+    ensure!(
+        host.schedules.connections.shared_identity(host, project)? == scope,
+        "RESYNC_REQUIRED"
+    );
+    Ok(caps)
 }
 
 pub(super) fn has_method(caps: &Value, method: &str) -> bool {

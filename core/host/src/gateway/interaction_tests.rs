@@ -912,7 +912,10 @@ async fn unknown_original_answer_allows_settled_ordinary_operations_but_not_unkn
         f.reconnect().await;
         let configure = f.request("session.control", json!({"threadId":"thread","operation":"configure","expectedRevision":1,"values":{"model":{"providerId":"fixture","modelId":"fixture"}}}), Some(&uuid::Uuid::new_v4().to_string()));
         let configuring = Fixture::dispatch(session, configure);
-        f.call("areal/capabilities").await.reply(Fixture::capabilities());
+        let mut caps = Fixture::capabilities();
+        caps["features"]["turnEnqueueAdmissionGuard"] = json!(true);
+        caps["methods"].as_array_mut().unwrap().push(json!("areal/turn/enqueue"));
+        f.call("areal/capabilities").await.reply(caps);
         f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
         f.call("areal/thread/inspect").await.reply(json!({"configuration":{"revision":1}}));
         let configuration = f.call("areal/thread/configure").await;
@@ -923,7 +926,6 @@ async fn unknown_original_answer_allows_settled_ordinary_operations_but_not_unkn
         assert_eq!(configured.unwrap()["admissionState"], "accepted");
         let send = f.request("session.send", json!({"threadId":"thread","expectedConfigRevision":2,"text":"later"}), Some(&uuid::Uuid::new_v4().to_string()));
         let sending = Fixture::dispatch(session, send);
-        f.call("areal/capabilities").await.reply(Fixture::capabilities());
         f.call("areal/thread/observe").await.reply(Fixture::idle_thread(2));
         f.workspace_admission().await;
         let turn = f.call("areal/turn/start").await;
@@ -937,10 +939,6 @@ async fn unknown_original_answer_allows_settled_ordinary_operations_but_not_unkn
         // 客户端不指定立即发还是排队：Host 看到有进行中的轮次，就排到这一轮后面。
         let queued = f.request("session.send", json!({"threadId":"thread","expectedConfigRevision":2,"text":"while busy"}), Some(&uuid::Uuid::new_v4().to_string()));
         let queueing = Fixture::dispatch(session, queued);
-        let mut caps = Fixture::capabilities();
-        caps["features"]["turnEnqueueAdmissionGuard"] = json!(true);
-        caps["methods"].as_array_mut().unwrap().push(json!("areal/turn/enqueue"));
-        f.call("areal/capabilities").await.reply(caps);
         f.call("areal/thread/observe").await.reply(json!({"thread":{"id":"thread","status":{"type":"active"},"turns":[{"id":"busy","status":"inProgress","items":[]}],"desktop":{"configuration":{"revision":2}}},"ownership":{"kind":"ordinary"}}));
         f.workspace_admission().await;
         let enqueue = f.call("areal/turn/enqueue").await;
@@ -958,7 +956,6 @@ async fn unknown_original_answer_allows_settled_ordinary_operations_but_not_unkn
         assert_eq!(recovered["admissionState"], "unknown");
         let ordinary = f.request("session.send", json!({"threadId":"thread","expectedConfigRevision":2,"text":"unresolved"}), Some(&uuid::Uuid::new_v4().to_string()));
         let sending = Fixture::dispatch(session, ordinary);
-        f.call("areal/capabilities").await.reply(Fixture::capabilities());
         f.call("areal/thread/observe").await.reply(Fixture::idle_thread(2));
         f.workspace_admission().await;
         f.call("areal/turn/start").await.disconnect();
@@ -2577,9 +2574,11 @@ async fn local_plugin_command_uses_the_original_send_receipt_for_turn_and_queue(
             let mut send = f.request("session.send", params.clone(), Some(&command));
             send["context"] = context.clone();
             let mut sending = Fixture::dispatch(session, send.clone());
-            tokio::select! {
-                call = f.call("areal/capabilities") => call.reply(caps.clone()),
-                result = &mut sending => panic!("plugin send settled before Core: {:?}", result.unwrap().1),
+            if !queued {
+                tokio::select! {
+                    call = f.call("areal/capabilities") => call.reply(caps.clone()),
+                    result = &mut sending => panic!("plugin send settled before Core: {:?}", result.unwrap().1),
+                }
             }
             let mut observed = Fixture::idle_thread(1);
             if queued {
@@ -2626,7 +2625,13 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         let mut send = f.request("session.send", json!({"threadId":"thread","expectedConfigRevision":1,"text":"Continue"}), Some(&uuid::Uuid::new_v4().to_string()));
         send["context"] = context.clone();
         let sending = Fixture::dispatch(session, send.clone());
-        f.call("areal/capabilities").await.reply(Fixture::capabilities());
+        let mut caps = Fixture::capabilities();
+        caps["features"]["threadStartAdmissionGuard"] = json!(true);
+        caps["features"]["permissionPresets"] = json!(true);
+        caps["features"]["threadCreationJournal"]["binding"]["coreInstanceId"] = json!("instance");
+        caps["methods"].as_array_mut().unwrap().push(json!("turn/steer"));
+        caps["methods"].as_array_mut().unwrap().push(json!("areal/thread/start"));
+        f.call("areal/capabilities").await.reply(caps);
         f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
         f.workspace_admission().await;
         let turn = f.call("areal/turn/start").await;
@@ -2640,9 +2645,6 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         let mut steer = f.request("session.control", json!({"threadId":"thread","operation":"steer","expectedRevision":1,"values":{"text":"Adjust","expectedTurnId":"turn","conversationQuotes":[{"text":"quoted-message"}],"attachments":[{"type":"image","url":"areal://blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"mcpContent":[{"type":"text","text":"mcp-message"}]}}), Some(&uuid::Uuid::new_v4().to_string()));
         steer["context"] = context;
         let steering = Fixture::dispatch(session, steer.clone());
-        let mut caps = Fixture::capabilities();
-        caps["methods"].as_array_mut().unwrap().push(json!("turn/steer"));
-        f.call("areal/capabilities").await.reply(caps.clone());
         f.call("areal/thread/observe").await.reply(json!({"thread":{"id":"thread","status":{"type":"active"},"turns":[{"id":"turn","status":"inProgress","items":[]}]},"ownership":{"kind":"ordinary"}}));
         f.workspace_admission().await;
         let turn = f.call("turn/steer").await;
@@ -2664,7 +2666,6 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         create["context"] = steer["context"].clone();
         let mut creating = Fixture::dispatch(session, create.clone());
         f.call("areal/server/status").await.reply(json!({"acceptingWork":true}));
-        f.call("areal/capabilities").await.reply(json!({"methods":["areal/thread/start","areal/request/read"],"features":{"threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}}}));
         let native_create = tokio::select! { call = f.call("areal/thread/start") => call, result = &mut creating => panic!("local create returned before dispatch: {:?}", result.unwrap().1) };
         assert_eq!(native_create.request["params"]["requestId"], creation_id);
         assert_eq!(native_create.request["params"]["parameters"]["serviceTier"], "fast");
@@ -2689,7 +2690,6 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         remote.source_id = f.source.clone();
         let remote_send = f.request("session.send", json!({"threadId":"thread","expectedConfigRevision":1,"text":"Remote continue"}), Some(&uuid::Uuid::new_v4().to_string()));
         let sending = Fixture::dispatch(remote, remote_send.clone());
-        f.call("areal/capabilities").await.reply(Fixture::capabilities());
         f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
         // 已见执行中的轮次结束后，Host 会另读一次会话来刷新导航摘要。
         let root = f.host.slots.borrow()["project"].registration.workspace.clone();
@@ -2705,7 +2705,6 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         assert_eq!(repeated.unwrap(), accepted);
         let remote_connection = remote.connection.clone();
         let mut creating = Fixture::dispatch(remote, f.request("session.create", json!({}), Some(&uuid::Uuid::new_v4().to_string())));
-        f.call("areal/capabilities").await.reply(json!({"features":{"threadStartAdmissionGuard":true,"permissionPresets":true,"threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},"methods":["areal/thread/start","areal/request/read"]}));
         let created = tokio::select! { call = f.call("areal/thread/start") => call, result = &mut creating => panic!("remote create returned before dispatch: {:?}", result.unwrap().1) };
         assert_eq!(created.request["params"]["options"]["permissionPreset"], "ask");
         created.reply(json!({"thread":{"id":"remote-created"}}));
@@ -2714,7 +2713,6 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         drop(SessionSlot {host:f.host.clone(),peer:None,pending:false,connection:Some(remote_connection.clone())});
         steer["commandId"] = json!(uuid::Uuid::new_v4().to_string());
         let independent = Fixture::dispatch(session, steer);
-        f.call("areal/capabilities").await.reply(caps);
         f.call("areal/thread/observe").await.reply(json!({"thread":{"id":"thread","status":{"type":"active"},"turns":[{"id":"turn","status":"inProgress","items":[]}]},"ownership":{"kind":"ordinary"}}));
         f.workspace_admission().await;
         f.call("turn/steer").await.reply(json!({"turnId":"turn"}));
@@ -3040,13 +3038,19 @@ async fn configure_permission_boundary_requires_core_full_access_and_preserves_a
 {
     tokio::task::LocalSet::new().run_until(async {
         let mut f = Fixture::new().await;
-        for (options, full_access) in [
+        for (index, (options, full_access)) in [
             (json!({"permissionPreset":"fullAccess"}), false),
             (json!({"permissionPreset":"fullAccess"}), true),
             (json!({"permissionPreset":"autoReview"}), false),
             (json!({"preapprovedTools":["exec_command"]}), false),
             (json!({"permissionPreset":"ask","preapprovedTools":[]}), false),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index > 0 {
+                f.reconnect().await;
+            }
             let session = Session::local(f.host.clone(), "local-options".into()).unwrap();
             let mut request = f.request("session.control", json!({"threadId":"thread","operation":"configure","expectedRevision":1,"values":{"options":options}}), Some(&uuid::Uuid::new_v4().to_string()));
             request["context"] = json!({"projectId":"project","gatewayGeneration":f.host.identity.generation,"grantRevision":0,"serviceGeneration":"core-generation"});

@@ -335,9 +335,7 @@ impl Session {
             .schedules
             .connections
             .shared_identity(&self.host, &id)?;
-        let caps = self
-            .rpc(project, generation, "areal/capabilities", json!({}))
-            .await?;
+        let caps = self.capabilities(project, generation).await?;
         let method = method(&params.operation).unwrap();
         crate::server::session_commands::check_queue_steer_target(&caps, method, &params.values)?;
         ensure!(
