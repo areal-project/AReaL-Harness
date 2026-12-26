@@ -34,6 +34,7 @@ export function useComposerDraft(
   sendingMessage: boolean,
   outgoing: PendingMessage | undefined,
   t: Translate,
+  sharedApiRef?: React.RefObject<LexicalChatInputHandle | null>,
 ) {
   useEffect(() => flushComposerDrafts, [key]);
   useSnapShotDraft(key);
@@ -43,7 +44,8 @@ export function useComposerDraft(
   const reviewKey = reviewCommentKey(project.id, thread.id);
   const reviewDraft = useReviewComments(reviewKey);
   const comments = attachedReviewComments(reviewDraft.draft);
-  const api = useRef<LexicalChatInputHandle | null>(null);
+  const localApi = useRef<LexicalChatInputHandle | null>(null);
+  const api = sharedApiRef ?? localApi;
   useEffect(() => {
     // 待提交预览只清空现有编辑器，保留 Enter 发送时的焦点与选区所有权。
     if (outgoing && !outgoing.firstTurn) api.current?.clear();

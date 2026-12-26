@@ -71,6 +71,7 @@
     "test:composer": "node scripts/composer-smoke.mjs",
     "test:composer-files": "AREAL_COMPOSER_FILES_REGRESSION=1 node scripts/composer-smoke.mjs",
     "test:send-admission": "node scripts/send-admission-smoke.mjs",
+    "test:composer-smoothness": "node scripts/composer-smoothness-bench.mjs --assert-slo",
     "test:provider-hot-apply": "node scripts/provider-hot-apply-smoke.mjs",
     "test:context-usage": "node scripts/context-usage-smoke.mjs",
     "test:desktop-owner": "vp run desktop-build && node --test scripts/desktop-owner.test.cjs scripts/host-lifecycle.test.cjs",

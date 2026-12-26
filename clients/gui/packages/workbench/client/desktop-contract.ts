@@ -283,7 +283,12 @@ function validateCommand(
     !identifier(params.projectId)
   )
     invalid();
-  if (scope === "thread" && !identifier(params.threadId)) invalid();
+  if (
+    scope === "thread" &&
+    !(name === "send" && params.creationCommandId !== undefined) &&
+    !identifier(params.threadId)
+  )
+    invalid();
   switch (name) {
     case "cloud":
     case "cloudSession":

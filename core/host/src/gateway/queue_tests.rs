@@ -542,3 +542,298 @@ async fn session_send_on_settled_goals_uses_ordinary_admission() {
         })
         .await;
 }
+
+fn creation_queue_caps() -> Value {
+    let mut caps = queue_caps();
+    caps["features"]["threadStartAdmissionGuard"] = json!(true);
+    caps["features"]["permissionPresets"] = json!(true);
+    caps["features"]["threadCreationJournal"]["binding"]["coreInstanceId"] =
+        json!("22222222-2222-4222-8222-222222222222");
+    caps["methods"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("areal/thread/start"));
+    caps
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pending_creation_fifo_binding_admits_in_strict_order_with_real_engine() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let root = f.host.slots.borrow()["project"]
+                .registration
+                .workspace
+                .clone();
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let engine = Engine::open(dir.path(), Arc::new(Held(tx)), Limits::default()).unwrap();
+            let caps = creation_queue_caps();
+
+            let c0 = uuid::Uuid::new_v4().to_string();
+            let c1 = uuid::Uuid::new_v4().to_string();
+            let c2 = uuid::Uuid::new_v4().to_string();
+
+            let create_req = f.request("session.create", json!({}), Some(&c0));
+            let send1_req = f.request(
+                "session.send",
+                json!({"creationCommandId": c0, "text": "1"}),
+                Some(&c1),
+            );
+            let send2_req = f.request(
+                "session.send",
+                json!({"creationCommandId": c0, "text": "2"}),
+                Some(&c2),
+            );
+            // 校验真实序列化 JSON-RPC 帧符合协议生成的 RemoteSessionSendParams 契约。
+            let parsed1: areal_protocol::host::RemoteSessionSendParams =
+                serde_json::from_value(send1_req["params"].clone()).unwrap();
+            assert_eq!(parsed1.creation_command_id.as_deref(), Some(c0.as_str()));
+            assert!(parsed1.thread_id.is_none());
+            assert_eq!(parsed1.text, "1");
+
+            // 1. 先派发 session.create(C0)，挂起在 areal/thread/start 之前。
+            let creating = Fixture::dispatch(f.session("a"), create_req);
+            f.call("areal/capabilities").await.reply(caps.clone());
+            let start_call = f.call("areal/thread/start").await;
+
+            // 2. 在 C0 尚未返回 threadId 时，并发派发 C1 和 C2 绑定到 creationCommandId = C0。
+            let mut sending1 = Fixture::dispatch(f.session("a"), send1_req.clone());
+            tokio::task::yield_now().await;
+            let mut sending2 = Fixture::dispatch(f.session("a"), send2_req.clone());
+            tokio::task::yield_now().await;
+
+            // 3. C0 在真实 Engine 中建会并回包。
+            let created_thread = engine
+                .create(root.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+            let thread = created_thread.id.clone();
+            start_call.reply(json!({"thread": created_thread}));
+            let (_, created) = creating.await.unwrap();
+            let created = created.unwrap();
+            assert_eq!(created["admissionState"], "accepted");
+            assert_eq!(created["threadId"], thread);
+
+            // 4. Host 按严格 FIFO 先放行 C1("1") -> Core 返回 turnId，再放行 C2("2") -> Core 返回 queueItemId。
+            let mut submit_texts = Vec::new();
+            let mut res1 = None;
+            let mut res2 = None;
+            while res1.is_none() || res2.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/capabilities" => call.reply(caps.clone()),
+                            "areal/thread/observe" => {
+                                let (mut snapshot, ownership, _) = engine
+                                    .snapshot_and_subscribe_with_ownership(&thread, None)
+                                    .await
+                                    .unwrap();
+                                snapshot.desktop.get_or_insert_with(Default::default);
+                                call.reply(json!({"thread": snapshot, "ownership": ownership}));
+                            }
+                            "thread/read" => call.reply(json!({"thread":{"id":thread,"sessionId":thread,"cwd":root,"desktop":{"configuration":{"options":{}}}}})),
+                            "areal/task/list" => call.reply(json!({"data":[],"nextCursor":null,"hasMore":false})),
+                            "areal/turn/submit" => {
+                                let native = call.request["params"].clone();
+                                let text = native["intent"]["input"][0]["text"].as_str().unwrap().to_owned();
+                                submit_texts.push(text);
+                                let reply = engine
+                                    .submit_turn("owner".into(), serde_json::from_value(native).unwrap())
+                                    .await
+                                    .unwrap();
+                                call.reply(reply);
+                            }
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut sending1, if res1.is_none() => {
+                        res1 = Some(r.unwrap().1.unwrap());
+                    }
+                    r = &mut sending2, if res2.is_none() => {
+                        res2 = Some(r.unwrap().1.unwrap());
+                    }
+                }
+            }
+            assert_eq!(submit_texts, vec!["1".to_owned(), "2".to_owned()]);
+            let r1 = res1.unwrap();
+            let r2 = res2.unwrap();
+            assert_eq!(r1["admissionState"], "accepted");
+            assert_eq!(r1["threadId"], thread);
+            assert!(r1["turnId"].is_string());
+            assert_eq!(r2["admissionState"], "accepted");
+            assert_eq!(r2["threadId"], thread);
+            assert!(r2["receipt"]["queueItemId"].is_string());
+
+            // 5. 重复 commandId 幂等：重发 C2 不触发任何新的 Core 准入，直接返回原回执。
+            let (_, dup2) = Fixture::dispatch(f.session("a"), send2_req).await.unwrap();
+            assert_eq!(dup2.unwrap(), r2);
+
+            // 释放 held 模型并关闭 engine。
+            let (prompt1, release1) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(prompt1, "1");
+            release1.send(()).unwrap();
+            let (prompt2, release2) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(prompt2, "2");
+            release2.send(()).unwrap();
+            engine.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pending_creation_failure_propagates_cleanly_to_bound_sends() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let caps = creation_queue_caps();
+            let c0 = uuid::Uuid::new_v4().to_string();
+            let c1 = uuid::Uuid::new_v4().to_string();
+
+            let create_req = f.request("session.create", json!({}), Some(&c0));
+            let send1_req = f.request(
+                "session.send",
+                json!({"creationCommandId": c0, "text": "must-not-drop"}),
+                Some(&c1),
+            );
+
+            let creating = Fixture::dispatch(f.session("a"), create_req);
+            f.call("areal/capabilities").await.reply(caps);
+            let start_call = f.call("areal/thread/start").await;
+
+            let sending1 = Fixture::dispatch(f.session("a"), send1_req.clone());
+            tokio::task::yield_now().await;
+
+            // 模拟 Core 明确拒绝建会（noMutation）。
+            start_call
+                .responses
+                .send(CoreResponse::Message(json!({
+                    "id": start_call.request["id"],
+                    "error": {
+                        "code": -32009,
+                        "message": "creation rejected",
+                        "data": {"outcome": {"kind": "noMutation"}}
+                    }
+                })))
+                .unwrap();
+            let (_, create_res) = creating.await.unwrap();
+            assert_eq!(create_res.unwrap()["admissionState"], "rejected");
+
+            let (session, send_res) = sending1.await.unwrap();
+            let err = send_res.unwrap_err();
+            assert_eq!(error_code(&err.to_string()), "CREATION_FAILED");
+            let mut reply = json!({"code": error_code(&err.to_string())});
+            gateway_owner::LocalSession(session)
+                .annotate_submission_rejection(&send1_req, &err, &mut reply);
+            assert_eq!(reply["submissionUnknown"], false);
+            assert_eq!(reply["commandId"], c1);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn steer_degrades_to_fifo_queue_for_slash_command_compaction_and_missing_active_turn() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let mut caps = queue_caps();
+            caps["methods"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("turn/steer"));
+
+            // 1. 活跃轮次中收到斜杠命令 /compact 的 steer -> 绝不注入活动轮，降级为 FIFO areal/turn/submit。
+            let mut active_obs = Fixture::idle_thread(1);
+            active_obs["thread"]["status"] = json!({"type": "active", "activeFlags": []});
+            active_obs["thread"]["turns"] =
+                json!([{"id": "turn-1", "status": "inProgress", "items": []}]);
+
+            let slash_req = f.request(
+                "session.control",
+                json!({
+                    "threadId": "thread",
+                    "operation": "steer",
+                    "expectedRevision": 1,
+                    "values": {"text": "/compact", "expectedTurnId": "turn-1"}
+                }),
+                Some(&uuid::Uuid::new_v4().to_string()),
+            );
+            let sending = Fixture::dispatch(f.session("a"), slash_req);
+            f.call("areal/capabilities").await.reply(caps.clone());
+            f.call("areal/thread/observe").await.reply(active_obs);
+            f.workspace_admission().await;
+            let submit = f.call("areal/turn/submit").await;
+            assert_eq!(
+                submit.request["params"]["intent"]["input"][0]["text"],
+                "/compact"
+            );
+            submit.reply(json!({"queueItemId": "q-slash", "turn": null}));
+            let (_, res) = sending.await.unwrap();
+            let res = res.unwrap();
+            assert_eq!(res["admissionState"], "accepted");
+            assert_eq!(res["receipt"]["queueItemId"], "q-slash");
+            assert_eq!(res["receipt"]["degradedToQueue"], true);
+
+            // 2. 尚无 activeTurnId 时收到 steer -> 降级为 FIFO areal/turn/submit。
+            let idle_obs = Fixture::idle_thread(1);
+            let idle_req = f.request(
+                "session.control",
+                json!({
+                    "threadId": "thread",
+                    "operation": "steer",
+                    "expectedRevision": 1,
+                    "values": {"text": "follow-up", "expectedTurnId": "stale-turn"}
+                }),
+                Some(&uuid::Uuid::new_v4().to_string()),
+            );
+            let sending2 = Fixture::dispatch(f.session("a"), idle_req);
+            f.call("areal/capabilities").await.reply(caps.clone());
+            f.call("areal/thread/observe").await.reply(idle_obs);
+            f.workspace_admission().await;
+            let submit2 = f.call("areal/turn/submit").await;
+            submit2.reply(json!({"turn": {"id": "turn-new"}}));
+            let (_, res2) = sending2.await.unwrap();
+            let res2 = res2.unwrap();
+            assert_eq!(res2["admissionState"], "accepted");
+            assert_eq!(res2["turnId"], "turn-new");
+            assert_eq!(res2["receipt"]["degradedToQueue"], true);
+
+            // 3. 压缩中的轮次收到 steer -> 降级为 FIFO areal/turn/submit。
+            let mut compacting_obs = Fixture::idle_thread(1);
+            compacting_obs["thread"]["status"] = json!({"type": "active", "activeFlags": []});
+            compacting_obs["thread"]["turns"] = json!([{
+                "id": "turn-c",
+                "status": "inProgress",
+                "items": [{"id": "item-c", "type": "contextCompaction"}]
+            }]);
+            let compact_req = f.request(
+                "session.control",
+                json!({
+                    "threadId": "thread",
+                    "operation": "steer",
+                    "expectedRevision": 1,
+                    "values": {"text": "after compact", "expectedTurnId": "turn-c"}
+                }),
+                Some(&uuid::Uuid::new_v4().to_string()),
+            );
+            let sending3 = Fixture::dispatch(f.session("a"), compact_req);
+            f.call("areal/capabilities").await.reply(caps);
+            f.call("areal/thread/observe").await.reply(compacting_obs);
+            f.workspace_admission().await;
+            let submit3 = f.call("areal/turn/submit").await;
+            submit3.reply(json!({"queueItemId": "q-after-compact", "turn": null}));
+            let (_, res3) = sending3.await.unwrap();
+            let res3 = res3.unwrap();
+            assert_eq!(res3["admissionState"], "accepted");
+            assert_eq!(res3["receipt"]["queueItemId"], "q-after-compact");
+            assert_eq!(res3["receipt"]["degradedToQueue"], true);
+        })
+        .await;
+}

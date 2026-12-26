@@ -133,7 +133,13 @@ impl gateway_owner::LocalSession {
         // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
         let deterministic = matches!(
             reply["code"].as_str(),
-            Some("FORBIDDEN" | "INVALID_PARAMS" | "TARGET_CHANGED" | "CAPABILITY_UNAVAILABLE")
+            Some(
+                "FORBIDDEN"
+                    | "INVALID_PARAMS"
+                    | "TARGET_CHANGED"
+                    | "CAPABILITY_UNAVAILABLE"
+                    | "CREATION_FAILED"
+            )
         ) || (request["method"] == "session.create"
             && reply["code"] == "RESYNC_REQUIRED");
         if error.is::<ProjectUnavailableBeforeAdmission>()
@@ -287,6 +293,7 @@ pub(crate) fn error_code(message: &str) -> &str {
         | "REVIEW_INCOMPLETE"
         | "PROFILE_NOT_SUPPORTED"
         | "TARGET_CHANGED"
+        | "CREATION_FAILED"
         | "COMMAND_CONFLICT"
         | "CAPABILITY_UNAVAILABLE"
         | "RESOURCE_UNAVAILABLE"

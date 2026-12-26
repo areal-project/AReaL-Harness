@@ -13,6 +13,7 @@ export type OutgoingDraft = {
   context: ReturnType<typeof captureMessageContext>;
   status: "waiting" | "active" | "failed" | "unknown";
   requestId?: string;
+  creationCommandId?: string;
   reason?: string;
 };
 
@@ -43,6 +44,28 @@ export function useOutbox(key: string) {
 }
 export function enqueueDraft(key: string, item: OutgoingDraft) {
   write(key, [...read(key), item]);
+}
+export function transferOutbox(fromKey: string, toKey: string) {
+  if (fromKey === toKey) return;
+  const items = read(fromKey);
+  if (!items.length) return;
+  const existing = read(toKey);
+  rows.delete(fromKey);
+  write(toKey, [...existing, ...items]);
+}
+export function popLastWaitingDraft(key: string): OutgoingDraft | undefined {
+  const items = read(key);
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i].status === "waiting") {
+      const target = items[i];
+      write(
+        key,
+        items.filter((row) => row.id !== target.id),
+      );
+      return target;
+    }
+  }
+  return undefined;
 }
 export function takeDraft(key: string) {
   const items = read(key);

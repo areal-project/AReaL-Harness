@@ -3,6 +3,9 @@ import {
   enqueueDraft,
   forgetPendingDraft,
   savePendingDraft,
+  transferOutbox,
+  updateDraft,
+  useOutbox,
   type OutgoingDraft,
 } from "./composer/outbox.js";
 import { captureMessageContext, restoreMessageContext } from "./ComposerSubmission.js";
@@ -18,7 +21,12 @@ import {
 import { moveSnapShotDraft } from "./snapshots/drafts.js";
 import { requestTurnStart, cancelTurnStart, type TurnStartRequest } from "./readingViews.js";
 import type { DraftComposerProps } from "./draftComposerTypes.js";
-import { getPendingMessage, setPendingMessage, type PendingMessage } from "./pendingMessage.js";
+import {
+  acceptPendingMessage,
+  getPendingMessage,
+  setPendingMessage,
+  type PendingMessage,
+} from "./pendingMessage.js";
 import { setApplicationPreferences } from "./settings/applicationPreferences.js";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { composerInput, hasMissingComposerFiles } from "./ComposerAttachments.js";
@@ -84,10 +92,22 @@ export function DraftComposer(props: DraftComposerProps) {
   const [cancellingCreation, setCancellingCreation] = useState(false);
   const [sourceRetry, setSourceRetry] = useState<string>();
   const busy = useSyncExternalStore(subscribeSending, () => sending.has(key));
+  const outbox = useOutbox(key);
+  const inFlightCreate = useRef<{
+    creationCommandId: string;
+    ownerId: string;
+    firstText: string;
+    canPipeline: boolean;
+    firstDispatched: boolean;
+    firstSendRequestId?: string;
+    firstPromise?: Promise<Data>;
+    firstError?: unknown;
+    targetKeyRef: { current: string | undefined };
+  } | null>(null);
   const editor = useDraftEditor(
     props,
     key,
-    !!unknown || corruptPendingCreate || !!handoff,
+    !!unknown || corruptPendingCreate,
     busy && activeCreation?.worktree === true,
     busy,
   );
@@ -277,12 +297,94 @@ export function DraftComposer(props: DraftComposerProps) {
       return;
     }
     const submittedInput = composerInput(value, files);
+    // 建会进行中（非 worktree / 非 goalMode）：立刻接收追发消息，清框保焦并入队 / 经 creationCommandId 管线化。
+    if (sending.has(key)) {
+      if (
+        desktopUnsupported ||
+        activeCreation?.worktree ||
+        goalMode ||
+        unknown ||
+        corruptPendingCreate ||
+        annotationBlocked ||
+        (!submittedInput.text.trim() &&
+          !submittedInput.files.length &&
+          !comments.length &&
+          !skills.selected.length)
+      )
+        return;
+      const inFlight = inFlightCreate.current;
+      const followUp: OutgoingDraft = {
+        id: crypto.randomUUID(),
+        text: value,
+        files: [...files],
+        steer: false,
+        status: "waiting",
+        creationCommandId: inFlight?.creationCommandId,
+        context: { skills: [], plugins: [], references: [], comments: [] },
+      };
+      const pending = getPendingMessage(key);
+      if (pending?.firstTurn) {
+        composerDraftStorage.removeItem(pending.firstTurn.nextKey);
+      }
+      api.current?.clear();
+      api.current?.focus();
+      editor.setText("");
+      editor.setFiles([]);
+      enqueueDraft(key, followUp);
+      if (inFlight && inFlight.canPipeline && !followUp.files.length) {
+        if (!inFlight.firstDispatched) {
+          inFlight.firstDispatched = true;
+          const firstReqId = crypto.randomUUID();
+          inFlight.firstSendRequestId = firstReqId;
+          const firstPromise = props.action("send", {
+            projectId: inFlight.ownerId,
+            creationCommandId: inFlight.creationCommandId,
+            requestId: firstReqId,
+            text: inFlight.firstText,
+          });
+          // 防止建会拒绝时首条管线请求先于主流程 await 触发未捕获 rejection；建会成功后仍由主流程 await 抛出。
+          void firstPromise.then(
+            () => {},
+            (cause) => {
+              inFlight.firstError = cause;
+            },
+          );
+          inFlight.firstPromise = firstPromise;
+        }
+        const followReqId = crypto.randomUUID();
+        updateDraft(key, followUp.id, { status: "active", requestId: followReqId });
+        void props
+          .action("send", {
+            projectId: inFlight.ownerId,
+            creationCommandId: inFlight.creationCommandId,
+            requestId: followReqId,
+            text: value,
+          })
+          .then(
+            () => {
+              const target = inFlight.targetKeyRef.current;
+              updateDraft(key, followUp.id);
+              if (target) updateDraft(target, followUp.id);
+            },
+            (cause) => {
+              const target = inFlight.targetKeyRef.current;
+              const err = cause as RecoveryFailure;
+              const patch =
+                err.submissionUnknown && (err.requestId ?? followReqId)
+                  ? { status: "unknown" as const, requestId: err.requestId ?? followReqId }
+                  : { status: "failed" as const, reason: recoveryMessage(err) };
+              updateDraft(key, followUp.id, patch);
+              if (target) updateDraft(target, followUp.id, patch);
+            },
+          );
+      }
+      return;
+    }
     if (
       desktopUnsupported ||
       (readOnly && goalMode) ||
       submitDisabled ||
       annotationBlocked ||
-      sending.has(key) ||
       (!submittedInput.text.trim() &&
         !submittedInput.files.length &&
         !comments.length &&
@@ -291,6 +393,17 @@ export function DraftComposer(props: DraftComposerProps) {
     )
       return;
     const creationRequestId = crypto.randomUUID();
+    const creationTracker = {
+      creationCommandId: creationRequestId,
+      ownerId: project.id,
+      firstText: value,
+      canPipeline: false,
+      firstDispatched: false,
+      firstSendRequestId: undefined as string | undefined,
+      firstPromise: undefined as Promise<Data> | undefined,
+      targetKeyRef: { current: undefined as string | undefined },
+    };
+    inFlightCreate.current = creationTracker;
     setHandoff(submittedChoices(creationRequestId, editor));
     markSending(key, true);
     let preview: PendingMessage | undefined;
@@ -305,6 +418,7 @@ export function DraftComposer(props: DraftComposerProps) {
       setPendingMessage(key, preview);
       // 就地清空输入内容，不再通过切换 ChatPromptEditor key 强制卸载重挂载编辑器。
       api.current?.clear();
+      editor.setText("");
     }
     setDraftError("");
     let turnStart: TurnStartRequest | undefined;
@@ -345,6 +459,13 @@ export function DraftComposer(props: DraftComposerProps) {
         text: value,
         worktree: selection?.mode === "worktree",
       });
+      creationTracker.ownerId = owner.id;
+      creationTracker.canPipeline =
+        !goalMode &&
+        selection?.mode !== "worktree" &&
+        !files.length &&
+        !comments.length &&
+        !skills.selected.length;
       inFlightRequestId = creationRequestId;
       const result = await readAction("create", creationRequest);
       inFlightRequestId = undefined;
@@ -353,6 +474,7 @@ export function DraftComposer(props: DraftComposerProps) {
       safeRemoveItem(`${key}:pending-create-request`);
       onWorktreeCreated?.();
       targetKey = stageThreadDraft(owner.id, result.threadId, value, files);
+      creationTracker.targetKeyRef.current = targetKey;
       await moveSnapShotDraft(key, targetKey);
       transferNewReviewComments(owner.id, result.threadId);
       transferComposerSkills(key, targetKey);
@@ -381,12 +503,19 @@ export function DraftComposer(props: DraftComposerProps) {
         composerDraftStorage.removeItem(handoff.nextKey);
         handoff.nextKey = targetKey;
         focusTarget.current = targetKey;
+        // 将首发也纳入 targetKey 的活动 outbox，防止 Composer 切入时看到 sending.has(key) && !activeDraft 而锁死后续输入。
+        if (!creationTracker.firstDispatched) {
+          enqueueDraft(targetKey, first);
+        }
       }
+      transferOutbox(key, targetKey);
       markSending(targetKey, true);
       if (!goalMode) {
         turnStart = requestTurnStart(owner.id, result.threadId);
         setPendingMessage(targetKey, {
           firstTurn: preview?.firstTurn,
+          draftId: first?.id,
+          commandId: creationTracker.firstSendRequestId,
           text: submittedInput.text,
           files: submittedInput.files,
           previousUserIds: [],
@@ -399,23 +528,38 @@ export function DraftComposer(props: DraftComposerProps) {
         opening = true;
         void opened.then(settle, settle);
       }
-      await sendFirstDraftTurn(props, {
-        first,
-        owner,
-        threadId: result.threadId,
-        value,
-        files,
-        submittedInput,
-        targetKey,
-        t,
-        goalMode,
-        onDispatch(requestId) {
-          inFlightRequestId = requestId;
-          if (!goalMode && requestId) sendStarted = true;
-        },
-      });
-      if (first) forgetPendingDraft(targetKey);
-      else {
+      if (creationTracker.firstDispatched && creationTracker.firstPromise) {
+        sendStarted = true;
+        inFlightRequestId = creationTracker.firstSendRequestId;
+        const sent = await creationTracker.firstPromise;
+        inFlightRequestId = undefined;
+        acceptPendingMessage(targetKey, {
+          commandId: sent?.commandId ?? creationTracker.firstSendRequestId,
+          operationId: sent?.operationId,
+          turnId: sent?.turnId,
+          queueItemId: sent?.queueItemId,
+        });
+      } else {
+        await sendFirstDraftTurn(props, {
+          first,
+          owner,
+          threadId: result.threadId,
+          value,
+          files,
+          submittedInput,
+          targetKey,
+          t,
+          goalMode,
+          onDispatch(requestId) {
+            inFlightRequestId = requestId;
+            if (!goalMode && requestId) sendStarted = true;
+          },
+        });
+      }
+      if (first) {
+        forgetPendingDraft(targetKey);
+        updateDraft(targetKey, first.id);
+      } else {
         composerDraftStorage.removeItem(targetKey);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
       }
@@ -478,6 +622,9 @@ export function DraftComposer(props: DraftComposerProps) {
         }
       }
     } finally {
+      if (inFlightCreate.current?.creationCommandId === creationRequestId) {
+        inFlightCreate.current = null;
+      }
       if (!targetKey && preview?.firstTurn) {
         const next = composerDraftStorage.getItem(preview.firstTurn.nextKey);
         const restored = next ? [value, next].join("\n\n") : value;
@@ -556,6 +703,7 @@ export function DraftComposer(props: DraftComposerProps) {
   return renderDraftComposerSurface(props, handoff ? { ...editor, ...handoff } : editor, {
     key,
     busy,
+    outbox,
     activeCreation,
     unknown,
     creationStatus,

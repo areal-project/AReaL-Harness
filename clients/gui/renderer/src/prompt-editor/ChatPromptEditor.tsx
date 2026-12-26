@@ -22,7 +22,6 @@ import { DismissIcon as XIcon } from "../interfaceIcons.js";
 import { SendMessageIcon } from "@/interfaceIcons.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@areal/ui-web";
-import { Spinner } from "@areal/ui-web";
 import { cn } from "@/components/lib/utils.js";
 import {
   LexicalChatInput,
@@ -103,6 +102,7 @@ export function ChatPromptEditor({
   onModeSwitchContainerChange,
   triggerPanelContainer,
   promptHistory,
+  onRecallQueued,
   className,
   shellClassName,
   surfaceLayout = "default",
@@ -179,6 +179,7 @@ export function ChatPromptEditor({
   triggerPanelContainer?: HTMLElement | null;
   nextPrompt?: string;
   promptHistory?: readonly string[];
+  onRecallQueued?: () => boolean;
   className?: string;
   shellClassName?: string;
   surfaceLayout?: "default" | "compact" | "decision";
@@ -211,16 +212,6 @@ export function ChatPromptEditor({
   const submitBlockedReason = submitDisabled
     ? (submitDisabledReason ?? (blockedAttempt ? blockedSubmitMessage : undefined))
     : undefined;
-  // 本地提交通常在数十毫秒内完成；延迟 150ms 显示旋转态，避免发送按钮短闪加载圈后再切停止图标。
-  const [showSpinner, setShowSpinner] = useState(false);
-  useEffect(() => {
-    if (!submitting) {
-      setShowSpinner(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowSpinner(true), 150);
-    return () => clearTimeout(timer);
-  }, [submitting]);
   const toolbarRef = useComposerToolbarFit();
   const guardSendClick = useSendClickGuard();
   const internalInputApiRef = useRef<LexicalChatInputHandle | null>(null);
@@ -663,6 +654,7 @@ export function ChatPromptEditor({
             inputTestId={inputTestId}
             editorApiRef={resolvedInputApiRef}
             promptHistory={promptHistory}
+            onRecallQueued={onRecallQueued}
             compactPlaceholder={compactPlaceholder}
             onWhiteboardMentionSelected={onWhiteboardMentionSelected}
             onPaste={handlePaste}
@@ -682,6 +674,7 @@ export function ChatPromptEditor({
                 event.button === 0 &&
                 event.target instanceof Element &&
                 (event.target === event.currentTarget ||
+                  event.target.closest("button") ||
                   event.target.matches(
                     "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions], .composer-model-controls",
                   ))
@@ -773,11 +766,7 @@ export function ChatPromptEditor({
                         aria-label={submitLabel}
                         aria-describedby={submitBlockedReason ? submitDescriptionId : undefined}
                       >
-                        {showSpinner ? (
-                          <Spinner className="size-4" />
-                        ) : (
-                          <SendMessageIcon className="size-5" />
-                        )}
+                        <SendMessageIcon className="size-5" />
                         <span className="sr-only">{submitLabel}</span>
                       </ComposerActionButton>
                     </span>

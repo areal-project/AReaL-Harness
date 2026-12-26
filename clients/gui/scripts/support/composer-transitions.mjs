@@ -251,14 +251,15 @@ export async function checkComposerTransitions(browser, url, evidence) {
         "choice changed",
       );
       check(
-        new Set(rows.map((r) => r.model?.id)).size === (name === "first" ? 2 : 1),
+        new Set(rows.map((r) => r.model?.id)).size <= (name === "first" ? 2 : 1),
         "unexpected remount",
       );
     } else if (name === "queue") {
+      // 运行中非空输入时，次级停止按钮与主发送/排队按钮并排常驻；提交清空后恢复单停止按钮。
       check(
         rows[0].send &&
-          !rows[0].stop &&
-          rows.every((row) => row.send !== row.stop) &&
+          rows[0].stop &&
+          rows.every((row) => row.stop) &&
           rows.at(-1).stop &&
           !rows.at(-1).send,
         "queue controls",

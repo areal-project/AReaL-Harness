@@ -41,6 +41,7 @@ export function useComposerSession({
   action,
   readAction,
   executionBlocked,
+  persistentEditor,
 }: ComposerContext) {
   const readOnly = useReadOnly();
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -61,13 +62,21 @@ export function useComposerSession({
     configuration.requestId ?? null,
   );
   const pendingMessage = usePendingMessage(key);
-  // 有轮次回执即可投递后续消息，选择器则要等投影接管，避免短暂开放配置。
-  const awaitingProjection =
+  // 仅用于锁定模型/权限选择器避免回合中途抖动；绝不阻塞后续消息提交或队列出队。
+  const projectionPending =
     pendingMessage?.accepted === true && !pendingMessageProjected(thread.turns, pendingMessage);
   const outgoing = busy && !activeDraft ? pendingMessage : undefined;
   // 配置请求也占用提交锁，但不应刷新消息草稿。
   const sendingMessage = busy && !configuring && !activeDraft;
-  const draft = useComposerDraft(key, project, thread, sendingMessage, outgoing, t);
+  const draft = useComposerDraft(
+    key,
+    project,
+    thread,
+    sendingMessage,
+    outgoing,
+    t,
+    persistentEditor?.apiRef,
+  );
   const { api, input } = draft;
   const readUnknown = () => {
     const requestId = safeReadString(`${key}:pending`);
@@ -134,7 +143,8 @@ export function useComposerSession({
     threadId: thread.id,
     text: draft.text,
     action: readAction,
-    enabled: !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud,
+    enabled:
+      !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
   const connectionUnavailable =
     (!project.state?.connected &&
@@ -297,7 +307,8 @@ export function useComposerSession({
     configuration,
     configuring,
     pending,
-    awaitingProjection: awaitingProjection && !pendingMessage?.turnId,
+    // 严格按 commandId/operationId/turnId 对账后不再用 awaitingProjection 二次锁死提交与出队。
+    awaitingProjection: false,
     outgoing,
     sendingMessage,
     unknown,
@@ -327,7 +338,7 @@ export function useComposerSession({
     controlsDisabled,
     selectorsLocked:
       !!activeDraft ||
-      awaitingProjection ||
+      projectionPending ||
       !!running ||
       !!queueEditor.edit ||
       thread.persistedHistory === true ||

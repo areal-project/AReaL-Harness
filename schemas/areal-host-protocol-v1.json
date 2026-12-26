@@ -8036,11 +8036,17 @@
     },
     "RemoteSessionSendParams": {
       "type": "object",
+      "description": "Provide either (threadId + expectedConfigRevision) for an existing session, or creationCommandId to bind in strict FIFO order to an in-flight session.create.",
       "properties": {
         "threadId": {
           "type": "string",
           "minLength": 1,
           "x-maxUtf8Bytes": 128
+        },
+        "creationCommandId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "In-flight session.create commandId to bind this follow-up send in strict FIFO order before threadId is assigned; omit threadId and expectedConfigRevision."
         },
         "expectedConfigRevision": {
           "type": "integer",
@@ -8164,8 +8170,6 @@
         }
       },
       "required": [
-        "threadId",
-        "expectedConfigRevision",
         "text"
       ],
       "additionalProperties": false

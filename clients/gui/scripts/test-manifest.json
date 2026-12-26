@@ -343,6 +343,14 @@
     "requires": ["browser", "core-binary", "git", "gui-build", "python3"]
   },
   {
+    "script": "test:composer-smoothness",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["composer"],
+    "requires": ["browser", "core-binary", "git", "gui-build", "python3"],
+    "notes": "Repeatable 6-scenario real-Host Composer smoothness & Always-Ready queue/steer/IME benchmark."
+  },
+  {
     "script": "test:provider-hot-apply",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],

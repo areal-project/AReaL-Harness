@@ -101,6 +101,82 @@ pub(super) struct Gateway {
     completions: RefCell<BTreeMap<String, push::Completion>>,
     completion_changed: Notify,
     sending: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    pub(super) pending_creations: RefCell<BTreeMap<(String, String), Rc<PendingCreationEntry>>>,
+}
+
+/// 等待中的会话创建与绑定追发消息的 FIFO 协调态（仅存于 Host 运行态，最终由 Core 落盘回执为准）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PendingCreationOutcome {
+    InFlight,
+    Accepted {
+        thread_id: String,
+        execution_project: String,
+    },
+    Rejected {
+        code: String,
+        message: String,
+    },
+    Unknown,
+}
+
+pub(super) struct PendingCreationEntry {
+    pub(super) host_peer: String,
+    pub(super) device_peer: String,
+    pub(super) outcome: RefCell<PendingCreationOutcome>,
+    pub(super) notify: Rc<Notify>,
+    pub(super) fifo: RefCell<std::collections::VecDeque<(String, String)>>,
+    pub(super) fifo_notify: Rc<Notify>,
+    pub(super) created_at: u64,
+}
+
+impl Gateway {
+    pub(super) fn register_pending_creation(
+        &self,
+        project: &str,
+        command_id: &str,
+        host_peer: &str,
+        device_peer: &str,
+    ) -> Rc<PendingCreationEntry> {
+        let mut map = self.pending_creations.borrow_mut();
+        // 清理最旧的已结算条目，避免长时间运行后无界增长。
+        while map.len() >= 128 {
+            let oldest = map
+                .iter()
+                .filter(|(_, entry)| {
+                    !matches!(*entry.outcome.borrow(), PendingCreationOutcome::InFlight)
+                })
+                .min_by_key(|(_, entry)| entry.created_at)
+                .map(|(k, _)| k.clone());
+            let Some(oldest) = oldest else { break };
+            map.remove(&oldest);
+        }
+        let key = (project.to_owned(), command_id.to_ascii_lowercase());
+        if let Some(existing) = map.get(&key) {
+            return existing.clone();
+        }
+        let entry = Rc::new(PendingCreationEntry {
+            host_peer: host_peer.to_owned(),
+            device_peer: device_peer.to_owned(),
+            outcome: RefCell::new(PendingCreationOutcome::InFlight),
+            notify: Rc::new(Notify::new()),
+            fifo: RefCell::new(std::collections::VecDeque::new()),
+            fifo_notify: Rc::new(Notify::new()),
+            created_at: now_ms(),
+        });
+        map.insert(key, entry.clone());
+        entry
+    }
+
+    pub(super) fn get_pending_creation(
+        &self,
+        project: &str,
+        command_id: &str,
+    ) -> Option<Rc<PendingCreationEntry>> {
+        self.pending_creations
+            .borrow()
+            .get(&(project.to_owned(), command_id.to_ascii_lowercase()))
+            .cloned()
+    }
 }
 struct Invite {
     request_id: String,

@@ -9,7 +9,11 @@ export type PendingMessage = {
   starting?: boolean;
   firstTurn?: import("./draft-composer/firstTurn.js").FirstTurn;
   accepted?: boolean;
+  commandId?: string;
+  operationId?: string;
   turnId?: string;
+  queueItemId?: string;
+  messageId?: string;
   draftId?: string;
   cancel?: () => void;
   status?: MessageId;
@@ -30,27 +34,61 @@ export function setPendingMessage(key: string, message?: PendingMessage) {
 export function pendingMessageVersion() {
   return pendingVersion;
 }
-type Turns = readonly { items?: readonly { id: string; type?: string; originalType?: string }[] }[];
+type Turns = readonly {
+  id?: string;
+  requestId?: string;
+  commandId?: string;
+  items?: readonly { id: string; type?: string; originalType?: string }[];
+}[];
 // 历史页里体积大的用户消息以 historyDeferred 占位，originalType 保留原类型。
-export function userMessageIds(turns: Turns | undefined) {
-  return (turns ?? []).flatMap((turn) =>
-    (turn.items ?? [])
-      .filter(
-        (item) =>
-          item.type === "userMessage" ||
-          (item.type === "historyDeferred" && item.originalType === "userMessage"),
-      )
-      .map((item) => item.id),
-  );
+function turnUserMessageIds(turn: Turns[number]): string[] {
+  return (turn.items ?? [])
+    .filter(
+      (item) =>
+        item.type === "userMessage" ||
+        (item.type === "historyDeferred" && item.originalType === "userMessage"),
+    )
+    .map((item) => item.id);
 }
-/** 投影里出现了提交前没有的用户消息，说明这次提交已被历史接管。 */
+export function userMessageIds(turns: Turns | undefined) {
+  return (turns ?? []).flatMap(turnUserMessageIds);
+}
+/** 优先按 commandId -> operationId -> turnId -> messageId 严格对账，避免任意新用户项误接管。 */
 export function pendingMessageProjected(turns: Turns | undefined, message: PendingMessage) {
   if (message.cancel) return false;
-  return userMessageIds(turns).some((id) => !message.previousUserIds.includes(id));
+  const list = turns ?? [];
+  if (message.messageId) {
+    return list.some((turn) => turnUserMessageIds(turn).includes(message.messageId!));
+  }
+  if (message.turnId) {
+    const matched = list.find((turn) => turn.id === message.turnId);
+    if (matched) return turnUserMessageIds(matched).length > 0;
+  }
+  if (message.operationId || message.commandId) {
+    const matched = list.find(
+      (turn) =>
+        (message.operationId && turn.requestId === message.operationId) ||
+        (message.commandId &&
+          (turn.commandId === message.commandId || turn.requestId === message.commandId)),
+    );
+    if (matched) return turnUserMessageIds(matched).length > 0;
+  }
+  if (message.turnId) return false;
+  return userMessageIds(list).some((id) => !message.previousUserIds.includes(id));
 }
-export function acceptPendingMessage(key: string, turnId?: string) {
+export type PendingMessageReceipt = {
+  commandId?: string;
+  operationId?: string;
+  turnId?: string;
+  queueItemId?: string;
+  messageId?: string;
+};
+export function acceptPendingMessage(key: string, receipt?: string | PendingMessageReceipt) {
   const message = messages.get(key);
-  if (message) setPendingMessage(key, { ...message, accepted: true, turnId });
+  if (!message) return;
+  const patch: PendingMessageReceipt =
+    typeof receipt === "string" ? { turnId: receipt } : (receipt ?? {});
+  setPendingMessage(key, { ...message, ...patch, accepted: true });
 }
 export function getPendingMessage(key: string) {
   return messages.get(key);

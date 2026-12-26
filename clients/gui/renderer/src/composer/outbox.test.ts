@@ -1,5 +1,12 @@
 import { expect, it } from "vite-plus/test";
-import { enqueueDraft, retryDraft, takeDraft, updateDraft } from "./outbox.js";
+import {
+  enqueueDraft,
+  popLastWaitingDraft,
+  retryDraft,
+  takeDraft,
+  transferOutbox,
+  updateDraft,
+} from "./outbox.js";
 
 function add(key: string, id: string) {
   enqueueDraft(key, {
@@ -41,4 +48,16 @@ it("never replays an unknown send or lets another send overwrite its receipt ide
   updateDraft("held", "1");
   expect(takeDraft("held")?.text).toBe("2");
   updateDraft("held", "2");
+});
+
+it("transfers queued drafts from draft key to thread key in FIFO order and recalls last waiting item", () => {
+  add("draft-slot", "first-follow");
+  add("draft-slot", "second-follow");
+  transferOutbox("draft-slot", "thread-slot");
+  expect(takeDraft("draft-slot")).toBeUndefined();
+  const recalled = popLastWaitingDraft("thread-slot");
+  expect(recalled?.text).toBe("second-follow");
+  expect(takeDraft("thread-slot")?.text).toBe("first-follow");
+  updateDraft("thread-slot", "first-follow");
+  expect(takeDraft("thread-slot")).toBeUndefined();
 });

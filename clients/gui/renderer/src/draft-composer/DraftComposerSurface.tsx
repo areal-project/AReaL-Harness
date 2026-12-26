@@ -19,6 +19,11 @@ import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { type PermissionPreset } from "../permissions.js";
 import { ComposerGoalMode, ComposerPlanMode } from "../ComposerPlanMode.js";
 import { ChatPromptEditor } from "../prompt-editor/ChatPromptEditor.js";
+import {
+  usePublishPersistentEditor,
+  type PersistentChatPromptEditorProps,
+} from "../prompt-editor/PersistentEditorBridge.js";
+import { popLastWaitingDraft, type OutgoingDraft } from "../composer/outbox.js";
 import { ComposerFileList, composerPaste } from "../ComposerAttachments.js";
 import { composerFeatureEntries } from "../composerFeatures.js";
 import { CircleAlert } from "lucide-react";
@@ -41,11 +46,13 @@ export function renderDraftComposerSurface(
     onAnnotate,
     restorationBanner,
     preparationStatus,
+    persistentEditor,
   }: DraftComposerProps,
   editor: DraftEditor,
   {
     key,
     busy,
+    outbox,
     activeCreation,
     unknown,
     creationStatus,
@@ -60,6 +67,7 @@ export function renderDraftComposerSurface(
   }: {
     key: string;
     busy: boolean;
+    outbox: readonly OutgoingDraft[];
     activeCreation?: ActiveCreation;
     unknown: string | null;
     creationStatus?: Data;
@@ -123,8 +131,8 @@ export function renderDraftComposerSurface(
     preferenceNotice,
   } = editor;
   const nextDraft = !unknown && !reviewDraft.error ? outgoing?.firstTurn : undefined;
-  return (
-    <ComposerDock>
+  const content = (
+    <>
       {outgoing && (
         <div className="draft-message-preview">
           <PendingMessageView message={outgoing} fileReferenceRoot={project.root} />
@@ -251,234 +259,259 @@ export function renderDraftComposerSurface(
       {reviewDraft.error && <FeedbackNotice tone="error" message={reviewDraft.error} />}
       <div className="composer-input-stack">
         <div ref={setMenuAnchor} className="composer-menu-anchor" />
-        <ChatPromptEditor
-          surfaceLayout={surfaceLayout}
-          surfacePlacement="home"
-          triggerPanelContainer={menuAnchor}
-          shellClassName="@container/composer"
-          workspacePath={project.root}
-          enableWorkspaceFileDrop={!!project.root && !editLocked}
-          enableExternalFileDrop={!editLocked}
-          validateWorkspaceFile={workspaceFiles?.validate}
-          resolveWorkspaceDirectory={workspaceFiles?.directory}
-          onFileDrop={(files) => setFiles((current) => [...current, ...files])}
-          onWorkspaceReferencePendingChange={setWorkspaceReferencePending}
-          taskId={null}
-          initialValue={
-            nextDraft
+        {outbox.length > 0 && (
+          <section className="composer-queue" aria-label="待发送消息">
+            <div className="composer-queue-rows">
+              {outbox.map((item) => (
+                <div key={item.id} className="composer-queue-row" data-delivery={item.status}>
+                  <span className="composer-queue-handle" aria-hidden="true">
+                    {item.status === "failed" ? "!" : item.status === "unknown" ? "?" : "…"}
+                  </span>
+                  <span className="composer-queue-copy">
+                    {item.text || t("chat.queue.message")}
+                  </span>
+                  {item.status === "failed" && <small>{t("chat.queue.failed")}</small>}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {(() => {
+          const canQueueFollowUp = busy && !activeCreation?.worktree && !goalMode && !unknown;
+          const editorProps: PersistentChatPromptEditorProps = {
+            surfaceLayout,
+            surfacePlacement: "home",
+            triggerPanelContainer: menuAnchor,
+            shellClassName: "@container/composer",
+            workspacePath: project.root,
+            enableWorkspaceFileDrop: !!project.root && !editLocked,
+            enableExternalFileDrop: !editLocked,
+            validateWorkspaceFile: workspaceFiles?.validate,
+            resolveWorkspaceDirectory: workspaceFiles?.directory,
+            onFileDrop: (dropped) => setFiles((current) => [...current, ...dropped]),
+            onWorkspaceReferencePendingChange: setWorkspaceReferencePending,
+            taskId: null,
+            initialValue: nextDraft
               ? (composerDraftStorage.getItem(nextDraft.nextKey) ?? "")
               : outgoing || (activeCreation?.worktree && busy)
                 ? ""
-                : text
-          }
-          inputApiRef={api}
-          inputTestId="chat-input"
-          submitTestId="chat-send-button"
-          hasDraftContent={
-            !outgoing && (!!files.length || !!comments.length || !!skills.selected.length)
-          }
-          placeholder={
-            activeCreation?.worktree && busy
-              ? t("worktree.waitSetup")
-              : goalMode
-                ? "描述目标，明确可衡量的结果"
-                : plan
-                  ? "描述任务，生成计划…"
-                  : t("chat.composer.placeholder")
-          }
-          disabled={editLocked && !nextDraft}
-          guardPendingSubmit={!!nextDraft}
-          submitDisabled={
-            workspaceReferencePending ||
-            submitDisabled ||
-            annotationBlocked ||
-            desktopUnsupported ||
-            (readOnly && goalMode) ||
-            (goalMode
-              ? !input.text.trim()
-              : !input.text.trim() &&
-                !input.files.length &&
-                !comments.length &&
-                !skills.selected.length)
-          }
-          blockedSubmitMessage={
-            modelReady && project.modelCatalogReady && !project.models.length && !desktopUnsupported
-              ? t("chat.composer.connectBeforeSending")
-              : undefined
-          }
-          submitDisabledReason={
-            desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined
-          }
-          submitting={busy}
-          submitLabel={goalMode ? "开始目标" : "发送"}
-          enterSubmits={prefs.sendShortcut === "enter"}
-          enableMentionPanel={false}
-          workspaceFiles={workspaceFiles}
-          pluginMentionCatalog={{
-            ...plugins.catalog,
-            entries: [...plugins.catalog.entries, ...referenceEntries],
-            searchLabel: t("chat.composer.searchReferences"),
-            label: t("chat.composer.references"),
-            appGroupLabel: plugins.catalog.label,
-          }}
-          composerCatalog={{
-            ...skills.catalog,
-            loading: executionReady && skills.catalog.loading,
-            error: executionReady ? skills.catalog.error : undefined,
-            refresh: () => {
-              if (executionReady && !editLocked) skills.catalog.refresh();
+                : text,
+            inputApiRef: api,
+            inputTestId: "chat-input",
+            submitTestId: "chat-send-button",
+            hasDraftContent:
+              !outgoing && (!!files.length || !!comments.length || !!skills.selected.length),
+            placeholder:
+              activeCreation?.worktree && busy
+                ? t("worktree.waitSetup")
+                : canQueueFollowUp
+                  ? t("chat.composer.runningPlaceholder")
+                  : goalMode
+                    ? "描述目标，明确可衡量的结果"
+                    : plan
+                      ? "描述任务，生成计划…"
+                      : t("chat.composer.placeholder"),
+            disabled: editLocked && !nextDraft,
+            guardPendingSubmit: !!unknown,
+            submitDisabled:
+              workspaceReferencePending ||
+              submitDisabled ||
+              annotationBlocked ||
+              desktopUnsupported ||
+              (readOnly && goalMode) ||
+              (goalMode
+                ? !input.text.trim()
+                : !input.text.trim() &&
+                  !input.files.length &&
+                  !comments.length &&
+                  !skills.selected.length),
+            blockedSubmitMessage:
+              modelReady &&
+              project.modelCatalogReady &&
+              !project.models.length &&
+              !desktopUnsupported
+                ? t("chat.composer.connectBeforeSending")
+                : undefined,
+            submitDisabledReason:
+              desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined,
+            submitting: false,
+            submitLabel: canQueueFollowUp ? "排队发送" : goalMode ? "开始目标" : "发送",
+            enterSubmits: prefs.sendShortcut === "enter",
+            enableMentionPanel: false,
+            workspaceFiles,
+            pluginMentionCatalog: {
+              ...plugins.catalog,
+              entries: [...plugins.catalog.entries, ...referenceEntries],
+              searchLabel: t("chat.composer.searchReferences"),
+              label: t("chat.composer.references"),
+              appGroupLabel: plugins.catalog.label,
             },
-            entries: [
-              ...snapShotCommandEntries(snapshotCapture, t, setDraftError),
-              ...composerFeatureEntries(t, {
-                upload: {
-                  disabled: editLocked,
-                  run: () => {
-                    if (!editLocked) upload.current?.click();
+            composerCatalog: {
+              ...skills.catalog,
+              loading: executionReady && skills.catalog.loading,
+              error: executionReady ? skills.catalog.error : undefined,
+              refresh: () => {
+                if (executionReady && !editLocked) skills.catalog.refresh();
+              },
+              entries: [
+                ...snapShotCommandEntries(snapshotCapture, t, setDraftError),
+                ...composerFeatureEntries(t, {
+                  upload: {
+                    disabled: editLocked,
+                    run: () => {
+                      if (!editLocked) upload.current?.click();
+                    },
                   },
-                },
-                files: project.root
-                  ? {
-                      disabled: !executionReady,
-                      run: () => {
-                        if (executionReady) onPanel("files");
-                      },
-                    }
-                  : undefined,
-                plan: {
-                  active: plan,
-                  disabled: editLocked || chosenProfile?.readOnly === true,
-                  run: () => {
-                    if (!editLocked) setPlanMode(!plan);
+                  files: project.root
+                    ? {
+                        disabled: !executionReady,
+                        run: () => {
+                          if (executionReady) onPanel("files");
+                        },
+                      }
+                    : undefined,
+                  plan: {
+                    active: plan,
+                    disabled: editLocked || chosenProfile?.readOnly === true,
+                    run: () => {
+                      if (!editLocked) setPlanMode(!plan);
+                    },
                   },
-                },
-                goal: !readOnly
-                  ? {
-                      active: goalMode,
-                      disabled: editLocked,
-                      run: () => {
-                        if (!editLocked) changeGoalMode(!goalMode);
-                      },
-                    }
-                  : undefined,
-              }),
-              ...referenceEntries,
-              ...appEntries.map((entry) => ({
-                ...entry,
-                disabled: entry.disabled || !executionReady,
-              })),
-              ...skills.catalog.entries.map((entry) => ({
-                ...entry,
-                disabled: entry.disabled || !executionReady,
-              })),
-            ],
-          }}
-          onChange={(value) => {
-            const pending = getPendingMessage(key);
-            if (pending?.firstTurn) {
-              composerDraftStorage.scheduleItem(pending.firstTurn.nextKey, value);
-              return;
-            }
-            if (outgoing || pending || (activeCreation?.worktree && busy)) return;
-            setText(value);
-            composerDraftStorage.scheduleItem(key, value);
-          }}
-          onSubmit={(value) => {
-            void submit(value);
-            return false;
-          }}
-          onPaste={(event) => {
-            if (!editLocked)
-              composerPaste(event, (pasted) => setFiles((current) => [...current, ...pasted]));
-          }}
-          topContent={
-            <div hidden={!!outgoing}>
-              {skills.tags}
-              <div className="composer-attachment-row">
-                <ComposerFileList
-                  files={files}
-                  onChange={setFiles}
-                  disabled={editLocked}
-                  editor={api}
-                  onAnnotate={
-                    onAnnotate &&
-                    ((file) =>
-                      onAnnotate({
-                        draftKey: key,
-                        file,
-                        returnFocus: () => api.current?.focus(),
-                      }))
-                  }
-                />
-                <ReviewCommentAttachment
-                  comments={comments}
-                  disabled={editLocked}
-                  onRemove={() => detachReviewComments(reviewKey)}
-                />
-              </div>
-            </div>
-          }
-          leadingActions={
-            <>
-              {unknown && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("recovery.pendingAction")}
-                        title={t("recovery.checkOriginal")}
-                      >
-                        <CircleAlert size={16} />
-                      </Button>
+                  goal: !readOnly
+                    ? {
+                        active: goalMode,
+                        disabled: editLocked,
+                        run: () => {
+                          if (!editLocked) changeGoalMode(!goalMode);
+                        },
+                      }
+                    : undefined,
+                }),
+                ...referenceEntries,
+                ...appEntries.map((entry) => ({
+                  ...entry,
+                  disabled: entry.disabled || !executionReady,
+                })),
+                ...skills.catalog.entries.map((entry) => ({
+                  ...entry,
+                  disabled: entry.disabled || !executionReady,
+                })),
+              ],
+            },
+            onChange: (value) => {
+              const pending = getPendingMessage(key);
+              if (pending?.firstTurn) {
+                setText(value);
+                composerDraftStorage.scheduleItem(pending.firstTurn.nextKey, value);
+                return;
+              }
+              if (outgoing || pending || (activeCreation?.worktree && busy)) return;
+              setText(value);
+              composerDraftStorage.scheduleItem(key, value);
+            },
+            onRecallQueued: () => {
+              const localWaiting = popLastWaitingDraft(key);
+              if (!localWaiting) return false;
+              api.current?.setText(localWaiting.text);
+              setText(localWaiting.text);
+              if (localWaiting.files.length) setFiles(localWaiting.files);
+              return true;
+            },
+            onSubmit: (value) => {
+              void submit(value);
+              return false;
+            },
+            onPaste: (event) => {
+              if (!editLocked)
+                composerPaste(event, (pasted) => setFiles((current) => [...current, ...pasted]));
+            },
+            topContent: (
+              <div hidden={!!outgoing && !canQueueFollowUp}>
+                {skills.tags}
+                <div className="composer-attachment-row">
+                  <ComposerFileList
+                    files={files}
+                    onChange={setFiles}
+                    disabled={editLocked}
+                    editor={api}
+                    onAnnotate={
+                      onAnnotate &&
+                      ((file) =>
+                        onAnnotate({
+                          draftKey: key,
+                          file,
+                          returnFocus: () => api.current?.focus(),
+                        }))
                     }
                   />
-                  <DropdownMenuContent>
-                    <DropdownMenuItem
-                      disabled={checkingCreation}
-                      onClick={() => void checkCreation()}
-                    >
-                      {t("recovery.checkOriginal")}
-                    </DropdownMenuItem>
-                    {creationChecked && (
+                  <ReviewCommentAttachment
+                    comments={comments}
+                    disabled={editLocked}
+                    onRemove={() => detachReviewComments(reviewKey)}
+                  />
+                </div>
+              </div>
+            ),
+            leadingActions: (
+              <>
+                {unknown && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={t("recovery.pendingAction")}
+                          title={t("recovery.checkOriginal")}
+                        >
+                          <CircleAlert size={16} />
+                        </Button>
+                      }
+                    />
+                    <DropdownMenuContent>
                       <DropdownMenuItem
                         disabled={checkingCreation}
-                        onClick={leaveCreationForInspection}
+                        onClick={() => void checkCreation()}
                       >
-                        {t("worktree.leavePending")}
+                        {t("recovery.checkOriginal")}
                       </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              {!executionReady && preparationStatus}
-              {!readOnly && (
-                <ComposerPermissionMenu
-                  value={chosenProfile?.readOnly ? "readOnly" : permission}
-                  disabled={editLocked}
-                  capabilitiesPending={!executionReady || project.core?.features == null}
-                  permissionsSupported={project.core?.features?.permissionPresets === true}
-                  fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
-                  lockedReadOnly={chosenProfile?.readOnly === true}
-                  onChange={controls.changePermission}
-                  onClose={() => api.current?.focus()}
-                />
-              )}
-              {goalMode && (
-                <ComposerGoalMode disabled={editLocked} onExit={() => changeGoalMode(false)} />
-              )}
-              {plan && (
-                <ComposerPlanMode
-                  disabled={editLocked || chosenProfile?.readOnly === true}
-                  onExit={() => setPlanMode(false)}
-                />
-              )}
-            </>
-          }
-          betweenCancelAndSubmitAction={
-            modelReady && (
+                      {creationChecked && (
+                        <DropdownMenuItem
+                          disabled={checkingCreation}
+                          onClick={leaveCreationForInspection}
+                        >
+                          {t("worktree.leavePending")}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {!executionReady && preparationStatus}
+                {!readOnly && (
+                  <ComposerPermissionMenu
+                    value={chosenProfile?.readOnly ? "readOnly" : permission}
+                    disabled={editLocked}
+                    capabilitiesPending={!executionReady || project.core?.features == null}
+                    permissionsSupported={project.core?.features?.permissionPresets === true}
+                    fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
+                    lockedReadOnly={chosenProfile?.readOnly === true}
+                    onChange={controls.changePermission}
+                    onClose={() => api.current?.focus()}
+                  />
+                )}
+                {goalMode && (
+                  <ComposerGoalMode disabled={editLocked} onExit={() => changeGoalMode(false)} />
+                )}
+                {plan && (
+                  <ComposerPlanMode
+                    disabled={editLocked || chosenProfile?.readOnly === true}
+                    onExit={() => setPlanMode(false)}
+                  />
+                )}
+              </>
+            ),
+            betweenCancelAndSubmitAction: modelReady && (
               <>
                 <ComposerModelMenu
                   value={effectiveModel}
@@ -495,15 +528,18 @@ export function renderDraftComposerSurface(
                   <ContextMeter project={project} action={readAction} anchor={menuAnchor} />
                 )}
               </>
-            )
-          }
-        />
+            ),
+          };
+          usePublishPersistentEditor(persistentEditor, persistentEditor ? editorProps : null);
+          return persistentEditor ? null : <ChatPromptEditor {...editorProps} />;
+        })()}
       </div>
       {modelReady && preferenceNotice && (
         <p className="composer-preference-notice" role="status">
           {preferenceNotice}
         </p>
       )}
-    </ComposerDock>
+    </>
   );
+  return persistentEditor ? content : <ComposerDock>{content}</ComposerDock>;
 }

@@ -1659,6 +1659,70 @@ export function createHostReadServices(
       }
       if (
         project &&
+        name === "send" &&
+        typeof params.creationCommandId === "string" &&
+        params.creationCommandId &&
+        client.writable("session.send")
+      ) {
+        const owner = client.snapshot();
+        if (owner.connection !== "ready") throw new Error("Host unavailable");
+        if (!project.state?.connected) {
+          await activateProject(project.hostProjectId, "connect");
+        }
+        const input = jsonObject({
+          creationCommandId: params.creationCommandId,
+          text: params.text ?? "",
+          ...(params.attachments !== undefined ? { attachments: params.attachments } : {}),
+          ...(params.conversationQuotes !== undefined
+            ? { conversationQuotes: params.conversationQuotes }
+            : {}),
+          ...(params.mcpContent !== undefined ? { mcpContent: params.mcpContent } : {}),
+          ...(params.contextParts !== undefined ? { contextParts: params.contextParts } : {}),
+          ...(params.command !== undefined ? { command: params.command } : {}),
+        });
+        const commandId =
+          typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
+        const command = await client.command(
+          "session.send",
+          project.hostProjectId,
+          input,
+          commandId,
+        );
+        const boundThreadId =
+          "threadId" in command && typeof command.threadId === "string"
+            ? command.threadId
+            : undefined;
+        const result = commands.admitTracked(
+          owner.identity.hostId,
+          project.hostProjectId,
+          command,
+          {
+            method: "turn/start",
+            requestId: commandId,
+            target: boundThreadId
+              ? { kind: "thread", threadId: boundThreadId }
+              : { kind: "project" },
+          },
+        );
+        return {
+          routed: true,
+          value: {
+            ...(typeof result.threadId === "string" ? { threadId: result.threadId } : {}),
+            ...(typeof result.turnId === "string"
+              ? { turnId: result.turnId }
+              : {
+                  queued: true,
+                  ...(object(result.receipt) && typeof result.receipt.queueItemId === "string"
+                    ? { queueItemId: result.receipt.queueItemId }
+                    : {}),
+                }),
+            commandId,
+            ...(typeof result.operationId === "string" ? { operationId: result.operationId } : {}),
+          },
+        };
+      }
+      if (
+        project &&
         name === "reconcile" &&
         typeof params.requestId === "string" &&
         params.executionProjectId === undefined &&

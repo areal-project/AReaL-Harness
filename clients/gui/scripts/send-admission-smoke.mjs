@@ -154,18 +154,35 @@ function proxyHostSocket(socket) {
       } else socket.send(bytes);
     });
     if (!selected) {
+      if (
+        gate?.method === "session.create" &&
+        gate.command &&
+        !gate.released &&
+        !gate.mode &&
+        method === "session.send" &&
+        params?.creationCommandId === gate.command.commandId
+      ) {
+        gate.trailing = gate.trailing ?? [];
+        gate.trailing.push(message);
+        return;
+      }
       remote.send(message);
       return;
     }
     selected.command = command;
     selected.release = () => {
+      selected.released = true;
       if (selected.mode === "reject") {
         selected.rejected = true;
         socket.send(errorReply(id, "FORBIDDEN", "Fixture rejected send before dispatch"));
       } else if (selected.mode === "unknown") {
         selected.dropped = true;
         disconnect();
-      } else remote.send(message);
+      } else {
+        remote.send(message);
+        for (const trailing of selected.trailing ?? []) remote.send(trailing);
+        selected.trailing = [];
+      }
     };
   });
   remote.onMessage((bytes) => {
@@ -289,28 +306,42 @@ try {
   await page.keyboard.type("2");
   assert.equal(await editorText(), "2", "typing during session.create");
   await page.keyboard.press("Enter");
-  assert.equal(await editorText(), "2");
+  await until(
+    async () => (await editorText()) === "",
+    "2 accepted and cleared immediately during session.create",
+  );
+  await page.locator(".composer-queue-row").filter({ hasText: "2" }).waitFor();
   await capture("create-pending");
+  const pipelinedFirst = await until(
+    () =>
+      commands.find((item) => item.method === "session.send" && item.params.text === originalText),
+    "First send bound via creationCommandId",
+  );
+  const pipelinedSecond = await until(
+    () => commands.find((item) => item.method === "session.send" && item.params.text === "2"),
+    "Second follow-up send bound via creationCommandId",
+  );
+  assert.equal(pipelinedFirst.params.creationCommandId, create.commandId);
+  assert.equal(pipelinedSecond.params.creationCommandId, create.commandId);
   gate.release();
-  gate = { method: "session.send" };
+  gate = undefined;
   const creation = await accepted(create);
   const threadId = creation.threadId;
   const readThread = () => readCoreThread({ binary, env, gui, workspace, threadId });
   async function completedTurn(result, text) {
     assert.equal(result.threadId, threadId);
-    assert.ok(result.turnId);
     const turn = await until(
       async () =>
         (await readThread()).turns.find(
           (value) =>
-            value.id === result.turnId &&
+            (!result.turnId || value.id === result.turnId) &&
             value.status === "completed" &&
             value.items.some(
               (item) =>
                 item.type === "userMessage" && item.content.some((part) => part.text === text),
             ),
         ),
-      "Original Core Turn is completed",
+      `Core Turn for ${text} is completed`,
     );
     assert.ok(
       turn.items.some(
@@ -319,6 +350,7 @@ try {
     );
     await userBubble(text).waitFor();
     assert.equal(await userBubble(text).count(), 1);
+    return turn;
   }
   const projectId = create.context.projectId;
   assert.equal(create.params.worktree?.mode ?? "source", "source");
@@ -334,59 +366,40 @@ try {
     assert.equal(data[0].operation.target.threadId, threadId);
   });
   await until(() => directory?.received, "Post-create shell response is held");
-  const first = await until(
-    () => commands.find((item) => item.method === "session.send"),
-    "First send while the directory response is still held",
-  );
-  assert.equal(first.params.text, originalText);
-  assert.equal(first.context.projectId, projectId);
   await until(
     async () => (await workbench.getAttribute("data-thread-id")) === threadId,
     "Created thread selected",
   );
-  await preview.filter({ hasText: /正在发送消息|Sending your message/ }).waitFor();
-  assert.equal(await editorText(), "2");
-  await page.keyboard.type("3");
-  assert.equal(await editorText(), "23", "typing during initial session.send");
-  await page.keyboard.press("Enter");
-  assert.equal(await editorText(), "23");
-  assert.equal(commands.length, 2);
-  gate.release();
-  await completedTurn(await accepted(first), originalText);
+  const firstAccepted = await accepted(pipelinedFirst);
+  const secondAccepted = await accepted(pipelinedSecond);
+  assert.equal(firstAccepted.threadId, threadId);
+  assert.equal(secondAccepted.threadId, threadId);
+  const turn1 = await completedTurn(firstAccepted, originalText);
+  const turn2 = await completedTurn(secondAccepted, "2");
   assert.equal(directory.released, undefined);
-  assert.equal(await editorText(), "23");
+  assert.equal(await editorText(), "");
   assert.equal(await workbench.getAttribute("data-thread-id"), threadId);
-  assert.equal(requests.length, 1);
   assert.equal(commands.filter((item) => item.method === "session.create").length, 1);
-  const userMessages = requests[0].messages
-    .filter((message) => message.role === "user")
-    .map(({ content }) =>
-      typeof content === "string" ? content : content.map((part) => part.text).join("\n"),
-    )
-    .filter((text) => !text.startsWith("AReaL runtime context (not a user request):"));
-  assert.deepEqual(userMessages, [originalText]);
+  assert.equal(commands.filter((item) => item.method === "session.send").length, 2);
+  assert.equal(requests.length, 2);
+  const coreThread = await readThread();
+  const orderedTexts = coreThread.turns.map((turn) =>
+    turn.items
+      .filter((item) => item.type === "userMessage")
+      .flatMap((item) => item.content.map((part) => part.text))
+      .join(""),
+  );
+  assert.deepEqual(orderedTexts, [originalText, "2"]);
+  assert.notEqual(turn1.id, turn2.id);
   await capture("directory-held");
   directory.release();
   holdDirectory = false;
-  await sendReady(page);
-  assert.equal(commands.length, 2);
-  assert.equal(await editorText(), "23");
-  gate = { method: "session.send" };
-  await page.keyboard.press("Enter");
-  const next = await until(() => gate.command, "Explicit next draft submission");
-  assert.equal(next.params.text, "23");
-  gate.release();
-  await completedTurn(await accepted(next), "23");
-  assert.equal(commands.length, 3);
-  assert.equal(requests.length, 2);
-  await page
-    .locator('section[data-turn-id="' + next.result.turnId + '"] > .message-actions')
-    .waitFor();
+  await page.locator('section[data-turn-id="' + turn2.id + '"] > .message-actions').waitFor();
   checks.push(
-    "2 during create + 3 during first send stay as 23 until explicit Enter delivers exactly once",
+    "1st Enter on 2 during session.create immediately clears composer, queues 2 via creationCommandId, and delivers both in strict FIFO order without duplicates",
   );
   checks.push(
-    "Original source creation and first send settle once in Host and Core while the post-create shell response is held",
+    "Original source creation and bound sends settle once in Host and Core while the post-create shell response is held",
   );
 
   const draftKey = `areal-gui:draft:${await workbench.getAttribute("data-project-id")}:${threadId}`;

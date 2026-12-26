@@ -116,5 +116,10 @@ export async function sendFirstDraftTurn(
     clearComposerSkills(targetKey);
     clearComposerPlugins(targetKey);
   }
-  acceptPendingMessage(targetKey, sent.turnId);
+  acceptPendingMessage(targetKey, {
+    commandId: sent.commandId ?? firstSendRequestId,
+    operationId: sent.operationId,
+    turnId: sent.turnId,
+    queueItemId: sent.queueItemId,
+  });
 }

@@ -43,6 +43,7 @@ export function useDraftEditor(
     prepareProject,
     restorationBanner,
     modelCatalogReady = false,
+    persistentEditor,
   }: DraftComposerProps,
   key: string,
   creationLocked: boolean,
@@ -66,7 +67,8 @@ export function useDraftEditor(
   const reviewKey = reviewCommentKey(project.id, "new");
   const reviewDraft = useReviewComments(reviewKey);
   const comments = attachedReviewComments(reviewDraft.draft);
-  const api = useRef<LexicalChatInputHandle | null>(null);
+  const localApi = useRef<LexicalChatInputHandle | null>(null);
+  const api = persistentEditor?.apiRef ?? localApi;
   const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
   const draft = useDraftComposerState(
@@ -142,12 +144,17 @@ export function useDraftEditor(
       backendReady &&
       project.id !== "projectless",
   });
-  // 常规草稿发送只锁提交防重入，不把编辑区和底部工具栏集体置灰，避免 50ms 往返造成整块闪烁。
+  // 常规草稿建会期间保持输入与提交常驻就绪，允许用户立刻排入下一条追发消息。
   const editLocked = creationLocked || !!reviewDraft.error || creatingWorktree;
   const executionReady = backendReady && !!project.state?.connected;
   const modelReady = executionReady || (backendReady && !!prepareProject && modelCatalogReady);
-  const modelSelectionDisabled = editLocked || !modelReady;
-  const submitDisabled = busy || modelSelectionDisabled || !!credentialBlock || !effectiveModel;
+  const modelSelectionDisabled = editLocked || busy || !modelReady;
+  const canQueueDuringCreate = busy && !creatingWorktree && !creationLocked;
+  const submitDisabled =
+    (busy && !canQueueDuringCreate) ||
+    (!canQueueDuringCreate && modelSelectionDisabled) ||
+    !!credentialBlock ||
+    !effectiveModel;
   const models = draftModelChoices(project, effectiveModel, currentModel);
   const desktopUnsupported =
     conversationSubmitReadOnly ||

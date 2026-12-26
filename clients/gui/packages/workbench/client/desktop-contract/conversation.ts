@@ -202,7 +202,6 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
       "open",
       "history",
       "prediction",
-      "send",
       "editMessage",
       "continue",
       "stop",
@@ -214,6 +213,8 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
     ].includes(name) &&
     !identifier(value.threadId)
   )
+    return false;
+  if (name === "send" && !identifier(value.threadId) && !uuid(value.creationCommandId))
     return false;
   if (
     ["create", "configure", "fork", "continue", "send", "queueEdit", "steer"].includes(name) &&
@@ -317,7 +318,10 @@ function isRequest<N extends Name>(name: N, value: unknown): value is Requests[N
         only(value, ["projectId", "threadId", "sourceTurnId", "operation"])
       );
     case "send":
-      return true;
+      return (
+        (value.creationCommandId === undefined || uuid(value.creationCommandId)) &&
+        !(value.threadId !== undefined && value.creationCommandId !== undefined)
+      );
     case "editMessage":
       return (
         identifier(value.expectedTurnId) &&

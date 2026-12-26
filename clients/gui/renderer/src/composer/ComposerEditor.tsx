@@ -9,6 +9,8 @@ import type { useComposerCatalog } from "./useComposerCatalog.js";
 import { composerLeadingActions, composerSubmitControl } from "./ComposerToolbar.js";
 import { ComposerDraftContent } from "./ComposerDraftContent.js";
 import { composerPromptHistory } from "./promptHistory.js";
+import { popLastWaitingDraft } from "./outbox.js";
+import type { Data } from "../services.js";
 
 export function renderComposerEditor({
   context,
@@ -42,6 +44,7 @@ export function renderComposerEditor({
   const { submit, continueExecution, configure } = commands;
   return (
     <ConversationComposer
+      persistentEditor={context.persistentEditor}
       nextPrompt={session.predictionVisible ? session.nextPrompt : undefined}
       surfaceLayout={!queueEditor.edit && session.hasRequests ? "decision" : surfaceLayout}
       surfacePlacement={surfacePlacement}
@@ -90,9 +93,7 @@ export function renderComposerEditor({
       onWorkspaceReferencePendingChange={draft.setWorkspaceReferencePending}
       taskId={thread.id}
       initialValue={session.outgoing && !session.outgoing.firstTurn ? "" : draft.text}
-      guardPendingSubmit={
-        !!session.outgoing?.firstTurn || !!session.activeDraft || !!session.unknown
-      }
+      guardPendingSubmit={!!session.unknown}
       inputApiRef={api}
       inputTestId={inputTestId}
       submitTestId={submitTestId}
@@ -136,7 +137,6 @@ export function renderComposerEditor({
         draft.workspaceReferencePending ||
         session.controlsDisabled ||
         session.sendingMessage ||
-        session.awaitingProjection ||
         (session.desktopUnsupported && !queueEditor.edit && !creatingGoal) ||
         (session.readOnly && creatingGoal) ||
         (session.taskManagement && !!running) ||
@@ -159,14 +159,14 @@ export function renderComposerEditor({
               ? t("chat.composer.annotationEditingBlocksSend")
               : undefined
       }
-      submitting={session.sendingMessage}
+      submitting={false}
       submitLabel={session.inspection.submitLabel(!!queueEditor.edit, creatingGoal, canContinue)}
       enterSubmits={prefs.sendShortcut === "enter"}
       enableMentionPanel={false}
       workspaceFiles={workspaceFiles}
       {...catalogs}
       onChange={(value) => {
-        if (!session.outgoing || session.outgoing.firstTurn) draft.onTextChange(value);
+        draft.onTextChange(value);
       }}
       allowSubmitWhenEmpty={canContinue || !!draft.references.length}
       onSubmit={(value) => {
@@ -186,6 +186,25 @@ export function renderComposerEditor({
       onPaste={(event) => !editorDisabled && composerPaste(event, draft.addFiles)}
       topContent={<ComposerDraftContent context={context} session={session} />}
       promptHistory={composerPromptHistory(thread.turns ?? [])}
+      onRecallQueued={() => {
+        if (session.readOnly || session.disabled || queueEditor.edit) return false;
+        const pendingItems: Data[] = (project.state?.queues?.[thread.id]?.items ?? []).filter(
+          (item: Data) => item.status === "pending",
+        );
+        const lastServer = pendingItems.at(-1);
+        if (lastServer) {
+          void queueEditor.begin(lastServer);
+          return true;
+        }
+        const localWaiting = popLastWaitingDraft(session.key);
+        if (localWaiting) {
+          draft.api.current?.setText(localWaiting.text);
+          draft.onTextChange(localWaiting.text);
+          if (localWaiting.files.length) draft.setFiles(localWaiting.files);
+          return true;
+        }
+        return false;
+      }}
       leadingActions={composerLeadingActions({ project, session, recovery, configure })}
       onCancel={
         queueEditor.edit

@@ -46,8 +46,8 @@ export function renderComposerDock({
     failedAttachment &&
     composerUploads(draft.uploadOwner).states.get(failedAttachment)?.state === "unknown";
   const technicalAdmissionError = isTechnicalErrorMessage(draft.admissionError);
-  return (
-    <ComposerDock>
+  const content = (
+    <>
       {desktopUnsupported && (
         <span id={session.compatibilityDescription} className="sr-only">
           {t("backend.updateRequired")}
@@ -110,6 +110,7 @@ export function renderComposerDock({
         >
           <span className="text-foreground-subtle">计划已完成。批准后将以自动编辑模式执行。</span>
           <Button
+            variant="default"
             size="sm"
             disabled={
               session.disabled ||
@@ -224,6 +225,7 @@ export function renderComposerDock({
         {session.prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"} 发送 · Shift+Enter 换行
         · / 命令
       </div>
-    </ComposerDock>
+    </>
   );
+  return context.persistentEditor ? content : <ComposerDock>{content}</ComposerDock>;
 }

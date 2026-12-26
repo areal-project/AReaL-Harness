@@ -127,7 +127,6 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       session.controlsDisabled ||
       // Esc 与发送可在 React 提交禁用状态之前连续触发。
       turnStoppingSnapshot(project, thread.id, running) ||
-      session.awaitingProjection ||
       draft.annotationEditing ||
       draft.invalidAnnotation ||
       (sending.has(key) && !session.activeDraft && !session.configuring)
@@ -171,15 +170,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         !matchMedia("(max-width: 640px)").matches,
       [],
     );
-    if (
-      !sideCommand &&
-      !approvePlan &&
-      !draft.creatingGoal &&
-      !session.taskManagement &&
-      project.state?.connected &&
-      !thread.persistedHistory &&
-      !thread.staleHistory
-    ) {
+    if (!sideCommand && !approvePlan && !draft.creatingGoal && !session.taskManagement) {
       let captured: ReturnType<typeof captureMessageContext>;
       try {
         captured = captureMessageContext(project.id, thread.id);
@@ -187,6 +178,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         session.showDeliveryNotice(cause);
         return;
       }
+      const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
       // Lexical 与 React 都会延迟提交清空，先同步消费这一版输入（含纯附件和引用）。
       consumed.current = draft;
       enqueueDraft(key, {
@@ -194,7 +186,11 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         text: value,
         files: [...draft.files],
         context: captured,
-        steer: shouldSteer(session.prefs.followUp, invert),
+        steer:
+          !!running &&
+          !session.compacting &&
+          !isSlashCommand &&
+          shouldSteer(session.prefs.followUp, invert),
         status: "waiting",
       });
       // 输入区立即移交给下一份草稿。上传、回执、重试均只使用点击时的副本。
@@ -216,7 +212,6 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   const drain = async () => {
     if (
       disabled ||
-      session.awaitingProjection ||
       sending.has(key) ||
       queueEditor.edit ||
       session.desktopUnsupported ||
@@ -228,15 +223,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   useLayoutEffect(() => bindOutbox(key, drain));
   useEffect(() => {
     void drain();
-  }, [
-    key,
-    session.outbox,
-    disabled,
-    session.awaitingProjection,
-    session.busy,
-    queueEditor.edit,
-    session.desktopUnsupported,
-  ]);
+  }, [key, session.outbox, disabled, session.busy, queueEditor.edit, session.desktopUnsupported]);
   const deliver = async (
     value: string,
     invert: boolean,
@@ -267,9 +254,12 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     let configurationRequestId: string | undefined;
     let submissionPrepared = false;
     let sendStarted = false;
+    const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
     const steer =
       !session.taskManagement &&
       !!turnId &&
+      !session.compacting &&
+      !isSlashCommand &&
       (job?.steer ?? shouldSteer(session.prefs.followUp, invert));
     const enqueue = !session.taskManagement && !!turnId && !steer;
     const turnStart =
@@ -396,9 +386,10 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         sendStarted = true;
         cancelTimeout?.();
         const preview = getPendingMessage(key);
-        if (ownsPreview && preview?.cancel)
+        if (ownsPreview && preview)
           setPendingMessage(key, {
             ...preview,
+            commandId: sendRequestId,
             cancel: undefined,
             previousUserIds,
           });
@@ -458,7 +449,13 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       if (sent?.queued) {
         if (ownsPreview) setPendingMessage(key);
         cancelTurnStart(turnStart);
-      } else if (ownsPreview) acceptPendingMessage(key, sent.turnId ?? turnId);
+      } else if (ownsPreview)
+        acceptPendingMessage(key, {
+          commandId: sent.commandId ?? sendRequestId,
+          operationId: sent.operationId,
+          turnId: sent.turnId ?? turnId,
+          queueItemId: sent.queueItemId,
+        });
     } catch (e) {
       if (ownsPreview) setPendingMessage(key);
       if (
@@ -481,16 +478,23 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       const unsupportedEffort =
         !isUnknown && errorCode(error) === "MODEL_REASONING_EFFORT_UNSUPPORTED";
+      const preDispatchAbortOrBlock =
+        !isUnknown &&
+        ((!sendStarted &&
+          (Boolean(controller?.signal.aborted) ||
+            submissionPrepared ||
+            error.activationIntent === "submit")) ||
+          errorCode(error) === "ACTIVATION_BLOCKED");
       if (
         job &&
-        (unsupportedEffort || (!sendStarted && files.length)) &&
+        (unsupportedEffort || preDispatchAbortOrBlock || (!sendStarted && files.length)) &&
         isCurrent() &&
         draftVersion() === submittedDraftVersion &&
         !composerDraftStorage.getItem(key) &&
         !attachmentDrafts.get(key)?.some((file) => !files.includes(file)) &&
         restoreMessageContext(project.id, thread.id, job.context)
       ) {
-        // 强度被明确拒绝时允许改选后重发。和附件准备失败一样，只能恢复到未被编辑的新草稿。
+        // 派发前取消/超时/唤醒受阻或强度被拒绝时恢复到未编辑的草稿，不丢用户输入。
         updateDraft(key, job.id);
         composerDraftStorage.setItem(key, value);
         attachmentDrafts.set(key, files);
@@ -499,7 +503,20 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         draft.api.current?.setText(value);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
         if (unsupportedEffort) session.showDeliveryNotice(error);
-        else draft.setAdmissionError(draft.admissionText(error, job.files));
+        else if (preDispatchAbortOrBlock) {
+          if (
+            !wasReported(error) &&
+            (!controller?.signal.aborted || controller.signal.reason?.name === "TimeoutError")
+          ) {
+            const presented = presentError(t, error);
+            setDeliveryNotice({
+              inline: true,
+              message:
+                error instanceof UiMessageError ? presented.message : t("chat.submission.retained"),
+              detail: presented.detail,
+            });
+          }
+        } else draft.setAdmissionError(draft.admissionText(error, job.files));
       } else if (job) {
         updateDraft(
           key,

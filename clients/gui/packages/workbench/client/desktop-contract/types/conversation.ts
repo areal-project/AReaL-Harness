@@ -244,7 +244,8 @@ export type Requests = {
   fork: ForkRequest;
   side: SideRequest;
   prediction: ThreadRequest & { sourceTurnId: string; operation: "request" | "cancel" };
-  send: ThreadRequest & Message & { requestId?: string };
+  send: (ThreadRequest | (ProjectRequest & { creationCommandId: string; threadId?: undefined })) &
+    Message & { requestId?: string; creationCommandId?: string };
   editMessage: ThreadRequest &
     Message & {
       expectedTurnId: string;

@@ -232,6 +232,26 @@ export async function submitMessage(
       sent && typeof sent === "object" && "turnId" in sent && typeof sent.turnId === "string"
         ? sent.turnId
         : undefined,
+    commandId:
+      sent && typeof sent === "object" && "commandId" in sent && typeof sent.commandId === "string"
+        ? sent.commandId
+        : typeof options.requestId === "string"
+          ? options.requestId
+          : undefined,
+    operationId:
+      sent &&
+      typeof sent === "object" &&
+      "operationId" in sent &&
+      typeof sent.operationId === "string"
+        ? sent.operationId
+        : undefined,
+    queueItemId:
+      sent &&
+      typeof sent === "object" &&
+      "queueItemId" in sent &&
+      typeof sent.queueItemId === "string"
+        ? sent.queueItemId
+        : undefined,
     queued: !!sent && typeof sent === "object" && "queued" in sent && sent.queued === true,
   };
 }
