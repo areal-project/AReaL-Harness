@@ -1,40 +1,46 @@
-import { Button, ConfirmDialog, CopyButton, TitleTooltip } from "@areal/ui-web";
 import {
+  Button,
+  ConfirmDialog,
+  CopyButton,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@areal/ui-web";
+import {
+  ArrowUpRight,
   CalendarClock,
-  Clock,
-  Folder,
-  Globe,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  MoreHorizontal,
   Pause,
   Pencil,
   Play,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { useLayoutEffect, useState, useRef } from "react";
+import { Fragment, useLayoutEffect, useState, useRef, type ReactNode } from "react";
 import type { Data } from "../services.js";
 import type { TaskCenterProps } from "./types.js";
 import { TaskList } from "./TaskList.js";
 import { ScheduledWorkspace } from "../ScheduledTasks.js";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
-import { NavigationBackIcon } from "../interfaceIcons.js";
 import { ScheduledTaskDialog } from "../ScheduledTaskEditDialog.js";
 import { errorText } from "../errors/errorCopy.js";
 import { useTaskReadOnly } from "../PlatformReadContext.js";
 import { scheduleRow, scheduleMutation, scheduleProject, scheduleTitle } from "./scheduleClient.js";
 import { useHostSchedules } from "./useTaskDetails.js";
-import {
-  describeMoment,
-  describeSchedule,
-  scheduledTaskState,
-  scheduledTaskStateLabel,
-  scheduleTimeZone,
-} from "../scheduleText.js";
+import { describeSchedule, scheduledTaskState, scheduleTimeZone } from "../scheduleText.js";
 import {
   budgetUsageState,
+  displayTaskTitle,
   formatCompactTokens,
-  formatExactTokens,
   formatRunTimestamp,
+  taskKey,
 } from "./taskPresentation.js";
 import { RunHistory } from "./RunHistory.js";
 import { ScheduleWarningsNotice } from "./ScheduleWarningsNotice.js";
@@ -51,20 +57,43 @@ export function ScheduleFailure({ error, retry }: { error: string; retry: () => 
   ) : null;
 }
 
-const taskStateTone = (kind: string) => {
-  switch (kind) {
-    case "enabled":
-      return "success";
-    case "running":
-      return "running";
-    case "waiting":
-      return "info";
-    case "attention":
-      return "warning";
-    default:
-      return "neutral";
-  }
-};
+const INLINE_TOKEN_RE =
+  /(`[^`]+`|\/(?:Users|workspace|private\/tmp|opt|etc|var)\/[^\s，。；、）)]+|\b(?:AGENTS\.override\.md|AGENTS\.md|git status|staged|unstaged|untracked|diff|push|pnpm\s+\S+)\b|--[a-z][a-z0-9-]*)/g;
+
+/** 轻量渲染指令正文中的路径与命令代码片段，保持中文自然混排节奏。 */
+function renderInstructionProse(raw: string): ReactNode[] {
+  const parts = raw.split(INLINE_TOKEN_RE);
+  return parts.map((segment, index) => {
+    if (!segment) return null;
+    if (segment.startsWith("`") && segment.endsWith("`") && segment.length >= 2) {
+      return (
+        <code key={index} className="task-inline-code task-inline-code-nowrap">
+          {segment.slice(1, -1)}
+        </code>
+      );
+    }
+    if (segment.startsWith("/")) {
+      return (
+        <code key={index} className="task-inline-code task-inline-code-path">
+          {segment}
+        </code>
+      );
+    }
+    if (
+      segment.startsWith("--") ||
+      /^(?:AGENTS\.override\.md|AGENTS\.md|git status|staged|unstaged|untracked|diff|push|pnpm\s+\S+)$/.test(
+        segment,
+      )
+    ) {
+      return (
+        <code key={index} className="task-inline-code task-inline-code-nowrap">
+          {segment}
+        </code>
+      );
+    }
+    return <Fragment key={index}>{segment}</Fragment>;
+  });
+}
 
 export function TaskCenterWorkspace({
   schedules,
@@ -80,7 +109,7 @@ export function TaskCenterWorkspace({
   const { t, locale } = useI18n();
   const readOnly = useTaskReadOnly();
   const [selected, select] = useState(target?.taskId ?? "");
-  const [draft, setDraft] = useState<{ text: string; task?: Data }>();
+  const [draft, setDraft] = useState<{ text: string; task?: Data; openAdvanced?: boolean }>();
   const [busyTaskId, setBusyTaskId] = useState("");
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -102,9 +131,12 @@ export function TaskCenterWorkspace({
   );
   const task = detail ? scheduleRow(detail, projects) : undefined;
   const listed = rows.map((row) => scheduleRow(row, projects));
+  const selectedRow = listed.find((row) => row.id === selected);
+  const selectedKey = selectedRow ? taskKey(selectedRow) : "";
   const current = task?.runs.find((r: Data) =>
     ["pending", "held", "running", "dispatching", "cancelling", "unknown_live"].includes(r.status),
   );
+
   const mutate = async (method: string, fields: Data, base?: Data) => {
     if (!schedules || busy) throw new Error(t("operations.schedules.disconnectedCatalog"));
     setBusyTaskId(base?.id ?? "__create__");
@@ -141,17 +173,44 @@ export function TaskCenterWorkspace({
     : [];
   const detailState = task ? scheduledTaskState(task, taskProject, t) : undefined;
   const usage = task ? budgetUsageState(task.tokensUsed, task.tokenBudget) : undefined;
+  const showBudgetNotice = Boolean(
+    task &&
+    usage &&
+    usage.budget > 0 &&
+    (usage.overBudget || usage.exhausted || task.remainingBudget === 0),
+  );
   const objectiveText = String(task?.objective ?? "");
-  const isLongPrompt = objectiveText.length > 320 || objectiveText.split("\n").length > 5;
-  const lastRun = task ? (task.latestRun ?? task.runs?.at(-1)) : undefined;
-  const nextRunText =
-    task && !task.paused && task.nextRunAt != null
-      ? describeMoment(task.nextRunAt, t, scheduleTimeZone(task))
-      : "";
+  const isGlobal = task?.scopeKind === "global_internal";
+  const runsDescending = task && Array.isArray(task.runs) ? [...task.runs].reverse() : [];
+  const lastRun = runsDescending[0] ?? task?.latestRun;
+  const latestThreadRun = runsDescending.find((entry: Data) => Boolean(entry.threadId));
   const lastRunText =
     lastRun?.scheduledAt != null
       ? formatRunTimestamp(lastRun.scheduledAt, locale, scheduleTimeZone(task ?? {}))
       : "";
+  const scopeLabel = task
+    ? isGlobal
+      ? t("operations.schedules.globalShort")
+      : (taskProject?.name ?? task.projectId)
+    : "";
+  const subtitleParts = task
+    ? [
+        describeSchedule(task, t),
+        scopeLabel,
+        task.deleteRequested
+          ? t("operations.schedules.deleting")
+          : task.paused
+            ? t("operations.schedules.paused")
+            : detailState?.kind === "finished"
+              ? t("operations.schedules.finishedGroup")
+              : detailState?.kind === "running"
+                ? t("operations.schedules.running")
+                : null,
+      ].filter(Boolean)
+    : [];
+  const canRunNow = Boolean(
+    task && connected && !busy && !current && !task.importBlocked && task.remainingBudget !== 0,
+  );
 
   return (
     <section
@@ -167,308 +226,294 @@ export function TaskCenterWorkspace({
         }}
       />
       <ScheduledWorkspace>
-        <TaskList
-          hidden={!!selected}
-          newTaskButton={button}
-          connected={connected}
-          beginCreate={async (text = "") => setDraft({ text })}
-          resumeScheduling={async (id) => {
-            try {
-              await action("connect", { projectId: id, resumeScheduling: true });
-              await refresh();
-            } catch (e) {
-              setError(errorText(t, e));
-            }
-          }}
-          projects={projects}
-          projectTitles={projectTitles}
-          catalog={{}}
-          warnings={warnings}
-          projection={{
-            listed,
-            listedTask: task,
-            catalogSupported: !!schedules,
-            failedProjects: [],
-            loading: !loaded,
-            initialLoading: !!schedules && connected && !loaded,
-            fresh: loaded,
-            moreAvailable: false,
-          }}
-          selected=""
-          busyTaskId={busyTaskId}
-          onSelect={(key) => {
-            setPromptExpanded(false);
-            select(listed.find((r) => r.projectId + ":" + r.id === key)?.id ?? "");
-          }}
-          onTogglePause={(row) => runFor(row, row.paused ? "resume" : "pause")}
-          onRunNow={(row) => runFor(row, "runNow")}
-          refresh={refresh}
-        />
-        {selected && (
-          <main className="task-conversation" data-task-id={selected}>
-            <header className="task-detail-topbar">
-              <div className="task-detail-topbar-inner">
-                <div className="task-detail-back">
+        <div className="task-master-detail" data-split={selected ? "true" : "false"}>
+          <TaskList
+            split={!!selected}
+            newTaskButton={button}
+            connected={connected}
+            beginCreate={async (text = "") => setDraft({ text })}
+            resumeScheduling={async (id) => {
+              try {
+                await action("connect", { projectId: id, resumeScheduling: true });
+                await refresh();
+              } catch (e) {
+                setError(errorText(t, e));
+              }
+            }}
+            projects={projects}
+            projectTitles={projectTitles}
+            catalog={{}}
+            warnings={warnings}
+            projection={{
+              listed,
+              listedTask: task,
+              catalogSupported: !!schedules,
+              failedProjects: [],
+              loading: !loaded,
+              initialLoading: !!schedules && connected && !loaded,
+              fresh: loaded,
+              moreAvailable: false,
+            }}
+            selected={selectedKey}
+            busyTaskId={busyTaskId}
+            onSelect={(key) => {
+              setPromptExpanded(false);
+              setConfirmDelete(false);
+              select(listed.find((r) => taskKey(r) === key)?.id ?? "");
+            }}
+            onTogglePause={(row) => runFor(row, row.paused ? "resume" : "pause")}
+            onRunNow={(row) => runFor(row, "runNow")}
+            refresh={refresh}
+          />
+          {selected && (
+            <main className="task-conversation task-inspector" data-task-id={selected}>
+              <header className="task-inspector-header">
+                <div className="task-inspector-head-left">
+                  <span className="task-inspector-head-icon" aria-hidden="true">
+                    <CalendarClock size={16} />
+                  </span>
+                  <div className="task-inspector-titles">
+                    <h2 className="task-inspector-title">
+                      {task ? displayTaskTitle(task) : t("operations.schedules.reading")}
+                    </h2>
+                    {subtitleParts.length > 0 && (
+                      <div className="task-inspector-subtitle">{subtitleParts.join(" · ")}</div>
+                    )}
+                  </div>
+                </div>
+                <div className="task-inspector-actions">
+                  {task && !readOnly && !task.deleteRequested && (
+                    <>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost-subtle"
+                              aria-label={t("operations.schedules.more")}
+                              title={t("operations.schedules.more")}
+                              disabled={busy}
+                              data-testid="task-inspector-more"
+                            />
+                          }
+                        >
+                          <MoreHorizontal size={16} aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem disabled={!canRunNow} onClick={() => run("runNow")}>
+                            <Play size={14} aria-hidden="true" />
+                            <span>{t("operations.runNow")}</span>
+                          </DropdownMenuItem>
+                          {current && (
+                            <DropdownMenuItem
+                              disabled={!connected || busy || current.cancelRequested}
+                              onClick={() => run("stop", { expectedRunId: current.runId })}
+                            >
+                              <Square size={13} aria-hidden="true" />
+                              <span>{t("operations.schedules.stopRun")}</span>
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            disabled={!connected || busy || task.cancelled}
+                            onClick={() => run(task.paused ? "resume" : "pause")}
+                          >
+                            {task.paused ? (
+                              <Play size={14} aria-hidden="true" />
+                            ) : (
+                              <Pause size={14} aria-hidden="true" />
+                            )}
+                            <span>
+                              {t(
+                                task.paused
+                                  ? "operations.schedules.enableTask"
+                                  : "operations.schedules.pauseTask",
+                              )}
+                            </span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={!connected || busy}
+                            onClick={() => setConfirmDelete(true)}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                            <span>{t("operations.schedules.deleteTask")}</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost-subtle"
+                        disabled={!connected || busy}
+                        aria-label={t("operations.schedules.editTitle")}
+                        title={t("operations.schedules.editTitle")}
+                        data-testid="task-inspector-edit"
+                        onClick={() => setDraft({ text: "", task, openAdvanced: false })}
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                      </Button>
+                    </>
+                  )}
                   <Button
-                    variant="ghost"
-                    size="sm"
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost-subtle"
+                    aria-label={t("operations.schedules.closeDetail")}
+                    title={t("operations.schedules.closeDetail")}
+                    data-testid="task-inspector-close"
                     onClick={() => {
                       setConfirmDelete(false);
+                      setPromptExpanded(false);
                       select("");
                     }}
                   >
-                    <NavigationBackIcon />
-                    {t("operations.schedules.backToList")}
+                    <X size={16} aria-hidden="true" />
                   </Button>
                 </div>
-                {task && !readOnly && !task.deleteRequested && (
-                  <div className="task-detail-actions">
-                    <Button
-                      variant="default"
-                      size="sm"
-                      disabled={
-                        !connected ||
-                        busy ||
-                        !!current ||
-                        task.importBlocked ||
-                        task.remainingBudget === 0
-                      }
-                      onClick={() => run("runNow")}
-                    >
-                      <Play size={14} aria-hidden="true" />
-                      {t("operations.runNow")}
-                    </Button>
-                    {current && (
-                      <Button
-                        disabled={!connected || busy || current.cancelRequested}
-                        variant="warning"
-                        size="sm"
-                        onClick={() => run("stop", { expectedRunId: current.runId })}
-                      >
-                        <Square size={13} aria-hidden="true" />
-                        {t("operations.schedules.stopRun")}
-                      </Button>
-                    )}
-                    <Button
-                      disabled={!connected || busy}
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setDraft({ text: "", task })}
-                    >
-                      <Pencil size={14} aria-hidden="true" />
-                      {t("operations.schedules.editTitle")}
-                    </Button>
-                    <Button
-                      disabled={!connected || busy}
-                      variant="outline"
-                      size="sm"
-                      onClick={() => run(task.paused ? "resume" : "pause")}
-                    >
-                      {task.paused ? (
-                        <Play size={14} aria-hidden="true" />
-                      ) : (
-                        <Pause size={14} aria-hidden="true" />
-                      )}
-                      {t(
-                        task.paused ? "operations.schedules.enable" : "operations.schedules.pause",
-                      )}
-                    </Button>
-                    <Button
-                      variant="destructive-subtle"
-                      size="sm"
-                      disabled={!connected || busy}
-                      onClick={() => setConfirmDelete(true)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                      {t("operations.schedules.delete")}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </header>
-            <div className="task-detail-scroll">
-              <div className="task-detail-column">
-                <ScheduleWarningsNotice warnings={detailWarnings} projects={projects} />
-                {!task ? (
-                  <p role="status" className="task-conversation-pending">
-                    {t("operations.schedules.reading")}
-                  </p>
-                ) : (
-                  <>
-                    <section className="task-detail-hero">
-                      <div className="task-detail-title-row">
-                        <h2 className="task-detail-title">{task.title}</h2>
-                        {detailState && (
-                          <span
-                            className="task-status-pill"
-                            data-tone={taskStateTone(detailState.kind)}
-                            role="status"
-                          >
-                            <span className="task-status-dot" aria-hidden="true" />
-                            <span>{scheduledTaskStateLabel(detailState, t)}</span>
-                          </span>
-                        )}
-                      </div>
-                      <div className="task-detail-meta-row">
-                        <span className="task-meta-pill">
-                          {task.scopeKind === "global_internal" ? (
-                            <Globe size={12} aria-hidden="true" />
-                          ) : (
-                            <Folder size={12} aria-hidden="true" />
-                          )}
-                          <span>
-                            {task.scopeKind === "global_internal"
-                              ? t("operations.schedules.globalShort")
-                              : (taskProject?.name ?? task.projectId)}
-                          </span>
-                        </span>
-                        <span className="task-meta-pill">
-                          <Clock size={12} aria-hidden="true" />
-                          <span>{describeSchedule(task, t)}</span>
-                        </span>
-                        {nextRunText && (
-                          <span className="task-meta-pill">
-                            <CalendarClock size={12} aria-hidden="true" />
-                            <span>{t("operations.schedules.next", { time: nextRunText })}</span>
-                          </span>
-                        )}
-                        {!nextRunText && lastRunText && (
-                          <span className="task-meta-pill">
-                            <CalendarClock size={12} aria-hidden="true" />
-                            <span>{t("operations.schedules.lastRun", { time: lastRunText })}</span>
-                          </span>
-                        )}
-                      </div>
-                      {task.deleteRequested && (
-                        <p role="status" className="task-meta-cached">
-                          {t("operations.schedules.deleting")}
-                        </p>
-                      )}
-                    </section>
+              </header>
 
-                    <section
-                      className="task-inspector-card"
-                      aria-label={t("operations.schedules.instructionTitle")}
-                    >
-                      <div className="task-inspector-card-header">
-                        <h3 className="task-inspector-card-title">
-                          {t("operations.schedules.instructionTitle")}
-                        </h3>
-                        <CopyButton
-                          text={objectiveText}
-                          labels={{
-                            copy: t("operations.schedules.copyObjective"),
-                            copied: t("recovery.copied"),
-                            failed: t("content.copyFailed"),
-                          }}
-                        />
-                      </div>
-                      <div className="task-inspector-card-body">
-                        <p
-                          className="task-prompt-text"
-                          data-clamped={isLongPrompt && !promptExpanded ? "true" : undefined}
+              <div className="task-detail-scroll">
+                <div className="task-detail-inner">
+                  <ScheduleWarningsNotice warnings={detailWarnings} projects={projects} />
+                  {!task ? (
+                    <p role="status" className="task-conversation-pending">
+                      {t("operations.schedules.reading")}
+                    </p>
+                  ) : (
+                    <>
+                      {showBudgetNotice && usage && (
+                        <div
+                          className="task-calm-notice"
+                          role="status"
+                          data-testid="task-budget-notice"
                         >
-                          {objectiveText}
-                        </p>
-                        {isLongPrompt && (
-                          <div className="task-prompt-toggle">
+                          <div className="task-calm-notice-left">
+                            <span className="task-calm-notice-icon" aria-hidden="true">
+                              <Info size={14} />
+                            </span>
+                            <span>
+                              {t("operations.schedules.budgetAutoPausedNotice", {
+                                used: formatCompactTokens(usage.used),
+                                budget: formatCompactTokens(usage.budget),
+                              })}
+                            </span>
+                          </div>
+                          {!readOnly && !task.deleteRequested && (
                             <Button
+                              type="button"
                               variant="ghost"
                               size="xs"
-                              onClick={() => setPromptExpanded((value) => !value)}
+                              disabled={!connected || busy}
+                              data-testid="task-budget-notice-action"
+                              onClick={() => setDraft({ text: "", task, openAdvanced: true })}
                             >
-                              {t(
-                                promptExpanded
-                                  ? "operations.schedules.collapseInstruction"
-                                  : "operations.schedules.expandInstruction",
-                              )}
+                              {t("operations.schedules.adjustBudget")}
                             </Button>
-                          </div>
-                        )}
-                      </div>
-                    </section>
-
-                    {usage && (
-                      <section
-                        className="task-inspector-card"
-                        data-testid="task-usage-card"
-                        aria-label={t("common.schedules.usageDetails")}
-                      >
-                        <div className="task-inspector-card-header">
-                          <h3 className="task-inspector-card-title">
-                            {t("common.schedules.usageDetails")}
-                          </h3>
-                          <div className="task-usage-summary">
-                            {usage.overBudget && (
-                              <span className="task-status-pill" data-tone="danger">
-                                <span className="task-status-dot" aria-hidden="true" />
-                                <span>{t("operations.schedules.overBudget")}</span>
-                              </span>
-                            )}
-                            <TitleTooltip
-                              title={
-                                usage.budget > 0
-                                  ? `${formatExactTokens(usage.used, locale)} / ${formatExactTokens(usage.budget, locale)} tokens`
-                                  : `${formatExactTokens(usage.used, locale)} tokens`
-                              }
-                            >
-                              <span className="task-usage-numbers">
-                                {usage.budget > 0
-                                  ? `${formatCompactTokens(usage.used)} / ${formatCompactTokens(usage.budget)}`
-                                  : `${formatCompactTokens(usage.used)} tokens`}
-                              </span>
-                            </TitleTooltip>
-                          </div>
+                          )}
                         </div>
-                        {usage.budget > 0 && (
-                          <div className="task-inspector-card-body">
-                            <div
-                              className="task-usage-track"
-                              role="progressbar"
-                              aria-label={t("common.schedules.usageDetails")}
-                              aria-valuemin={0}
-                              aria-valuemax={usage.budget}
-                              aria-valuenow={Math.min(usage.used, usage.budget)}
-                              aria-valuetext={`${formatCompactTokens(usage.used)} / ${formatCompactTokens(usage.budget)}`}
-                            >
-                              <div
-                                className="task-usage-fill"
-                                data-tone={usage.tone}
-                                style={{ width: `${usage.percent}%` }}
-                              />
-                            </div>
-                            <p className="task-usage-caption" data-tone={usage.tone}>
-                              {usage.exhausted || task.remainingBudget === 0
-                                ? t("operations.schedules.budgetExhausted")
-                                : t("operations.schedules.budgetRemaining", {
-                                    remaining: formatCompactTokens(
-                                      Math.max(0, usage.budget - usage.used),
-                                    ),
-                                  })}
-                            </p>
-                          </div>
-                        )}
-                      </section>
-                    )}
+                      )}
 
-                    <section
-                      className="task-inspector-card"
-                      aria-label={t("operations.runHistory")}
-                    >
-                      <div className="task-inspector-card-header">
-                        <h3 className="task-inspector-card-title">
-                          <span>{t("operations.runHistory")}</span>
-                          <span className="scheduled-group-count">{task.runs.length}</span>
-                        </h3>
-                      </div>
-                      <RunHistory task={task} connected={connected} onOpenThread={onOpenThread} />
-                    </section>
-                  </>
-                )}
+                      {runsDescending.length > 0 ? (
+                        <>
+                          <div className="task-last-run-block">
+                            {lastRunText && (
+                              <div className="task-last-run-meta">
+                                {t("operations.schedules.lastRunAt", { time: lastRunText })}
+                              </div>
+                            )}
+                            {latestThreadRun && !isGlobal && (
+                              <div className="task-open-chat-wrap">
+                                <Button
+                                  type="button"
+                                  variant="ghost-subtle"
+                                  size="sm"
+                                  disabled={!connected}
+                                  data-testid="task-open-latest-thread"
+                                  onClick={() =>
+                                    onOpenThread(task.projectId, latestThreadRun.threadId)
+                                  }
+                                >
+                                  {t("operations.schedules.openChat")}
+                                  <ArrowUpRight size={14} aria-hidden="true" />
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+
+                          <section
+                            className="task-runs-section"
+                            aria-label={t("operations.runHistory")}
+                          >
+                            <div className="task-section-row">
+                              <h3 className="task-section-label">
+                                <span>{t("operations.runHistory")}</span>
+                                <span className="task-section-count">{runsDescending.length}</span>
+                              </h3>
+                            </div>
+                            <RunHistory
+                              task={task}
+                              connected={connected}
+                              onOpenThread={onOpenThread}
+                            />
+                          </section>
+                        </>
+                      ) : (
+                        <p className="task-runs-empty">{t("operations.schedules.noRuns")}</p>
+                      )}
+
+                      {objectiveText && (
+                        <section
+                          className="task-instruction-disclosure"
+                          aria-label={t("operations.schedules.instructionTitle")}
+                        >
+                          <div className="task-section-row">
+                            <div className="task-disclosure-trigger-wrap">
+                              <Button
+                                type="button"
+                                variant="ghost-subtle"
+                                size="sm"
+                                aria-expanded={promptExpanded}
+                                data-testid="task-instruction-toggle"
+                                onClick={() => setPromptExpanded((value) => !value)}
+                              >
+                                {t("operations.schedules.viewInstruction")}
+                                {promptExpanded ? (
+                                  <ChevronUp size={14} aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown size={14} aria-hidden="true" />
+                                )}
+                              </Button>
+                            </div>
+                            {promptExpanded && (
+                              <CopyButton
+                                text={objectiveText}
+                                labels={{
+                                  copy: t("operations.schedules.copyObjective"),
+                                  copied: t("recovery.copied"),
+                                  failed: t("content.copyFailed"),
+                                }}
+                              />
+                            )}
+                          </div>
+                          {promptExpanded && (
+                            <p
+                              className="task-instruction-prose"
+                              data-testid="task-instruction-prose"
+                            >
+                              {renderInstructionProse(objectiveText)}
+                            </p>
+                          )}
+                        </section>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          </main>
-        )}
+            </main>
+          )}
+        </div>
       </ScheduledWorkspace>
       <ConfirmDialog
         open={confirmDelete && !!task}
@@ -486,6 +531,7 @@ export function TaskCenterWorkspace({
           task={draft.task}
           projects={projects}
           initialObjective={draft.text}
+          initialAdvancedOpen={draft.openAdvanced}
           action={action}
           onClose={() => setDraft(undefined)}
           onSubmit={async (values) => {
@@ -493,7 +539,7 @@ export function TaskCenterWorkspace({
             await mutate(
               draft.task ? "edit" : "create",
               {
-                title: scheduleTitle(draft.task?.title, values.objective),
+                title: scheduleTitle(values.title ?? draft.task?.title, values.objective),
                 objective: values.objective,
                 ...(values.scheduleV2 ? { schedule: values.scheduleV2 } : {}),
                 ...(draft.task

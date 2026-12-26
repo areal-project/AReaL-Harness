@@ -6,6 +6,11 @@ import {
   scheduleTarget,
   scheduleTitle,
 } from "./task-center/scheduleClient.js";
+import {
+  budgetUsageState,
+  displayTaskTitle,
+  formatCompactTokens,
+} from "./task-center/taskPresentation.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
@@ -22,6 +27,7 @@ import {
   SelectValue,
   Textarea,
 } from "@areal/ui-web";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
@@ -49,6 +55,7 @@ const weekdayIds: MessageId[] = [
 /** 创建与编辑共用的表单值；model 为 null 表示跟随当前默认模型。 */
 export type ScheduledTaskValues = {
   projectId?: string;
+  title?: string;
   objective: string;
   scheduleV2?: NonNullable<ReturnType<typeof scheduleIntent>>;
   delivery?: "thread" | "newThread";
@@ -61,14 +68,15 @@ export function ScheduledTaskDialog({
   task,
   projects,
   initialObjective = "",
+  initialAdvancedOpen = false,
   initialError,
   onClose,
   onSubmit,
 }: {
   task?: Data;
-
   projects: Data[];
   initialObjective?: string;
+  initialAdvancedOpen?: boolean;
   initialError?: UiMessageError;
   action: Action;
   onClose: () => void;
@@ -77,19 +85,32 @@ export function ScheduledTaskDialog({
   const { t } = useI18n();
   const editing = !!task;
   const [projectId, setProjectId] = useState<string>(task?.projectId ?? "global_internal");
+  const initialTitle = editing ? displayTaskTitle(task) : "";
+  const [title, setTitle] = useState<string>(initialTitle);
   const [form, setForm] = useState<ScheduleForm>(() =>
     task
       ? scheduleForm(task)
       : { ...scheduleForm({}), objective: initialObjective, repeat: "daily" },
   );
   const [initialForm] = useState(form);
+  const [advancedOpen, setAdvancedOpen] = useState(initialAdvancedOpen);
   const [saving, setSaving] = useState(false),
     [error, setError] = useState(() => (initialError ? currentErrorText(initialError) : ""));
   const set = (patch: Partial<ScheduleForm>) => setForm((value) => ({ ...value, ...patch }));
   const needsTime = form.repeat === "daily" || form.repeat === "weekly";
   const missingTime = needsTime && !form.time;
+  const isDirty = editing
+    ? title.trim() !== initialTitle.trim() ||
+      form.objective.trim() !== initialForm.objective.trim() ||
+      scheduleChanged(initialForm, form)
+    : form.objective.trim().length > 0;
+  const usage = task ? budgetUsageState(task.tokensUsed, task.tokenBudget) : undefined;
+  const hasUsageFacts = Boolean(usage && (usage.budget > 0 || usage.used > 0));
+  const hasMaxTurns = typeof task?.maxTurns === "number" && task.maxTurns > 0;
+
   const save = async () => {
     const objective = form.objective.trim();
+    const trimmedTitle = title.trim();
     const scheduleV2 =
       editing && !scheduleChanged(initialForm, form) ? undefined : scheduleIntent(form, task ?? {});
     if (!objective || scheduleV2 === null) {
@@ -105,6 +126,7 @@ export function ScheduledTaskDialog({
       await onSubmit(
         {
           projectId: target ? scheduleProjectId(target) : "global_internal",
+          ...(trimmedTitle ? { title: trimmedTitle } : {}),
           objective,
           scheduleV2,
         },
@@ -131,62 +153,55 @@ export function ScheduledTaskDialog({
     ["weekly", "operations.schedules.repeatWeekly"],
     ["once", "operations.schedules.repeatOnce"],
   ];
+  const projectLabelText =
+    projects.find((p) => p.id === projectId)?.name ?? t("operations.schedules.global");
+
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent size="md" data-scheduled-edit={task?.id ?? "new"}>
-        <div className="scheduled-edit grid gap-field">
+        <div className="scheduled-edit-shell">
           <DialogTitle>
             {t(editing ? "operations.schedules.editTitle" : "operations.schedules.newLabel")}
           </DialogTitle>
-          <div className="scheduled-edit-field">
-            <span id="scheduled-edit-scope-label" className="scheduled-edit-label">
-              {t("operations.schedules.scope")}
-            </span>
-            <Select
-              value={projectId}
-              disabled={editing || saving}
-              onValueChange={(value) => value && setProjectId(value)}
+
+          <div className="scheduled-edit-body">
+            {editing && (
+              <div className="scheduled-edit-field">
+                <Input
+                  id="scheduled-edit-title"
+                  aria-label={t("operations.schedules.name")}
+                  placeholder={t("operations.schedules.namePlaceholder")}
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="scheduled-edit-field">
+              <Textarea
+                id="scheduled-edit-objective"
+                aria-label={t("operations.schedules.objective")}
+                placeholder={t("operations.schedules.objectivePlaceholder")}
+                value={form.objective}
+                rows={5}
+                autoFocus={!editing}
+                onChange={(event) => set({ objective: event.target.value })}
+              />
+            </div>
+
+            <div
+              className="scheduled-edit-group"
+              aria-label={t("operations.schedules.scheduleSection")}
             >
-              <SelectTrigger
-                aria-labelledby="scheduled-edit-scope-label"
-                aria-label={t("operations.schedules.scope")}
-              >
-                <SelectValue>
-                  {(id: string) =>
-                    projects.find((p) => p.id === id)?.name ?? t("operations.schedules.global")
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="global_internal">{t("operations.schedules.global")}</SelectItem>
-                {projects.filter(scheduleTarget).map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name ?? p.root}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="scheduled-edit-field">
-            <label htmlFor="scheduled-edit-objective" className="scheduled-edit-label">
-              {t("operations.schedules.objective")}
-            </label>
-            <Textarea
-              id="scheduled-edit-objective"
-              aria-label={t("operations.schedules.objective")}
-              placeholder={t("operations.schedules.objectivePlaceholder")}
-              value={form.objective}
-              rows={5}
-              autoFocus={!editing}
-              onChange={(event) => set({ objective: event.target.value })}
-            />
-          </div>
-          <div className="scheduled-edit-field">
-            <span className="scheduled-edit-label">
-              {t("operations.schedules.scheduleSection")}
-            </span>
-            <div className="scheduled-edit-group">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+              {editing && (
+                <div className="scheduled-edit-row">
+                  <span>{t("operations.schedules.trigger")}</span>
+                  <span className="scheduled-edit-row-value">
+                    {t("operations.schedules.triggerSchedule")}
+                  </span>
+                </div>
+              )}
+              <div className="scheduled-edit-row">
                 <span id="scheduled-edit-repeat">{t("operations.schedules.repeat")}</span>
                 <Select
                   value={form.repeat}
@@ -209,9 +224,9 @@ export function ScheduledTaskDialog({
                 </Select>
               </div>
               {form.repeat === "interval" && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                <div className="scheduled-edit-row">
                   <span id="scheduled-edit-every">{t("operations.schedules.every")}</span>
-                  <span className="flex flex-wrap items-center gap-1">
+                  <span className="scheduled-edit-inline-controls">
                     <Input
                       id="scheduled-edit-every-count"
                       className="w-20"
@@ -248,12 +263,12 @@ export function ScheduledTaskDialog({
               )}
               {form.repeat === "weekly" && (
                 <div
-                  className="flex flex-wrap items-center justify-between gap-2 text-ui-sm"
+                  className="scheduled-edit-row"
                   role="group"
                   aria-label={t("operations.schedules.onDays")}
                 >
                   <span>{t("operations.schedules.onDays")}</span>
-                  <span className="flex flex-wrap items-center gap-1">
+                  <span className="scheduled-edit-inline-controls">
                     {weekdayIds.map((id, index) => {
                       const day = index + 1;
                       const on = form.weekdays.includes(day);
@@ -280,10 +295,11 @@ export function ScheduledTaskDialog({
                 </div>
               )}
               {needsTime && (
-                <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                <label className="scheduled-edit-row">
                   <span>{t("operations.schedules.at")}</span>
                   <Input
                     id="scheduled-edit-time"
+                    className="w-auto shrink-0"
                     type="time"
                     required
                     aria-invalid={missingTime}
@@ -299,10 +315,11 @@ export function ScheduledTaskDialog({
                 </p>
               )}
               {form.repeat === "once" && (
-                <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                <label className="scheduled-edit-row">
                   <span>{t("operations.schedules.date")}</span>
                   <Input
                     id="scheduled-edit-at"
+                    className="w-auto shrink-0"
                     type="datetime-local"
                     value={form.at}
                     onChange={(event) => set({ at: event.target.value })}
@@ -310,12 +327,116 @@ export function ScheduledTaskDialog({
                 </label>
               )}
             </div>
+
+            <div className="scheduled-edit-advanced-toggle">
+              <Button
+                type="button"
+                variant="ghost-subtle"
+                size="sm"
+                aria-expanded={advancedOpen}
+                data-testid="scheduled-edit-advanced-toggle"
+                onClick={() => setAdvancedOpen((value) => !value)}
+              >
+                {t("operations.schedules.advancedSettings")}
+                {advancedOpen ? (
+                  <ChevronUp size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={14} aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+
+            {advancedOpen && (
+              <div
+                className="scheduled-edit-advanced-stack"
+                data-testid="scheduled-edit-advanced-panel"
+              >
+                {!editing && (
+                  <div className="scheduled-edit-field">
+                    <label htmlFor="scheduled-create-title" className="scheduled-edit-label">
+                      {t("operations.schedules.name")}
+                    </label>
+                    <Input
+                      id="scheduled-create-title"
+                      aria-label={t("operations.schedules.name")}
+                      placeholder={t("operations.schedules.namePlaceholder")}
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                    />
+                  </div>
+                )}
+
+                <div className="scheduled-edit-row-card">
+                  <span id="scheduled-edit-scope-label">{t("operations.schedules.scope")}</span>
+                  {editing ? (
+                    <span className="scheduled-edit-row-value">{projectLabelText}</span>
+                  ) : (
+                    <Select
+                      value={projectId}
+                      disabled={saving}
+                      onValueChange={(value) => value && setProjectId(value)}
+                    >
+                      <SelectTrigger
+                        aria-labelledby="scheduled-edit-scope-label"
+                        aria-label={t("operations.schedules.scope")}
+                      >
+                        <SelectValue>
+                          {(id: string) =>
+                            projects.find((p) => p.id === id)?.name ??
+                            t("operations.schedules.global")
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="global_internal">
+                          {t("operations.schedules.global")}
+                        </SelectItem>
+                        {projects.filter(scheduleTarget).map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.name ?? p.root}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+
+                {editing && hasUsageFacts && usage && (
+                  <div className="scheduled-edit-row-card" data-testid="scheduled-edit-budget-row">
+                    <span>{t("operations.schedules.tokenUsage")}</span>
+                    <span className="scheduled-edit-row-value">
+                      {usage.budget > 0
+                        ? `${formatCompactTokens(usage.used)} / ${formatCompactTokens(usage.budget)}`
+                        : `${formatCompactTokens(usage.used)} tokens`}
+                    </span>
+                  </div>
+                )}
+
+                {editing &&
+                  usage &&
+                  usage.budget > 0 &&
+                  (usage.overBudget || usage.exhausted || task?.remainingBudget === 0) && (
+                    <p className="scheduled-edit-hint" role="status">
+                      {t("operations.schedules.budgetReadOnlyNote")}
+                    </p>
+                  )}
+
+                {editing && hasMaxTurns && (
+                  <div className="scheduled-edit-row-card">
+                    <span>{t("operations.schedules.maxTurns")}</span>
+                    <span className="scheduled-edit-row-value">{task?.maxTurns}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {error && (
+              <p role="alert" className="scheduled-edit-error">
+                {error}
+              </p>
+            )}
           </div>
-          {error && (
-            <p role="alert" className="scheduled-edit-error">
-              {error}
-            </p>
-          )}
+
           <DialogFooter>
             <Button variant="outline" shape="pill" disabled={saving} onClick={onClose}>
               {t("operations.schedules.cancelEdit")}
@@ -323,7 +444,8 @@ export function ScheduledTaskDialog({
             <Button
               shape="pill"
               variant="default"
-              disabled={saving || missingTime || !form.objective.trim()}
+              disabled={saving || missingTime || !form.objective.trim() || !isDirty}
+              data-testid="scheduled-edit-submit"
               onClick={() => void save()}
             >
               {saving
@@ -365,14 +487,21 @@ export function ScheduledTaskEditDialog({
       action={action}
       onClose={onClose}
       onSubmit={async (values) => {
-        if (values.objective === (base.objective ?? "").trim() && !values.scheduleV2) return;
+        const titleChanged =
+          values.title != null && values.title.trim() !== String(base.title ?? "").trim();
+        if (
+          !titleChanged &&
+          values.objective === (base.objective ?? "").trim() &&
+          !values.scheduleV2
+        )
+          return;
         const target = { taskId: base.id };
         try {
           const result = await scheduleMutation(schedules, "edit", {
             ...target,
             requestId: crypto.randomUUID(),
             expectedRevision: base.revision,
-            title: scheduleTitle(base.title, values.objective),
+            title: scheduleTitle(values.title ?? base.title, values.objective),
             objective: values.objective,
             ...(values.scheduleV2 ? { schedule: values.scheduleV2 } : {}),
           });

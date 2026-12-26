@@ -6,17 +6,42 @@
   min-height: 0;
   min-width: 0;
 }
+.task-master-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.task-master-detail[data-split="true"] {
+  grid-template-columns: 380px minmax(0, 1fr);
+}
+@container (max-width: 1120px) {
+  .task-master-detail[data-split="true"] {
+    grid-template-columns: 296px minmax(0, 1fr);
+  }
+}
+@container (max-width: 680px) {
+  .task-master-detail[data-split="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-master-detail[data-split="true"] .task-center-list {
+    display: none;
+  }
+}
 .task-center-list {
   flex: 1;
   min-height: 0;
   min-width: 0;
   width: 100%;
-  max-width: calc(var(--reading-width) + var(--spacing-8));
-  margin-inline: auto;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-field);
-  padding: var(--spacing-section) var(--spacing-section) 0;
+  padding: var(--spacing-section) var(--spacing-8) 0;
+}
+.task-center-list[data-split="true"] {
+  padding: var(--spacing-field) var(--spacing-4) 0;
+  border-inline-end: var(--border-width-default) solid var(--color-border-hairline);
 }
 .task-center-list[hidden] {
   display: none;
@@ -35,7 +60,7 @@
   min-height: 0;
   position: relative;
 }
-.task-conversation > header:not(.task-detail-topbar) {
+.task-conversation > header:not(.task-inspector-header) {
   display: flex;
   align-items: center;
   gap: calc(var(--spacing-inline) * 3 / 2);
@@ -82,7 +107,31 @@
   margin: 0 auto;
   padding: var(--spacing-inline) var(--spacing-field);
 }
+.scheduled-edit-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  max-height: calc(100vh - var(--spacing-8) * 3);
+  min-height: 0;
+}
+.scheduled-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline-end: var(--spacing-1);
+}
+.scheduled-edit-body > * {
+  flex-shrink: 0;
+}
 .scheduled-edit-group > * {
   min-height: calc(var(--spacing-control-lg) + var(--spacing-inline));
   padding-block: var(--spacing-inline);
+}
+@container (max-width: 42rem) {
+  .task-center-list {
+    padding-inline: var(--spacing-4);
+  }
 }

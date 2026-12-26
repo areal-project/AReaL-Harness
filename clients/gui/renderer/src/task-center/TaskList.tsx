@@ -1,45 +1,43 @@
 import { projectLabels } from "../projectLabels.js";
 import {
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
   EmptyState,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-  Switch,
-  TitleTooltip,
 } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState, type RefObject } from "react";
 import { ownerRows, type OwnerRead, type projectCatalog } from "./catalogProjection.js";
 import {
+  budgetUsageState,
+  displayTaskTitle,
+  finished,
   projectLabel,
   taskKey,
-  finished,
   taskStatus,
-  formatRunStatus,
 } from "./taskPresentation.js";
 import { scheduledTaskState, describeSchedule, describeMoment } from "../scheduleText.js";
-import { ScheduledWorkspace, scheduledTaskStatus } from "../ScheduledTasks.js";
+import { scheduledTaskStatus } from "../ScheduledTasks.js";
 import { scheduleZone } from "../TaskRunConversations.js";
 import { TaskCatalogNotice } from "../TaskCatalogNotice.js";
 import { ScheduleWarningsNotice } from "./ScheduleWarningsNotice.js";
-import { Clock, Folder, Globe, Play, Plus, Search, X } from "lucide-react";
+import { ListFilter, Plus, Search, X } from "lucide-react";
 import { useTaskReadOnly } from "../PlatformReadContext.js";
 import { ScheduleTemplates, type CreationViewState } from "./ScheduleCreationView.js";
 
-const ACTIVE_RUN_STATUSES = [
-  "pending",
-  "held",
-  "running",
-  "dispatching",
-  "cancelling",
-  "unknown_live",
-];
+type StatusFilter = "all" | "enabled" | "paused";
 
 export function TaskList({
-  hidden,
+  hidden = false,
+  split = false,
   newTaskButton,
   connected,
   beginCreate,
@@ -51,12 +49,10 @@ export function TaskList({
   warnings = [],
   selected,
   onSelect,
-  onTogglePause,
-  onRunNow,
-  busyTaskId,
   refresh,
 }: {
-  hidden: boolean;
+  hidden?: boolean;
+  split?: boolean;
   newTaskButton: RefObject<HTMLButtonElement | null>;
   connected: boolean;
   beginCreate: CreationViewState["beginCreate"];
@@ -82,13 +78,98 @@ export function TaskList({
     projectTitles,
   );
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const query = search.trim().toLowerCase();
   const scheduledRows = listed.filter((row) => row.mode === "scheduled");
+
+  const rowFacts = (row: Data) => {
+    const owner = projects.find((project) => project.id === row.projectId);
+    const read = catalog[row.projectId];
+    const published =
+      ownerRows(read)?.source === "published" ||
+      (owner?.state?.connected === false && read?.status !== "error");
+    const cached = (!row.scopeKind && published) || !connected || read?.status === "error";
+    const state = scheduledTaskState(row, owner, t);
+    const isFinished = row.cancelled || finished(row);
+    const pausedGroupRow = row.paused && !isFinished;
+    const usage = budgetUsageState(row.tokensUsed, row.tokenBudget);
+    const overBudget = usage.overBudget || usage.exhausted || row.remainingBudget === 0;
+    const scheduleLabel = describeSchedule(row, t);
+    const cadence =
+      row.deletedAt != null
+        ? scheduledTaskStatus(row, t)
+        : state.kind === "attention"
+          ? `${t("operations.schedules.attention")} · ${state.reason}`
+          : pausedGroupRow
+            ? scheduleLabel
+            : state.kind === "finished"
+              ? taskStatus(row, t)
+              : row.nextRunAt != null
+                ? `${describeMoment(row.nextRunAt, t, scheduleZone(row))} · ${scheduleLabel}`
+                : taskStatus(row, t);
+    const lastRun = row.latestRun ?? row.runs?.at(-1);
+    const hasRecord = lastRun?.status || lastRun?.startedAt != null || lastRun?.completedAt != null;
+    const isGlobal = row.scopeKind === "global_internal";
+    const fullScope = isGlobal
+      ? t("operations.schedules.global")
+      : owner && !owner.projectless
+        ? labels.get(owner.id)
+        : undefined;
+    const workspaceMissing =
+      (row.executionWorkspaceAvailable ?? owner?.workspaceAvailable) === false;
+    const description = [
+      fullScope,
+      row.importBlocked || (row.healthState && row.healthState !== "healthy")
+        ? t("operations.schedules.attention")
+        : null,
+      workspaceMissing ? t("operations.schedules.workspaceMissing") : cadence,
+      cached && (hasRecord || published) && t("operations.schedules.cached"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    const nextMoment =
+      !row.paused && !isFinished && row.nextRunAt != null
+        ? describeMoment(row.nextRunAt, t, scheduleZone(row))
+        : "";
+    const nextRunDisplay =
+      row.deletedAt != null
+        ? scheduledTaskStatus(row, t)
+        : isFinished
+          ? t("operations.schedules.finishedGroup")
+          : row.paused
+            ? overBudget
+              ? t("operations.schedules.pausedOverBudget")
+              : t("operations.schedules.paused")
+            : nextMoment || taskStatus(row, t);
+    const mutedNext = Boolean(row.paused || isFinished || row.deletedAt != null);
+
+    return {
+      title: displayTaskTitle(row),
+      cadence: scheduleLabel,
+      nextRunDisplay,
+      mutedNext,
+      description,
+      fullScope: fullScope ?? "",
+      isFinished,
+    };
+  };
+
   const visibleRows = scheduledRows.filter((row) => {
+    const isFinished = row.cancelled || finished(row);
+    if (statusFilter === "enabled" && (row.paused || isFinished)) return false;
+    if (statusFilter === "paused" && (!row.paused || isFinished)) return false;
     if (!query) return true;
-    const text = `${row.title ?? ""} ${row.objectivePreview ?? row.objective ?? ""}`.toLowerCase();
+    const owner = projects.find((project) => project.id === row.projectId);
+    const scopeName =
+      row.scopeKind === "global_internal"
+        ? t("operations.schedules.globalShort")
+        : ((owner && !owner.projectless ? labels.get(owner.id) : owner?.name) ?? "");
+    const text =
+      `${row.title ?? ""} ${row.objectivePreview ?? row.objective ?? ""} ${scopeName} ${describeSchedule(row, t)}`.toLowerCase();
     return text.includes(query);
   });
+
   const incompleteRead = projects.some(({ id }) => {
     const read = catalog[id];
     return (
@@ -104,144 +185,127 @@ export function TaskList({
     !loading &&
     !moreAvailable &&
     !listed.length &&
-    !search;
+    !search &&
+    statusFilter === "all";
 
-  const rowFacts = (row: Data) => {
-    const owner = projects.find((project) => project.id === row.projectId);
-    const read = catalog[row.projectId];
-    const published =
-      ownerRows(read)?.source === "published" ||
-      (owner?.state?.connected === false && read?.status !== "error");
-    const cached = (!row.scopeKind && published) || !connected || read?.status === "error";
-    const state = scheduledTaskState(row, owner, t);
-    const isFinished = row.cancelled || finished(row);
-    const pausedGroupRow = row.paused && !isFinished;
-    const cadence =
-      row.deletedAt != null
-        ? scheduledTaskStatus(row, t)
-        : state.kind === "attention"
-          ? `${t("operations.schedules.attention")} · ${state.reason}`
-          : pausedGroupRow
-            ? describeSchedule(row, t)
-            : state.kind === "finished"
-              ? taskStatus(row, t)
-              : row.nextRunAt != null
-                ? `${describeMoment(row.nextRunAt, t, scheduleZone(row))} · ${describeSchedule(row, t)}`
-                : taskStatus(row, t);
-    const lastRun = row.latestRun ?? row.runs?.at(-1);
-    const hasRecord = lastRun?.status || lastRun?.startedAt != null || lastRun?.completedAt != null;
-    const isGlobal = row.scopeKind === "global_internal";
-    const fullScope = isGlobal
-      ? t("operations.schedules.global")
-      : owner && !owner.projectless
-        ? labels.get(owner.id)
-        : undefined;
-    const shortScope = isGlobal ? t("operations.schedules.globalShort") : fullScope;
-    const needsAttention =
-      row.importBlocked ||
-      (row.healthState && row.healthState !== "healthy") ||
-      state.kind === "attention";
-    const workspaceMissing =
-      (row.executionWorkspaceAvailable ?? owner?.workspaceAvailable) === false;
-    const description = [
-      fullScope,
-      row.importBlocked || (row.healthState && row.healthState !== "healthy")
-        ? t("operations.schedules.attention")
-        : null,
-      workspaceMissing ? t("operations.schedules.workspaceMissing") : cadence,
-      cached && (hasRecord || published) && t("operations.schedules.cached"),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    const hasActiveRun = (Array.isArray(row.runs) ? row.runs : []).some((run: Data) =>
-      ACTIVE_RUN_STATUSES.includes(run.status),
-    );
-    const statusBadge = needsAttention
-      ? {
-          label: workspaceMissing
-            ? t("operations.schedules.workspaceMissing")
-            : t("operations.schedules.attention"),
-          tone: "warning" as const,
-        }
-      : lastRun?.status
-        ? formatRunStatus(lastRun.status, t)
-        : null;
-    return {
-      state,
-      isFinished,
-      isGlobal,
-      shortScope,
-      cadence: describeSchedule(row, t),
-      nextMoment:
-        !row.paused && !isFinished && row.nextRunAt != null
-          ? describeMoment(row.nextRunAt, t, scheduleZone(row))
-          : "",
-      cached: cached && (hasRecord || published),
-      description,
-      statusBadge,
-      hasActiveRun,
-    };
-  };
+  const filterControl = scheduledRows.length > 0 && (
+    <div className="task-filter-anchor">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost-subtle"
+              aria-label={t("operations.schedules.filterTasks")}
+              title={t("operations.schedules.filterTasks")}
+              data-testid="task-list-filter-trigger"
+            />
+          }
+        >
+          <ListFilter size={15} aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align={split ? "start" : "end"}>
+          <DropdownMenuRadioGroup
+            value={statusFilter}
+            onValueChange={(value) => setStatusFilter(value as StatusFilter)}
+          >
+            <DropdownMenuRadioItem value="all">
+              {t("operations.schedules.filterAll")}
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="enabled">
+              {t("operations.schedules.filterEnabled")}
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="paused">
+              {t("operations.schedules.filterPaused")}
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {statusFilter !== "all" && <span className="task-filter-dot" aria-hidden="true" />}
+    </div>
+  );
+
+  const searchControl = scheduledRows.length > 0 && (
+    <div className="task-list-search-box">
+      <InputGroup>
+        <InputGroupAddon align="inline-start">
+          <Search size={14} aria-hidden="true" />
+        </InputGroupAddon>
+        <InputGroupInput
+          size="sm"
+          aria-label={t("operations.schedules.search")}
+          placeholder={t("operations.schedules.searchShort")}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setSearch("");
+          }}
+        />
+        {search && (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              size="icon-xs"
+              aria-label={t("operations.schedules.clearSearch")}
+              onClick={() => setSearch("")}
+            >
+              <X size={13} aria-hidden="true" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        )}
+      </InputGroup>
+    </div>
+  );
+
+  const addButton = !readOnly && (
+    <Button
+      ref={newTaskButton}
+      variant="default"
+      type="button"
+      size="sm"
+      shape="pill"
+      disabled={!connected || !catalogSupported}
+      data-testid="task-list-new-button"
+      onClick={() => void beginCreate()}
+    >
+      <Plus size={15} aria-hidden="true" />
+      {t("operations.schedules.newShort")}
+    </Button>
+  );
 
   return (
-    <div data-testid="task-center-list" className="task-center-list" hidden={hidden}>
-      <header className="task-list-heading">
-        <div className="task-list-heading-title">
-          <h1>{t("operations.schedules.title")}</h1>
-          {scheduledRows.length > 0 && (
-            <span className="task-list-total-count" aria-hidden="true">
-              {scheduledRows.length}
-            </span>
-          )}
-        </div>
-        <div className="task-list-heading-controls">
-          {scheduledRows.length > 0 && (
-            <div className="task-list-search-box">
-              <InputGroup>
-                <InputGroupAddon align="inline-start">
-                  <Search size={14} aria-hidden="true" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  size="sm"
-                  aria-label={t("operations.schedules.search")}
-                  placeholder={t("operations.schedules.search")}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setSearch("");
-                  }}
-                />
-                {search && (
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton
-                      size="icon-xs"
-                      aria-label={t("operations.schedules.clearSearch")}
-                      onClick={() => setSearch("")}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                )}
-              </InputGroup>
+    <div
+      data-testid="task-center-list"
+      data-split={split ? "true" : "false"}
+      className="task-center-list"
+      hidden={hidden}
+    >
+      {split ? (
+        <header className="task-list-heading task-list-heading-split">
+          <div className="task-list-heading-split-top">
+            <h1>{t("operations.schedules.title")}</h1>
+            {addButton}
+          </div>
+          {(filterControl || searchControl) && (
+            <div className="task-list-heading-split-search">
+              {filterControl}
+              {searchControl}
             </div>
           )}
-          {!readOnly && (
-            <Button
-              ref={newTaskButton}
-              variant="default"
-              type="button"
-              size="sm"
-              shape="pill"
-              disabled={!connected || !catalogSupported}
-              onClick={() => void beginCreate()}
-            >
-              <Plus size={15} aria-hidden="true" />
-              {t("operations.schedules.newLabel")}
-            </Button>
-          )}
-        </div>
-      </header>
+        </header>
+      ) : (
+        <header className="task-list-heading task-list-heading-full">
+          <h1>{t("operations.schedules.title")}</h1>
+          <div className="task-list-heading-controls">
+            {filterControl}
+            {searchControl}
+            {addButton}
+          </div>
+        </header>
+      )}
+
       <ScheduleWarningsNotice warnings={warnings} projects={projects} />
+
       <div className="task-list-scroll">
         {connected && !catalogSupported && (
           <p role="status">{t("operations.schedules.backendUpdateRequired")}</p>
@@ -285,134 +349,96 @@ export function TaskList({
             {t("operations.schedules.retryCatalog")}
           </Button>
         )}
-        {(
-          [
-            [
-              t("operations.schedules.enabledGroup"),
-              (row: Data) => !row.paused && !row.cancelled && !finished(row),
-            ],
-            [
-              t("operations.schedules.pausedGroup"),
-              (row: Data) => row.paused && !row.cancelled && !finished(row),
-            ],
-            [
-              t("operations.schedules.finishedGroup"),
-              (row: Data) => row.cancelled || finished(row),
-            ],
-          ] as const
-        ).map(([label, matches]) => {
-          const rows = visibleRows.filter(matches);
-          return (
-            rows.length > 0 && (
-              <ScheduledWorkspace.Group key={label} label={label} count={rows.length}>
-                {rows.map((row) => {
-                  const facts = rowFacts(row);
-                  const displayTitle = row.title ?? row.objectivePreview ?? row.objective;
-                  const rowBusy = busyTaskId === row.id;
-                  const showControls = !readOnly && !facts.isFinished && !row.deleteRequested;
-                  const canRunNow =
-                    connected &&
-                    !rowBusy &&
-                    !facts.hasActiveRun &&
-                    !row.importBlocked &&
-                    row.remainingBudget !== 0;
-                  return (
-                    <ScheduledWorkspace.Item
-                      key={taskKey(row)}
+
+        {visibleRows.length > 0 && !split && (
+          <div className="task-table" data-testid="task-list-table">
+            <div className="task-table-head" aria-hidden="true">
+              <span>{t("operations.schedules.colTask")}</span>
+              <span>{t("operations.schedules.colNextRun")}</span>
+              <span>{t("operations.schedules.colSchedule")}</span>
+            </div>
+            <div className="task-table-body">
+              {visibleRows.map((row) => {
+                const facts = rowFacts(row);
+                const key = taskKey(row);
+                const isSelected = key === selected;
+                return (
+                  <div
+                    key={key}
+                    className="task-table-row"
+                    data-selected={isSelected ? "true" : "false"}
+                  >
+                    <Button
+                      type="button"
+                      variant="row"
+                      size="none"
                       data-task-id={row.id}
                       aria-label={t("operations.schedules.openLabel", {
-                        title: row.objectivePreview ?? row.objective,
+                        title: facts.title,
                       })}
-                      aria-pressed={taskKey(row) === selected}
+                      aria-description={facts.description}
+                      aria-pressed={isSelected}
+                      aria-current={isSelected ? "true" : undefined}
                       disabled={!connected}
-                      state={facts.state.kind}
-                      title={displayTitle}
-                      description={facts.description}
-                      chevron
-                      meta={
-                        <>
-                          {facts.shortScope && (
-                            <span className="task-meta-pill">
-                              {facts.isGlobal ? (
-                                <Globe size={11} aria-hidden="true" />
-                              ) : (
-                                <Folder size={11} aria-hidden="true" />
-                              )}
-                              <span>{facts.shortScope}</span>
-                            </span>
-                          )}
-                          <span className="task-meta-cadence">
-                            <Clock size={12} aria-hidden="true" />
-                            <span>
-                              {facts.nextMoment
-                                ? `${facts.cadence} · ${t("operations.schedules.nextShort", { time: facts.nextMoment })}`
-                                : facts.cadence}
-                            </span>
-                          </span>
-                          {facts.statusBadge && (
-                            <span className="task-status-pill" data-tone={facts.statusBadge.tone}>
-                              <span className="task-status-dot" aria-hidden="true" />
-                              <span>{facts.statusBadge.label}</span>
-                            </span>
-                          )}
-                          {facts.cached && (
-                            <span className="task-meta-cached">
-                              {t("operations.schedules.cached")}
-                            </span>
-                          )}
-                        </>
-                      }
-                      actions={
-                        showControls && (onRunNow || onTogglePause) ? (
-                          <>
-                            {onRunNow && (
-                              <TitleTooltip title={t("operations.runNow")}>
-                                <Button
-                                  type="button"
-                                  size="icon-sm"
-                                  variant="ghost-subtle"
-                                  disabled={!canRunNow}
-                                  aria-label={t("operations.schedules.runNowLabel", {
-                                    title: displayTitle,
-                                  })}
-                                  data-testid={`task-quick-run-${row.id}`}
-                                  onClick={() => onRunNow(row)}
-                                >
-                                  <Play size={14} aria-hidden="true" />
-                                </Button>
-                              </TitleTooltip>
-                            )}
-                            {onTogglePause && (
-                              <TitleTooltip
-                                title={t(
-                                  row.paused
-                                    ? "operations.schedules.enable"
-                                    : "operations.schedules.pause",
-                                )}
-                              >
-                                <Switch
-                                  size="sm"
-                                  checked={!row.paused}
-                                  disabled={!connected || rowBusy}
-                                  aria-label={t("operations.schedules.toggleLabel", {
-                                    title: displayTitle,
-                                  })}
-                                  data-testid={`task-quick-toggle-${row.id}`}
-                                  onCheckedChange={() => onTogglePause(row)}
-                                />
-                              </TitleTooltip>
-                            )}
-                          </>
-                        ) : undefined
-                      }
-                      onClick={(event) => onSelect(taskKey(row), event.currentTarget)}
-                    />
-                  );
-                })}
-              </ScheduledWorkspace.Group>
-            )
-          );
-        })}
+                      onClick={(event) => onSelect(key, event.currentTarget)}
+                    >
+                      <span className="task-table-row-grid">
+                        <span className="task-table-title">{facts.title}</span>
+                        <span
+                          className="task-table-cell"
+                          data-muted={facts.mutedNext ? "true" : undefined}
+                        >
+                          {facts.nextRunDisplay}
+                        </span>
+                        <span className="task-table-cell">{facts.cadence}</span>
+                      </span>
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {visibleRows.length > 0 && split && (
+          <div className="task-compact-list" data-testid="task-list-compact">
+            {visibleRows.map((row) => {
+              const facts = rowFacts(row);
+              const key = taskKey(row);
+              const isSelected = key === selected;
+              return (
+                <div
+                  key={key}
+                  className="task-compact-row"
+                  data-selected={isSelected ? "true" : "false"}
+                >
+                  <Button
+                    type="button"
+                    variant="row"
+                    size="none"
+                    data-task-id={row.id}
+                    aria-label={t("operations.schedules.openLabel", {
+                      title: facts.title,
+                    })}
+                    aria-description={facts.description}
+                    aria-pressed={isSelected}
+                    aria-current={isSelected ? "true" : undefined}
+                    disabled={!connected}
+                    onClick={(event) => onSelect(key, event.currentTarget)}
+                  >
+                    <span className="task-compact-row-inner">
+                      <span className="task-compact-title">{facts.title}</span>
+                      <span className="task-compact-sub">
+                        {facts.nextRunDisplay} · {facts.cadence}
+                      </span>
+                    </span>
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {showTemplates ? (
           <ScheduleTemplates
             title={
@@ -422,19 +448,26 @@ export function TaskList({
           />
         ) : (
           !visibleRows.length &&
-          (fresh || (search && !loading)) && (
+          (fresh || ((search || statusFilter !== "all") && !loading)) && (
             <EmptyState
               icon={<Search size={24} aria-hidden="true" />}
               title={
                 moreAvailable
                   ? t("operations.schedules.moreNoMatches")
-                  : listed.length || search
+                  : listed.length || search || statusFilter !== "all"
                     ? t("operations.schedules.noMatches")
                     : t("operations.schedules.catalogEmpty")
               }
               action={
-                search ? (
-                  <Button variant="outline" size="sm" onClick={() => setSearch("")}>
+                search || statusFilter !== "all" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearch("");
+                      setStatusFilter("all");
+                    }}
+                  >
                     {t("operations.schedules.clearSearch")}
                   </Button>
                 ) : undefined

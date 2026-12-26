@@ -4,9 +4,11 @@ import { catalogs } from "../i18n/messages.js";
 import type { Translate } from "../i18n/IntlProvider.js";
 import {
   budgetUsageState,
+  displayTaskTitle,
   finished,
   formatCompactTokens,
   formatExactTokens,
+  formatRunDuration,
   formatRunStatus,
   formatRunTimestamp,
   taskFolderName,
@@ -140,5 +142,27 @@ describe("Scheduled tasks presentation formatting", () => {
       overBudget: false,
       tone: "normal",
     });
+  });
+
+  it("derives concise readable task titles from legacy long prompts and formats run durations", () => {
+    expect(displayTaskTitle({ title: "每日代码审查" })).toBe("每日代码审查");
+    expect(
+      displayTaskTitle({
+        title:
+          "每天 review 当前项目工作区代码。范围为执行时当前分支过去 24 小时的提交，以及全部 staged、unstaged 和相关 untracked 源码改动。",
+      }),
+    ).toBe("每天 review 当前项目工作区代码");
+    const clamped = displayTaskTitle({
+      objective:
+        "这是一个没有标点断句的超长任务指令文本用来验证列表和检查器顶栏绝对不会倾倒十行全文出来破坏版面秩序以及超过五十六个字符时会优雅截断",
+    });
+    expect(clamped.endsWith("…")).toBe(true);
+    expect(clamped.length).toBeLessThanOrEqual(56);
+
+    expect(formatRunDuration(1000, 1042)).toBe("42s");
+    expect(formatRunDuration(1000, 1134)).toBe("2m 14s");
+    expect(formatRunDuration(1000, 4900)).toBe("1h 5m");
+    expect(formatRunDuration(1000, null)).toBe("");
+    expect(formatRunDuration(1000, 900)).toBe("");
   });
 });
