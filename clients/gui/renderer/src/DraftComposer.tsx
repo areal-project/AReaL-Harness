@@ -134,6 +134,7 @@ export function DraftComposer(props: DraftComposerProps) {
     firstError?: unknown;
     dispatchedFollowUpIds: Set<string>;
     threadId?: string;
+    outboxTransferred: boolean;
     targetKeyRef: { current: string | undefined };
   } | null>(null);
   const draftGenerationRef = useRef(0);
@@ -143,12 +144,33 @@ export function DraftComposer(props: DraftComposerProps) {
     context: ReturnType<typeof captureMessageContextForKey>;
     editingItem?: OutgoingDraft;
   } | null>(null);
+  const isPendingCreationDispatched = (requestId: string) => {
+    const loadedFrozen = readSubmissionIdentityJson<{
+      requestId?: unknown;
+      firstMessage?: unknown;
+    }>(`${key}:pending-create-request`);
+    const hadOneRttFirstMessage =
+      loadedFrozen.status === "ok" &&
+      loadedFrozen.value.requestId === requestId &&
+      loadedFrozen.value.firstMessage !== undefined;
+    return (
+      hadOneRttFirstMessage ||
+      listPipelinedPendingDrafts(key).some(
+        (row) => row.creationCommandId === requestId && row.id === requestId,
+      )
+    );
+  };
+  const resolveDraftTextKey = () => {
+    const pendingId = readPendingCreateId(key).requestId;
+    return pendingId && isPendingCreationDispatched(pendingId) ? nextDraftKey(key, pendingId) : key;
+  };
   const editor = useDraftEditor(
     props,
     key,
     !!unknown || corruptPendingCreate,
     busy && activeCreation?.worktree === true,
     busy,
+    resolveDraftTextKey,
   );
   const {
     t,
@@ -258,7 +280,6 @@ export function DraftComposer(props: DraftComposerProps) {
     if (composerDraftStorage.getItem(nextKey) !== null) {
       const restored = recoveredDraftText(nextKey, false);
       if (composerDraftStorage.setItem(key, restored)) composerDraftStorage.removeItem(nextKey);
-      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
     }
     failDraftsForCreation(key, requestId, reason);
     forgetCreationPipelined(requestId);
@@ -266,24 +287,89 @@ export function DraftComposer(props: DraftComposerProps) {
     safeRemoveItem(`${key}:pending-create-request`);
     safeRemoveItem(`${key}:pending-create-stop`);
     setUnknown(null);
+    const restoredText = composerDraftStorage.getItem(key) ?? "";
+    editor.setText(restoredText);
+    if (ownsSharedEditor()) {
+      api.current?.setText(restoredText, !api.current.isFocused());
+    }
+    window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
     setDraftError(reason);
   };
-  const finishRecoveredCreation = async (id: string, creationOutcome?: Data) => {
+  const finishRecoveredCreation = async (
+    id: string,
+    creationOutcome?: Data,
+    worktreeRecord?: Data,
+  ) => {
     if (!unknown || acceptedRecovery.current === unknown) return;
     const recoveredRequestId = unknown;
-    transferNewReviewComments(project.id, id);
-    acceptedRecovery.current = unknown;
-    const targetKey = `areal-gui:draft:${project.id}:${id}`;
-    const genBeforeAwait = draftGenerationRef.current;
     const nextKey = nextDraftKey(key, recoveredRequestId);
+    const recoveredTurnId =
+      typeof creationOutcome?.turnId === "string" && creationOutcome.turnId
+        ? creationOutcome.turnId
+        : typeof worktreeRecord?.turnId === "string" && worktreeRecord.turnId
+          ? worktreeRecord.turnId
+          : undefined;
     const loadedFrozen = readSubmissionIdentityJson<{
       requestId?: unknown;
       firstMessage?: unknown;
     }>(`${key}:pending-create-request`);
     const hadOneRttFirstMessage =
       (loadedFrozen.status === "ok" && loadedFrozen.value.firstMessage !== undefined) ||
-      (typeof creationOutcome?.turnId === "string" && creationOutcome.turnId.length > 0);
+      Boolean(recoveredTurnId);
     const stopOnAcceptance = safeReadString(`${key}:pending-create-stop`) === recoveredRequestId;
+    if (stopOnAcceptance && hadOneRttFirstMessage && !recoveredTurnId) {
+      // 已请求停止 1-RTT 建会但尚未对账出真实 turnId：保留恢复锁与停止标记，禁止跳过中断直接放行。
+      setCreationChecked(true);
+      setDraftError(t("worktree.unknown"));
+      return;
+    }
+    acceptedRecovery.current = recoveredRequestId;
+    if (stopOnAcceptance) {
+      void props
+        .action("queueEdit", {
+          projectId: project.id,
+          threadId: id,
+          operation: "pause",
+          requestId: crypto.randomUUID(),
+          expectedRevision: 0,
+        })
+        .catch((cause: unknown) => {
+          recordRendererError({
+            source: "session-observation",
+            scope: "draft.recoverStopCreation.queuePause",
+            cause,
+          });
+        });
+      if (recoveredTurnId) {
+        try {
+          await props.action("stop", {
+            projectId: project.id,
+            threadId: id,
+            turnId: recoveredTurnId,
+            requestId: crypto.randomUUID(),
+          });
+        } catch (cause) {
+          recordRendererError({
+            source: "session-observation",
+            scope: "draft.recoverStopCreation.interrupt",
+            cause,
+          });
+          acceptedRecovery.current = null;
+          if (mounted.current) {
+            setCreationChecked(true);
+            setDraftError(recoveryMessage(cause as RecoveryFailure));
+          }
+          return;
+        }
+        if (!mounted.current || readPendingCreateId(key).requestId !== recoveredRequestId) {
+          acceptedRecovery.current = null;
+          return;
+        }
+      }
+    }
+    transferNewReviewComments(project.id, id);
+    const targetKey = `areal-gui:draft:${project.id}:${id}`;
+    const genBeforeAwait = draftGenerationRef.current;
     // 原键保留首发的恢复副本。已派发时（含 1-RTT session.create(firstMessage)），即使下一份草稿为空也不能取回首发。
     const dispatched =
       hadOneRttFirstMessage ||
@@ -314,39 +400,6 @@ export function DraftComposer(props: DraftComposerProps) {
     transferOutbox(key, targetKey, recoveredRequestId);
     transferPipelinedPendingDrafts(key, targetKey, recoveredRequestId);
     if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
-    if (stopOnAcceptance) {
-      void props
-        .action("queueEdit", {
-          projectId: project.id,
-          threadId: id,
-          operation: "pause",
-          requestId: crypto.randomUUID(),
-          expectedRevision: 0,
-        })
-        .catch((cause: unknown) => {
-          recordRendererError({
-            source: "session-observation",
-            scope: "draft.recoverStopCreation.queuePause",
-            cause,
-          });
-        });
-      if (typeof creationOutcome?.turnId === "string" && creationOutcome.turnId) {
-        void props
-          .action("stop", {
-            projectId: project.id,
-            threadId: id,
-            turnId: creationOutcome.turnId,
-            requestId: crypto.randomUUID(),
-          })
-          .catch((cause: unknown) => {
-            recordRendererError({
-              source: "session-observation",
-              scope: "draft.recoverStopCreation.interrupt",
-              cause,
-            });
-          });
-      }
-    }
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
     safeRemoveItem(`${key}:pending-create-stop`);
@@ -389,7 +442,7 @@ export function DraftComposer(props: DraftComposerProps) {
       });
       if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
       if (worktreeRecord.state === "ready" && worktreeRecord.threadId) {
-        finishRecoveredCreation(worktreeRecord.threadId, creationOutcome);
+        await finishRecoveredCreation(worktreeRecord.threadId, creationOutcome, worktreeRecord);
         return;
       }
       if (
@@ -397,7 +450,7 @@ export function DraftComposer(props: DraftComposerProps) {
         creationOutcome?.accepted === true &&
         creationOutcome.threadId
       ) {
-        finishRecoveredCreation(creationOutcome.threadId, creationOutcome);
+        await finishRecoveredCreation(creationOutcome.threadId, creationOutcome);
         return;
       }
       setCreationChecked(true);
@@ -419,13 +472,21 @@ export function DraftComposer(props: DraftComposerProps) {
       !window.confirm(t("worktree.leavePendingConfirm"))
     )
       return;
+    const retainedRequestId = unknown;
+    const nextKey = nextDraftKey(key, retainedRequestId);
+    const dispatched = isPendingCreationDispatched(retainedRequestId);
+    const promotedText = recoveredDraftText(nextKey, dispatched);
     localStorage.setItem(
-      `${key}:retained-create:${unknown}`,
+      `${key}:retained-create:${retainedRequestId}`,
       JSON.stringify({
-        requestId: unknown,
+        requestId: retainedRequestId,
         request: localStorage.getItem(`${key}:pending-create-request`),
       }),
     );
+    if (promotedText) composerDraftStorage.setItem(key, promotedText);
+    else composerDraftStorage.removeItem(key);
+    composerDraftStorage.removeItem(nextKey);
+    forgetCreationPipelined(retainedRequestId);
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
     safeRemoveItem(`${key}:pending-create-stop`);
@@ -433,6 +494,11 @@ export function DraftComposer(props: DraftComposerProps) {
     setActiveCreation(undefined);
     setCreationChecked(false);
     setDraftError("");
+    editor.setText(promotedText);
+    if (ownsSharedEditor()) {
+      api.current?.setText(promotedText, !api.current.isFocused());
+    }
+    window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
     onWorktreeCreated?.();
   };
   useBrowserDraftPreparation(props, editor, {
@@ -462,22 +528,28 @@ export function DraftComposer(props: DraftComposerProps) {
       method: "areal/thread/start",
       target: { kind: "project" },
     });
-    if (!outcome || (outcome.operation && outcome.operation.method !== "areal/thread/start"))
-      return;
-    if (outcome.status === "failed" || outcome.accepted === false) {
-      failRecoveredCreation(unknown, outcome);
-      return;
-    }
-    if (!outcome.threadId || outcome.accepted !== true) return;
     const worktreeRecord = project.worktreeOperations?.findLast(
       (item: Data) => item.requestId === unknown,
     );
-    if (worktreeRecord && worktreeRecord.state !== "ready") return;
-    try {
-      finishRecoveredCreation(outcome.threadId, outcome);
-    } catch (cause) {
-      setDraftError(currentErrorText(cause));
-      return;
+    if (outcome && (!outcome.operation || outcome.operation.method === "areal/thread/start")) {
+      if (outcome.status === "failed" || outcome.accepted === false) {
+        failRecoveredCreation(unknown, outcome);
+        return;
+      }
+      if (outcome.threadId && outcome.accepted === true) {
+        if (worktreeRecord && worktreeRecord.state !== "ready") return;
+        void finishRecoveredCreation(outcome.threadId, outcome, worktreeRecord).catch((cause) => {
+          if (mounted.current) setDraftError(currentErrorText(cause));
+        });
+        return;
+      }
+    }
+    if (worktreeRecord?.state === "ready" && worktreeRecord.threadId) {
+      void finishRecoveredCreation(worktreeRecord.threadId, undefined, worktreeRecord).catch(
+        (cause) => {
+          if (mounted.current) setDraftError(currentErrorText(cause));
+        },
+      );
     }
   }, [unknown, project.pending.length, project.outcomes, project.worktreeOperations]);
   const submit = async (value: string, selection = worktree) => {
@@ -571,11 +643,18 @@ export function DraftComposer(props: DraftComposerProps) {
         editor.setText(stashed.text);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
       }
+      // 交接已完成（waitForReady 期间）：直接写入目标线程 outbox，绝不在 :new 遗留等待行。
+      const outboxKey =
+        inFlight.outboxTransferred && inFlight.targetKeyRef.current
+          ? inFlight.targetKeyRef.current
+          : key;
       // 严格 FIFO：一旦之前存在非纯文本/等待/未决追发项，后续纯文本追发也必须排队在其之后，禁止超车。
-      const hasBlockingPrior = readOutbox(key).some(
-        (item) =>
-          item.creationCommandId === inFlight.creationCommandId &&
-          (item.status === "waiting" || item.status === "unknown" || item.status === "failed"),
+      const hasBlockingPrior = (outboxKey === key ? [key] : [key, outboxKey]).some((slot) =>
+        readOutbox(slot).some(
+          (item) =>
+            item.creationCommandId === inFlight.creationCommandId &&
+            (item.status === "waiting" || item.status === "unknown" || item.status === "failed"),
+        ),
       );
       const isPureTextFollowUp =
         !followFiles.length &&
@@ -583,14 +662,14 @@ export function DraftComposer(props: DraftComposerProps) {
         !capturedFollowUp.plugins.length &&
         !capturedFollowUp.comments.length &&
         !capturedFollowUp.references.length;
-      enqueueDraft(key, followUp);
+      enqueueDraft(outboxKey, followUp);
       if (!isPureTextFollowUp || hasBlockingPrior) {
         inFlight.pipelineBlocked = true;
       }
       if (inFlight.canPipeline && !inFlight.pipelineBlocked && isPureTextFollowUp) {
         if (!inFlight.firstDispatched) {
           const firstReqId = crypto.randomUUID();
-          const persistedFirst = savePipelinedPendingDraft(key, firstReqId, {
+          const persistedFirst = savePipelinedPendingDraft(outboxKey, firstReqId, {
             id: inFlight.creationCommandId,
             text: inFlight.firstText,
             files: [],
@@ -634,7 +713,7 @@ export function DraftComposer(props: DraftComposerProps) {
         }
         const followReqId = crypto.randomUUID();
         // 派发管线追发前持久化请求身份，确保 UNKNOWN 或刷新后仍可进入 useComposerRecovery 对账恢复。
-        const persistedFollow = savePipelinedPendingDraft(key, followReqId, {
+        const persistedFollow = savePipelinedPendingDraft(outboxKey, followReqId, {
           ...followUp,
           requestId: followReqId,
           status: "unknown",
@@ -644,7 +723,7 @@ export function DraftComposer(props: DraftComposerProps) {
           return;
         }
         inFlight.dispatchedFollowUpIds.add(followUp.id);
-        updateDraft(key, followUp.id, { status: "active", requestId: followReqId });
+        updateDraft(outboxKey, followUp.id, { status: "active", requestId: followReqId });
         void props
           .action("send", {
             projectId: inFlight.ownerId,
@@ -792,6 +871,7 @@ export function DraftComposer(props: DraftComposerProps) {
       firstError: undefined as unknown,
       dispatchedFollowUpIds: new Set<string>(),
       threadId: undefined as string | undefined,
+      outboxTransferred: false,
       targetKeyRef: { current: undefined as string | undefined },
     };
     inFlightCreate.current = creationTracker;
@@ -1005,6 +1085,7 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       transferOutbox(key, targetKey, creationRequestId);
       transferPipelinedPendingDrafts(key, targetKey, creationRequestId);
+      creationTracker.outboxTransferred = true;
       const transferredUnknown = readOutbox(targetKey).find(
         (item) => item.status === "unknown" && item.requestId && item.id !== first?.id,
       );
@@ -1183,6 +1264,10 @@ export function DraftComposer(props: DraftComposerProps) {
         }
       }
     } finally {
+      if (targetKey && !creationTracker.creationFailed) {
+        transferOutbox(key, targetKey, creationRequestId);
+        transferPipelinedPendingDrafts(key, targetKey, creationRequestId);
+      }
       if (inFlightCreate.current?.creationCommandId === creationRequestId) {
         inFlightCreate.current = null;
       }

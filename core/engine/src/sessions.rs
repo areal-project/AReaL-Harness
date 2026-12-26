@@ -58,6 +58,7 @@ pub(super) struct PreparedThread {
         Option<CancellationToken>,
         OwnedSemaphorePermit,
     )>,
+    model_changed: bool,
     scratch: PendingScratch,
 }
 
@@ -230,6 +231,7 @@ impl Engine {
             mut thread,
             cell,
             initial,
+            model_changed,
             scratch: mut scratch_reservation,
         } = self
             .prepare_thread(
@@ -336,6 +338,9 @@ impl Engine {
         drop(parent);
         drop(owner);
         scratch_reservation.0 = None;
+        if model_changed {
+            self.emit_model_catalog_changed();
+        }
         Ok((thread, turn))
     }
 
@@ -494,12 +499,16 @@ impl Engine {
             toolset_revision: 0,
         };
         let parent_cancel = parent.map(|p| p.parent_cancel.clone());
+        let mut model_changed = false;
         let initial = match initial {
             Some((input, cancel, permit)) => {
                 if cancel.is_cancelled() {
                     return Err(Error::Closed);
                 }
-                let (candidate, turn) = self.prepare_turn(&thread, input)?;
+                let (mut candidate, turn) = self.prepare_turn(&thread, input)?;
+                if let Some(configuration) = turn.configuration.clone() {
+                    model_changed = self.remember_accepted_model(&mut candidate, &configuration)?;
+                }
                 let admission = match permit {
                     Some(permit) => permit,
                     None => self.reserve_active_turn()?,
@@ -580,6 +589,7 @@ impl Engine {
             thread,
             cell,
             initial,
+            model_changed,
             scratch: scratch_reservation,
         })
     }

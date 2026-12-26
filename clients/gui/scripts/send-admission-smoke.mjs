@@ -704,7 +704,7 @@ try {
   await pendingAction.waitFor();
   assert.equal(await pendingCreateId(), original.commandId);
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), frozenKey), frozen);
-  assert.equal(await editorText(), retainedText);
+  assert.equal(await editorText(), "");
   assert.equal(await send.isDisabled(), true);
 
   await pendingAction.click();
@@ -726,25 +726,30 @@ try {
     await dialog.accept();
   });
   await Promise.all([confirm, retain.click()]);
-  await sendReady(page);
+  await pendingAction.waitFor({ state: "hidden" });
+  const retainedDraftKey = pendingKey.replace(":pending-create", "");
   const retainedKey = pendingKey.replace(
     ":pending-create",
     `:retained-create:${original.commandId}`,
   );
   const retained = await page.evaluate(
-    ({ pendingKey, frozenKey, retainedKey }) => ({
+    ({ pendingKey, frozenKey, retainedKey, retainedDraftKey }) => ({
       pending: localStorage.getItem(pendingKey),
       frozen: localStorage.getItem(frozenKey),
+      draft: localStorage.getItem(retainedDraftKey),
       retained: JSON.parse(localStorage.getItem(retainedKey)),
     }),
-    { pendingKey, frozenKey, retainedKey },
+    { pendingKey, frozenKey, retainedKey, retainedDraftKey },
   );
   assert.deepEqual(retained, {
     pending: null,
     frozen: null,
+    draft: null,
     retained: { requestId: original.commandId, request: frozen },
   });
-  assert.equal(await editorText(), retainedText);
+  assert.equal(await editorText(), "");
+  assert.equal(await send.isDisabled(), true);
+  assert.equal(await input.getAttribute("contenteditable"), "true");
   const originalThread = await readCoreThread({
     binary,
     env,
@@ -758,7 +763,7 @@ try {
   assert.equal(requests.length, beforeRetainRequests + 1);
   await capture("creation-retained");
   checks.push(
-    "An own UNKNOWN creation stays locked after reload, then retaining it frees the original draft without touching its Host result or sending",
+    "An own UNKNOWN 1-RTT creation stays locked after reload, then retaining it clears the already-dispatched text without touching its Host result or leaving it send-ready",
   );
   assert.deepEqual(errors, []);
   passed = true;

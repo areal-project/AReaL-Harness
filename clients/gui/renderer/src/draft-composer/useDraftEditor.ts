@@ -50,6 +50,7 @@ export function useDraftEditor(
   creationLocked: boolean,
   creatingWorktree: boolean,
   busy: boolean,
+  resolveTextKey?: () => string,
 ) {
   const readOnly = useReadOnly();
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -79,6 +80,7 @@ export function useDraftEditor(
     !!project.state?.connected,
     restorationBanner,
     persistentEditor,
+    resolveTextKey,
   );
   const openSettings = useOpenSettings();
   const [checkingCredentials, setCheckingCredentials] = useState(false);

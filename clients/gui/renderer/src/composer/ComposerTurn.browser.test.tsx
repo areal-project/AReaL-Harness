@@ -18,6 +18,7 @@ import { acceptSnapShot, pinSnapShot } from "../snapshots/drafts.js";
 import type { ComposerProps } from "./types.js";
 import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
 import { attachmentDrafts } from "../composerDraftAttachments.js";
+import { nextDraftKey } from "../draft-composer/firstTurn.js";
 import { DraftComposer } from "../DraftComposer.js";
 import { Composer } from "../Composer.js";
 import { releaseSettledStops } from "../conversationStop.js";
@@ -2220,7 +2221,7 @@ test("reloading a stopped UNKNOWN 1-RTT creation interrupts only its accepted tu
     expect.objectContaining({ threadId: "thread", operation: "pause" }),
   );
   expect(action.mock.calls.filter(([name]) => name === "stop")).toHaveLength(1);
-  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBeNull();
+  await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create-stop")).toBeNull());
   expect(composerDraftStorage.getItem(draftKey)).toBe("unsent-3");
   expect(input().textContent).toBe("unsent-3");
 });
@@ -2419,4 +2420,211 @@ test("idle-captured draft without pinned expectedTurnId never wildcard-steers a 
     "send",
     expect.objectContaining({ text: "idle-second", enqueue: true }),
   ]);
+});
+
+test("post-transfer attachment follow-up during waitForReady routes to targetKey without stranding on :new", async () => {
+  const opening = deferredReceipt();
+  const { host, projectId, action, input, newKey, open, create, read } = mountNewChat(
+    opening.promise,
+  );
+  action.mockReset().mockImplementation(async (name: string) => {
+    if (name === "media") return { uri: "areal://blob/post-transfer-file", mimeType: "text/plain" };
+    return { queued: true, queueItemId: "q-post-transfer" };
+  });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first-turn{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const createReq = read.mock.calls.find(([name]) => name === "create")?.[1] as Data;
+  const threadId = "thread";
+  const targetKey = `areal-gui:draft:${projectId}:${threadId}`;
+  // 建会先返回并完成首轮 outbox 迁移，此时 onOpen(waitForReady) 仍在 await 中。
+  create.resolve({ threadId, commandId: createReq.requestId, turnId: "A" });
+  await vi.waitFor(() => expect(getPendingMessage(targetKey)?.turnId).toBe("A"));
+  expect(readOutbox(newKey)).toEqual([]);
+
+  // 在 waitForReady 等待期间追加附件并回车追发：必须直接进入 targetKey，绝不滞留在 :new。
+  const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(
+    fileInput,
+    new File(["attached body"], "late-followup.txt", { type: "text/plain" }),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="composer-attachment"]')?.textContent).toContain(
+      "late-followup.txt",
+    ),
+  );
+  await userEvent.click(input());
+  await userEvent.keyboard("post-transfer-with-file{Enter}");
+  await vi.waitFor(() => expect(input().textContent).toBe(""));
+  expect(readOutbox(newKey)).toEqual([]);
+  expect(readOutbox(targetKey)).toHaveLength(1);
+  expect(readOutbox(targetKey)[0]).toMatchObject({
+    text: "post-transfer-with-file",
+    status: "waiting",
+  });
+  expect(readOutbox(targetKey)[0].files).toHaveLength(1);
+
+  // waitForReady 结束后目标会话 Composer 接管并自动上传附件、派发该条追发。
+  opening.resolve({});
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "media",
+      expect.objectContaining({
+        projectId,
+        threadId,
+        operation: "upload",
+        mime: "text/plain",
+      }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "send",
+      expect.objectContaining({
+        projectId,
+        threadId,
+        text: "post-transfer-with-file",
+        attachments: [
+          expect.objectContaining({
+            name: "late-followup.txt",
+            url: "areal://blob/post-transfer-file",
+          }),
+        ],
+      }),
+    ),
+  );
+  expect(readOutbox(newKey)).toEqual([]);
+});
+
+test("reload recovery preserves ready worktree.turnId when command.read is unknown and retains Stop until interrupt succeeds", async () => {
+  const { root, projectId, newKey, draftKey, input, open, read, create, action } = mountNewChat();
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const createCall = read.mock.calls.find(([name]) => name === "create");
+  expect(createCall).toBeDefined();
+  const createRequestId = (createCall![1] as Data).requestId as string;
+  await userEvent.keyboard("unsent-3");
+  await userEvent.keyboard("{Escape}");
+  create.reject(
+    Object.assign(new Error("lost"), { submissionUnknown: true, requestId: createRequestId }),
+  );
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create")).toBe(createRequestId),
+  );
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId);
+
+  // 模拟整页刷新重挂载 DraftComposer：command.read 仍 unknown，仅 worktreeRead 返回 ready + turnId。
+  flushSync(() => root.render(<div />));
+  let failInterrupt = true;
+  action.mockReset().mockImplementation(async (name: string) => {
+    if (name === "stop" && failInterrupt) throw new Error("interrupt-network-error");
+    return {};
+  });
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "reconcile" && params.requestId === createRequestId) {
+      return { outcomes: {} };
+    }
+    if (name === "workspace" && params.operation === "worktreeRead") {
+      return {
+        kind: "thread",
+        requestId: createRequestId,
+        projectId,
+        parameters: {},
+        state: "ready",
+        threadId: "thread",
+        turnId: "worktree-turn-1",
+      };
+    }
+    return { data: [] };
+  });
+  open();
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+  );
+
+  // 首次检查时 stop 失败：必须保留 pending-create 与 pending-create-stop，不得提前放行打开线程。
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "stop",
+      expect.objectContaining({
+        projectId,
+        threadId: "thread",
+        turnId: "worktree-turn-1",
+      }),
+    ),
+  );
+  expect(localStorage.getItem(newKey + ":pending-create-stop")).toBe(createRequestId);
+  expect(localStorage.getItem(newKey + ":pending-create")).toBe(createRequestId);
+
+  // 恢复网络后再次检查：对 worktree.turnId 执行真实中断成功，随后才清理停止标记并打开线程（保留 unsent-3，绝不复活 sent-1）。
+  failInterrupt = false;
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create-stop")).toBeNull());
+  expect(localStorage.getItem(newKey + ":pending-create")).toBeNull();
+  expect(action).toHaveBeenCalledWith(
+    "queueEdit",
+    expect.objectContaining({ projectId, threadId: "thread", operation: "pause" }),
+  );
+  expect(
+    action.mock.calls.filter(
+      ([name, params]) => name === "stop" && params.turnId === "worktree-turn-1",
+    ),
+  ).toHaveLength(2);
+  expect(composerDraftStorage.getItem(draftKey)).toBe("unsent-3");
+  expect(input().textContent).toBe("unsent-3");
+});
+
+test("reload and retain promotes unsent-3 from :next:C0 without unlocking already-dispatched sent-1", async () => {
+  const { root, newKey, input, send, open, read, create } = mountNewChat();
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const createCall = read.mock.calls.find(([name]) => name === "create");
+  expect(createCall).toBeDefined();
+  const createRequestId = (createCall![1] as Data).requestId as string;
+  await userEvent.keyboard("unsent-3");
+  expect(composerDraftStorage.getItem(nextDraftKey(newKey, createRequestId))).toBe("unsent-3");
+  create.reject(
+    Object.assign(new Error("lost"), { submissionUnknown: true, requestId: createRequestId }),
+  );
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create")).toBe(createRequestId),
+  );
+
+  // 模拟刷新重挂载：锁定态只展示未发送的 unsent-3，绝不复活已派发的 sent-1。
+  flushSync(() => root.render(<div />));
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "reconcile" && params.requestId === createRequestId) return { outcomes: {} };
+    if (name === "workspace" && params.operation === "worktreeRead") return { state: "missing" };
+    return { data: [] };
+  });
+  open();
+  await vi.waitFor(() =>
+    expect(page.getByRole("button", { name: "检查操作状态", exact: true }).element()).toBeTruthy(),
+  );
+  await vi.waitFor(() => expect(input().textContent).toBe("unsent-3"));
+  expect(send().disabled).toBe(true);
+
+  await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(
+      page.getByRole("button", { name: "保留原结果，返回草稿", exact: true }).element(),
+    ).toBeTruthy(),
+  );
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  onTestFinished(() => confirmSpy.mockRestore());
+  await page.getByRole("button", { name: "保留原结果，返回草稿", exact: true }).click();
+
+  // 保留原结果返回草稿后：unsent-3 晋升到 :new，:next:C0 被清理不孤立，sent-1 绝不解锁回填。
+  await vi.waitFor(() => expect(localStorage.getItem(newKey + ":pending-create")).toBeNull());
+  expect(composerDraftStorage.getItem(newKey)).toBe("unsent-3");
+  expect(composerDraftStorage.getItem(nextDraftKey(newKey, createRequestId))).toBeNull();
+  expect(input().textContent).toBe("unsent-3");
+  expect(send().disabled).toBe(false);
+  expect(localStorage.getItem(`${newKey}:retained-create:${createRequestId}`)).toBeTruthy();
 });

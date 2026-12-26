@@ -540,6 +540,39 @@ async fn task_directory_preparation_is_bound_to_original_creation() {
     engine.shutdown().await;
 }
 
+#[tokio::test]
+async fn one_rtt_create_with_first_input_records_last_accepted_model_and_notifies_catalog() {
+    let store = tempfile::tempdir().unwrap();
+    let engine = open(store.path());
+    let mut catalog_events = engine.subscribe_model_catalog();
+    let binding = engine.creation_admission("owner").await;
+    let mut input = request(&binding);
+    input.first_input = Some(vec![areal_protocol::Input::text("hello 1-rtt model")]);
+    let created = engine
+        .create_configured("owner".into(), input, Arc::new(Host))
+        .await
+        .unwrap();
+    let stored = engine.read(&created.id, false).await.unwrap();
+    let accepted = stored
+        .desktop
+        .as_ref()
+        .and_then(|d| d.last_accepted_model.as_ref())
+        .expect("1-RTT create(first_input) must persist last_accepted_model");
+    assert!(!accepted.model_id.is_empty());
+    assert!(accepted.accepted_at > 0);
+    let event = catalog_events
+        .try_recv()
+        .expect("1-RTT create(first_input) must emit areal/model/catalogChanged");
+    assert_eq!(event["method"], "areal/model/catalogChanged");
+    let catalog = engine.model_catalog().await;
+    assert_eq!(
+        catalog["lastAcceptedModel"]["acceptedAt"],
+        accepted.accepted_at
+    );
+    assert_eq!(catalog["lastAcceptedModel"]["modelId"], accepted.model_id);
+    engine.shutdown().await;
+}
+
 #[test]
 fn task_directory_preparation_rejects_links_and_non_child_paths() {
     let workspace = tempfile::tempdir().unwrap();

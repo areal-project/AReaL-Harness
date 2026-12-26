@@ -104,7 +104,7 @@ impl Engine {
     pub fn subscribe_model_catalog(&self) -> broadcast::Receiver<Value> {
         self.desktop.model_events.subscribe()
     }
-    fn emit_model_catalog_changed(&self) {
+    pub(crate) fn emit_model_catalog_changed(&self) {
         let revision = self.desktop.model_revision.fetch_add(1, Ordering::Relaxed) + 1;
         let _ = self.desktop.model_events.send(notification(
             "areal/model/catalogChanged",

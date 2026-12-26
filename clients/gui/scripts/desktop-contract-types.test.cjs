@@ -461,3 +461,70 @@ test("execution trace reads cross the real desktop request validator as read ope
     assert.equal(commandSemantics("manage", request).effect, "read");
   }
 });
+
+test("create.firstMessage enforces non-empty content and 65536 UTF-8 byte cap parity with Host schema", () => {
+  const { readCommandInvocation } = workbenchRequire("@areal/workbench/desktop-contract");
+  const base = { projectId: "project", requestId: "df150392-1a00-46eb-98db-646ed7b704ad" };
+  // 合法边界：非空文本、65536 字节 ASCII、65535 字节三字节 UTF-8、空白文本配非空富上下文。
+  assert.doesNotThrow(() =>
+    readCommandInvocation("create", { ...base, firstMessage: { text: "hello" } }),
+  );
+  assert.doesNotThrow(() =>
+    readCommandInvocation("create", { ...base, firstMessage: { text: "a".repeat(65536) } }),
+  );
+  assert.doesNotThrow(() =>
+    readCommandInvocation("create", { ...base, firstMessage: { text: "中".repeat(21845) } }),
+  );
+  assert.doesNotThrow(() =>
+    readCommandInvocation("create", {
+      ...base,
+      firstMessage: { text: "   ", conversationQuotes: [{ text: "quoted" }] },
+    }),
+  );
+  assert.doesNotThrow(() =>
+    readCommandInvocation("create", {
+      ...base,
+      firstMessage: { text: "", mcpContent: [{ type: "text", text: "from-mcp" }] },
+    }),
+  );
+  // 非法边界：空白文本且富上下文均为空、65537/65538 字节 ASCII、UTF-16 短但 UTF-8 为 65538 字节的多字节串。
+  for (const invalidFirstMessage of [
+    { text: "" },
+    { text: "   \n\t  " },
+    { text: "   ", contextParts: [] },
+    { text: "", conversationQuotes: [], mcpContent: [], contextParts: [] },
+    { text: "a".repeat(65537) },
+    { text: "a".repeat(65538) },
+    { text: "中".repeat(21846) },
+  ]) {
+    assert.throws(
+      () => readCommandInvocation("create", { ...base, firstMessage: invalidFirstMessage }),
+      undefined,
+      JSON.stringify({
+        len: invalidFirstMessage.text.length,
+        bytes: Buffer.byteLength(invalidFirstMessage.text, "utf8"),
+      }),
+    );
+  }
+});
+
+test("worktreeRead response validates optional turnId string", () => {
+  const params = {
+    projectId: "project",
+    operation: "worktreeRead",
+    requestId: "df150392-1a00-46eb-98db-646ed7b704ad",
+  };
+  const base = {
+    kind: "thread",
+    requestId: params.requestId,
+    projectId: params.projectId,
+    parameters: {},
+    state: "ready",
+    threadId: "thread-1",
+  };
+  assert.equal(
+    validateCommandResponse("workspace", params, { ...base, turnId: "turn-1" }),
+    undefined,
+  );
+  assert.throws(() => validateCommandResponse("workspace", params, { ...base, turnId: 42 }));
+});

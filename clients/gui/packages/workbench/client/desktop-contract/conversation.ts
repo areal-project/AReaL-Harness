@@ -143,10 +143,14 @@ function message(value: unknown): value is Message & Record<string, unknown> {
         value.contextParts.every(contextPart)))
   );
 }
+const utf8Encoder = new TextEncoder();
+const MAX_FIRST_MESSAGE_TEXT_UTF8_BYTES = 65536;
+
 function createFirstMessage(value: unknown, parent: Record<string, unknown>): boolean {
   if (
     !modelRecord(value) ||
     typeof value.text !== "string" ||
+    utf8Encoder.encode(value.text).byteLength > MAX_FIRST_MESSAGE_TEXT_UTF8_BYTES ||
     !only(value, [
       "text",
       "conversationQuotes",
@@ -164,6 +168,12 @@ function createFirstMessage(value: unknown, parent: Record<string, unknown>): bo
     })
   )
     return false;
+  const hasText = /\S/.test(value.text);
+  const hasRichContent =
+    (Array.isArray(value.conversationQuotes) && value.conversationQuotes.length > 0) ||
+    (Array.isArray(value.mcpContent) && value.mcpContent.length > 0) ||
+    (Array.isArray(value.contextParts) && value.contextParts.length > 0);
+  if (!hasText && !hasRichContent) return false;
   if (parent.model !== undefined && value.model !== undefined) return false;
   if (parent.parameters !== undefined && value.parameters !== undefined) return false;
   if (parent.options !== undefined && value.options !== undefined) return false;

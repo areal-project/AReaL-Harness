@@ -41,7 +41,7 @@ impl Engine {
     }
 
     // Called only at explicit user submission admission, never at queue execution.
-    pub(super) fn remember_accepted_model(
+    pub(crate) fn remember_accepted_model(
         &self,
         thread: &mut Thread,
         configuration: &EffectiveConfig,
