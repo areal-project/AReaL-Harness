@@ -139,6 +139,7 @@ impl gateway_owner::LocalSession {
                     | "TARGET_CHANGED"
                     | "CAPABILITY_UNAVAILABLE"
                     | "CREATION_FAILED"
+                    | "SUBMISSION_PENDING"
             )
         ) || (request["method"] == "session.create"
             && reply["code"] == "RESYNC_REQUIRED");

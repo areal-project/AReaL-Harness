@@ -250,9 +250,10 @@ impl NativeSession<'_> {
                 }
                 gateway_owner::PendingCreationOutcome::Unknown
                 | gateway_owner::PendingCreationOutcome::InFlight => {
-                    // 建会结果未知时不可毒化为终态失败，优先查持久日志并尝试对账。
+                    // 建会结果未知时不可毒化为终态失败，优先查持久日志并尝试对账；
+                    // 本次 send 尚未派发给 Core，若原建会仍未确认则返回确定性 SUBMISSION_PENDING。
                     let Some(creation) = self.command_record(project, creation_id)? else {
-                        anyhow::bail!("SUBMISSION_UNKNOWN");
+                        anyhow::bail!("SUBMISSION_PENDING");
                     };
                     ensure!(
                         creation["remote"]["method"] == "session.create",
@@ -275,7 +276,7 @@ impl NativeSession<'_> {
                             let thread_id = reconciled["threadId"]
                                 .as_str()
                                 .filter(|id| !id.is_empty())
-                                .context("SUBMISSION_UNKNOWN")?
+                                .context("SUBMISSION_PENDING")?
                                 .to_owned();
                             let execution_project =
                                 reconciled["receipt"]["result"]["executionProjectId"]
@@ -286,7 +287,7 @@ impl NativeSession<'_> {
                             Some((thread_id, execution_project))
                         }
                         Some("rejected") => anyhow::bail!("CREATION_FAILED"),
-                        _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
+                        _ => anyhow::bail!("SUBMISSION_PENDING"),
                     }
                 }
             };
@@ -363,7 +364,7 @@ impl NativeSession<'_> {
                 let thread_id = creation["threadId"]
                     .as_str()
                     .filter(|id| !id.is_empty())
-                    .context("SUBMISSION_UNKNOWN")?
+                    .context("SUBMISSION_PENDING")?
                     .to_owned();
                 self.authorize(Some(project), "submit")?;
                 let (_, current_project_generation) = self.project(project)?;
@@ -394,7 +395,7 @@ impl NativeSession<'_> {
                 anyhow::bail!("CREATION_FAILED");
             }
             _ => {
-                anyhow::bail!("SUBMISSION_UNKNOWN");
+                anyhow::bail!("SUBMISSION_PENDING");
             }
         }
     }
