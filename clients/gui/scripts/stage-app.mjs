@@ -1,10 +1,28 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cp, mkdir, readFile, writeFile, realpath, readdir } from "node:fs/promises";
+import { execFileSync, fork } from "node:child_process";
+import {
+  cp,
+  glob,
+  mkdir,
+  mkdtemp,
+  readFile,
+  writeFile,
+  realpath,
+  readdir,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
+
+// 解包进 app.asar.unpacked 的独立脚本与原生绑定清单，由 package.mjs、verifyCoreApp 与打包依赖测试共享。
+export const DESKTOP_ASAR_UNPACK = Object.freeze([
+  "src/core/snapshots/build/SnapShotAccessibilityWorker.cjs",
+  "node_modules/@crowecawcaw/xa11y*/**/*",
+]);
 
 // Only these public workspace entrypoints run in the Core distribution.
 // Third-party packages retain their declared dependency and required peer closure.
@@ -206,6 +224,74 @@ export async function verifyCoreApp(appRoot) {
     }
   }
   await inspectModules(join(appRoot, "node_modules"));
+  // 模拟 app.asar.unpacked 的独立隔离目录（仅包含 DESKTOP_ASAR_UNPACK 匹配项），
+  // 验证解包 worker 在不依赖 app.asar 内 node_modules 时可正常加载并完成原生就绪握手。
+  const unpackedStage = await mkdtemp(join(tmpdir(), "areal-verify-unpacked-"));
+  try {
+    const unpackedRoot = join(unpackedStage, "app.asar.unpacked");
+    let matchedCount = 0;
+    for await (const rel of glob([...DESKTOP_ASAR_UNPACK], { cwd: appRoot })) {
+      const source = join(appRoot, rel);
+      if ((await stat(source)).isDirectory()) continue;
+      const target = join(unpackedRoot, rel);
+      await mkdir(dirname(target), { recursive: true });
+      await cp(source, target, { dereference: true });
+      matchedCount++;
+    }
+    assert.ok(matchedCount > 0, "DESKTOP_ASAR_UNPACK matched no staged files");
+    const unpackedWorker = join(
+      unpackedRoot,
+      "src/core/snapshots/build/SnapShotAccessibilityWorker.cjs",
+    );
+    assert.ok(existsSync(unpackedWorker), "Missing unpacked SnapShot accessibility worker");
+    execFileSync(process.execPath, [unpackedWorker], {
+      cwd: unpackedRoot,
+      stdio: "inherit",
+      timeout: 15000,
+    });
+    if (process.platform === "darwin" && process.arch === "arm64") {
+      await new Promise((resolveReady, rejectReady) => {
+        const child = fork(unpackedWorker, ["read"], {
+          cwd: unpackedRoot,
+          stdio: ["ignore", "pipe", "pipe", "ipc"],
+        });
+        let stderr = "";
+        let ready = false;
+        const timer = setTimeout(() => {
+          child.kill("SIGKILL");
+          rejectReady(
+            new Error(
+              `Timed out waiting for unpacked SnapShotAccessibilityWorker ready signal${stderr ? `:\n${stderr}` : ""}`,
+            ),
+          );
+        }, 15000);
+        child.stderr?.on("data", (chunk) => {
+          stderr += String(chunk);
+        });
+        child.once("error", (error) => {
+          clearTimeout(timer);
+          rejectReady(error);
+        });
+        child.on("message", (message) => {
+          if (message !== "ready") return;
+          ready = true;
+          child.disconnect();
+        });
+        child.once("exit", (code, signal) => {
+          clearTimeout(timer);
+          if (ready && code === 0 && !signal) resolveReady();
+          else
+            rejectReady(
+              new Error(
+                `Unpacked SnapShotAccessibilityWorker failed (ready=${ready}, code=${code}, signal=${signal})${stderr ? `:\n${stderr}` : ""}`,
+              ),
+            );
+        });
+      });
+    }
+  } finally {
+    await rm(unpackedStage, { recursive: true, force: true });
+  }
   // 用暂存目录解析运行时依赖，避免源码目录掩盖安装包内缺失的导入。
   execFileSync(
     process.execPath,

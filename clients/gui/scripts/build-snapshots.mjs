@@ -10,17 +10,31 @@ results.push(
   await build({
     metafile: true,
     absWorkingDir: gui,
-    entryPoints: [
-      "app/src/core/snapshots/DesktopSnapShots.ts",
-      "app/src/core/snapshots/SnapShotAccessibilityWorker.ts",
-    ],
+    entryPoints: ["app/src/core/snapshots/DesktopSnapShots.ts"],
     outdir: "app/src/core/snapshots/build",
     outExtension: { ".js": ".cjs" },
     bundle: true,
     platform: "node",
     format: "cjs",
     target: "node22",
-    external: ["electron", "@crowecawcaw/xa11y", "@areal/workbench/desktop-contract/snapshots"],
+    external: ["electron", "@areal/workbench/desktop-contract/snapshots"],
+  }),
+);
+// SnapShotAccessibilityWorker 会经 asarUnpack 解包到 app.asar.unpacked 并以 ELECTRON_RUN_AS_NODE 独立拉起，
+// 运行时只能解析 node 内置模块与同在 app.asar.unpacked 中的原生依赖 @crowecawcaw/xa11y；
+// 纯 JS 契约 @areal/workbench/desktop-contract/snapshots 必须内联进 worker 产物，避免启动时报 MODULE_NOT_FOUND。
+results.push(
+  await build({
+    metafile: true,
+    absWorkingDir: gui,
+    entryPoints: ["app/src/core/snapshots/SnapShotAccessibilityWorker.ts"],
+    outdir: "app/src/core/snapshots/build",
+    outExtension: { ".js": ".cjs" },
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    external: ["@crowecawcaw/xa11y"],
   }),
 );
 results.push(

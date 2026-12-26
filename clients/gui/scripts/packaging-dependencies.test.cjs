@@ -13,7 +13,7 @@ const {
   realpath,
   readdir,
 } = require("node:fs/promises");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, fork } = require("node:child_process");
 const { existsSync, readFileSync } = require("node:fs");
 const { builtinModules } = require("node:module");
 const { tmpdir } = require("node:os");
@@ -377,6 +377,8 @@ test("staged desktop runtime closure declares every @areal/* and bare import wit
     "packages/workbench/dist/desktop-contract/shared.js",
     "packages/client/dist/node/host-client.cjs",
     "packages/client/dist/node/desktop-source.cjs",
+    "app/src/core/snapshots/build/DesktopSnapShots.cjs",
+    "app/src/core/snapshots/build/SnapShotAccessibilityWorker.cjs",
   ]) {
     assert.ok(
       existsSync(join(guiRoot, requiredArtifact)),
@@ -560,5 +562,201 @@ if (hasBrowserHostTool) {
       hasBrowserHostTool ? "1" : "0",
     ],
     { stdio: "pipe", timeout: 30000 },
+  );
+});
+
+async function auditUnpackedScriptsClosure(unpackedRoot) {
+  const canonicalRoot = await realpath(unpackedRoot);
+  const scripts = await collectRuntimeFiles(canonicalRoot);
+  const violations = [];
+  for (const file of scripts) {
+    const fileRequire = createRequire(file);
+    for (const specifier of collectRuntimeSpecifiers(file)) {
+      if (NODE_BUILTINS.has(specifier)) continue;
+      if (specifier.startsWith(".") || specifier.startsWith("/")) {
+        const target = resolve(dirname(file), specifier);
+        if (target !== canonicalRoot && !target.startsWith(canonicalRoot + sep)) {
+          violations.push(
+            `${relative(canonicalRoot, file)}: relative import "${specifier}" escapes app.asar.unpacked -> ${target}`,
+          );
+          continue;
+        }
+        try {
+          const resolved = await realpath(fileRequire.resolve(specifier));
+          if (resolved !== canonicalRoot && !resolved.startsWith(canonicalRoot + sep)) {
+            violations.push(
+              `${relative(canonicalRoot, file)}: resolved relative import "${specifier}" escapes app.asar.unpacked -> ${resolved}`,
+            );
+          }
+        } catch (error) {
+          violations.push(
+            `${relative(canonicalRoot, file)}: unresolvable relative import "${specifier}" (${error.code ?? error.message})`,
+          );
+        }
+        continue;
+      }
+      try {
+        const resolved = await realpath(fileRequire.resolve(specifier));
+        if (resolved !== canonicalRoot && !resolved.startsWith(canonicalRoot + sep)) {
+          violations.push(
+            `${relative(canonicalRoot, file)}: bare import "${specifier}" escapes app.asar.unpacked -> ${resolved}`,
+          );
+        }
+      } catch (error) {
+        violations.push(
+          `${relative(canonicalRoot, file)}: unresolvable bare import "${specifier}" inside app.asar.unpacked (${error.code ?? error.message})`,
+        );
+      }
+    }
+  }
+  return { scripts, violations };
+}
+
+async function listAllFiles(dir, result = []) {
+  if (!existsSync(dir)) return result;
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) await listAllFiles(full, result);
+    else result.push(full);
+  }
+  return result;
+}
+
+test("asarUnpack worker scripts resolve every import inside isolated app.asar.unpacked and execute without MODULE_NOT_FOUND", async (t) => {
+  const { DESKTOP_ASAR_UNPACK } = await import("./stage-app.mjs");
+  // 确保 package.mjs 与权威 DESKTOP_ASAR_UNPACK 保持单源一致，防止配置漂移。
+  const packageSource = await readFile(join(guiRoot, "scripts/package.mjs"), "utf8");
+  assert.match(packageSource, /asarUnpack:\s*\[\.\.\.DESKTOP_ASAR_UNPACK\]/);
+
+  const stagingRoot = await mkdtemp(join(tmpdir(), "areal-asar-unpacked-"));
+  t.after(() => rm(stagingRoot, { recursive: true, force: true }));
+  const stagedApp = join(stagingRoot, "staged-app");
+  const unpackedRoot = join(stagingRoot, "app.asar.unpacked");
+  await mkdir(stagedApp, { recursive: true });
+  await mkdir(unpackedRoot, { recursive: true });
+
+  const appDir = await realpath(join(guiRoot, "app"));
+  await cp(join(appDir, "src"), join(stagedApp, "src"), { recursive: true, dereference: true });
+
+  // 按与 stage-app.mjs 一致的方式暂存 @crowecawcaw/xa11y 及其当前平台已安装的可选原生绑定，
+  // 同时故意不把 @areal/* 放入 app.asar.unpacked（生产包中 @areal/* 仅位于 app.asar 内）。
+  const xa11ySource = dirname(await realpath(resolvePackageManifest("@crowecawcaw/xa11y", appDir)));
+  const xa11yPkg = JSON.parse(await readFile(join(xa11ySource, "package.json"), "utf8"));
+  await cp(xa11ySource, join(stagedApp, "node_modules/@crowecawcaw/xa11y"), {
+    recursive: true,
+    dereference: true,
+  });
+  let stagedNativeBinding = false;
+  for (const optionalDep of Object.keys(xa11yPkg.optionalDependencies ?? {})) {
+    try {
+      const optSource = dirname(await realpath(resolvePackageManifest(optionalDep, xa11ySource)));
+      await cp(optSource, join(stagedApp, "node_modules", optionalDep), {
+        recursive: true,
+        dereference: true,
+      });
+      stagedNativeBinding = true;
+    } catch {
+      // 仅复制当前平台已安装的 optionalDependencies（Linux CI 上为 linux-x64-gnu，macOS 上为 darwin-arm64）。
+    }
+  }
+
+  // 使用 electron-builder 同款 minimatch 规则，把 DESKTOP_ASAR_UNPACK 匹配的文件投影到独立隔离的 app.asar.unpacked 目录。
+  const { Minimatch } = builderRequire("minimatch");
+  const matchers = DESKTOP_ASAR_UNPACK.map((pattern) => new Minimatch(pattern, { dot: true }));
+  for (const full of await listAllFiles(stagedApp)) {
+    const relPosix = relative(stagedApp, full).split(sep).join("/");
+    if (!matchers.some((matcher) => matcher.match(relPosix))) continue;
+    const dest = join(unpackedRoot, relative(stagedApp, full));
+    await mkdir(dirname(dest), { recursive: true });
+    await cp(full, dest, { dereference: true });
+  }
+
+  assert.equal(
+    existsSync(join(unpackedRoot, "node_modules/@areal")),
+    false,
+    "app.asar.unpacked must not contain @areal/* workspace packages",
+  );
+
+  const canonicalUnpackedRoot = await realpath(unpackedRoot);
+  const { scripts, violations } = await auditUnpackedScriptsClosure(canonicalUnpackedRoot);
+  const relScripts = scripts.map((file) =>
+    relative(canonicalUnpackedRoot, file).split(sep).join("/"),
+  );
+  assert.ok(
+    relScripts.includes("src/core/snapshots/build/SnapShotAccessibilityWorker.cjs"),
+    `Expected SnapShotAccessibilityWorker.cjs in app.asar.unpacked, got: ${relScripts.join(", ")}`,
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `Unpacked worker dependency violations:\n${violations.join("\n")}`,
+  );
+
+  // 在完全隔离、无 monorepo 父级 node_modules 的目录内真实执行每个解包 worker 脚本，捕获任何 MODULE_NOT_FOUND。
+  for (const script of scripts) {
+    execFileSync(process.execPath, [script], {
+      cwd: unpackedRoot,
+      stdio: "pipe",
+      timeout: 15000,
+    });
+  }
+
+  // 在 macOS arm64（打包目标平台）且原生绑定已就位时，进一步以 IPC read 模式拉起 worker 验证动态 import("@crowecawcaw/xa11y") 就绪握手。
+  if (process.platform === "darwin" && process.arch === "arm64" && stagedNativeBinding) {
+    const workerPath = join(
+      unpackedRoot,
+      "src/core/snapshots/build/SnapShotAccessibilityWorker.cjs",
+    );
+    await new Promise((resolveReady, rejectReady) => {
+      const child = fork(workerPath, ["read"], {
+        cwd: unpackedRoot,
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+      });
+      let stderr = "";
+      let ready = false;
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        rejectReady(new Error(`Worker ready timeout${stderr ? `:\n${stderr}` : ""}`));
+      }, 15000);
+      child.stderr?.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        rejectReady(error);
+      });
+      child.on("message", (message) => {
+        if (message !== "ready") return;
+        ready = true;
+        child.disconnect();
+      });
+      child.once("exit", (code, signal) => {
+        clearTimeout(timer);
+        if (ready && code === 0 && !signal) resolveReady();
+        else
+          rejectReady(
+            new Error(
+              `Worker failed (ready=${ready}, code=${code}, signal=${signal})${stderr ? `:\n${stderr}` : ""}`,
+            ),
+          );
+      });
+    });
+  }
+
+  // 反例校验：确认闭包检查能捕获缺失的 @areal/* 导入与越出 app.asar.unpacked 的相对路径导入。
+  const badRoot = join(stagingRoot, "bad.asar.unpacked");
+  await mkdir(join(badRoot, "src/workers"), { recursive: true });
+  await writeFile(
+    join(badRoot, "src/workers/broken.cjs"),
+    `require("@areal/workbench/desktop-contract/snapshots");\nrequire("../../../staged-app/src/main.cjs");\n`,
+  );
+  const badAudit = await auditUnpackedScriptsClosure(badRoot);
+  assert.ok(
+    badAudit.violations.some((msg) => msg.includes("@areal/workbench/desktop-contract/snapshots")),
+    `Expected missing @areal/* violation, got: ${badAudit.violations.join("\n")}`,
+  );
+  assert.ok(
+    badAudit.violations.some((msg) => msg.includes("escapes app.asar.unpacked")),
+    `Expected relative escape violation, got: ${badAudit.violations.join("\n")}`,
   );
 });
