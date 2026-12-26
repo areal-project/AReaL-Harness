@@ -5,15 +5,17 @@ import "../TaskCenter.layout.css";
 import "@areal/harness-ui/task-center.css";
 import { TooltipProvider } from "@areal/ui-web";
 import { createRoot } from "react-dom/client";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
+import { setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { ScheduleContext, type ScheduleApi } from "./scheduleClient.js";
 import { TaskCenterWorkspace } from "./TaskCenterWorkspace.js";
+import type { TaskCenterProps } from "./types.js";
 
 function render(node: ReactNode, locale: "zh-CN" | "en" = "zh-CN") {
-  localStorage.setItem("areal-application-preferences", JSON.stringify({ locale, theme: "dark" }));
+  setApplicationPreferences({ locale });
   document.documentElement.lang = locale;
   const host = document.createElement("div");
   host.style.height = "100vh";
@@ -37,7 +39,8 @@ function render(node: ReactNode, locale: "zh-CN" | "en" = "zh-CN") {
 }
 
 afterEach(() => {
-  localStorage.removeItem("areal-application-preferences");
+  setApplicationPreferences({ locale: "zh-CN" });
+  localStorage.removeItem("areal-gui:application-preferences");
   document.documentElement.classList.remove("dark");
 });
 
@@ -509,5 +512,822 @@ test("dismisses only the matching schedules recovery across remounts", async () 
   } finally {
     view.dispose();
     localStorage.removeItem("areal-dismissed-schedules-recovery");
+  }
+});
+
+test("hides zero-schedule paused projects and renders styled paused-project notices with working Resume action across themes and split view", async () => {
+  await page.viewport(1280, 760);
+  const projects = [
+    {
+      id: "proj-zero-paused",
+      name: "burrfish",
+      root: "/workspace/burrfish",
+      workspaceAvailable: false,
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "proj-finished-paused",
+      name: "root-ws",
+      root: "/workspace/root-ws",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "proj-active-a",
+      name: "workspace",
+      root: "/tmp/ah-arena-user-acceptance/workspace",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "proj-active-b",
+      name: "workspace",
+      root: "/tmp/dogfood/workspace",
+      scheduling: { suppressed: true },
+    },
+    { id: "ws-1", name: "ws", root: "/tmp/cindy-1/ws", workspaceAvailable: false },
+    { id: "ws-2", name: "ws", root: "/tmp/cindy-2/ws", workspaceAvailable: false },
+  ];
+  const tasks = [
+    {
+      taskId: "task-finished",
+      scopeKind: "project",
+      projectId: "proj-finished-paused",
+      revision: 1,
+      title: "已完成的一次性任务",
+      objective: "已完成的一次性任务",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: Math.floor(Date.UTC(2026, 11, 20, 2, 0, 0) / 1000) },
+        misfire: { kind: "coalesce" },
+        overlap: "skip",
+      },
+      runs: [
+        {
+          runId: "r-fin",
+          scheduledAt: Math.floor(Date.UTC(2026, 11, 20, 2, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 11, 20, 2, 1, 0) / 1000),
+          status: "completed",
+        },
+      ],
+    },
+    {
+      taskId: "task-active-a",
+      scopeKind: "project",
+      projectId: "proj-active-a",
+      revision: 2,
+      title: "每日构建巡检",
+      objective: "每日构建巡检",
+      paused: false,
+      cancelled: false,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 27, 1, 0, 0) / 1000),
+      schedule: {
+        version: 1,
+        rule: {
+          kind: "calendar",
+          timeZone: "Asia/Shanghai",
+          frequency: "daily",
+          interval: 1,
+          localTime: "09:00",
+        },
+        misfire: { kind: "skip", maxLatenessSeconds: 300 },
+        overlap: "skip",
+      },
+      runs: [],
+    },
+    {
+      taskId: "task-active-b",
+      scopeKind: "project",
+      projectId: "proj-active-b",
+      revision: 1,
+      title: "每周回归验收",
+      objective: "每周回归验收",
+      paused: false,
+      cancelled: false,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 28, 9, 0, 0) / 1000),
+      schedule: {
+        version: 1,
+        rule: {
+          kind: "calendar",
+          timeZone: "Asia/Shanghai",
+          frequency: "weekly",
+          interval: 1,
+          weekdays: [5],
+          localTime: "17:00",
+        },
+        misfire: { kind: "skip", maxLatenessSeconds: 300 },
+        overlap: "skip",
+      },
+      runs: [],
+    },
+  ];
+  const warnings = [
+    { projectId: "ws-1", reason: "scheduleCutoverBlocked" },
+    { projectId: "ws-2", reason: "scheduleCutoverBlocked" },
+    { projectId: "proj-zero-paused", reason: "suppressed" },
+  ];
+  const call = vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "subscribe") {
+      return { subscriptionId: "s-paused", viewEpoch: 1, streamSeq: 1, tasks, warnings };
+    }
+    if (method === "list") return { tasks, warnings };
+    if (method === "read") {
+      return { task: tasks.find((item) => item.taskId === params.taskId) };
+    }
+    return { closed: true };
+  });
+  const api: ScheduleApi = { call, listen: () => vi.fn() };
+  const action = vi.fn();
+
+  const { host, dispose } = render(
+    <ScheduleContext.Provider value={api}>
+      <TaskCenterWorkspace
+        schedules={api}
+        projects={projects}
+        connected
+        action={action}
+        navigation={null}
+        onOpenThread={vi.fn()}
+        onOpenModelSettings={vi.fn()}
+        renderConversation={() => null}
+        renderResources={() => null}
+      />
+    </ScheduleContext.Provider>,
+    "zh-CN",
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
+    );
+
+    // Zero-schedule and finished-only paused projects are suppressed; only the 2 active paused projects render.
+    const pausedGroup = host.querySelector<HTMLElement>('[data-testid="task-paused-notices"]')!;
+    expect(pausedGroup).toBeTruthy();
+    const pausedRows = pausedGroup.querySelectorAll<HTMLElement>(
+      '[data-testid="task-paused-project-notice"]',
+    );
+    expect(pausedRows).toHaveLength(2);
+    expect(pausedGroup.textContent).toContain("workspace · ah-arena-user-acceptance");
+    expect(pausedGroup.textContent).toContain("workspace · dogfood");
+    expect(pausedGroup.textContent).not.toContain("burrfish");
+    expect(pausedGroup.textContent).not.toContain("root-ws");
+
+    // Zero-schedule suppressed warning is filtered; remaining 2 warnings expand with disambiguated labels.
+    const warningsNotice = host.querySelector<HTMLElement>('[data-testid="task-warnings-notice"]')!;
+    expect(warningsNotice.textContent).toContain("2 个项目配置需检查");
+    warningsNotice.querySelector("button")!.click();
+    await vi.waitFor(() =>
+      expect(warningsNotice.querySelectorAll(".task-warnings-item")).toHaveLength(2),
+    );
+    expect(warningsNotice.textContent).toContain("ws · cindy-1");
+    expect(warningsNotice.textContent).toContain("ws · cindy-2");
+
+    // Layout contract across dark & light themes: flex row, styled container, gap to table header, right-aligned outline button.
+    for (const dark of [true, false]) {
+      document.documentElement.classList.toggle("dark", dark);
+      const groupStyle = getComputedStyle(pausedGroup);
+      expect(parseFloat(groupStyle.borderTopWidth)).toBeGreaterThan(0);
+      expect(parseFloat(groupStyle.borderRadius)).toBeGreaterThan(0);
+
+      const firstRow = pausedRows[0];
+      const rowStyle = getComputedStyle(firstRow);
+      expect(rowStyle.display).toBe("flex");
+      expect(rowStyle.justifyContent).toBe("space-between");
+
+      const textRect = firstRow.querySelector(".task-catalog-paused-main")!.getBoundingClientRect();
+      const btn = firstRow.querySelector<HTMLButtonElement>("button")!;
+      expect(btn.getAttribute("data-variant")).toBe("outline");
+      const btnRect = btn.getBoundingClientRect();
+      expect(btnRect.left).toBeGreaterThan(textRect.right + 8);
+
+      const tableHeadRect = host.querySelector(".task-table-head")!.getBoundingClientRect();
+      expect(tableHeadRect.top - pausedGroup.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(
+        12,
+      );
+
+      const list = host.querySelector<HTMLElement>('[data-testid="task-center-list"]')!;
+      expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth + 1);
+      assertNoButtonOverlap(list);
+    }
+
+    // Resume scheduling action invokes connect(resumeScheduling: true) for the matching project.
+    pausedRows[0].querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() =>
+      expect(action).toHaveBeenCalledWith("connect", {
+        projectId: "proj-active-a",
+        resumeScheduling: true,
+      }),
+    );
+
+    // Narrow split-pane layout stays overflow-free and overlap-free.
+    host.querySelector<HTMLButtonElement>('button[data-task-id="task-active-a"]')!.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-list-compact"]')).toBeTruthy(),
+    );
+    await page.viewport(1024, 800);
+    const listPane = host.querySelector<HTMLElement>('[data-testid="task-center-list"]')!;
+    expect(listPane.scrollWidth).toBeLessThanOrEqual(listPane.clientWidth + 1);
+    assertNoButtonOverlap(host);
+  } finally {
+    dispose();
+  }
+});
+
+test("keeps manual-only suppressed projects quiet in top list while offering explicit inspector recovery for manual Run now", async () => {
+  await page.viewport(1280, 760);
+  const initialProjects = [
+    {
+      id: "proj-done-once",
+      name: "alpha-once",
+      root: "/workspace/alpha-once",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "proj-paused-manual",
+      name: "beta-paused",
+      root: "/workspace/beta-paused",
+      scheduling: { suppressed: true },
+    },
+  ];
+  const initialTasks = [
+    {
+      taskId: "task-done-once",
+      scopeKind: "project",
+      projectId: "proj-done-once",
+      revision: 2,
+      title: "一次性发布核对",
+      objective: "一次性发布核对",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      tokensUsed: 1200,
+      tokenBudget: 200000,
+      remainingBudget: 198800,
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: Math.floor(Date.UTC(2026, 11, 20, 2, 0, 0) / 1000) },
+        misfire: { kind: "coalesce" },
+        overlap: "skip",
+      },
+      runs: [
+        {
+          runId: "r-done-1",
+          scheduledAt: Math.floor(Date.UTC(2026, 11, 20, 2, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 11, 20, 2, 1, 0) / 1000),
+          status: "completed",
+        },
+      ],
+    },
+    {
+      taskId: "task-paused-manual",
+      scopeKind: "project",
+      projectId: "proj-paused-manual",
+      revision: 4,
+      title: "手动暂停的巡检任务",
+      objective: "手动暂停的巡检任务",
+      paused: true,
+      cancelled: false,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 29, 1, 0, 0) / 1000),
+      tokensUsed: 5000,
+      tokenBudget: 200000,
+      remainingBudget: 195000,
+      schedule: {
+        version: 1,
+        rule: {
+          kind: "calendar",
+          timeZone: "Asia/Shanghai",
+          frequency: "daily",
+          interval: 1,
+          localTime: "09:00",
+        },
+        misfire: { kind: "skip", maxLatenessSeconds: 300 },
+        overlap: "skip",
+      },
+      runs: [] as Array<{
+        runId: string;
+        scheduledAt: number;
+        completedAt: number;
+        status: string;
+      }>,
+    },
+  ];
+
+  const tasksState = structuredClone(initialTasks);
+  const suppressedByProject = new Map<string, boolean>([
+    ["proj-done-once", true],
+    ["proj-paused-manual", true],
+  ]);
+  const call = vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "subscribe") {
+      return {
+        subscriptionId: "sub-manual-suppressed",
+        viewEpoch: 1,
+        streamSeq: 1,
+        tasks: structuredClone(tasksState),
+        warnings: [],
+      };
+    }
+    if (method === "list") return { tasks: structuredClone(tasksState), warnings: [] };
+    if (method === "read") {
+      return { task: structuredClone(tasksState.find((t) => t.taskId === params.taskId)) };
+    }
+    if (method === "runNow") {
+      const target = tasksState.find((t) => t.taskId === params.taskId);
+      if (!target) return { status: "rejected", taskId: params.taskId, error: "notFound" };
+      if (suppressedByProject.get(target.projectId)) {
+        return { status: "rejected", taskId: target.taskId, error: "blocked" };
+      }
+      target.revision += 1;
+      target.runs.unshift({
+        runId: `manual-${target.revision}`,
+        scheduledAt: Math.floor(Date.UTC(2026, 11, 27, 2, 0, 0) / 1000),
+        completedAt: Math.floor(Date.UTC(2026, 11, 27, 2, 0, 30) / 1000),
+        status: "completed",
+      });
+      return { status: "completed", taskId: target.taskId, runId: `manual-${target.revision}` };
+    }
+    return { closed: true };
+  });
+  const api: ScheduleApi = { call, listen: () => vi.fn() };
+  const actionSpy = vi.fn();
+
+  function StatefulHarness() {
+    const [projects, setProjects] = useState(initialProjects);
+    const handleAction: TaskCenterProps["action"] = async (name, params) => {
+      actionSpy(name, params);
+      if (
+        name === "connect" &&
+        params &&
+        "resumeScheduling" in params &&
+        params.resumeScheduling === true &&
+        "projectId" in params &&
+        typeof params.projectId === "string"
+      ) {
+        const projectId = params.projectId;
+        suppressedByProject.set(projectId, false);
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === projectId ? { ...p, scheduling: { ...p.scheduling, suppressed: false } } : p,
+          ),
+        );
+      }
+      return undefined as never;
+    };
+    return (
+      <ScheduleContext.Provider value={api}>
+        <TaskCenterWorkspace
+          schedules={api}
+          projects={projects}
+          connected
+          action={handleAction}
+          navigation={null}
+          onOpenThread={vi.fn()}
+          onOpenModelSettings={vi.fn()}
+          renderConversation={() => null}
+          renderResources={() => null}
+        />
+      </ScheduleContext.Provider>
+    );
+  }
+
+  const { host, dispose } = render(<StatefulHarness />, "zh-CN");
+  try {
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
+    );
+    // Top list stays quiet for manual-only suppressed projects (both completed one-off and manually paused).
+    expect(host.querySelector('[data-testid="task-paused-notices"]')).toBeNull();
+
+    for (const scenario of [
+      {
+        taskId: "task-done-once",
+        projectId: "proj-done-once",
+        expectedPaused: false,
+        expectedNextRunAt: null as number | null,
+      },
+      {
+        taskId: "task-paused-manual",
+        projectId: "proj-paused-manual",
+        expectedPaused: true,
+        expectedNextRunAt: initialTasks[1].nextRunAt,
+      },
+    ]) {
+      actionSpy.mockClear();
+      call.mockClear();
+
+      host.querySelector<HTMLButtonElement>(`button[data-task-id="${scenario.taskId}"]`)!.click();
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="task-project-suppressed-notice"]')).toBeTruthy(),
+      );
+      const notice = host.querySelector<HTMLElement>(
+        '[data-testid="task-project-suppressed-notice"]',
+      )!;
+      const resumeBtn = host.querySelector<HTMLButtonElement>(
+        '[data-testid="task-project-suppressed-resume"]',
+      )!;
+      expect(notice.textContent).toContain("项目调度已暂停");
+      expect(resumeBtn.textContent).toContain("恢复调度");
+
+      // Run now while still suppressed: Host rejects with blocked, GUI must NOT silently resume scheduling.
+      host.querySelector<HTMLButtonElement>('[data-testid="task-inspector-more"]')!.click();
+      await vi.waitFor(() => {
+        const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
+        expect(items.some((el) => el.textContent?.includes("立即运行"))).toBe(true);
+      });
+      const runNowWhileSuppressed = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes("立即运行"))!;
+      runNowWhileSuppressed.click();
+      await vi.waitFor(() =>
+        expect(host.querySelector('[role="alert"]')?.textContent).toContain("项目调度已暂停"),
+      );
+      expect(actionSpy).not.toHaveBeenCalled();
+
+      // Explicit project resume in inspector clears suppression without mutating task pause or schedule.
+      resumeBtn.click();
+      await vi.waitFor(() =>
+        expect(actionSpy).toHaveBeenCalledWith("connect", {
+          projectId: scenario.projectId,
+          resumeScheduling: true,
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="task-project-suppressed-notice"]')).toBeNull(),
+      );
+      expect(call.mock.calls.some(([m]) => m === "pause" || m === "resume" || m === "edit")).toBe(
+        false,
+      );
+      const currentTaskBeforeRun = tasksState.find((t) => t.taskId === scenario.taskId)!;
+      expect(currentTaskBeforeRun.paused).toBe(scenario.expectedPaused);
+      expect(currentTaskBeforeRun.nextRunAt).toBe(scenario.expectedNextRunAt);
+
+      // Subsequent manual Run now succeeds with task pause & next slot unchanged.
+      host.querySelector<HTMLButtonElement>('[data-testid="task-inspector-more"]')!.click();
+      await vi.waitFor(() => {
+        const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
+        expect(items.some((el) => el.textContent?.includes("立即运行"))).toBe(true);
+      });
+      const runNowAfterResume = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes("立即运行"))!;
+      runNowAfterResume.click();
+      await vi.waitFor(() =>
+        expect(
+          call.mock.calls.filter(([m, p]) => m === "runNow" && p?.taskId === scenario.taskId),
+        ).toHaveLength(2),
+      );
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull());
+      const currentTaskAfterRun = tasksState.find((t) => t.taskId === scenario.taskId)!;
+      expect(currentTaskAfterRun.paused).toBe(scenario.expectedPaused);
+      expect(currentTaskAfterRun.nextRunAt).toBe(scenario.expectedNextRunAt);
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("hides Host-shaped missed/skipped_overlap/unknown_historical one-offs from top warning while keeping recurring missed tasks visible and preserving inspector recovery", async () => {
+  await page.viewport(1280, 760);
+  const projects = [
+    {
+      id: "p-missed",
+      name: "MissedOnce",
+      root: "/workspace/MissedOnce",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "p-overlap",
+      name: "OverlapOnce",
+      root: "/workspace/OverlapOnce",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "p-hist",
+      name: "HistOnce",
+      root: "/workspace/HistOnce",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "p-rec-missed",
+      name: "RecurringMissed",
+      root: "/workspace/RecurringMissed",
+      scheduling: { suppressed: true },
+    },
+  ];
+  const tasks = [
+    {
+      taskId: "t-missed",
+      scopeKind: "project",
+      projectId: "p-missed",
+      revision: 1,
+      title: "Missed one-off",
+      objective: "Missed one-off",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: 1_700_000_000 },
+        misfire: { kind: "skip", maxLatenessSeconds: 60 },
+        overlap: "skip",
+      },
+      runs: [
+        { runId: "r-m", scheduledAt: 1_700_000_000, completedAt: 1_700_000_060, status: "missed" },
+      ],
+    },
+    {
+      taskId: "t-overlap",
+      scopeKind: "project",
+      projectId: "p-overlap",
+      revision: 1,
+      title: "Overlap one-off",
+      objective: "Overlap one-off",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: 1_700_000_000 },
+        misfire: { kind: "skip", maxLatenessSeconds: 60 },
+        overlap: "skip",
+      },
+      runs: [
+        {
+          runId: "r-o",
+          scheduledAt: 1_700_000_000,
+          completedAt: 1_700_000_060,
+          status: "skipped_overlap",
+        },
+      ],
+    },
+    {
+      taskId: "t-hist",
+      scopeKind: "project",
+      projectId: "p-hist",
+      revision: 1,
+      title: "Historical unknown one-off",
+      objective: "Historical unknown one-off",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: 1_700_000_000 },
+        misfire: { kind: "skip", maxLatenessSeconds: 60 },
+        overlap: "skip",
+      },
+      runs: [
+        {
+          runId: "r-h",
+          scheduledAt: 1_700_000_000,
+          completedAt: 1_700_000_060,
+          status: "unknown_historical",
+        },
+      ],
+    },
+    {
+      taskId: "t-rec-missed",
+      scopeKind: "project",
+      projectId: "p-rec-missed",
+      revision: 2,
+      title: "Recurring task with missed run",
+      objective: "Recurring task with missed run",
+      paused: false,
+      cancelled: false,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 29, 1, 0, 0) / 1000),
+      schedule: {
+        version: 1,
+        rule: {
+          kind: "calendar",
+          timeZone: "Asia/Shanghai",
+          frequency: "daily",
+          interval: 1,
+          localTime: "09:00",
+        },
+        misfire: { kind: "skip", maxLatenessSeconds: 300 },
+        overlap: "skip",
+      },
+      runs: [
+        { runId: "r-rm", scheduledAt: 1_700_000_000, completedAt: 1_700_000_060, status: "missed" },
+      ],
+    },
+  ];
+  const call = vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "subscribe")
+      return { subscriptionId: "s-missed", viewEpoch: 1, streamSeq: 1, tasks, warnings: [] };
+    if (method === "list") return { tasks, warnings: [] };
+    if (method === "read") return { task: tasks.find((t) => t.taskId === params.taskId) };
+    return { closed: true };
+  });
+  const api: ScheduleApi = { call, listen: () => vi.fn() };
+  const { host, dispose } = render(
+    <ScheduleContext.Provider value={api}>
+      <TaskCenterWorkspace
+        schedules={api}
+        projects={projects}
+        connected
+        action={vi.fn()}
+        navigation={null}
+        onOpenThread={vi.fn()}
+        onOpenModelSettings={vi.fn()}
+        renderConversation={() => null}
+        renderResources={() => null}
+      />
+    </ScheduleContext.Provider>,
+    "en",
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
+    );
+    const pausedGroup = host.querySelector<HTMLElement>('[data-testid="task-paused-notices"]')!;
+    expect(pausedGroup).toBeTruthy();
+    const pausedRows = pausedGroup.querySelectorAll('[data-testid="task-paused-project-notice"]');
+    expect(pausedRows).toHaveLength(1);
+    expect(pausedGroup.textContent).toContain("RecurringMissed");
+    expect(pausedGroup.textContent).not.toContain("MissedOnce");
+    expect(pausedGroup.textContent).not.toContain("OverlapOnce");
+    expect(pausedGroup.textContent).not.toContain("HistOnce");
+
+    // Missed one-off still gets explicit project recovery inside inspector.
+    host.querySelector<HTMLButtonElement>('button[data-task-id="t-missed"]')!.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-project-suppressed-notice"]')).toBeTruthy(),
+    );
+    expect(
+      host.querySelector('[data-testid="task-project-suppressed-resume"]')?.textContent,
+    ).toContain("Resume scheduling");
+  } finally {
+    dispose();
+  }
+});
+
+test("narrow split-pane keeps long English project labels, reason text, and Resume button unclipped and non-overlapping", async () => {
+  await page.viewport(1024, 800);
+  const projects = [
+    {
+      id: "proj-long-a",
+      name: "very-long-enterprise-workspace-repository",
+      root: "/tmp/super-long-deployment-environment-alpha/very-long-enterprise-workspace-repository",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "proj-long-b",
+      name: "very-long-enterprise-workspace-repository",
+      root: "/tmp/super-long-deployment-environment-beta/very-long-enterprise-workspace-repository",
+      scheduling: { suppressed: true },
+    },
+  ];
+  const tasks = [
+    {
+      taskId: "t-long-a",
+      scopeKind: "project",
+      projectId: "proj-long-a",
+      revision: 1,
+      title: "Nightly architecture verification and dependency report",
+      objective: "Nightly architecture verification and dependency report",
+      paused: false,
+      cancelled: false,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 29, 1, 0, 0) / 1000),
+      schedule: {
+        version: 1,
+        rule: {
+          kind: "calendar",
+          timeZone: "UTC",
+          frequency: "daily",
+          interval: 1,
+          localTime: "09:00",
+        },
+        misfire: { kind: "skip", maxLatenessSeconds: 300 },
+        overlap: "skip",
+      },
+      runs: [],
+    },
+    {
+      taskId: "t-long-b",
+      scopeKind: "project",
+      projectId: "proj-long-b",
+      revision: 1,
+      title: "Weekly smoke audit",
+      objective: "Weekly smoke audit",
+      paused: false,
+      cancelled: false,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 30, 1, 0, 0) / 1000),
+      schedule: {
+        version: 1,
+        rule: {
+          kind: "calendar",
+          timeZone: "UTC",
+          frequency: "weekly",
+          interval: 1,
+          weekdays: [5],
+          localTime: "17:00",
+        },
+        misfire: { kind: "skip", maxLatenessSeconds: 300 },
+        overlap: "skip",
+      },
+      runs: [],
+    },
+  ];
+  const call = vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "subscribe")
+      return { subscriptionId: "s-narrow", viewEpoch: 1, streamSeq: 1, tasks, warnings: [] };
+    if (method === "list") return { tasks, warnings: [] };
+    if (method === "read") return { task: tasks.find((t) => t.taskId === params.taskId) };
+    return { closed: true };
+  });
+  const api: ScheduleApi = { call, listen: () => vi.fn() };
+  const { host, dispose } = render(
+    <ScheduleContext.Provider value={api}>
+      <TaskCenterWorkspace
+        schedules={api}
+        projects={projects}
+        connected
+        action={vi.fn()}
+        navigation={null}
+        onOpenThread={vi.fn()}
+        onOpenModelSettings={vi.fn()}
+        renderConversation={() => null}
+        renderResources={() => null}
+      />
+    </ScheduleContext.Provider>,
+    "en",
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
+    );
+    host.querySelector<HTMLButtonElement>('button[data-task-id="t-long-a"]')!.click();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="task-list-compact"]')).toBeTruthy();
+      expect(host.querySelector('[data-testid="task-project-suppressed-notice"]')).toBeTruthy();
+    });
+
+    for (const rootFontSize of ["", "18px"]) {
+      document.documentElement.style.fontSize = rootFontSize;
+      const scrollPane = host.querySelector<HTMLElement>(".task-list-scroll")!;
+      const scrollRect = scrollPane.getBoundingClientRect();
+      expect(scrollPane.scrollWidth).toBeLessThanOrEqual(scrollPane.clientWidth + 1);
+
+      const pausedRows = host.querySelectorAll<HTMLElement>(
+        '[data-testid="task-paused-project-notice"]',
+      );
+      expect(pausedRows).toHaveLength(2);
+      for (const row of pausedRows) {
+        const rowRect = row.getBoundingClientRect();
+        expect(rowRect.left).toBeGreaterThanOrEqual(scrollRect.left - 1);
+        expect(rowRect.right).toBeLessThanOrEqual(scrollRect.right + 1);
+
+        const projectEl = row.querySelector<HTMLElement>(".task-catalog-paused-project")!;
+        const reasonEl = row.querySelector<HTMLElement>(".task-catalog-paused-reason")!;
+        const btn = row.querySelector<HTMLButtonElement>("button")!;
+        expect(reasonEl.textContent).toContain("Project scheduling is paused");
+        expect(btn.textContent).toContain("Resume scheduling");
+        const projectRect = projectEl.getBoundingClientRect();
+        const reasonRect = reasonEl.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
+
+        // Reason text and action button must stay inside the scroll container without horizontal clipping.
+        expect(projectRect.right).toBeLessThanOrEqual(rowRect.right + 1);
+        expect(reasonRect.right).toBeLessThanOrEqual(rowRect.right + 1);
+        expect(btnRect.left).toBeGreaterThanOrEqual(rowRect.left - 1);
+        expect(btnRect.right).toBeLessThanOrEqual(rowRect.right + 1);
+        expect(btn.scrollWidth).toBeLessThanOrEqual(btn.clientWidth + 1);
+
+        // Reason text and action button must not overlap.
+        const overlapX =
+          Math.min(reasonRect.right, btnRect.right) - Math.max(reasonRect.left, btnRect.left);
+        const overlapY =
+          Math.min(reasonRect.bottom, btnRect.bottom) - Math.max(reasonRect.top, btnRect.top);
+        expect(overlapX > 1 && overlapY > 1).toBe(false);
+      }
+
+      // Inspector project-suppressed recovery notice also stays unclipped and non-overlapping.
+      const detailScroll = host.querySelector<HTMLElement>(".task-detail-scroll")!;
+      const detailRect = detailScroll.getBoundingClientRect();
+      const inspectorNotice = host.querySelector<HTMLElement>(
+        '[data-testid="task-project-suppressed-notice"]',
+      )!;
+      const inspectorCopy = inspectorNotice.querySelector<HTMLElement>(".task-calm-notice-copy")!;
+      const inspectorBtn = inspectorNotice.querySelector<HTMLButtonElement>(
+        '[data-testid="task-project-suppressed-resume"]',
+      )!;
+      const copyRect = inspectorCopy.getBoundingClientRect();
+      const inspectorBtnRect = inspectorBtn.getBoundingClientRect();
+      expect(copyRect.right).toBeLessThanOrEqual(detailRect.right + 1);
+      expect(inspectorBtnRect.right).toBeLessThanOrEqual(detailRect.right + 1);
+      expect(inspectorBtn.scrollWidth).toBeLessThanOrEqual(inspectorBtn.clientWidth + 1);
+      const inspOverlapX =
+        Math.min(copyRect.right, inspectorBtnRect.right) -
+        Math.max(copyRect.left, inspectorBtnRect.left);
+      const inspOverlapY =
+        Math.min(copyRect.bottom, inspectorBtnRect.bottom) -
+        Math.max(copyRect.top, inspectorBtnRect.top);
+      expect(inspOverlapX > 1 && inspOverlapY > 1).toBe(false);
+    }
+  } finally {
+    document.documentElement.style.fontSize = "";
+    dispose();
   }
 });

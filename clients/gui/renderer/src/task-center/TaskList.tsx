@@ -19,7 +19,9 @@ import { ownerRows, type OwnerRead, type projectCatalog } from "./catalogProject
 import {
   budgetUsageState,
   displayTaskTitle,
+  filterActionableScheduleWarnings,
   finished,
+  projectHasActiveSchedules,
   projectLabel,
   taskKey,
   taskStatus,
@@ -274,6 +276,28 @@ export function TaskList({
     </Button>
   );
 
+  const visibleWarnings = filterActionableScheduleWarnings(warnings, projects, scheduledRows);
+  const pausedOwners = projects.filter(
+    (owner) =>
+      owner.scheduling?.suppressed === true && projectHasActiveSchedules(owner, scheduledRows),
+  );
+  const erroredOwners = projects.filter((owner) => {
+    if (!catalogSupported) return false;
+    const read = catalog[owner.id];
+    if (
+      owner.workspaceAvailable === false &&
+      read?.status === "ready" &&
+      ["snapshot", "empty"].includes(read.value.coverage.kind) &&
+      !read.value.data.length
+    ) {
+      return false;
+    }
+    return (
+      read?.status === "error" ||
+      (read?.status === "ready" && ["partial", "requiresCore"].includes(read.value.coverage.kind))
+    );
+  });
+
   return (
     <div
       data-testid="task-center-list"
@@ -305,39 +329,46 @@ export function TaskList({
         </header>
       )}
 
-      <ScheduleWarningsNotice warnings={warnings} projects={projects} />
+      <ScheduleWarningsNotice warnings={visibleWarnings} projects={projects} labels={labels} />
 
       <div className="task-list-scroll">
         {connected && !catalogSupported && (
           <p role="status">{t("operations.schedules.backendUpdateRequired")}</p>
         )}
         {!connected && <p role="status">{t("operations.schedules.disconnectedCatalog")}</p>}
-        {projects.map((owner) => {
+        {pausedOwners.length > 0 && (
+          <section
+            className="task-paused-notices"
+            data-testid="task-paused-notices"
+            aria-label={t("operations.schedules.reasonSuppressed")}
+          >
+            {pausedOwners.map((owner) => {
+              const read = catalog[owner.id];
+              return (
+                <TaskCatalogNotice
+                  key={owner.id}
+                  projectName={labels.get(owner.id) ?? projectLabel(owner)}
+                  paused
+                  onResume={readOnly ? undefined : () => resumeScheduling(owner.id)}
+                  disabled={!connected || !catalogSupported || read?.status === "pending"}
+                  onUpdate={() => void refresh(false, owner.id)}
+                />
+              );
+            })}
+          </section>
+        )}
+        {erroredOwners.map((owner) => {
           const read = catalog[owner.id];
-          if (
-            owner.workspaceAvailable === false &&
-            read?.status === "ready" &&
-            ["snapshot", "empty"].includes(read.value.coverage.kind) &&
-            !read.value.data.length
-          )
-            return null;
           return (
             <TaskCatalogNotice
               key={owner.id}
               projectName={labels.get(owner.id) ?? projectLabel(owner)}
-              paused={owner.scheduling?.suppressed === true}
-              onResume={readOnly ? undefined : () => resumeScheduling(owner.id)}
               error={
-                !catalogSupported
-                  ? undefined
-                  : read?.status === "error"
-                    ? read.message || t("operations.schedules.unconfirmedStatus")
-                    : read?.status === "ready" &&
-                        ["partial", "requiresCore"].includes(read.value.coverage.kind)
-                      ? t("operations.schedules.unconfirmedStatus")
-                      : undefined
+                read?.status === "error"
+                  ? read.message || t("operations.schedules.unconfirmedStatus")
+                  : t("operations.schedules.unconfirmedStatus")
               }
-              disabled={!connected || !catalogSupported || read?.status === "pending"}
+              disabled={!connected || !catalogSupported}
               onUpdate={() => void refresh(false, owner.id)}
             />
           );

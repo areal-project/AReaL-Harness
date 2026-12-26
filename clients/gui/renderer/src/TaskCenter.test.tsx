@@ -29,6 +29,9 @@ describe("TaskCenter catalog diagnosis", () => {
     const onResume = vi.fn(async () => {});
     const status = render({ paused: true, onResume });
     expect(status).toContain('role="status"');
+    expect(status).toContain("task-catalog-paused");
+    expect(status).not.toContain("task-plan-note");
+    expect(status).toContain('data-variant="outline"');
     expect(status).toContain("Project scheduling is paused");
     expect(status).toContain("Resume scheduling");
     expect(render({ paused: true, onResume, disabled: true })).toContain('disabled=""');
@@ -414,6 +417,211 @@ it("collapses project warnings into a single inline summary bar instead of stack
   expect(html).toContain("4 project configurations need attention");
   expect(html).toContain('aria-expanded="false"');
   expect(html).not.toContain("task-warnings-list");
+});
+
+it("suppresses paused-scheduling notices for zero-schedule or non-active projects while showing active ones", async () => {
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const projects = [
+    { id: "zero", name: "ZeroProj", root: "/workspace/ZeroProj", scheduling: { suppressed: true } },
+    {
+      id: "finished",
+      name: "FinishedProj",
+      root: "/workspace/FinishedProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "paused-task",
+      name: "PausedTaskProj",
+      root: "/workspace/PausedTaskProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "active",
+      name: "ActiveProj",
+      root: "/workspace/ActiveProj",
+      scheduling: { suppressed: true },
+    },
+  ];
+  const listed = [
+    {
+      id: "t-finished",
+      mode: "scheduled",
+      projectId: "finished",
+      title: "One-off done",
+      objective: "One-off done",
+      paused: false,
+      cancelled: false,
+      nextRunAt: null,
+      latestRun: { status: "completed" },
+    },
+    {
+      id: "t-paused",
+      mode: "scheduled",
+      projectId: "paused-task",
+      title: "Over budget",
+      objective: "Over budget",
+      paused: true,
+      cancelled: false,
+      nextRunAt: 2_000_000_000,
+    },
+    {
+      id: "t-active",
+      mode: "scheduled",
+      projectId: "active",
+      title: "Daily check",
+      objective: "Daily check",
+      paused: false,
+      cancelled: false,
+      nextRunAt: 2_000_000_000,
+    },
+  ];
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={projects}
+      catalog={{}}
+      projection={{
+        listed,
+        listedTask: undefined,
+        catalogSupported: true,
+        failedProjects: [],
+        loading: false,
+        initialLoading: false,
+        fresh: true,
+        moreAvailable: false,
+      }}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  const noticeSection = html.match(
+    /<section[^>]*data-testid="task-paused-notices"[^>]*>[\s\S]*?<\/section>/,
+  )?.[0];
+  expect(noticeSection).toBeTruthy();
+  expect(noticeSection?.match(/task-paused-project-notice/g)).toHaveLength(1);
+  expect(noticeSection).toContain("ActiveProj");
+  expect(noticeSection).not.toContain("ZeroProj");
+  expect(noticeSection).not.toContain("FinishedProj");
+  expect(noticeSection).not.toContain("PausedTaskProj");
+});
+
+it("does not raise top paused-project warnings for Host-shaped missed or terminal one-offs without nextRunAt", async () => {
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const { scheduleRow } = await import("./task-center/scheduleClient.js");
+  const projects = [
+    {
+      id: "missed-once",
+      name: "MissedOnceProj",
+      root: "/workspace/MissedOnceProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "overlap-once",
+      name: "OverlapOnceProj",
+      root: "/workspace/OverlapOnceProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "hist-once",
+      name: "HistOnceProj",
+      root: "/workspace/HistOnceProj",
+      scheduling: { suppressed: true },
+    },
+    {
+      id: "missed-recurring",
+      name: "MissedRecurringProj",
+      root: "/workspace/MissedRecurringProj",
+      scheduling: { suppressed: true },
+    },
+  ];
+  const listed = [
+    scheduleRow(
+      {
+        taskId: "t-missed-once",
+        projectId: "missed-once",
+        title: "Missed once",
+        objective: "Missed once",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r1", status: "missed", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+    scheduleRow(
+      {
+        taskId: "t-overlap-once",
+        projectId: "overlap-once",
+        title: "Skipped overlap once",
+        objective: "Skipped overlap once",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r2", status: "skipped_overlap", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+    scheduleRow(
+      {
+        taskId: "t-hist-once",
+        projectId: "hist-once",
+        title: "Historical unknown once",
+        objective: "Historical unknown once",
+        paused: false,
+        nextRunAt: null,
+        runs: [{ runId: "r3", status: "unknown_historical", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+    scheduleRow(
+      {
+        taskId: "t-missed-recurring",
+        projectId: "missed-recurring",
+        title: "Missed recurring",
+        objective: "Missed recurring",
+        paused: false,
+        nextRunAt: 2_000_000_000,
+        runs: [{ runId: "r4", status: "missed", scheduledAt: 1_700_000_000 }],
+      },
+      projects,
+    ),
+  ];
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={projects}
+      catalog={{}}
+      projection={{
+        listed,
+        listedTask: undefined,
+        catalogSupported: true,
+        failedProjects: [],
+        loading: false,
+        initialLoading: false,
+        fresh: true,
+        moreAvailable: false,
+      }}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  const noticeSection = html.match(
+    /<section[^>]*data-testid="task-paused-notices"[^>]*>[\s\S]*?<\/section>/,
+  )?.[0];
+  expect(noticeSection).toBeTruthy();
+  expect(noticeSection?.match(/task-paused-project-notice/g)).toHaveLength(1);
+  expect(noticeSection).toContain("MissedRecurringProj");
+  expect(noticeSection).not.toContain("MissedOnceProj");
+  expect(noticeSection).not.toContain("OverlapOnceProj");
+  expect(noticeSection).not.toContain("HistOnceProj");
 });
 
 it("localizes run history statuses without leaking snake_case enum strings", async () => {

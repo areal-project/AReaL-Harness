@@ -30,22 +30,34 @@ export function TaskCatalogNotice({
   const [resuming, setResuming] = useState(false);
   if (paused)
     return (
-      <div className="task-plan-note">
-        <span role="status">
-          {projectName} · {t("operations.schedules.reasonSuppressed")}
-        </span>
+      <div className="task-catalog-paused" data-testid="task-paused-project-notice">
+        <div className="task-catalog-paused-main">
+          <span className="task-warnings-dot" aria-hidden="true" />
+          <span className="task-catalog-paused-copy" role="status">
+            <span className="task-catalog-paused-project">{projectName}</span>
+            <span className="task-catalog-paused-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="task-catalog-paused-reason">
+              {t("operations.schedules.reasonSuppressed")}
+            </span>
+          </span>
+        </div>
         {onResume && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={disabled || resuming}
-            onClick={() => {
-              setResuming(true);
-              void onResume().finally(() => setResuming(false));
-            }}
-          >
-            {t("recovery.resumeScheduling")}
-          </Button>
+          <div className="task-catalog-paused-action">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={disabled || resuming}
+              onClick={() => {
+                setResuming(true);
+                void onResume().finally(() => setResuming(false));
+              }}
+            >
+              {t("recovery.resumeScheduling")}
+            </Button>
+          </div>
         )}
       </div>
     );
