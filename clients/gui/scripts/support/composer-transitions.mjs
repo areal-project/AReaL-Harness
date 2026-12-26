@@ -874,6 +874,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await dialog.waitFor();
         const create = dialog.getByRole("button", { name: "创建", exact: true });
         assert.equal(await create.isDisabled(), true);
+        await dialog.getByTestId("scheduled-edit-advanced-toggle").click();
         assert.match(await dialog.innerText(), /通用任务（不绑定项目）/);
         await dialog.getByRole("textbox", { name: "指令", exact: true }).fill("整理书单");
         if (mode === "schedule-ready") {

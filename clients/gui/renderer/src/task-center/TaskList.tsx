@@ -264,6 +264,7 @@ export function TaskList({
       type="button"
       size="sm"
       shape="pill"
+      aria-label={t("operations.schedules.newLabel")}
       disabled={!connected || !catalogSupported}
       data-testid="task-list-new-button"
       onClick={() => void beginCreate()}

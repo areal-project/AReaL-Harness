@@ -3,6 +3,36 @@
    所有数值严格引用 @areal/ui-tokens 语义变量，同时适配明暗主题。
    ========================================================================= */
 
+.task-master-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.task-master-detail[data-split="true"] {
+  grid-template-columns: calc(var(--spacing-8) * 11 + var(--spacing-6) + var(--spacing-1)) minmax(
+      0,
+      1fr
+    );
+}
+@container (max-width: 1120px) {
+  .task-master-detail[data-split="true"] {
+    grid-template-columns: calc(var(--spacing-8) * 9 + var(--spacing-inline)) minmax(0, 1fr);
+  }
+}
+@container (max-width: 680px) {
+  .task-master-detail[data-split="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-master-detail[data-split="true"] .task-center-list {
+    display: none;
+  }
+}
+.task-center-list[data-split="true"] {
+  border-inline-end: var(--border-width-default) solid var(--color-border-hairline);
+}
+
 .task-list-heading {
   display: flex;
   flex-shrink: 0;
@@ -614,6 +644,9 @@
 }
 
 /* 编辑 / 新建悬浮弹窗 */
+.scheduled-edit-shell {
+  max-height: calc(100vh - var(--spacing-8) * 3);
+}
 .scheduled-edit-field {
   display: flex;
   flex-direction: column;

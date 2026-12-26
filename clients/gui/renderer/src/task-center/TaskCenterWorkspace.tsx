@@ -360,7 +360,7 @@ export function TaskCenterWorkspace({
                     type="button"
                     size="icon-sm"
                     variant="ghost-subtle"
-                    aria-label={t("operations.schedules.closeDetail")}
+                    aria-label={t("operations.schedules.backToList")}
                     title={t("operations.schedules.closeDetail")}
                     data-testid="task-inspector-close"
                     onClick={() => {
