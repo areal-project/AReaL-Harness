@@ -397,3 +397,47 @@ it("round-trips a GUI alias through Host identity without offering virtual cloud
   expect(html).toContain("Rocket");
   expect(html).not.toContain("registered-id");
 });
+
+it("collapses project warnings into a single inline summary bar instead of stacking lines", async () => {
+  const { ScheduleWarningsNotice } = await import("./task-center/ScheduleWarningsNotice.js");
+  expect(renderToStaticMarkup(<ScheduleWarningsNotice warnings={[]} projects={[]} />)).toBe("");
+  const warnings = [
+    { projectId: "ws-1", reason: "attention" },
+    { projectId: "ws-2", reason: "attention" },
+    { projectId: "ws-3", reason: "attention" },
+    { projectId: "ws-4", reason: "attention" },
+  ];
+  const projects = warnings.map((w) => ({ id: w.projectId, name: "ws" }));
+  const html = renderToStaticMarkup(
+    <ScheduleWarningsNotice warnings={warnings} projects={projects} />,
+  );
+  expect(html).toContain("4 project configurations need attention");
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).not.toContain("task-warnings-list");
+});
+
+it("localizes run history statuses without leaking snake_case enum strings", async () => {
+  const { RunHistory } = await import("./task-center/RunHistory.js");
+  const html = renderToStaticMarkup(
+    <RunHistory
+      task={{
+        id: "daily",
+        projectId: "p",
+        runs: [
+          { runId: "r1", scheduledAt: 1797814800, status: "cancelled" },
+          { runId: "r2", scheduledAt: 1797814900, status: "completed", threadId: "t2" },
+          { runId: "r3", scheduledAt: 1797815000, status: "failed" },
+          { runId: "r4", scheduledAt: 1797815100, status: "unknown_historical" },
+        ],
+      }}
+      connected
+      onOpenThread={vi.fn()}
+    />,
+  );
+  expect(html).toContain("Status unknown (historical)");
+  expect(html).toContain("Failed");
+  expect(html).toContain("Completed");
+  expect(html).toContain("Canceled");
+  expect(html).not.toContain("unknown_historical");
+  expect(html).toContain("View conversation");
+});

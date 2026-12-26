@@ -21,17 +21,161 @@ const stopping = (task: Data) =>
       (run: Data) =>
         hasUnsettledWorkers(run) || (!terminal(run) && (task.cancelled || run.status !== "paused")),
     ));
-export const date = (seconds: number | null, zone?: string) => {
-  if (seconds == null) return "—";
-  try {
-    return new Date(seconds * 1000).toLocaleString(
-      undefined,
-      zone ? { timeZone: zone } : undefined,
-    );
-  } catch {
-    return new Date(seconds * 1000).toLocaleString(undefined, { timeZone: "UTC" });
+export type RunStatusTone = "success" | "running" | "info" | "warning" | "danger" | "neutral";
+
+/** 所有运行状态统一映射为本地化文案与语义色，避免向界面透出原始枚举名。 */
+export function formatRunStatus(
+  status: string | null | undefined,
+  t: Translate,
+): { label: string; tone: RunStatusTone } {
+  switch (status) {
+    case "completed":
+      return { label: t("operations.schedules.statusCompleted"), tone: "success" };
+    case "running":
+      return { label: t("operations.schedules.statusRunning"), tone: "running" };
+    case "waitingForAgents":
+    case "waiting_for_agents":
+      return { label: t("operations.schedules.statusWaitingAgents"), tone: "running" };
+    case "queued":
+    case "pending":
+    case "dispatching":
+      return { label: t("operations.schedules.statusQueued"), tone: "info" };
+    case "held":
+      return { label: t("operations.schedules.statusHeld"), tone: "info" };
+    case "waitingForInput":
+    case "waiting_for_input":
+      return { label: t("operations.schedules.statusWaitingInput"), tone: "warning" };
+    case "blocked":
+      return { label: t("operations.schedules.statusBlocked"), tone: "warning" };
+    case "failed":
+      return { label: t("operations.schedules.statusFailed"), tone: "danger" };
+    case "paused":
+      return { label: t("operations.schedules.paused"), tone: "neutral" };
+    case "cancelled":
+    case "canceled":
+      return { label: t("operations.schedules.statusCancelled"), tone: "neutral" };
+    case "cancelling":
+    case "canceling":
+      return { label: t("operations.schedules.statusCancelling"), tone: "neutral" };
+    case "skipped":
+    case "skipped_overlap":
+      return { label: t("operations.schedules.statusSkipped"), tone: "neutral" };
+    case "missed":
+      return { label: t("operations.schedules.statusMissed"), tone: "warning" };
+    case "superseded":
+      return { label: t("operations.schedules.statusSuperseded"), tone: "neutral" };
+    case "unknown_live":
+      return { label: t("operations.schedules.statusUnknownLive"), tone: "warning" };
+    case "unknown_historical":
+      return { label: t("operations.schedules.statusUnknownHistorical"), tone: "warning" };
+    default:
+      return { label: t("operations.schedules.statusUnknown"), tone: "warning" };
   }
-};
+}
+
+export function formatWarningReason(reason: string | null | undefined, t: Translate) {
+  switch (reason) {
+    case "workspaceMissing":
+    case "workspace_missing":
+      return t("operations.schedules.workspaceMissing");
+    case "suppressed":
+    case "scheduling_suppressed":
+      return t("operations.schedules.reasonSuppressed");
+    default:
+      return t("operations.schedules.attention");
+  }
+}
+
+const activeLocale = () =>
+  typeof document !== "undefined" && document.documentElement?.lang
+    ? document.documentElement.lang
+    : "zh-CN";
+
+/** 按应用语言格式化运行时间，中文输出 YYYY-MM-DD HH:mm，英文输出紧凑 24 小时制。 */
+export function formatRunTimestamp(
+  seconds: number | null | undefined,
+  locale: string = activeLocale(),
+  zone?: string,
+) {
+  if (seconds == null || !Number.isFinite(seconds)) return "—";
+  const at = new Date(seconds * 1000);
+  if (locale.toLowerCase().startsWith("zh")) {
+    const formatParts = (timeZone?: string) =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(at);
+    let parts;
+    try {
+      parts = formatParts(zone);
+    } catch {
+      parts = formatParts("UTC");
+    }
+    const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+    return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+  }
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  };
+  try {
+    return new Intl.DateTimeFormat(locale || "en-US", {
+      ...options,
+      ...(zone ? { timeZone: zone } : {}),
+    }).format(at);
+  } catch {
+    return new Intl.DateTimeFormat(locale || "en-US", { ...options, timeZone: "UTC" }).format(at);
+  }
+}
+
+export const date = (seconds: number | null, zone?: string, locale?: string) =>
+  formatRunTimestamp(seconds, locale ?? activeLocale(), zone);
+
+/** 紧凑展示 Token 数量（例如 90442762 -> 90.4M，200000 -> 200K）。 */
+export function formatCompactTokens(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return "0";
+  const n = Math.max(0, value);
+  const trim = (scaled: number) =>
+    scaled >= 100 ? String(Math.round(scaled)) : scaled.toFixed(1).replace(/\.0$/, "");
+  if (n >= 1_000_000_000) return `${trim(n / 1_000_000_000)}B`;
+  if (n >= 1_000_000) return `${trim(n / 1_000_000)}M`;
+  if (n >= 1_000) return `${trim(n / 1_000)}K`;
+  return String(Math.round(n));
+}
+
+export function formatExactTokens(value: number | null | undefined, locale = activeLocale()) {
+  if (value == null || !Number.isFinite(value)) return "0";
+  return new Intl.NumberFormat(locale || "en-US").format(Math.max(0, Math.round(value)));
+}
+
+export function budgetUsageState(
+  tokensUsed: number | null | undefined,
+  tokenBudget: number | null | undefined,
+) {
+  const used =
+    typeof tokensUsed === "number" && Number.isFinite(tokensUsed) ? Math.max(0, tokensUsed) : 0;
+  const budget =
+    typeof tokenBudget === "number" && Number.isFinite(tokenBudget) ? Math.max(0, tokenBudget) : 0;
+  const ratio = budget > 0 ? used / budget : 0;
+  const percent = budget > 0 ? Math.min(100, Math.round(ratio * 100)) : 0;
+  const overBudget = budget > 0 && used > budget;
+  const exhausted = budget > 0 && used >= budget;
+  const tone: "normal" | "warning" | "danger" = overBudget
+    ? "danger"
+    : ratio >= 0.85
+      ? "warning"
+      : "normal";
+  return { used, budget, ratio, percent, overBudget, exhausted, tone };
+}
 
 // Shutdown can retain a paused flag on finished tasks. Preserve the outcome;
 // a recurring schedule with another run still has a meaningful paused state.

@@ -549,7 +549,7 @@ export const operationMessages = {
   "operations.schedules.toggleSidebar": { "zh-CN": "切换任务侧栏", en: "Toggle task sidebar" },
   "operations.schedules.search": { "zh-CN": "搜索定时任务", en: "Search scheduled tasks" },
   "operations.schedules.catalog": { "zh-CN": "任务目录", en: "Task catalog" },
-  "operations.schedules.enabledGroup": { "zh-CN": "已开启", en: "Enabled" },
+  "operations.schedules.enabledGroup": { "zh-CN": "运行中", en: "Active" },
   "operations.schedules.pausedGroup": { "zh-CN": "已暂停", en: "Paused" },
   "operations.schedules.readingCatalog": { "zh-CN": "正在读取任务…", en: "Reading tasks…" },
   "operations.schedules.disconnectedCatalog": {
@@ -706,4 +706,53 @@ export const operationMessages = {
     "zh-CN": "帮我创建一个定时任务：",
     en: "Help me create a scheduled task:",
   },
+  "operations.schedules.warningsSummary": {
+    "zh-CN": "{count} 个项目配置需检查",
+    en: "{count, plural, one {# project configuration needs attention} other {# project configurations need attention}}",
+  },
+  "operations.schedules.clearSearch": { "zh-CN": "清除搜索", en: "Clear search" },
+  "operations.schedules.statusHeld": { "zh-CN": "等待会话空闲", en: "Waiting for thread" },
+  "operations.schedules.statusSkipped": { "zh-CN": "已跳过", en: "Skipped" },
+  "operations.schedules.statusSuperseded": { "zh-CN": "已被新计划替代", en: "Superseded" },
+  "operations.schedules.statusUnknownLive": { "zh-CN": "状态待确认", en: "Status pending" },
+  "operations.schedules.statusUnknownHistorical": {
+    "zh-CN": "状态未知（历史）",
+    en: "Status unknown (historical)",
+  },
+  "operations.schedules.statusUnknown": { "zh-CN": "状态未知", en: "Status unknown" },
+  "operations.schedules.instructionTitle": { "zh-CN": "任务指令", en: "Instructions" },
+  "operations.schedules.expandInstruction": { "zh-CN": "展开全部", en: "Show full instructions" },
+  "operations.schedules.collapseInstruction": { "zh-CN": "收起", en: "Show less" },
+  "operations.schedules.overBudget": { "zh-CN": "已超预算", en: "Over budget" },
+  "operations.schedules.budgetRemaining": {
+    "zh-CN": "剩余 {remaining}",
+    en: "{remaining} remaining",
+  },
+  "operations.schedules.budgetExhausted": {
+    "zh-CN": "已达预算上限，自动触发已暂停",
+    en: "Budget limit reached; automatic runs paused",
+  },
+  "operations.schedules.noRuns": { "zh-CN": "尚无运行记录", en: "No runs yet" },
+  "operations.schedules.viewConversation": { "zh-CN": "查看会话", en: "View conversation" },
+  "operations.schedules.deleteDialogTitle": {
+    "zh-CN": "删除定时任务？",
+    en: "Delete scheduled task?",
+  },
+  "operations.schedules.deleteDialogDescription": {
+    "zh-CN": "删除后将停止后续计划执行，已有对话记录仍会保留。",
+    en: "Future scheduled runs will stop. Existing conversations remain available.",
+  },
+  "operations.schedules.deleteDialogConfirm": { "zh-CN": "删除定时任务", en: "Delete task" },
+  "operations.schedules.deleteDialogCancel": { "zh-CN": "保留任务", en: "Keep task" },
+  "operations.schedules.toggleLabel": {
+    "zh-CN": "切换任务开关：{title}",
+    en: "Toggle task: {title}",
+  },
+  "operations.schedules.runNowLabel": {
+    "zh-CN": "立即运行：{title}",
+    en: "Run now: {title}",
+  },
+  "operations.schedules.scheduleSection": { "zh-CN": "执行计划", en: "Schedule" },
+  "operations.schedules.globalShort": { "zh-CN": "通用任务", en: "General" },
+  "operations.schedules.lastRun": { "zh-CN": "上次运行：{time}", en: "Last run: {time}" },
 } as const;

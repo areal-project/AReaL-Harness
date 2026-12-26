@@ -14,6 +14,7 @@ const browserTests = [
   "renderer/src/StandaloneSurface.browser.test.tsx",
   "renderer/src/settings/PluginSkillsPage.browser.test.tsx",
   "renderer/src/composer/ComposerTurn.browser.test.tsx",
+  "renderer/src/task-center/TaskCenterRedesign.browser.test.tsx",
   "packages/ui-web/src/**/*.browser.test.tsx",
   "packages/harness-ui/src/**/*.browser.test.tsx",
 ];
