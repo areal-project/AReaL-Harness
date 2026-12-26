@@ -307,7 +307,13 @@ export function UpdateIndicator({
   const downloading = update.status === "downloading";
   const busy = downloading || update.status === "validating" || update.status === "installing";
   const indeterminate = busy && (!downloading || percent === null);
-  const label = t("common.update.open", { state: title });
+  const versionTag = update.version ? `v${update.version.replace(/^v/, "")}` : null;
+  const statusWithVersion = versionTag ? `${title} ${versionTag}` : title;
+  const tooltip =
+    downloading && percent !== null ? `${statusWithVersion} · ${percent}%` : statusWithVersion;
+  const label = t("common.update.open", {
+    state: downloading && percent !== null ? `${statusWithVersion} ${percent}%` : statusWithVersion,
+  });
   const icon =
     update.status === "error" ? (
       <CircleAlert size={18} />
@@ -325,7 +331,7 @@ export function UpdateIndicator({
       data-state={update.status}
     >
       <span className="sr-only" role="status" aria-live="polite">
-        {title}
+        {statusWithVersion}
       </span>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
@@ -333,39 +339,49 @@ export function UpdateIndicator({
             <Button
               variant="ghost"
               size="icon-lg"
+              shape={busy ? "pill" : "default"}
               type="button"
               className="relative size-9 shrink-0"
               data-testid="areal-update-trigger"
               data-state={update.status}
               aria-label={label}
-              title={downloading && percent !== null ? `${title} · ${percent}%` : title}
+              title={tooltip}
             />
           }
         >
-          {busy && (
-            <svg
-              className="areal-update-ring"
-              data-indeterminate={indeterminate || undefined}
-              viewBox="0 0 36 36"
-              aria-hidden="true"
-            >
-              <circle className="areal-update-ring-track" cx="18" cy="18" r="15" />
-              <circle
-                className="areal-update-ring-value"
-                cx="18"
-                cy="18"
-                r="15"
-                pathLength="100"
-                strokeDasharray={indeterminate ? "24 76" : "100"}
-                strokeDashoffset={indeterminate ? 0 : 100 - (percent ?? 0)}
-              />
-            </svg>
-          )}
-          {downloading && percent !== null ? (
-            <span className="text-ui-xs font-medium tabular-nums">{percent}%</span>
-          ) : (
-            icon
-          )}
+          <span className="areal-update-ring-frame" data-state={update.status}>
+            {busy && (
+              <svg
+                className="areal-update-ring size-full"
+                data-indeterminate={indeterminate || undefined}
+                viewBox="0 0 36 36"
+                aria-hidden="true"
+              >
+                <circle className="areal-update-ring-track" cx="18" cy="18" r="16" />
+                <circle
+                  className="areal-update-ring-value"
+                  cx="18"
+                  cy="18"
+                  r="16"
+                  pathLength="100"
+                  strokeDasharray={indeterminate ? "24 76" : "100"}
+                  strokeDashoffset={indeterminate ? 0 : 100 - (percent ?? 0)}
+                  data-empty={!indeterminate && percent === 0 ? "true" : undefined}
+                />
+              </svg>
+            )}
+            {downloading && percent !== null ? (
+              <span
+                className="areal-update-ring-percent tabular-nums"
+                data-testid="areal-update-percent"
+                data-digits={percent >= 100 ? "3" : undefined}
+              >
+                {percent}%
+              </span>
+            ) : (
+              icon
+            )}
+          </span>
           {(update.status === "available" || update.status === "ready") && (
             <span
               className="absolute top-1 right-1 size-[5px] rounded-pill bg-brand"
