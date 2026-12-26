@@ -161,10 +161,12 @@ impl Roots {
                     stopped.is_some() || exists(&host.join("service-run.json"))?,
                     "missing Host exit proof"
                 );
-                locks.take(
-                    host.join("lifecycle.lock"),
-                    !offline || home != &self.default,
-                )?;
+                if !areal_local_service::inventory::tracked(home)? {
+                    locks.take(
+                        host.join("lifecycle.lock"),
+                        !offline || home != &self.default,
+                    )?;
+                }
                 if !offline {
                     verify_exit(home, stopped)?;
                 }
@@ -334,7 +336,7 @@ fn verify_exit(home: &Path, stopped: Option<Value>) -> Result<()> {
         "Host changed or operation pending"
     );
     let id: String = storage::read(&host.join("identity.json"))?;
-    let stop: Value = storage::read(&host.join("stop.json"))?;
+    let stop = crate::service_run::last_stop(home)?.context("missing original stop")?;
     let request = stop["requestId"].as_str().context("missing stop request")?;
     crate::wire::request_id(request)?;
     let generation = stop["generation"]

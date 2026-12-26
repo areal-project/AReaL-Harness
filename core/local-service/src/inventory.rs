@@ -102,6 +102,8 @@ pub struct Inventory {
     host: Root,
     relay: Root,
     projects: BTreeMap<String, Project>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selector_digest: Option<String>,
     completed_stop: Option<String>,
     acknowledged_stop: Option<String>,
     crash_loop_stopped: bool,
@@ -230,6 +232,12 @@ impl Inventory {
         }
         Ok(())
     }
+    pub fn completed_stop(&self) -> Option<&str> {
+        self.completed_stop.as_deref()
+    }
+    pub fn set_selector(&mut self, bytes: &[u8]) {
+        self.selector_digest = Some(storage::digest(bytes));
+    }
     pub fn set_stop(&mut self, stop: &Value) {
         self.completed_stop = stop["requestId"]
             .as_str()
@@ -242,9 +250,12 @@ impl Inventory {
     }
     fn matches_disk(&self, home: &Path) -> Result<()> {
         let mut actual = self.clone();
-        actual.set_stop(
-            &storage::read_optional::<Value>(&home.join("host/stop.json"))?.unwrap_or_default(),
-        );
+        if self.selector_digest.is_some() {
+            ensure!(
+                selector_digest(home)? == self.selector_digest,
+                "runtime selector changed"
+            );
+        }
         actual.set_run(
             &storage::read_optional::<Value>(&home.join("host/service-run.json"))?
                 .unwrap_or_default(),
@@ -285,6 +296,14 @@ impl Inventory {
         ensure!(load(home)? == *self, "inventory changed during exclusion");
         Ok(files)
     }
+}
+
+fn selector_digest(home: &Path) -> Result<Option<String>> {
+    let path = home.join("runtime-selector.json");
+    let Some(_) = storage::read_optional::<Value>(&path)? else {
+        return Ok(None);
+    };
+    Ok(Some(storage::file_digest(&path)?))
 }
 
 pub fn tracked(home: &Path) -> Result<bool> {
@@ -328,7 +347,21 @@ pub fn recover(home: &Path) -> Result<()> {
             && (head == p.old.checksum || head == p.new.checksum)
             && p.managed_stop == (p.old.inventory.latched() || p.new.inventory.latched())
     );
-    let chosen = if p.new.inventory.matches_disk(home).is_ok() {
+    let committed = if let Some(id) = p.new.inventory.completed_stop()
+        && p.old.inventory.completed_stop() != Some(id)
+    {
+        let operation = home
+            .join("host/operations")
+            .join(format!("{}.json", storage::digest(id.as_bytes())));
+        storage::read_optional::<Value>(&operation)?.is_some_and(|op| {
+            op["receipt"]["requestId"] == id
+                && op["receipt"]["state"] == "completed"
+                && (op["receipt"]["method"] == "host.stop" || op["receipt"]["projects"].is_array())
+        })
+    } else {
+        true
+    };
+    let chosen = if committed && p.new.inventory.matches_disk(home).is_ok() {
         &p.new
     } else {
         ensure!(head == p.old.checksum);
@@ -352,6 +385,7 @@ pub fn initialize(home: &Path, registrations: &[(Value, bool)]) -> Result<()> {
         host: Root::capture(home, &["host.lock"], false)?,
         relay: Root::capture(&relay, &["writer.lock"], true)?,
         projects: BTreeMap::new(),
+        selector_digest: selector_digest(home)?,
         completed_stop: None,
         acknowledged_stop: None,
         crash_loop_stopped: false,
@@ -444,7 +478,13 @@ mod tests {
         recover(&home)?;
         assert_eq!(load(&home)?, old);
         storage::write(&home.join(PENDING), &pending)?;
-        storage::write(&home.join("host/stop.json"), &stop)?;
+        storage::private_dir(&home.join("host/operations"))?;
+        storage::write(
+            &home
+                .join("host/operations")
+                .join(format!("{}.json", storage::digest(b"prior"))),
+            &json!({"receipt":{"state":"completed","requestId":"prior","method":"host.stop"}}),
+        )?;
         recover(&home)?;
         assert_eq!(load(&home)?, new);
         assert!(new.latched());

@@ -34,12 +34,14 @@ impl<'a> Source<'a> {
                     return Ok(Value::Null);
                 };
                 let receipt = record["receipt"].clone();
-                let snapshot =
-                    if receipt["method"] == "host.stop" && !receipt["projects"].is_array() {
-                        storage::read_optional(&home.join("host/stop.json"))?
-                    } else {
-                        None
-                    };
+                let snapshot = if receipt["method"] == "host.stop"
+                    && !receipt["projects"].is_array()
+                    && !areal_local_service::inventory::tracked(home)?
+                {
+                    storage::read_optional(&home.join("host/stop.json"))?
+                } else {
+                    None
+                };
                 Ok(crate::restore_host_stop(receipt, snapshot))
             }
         }
@@ -246,19 +248,7 @@ pub(super) async fn reconcile(
         }
         if original["state"] == "completed" && !rejected {
             if live.is_none() && op["state"] == "acceptedPending" {
-                // 命名锁仍由 Source 独占。只允许启动契约已证明的原 apply 进入受控启动。
-                let pointer: Value = storage::read(&item.home.join("host/update.json"))?;
-                ensure!(
-                    valid_stop(item, &original, &stop_id)
-                        && pointer["applyRequestId"] == id
-                        && pointer["prepareRequestId"] == update.prepare_id.to_string()
-                        && crate::server::updates::controlled_start(&item.home)?
-                            .is_some_and(|u| u.matches_target(&update.version, &update.digest)),
-                    "unconfirmed controlled launch"
-                );
-                let mut result = view(item, &Value::Null, "UNKNOWN");
-                result["resumeControlled"] = json!(true);
-                return Ok(result);
+                return Ok(view(item, &original, "UNKNOWN"));
             }
             let next = live.context("missing successor")?;
             ensure!(

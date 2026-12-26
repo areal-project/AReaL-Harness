@@ -63,28 +63,20 @@ pub async fn wait_released_for_stop(
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 // 描述发布、socket 开始接收和切代不原子。仅在同一总期限内重读，不重发任何操作。
-                if let Ok(next) = storage::read::<crate::HostIdentity>(&home.join("host/host.json"))
-                {
-                    ensure!(next.host_id == id, "successor Host identity changed");
-                    if next.generation != expected
-                        && let Ok(Ok(successor)) = tokio::time::timeout_at(
-                            deadline,
-                            crate::Client::connect_at(home.to_owned()),
-                        )
+                if let Ok(Ok(successor)) =
+                    tokio::time::timeout_at(deadline, crate::Client::connect_at(home.to_owned()))
                         .await
+                {
+                    let actual = successor.identity();
+                    ensure!(actual.host_id == id, "successor Host identity changed");
+                    if actual.generation != expected
+                        && let Ok(run) =
+                            storage::read::<ServiceRun>(&home.join("host/service-run.json"))
+                        && run.active
+                        && run.pid == actual.pid
+                        && proved(&run)
                     {
-                        let actual = successor.identity();
-                        ensure!(actual.host_id == id, "successor Host identity changed");
-                        if actual.generation == next.generation
-                            && actual.pid == next.pid
-                            && let Ok(run) =
-                                storage::read::<ServiceRun>(&home.join("host/service-run.json"))
-                            && run.active
-                            && run.pid == actual.pid
-                            && proved(&run)
-                        {
-                            return storage::check_lock_identity(&lease, &home.join("host.lock"));
-                        }
+                        return storage::check_lock_identity(&lease, &home.join("host.lock"));
                     }
                 }
                 ensure!(
@@ -100,30 +92,6 @@ pub async fn wait_released_for_stop(
 
 pub(crate) const AUTOMATIC_START: &str = "AREAL_HOST_AUTOMATIC_START";
 pub(crate) const CONTROLLED_UPDATE: &str = "AREAL_STAGED_UPDATE_REQUEST_ID";
-
-pub(crate) fn exec_host(
-    exe: &Path,
-    home: &Path,
-    managed: bool,
-    staged_request: Option<&str>,
-) -> std::io::Error {
-    use std::os::unix::process::CommandExt;
-    let mut command = std::process::Command::new(exe);
-    command
-        .args(["host", "run"])
-        .env(AUTOMATIC_START, "1")
-        .env_remove("AREAL_STAGED_RUNTIME_CACHE")
-        .env("AREAL_HARNESS_HOME", home)
-        .env("AREAL_HARNESS_SERVICE_HOME", home);
-    command.env_remove(CONTROLLED_UPDATE);
-    if let Some(id) = staged_request {
-        command.env(CONTROLLED_UPDATE, id);
-    }
-    if managed {
-        command.arg("--managed");
-    }
-    command.exec()
-}
 
 pub(crate) async fn acquire_host_lock(home: &Path, wait: bool) -> Result<Option<File>> {
     let tracked = areal_local_service::inventory::tracked(home)?;
@@ -236,7 +204,7 @@ impl ServiceRun {
             Err(error) => return Err(error),
         };
         crate::server::prepare_stop_pointer(home, managed, controlled)?;
-        let stop: Option<Value> = storage::read_optional(&home.join("host/stop.json"))?;
+        let stop: Option<Value> = last_stop(home)?;
         let completed_stop = stop
             .as_ref()
             .filter(|value| value["state"] == "completed")
@@ -250,12 +218,10 @@ impl ServiceRun {
             // activate 已在命名锁内核验原停止、旧代干净退出、候选清单和当前可执行文件。
             // 重新进入尚未结算的同一目标时，不能把崩溃的新代当作原停止代清除证据。
             ensure!(
-                !managed
-                    && state.acknowledged_stop_request_id == completed_stop
-                    && completed_stop.is_some(),
+                state.managed == managed && !state.active && completed_stop.is_some(),
                 "controlled stop changed"
             );
-            state.active = false;
+            state.acknowledged_stop_request_id = completed_stop.clone();
         }
         let delay = state.begin(managed, completed_stop, now);
         if delay.is_some() {
@@ -357,7 +323,7 @@ impl ServiceRun {
     pub(crate) fn acknowledge_start(home: &Path) -> Result<()> {
         let path = home.join("host/service-run.json");
         let mut state = storage::read_optional::<Self>(&path)?.unwrap_or_default();
-        let stop: Option<Value> = storage::read_optional(&home.join("host/stop.json"))?;
+        let stop: Option<Value> = last_stop(home)?;
         state.acknowledged_stop_request_id = stop
             .as_ref()
             .filter(|s| s["state"] == "completed")
@@ -407,14 +373,9 @@ impl ServiceRun {
     pub(crate) fn verify_controlled_exit(home: &Path, stop: &Value) -> Result<()> {
         let state: Self = storage::read(&home.join("host/service-run.json"))?;
         ensure!(
-            !state.managed
-                && state.last_exit_kind == Some(LastExitKind::Clean)
-                && state.acknowledged_stop_request_id.as_deref()
-                    == Some(
-                        stop["requestId"]
-                            .as_str()
-                            .ok_or_else(|| anyhow::anyhow!("missing stop request"))?
-                    )
+            state.last_exit_kind == Some(LastExitKind::Clean)
+                && !state.active
+                && last_stop(home)?.as_ref() == Some(stop)
                 && state.last_clean_exit_host_id.is_some()
                 && state.last_clean_exit_host_id.as_deref() == stop["hostId"].as_str()
                 && state.last_clean_exit_generation.is_some()
@@ -423,38 +384,33 @@ impl ServiceRun {
         );
         Ok(())
     }
-    pub(crate) fn acknowledge_controlled_stop(home: &Path, id: &str) -> Result<Option<String>> {
-        let stop: Value = storage::read(&home.join("host/stop.json"))?;
-        ensure!(
-            stop["requestId"] == id && stop["state"] == "completed",
-            "controlled stop changed before exec"
-        );
-        let path = home.join("host/service-run.json");
-        let mut state: Self = storage::read(&path)?;
-        let previous = state.acknowledged_stop_request_id.replace(id.into());
-        state.active = false;
-        state.publish(home, || storage::write(&path, &state))?;
-        Ok(previous)
-    }
-    pub(crate) fn undo_controlled_stop(
-        home: &Path,
-        id: &str,
-        previous: Option<String>,
-    ) -> Result<()> {
-        let path = home.join("host/service-run.json");
-        let mut state: Self = storage::read(&path)?;
-        ensure!(
-            state.acknowledged_stop_request_id.as_deref() == Some(id),
-            "controlled acknowledgement changed"
-        );
-        state.acknowledged_stop_request_id = previous;
-        state.publish(home, || storage::write(&path, &state))
-    }
 }
 
+// 首次导入前保留旧版读取。受管停机门闩只引用清单中的原操作，不复制派发证据。
+pub(crate) fn last_stop(home: &Path) -> Result<Option<Value>> {
+    use areal_local_service::inventory;
+    if !inventory::tracked(home)? {
+        return storage::read_optional(&home.join("host/stop.json"));
+    }
+    storage::check_private_dir(home)?;
+    let canonical = home.canonicalize()?;
+    let home = canonical.as_path();
+    let inv = inventory::load(home)?;
+    let Some(id) = inv.completed_stop() else {
+        return Ok(None);
+    };
+    let mut op: Value = storage::read(&crate::wire::operation_path(home, id))?;
+    ensure!(
+        op["receipt"]["requestId"] == id
+            && op["receipt"]["state"] == "completed"
+            && crate::completed_stop(&op["receipt"]),
+        "unconfirmed stop latch"
+    );
+    Ok(Some(op["receipt"].take()))
+}
 pub fn offline_service_status(home: &Path) -> Result<Value> {
     let state = storage::read_optional::<ServiceRun>(&home.join("host/service-run.json"))?;
-    let stop: Option<Value> = storage::read_optional(&home.join("host/stop.json"))?;
+    let stop: Option<Value> = last_stop(home)?;
     ensure!(
         state.is_some() || stop.is_some(),
         "Host has no saved service status"
@@ -470,20 +426,6 @@ pub fn offline_service_status(home: &Path) -> Result<Value> {
     }))
 }
 
-/// 发现文件消失或换成别的代次后，客户端再也连不上本 Host；继续常驻只会成为残留进程，所以退出且不改动目录里的文件。
-pub(crate) async fn until_discovery_lost(home: &Path, generation: &str) {
-    while !discovery_lost(home, generation) {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-    }
-}
-fn discovery_lost(home: &Path, generation: &str) -> bool {
-    match std::fs::read(home.join("host/host.json")) {
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-        // 读到半截写入时不下结论，等下一轮。
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-            .is_ok_and(|identity| identity["generation"] != generation),
-    }
-}
 pub(crate) fn socket_identity(path: &Path) -> std::io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::symlink_metadata(path)?;
@@ -586,52 +528,44 @@ mod tests {
         assert!(!path.exists());
     }
     #[test]
-    fn discovery_is_lost_only_when_the_descriptor_is_gone_or_replaced() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        storage::private_dir(&home.join("host")).unwrap();
-        let path = home.join("host/host.json");
-        storage::write(&path, &serde_json::json!({"generation":"mine"})).unwrap();
-        assert!(!discovery_lost(&home, "mine"));
-        std::fs::write(&path, b"{\"gener").unwrap();
-        assert!(!discovery_lost(&home, "mine"));
-        storage::write(&path, &serde_json::json!({"generation":"successor"})).unwrap();
-        assert!(discovery_lost(&home, "mine"));
-        std::fs::remove_dir_all(&home).unwrap();
-        assert!(discovery_lost(&home, "mine"));
-    }
-    #[test]
-    fn controlled_exec_acknowledges_only_original_stop_without_resetting_budget() {
-        let root = tempfile::tempdir().unwrap();
-        storage::private_dir(&root.path().join("host")).unwrap();
+    fn unsuccessful_exec_keeps_managed_latch_and_budget() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = root.path().canonicalize()?;
+        storage::private_dir(&home.join("host"))?;
+        let lock = storage::open_private(&home.join("host.lock"), true)?;
+        lock.try_lock_exclusive()?;
+        let publication = crate::publication::Publication::new(&home, &lock)?;
         let state = ServiceRun {
-            active: false,
             managed: true,
-            pid: std::process::id(),
-            crashes: vec![100, 200],
+            crashes: vec![u64::MAX],
             ..Default::default()
         };
-        storage::write(&root.path().join("host/service-run.json"), &state).unwrap();
+        let path = home.join("host/service-run.json");
+        storage::write(&path, &state)?;
         storage::write(
-            &root.path().join("host/stop.json"),
-            &serde_json::json!({"requestId":"original","state":"completed"}),
-        )
-        .unwrap();
-        assert!(ServiceRun::acknowledge_controlled_stop(root.path(), "another").is_err());
-        let previous = ServiceRun::acknowledge_controlled_stop(root.path(), "original").unwrap();
-        let mut saved: ServiceRun =
-            storage::read(&root.path().join("host/service-run.json")).unwrap();
-        assert_eq!(saved.crashes, vec![100, 200]);
+            &home.join("host/stop.json"),
+            &serde_json::json!({"state":"completed","requestId":"original","version":1,"hostId":"host","generation":"old","strategy":"cancel","projects":[]}),
+        )?;
         assert_eq!(
-            saved.begin(true, Some("original".into()), 250),
+            ServiceRun::prepare(&home, true, &publication, false, None)?,
+            None
+        );
+        let saved: ServiceRun = storage::read(&path)?;
+        assert_eq!(saved.acknowledged_stop_request_id, None);
+        assert_eq!(saved.crashes, state.crashes);
+        assert_eq!(
+            ServiceRun::prepare(&home, true, &publication, true, None)?,
             Some(Duration::ZERO)
         );
-        assert_eq!(saved.crashes, vec![100, 200]);
-        ServiceRun::undo_controlled_stop(root.path(), "original", previous).unwrap();
-        let saved: ServiceRun = storage::read(&root.path().join("host/service-run.json")).unwrap();
-        assert_eq!(saved.acknowledged_stop_request_id, None);
-        assert_eq!(saved.crashes, vec![100, 200]);
+        let saved: ServiceRun = storage::read(&path)?;
+        assert_eq!(
+            saved.acknowledged_stop_request_id.as_deref(),
+            Some("original")
+        );
+        assert_eq!(saved.crashes, state.crashes);
+        Ok(())
     }
+
     #[test]
     fn managed_budget_and_stop_acknowledgement_follow_explicit_intent() {
         let mut state = ServiceRun::default();

@@ -212,7 +212,8 @@ async fn run(
             *online = Some(status(&home, live.as_ref()).await?);
         }
     }
-    let import = request.profile.as_ref().filter(|p| {
+    let tracked = areal_local_service::inventory::tracked(&home)?;
+    let import = request.profile.as_ref().filter(|_| !tracked).filter(|p| {
         !matches!(p.join("host-intents.json").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     });
     if !plain && !host.try_exists()? && !ensure {
@@ -236,7 +237,7 @@ async fn run(
             }
     );
     let mut writer = None;
-    if (!plain && import.is_some()) || !read_only {
+    if (!plain && import.is_some()) || (!read_only && !ensure) {
         let lock = Writer::acquire(&home).await?;
         if let Some(profile) = import {
             lock.import(profile)?;

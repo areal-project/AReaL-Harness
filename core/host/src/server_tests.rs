@@ -1162,13 +1162,14 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
 
         let stop_id=uuid::Uuid::new_v4().to_string();let stop=client.stop(&stop_id,&identity.generation,StopStrategy::IfIdle).await.unwrap();assert_eq!(stop["state"],"completed");assert!(matches!(task.await.unwrap().unwrap(),HostExit::Stopped));
         assert!(!home.join("host/host.json").exists());
-        let stopped_record=std::fs::read(home.join("host/stop.json")).unwrap();
+        assert!(!home.join("host/stop.json").exists());
+        let stopped_record=std::fs::read(wire::operation_path(&home,&stop_id)).unwrap();
         match run_local_mode(RunOptions {home:home.clone(),bin_dir:bin.clone()},true,false).await.unwrap() {
             HostExit::Stopped => {},
             HostExit::AlreadyRunning => panic!("stopped Host retained its exclusive lock"),
         }
         assert!(!home.join("host/host.json").exists());
-        assert_eq!(std::fs::read(home.join("host/stop.json")).unwrap(),stopped_record);
+        assert_eq!(std::fs::read(wire::operation_path(&home,&stop_id)).unwrap(),stopped_record);
         let offline=crate::offline_service_status(&home).unwrap();
         assert_eq!(offline["state"],"stopped");
         assert_eq!(offline["stopIntent"],true);
@@ -2225,7 +2226,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
-    host.settle_update_start().unwrap();
+    host.settle_update_start(None).unwrap();
     assert!(
         !pointer.exists(),
         "completed update pointer should be cleared"
@@ -2263,7 +2264,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
-    host.settle_update_start().unwrap();
+    host.settle_update_start(None).unwrap();
     assert!(
         pointer.exists(),
         "missing receipt must preserve host/update.json"
@@ -2433,7 +2434,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
-    host.settle_update_start().unwrap();
+    host.settle_update_start(None).unwrap();
     assert!(
         pointer.exists(),
         "settle_update_start must NOT delete update.json when apply receipt lacks identity fields"

@@ -49,8 +49,8 @@ mod service_run;
 mod shell;
 mod staged_runtime;
 pub use staged_runtime::{
-    StageLaunch, prepare_staged_runtime, runtime_gc_preview, stage_host_launch, stage_update,
-    verify_runtime,
+    StageLaunch, prepare_staged_runtime, runtime_gc_preview, seal_host_runtime, stage_host_launch,
+    stage_update, verify_runtime,
 };
 mod subscription;
 mod vault;
@@ -277,6 +277,7 @@ pub fn operation_offline(
         }
         let snapshot = if record["receipt"]["method"] == "host.stop"
             && !record["receipt"]["projects"].is_array()
+            && !areal_local_service::inventory::tracked(home)?
         {
             areal_local_service::storage::read_optional(&home.join("host/stop.json"))?
         } else {

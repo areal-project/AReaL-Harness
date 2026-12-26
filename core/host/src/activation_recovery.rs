@@ -256,6 +256,10 @@ impl Host {
     }
 
     fn verified_startup_cleanup_inner(&self, record: &Operation, project: &str) -> Result<bool> {
+        if record.receipt["generation"] != self.identity.generation && self.inventory()?.is_some() {
+            // 新代的执行排他由清单与命名锁核验，不用清理文件推断历史启动是否存活。
+            return Ok(false);
+        }
         if record.receipt["method"] != "project.ensure"
             || record.receipt["projectId"] != project
             || record.receipt["hostId"] != self.identity.host_id
@@ -522,6 +526,13 @@ impl Host {
         let Some(registration) = self.inactive_registration(project) else {
             return Ok(Retirement::Blocked);
         };
+        if self.inventory()?.is_some() {
+            return Ok(if self.retired(project, op) {
+                Retirement::Verified
+            } else {
+                Retirement::Blocked
+            });
+        }
         let instance = Self::service_id(&registration);
         let Some(expected) = op.historical_owner(&self.identity, &registration) else {
             return Ok(Retirement::Blocked);

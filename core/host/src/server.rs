@@ -323,6 +323,7 @@ struct Slot {
 }
 #[derive(Default)]
 struct StopAdmission {
+    release: RefCell<Option<String>>,
     inventory_required: bool,
     fences: RefCell<Vec<std::fs::File>>,
     degraded: RefCell<Vec<String>>,
@@ -685,12 +686,22 @@ async fn run_local_mode_inner(
         "host.log"
     });
     let _ = storage::rotate_attached_stdio_log(&active_log_path, 2 * 1024 * 1024, 3);
-    let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await? else {
-        return Ok(HostExit::AlreadyRunning);
+    let (lock, transition) = match updates::handoff::inherit(&home, managed)? {
+        Some((lock, transition)) => (lock, Some(transition)),
+        None => {
+            let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await?
+            else {
+                return Ok(HostExit::AlreadyRunning);
+            };
+            (lock, None)
+        }
     };
     lifecycle_v2::check_home(&home).context("inventoryUnverifiable")?;
     let lock = Arc::new(lock);
-    let controlled = crate::staged_runtime::activate(&home, managed, &lock)?;
+    let controlled = transition.is_some();
+    if !controlled {
+        crate::staged_runtime::activate(&home, managed, &lock)?;
+    }
     let directory = home.join("host");
     storage::private_dir(&directory)?;
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
@@ -790,10 +801,26 @@ async fn run_local_mode_inner(
             .entry(registration.project_id.clone())
             .or_insert_with(|| Slot::imported(registration));
     }
+    let importing = !areal_local_service::inventory::tracked(&home)?;
+    // 首次导入时把旧版仅保存在指针中的子目标合并到原操作，之后只查原操作。
+    if importing
+        && let Ok(Some(snapshot)) = storage::read_optional::<Value>(&directory.join("stop.json"))
+        && valid_stop_pointer(&snapshot)
+        && let Some(id) = snapshot["requestId"].as_str()
+    {
+        let path = wire::operation_path(&home, id);
+        if let Ok(mut record) = storage::read::<Operation>(&path)
+            && record.receipt["method"] == "host.stop"
+            && !record.receipt["projects"].is_array()
+        {
+            record.receipt = crate::restore_host_stop(record.receipt, Some(snapshot));
+            storage::write(&path, &record)?;
+        }
+    }
     lifecycle_v2::bootstrap(&home, &slots).context("inventoryUnverifiable")?;
     let journal = crate::journal::Journal::new(&home)?;
     let remote = crate::remote_state::RemoteState::new(&home);
-    let stop: Option<Value> = if desktop.is_some() {
+    let stop: Option<Value> = if !importing || desktop.is_some() {
         // 桌面端显式启动的新一代强绑定 Host 已取得 host.lock，不继承上一代遗留的未结算 stop.json；
         // 各项目写入排他由各自 start.lock / service.lock / owner.lock 与 Runtime 租约独立守卫，
         // 历史停止回执仍保留在 host/operations/ 中供诊断查询。
@@ -991,7 +1018,7 @@ async fn run_local_mode_inner(
             .try_into()?,
     );
     discovery_guard.publish(&host.identity)?;
-    host.settle_update_start()?;
+    host.settle_update_start(transition.as_ref())?;
     host.refresh_update_stop_reservation();
     let active_stop_id = host
         .stop
@@ -1000,7 +1027,11 @@ async fn run_local_mode_inner(
         .and_then(|receipt| receipt["requestId"].as_str())
         .map(str::to_owned);
     prune_expired_operations(&host.home, active_stop_id.as_deref())?;
-    if host.rebuild_recovery().is_err() {
+    if host
+        .rebuild_recovery()
+        .and_then(|()| host.check_foreign_stops())
+        .is_err()
+    {
         crate::fault_events::record_and_log(
             "operationReceiptCorrupt",
             "host.startup",
@@ -1018,9 +1049,9 @@ async fn run_local_mode_inner(
     let idle = Box::pin(idle::run(host.clone()));
     let release = Box::pin(idle::release_unused(host.clone()));
     let read_models = Box::pin(shell_subscription::run(host.clone()));
-    let discovery = crate::service_run::until_discovery_lost(&host.home, &host.identity.generation);
+
     tokio::pin!(scheduler, connections, gateway);
-    tokio::pin!(subscriptions, power, discovery, idle, release, read_models);
+    tokio::pin!(subscriptions, power, idle, release, read_models);
     let mut last_accept_error: Option<std::time::Instant> = None;
     let mut log_rotation_tick = tokio::time::interval(Duration::from_secs(60));
     log_rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1032,14 +1063,13 @@ async fn run_local_mode_inner(
     };
     tokio::pin!(owner_closed);
     let mut owner_cleanup = Ok(());
-    let orphaned = loop {
+    loop {
         tokio::select! {
-            _=host.exit.notified()=>break false,
+            _=host.exit.notified()=>break,
             _=&mut owner_closed => {
                 owner_cleanup = tokio::time::timeout(Duration::from_secs(30), Box::pin(host.stop_after_owner_exit())).await.context("desktop owner cleanup timed out").and_then(|result| result);
-                break false;
+                break;
             },
-            _=&mut discovery=>break true,
             _=log_rotation_tick.tick()=> {
                 let log_path = active_log_path.clone();
                 tokio::task::spawn_blocking(move || {
@@ -1091,7 +1121,7 @@ async fn run_local_mode_inner(
                 }
             }
         }
-    };
+    }
     host.stop_admission.exiting.set(true);
     discovery_guard.disarm();
     drop(loopback);
@@ -1111,10 +1141,7 @@ async fn run_local_mode_inner(
     }
     // 系统凭据调用可能仍在等待用户；不能先释放 Host 锁而允许第二写者启动。
     host.registry.vault.close().await;
-    if orphaned {
-        let _ = discovery_guard.cleanup();
-        return Ok(HostExit::Stopped);
-    }
+
     discovery_guard.cleanup()?;
     owner_cleanup?;
     crate::service_run::ServiceRun::finish(
@@ -1154,7 +1181,11 @@ pub(super) fn prune_expired_operations(
         }
     }
     let stop_pointer = host_dir.join("stop.json");
-    if stop_pointer.exists() {
+    if areal_local_service::inventory::tracked(home)? {
+        if let Some(id) = areal_local_service::inventory::load(home)?.completed_stop() {
+            protected_host_ops.insert(id.to_owned());
+        }
+    } else if stop_pointer.exists() {
         match storage::read_optional::<Value>(&stop_pointer) {
             Ok(Some(stop_val)) if stop_val.is_object() => {
                 if let Some(id) = stop_val["requestId"].as_str() {
@@ -1937,6 +1968,7 @@ impl Host {
         if let Some(record) = &mut record
             && record.receipt["method"] == "host.stop"
             && !record.receipt["projects"].is_array()
+            && !areal_local_service::inventory::tracked(&self.home)?
         {
             record.receipt = crate::restore_host_stop(
                 record.receipt.clone(),
@@ -4940,7 +4972,18 @@ impl Host {
         if completed_stop(receipt) {
             self.hold_exit()?;
         }
-        self.save(id, digest, receipt)?;
+        if completed_stop(receipt) {
+            areal_local_service::inventory::change(
+                &self.home,
+                |inv| {
+                    inv.set_stop(receipt);
+                    Ok(())
+                },
+                || self.save(id, digest, receipt),
+            )?;
+        } else {
+            self.save(id, digest, receipt)?;
+        }
         self.publish_host_stop(receipt)
     }
     fn save_host_refusal(
@@ -4961,14 +5004,9 @@ impl Host {
         self.publish_host_stop(receipt)
     }
     fn publish_host_stop(&self, receipt: &Value) -> Result<()> {
-        areal_local_service::inventory::change(
-            &self.home,
-            |inv| {
-                inv.set_stop(receipt);
-                Ok(())
-            },
-            || storage::write(&self.home.join("host/stop.json"), receipt),
-        )?;
+        if !areal_local_service::inventory::tracked(&self.home)? {
+            storage::write(&self.home.join("host/stop.json"), receipt)?;
+        }
         *self.stop.borrow_mut() = (!settled_refusal(receipt)).then(|| receipt.clone());
         self.gateway.local_relay.quiesce(!settled_refusal(receipt));
         self.changed();

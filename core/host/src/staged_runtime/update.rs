@@ -8,11 +8,11 @@ fn offer(home: &Path, channel: &str, version: &str) -> PathBuf {
 
 pub async fn stage_update(home: &Path) -> Result<Value> {
     storage::check_private_dir(home)?;
-    let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
+    let (cache, channel) = cache_channel(home)?.context("missing runtime cache")?;
     let exe = std::env::current_exe()?.canonicalize()?;
     ensure!(
         exe.ends_with(EXE) && !exe.starts_with(&cache),
-        "expected installed desktop"
+        "expected standalone Host package"
     );
     let version = env!("CARGO_PKG_VERSION");
     channel_version(&channel, version)?;
@@ -53,7 +53,7 @@ pub(super) fn publish_offer(home: &Path, channel: &str, candidate: Candidate) ->
 
 pub async fn verify_runtime(home: &Path) -> Result<Value> {
     storage::check_private_dir(home)?;
-    let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
+    let (cache, channel) = cache_channel(home)?.context("missing runtime cache")?;
     let runtime = choose(&cache, home, &channel, None, false)?;
     let team = signature::team(&std::env::current_exe()?).await?;
     signature::staged(&runtime.root, &team).await?;
@@ -104,9 +104,6 @@ impl Upgrade {
             candidate,
         })
     }
-    pub(crate) fn matches_target(&self, version: &str, digest: &str) -> bool {
-        self.candidate.version == version && self.candidate.digest == digest
-    }
     pub(crate) fn executable(&self) -> PathBuf {
         self.cache.join(&self.candidate.digest).join(EXE)
     }
@@ -124,39 +121,17 @@ impl Upgrade {
         check_revocation(&self.cache, &self.candidate)?;
         bundle::verify(&self.cache.join(&self.candidate.digest), &self.candidate)
     }
-    pub(super) fn recover(&self, cache: &Path, home: &Path, channel: &str) -> Result<Runtime> {
-        ensure!(
-            cache == self.cache && channel == self.channel,
-            "controlled runtime source changed"
-        );
-        self.verify(&self.executable(), &self.candidate.version)?;
-        lease(&self.cache, home, self.candidate.clone(), false)
+    pub(crate) fn selection(&self) -> (&str, &str) {
+        (&self.channel, &self.candidate.digest)
     }
-    pub(crate) fn activate(self, home: &Path) -> Result<()> {
-        let runtime = self.select(
-            home,
+    pub(crate) fn activate(&self, home: &Path) -> Result<()> {
+        self.verify(
             &std::env::current_exe()?.canonicalize()?,
             env!("CARGO_PKG_VERSION"),
         )?;
+        let runtime = lease(&self.cache, home, self.candidate.clone(), false)?;
         ensure!(ACTIVE.set(runtime).is_ok(), "already active");
         Ok(())
-    }
-    pub(super) fn select(self, home: &Path, exe: &Path, version: &str) -> Result<Runtime> {
-        self.verify(exe, version)?;
-        let runtime = lease(&self.cache, home, self.candidate.clone(), false)?;
-        let path = home.join(SELECTOR);
-        let mut entries = storage::read::<Selector>(&path)?;
-        ensure!(
-            decide(
-                entries.get(&self.channel),
-                Some(&self.candidate),
-                &self.channel
-            )? == self.candidate,
-            "staged rollback"
-        );
-        entries.insert(self.channel, self.candidate);
-        storage::write(&path, &entries)?;
-        Ok(runtime)
     }
 }
 
@@ -167,7 +142,8 @@ mod tests {
     fn staged_upgrade_binds_version_executable_inventory_and_revocation() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let resources = super::super::tests::fixture(&base.join("Desktop.app"));
+        let resources = super::super::tests::fixture(&base.join("distribution"));
+        bundle::seal(&resources, "1.2.3", &signature::test_key()).unwrap();
         let cache = base.join("cache");
         storage::private_dir(&cache).unwrap();
         let candidate = bundle::stage(

@@ -151,8 +151,8 @@ struct BrowserBinding {
 
 pub(super) fn ui_root(bin: &Path) -> Option<PathBuf> {
     if let Some(resources) = crate::staged_runtime::resources() {
-        crate::staged_runtime::verify_group("areal-gui").ok()?;
-        return Some(resources.join("areal-gui"));
+        crate::staged_runtime::verify_group("web").ok()?;
+        return Some(resources.join("web"));
     }
     let configured = std::env::var_os("AREAL_WEB_UI_ROOT").map(PathBuf::from);
     #[cfg(debug_assertions)]
@@ -163,7 +163,7 @@ pub(super) fn ui_root(bin: &Path) -> Option<PathBuf> {
 }
 
 fn find_ui_root(bin: &Path, configured: Option<&Path>, source: Option<&Path>) -> Option<PathBuf> {
-    let installed = [bin.join("../../areal-gui"), bin.join("../share/areal-gui")];
+    let installed = [bin.join("../share/web")];
     installed
         .into_iter()
         .chain(
@@ -171,7 +171,7 @@ fn find_ui_root(bin: &Path, configured: Option<&Path>, source: Option<&Path>) ->
                 .filter(|path| path.is_absolute())
                 .map(Path::to_owned),
         )
-        .chain([bin.join("../../clients/gui/renderer/dist")])
+        .chain(source.map(|_| bin.join("../../clients/gui/renderer/dist")))
         .chain(source.map(|root| root.join("clients/gui/renderer/dist")))
         .find_map(|candidate| {
             let root = candidate.canonicalize().ok()?;

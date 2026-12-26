@@ -47,69 +47,8 @@ struct Target {
     staged: Option<crate::staged_runtime::Upgrade>,
 }
 
-// 只解析已完成原代停止的受控目标。实际启动仍须在命名锁内验证正在执行的目标和清单。
-pub(crate) fn controlled_start(home: &Path) -> Result<Option<crate::staged_runtime::Upgrade>> {
-    let Ok(Some(Pending {
-        apply_request_id: Some(id),
-        prepare_request_id,
-    })) = pending(home)
-    else {
-        return Ok(None);
-    };
-    let Ok(record) = storage::read::<Operation>(&wire::operation_path(home, &id)) else {
-        return Ok(None);
-    };
-    let Ok(target) = serde_json::from_value::<Target>(record.evidence["target"].clone()) else {
-        return Ok(None);
-    };
-    let Some(upgrade) = &target.staged else {
-        return Ok(None);
-    };
-    if record.receipt["state"] != "acceptedPending" || record.evidence["stopDispatch"] != "started"
-    {
-        return Ok(None);
-    }
-    ensure!(
-        target.executable() == upgrade.executable(),
-        "controlled executable changed"
-    );
-    if let Some(expected) = std::env::var_os(crate::service_run::CONTROLLED_UPDATE) {
-        ensure!(expected == id.as_str(), "controlled update request changed");
-    }
-    let prepared: Operation = storage::read(&wire::operation_path(home, &prepare_request_id))?;
-    ensure!(
-        is_valid_update_receipt(&prepared, &prepare_request_id, "prepare")
-            && prepared.receipt["state"] == "prepared"
-            && prepared.receipt["hostId"] == record.receipt["hostId"]
-            && prepared.receipt["generation"] == record.receipt["generation"]
-            && prepared.receipt["targetVersion"] == target.version
-            && prepared.evidence["target"] == record.evidence["target"],
-        "controlled preparation changed"
-    );
-    let stop: Value = storage::read(&home.join("host/stop.json"))?;
-    crate::service_run::ServiceRun::verify_controlled_exit(home, &stop)?;
-    ensure!(
-        is_valid_update_receipt(&record, &id, "apply")
-            && record.evidence["stopDispatch"] == "started"
-            && record.receipt["state"] == "acceptedPending"
-            && record.receipt["targetVersion"] == target.version
-            && stop["requestId"] == record.receipt["stopRequestId"]
-            && super::valid_stop_pointer(&stop)
-            && super::completed_stop(&stop)
-            && storage::read::<Operation>(&wire::operation_path(
-                home,
-                stop["requestId"].as_str().context("missing stop id")?
-            ))?
-            .receipt
-                == stop
-            && stop["generation"] == record.receipt["generation"]
-            && stop["hostId"] == record.receipt["hostId"]
-            && stop["hostId"] == storage::read::<String>(&home.join("host/identity.json"))?
-            && crate::ServiceInstallation::status(home)?["installed"] == false,
-        "unconfirmed controlled runtime"
-    );
-    Ok(Some(upgrade.clone()))
-}
+#[path = "upgrade_handoff.rs"]
+pub(super) mod handoff;
 
 pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> Result<Value> {
     use std::io::Read;
@@ -242,7 +181,7 @@ pub(crate) fn verify_ordinary_start(home: &Path) -> Result<()> {
         !unsettled_update(home)?,
         "cannot exclude a controlled update"
     );
-    if let Some(stop) = storage::read_optional::<Value>(&home.join("host/stop.json"))? {
+    if let Some(stop) = crate::service_run::last_stop(home)? {
         ensure!(
             super::valid_stop_pointer(&stop)
                 && (super::completed_stop(&stop) || super::settled_refusal(&stop))
@@ -332,7 +271,7 @@ fn historical(home: &Path, generation: Option<&str>) -> Result<bool> {
         let Ok(stop) = storage::read::<Operation>(&wire::operation_path(home, stop_id)) else {
             return Ok(false);
         };
-        if !matching_stop(&op, &stop, stop_id) || super::completed_stop(&stop.receipt) {
+        if !matching_stop(&op, &stop, stop_id) {
             return Ok(false);
         }
     }
@@ -1196,14 +1135,11 @@ impl Host {
                 self.save(&input.request_id, &digest, &receipt)?;
             }
             Action::Apply => {
-                let mut pending = pending(&self.home)?.context("missing preparation")?;
-                pending.apply_request_id = Some(input.request_id.clone());
-                self.stop_admission.update_reserved.set(true);
-                storage::write(&self.home.join("host/update.json"), &pending)?;
                 let strategy = input.strategy.unwrap();
                 if !strategy.cancel() {
                     let activity = self.activity().await;
                     if !activity.complete
+                        || activity.total_active_tasks != 0
                         || activity.projects.iter().any(|p| {
                             !matches!(
                                 p,
@@ -1222,6 +1158,10 @@ impl Host {
                         return Ok(receipt);
                     }
                 }
+                let mut pending = pending(&self.home)?.context("missing preparation")?;
+                pending.apply_request_id = Some(input.request_id.clone());
+                self.stop_admission.update_reserved.set(true);
+                storage::write(&self.home.join("host/update.json"), &pending)?;
                 let mut operation = self
                     .receipt(&input.request_id)?
                     .context("missing original update")?;
@@ -1354,7 +1294,10 @@ impl Host {
             return Ok(record.receipt);
         }
         if record.receipt["action"] == "apply"
-            && record.receipt["state"] != "completed"
+            && !matches!(
+                record.receipt["state"].as_str(),
+                Some("completed" | "blocked")
+            )
             && record.evidence["stopDispatch"] == "started"
         {
             let stop_id = record.receipt["stopRequestId"]
@@ -1392,10 +1335,10 @@ impl Host {
         Ok(record.receipt)
     }
 
-    pub(super) fn settle_update_start(&self) -> Result<()> {
-        self.settle_update_start_at(&std::env::current_exe()?.canonicalize()?)
-    }
-    fn settle_update_start_at(&self, executable: &Path) -> Result<()> {
+    pub(super) fn settle_update_start(
+        &self,
+        transition: Option<&handoff::Transition>,
+    ) -> Result<()> {
         let update_pointer = self.home.join("host/update.json");
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
@@ -1444,9 +1387,11 @@ impl Host {
                 return Ok(());
             }
         };
-        if record.evidence["stopDispatch"] != "started" {
+        let Some(transition) = transition else {
             return Ok(());
-        }
+        };
+        let executable = std::env::current_exe()?.canonicalize()?;
+        ensure!(record.evidence["stopDispatch"] == "started");
         let Ok(target) = serde_json::from_value::<Target>(record.evidence["target"].clone()) else {
             crate::fault_events::record_and_log(
                 "updateTargetUnreadable",
@@ -1493,9 +1438,10 @@ impl Host {
             && executable == target.executable()
             && target.verify().is_ok()
         {
-            record.receipt["state"] = json!("completed");
-            self.save(&id, &record.digest, &record.receipt)?;
+            transition.consume(self, &mut record, &target, &executable)?;
             let _ = std::fs::remove_file(&update_pointer);
+        } else {
+            anyhow::bail!("upgrade successor not verified")
         }
         Ok(())
     }
@@ -1547,7 +1493,7 @@ impl Host {
             .as_str()
             .context("missing original stop identity")?
             .to_owned();
-        let stop: Option<Value> = storage::read_optional(&self.home.join("host/stop.json"))?;
+        let stop = self.stop.borrow().clone();
         if !is_valid_update_receipt(&record, &id, "apply")
             || record.receipt["state"] != "acceptedPending"
             || !stop.is_some_and(|s| {
@@ -1575,20 +1521,43 @@ impl Host {
             self.save(&id, &record.digest, &record.receipt)?;
             return Ok(());
         }
-        let previous =
-            crate::service_run::ServiceRun::acknowledge_controlled_stop(&self.home, &stop_id)?;
-        let error = crate::service_run::exec_host(
-            &target.executable(),
-            &self.home,
-            managed,
-            target.staged.as_ref().map(|_| id.as_str()),
+        ensure!(
+            super::clean_stop_exit(
+                &self.home,
+                &self.identity.host_id,
+                &self.identity.generation,
+                &stop_id
+            ),
+            "missing clean exit"
         );
-        crate::service_run::ServiceRun::undo_controlled_stop(&self.home, &stop_id, previous)?;
+        let prepared = self
+            .receipt(&pending.prepare_request_id)?
+            .context("missing preparation")?;
+        ensure!(
+            prepared.receipt["state"] == "prepared"
+                && prepared.evidence["target"] == record.evidence["target"]
+                && ["hostId", "generation", "targetVersion"]
+                    .iter()
+                    .all(|k| prepared.receipt[*k] == record.receipt[*k])
+                && target.version == record.receipt["targetVersion"],
+            "preparation changed"
+        );
+        let transition = handoff::Transition::prepare(self, &id, &target, managed)?;
+        record.evidence["upgradeTransition"] = json!(transition);
+        self.write_operation(&id, &record)?;
+        let lock = self.recovery.lease.upgrade().context("missing Host lock")?;
+        // 直到后继通过全部核验才确认门闩。exec 失败或此前崩溃均不需要回写旧状态。
+        let error = transition.exec(&self.home, &target, &lock).unwrap_err();
+        record
+            .evidence
+            .as_object_mut()
+            .context("missing upgrade evidence")?
+            .remove("upgradeTransition");
         record.receipt["state"] = json!("blocked");
         record.receipt["message"] = json!(format!(
             "Controlled exec failed; original stop retained: {error}"
         ));
-        self.save(&id, &record.digest, &record.receipt)
+        self.write_operation(&id, &record)
     }
 }
 

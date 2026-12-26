@@ -58,13 +58,15 @@ fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
 }
 
 pub(super) fn snapshot(root: &Path) -> Option<Rc<BTreeMap<String, Bytes>>> {
-    // NSH 随包提供可核对的完整清单。CLI 配置目录和原有 Electron 布局仍可直接建立快照。
-    let mut expected = if root.ends_with("Resources/areal-gui")
-        && root
-            .parent()?
-            .parent()?
-            .join("MacOS/AReaLHarnessNSH")
-            .exists()
+    // 将已签名的期望摘要与本次读取的字节比较，防止校验后才替换资源。
+    let mut expected = if crate::staged_runtime::resources().is_some_and(|p| p.join("web") == root)
+    {
+        Some(crate::staged_runtime::web_digests().ok()?)
+    } else if root
+        .parent()?
+        .join("build-provenance.json")
+        .symlink_metadata()
+        .is_ok()
     {
         let raw = read_regular(
             &root.parent()?.join("build-provenance.json"),
@@ -73,7 +75,7 @@ pub(super) fn snapshot(root: &Path) -> Option<Rc<BTreeMap<String, Bytes>>> {
         let Manifest {
             sha256: mut entries,
         } = serde_json::from_slice(&raw).ok()?;
-        entries.retain(|key, _| key.starts_with("areal-gui/"));
+        entries.retain(|key, _| key.starts_with("web/"));
         Some(entries)
     } else {
         None
@@ -105,7 +107,7 @@ pub(super) fn snapshot(root: &Path) -> Option<Rc<BTreeMap<String, Bytes>>> {
             let limit = remaining.min(32 * 1024 * 1024);
             let bytes = read_regular(&path, limit)?;
             if let Some(entries) = expected.as_mut()
-                && entries.remove(&format!("areal-gui/{name}"))? != storage::digest(&bytes)
+                && entries.remove(&format!("web/{name}"))? != storage::digest(&bytes)
             {
                 return None;
             }
@@ -288,7 +290,7 @@ pub(super) async fn request(
     let Some(root) = host.loopback.ui_root.borrow().clone() else {
         return response(
             StatusCode::SERVICE_UNAVAILABLE,
-            Bytes::from_static(b"Shared web interface is unavailable. For a source build, build the renderer or set AREAL_WEB_UI_ROOT to its absolute dist directory before starting Host. The packaged interface is supplied by AReaL Harness GUI.app, not the standalone CLI. Install or upgrade the desktop application. When Host is idle, run areal-harness host stop, then open the desktop application (or run its Contents/Resources/areal-core/bin/areal host run) and retry areal-harness web. Do not restart Host while tasks are active."),
+            Bytes::from_static(b"Shared web interface is unavailable. For a source build, build the renderer or set AREAL_WEB_UI_ROOT to its absolute dist directory before starting Host. Install the signed standalone Host runtime with its web assets, then restart Host when idle."),
             "text/plain",
         );
     };
@@ -425,14 +427,12 @@ fn web_http_snapshot_rejects_ambiguous_manifest_and_special_files() {
     use std::fs;
     let tmp = tempfile::tempdir().unwrap();
     let resources = tmp.path().join("Resources");
-    let root = resources.join("areal-gui");
+    let root = resources.join("web");
     fs::create_dir_all(&root).unwrap();
-    fs::create_dir(tmp.path().join("MacOS")).unwrap();
-    fs::write(tmp.path().join("MacOS/AReaLHarnessNSH"), "").unwrap();
     let index = root.join("index.html");
     fs::write(&index, "shell").unwrap();
     let manifest = resources.join("build-provenance.json");
-    let item = format!(r#""areal-gui/index.html":"{}""#, storage::digest(b"shell"));
+    let item = format!(r#""web/index.html":"{}""#, storage::digest(b"shell"));
     let valid = format!(r#"{{"sha256":{{{item}}}}}"#);
     fs::write(&manifest, &valid).unwrap();
     assert!(snapshot(&root).is_some());

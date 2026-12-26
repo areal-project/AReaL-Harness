@@ -55,13 +55,13 @@ async fn cancelled_prepare_or_refused_apply_allows_stop_and_staged_restart() {
         crate::staged_runtime::eligible(&host.home).unwrap();
         host.identity.generation = uuid::Uuid::new_v4().to_string();
         host.identity.executable_version = "1.0.0".into();
-        host.settle_update_start().unwrap();
+        host.settle_update_start(None).unwrap();
         assert!(!host.home.join("host/update.json").exists());
     }
 }
 
 #[tokio::test]
-async fn controlled_target_survives_crash_after_service_prepare() {
+async fn cold_launch_cannot_settle_apply_after_crash_in_service_prepare() {
     let root = tempfile::tempdir().unwrap();
     let mut host = schedules::tests::fixture(root.path());
     let home = &host.home;
@@ -120,37 +120,18 @@ async fn controlled_target_survives_crash_after_service_prepare() {
         &host.identity.generation,
     )
     .unwrap();
-    ServiceRun::acknowledge_controlled_stop(home, "stop").unwrap();
     ServiceRun::verify_controlled_exit(home, &stop).unwrap();
-    let candidate = controlled_start(home).unwrap().unwrap();
-    assert!(candidate.clone().activate(home).is_err());
     assert!(unsettled_update(home).unwrap());
-    assert_eq!(candidate.executable(), exe);
     ServiceRun::prepare(home, false, &publication, true, None).unwrap();
     drop(publication);
     drop(lock);
-    crate::staged_runtime::exercise_reentry(home, &exe).await;
-    let lock = crate::service_run::acquire_host_lock(home, false)
-        .await
-        .unwrap()
-        .unwrap();
-    let publication = crate::publication::Publication::new(home, &lock).unwrap();
-    let recovered = controlled_start(home).unwrap().unwrap();
-    recovered.verify(&exe, "1.2.3").unwrap();
-    assert!(
-        recovered
-            .verify(&std::env::current_exe().unwrap(), "1.2.3")
-            .is_err()
-    );
-    ServiceRun::prepare(home, false, &publication, true, None).unwrap();
-    ServiceRun::verify_controlled_exit(home, &stop).unwrap();
     host.identity.generation = uuid::Uuid::new_v4().to_string();
     host.identity.executable_version = "1.2.3".into();
-    host.settle_update_start_at(&exe).unwrap();
-    assert!(!home.join("host/update.json").exists());
+    host.settle_update_start(None).unwrap();
+    assert!(home.join("host/update.json").exists());
     assert_eq!(
         host.receipt("apply").unwrap().unwrap().receipt["state"],
-        "completed"
+        "acceptedPending"
     );
 }
 
@@ -349,7 +330,7 @@ async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Res
                 .is_err()
         );
         host.exec_update(false)?;
-        assert!(controlled_start(home)?.is_none());
+        assert!(handoff::inherit(home, false)?.is_none());
         assert!(!home.join("host/stop.json").exists());
         assert_eq!(std::fs::read(&apply)?, original);
         assert_eq!(std::fs::read(&path)?, index);

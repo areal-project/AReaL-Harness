@@ -408,13 +408,13 @@ async fn invalid_override_blocks_import_and_provider_loss_requires_restart() {
         .await;
 }
 #[test]
-fn sibling_is_specific_to_desktop_and_never_follows_symlinks() {
+fn sibling_is_specific_to_standalone_host_and_never_follows_symlinks() {
     let f = Fixture::new();
-    let resources = f.root.join("Contents/Resources");
+    let resources = f.root.join("payload");
     let exe = resources.join("areal-core/bin/areal");
     let sibling = super::super::bundled::sibling;
     assert!(sibling(&exe).unwrap().is_none());
-    let dir = resources.join("areal-browser");
+    let dir = resources.join("browser");
     fs::create_dir_all(&dir).unwrap();
     assert_eq!(sibling(&exe).unwrap(), Some(dir.clone()));
     assert!(sibling(&f.root.join("bin/areal")).unwrap().is_none());
@@ -989,11 +989,11 @@ async fn broken_sibling_blocks_valid_store_and_reprovision() {
             let store = f.store();
             store.install(&f.request(), &status()).unwrap();
             assert!(store.activate(&status()).unwrap().is_some());
-            let res = f.root.join("Contents/Resources");
+            let res = f.root.join("payload");
             let exe = res.join("areal-core/bin/areal");
             fs::create_dir_all(exe.parent().unwrap()).unwrap();
             fs::write(&exe, "").unwrap();
-            let bundle = res.join("areal-browser");
+            let bundle = res.join("browser");
             fs::create_dir(&bundle).unwrap();
             fs::write(bundle.join("manifest.json"), "{}").unwrap();
             let service = host.browsers();
@@ -1061,7 +1061,7 @@ async fn saved_network_and_silent_prefetch_failure_preserve_manual_install() {
         let library=crate::server::library_store::source_home(&host,"host").unwrap();
         areal_local_service::storage::private_dir(&library).unwrap();
         let path=library.join("library.json");
-        let settings=json!({"settings":{"httpProxy":"http://127.0.0.1:3128","httpProxyNoProxy":"bypass.example"}}); 
+        let settings=json!({"settings":{"httpProxy":"http://127.0.0.1:3128","httpProxyNoProxy":"bypass.example"}});
         areal_local_service::storage::write(&path,&settings).unwrap();
         let net=media::desktop_network(&host).await.unwrap();
         assert_eq!(net.proxies["HTTPS_PROXY"],"http://127.0.0.1:3128");

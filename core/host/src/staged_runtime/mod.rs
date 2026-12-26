@@ -1,4 +1,4 @@
-//! 只在显式试运行时从完整发行包登记候选。缓存仅保存内容，选择权属于服务 home。
+//! 独立 Host 发行包按签名清单摘要暂存。选择权属于服务 home。
 mod bundle;
 mod signature;
 mod update;
@@ -17,6 +17,12 @@ use std::{
 };
 pub(crate) use update::Upgrade;
 pub use update::{stage_update, verify_runtime};
+
+/// 在发行流水线中对已完成平台签名的独立目录封存，签名私钥只由打包进程持有。
+pub fn seal_host_runtime(root: &Path, key: &ring::signature::Ed25519KeyPair) -> Result<String> {
+    let root = root.canonicalize()?;
+    bundle::seal(&root.join(RES), env!("CARGO_PKG_VERSION"), key)
+}
 
 const CACHE: &str = "AREAL_STAGED_RUNTIME_CACHE";
 const CHANNEL: &str = "AREAL_STAGED_RUNTIME_CHANNEL";
@@ -58,7 +64,84 @@ impl Candidate {
         Ok(version)
     }
 }
-type Selector = BTreeMap<String, Candidate>;
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selector {
+    selection_revision: u64,
+    channels: BTreeMap<String, Candidate>,
+}
+impl Selector {
+    fn read(home: &Path) -> Result<Self> {
+        let path = home.join(SELECTOR);
+        let Some(value) = storage::read_optional::<serde_json::Value>(&path)? else {
+            return Ok(Self::default());
+        };
+        if value.get("selection_revision").is_some() {
+            return Ok(serde_json::from_value(value)?);
+        }
+        // 首次升级保留已选版本的下限。
+        Ok(Self {
+            selection_revision: 0,
+            channels: serde_json::from_value(value)?,
+        })
+    }
+    fn commit(&mut self, home: &Path, channel: &str, candidate: Candidate) -> Result<u64> {
+        ensure!(
+            decide(self.channels.get(channel), Some(&candidate), channel)? == candidate,
+            "runtime rollback"
+        );
+        self.selection_revision = self
+            .selection_revision
+            .checked_add(1)
+            .context("selection revision exhausted")?;
+        self.channels.insert(channel.to_owned(), candidate);
+        let bytes = serde_json::to_vec(self)?;
+        areal_local_service::inventory::change(
+            home,
+            |v| {
+                v.set_selector(&bytes);
+                Ok(())
+            },
+            || storage::write_bytes(&home.join(SELECTOR), &bytes),
+        )?;
+        Ok(self.selection_revision)
+    }
+}
+
+pub(crate) fn commit_upgrade(
+    home: &Path,
+    channel: &str,
+    version: &str,
+    digest: &str,
+) -> Result<u64> {
+    let mut selector = Selector::read(home)?;
+    selector.commit(
+        home,
+        channel,
+        Candidate {
+            version: version.into(),
+            digest: digest.into(),
+        },
+    )
+}
+pub(crate) fn check_selection(
+    home: &Path,
+    channel: &str,
+    version: &str,
+    digest: &str,
+    revision: u64,
+) -> Result<()> {
+    let selector = Selector::read(home)?;
+    ensure!(
+        selector.selection_revision == revision
+            && selector
+                .channels
+                .get(channel)
+                .is_some_and(|c| c.version == version && c.digest == digest),
+        "runtime selector changed"
+    );
+    Ok(())
+}
 
 fn decide(old: Option<&Candidate>, new: Option<&Candidate>, channel: &str) -> Result<Candidate> {
     let Some(new) = new else {
@@ -206,15 +289,19 @@ fn choose_eligible(
     new: Option<&Candidate>,
     register: bool,
 ) -> Result<Runtime> {
-    let path = home.join(SELECTOR);
-    let mut entries = storage::read_optional::<Selector>(&path)?.unwrap_or_default();
-    let selected = decide(entries.get(channel), new, channel)?;
+    let mut entries = Selector::read(home)?;
+    let selected = decide(entries.channels.get(channel), new, channel)?;
     let runtime = lease(cache, home, selected.clone(), register)?;
     bundle::verify(&runtime.root, &selected)?;
-    if entries.get(channel) != Some(&selected) {
+    if entries.channels.get(channel) != Some(&selected) {
         ensure!(register, "unregistered runtime");
-        entries.insert(channel.into(), selected);
-        storage::write(&path, &entries)?;
+        let _fences = if areal_local_service::inventory::tracked(home)? {
+            areal_local_service::inventory::load(home)?.hold_all(home)?
+        } else {
+            vec![]
+        };
+        check_revocation(cache, &selected)?;
+        entries.commit(home, channel, selected)?;
     }
     Ok(runtime)
 }
@@ -224,19 +311,26 @@ fn require_platform(os: &str) -> Result<()> {
     Ok(())
 }
 
-fn cache_channel() -> Result<Option<(PathBuf, String)>> {
-    let Some(value) = std::env::var_os(CACHE) else {
-        return Ok(None);
-    };
-    require_platform(std::env::consts::OS)?;
-    let path = PathBuf::from(value);
-    ensure!(path.is_absolute(), "runtime cache must be absolute");
-    storage::private_dir(&path)?;
+fn cache_channel(home: &Path) -> Result<Option<(PathBuf, String)>> {
     let channel = std::env::var(CHANNEL)
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "stable".into());
-    Ok(Some((path.canonicalize()?, channel)))
+    let path = if let Some(value) = std::env::var_os(CACHE) {
+        PathBuf::from(value)
+    } else {
+        let cache = home.join("runtime").join(&channel);
+        if !std::env::current_exe()?.ends_with(EXE) && !cache.try_exists()? {
+            return Ok(None);
+        }
+        cache
+    };
+    channel_version(&channel, env!("CARGO_PKG_VERSION"))?;
+    require_platform(std::env::consts::OS)?;
+    ensure!(path.is_absolute(), "runtime cache must be absolute");
+    storage::private_dir(&path)?;
+    ensure!(path.canonicalize()? == path, "runtime cache alias");
+    Ok(Some((path, channel)))
 }
 
 #[derive(Debug, PartialEq)]
@@ -250,17 +344,12 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
     let Some(lock) = crate::service_run::acquire_host_lock(home, false).await? else {
         return Ok(StageLaunch::AlreadyRunning);
     };
-    if let Some(upgrade) = crate::server::updates::controlled_start(home)? {
-        let runtime = upgrade.recover(cache, home, channel)?;
-        if exe != runtime.root.join(EXE) {
-            signature::staged(&runtime.root, &signature::team(exe).await?).await?;
-        }
-        storage::check_lock_identity(&lock, &home.join("host.lock"))?;
-        return Ok(StageLaunch::Selected(runtime.candidate.digest));
+    if areal_local_service::inventory::tracked(home)? {
+        areal_local_service::inventory::recover(home)?;
     }
     eligible_with_lease(home, Some(&lock))?;
-    let entries = storage::read_optional::<Selector>(&home.join(SELECTOR))?.unwrap_or_default();
-    let old = entries.get(channel);
+    let entries = Selector::read(home)?;
+    let old = entries.channels.get(channel);
     let version = env!("CARGO_PKG_VERSION");
 
     // 已缓存的入口只参与选择，不能把没有外层签名的缓存重新当成发行包。
@@ -305,7 +394,11 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
 
 /// 返回受控缓存中的内容标识，调用方不能提供任意可执行路径。
 pub async fn prepare_staged_runtime(options: &crate::RunOptions) -> Result<StageLaunch> {
-    let Some((cache, channel)) = cache_channel()? else {
+    if std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_some() {
+        return Ok(StageLaunch::Disabled);
+    }
+    let home = storage::canonical_pending(&options.home)?;
+    let Some((cache, channel)) = cache_channel(&home)? else {
         return Ok(StageLaunch::Disabled);
     };
     let home = storage::prepare_host_home(&options.home)?;
@@ -325,18 +418,15 @@ pub fn stage_host_launch(plan: StageLaunch) -> Result<Option<crate::HostExit>> {
         StageLaunch::AlreadyRunning => return Ok(Some(crate::HostExit::AlreadyRunning)),
         StageLaunch::Selected(digest) => digest,
     };
-    let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
     let home = storage::prepare_host_home(&crate::RunOptions::current()?.home)?;
-    let runtime = if let Some(upgrade) = crate::server::updates::controlled_start(&home)? {
-        upgrade.recover(&cache, &home, &channel)?
-    } else {
-        let selected = storage::read::<Selector>(&home.join(SELECTOR))?
-            .remove(&channel)
-            .context("missing runtime selector")?;
-        selected.validate(&channel)?;
-        eligible(&home)?;
-        lease(&cache, &home, selected, false)?
-    };
+    let (cache, channel) = cache_channel(&home)?.context("missing runtime cache")?;
+    let selected = Selector::read(&home)?
+        .channels
+        .remove(&channel)
+        .context("missing runtime selector")?;
+    selected.validate(&channel)?;
+    eligible(&home)?;
+    let runtime = lease(&cache, &home, selected, false)?;
     ensure!(runtime.candidate.digest == digest, "staged runtime changed");
     let target = runtime.root.join(EXE);
     if std::env::current_exe()?.canonicalize()? == target {
@@ -349,22 +439,16 @@ pub fn stage_host_launch(plan: StageLaunch) -> Result<Option<crate::HostExit>> {
         .into())
 }
 
-pub(crate) fn activate(home: &Path, managed: bool, lock: &File) -> Result<bool> {
-    if managed {
-        return Ok(false);
+pub(crate) fn activate(home: &Path, managed: bool, lock: &File) -> Result<()> {
+    if managed && !std::env::current_exe()?.ends_with(EXE) {
+        return Ok(());
     }
-    if let Some(upgrade) = crate::server::updates::controlled_start(home)? {
-        upgrade.activate(home)?;
-        return Ok(true);
-    }
-    ensure!(
-        std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_none(),
-        "missing controlled runtime evidence"
-    );
-    let Some((cache, channel)) = cache_channel()? else {
-        return Ok(false);
+    let Some((cache, channel)) = cache_channel(home)? else {
+        return Ok(());
     };
-    eligible_with_lease(home, Some(lock))?;
+    if !managed {
+        eligible_with_lease(home, Some(lock))?;
+    }
     let runtime = choose_eligible(&cache, home, &channel, None, false)?;
     ensure!(
         runtime.root.join(EXE) == std::env::current_exe()?.canonicalize()?
@@ -372,7 +456,7 @@ pub(crate) fn activate(home: &Path, managed: bool, lock: &File) -> Result<bool> 
         "staged runtime changed"
     );
     ensure!(ACTIVE.set(runtime).is_ok(), "runtime already active");
-    Ok(false)
+    Ok(())
 }
 
 pub(crate) fn digest() -> Option<&'static str> {
@@ -385,6 +469,10 @@ pub(crate) fn resources() -> Option<PathBuf> {
 
 pub(crate) fn verify_group(group: &str) -> Result<()> {
     if let Some(runtime) = ACTIVE.get() {
+        check_revocation(
+            runtime.root.parent().context("invalid runtime")?,
+            &runtime.candidate,
+        )?;
         bundle::verify_group(&runtime.root, &runtime.candidate, group)?;
     }
     Ok(())
@@ -397,7 +485,8 @@ mod tests;
 pub(crate) fn fixture_upgrade(home: &Path) -> Upgrade {
     let cache = home.join("cache");
     storage::private_dir(&cache).unwrap();
-    let resources = tests::fixture(&home.join("App.app"));
+    let resources = tests::fixture(&home.join("distribution"));
+    bundle::seal(&resources, "1.2.3", &signature::test_key()).unwrap();
     let candidate = bundle::stage(
         &cache,
         &resources,
@@ -405,7 +494,7 @@ pub(crate) fn fixture_upgrade(home: &Path) -> Upgrade {
     )
     .unwrap();
     lease(&cache, home, candidate.clone(), true).unwrap();
-    storage::write(&home.join(SELECTOR), &Selector::new()).unwrap();
+    storage::write(&home.join(SELECTOR), &Selector::default()).unwrap();
     update::publish_offer(home, "stable", candidate.clone()).unwrap();
     assert_eq!(
         update::publish_offer(home, "stable", candidate.clone()).unwrap()["bundleDigest"],
@@ -415,16 +504,28 @@ pub(crate) fn fixture_upgrade(home: &Path) -> Upgrade {
     Upgrade::read_offer(home, cache, "stable".into(), "1.2.3").unwrap()
 }
 
+pub(crate) fn web_digests() -> Result<BTreeMap<String, String>> {
+    bundle::web_digests(ACTIVE.get().context("missing Host runtime")?)
+}
+
 #[cfg(test)]
-pub(crate) async fn exercise_reentry(home: &Path, exe: &Path) {
-    let cache = home.join("cache");
-    let upgrade = crate::server::updates::controlled_start(home)
-        .unwrap()
-        .unwrap();
-    assert!(upgrade.recover(&cache, home, "beta").is_err());
-    let runtime = upgrade.select(home, exe, "1.2.3").unwrap();
-    assert_eq!(
-        register(&cache, home, "stable", exe).await.unwrap(),
-        StageLaunch::Selected(runtime.candidate.digest)
-    );
+pub(crate) fn executable_fixture(home: &Path) -> Result<Upgrade> {
+    let source = tests::fixture(&home.join("source"));
+    let executable = source.join("areal-core/bin/areal");
+    fs::remove_file(&executable)?;
+    fs::copy(std::env::current_exe()?, &executable)?;
+    let core = source.join("areal-core/manifest.json");
+    let mut pins: serde_json::Value = serde_json::from_slice(&fs::read(&core)?)?;
+    pins["files"]["bin/areal"] = serde_json::json!(storage::file_digest(&executable)?);
+    fs::write(&core, serde_json::to_vec(&pins)?)?;
+    let version = env!("CARGO_PKG_VERSION");
+    let cache = home.join("runtime/stable");
+    storage::private_dir(&cache)?;
+    seal_host_runtime(source.parent().unwrap(), &signature::test_key())?;
+    let inventory = bundle::inspect(&source, version)?;
+    let candidate = bundle::stage(&cache, &source, inventory)?;
+    lease(&cache, home, candidate.clone(), true)?;
+    update::publish_offer(home, "stable", candidate)?;
+    fs::remove_dir_all(home.join("source"))?;
+    Upgrade::read_offer(home, cache, "stable".to_owned(), version)
 }

@@ -24,8 +24,9 @@ use std::{
 const MIB: u64 = 1024 * 1024;
 const BUDGET: u64 = 1024 * MIB;
 const MAX_DESCRIPTOR: usize = 8 * 1024 * 1024;
-const APP: &str = "AReaL Browser Runtime.app";
-const BASE: &str = "Contents/Resources/areal-browser";
+use areal_local_service::distribution::{
+    self, BROWSER_ARCHIVE_ROOT as APP, BROWSER_ASSETS as BASE,
+};
 const DESCRIPTOR: &str = "areal-browser-runtime-v1.json";
 const RETENTION: Duration = Duration::from_secs(7 * 86400);
 

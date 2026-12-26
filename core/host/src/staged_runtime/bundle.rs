@@ -4,13 +4,13 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 
 const GROUPS: [&str; 5] = [
     "areal-core",
-    "areal-browser",
+    "browser",
     "areal-relay",
-    "areal-gui",
-    "desktop-build.json",
+    "web",
+    "host-build.json",
 ];
-pub(super) const RES: &str = "Contents/Resources";
-pub(super) const EXE: &str = "Contents/Resources/areal-core/bin/areal";
+pub(super) const RES: &str = "payload";
+pub(super) const EXE: &str = "payload/areal-core/bin/areal";
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +57,9 @@ impl Manifest {
         let meta = path.symlink_metadata()?;
         if meta.is_symlink() {
             // 浏览器签名封存了框架链接的原始文本。仅保留包内相对链接，绝不遍历别名。
-            let app = resources.join("areal-browser/Browser.app");
+            let app = resources
+                .join("browser")
+                .join(areal_local_service::distribution::CHROMIUM_ROOT);
             let target = fs::read_link(&path)?;
             let text = target.to_str().context("invalid link encoding")?;
             let resolved = path.canonicalize()?;
@@ -144,7 +146,7 @@ impl Manifest {
             );
         }
         let pins: serde_json::Value =
-            serde_json::from_slice(&fs::read(resources.join("areal-browser/manifest.json"))?)?;
+            serde_json::from_slice(&fs::read(resources.join("browser/manifest.json"))?)?;
         for (key, path) in [
             ("runtime", "areal-browser-worker"),
             ("node", "node"),
@@ -152,7 +154,7 @@ impl Manifest {
             ("worker", "dist/modeBWorker.cjs"),
             (
                 "chromium",
-                "Browser.app/Contents/MacOS/Google Chrome for Testing",
+                areal_local_service::distribution::CHROMIUM_ENTRY,
             ),
         ] {
             let pin = &pins[key];
@@ -160,17 +162,17 @@ impl Manifest {
                 pin["path"] == path
                     && self
                         .files
-                        .get(&PathBuf::from("areal-browser").join(path))
+                        .get(&PathBuf::from("browser").join(path))
                         .is_some_and(|e| matches!(e, Entry::File {sha256,executable:true} if pin["sha256"] == *sha256)),
                 "invalid browser pin {key}"
             );
         }
         for path in [
-            "areal-browser/versions.json",
-            "areal-browser/package.json",
-            "areal-browser/playwright-core/package.json",
-            "areal-gui/index.html",
-            "desktop-build.json",
+            "browser/versions.json",
+            "browser/package.json",
+            "browser/playwright-core/package.json",
+            "web/index.html",
+            "host-build.json",
         ] {
             ensure!(
                 self.files.contains_key(Path::new(path)),
@@ -194,12 +196,11 @@ pub(super) fn verify(root: &Path, entry: &Candidate) -> Result<()> {
         storage::digest(&bytes) == entry.digest,
         "runtime manifest mismatch"
     );
+    authenticate(root, &bytes)?;
     let manifest: Manifest = serde_json::from_slice(&bytes)?;
     let resources = root.join(RES);
     ensure!(
-        resources.canonicalize()? == resources
-            && fs::read_dir(root)?.count() == 2
-            && fs::read_dir(root.join("Contents"))?.count() == 1,
+        resources.canonicalize()? == resources && fs::read_dir(root)?.count() == 3,
         "invalid runtime layout"
     );
     ensure!(
@@ -213,7 +214,24 @@ pub(super) fn verify(root: &Path, entry: &Candidate) -> Result<()> {
 pub(super) struct Inventory {
     pub candidate: Candidate,
     manifest: Manifest,
+    signature: Vec<u8>,
 }
+pub(super) fn seal(
+    resources: &Path,
+    version: &str,
+    key: &ring::signature::Ed25519KeyPair,
+) -> Result<String> {
+    let manifest = Manifest::collect(resources, version, true)?;
+    manifest.validate(resources)?;
+    let bytes = serde_json::to_vec(&manifest)?;
+    let sig = key.sign(&bytes);
+    signature::verify_manifest(&bytes, sig.as_ref())?;
+    let root = resources.parent().context("missing package root")?;
+    storage::write_bytes(&root.join("manifest.json"), &bytes)?;
+    storage::write_bytes(&root.join("manifest.sig"), sig.as_ref())?;
+    manifest.digest()
+}
+
 pub(super) fn inspect(resources: &Path, version: &str) -> Result<Inventory> {
     ensure!(
         resources.canonicalize()? == resources,
@@ -224,7 +242,15 @@ pub(super) fn inspect(resources: &Path, version: &str) -> Result<Inventory> {
         version: version.into(),
         digest: manifest.digest()?,
     };
+    let bytes = serde_json::to_vec(&manifest)?;
+    let root = resources.parent().context("missing runtime root")?;
+    ensure!(
+        fs::read(root.join("manifest.json"))? == bytes,
+        "source manifest changed"
+    );
+    let signature = authenticate(root, &bytes)?;
     Ok(Inventory {
+        signature,
         candidate,
         manifest,
     })
@@ -232,6 +258,7 @@ pub(super) fn inspect(resources: &Path, version: &str) -> Result<Inventory> {
 
 pub(super) fn stage(cache: &Path, resources: &Path, inventory: Inventory) -> Result<Candidate> {
     let Inventory {
+        signature,
         candidate,
         manifest,
     } = inventory;
@@ -264,6 +291,7 @@ pub(super) fn stage(cache: &Path, resources: &Path, inventory: Inventory) -> Res
             &temp.path().join("manifest.json"),
             &serde_json::to_vec(&manifest)?,
         )?;
+        storage::write_bytes(&temp.path().join("manifest.sig"), &signature)?;
         verify(temp.path(), &candidate)?;
         match renameat_with(CWD, temp.path(), CWD, &root, RenameFlags::NOREPLACE) {
             Ok(()) => {
@@ -289,6 +317,7 @@ pub(super) fn verify_group(root: &Path, candidate: &Candidate, group: &str) -> R
         storage::digest(&bytes) == candidate.digest,
         "staged manifest changed"
     );
+    authenticate(root, &bytes)?;
     let mut expected: Manifest = serde_json::from_slice(&bytes)?;
     expected.files.retain(|path, _| path.starts_with(group));
     let mut found = Manifest {
@@ -303,4 +332,36 @@ pub(super) fn verify_group(root: &Path, candidate: &Candidate, group: &str) -> R
         "staged runtime changed"
     );
     Ok(())
+}
+
+fn authenticate(root: &Path, bytes: &[u8]) -> Result<Vec<u8>> {
+    let path = root.join("manifest.sig");
+    let m = path.symlink_metadata()?;
+    ensure!(
+        m.is_file() && m.len() == 64,
+        "invalid Host runtime signature"
+    );
+    let sig = fs::read(path)?;
+    signature::verify_manifest(bytes, &sig)?;
+    Ok(sig)
+}
+pub(super) fn web_digests(runtime: &Runtime) -> Result<BTreeMap<String, String>> {
+    let bytes = fs::read(runtime.root.join("manifest.json"))?;
+    ensure!(storage::digest(&bytes) == runtime.candidate.digest);
+    authenticate(&runtime.root, &bytes)?;
+    let manifest: Manifest = serde_json::from_slice(&bytes)?;
+    manifest
+        .files
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("web"))
+        .map(|(name, entry)| {
+            let Entry::File { sha256, .. } = entry else {
+                anyhow::bail!("invalid web resource")
+            };
+            Ok((
+                name.to_str().context("invalid web path")?.to_owned(),
+                sha256,
+            ))
+        })
+        .collect()
 }
