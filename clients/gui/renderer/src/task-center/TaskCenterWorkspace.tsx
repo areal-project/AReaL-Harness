@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { safeReadString, safeWritePreference } from "../resilience/safeStorage.js";
 import { Fragment, useLayoutEffect, useState, useRef, type ReactNode } from "react";
 import type { Data } from "../services.js";
 import type { TaskCenterProps } from "./types.js";
@@ -125,13 +126,7 @@ export function TaskCenterWorkspace({
   }, [target, catalogRequest]);
 
   const dismissalKey = "areal-dismissed-schedules-recovery";
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return localStorage.getItem(dismissalKey);
-    } catch {
-      return null;
-    }
-  });
+  const [dismissed, setDismissed] = useState(() => safeReadString(dismissalKey));
   const { rows, detail, warnings, recovery, failure, loaded, refresh } = useHostSchedules(
     schedules,
     connected,
@@ -140,11 +135,7 @@ export function TaskCenterWorkspace({
   const recoveryId = JSON.stringify([recovery?.backupPath, recovery?.recoveredAt]);
   const dismissRecovery = () => {
     setDismissed(recoveryId);
-    try {
-      localStorage.setItem(dismissalKey, recoveryId);
-    } catch {
-      // 浏览器禁止持久存储时仍允许关闭本次提示。
-    }
+    safeWritePreference(dismissalKey, recoveryId);
   };
   const task = detail ? scheduleRow(detail, projects) : undefined;
   const listed = rows.map((row) => scheduleRow(row, projects));
