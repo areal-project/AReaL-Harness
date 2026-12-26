@@ -16,6 +16,7 @@ type CacheEntry = {
   retryTimer?: ReturnType<typeof setTimeout>;
   revisionDue?: boolean;
   revisionTimer?: ReturnType<typeof setTimeout>;
+  revisionCoalesceStartedAt?: number;
   pendingIdentity?: string;
   value?: Record<string, unknown>;
 };
@@ -33,8 +34,9 @@ const object = (value: unknown): value is Record<string, unknown> =>
 // 目录读取是后台补全，不把暂时未就绪的项目变成可见的五秒空白。
 const RETRY_MS = 1000;
 // 已有完整实时目录（含 features）时，对同代际内仅 modelCatalogRevision 连续推进（如发送消息记住最近模型）做短尾合并，
-// 避免单次会话发送期间叠加多次 project.models 与服务端 hydrate 级联。
+// 避免单次会话发送期间叠加多次 project.models 与服务端 hydrate 级联；同时设 maxWait 上界防止连续通知饿死待读修订。
 const REVISION_COALESCE_MS = 400;
+const REVISION_COALESCE_MAX_WAIT_MS = 1000;
 const inspectionFlights = new WeakMap<HostClient, { connectionId: string; count: number }>();
 const catalogFlights = new WeakMap<
   HostClient,
@@ -214,6 +216,7 @@ export function refreshModelCatalogs(
         clearTimeout(previous.revisionTimer);
         previous.revisionTimer = undefined;
         previous.revisionDue = false;
+        previous.revisionCoalesceStartedAt = undefined;
         previous.pendingIdentity = undefined;
       }
       if (previous.failed || previous.unavailable) scheduleRetry(project, previous);
@@ -238,20 +241,40 @@ export function refreshModelCatalogs(
         continue;
       }
       if (!previous.revisionDue || previous.pendingIdentity !== identity) {
-        previous.pendingIdentity = identity;
-        previous.revisionDue = false;
-        if (previous.revisionTimer !== undefined) clearTimeout(previous.revisionTimer);
-        previous.revisionTimer = setTimeout(() => {
-          previous.revisionTimer = undefined;
-          if (
-            catalogs.get(project.projectId) !== previous ||
-            catalogFlights.get(client) !== flights
-          )
-            return;
+        // 相同待读修订已在尾合并计时中时，重复通知不得重置计时器，避免无限饿死待读请求。
+        if (previous.revisionTimer !== undefined && previous.pendingIdentity === identity) {
+          continue;
+        }
+        const now = Date.now();
+        const startedAt = previous.revisionCoalesceStartedAt ?? now;
+        const remainingMaxWait = REVISION_COALESCE_MAX_WAIT_MS - (now - startedAt);
+        if (remainingMaxWait <= 0) {
+          if (previous.revisionTimer !== undefined) {
+            clearTimeout(previous.revisionTimer);
+            previous.revisionTimer = undefined;
+          }
+          previous.pendingIdentity = identity;
           previous.revisionDue = true;
-          publish();
-        }, REVISION_COALESCE_MS);
-        continue;
+          previous.revisionCoalesceStartedAt = undefined;
+        } else {
+          previous.revisionCoalesceStartedAt = startedAt;
+          previous.pendingIdentity = identity;
+          previous.revisionDue = false;
+          if (previous.revisionTimer !== undefined) clearTimeout(previous.revisionTimer);
+          const delay = Math.min(REVISION_COALESCE_MS, remainingMaxWait);
+          previous.revisionTimer = setTimeout(() => {
+            previous.revisionTimer = undefined;
+            if (
+              catalogs.get(project.projectId) !== previous ||
+              catalogFlights.get(client) !== flights
+            )
+              return;
+            previous.revisionDue = true;
+            previous.revisionCoalesceStartedAt = undefined;
+            publish();
+          }, delay);
+          continue;
+        }
       }
     }
     // 后台目录最多占 2 个槽位；当前选中项目在后台已满时额外拥有最多 1 个有界优先槽位，

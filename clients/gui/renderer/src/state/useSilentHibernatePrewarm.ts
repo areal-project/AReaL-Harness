@@ -38,18 +38,27 @@ export function useSilentHibernatePrewarm({
     signal: focusSignal,
   });
   const wasConnectedScopeRef = useRef<string | null>(null);
+  const entryAttemptedScopeRef = useRef<string | null>(null);
   const prewarmedScopeRef = useRef<string | null>(null);
+  const activeAttemptRef = useRef(0);
   const requestRef = useRef(action);
   requestRef.current = action;
 
   if (!project) {
     prewarmedScopeRef.current = null;
     wasConnectedScopeRef.current = null;
+    entryAttemptedScopeRef.current = null;
   } else if (connected) {
     prewarmedScopeRef.current = null;
     wasConnectedScopeRef.current = scope;
-  } else if (wasConnectedScopeRef.current !== null && wasConnectedScopeRef.current !== scope) {
-    wasConnectedScopeRef.current = null;
+    entryAttemptedScopeRef.current = null;
+  } else {
+    if (wasConnectedScopeRef.current !== null && wasConnectedScopeRef.current !== scope) {
+      wasConnectedScopeRef.current = null;
+    }
+    if (entryAttemptedScopeRef.current !== null && entryAttemptedScopeRef.current !== scope) {
+      entryAttemptedScopeRef.current = null;
+    }
   }
 
   useEffect(() => {
@@ -65,18 +74,27 @@ export function useSilentHibernatePrewarm({
     if (!enabled || !project || !hibernated) return;
     if (prewarmedScopeRef.current === scope) return;
 
-    const enteredHibernatedDraft = prewarmOnEntry && wasConnectedScopeRef.current !== scope;
+    // 同一休眠草稿的入场预热只尝试一次；即使 connect 失败也不随未变更的 stopped 快照重复重发，
+    // 只有用户重新聚焦、输入非空文本或切换项目/会话作用域时才允许再次触发。
+    const enteredHibernatedDraft =
+      prewarmOnEntry &&
+      wasConnectedScopeRef.current !== scope &&
+      entryAttemptedScopeRef.current !== scope;
     const editedNonEmpty = textChanged && Boolean(text.trim());
     if (!enteredHibernatedDraft && !focusChanged && !editedNonEmpty) return;
 
+    if (enteredHibernatedDraft) entryAttemptedScopeRef.current = scope;
     prewarmedScopeRef.current = scope;
+    const attempt = ++activeAttemptRef.current;
     void requestRef
       .current("connect", {
         projectId: project.id,
         ...(threadId ? { threadId } : {}),
       })
       .catch(() => {
-        if (prewarmedScopeRef.current === scope) prewarmedScopeRef.current = null;
+        if (activeAttemptRef.current === attempt && prewarmedScopeRef.current === scope) {
+          prewarmedScopeRef.current = null;
+        }
       });
   }, [enabled, focusSignal, hibernated, prewarmOnEntry, project, scope, text, threadId]);
 

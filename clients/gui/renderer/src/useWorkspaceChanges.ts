@@ -1,6 +1,7 @@
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { processItems, toolPresentation } from "./conversationPresentation.js";
+import { invalidateAllHostReadCaches } from "./host-read-cache.js";
 import type { Action, Data } from "./services.js";
 
 /**
@@ -12,6 +13,11 @@ export function useWorkspaceChanges(project: Data, thread: Data, action: Action)
   const [revision, refresh] = useState(0);
   const request = useRef(action);
   request.current = action;
+  const previousTriggerRef = useRef<{
+    target: string;
+    checkpoint: string;
+    revision: number;
+  }>(undefined);
   const turns = thread.turns;
   const checkpoint = useMemo(() => {
     const settledTools: string[] = [];
@@ -29,7 +35,17 @@ export function useWorkspaceChanges(project: Data, thread: Data, action: Action)
   }, [turns]);
   const connected = thread.executionConnected ?? !!project.state?.connected;
   useEffect(() => {
+    const target = JSON.stringify([project.id, thread.id]);
+    const previous = previousTriggerRef.current;
+    const settledOrManual =
+      previous?.target === target &&
+      (previous.checkpoint !== checkpoint || previous.revision !== revision);
+    previousTriggerRef.current = { target, checkpoint, revision };
     if (!connected) return;
+    // 工具结算或手动刷新时显式失效 workspace 读缓存，确保总是读到编辑后的最新分支与未暂存变更。
+    if (settledOrManual) {
+      invalidateAllHostReadCaches(["workspace"]);
+    }
     let live = true;
     setGit((previous) => ({ ...previous, loading: true }));
     void (async () => {
@@ -66,7 +82,10 @@ export function useWorkspaceChanges(project: Data, thread: Data, action: Action)
     files,
     additions: total("additions"),
     deletions: total("deletions"),
-    refresh: () => refresh((value) => value + 1),
+    refresh: () => {
+      invalidateAllHostReadCaches(["workspace"]);
+      refresh((value) => value + 1);
+    },
   };
 }
 export type WorkspaceChanges = ReturnType<typeof useWorkspaceChanges>;

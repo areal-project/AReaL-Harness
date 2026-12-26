@@ -19,13 +19,15 @@ type CacheState = {
   entries: Map<string, CacheEntry>;
   inFlight: Map<string, InFlightEntry>;
   domainGenerations: Map<ReadCacheDomain, number>;
-  resolveProjectGeneration?: (projectId: string) => string | undefined;
+  resolveProjectGeneration?: (projectId?: string, threadId?: string) => string | undefined;
   pluginListener?: () => void;
+  clientRef?: WeakRef<HostClient>;
 };
 
 const MAX_CACHE_ENTRIES = 128;
 
 const cacheByClient = new WeakMap<HostClient, CacheState>();
+const activeClientRefs = new Set<WeakRef<HostClient>>();
 
 const READ_ONLY_WORKSPACE_OPS = new Set([
   "info",
@@ -54,14 +56,21 @@ function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
 
+function hasResponseErrors(value: unknown): boolean {
+  return isRecord(value) && Array.isArray(value.errors) && value.errors.length > 0;
+}
+
 function getOrCreateState(client: HostClient): CacheState {
   let state = cacheByClient.get(client);
   if (!state) {
+    const clientRef = new WeakRef(client);
+    activeClientRefs.add(clientRef);
     state = {
       connectionKey: "",
       entries: new Map(),
       inFlight: new Map(),
       domainGenerations: new Map(),
+      clientRef,
     };
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       const onPluginsChanged = () => {
@@ -85,7 +94,7 @@ function getOrCreateState(client: HostClient): CacheState {
 
 export function configureHostReadCache(
   client: HostClient,
-  resolveProjectGeneration: (projectId: string) => string | undefined,
+  resolveProjectGeneration: (projectId?: string, threadId?: string) => string | undefined,
 ) {
   getOrCreateState(client).resolveProjectGeneration = resolveProjectGeneration;
 }
@@ -93,6 +102,7 @@ export function configureHostReadCache(
 export function disposeHostReadCache(client: HostClient) {
   const state = cacheByClient.get(client);
   if (!state) return;
+  if (state.clientRef) activeClientRefs.delete(state.clientRef);
   state.pluginListener?.();
   state.entries.clear();
   state.inFlight.clear();
@@ -122,10 +132,19 @@ export function invalidateHostReadCache(client: HostClient, domains?: readonly R
   }
 }
 
-/** 供手动刷新按钮在明确触发重读前清除本客户端对应域缓存。 */
+/** 供手动刷新或工具结算在明确触发重读前清除所有活跃客户端对应域缓存。 */
 export function invalidateAllHostReadCaches(domains: readonly ReadCacheDomain[]) {
-  if (typeof window !== "undefined" && domains.some((d) => d === "plugins" || d === "skills")) {
-    // 若通过自定义事件广播，活跃客户端会各自清理自己的缓存，不依赖全局客户端列表。
+  if (domains.length === 0) return;
+  for (const ref of activeClientRefs) {
+    const client = ref.deref();
+    if (!client) {
+      activeClientRefs.delete(ref);
+      continue;
+    }
+    invalidateHostReadCache(client, domains);
+  }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    // 同时通过自定义事件广播，确保跨实例场景也同步清理对应域缓存。
     window.dispatchEvent(new CustomEvent("areal-read-cache-invalidate", { detail: domains }));
   }
 }
@@ -143,35 +162,38 @@ function resolveProjectGeneration(
   client: HostClient,
   state: CacheState,
   projectId?: string,
+  threadId?: string,
 ): string {
-  if (!projectId) return "";
+  if (!projectId && !threadId) return "";
   if (state.resolveProjectGeneration) {
-    return state.resolveProjectGeneration(projectId) ?? "";
+    return state.resolveProjectGeneration(projectId, threadId) ?? "";
   }
-  if (typeof client.readsSnapshot !== "function") return "";
+  if (!projectId) return threadId ? `:${threadId}` : "";
+  if (typeof client.readsSnapshot !== "function") return threadId ? `:${threadId}` : "";
   const shellState = client.readsSnapshot().shell;
   const shell = "value" in shellState ? shellState.value : shellState.previous;
   const projects = shell?.snapshot.projects;
-  if (!projects) return "";
+  if (!projects) return threadId ? `:${threadId}` : "";
   const direct = projects.find(
     (project) => project.projectId === projectId || project.alias?.projectId === projectId,
   );
-  if (direct) return direct.serviceGeneration ?? "";
+  if (direct) return `${direct.serviceGeneration ?? ""}${threadId ? `:${threadId}` : ""}`;
   const binding = shell?.snapshot.navigation
     ?.flatMap((nav) => nav.bindings ?? [])
     .find((item) => item.alias === projectId);
   if (binding) {
-    return (
-      projects.find((project) => project.projectId === binding.projectId)?.serviceGeneration ?? ""
-    );
+    const gen =
+      projects.find((project) => project.projectId === binding.projectId)?.serviceGeneration ?? "";
+    return `${gen}${threadId ? `:${threadId}` : ""}`;
   }
-  return "";
+  return threadId ? `:${threadId}` : "";
 }
 
 type CachePolicy = {
   domain: ReadCacheDomain;
   ttlMs: number;
   projectId?: string;
+  threadId?: string;
   supersetParams?: Record<string, unknown>;
 };
 
@@ -179,14 +201,20 @@ export function classifyWorkbenchRead(
   method: string,
   params: Record<string, unknown>,
 ): CachePolicy | undefined {
-  const projectId = typeof params.projectId === "string" ? params.projectId : undefined;
+  const projectId =
+    typeof params.executionProjectId === "string"
+      ? params.executionProjectId
+      : typeof params.projectId === "string"
+        ? params.projectId
+        : undefined;
+  const threadId = typeof params.threadId === "string" ? params.threadId : undefined;
   const operation = typeof params.operation === "string" ? params.operation : "";
   if (method === "plugins.read" && operation === "plugins") {
-    return { domain: "plugins", ttlMs: 5000, projectId };
+    return { domain: "plugins", ttlMs: 5000, projectId, threadId };
   }
   if (method === "manage.read") {
-    if (operation === "pluginMcp") return { domain: "plugins", ttlMs: 5000, projectId };
-    if (operation === "skills") return { domain: "skills", ttlMs: 5000, projectId };
+    if (operation === "pluginMcp") return { domain: "plugins", ttlMs: 5000, projectId, threadId };
+    if (operation === "skills") return { domain: "skills", ttlMs: 5000, projectId, threadId };
   }
   if (method === "trajectory.read" && operation === "status") {
     return { domain: "trajectory", ttlMs: 2000 };
@@ -201,7 +229,13 @@ export function classifyDesktopCommandRead(
   command: string,
   request: Record<string, unknown>,
 ): CachePolicy | undefined {
-  const projectId = typeof request.projectId === "string" ? request.projectId : undefined;
+  const projectId =
+    typeof request.executionProjectId === "string"
+      ? request.executionProjectId
+      : typeof request.projectId === "string"
+        ? request.projectId
+        : undefined;
+  const threadId = typeof request.threadId === "string" ? request.threadId : undefined;
   const operation = typeof request.operation === "string" ? request.operation : "";
   if (command === "resources" && operation === "skills") {
     // Draft 阶段请求带 includeDefaultSelection: true 的项目技能目录是普通查询的严格超集，
@@ -210,12 +244,13 @@ export function classifyDesktopCommandRead(
       request.scope === "project" && request.includeDefaultSelection !== true
         ? { ...request, includeDefaultSelection: true }
         : undefined;
-    return { domain: "skills", ttlMs: 5000, projectId, supersetParams };
+    return { domain: "skills", ttlMs: 5000, projectId, threadId, supersetParams };
   }
   if (command === "workspace") {
-    if (operation === "info") return { domain: "workspace", ttlMs: 2000, projectId };
+    if (operation === "info") return { domain: "workspace", ttlMs: 2000, projectId, threadId };
     if (operation === "review" && request.summaryOnly === true) {
-      return { domain: "workspace", ttlMs: 500, projectId };
+      // 摘要 review 仅做并发在途单飞去重（ttlMs: 0），避免工具结算或手动刷新在短时间内命中编辑前空摘要。
+      return { domain: "workspace", ttlMs: 0, projectId, threadId };
     }
   }
   return undefined;
@@ -290,9 +325,9 @@ export async function cachedHostRead<T>({
     state.inFlight.clear();
   }
 
-  const projectGen = resolveProjectGeneration(client, state, policy.projectId);
+  const projectGen = resolveProjectGeneration(client, state, policy.projectId, policy.threadId);
   const buildKey = (targetParams: Record<string, unknown>) =>
-    `${connectionKey}|${projectGen}|${method}|${canonicalJson(targetParams)}`;
+    `${connectionKey}|${projectGen}|${policy.threadId ?? ""}|${method}|${canonicalJson(targetParams)}`;
 
   const key = buildKey(params);
   const now = Date.now();
@@ -329,13 +364,18 @@ export async function cachedHostRead<T>({
   }
   const promise = rawPromise
     .then((value) => {
-      // 仅在仍属同一连接、同一项目代际且该域未在途失效时落缓存。
+      // 仅在仍属同一连接、同一项目/工作树代际、该域未在途失效、TTL>0 且响应不含非空 errors 时落缓存。
       const stillCurrent =
         state.connectionKey === connectionKey &&
         resolveConnectionKey(client, sourceId) === connectionKey &&
-        resolveProjectGeneration(client, state, policy.projectId) === projectGen &&
+        resolveProjectGeneration(client, state, policy.projectId, policy.threadId) === projectGen &&
         (state.domainGenerations.get(policy.domain) ?? 0) === domainGen;
-      if (stillCurrent && (isRecord(value) || Array.isArray(value))) {
+      if (
+        stillCurrent &&
+        policy.ttlMs > 0 &&
+        !hasResponseErrors(value) &&
+        (isRecord(value) || Array.isArray(value))
+      ) {
         state.entries.delete(key);
         state.entries.set(key, {
           domain: policy.domain,

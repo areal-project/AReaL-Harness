@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { HostClient } from "@areal/client";
 import { createWorkbenchRoutes, hostDesktopCommand } from "./host-workbench.js";
+import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import {
   configureHostReadCache,
   disposeHostReadCache,
@@ -231,5 +232,201 @@ describe("host-read-cache single-flight dedup and invalidation", () => {
     expect(recovered?.value).toEqual({ data: [{ id: "recovered" }] });
     expect(mock.workbench).toHaveBeenCalledTimes(2);
     disposeHostReadCache(mock.client);
+  });
+
+  it("never TTL-caches fulfilled plugins.read responses carrying non-empty errors", async () => {
+    vi.useFakeTimers();
+    let degraded = true;
+    const mock = createMockClient(() =>
+      degraded
+        ? { data: [{ id: "p-old" }], marketplaces: [], errors: ["catalog entry broken"] }
+        : { data: [{ id: "p-ok" }], marketplaces: [], errors: [] },
+    );
+    const routes = createWorkbenchRoutes(
+      mock.client,
+      undefined,
+      undefined,
+      undefined,
+      () => "source-1",
+    );
+
+    const first = await routes.call("manage", { projectId: "p1", operation: "plugins" });
+    expect(first?.value).toMatchObject({ errors: ["catalog entry broken"] });
+    expect(mock.workbench).toHaveBeenCalledTimes(1);
+
+    // 恢复后立即重读必须命中 Host 而不是在 5s TTL 内返回带 errors 的旧结果。
+    degraded = false;
+    const second = await routes.call("manage", { projectId: "p1", operation: "plugins" });
+    expect(second?.value).toEqual({ data: [{ id: "p-ok" }], marketplaces: [], errors: [] });
+    expect(mock.workbench).toHaveBeenCalledTimes(2);
+
+    // 无 errors 的正常响应仍按 5s TTL 命中缓存。
+    const third = await routes.call("manage", { projectId: "p1", operation: "plugins" });
+    expect(third?.value).toEqual({ data: [{ id: "p-ok" }], marketplaces: [], errors: [] });
+    expect(mock.workbench).toHaveBeenCalledTimes(2);
+    disposeHostReadCache(mock.client);
+  });
+
+  it("isolates cache entries by threadId and worktree execution target in createHostReadServices", async () => {
+    let activeWorktreeResult = "from-wt1";
+    const workbenchCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const services = createHostReadServices(undefined, {
+      origin: "areal-ui://app",
+      bootstrap: async () => {
+        throw Error("Unexpected bootstrap");
+      },
+      transport: async () => ({
+        identity: {
+          hostId: "host-1",
+          hostGeneration: "host-gen-1",
+          connectionId: "conn-1",
+          gatewayGeneration: "gw-1",
+          writeMethods: ["desktop.command", "plugins.read", "manage.read", "project.models"],
+        },
+        transport: {
+          close() {},
+          async request(method, params, context) {
+            if (method === "shell.subscribe") {
+              return {
+                connectionId: "conn-1",
+                gatewayGeneration: "gw-1",
+                subscriptionId: "shell",
+                sequence: 0,
+                snapshot: {
+                  projects: [
+                    {
+                      projectId: "p1",
+                      workspace: "/repo",
+                      projectless: false,
+                      state: "ready",
+                      serviceGeneration: "g-main",
+                      summaries: { state: "fresh", items: [] },
+                      attention: { state: "unknown" },
+                    },
+                    {
+                      projectId: "h-wt1",
+                      logicalProjectId: "p1",
+                      workspace: "/repo-wt1",
+                      projectless: false,
+                      state: "ready",
+                      serviceGeneration: "g-wt1",
+                      worktree: {
+                        state: "ready",
+                        directory: "/repo-wt1",
+                        checkoutRoot: "/repo-wt1",
+                        branch: "wt-1",
+                        base: "main",
+                        sourceRoot: "/repo",
+                        requestId: "req-1",
+                        automatic: true,
+                      },
+                      summaries: {
+                        state: "fresh",
+                        items: [{ id: "t1", desktop: { archived: false } }],
+                      },
+                      attention: { state: "unknown" },
+                    },
+                    {
+                      projectId: "h-wt2",
+                      logicalProjectId: "p1",
+                      workspace: "/repo-wt2",
+                      projectless: false,
+                      state: "ready",
+                      serviceGeneration: "g-wt2",
+                      worktree: {
+                        state: "ready",
+                        directory: "/repo-wt2",
+                        checkoutRoot: "/repo-wt2",
+                        branch: "wt-2",
+                        base: "main",
+                        sourceRoot: "/repo",
+                        requestId: "req-2",
+                        automatic: true,
+                      },
+                      summaries: {
+                        state: "fresh",
+                        items: [{ id: "t2", desktop: { archived: false } }],
+                      },
+                      attention: { state: "unknown" },
+                    },
+                  ],
+                  navigation: [],
+                },
+              };
+            }
+            if (method === "session.open") {
+              const targetProjectId = context?.projectId ?? "p1";
+              return {
+                connectionId: "conn-1",
+                gatewayGeneration: "gw-1",
+                projectId: targetProjectId,
+                serviceGeneration: context?.serviceGeneration ?? "g-main",
+                subscriptionId: `${targetProjectId}:${String(params.threadId)}`,
+                sequence: 0,
+                threadId: params.threadId,
+                view: "conversation",
+                snapshot: { thread: { id: params.threadId, turns: [] } },
+              };
+            }
+            return { closed: true };
+          },
+          async write(method, params) {
+            if (method === "project.models") return { models: [], features: {} };
+            workbenchCalls.push({ method, params: params as Record<string, unknown> });
+            return { data: [{ source: activeWorktreeResult }], branch: activeWorktreeResult };
+          },
+        },
+      }),
+    });
+    try {
+      await vi.waitFor(async () => expect((await services.snapshot()).projects).toHaveLength(1));
+
+      // 切到工作树 t1（h-wt1）并执行只读请求（含省略 threadId 与显式携带 threadId）。
+      await services.reads!.selectSession({ projectId: "p1", threadId: "t1" });
+      activeWorktreeResult = "from-wt1";
+      const t1Plugins = await services.workbench!.call("manage", {
+        projectId: "p1",
+        operation: "plugins",
+      });
+      const t1Skills = await services.workbench!.call("manage", {
+        projectId: "p1",
+        threadId: "t1",
+        operation: "skills",
+      });
+      const t1Info = await services.command("workspace", {
+        projectId: "p1",
+        threadId: "t1",
+        operation: "info",
+      } as Parameters<typeof services.command>[1]);
+      expect(t1Plugins?.value).toMatchObject({ data: [{ source: "from-wt1" }] });
+      expect(t1Skills?.value).toMatchObject({ data: [{ source: "from-wt1" }] });
+      expect(t1Info).toMatchObject({ ok: true, value: { branch: "from-wt1" } });
+
+      // 切到工作树 t2（h-wt2）：绝不能复用到 t1 的缓存结果（必须重新发 RPC）。
+      await services.reads!.selectSession({ projectId: "p1", threadId: "t2" });
+      activeWorktreeResult = "from-wt2";
+      const t2Plugins = await services.workbench!.call("manage", {
+        projectId: "p1",
+        operation: "plugins",
+      });
+      const t2Skills = await services.workbench!.call("manage", {
+        projectId: "p1",
+        threadId: "t2",
+        operation: "skills",
+      });
+      const t2Info = await services.command("workspace", {
+        projectId: "p1",
+        threadId: "t2",
+        operation: "info",
+      } as Parameters<typeof services.command>[1]);
+      expect(t2Plugins?.value).toMatchObject({ data: [{ source: "from-wt2" }] });
+      expect(t2Skills?.value).toMatchObject({ data: [{ source: "from-wt2" }] });
+      expect(t2Info).toMatchObject({ ok: true, value: { branch: "from-wt2" } });
+      expect(workbenchCalls.filter((c) => c.method === "plugins.read")).toHaveLength(2);
+      expect(workbenchCalls.filter((c) => c.method === "manage.read")).toHaveLength(2);
+      expect(workbenchCalls.filter((c) => c.method === "desktop.command")).toHaveLength(2);
+    } finally {
+      disposeHostReadServices(services);
+    }
   });
 });

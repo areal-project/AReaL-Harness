@@ -148,7 +148,34 @@ export function createHostReadServices(
     browserChannel: desktopProvider?.channel,
     browserRuntime: runtime,
   });
-  configureHostReadCache(client, (projectId) => resolveRuntime(projectId)?.serviceGeneration);
+  configureHostReadCache(client, (projectId, threadId) => {
+    const project = snapshot.projects.find((p) => p.id === projectId) as ReadProject | undefined;
+    // 请求未携带 threadId 但当前活跃会话位于该项目的独立工作树时，也纳入工作树归属隔离，
+    // 避免切换工作树 t1 -> t2 时复用旧工作树的只读缓存。
+    const effectiveThreadId =
+      threadId ??
+      (project &&
+      session &&
+      session.projectId !== project.hostProjectId &&
+      threadTargets.get(`${project.id}:${session.threadId}`) === session.projectId
+        ? session.threadId
+        : undefined);
+    const target = resolveRuntime(projectId, effectiveThreadId);
+    if (target) {
+      return JSON.stringify([target.projectId, target.serviceGeneration, effectiveThreadId ?? ""]);
+    }
+    const shell = client.readsSnapshot().shell;
+    const shellProjects = shell.state === "fresh" ? shell.value.snapshot.projects : undefined;
+    const execId = project
+      ? executionProjectId(project, effectiveThreadId)
+      : shellProjects?.find((p) => p.projectId === projectId || p.alias?.projectId === projectId)
+          ?.projectId;
+    const generation = execId
+      ? shellProjects?.find((p) => p.projectId === execId)?.serviceGeneration
+      : undefined;
+    if (!execId && !effectiveThreadId) return undefined;
+    return JSON.stringify([execId ?? projectId ?? "", generation ?? "", effectiveThreadId ?? ""]);
+  });
   const hostBots = createHostBots(client);
   let desktopSnapshot: Snapshot | undefined;
   let verifiedDesktopHost: Snapshot["verifiedDesktopHost"];

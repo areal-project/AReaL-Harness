@@ -801,3 +801,57 @@ it("coalesces rapid modelCatalogRevision bursts on an already-live catalog into 
   refresh();
   expect(query).toHaveBeenCalledTimes(4);
 });
+
+it("does not starve a pending revision read under continuous identical notifications and enforces bounded maxWait", async () => {
+  vi.useFakeTimers();
+  const query = vi.fn(async () => ({
+    models: [{ providerId: "fixture", modelId: "m1", available: true }],
+    features: { conversation: true },
+  }));
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "c1" } }),
+    query,
+  } as unknown as HostClient;
+  const catalogs = new Map();
+  let revision = "r1";
+  const refresh = () =>
+    refreshModelCatalogs(
+      client,
+      [
+        {
+          projectId: "demo",
+          state: "ready",
+          serviceGeneration: "gen-1",
+          modelCatalogRevision: revision,
+        },
+      ],
+      catalogs,
+      refresh,
+      "prov-1",
+      "demo",
+    );
+
+  // 首次加载立即完成 r1。
+  refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // 切到稳定修订 r2 后，每 100ms 持续收到相同的 r2 通知（共 21 次 / 2100ms）：
+  // 计时器不得被重复重置，应在 400ms 时如期发出读取。
+  revision = "r2";
+  refresh();
+  for (let i = 0; i < 4; i += 1) {
+    await vi.advanceTimersByTimeAsync(100);
+    refresh();
+  }
+  expect(query).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(0);
+
+  // 即使修订每 100ms 持续递增，也必须在 maxWait（1000ms）内强制发出读取，绝不无限饿死。
+  for (let step = 3; step <= 13; step += 1) {
+    revision = `r${step}`;
+    refresh();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(query).toHaveBeenCalledTimes(3);
+});

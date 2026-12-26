@@ -218,6 +218,8 @@ test("retains same-generation capabilities and rejects a late response from the 
   calls[0].resolve({ models: [], features });
   await advance(t);
   await host.update(project("p15", "g1", "2"));
+  // 同代际已有完整 features 时，仅 modelCatalogRevision 推进经过 400ms 尾合并窗口再派发 project.models。
+  await advance(t, 400);
   const models = [{ modelId: "saved" }];
   calls[1].resolve({ models });
   await advance(t);
@@ -225,6 +227,7 @@ test("retains same-generation capabilities and rejects a late response from the 
   assert.deepEqual(fallback.models, models);
   assert.deepEqual(fallback.core.features, features);
   await host.update(project("p15", "g1", "3"));
+  await advance(t, 400);
   await host.update(project("p15", "g2"));
   assert.equal(calls.length, 4);
   // 目录刷新在 shell 投影之后的宏任务中执行，检查它开始后的下一次投影。
