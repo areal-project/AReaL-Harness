@@ -1,3 +1,4 @@
+import "@areal/harness-ui/application.css";
 import { Button } from "@areal/ui-web";
 import { WorktreesSettings } from "./WorktreesSettings.js";
 import { MobileDevices } from "./MobileDevices.js";
@@ -759,6 +760,130 @@ test("the update popover folds install diagnostics without replaying installatio
     expect(panel()?.textContent).not.toContain("private");
     expect(downloadUpdate).not.toHaveBeenCalled();
   } finally {
+    dispose();
+  }
+});
+
+test("update download ring centers percentage across all values and handles ready/error states cleanly", async () => {
+  let pushState!: (next: import("../services.js").UpdateState) => void;
+  const updateState = vi.fn().mockResolvedValue({
+    enabled: true,
+    status: "downloading",
+    version: "0.1.37",
+    percent: 10,
+  });
+  const onUpdate = (listener: (next: import("../services.js").UpdateState) => void) => {
+    pushState = listener;
+    return () => {};
+  };
+  const { host, dispose } = render(
+    <UpdateIndicator services={{ updateState, onUpdate, downloadUpdate: vi.fn() }} />,
+  );
+  const trigger = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="areal-update-trigger"]');
+  try {
+    await vi.waitFor(() => expect(trigger()).toBeTruthy());
+
+    for (const [themeDark, uiFontSize] of [
+      [false, "14px"],
+      [true, "14px"],
+      [true, "18px"],
+    ] as const) {
+      document.documentElement.classList.toggle("dark", themeDark);
+      document.documentElement.style.setProperty("--ui-font-size", uiFontSize);
+
+      for (const pct of [0, 1, 10, 58, 99, 100]) {
+        pushState({
+          enabled: true,
+          status: "downloading",
+          version: "0.1.37",
+          percent: pct,
+        });
+        await vi.waitFor(() => expect(trigger()?.textContent?.trim()).toBe(`${pct}%`));
+
+        const button = trigger()!;
+        const ring = button.querySelector<SVGSVGElement>("svg.areal-update-ring")!;
+        const track = ring.querySelector<SVGCircleElement>(".areal-update-ring-track")!;
+        const value = ring.querySelector<SVGCircleElement>(".areal-update-ring-value")!;
+        const label = button.querySelector<HTMLElement>('[data-testid="areal-update-percent"]')!;
+        expect(ring).toBeTruthy();
+        expect(label).toBeTruthy();
+
+        const buttonRect = button.getBoundingClientRect();
+        const ringRect = ring.getBoundingClientRect();
+        const labelRect = label.getBoundingClientRect();
+
+        // 圆环不得超出按钮边界，且百分比文字中心与圆环中心偏差 <= 1px
+        expect(ringRect.width).toBeLessThanOrEqual(buttonRect.width + 0.5);
+        expect(ringRect.height).toBeLessThanOrEqual(buttonRect.height + 0.5);
+        const ringCenterX = ringRect.left + ringRect.width / 2;
+        const ringCenterY = ringRect.top + ringRect.height / 2;
+        const textCenterX = labelRect.left + labelRect.width / 2;
+        const textCenterY = labelRect.top + labelRect.height / 2;
+        expect(
+          Math.abs(textCenterX - ringCenterX),
+          `theme=${themeDark ? "dark" : "light"} font=${uiFontSize} pct=${pct}% X delta`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(textCenterY - ringCenterY),
+          `theme=${themeDark ? "dark" : "light"} font=${uiFontSize} pct=${pct}% Y delta`,
+        ).toBeLessThanOrEqual(1);
+
+        // 文字宽度必须严格留在圆环内径之内，避免与描边碰撞（尤其 100% 与大字号）
+        const r = Number(track.getAttribute("r"));
+        const strokeWidth = parseFloat(getComputedStyle(ring).strokeWidth) || 2;
+        const innerDiameter = (((r - strokeWidth / 2) * 2) / 36) * ringRect.width;
+        expect(
+          labelRect.width,
+          `theme=${themeDark ? "dark" : "light"} font=${uiFontSize} pct=${pct}% width vs inner=${innerDiameter.toFixed(1)}`,
+        ).toBeLessThanOrEqual(innerDiameter - 2);
+        expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 0.5);
+
+        expect(value.getAttribute("stroke-dashoffset")).toBe(String(100 - pct));
+        if (pct === 0) {
+          expect(value.getAttribute("data-empty")).toBe("true");
+        } else {
+          expect(value.getAttribute("data-empty")).toBeNull();
+        }
+        expect(button.getAttribute("aria-label")).toContain("0.1.37");
+        expect(button.getAttribute("aria-label")).toContain(`${pct}%`);
+      }
+    }
+
+    // 不定进度下载、已就绪（downloaded）与错误状态均无溢出且图标居中
+    for (const next of [
+      { enabled: true, status: "downloading" as const, version: "0.1.37", percent: null },
+      { enabled: true, status: "ready" as const, version: "0.1.37", downloaded: "0.1.37" },
+      { enabled: true, status: "available" as const, version: "0.1.37" },
+      { enabled: true, status: "error" as const, version: "0.1.37" },
+    ]) {
+      pushState(next);
+      await vi.waitFor(() => {
+        const button = trigger();
+        expect(button?.getAttribute("data-state")).toBe(next.status);
+        expect(button?.querySelector("svg:not(.areal-update-ring)")).toBeTruthy();
+      });
+      const button = trigger()!;
+      const icon = button.querySelector<SVGSVGElement>("svg:not(.areal-update-ring)")!;
+      const buttonRect = button.getBoundingClientRect();
+      const iconRect = icon.getBoundingClientRect();
+      expect(
+        Math.abs(iconRect.left + iconRect.width / 2 - (buttonRect.left + buttonRect.width / 2)),
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(iconRect.top + iconRect.height / 2 - (buttonRect.top + buttonRect.height / 2)),
+      ).toBeLessThanOrEqual(1);
+      if (next.status === "downloading") {
+        expect(
+          button.querySelector("svg.areal-update-ring")?.getAttribute("data-indeterminate"),
+        ).toBe("true");
+      } else {
+        expect(button.querySelector("svg.areal-update-ring")).toBeNull();
+      }
+    }
+  } finally {
+    document.documentElement.classList.remove("dark");
+    document.documentElement.style.removeProperty("--ui-font-size");
     dispose();
   }
 });

@@ -1,52 +1,58 @@
-.areal-update-trigger {
-  cursor: var(--interactive-cursor, pointer);
-  transition:
-    background-color var(--motion-fast),
-    color var(--motion-fast);
+.areal-update-ring-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
 }
-.areal-update-trigger:hover,
-.areal-update-trigger[data-popup-open] {
-  background: var(--color-secondary);
-}
-.areal-update-trigger:focus-visible {
-  outline: calc(var(--border-width-default) * 2) solid var(--color-brand);
-  outline-offset: calc(var(--border-width-default) * 2);
-}
-.areal-update-trigger[data-state="available"] {
-  color: var(--color-brand);
-}
-.areal-update-trigger[data-state="error"] {
+.areal-update-ring-frame[data-state="error"] {
   color: var(--color-destructive);
 }
 .areal-update-ring {
   position: absolute;
   inset: 0;
-  width: calc(var(--spacing-inline) * 5);
-  height: calc(var(--spacing-inline) * 5);
+  width: 100%;
+  height: 100%;
+  display: block;
   fill: none;
-  stroke-width: 2;
+  stroke-width: 1.75;
   transform: rotate(-90deg);
+  pointer-events: none;
 }
 .areal-update-ring-track {
-  stroke: var(--color-secondary);
+  stroke: currentColor;
+  opacity: 0.18;
 }
 .areal-update-ring-value {
-  stroke: var(--color-foreground);
+  stroke: currentColor;
   stroke-linecap: round;
-  transition: stroke-dashoffset var(--motion-normal) var(--ease-standard);
+  transition:
+    stroke-dashoffset var(--motion-normal) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+.areal-update-ring-value[data-empty="true"] {
+  opacity: 0;
 }
 .areal-update-ring[data-indeterminate="true"] {
   animation: areal-update-rotate var(--motion-cycle) linear var(--motion-loop);
 }
-.areal-update-panel {
-  width: calc(var(--spacing-field) * 19);
-  max-width: min(
-    calc(var(--spacing-field) * 19),
-    calc(100vw - var(--spacing-control-sm)),
-    var(--available-width)
-  );
-  padding: var(--spacing-field);
-  gap: calc(var(--spacing-inline) * 3 / 2);
+.areal-update-ring-percent {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 按钮尺寸固定，百分比字号取 Token 上限防大字号或 100% 时碰撞圆环描边。 */
+  font-size: min(var(--text-ui-xs), calc(var(--spacing-inline) * 5 / 4));
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: var(--tracking-ui-tight);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+.areal-update-ring-percent[data-digits="3"] {
+  font-size: min(var(--text-ui-2xs), calc(var(--spacing-inline) * 9 / 8));
+  letter-spacing: var(--tracking-heading-tight);
 }
 .areal-update-progress > span {
   display: block;
