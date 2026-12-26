@@ -144,6 +144,44 @@ impl Inventory {
         Ok(inv)
     }
 }
+// 首次迁移尚未发布清单，沿用盘点中的登记和已有锁。未选中的目录不得补造锁文件。
+pub(super) fn recover_schedules(
+    home: &Path,
+    roots: &[(PathBuf, PathBuf)],
+    lock: &std::fs::File,
+) -> Result<()> {
+    fs2::FileExt::try_lock_exclusive(lock)?;
+    let mut locks = disk::Locks::startup(home, lock)?;
+    let inv = Inventory::scan(home, roots)?;
+    let mut data: BTreeSet<_> = inv
+        .registrations
+        .values()
+        .map(|r| r.data_dir.clone())
+        .collect();
+    for src in inv.sources.iter().filter(|s| s.live) {
+        for dir in disk::entries(&src.root)? {
+            if disk::is_dir(&dir)? && disk::directory(&dir.join("state"))?.is_some() {
+                data.insert(dir.join("state"));
+            }
+        }
+    }
+    for path in data {
+        let registry = storage::registry(home, &service(&path))?;
+        locks.acquire(registry.join("start.lock"))?;
+        for name in ["service.lock", "owner.lock"] {
+            let p = path.join(name);
+            if p.try_exists()? {
+                locks.acquire(p)?;
+            }
+        }
+    }
+    crate::server::lifecycle_v2::offline::before_cutover(
+        home,
+        inv.registrations.keys().map(String::as_str).collect(),
+        || locks.verify(),
+    )
+}
+
 pub(super) fn list(home: &Path, roots: &[(PathBuf, PathBuf)]) -> Result<Value> {
     if let Some(plan) = disk::read::<Plan>(&home.join(PLAN))? {
         return Ok(

@@ -310,6 +310,19 @@ pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
         } else {
             profile_roots(home)?
         };
+        if !home.join(PLAN).try_exists()?
+            && let Err(error) =
+                crate::schedule_store::ScheduleStore::check_headers(&home.join("host"))
+        {
+            if !crate::schedule_store::ScheduleStore::corrupt(&error) {
+                return Err(error);
+            }
+            if manifest::tracked(home)? {
+                crate::server::lifecycle_v2::offline::recover_schedules(home, lock)?;
+            } else {
+                inventory::recover_schedules(home, &roots, lock)?;
+            }
+        }
         execute(home, &roots, None, disk::Locks::startup(home, lock)?)?;
     }
     if let Err(error) = startup(home) {

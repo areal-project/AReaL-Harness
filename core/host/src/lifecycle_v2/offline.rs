@@ -156,6 +156,41 @@ fn repair_locked(
     owner.try_lock_exclusive()?;
     let inventory = inventory::load(home)?;
     let _fences = inventory.hold_all(home)?;
+    let projects = inventory.project_ids().collect();
+    repair_files(
+        home,
+        scope,
+        expect,
+        automatic,
+        inventory.publication_generation,
+        projects,
+        || {
+            ensure!(inventory::load(home)? == inventory, "inventory changed");
+            storage::check_lock_identity(owner, &home.join("host.lock"))
+        },
+    )
+}
+
+pub(crate) fn before_cutover(
+    home: &Path,
+    projects: Vec<&str>,
+    verify: impl Fn() -> Result<()>,
+) -> Result<()> {
+    let digest = snapshot(&home.join("host"), "db", None, None)?.context("missing schedules")?;
+    repair_files(home, "db", &digest, true, 0, projects, verify)?;
+    Ok(())
+}
+
+fn repair_files(
+    home: &Path,
+    scope: &str,
+    expect: &str,
+    automatic: bool,
+    generation: u64,
+    ids: Vec<&str>,
+    verify: impl Fn() -> Result<()>,
+) -> Result<Value> {
+    verify()?;
     let dir = home.join("host");
     let _init = if scope == "db" {
         let path = dir.join("schedules.init.lock");
@@ -183,7 +218,7 @@ fn repair_locked(
     );
     storage::write(
         &backup.join("evidence.json"),
-        &json!({"scope":scope,"sha256":expect,"publicationGeneration":inventory.publication_generation}),
+        &json!({"scope":scope,"sha256":expect,"publicationGeneration":generation}),
     )?;
     File::open(&dir)?.sync_all()?;
     let stage = tempfile::tempdir_in(&dir)?;
@@ -193,8 +228,8 @@ fn repair_locked(
             stage.path(),
             uuid::Uuid::new_v4().to_string(),
         )?;
-        let projects = inventory
-            .project_ids()
+        let projects = ids
+            .into_iter()
             .map(|id| (id, json!({"suppressed":true})))
             .collect::<BTreeMap<_, _>>();
         new.db.execute(
@@ -221,11 +256,10 @@ fn repair_locked(
         File::open(stage.path().join(DB[0]))?.sync_all()?;
     }
     ensure!(
-        inventory::load(home)? == inventory
-            && snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
+        snapshot(&dir, scope, None, None)?.as_deref() == Some(expect),
         "scope changed before repair"
     );
-    storage::check_lock_identity(owner, &home.join("host.lock"))?;
+    verify()?;
     if scope == "db" {
         let pending = dir.join("schedule-repair.pending");
         storage::write(&pending, &json!({"backup":backup,"sha256":expect}))?;

@@ -1029,7 +1029,8 @@ async fn stale_crashed_service_under_deleted_workspace() -> Result<()> {
     fs2::FileExt::try_lock_exclusive(&lease)?;
     assert!(disk::Locks::host(&f.home)?.project(&f.home, r).is_err());
     drop(lease);
-    disk::Locks::host(&f.home)?.project(&f.home, r)?;
+    f.run()?;
+    startup(&f.home)?;
     assert_eq!(storage::read::<Value>(&file)?["state"], "ready");
     fs::remove_file(socket)?;
     Ok(())
@@ -1063,5 +1064,38 @@ fn production_rank_beats_richer_source() -> Result<()> {
         inventory::primary(&sources, Some(&profile))?.unwrap().root,
         root
     );
+    Ok(())
+}
+
+#[test]
+fn startup_repairs_corrupt_schedules_before_first_cutover() -> Result<()> {
+    let f = Fixture::new()?;
+    let db = f.home.join("host/schedules.db");
+    disk::save(&db, &json!("bad"))?;
+    let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    let contender = storage::open_private(&f.home.join("host.lock"), false)?;
+    assert!(activate(&f.home, &contender).is_err());
+    assert_eq!(storage::read::<Value>(&db)?, json!("bad"));
+    let lease = storage::open_private(&f.r.data_dir.join("owner.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lease)?;
+    assert!(activate(&f.home, &lock).is_err());
+    assert_eq!(storage::read::<Value>(&db)?, json!("bad"));
+    drop(lease);
+    activate(&f.home, &lock)?;
+    let db = Connection::open(db)?;
+    let metadata: String = db.query_row(
+        "SELECT value FROM meta WHERE key='schedulesRecovery'",
+        [],
+        |row| row.get(0),
+    )?;
+    let saved: Value = serde_json::from_str(&metadata)?;
+    assert_eq!(
+        storage::read::<Value>(
+            &Path::new(saved["backupPath"].as_str().unwrap()).join("schedules.db")
+        )?,
+        json!("bad")
+    );
+    startup(&f.home)?;
     Ok(())
 }
