@@ -472,6 +472,9 @@ validate('#/$defs/RemoteSessionSendParams', {text:'missing-both-targets'}, false
 validate('#/$defs/RemoteSessionSendParams', {threadId:'thread-1', text:'missing-revision'}, false);
 validate('#/$defs/RemoteSessionSendParams', {threadId:'thread-1', expectedConfigRevision:0, creationCommandId:canonicalUuid, text:'both-targets'}, false);
 validate('#/$defs/RemoteSessionSendParams', {creationCommandId:canonicalUuid, expectedConfigRevision:0, text:'creation-with-revision'}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', conversationQuotes:[{text:'quote'}]});
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', attachments:[{type:'image', url:'areal://blob/abc'}]}, false);
+validate('#/$defs/RemoteSessionCreateFirstMessage', {text:'hello', unknownField:true}, false);
 const open = structuredClone(schema.$defs.RemoteSessionOpenRequest.examples[0]);
 open.context.unknown = true;
 validate('#/$defs/RemoteSessionOpenRequest', open);

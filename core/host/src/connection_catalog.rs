@@ -72,6 +72,7 @@ pub(super) async fn hydrate(host: &Rc<Host>, session: &Rc<CoreSession>) {
             .catalog
             .published
             .set(session.catalog.published.get() + 1);
+        host.gateway.invalidate_capabilities(&session.project_id);
         host.changed();
     } else {
         // 失败仅重试公开元数据读取；延迟属于原连接 driver，关闭连接即取消。

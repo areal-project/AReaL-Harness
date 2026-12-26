@@ -883,13 +883,17 @@ fn message_input_with_empty(
         );
     }
     let mut input = Vec::new();
+    let non_empty_parts = params
+        .context_parts
+        .as_ref()
+        .filter(|parts| !parts.is_empty());
     if !params.text.trim().is_empty() {
         let text = Input::text(params.text.clone());
-        input.push(match &params.context_parts {
+        input.push(match non_empty_parts {
             Some(parts) => text.with_context_parts(parts.clone()),
             None => text,
         });
-    } else if let Some(parts) = &params.context_parts {
+    } else if let Some(parts) = non_empty_parts {
         input.push(Input::text("").with_context_parts(parts.clone()));
     }
     let quotes = match &params.conversation_quotes {
@@ -977,7 +981,15 @@ fn message_input_with_empty(
         input.push(Input::mcp_text(block).map_err(|error| anyhow::anyhow!(error))?);
     }
     ensure!(total <= MCP_CONTENT_BYTES, "mcpContent");
-    ensure!(allow_empty_for_command || !input.is_empty(), "empty");
+    ensure!(
+        allow_empty_for_command
+            || (!input.is_empty()
+                && !input.iter().all(|item| {
+                    item.modality() == areal_protocol::Modality::Text
+                        && item.model_text().trim().is_empty()
+                })),
+        "empty"
+    );
     Ok(input)
 }
 /// 桌面每块 64 KiB、最多 32 块；经 Host 时整条命令要放进 1 MiB 帧，所以总量另设上限。

@@ -2103,3 +2103,685 @@ async fn pending_creation_fifo_binding_with_one_rtt_first_message_and_real_engin
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn one_rtt_create_rejects_blob_attachments_and_empty_context_parts_before_begin_creation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let context = json!({
+                "projectId": "project",
+                "gatewayGeneration": f.host.identity.generation,
+                "grantRevision": 0,
+                "serviceGeneration": "core-generation"
+            });
+
+            // 1. 本机 gui-write：带 blob attachment 或空 text + 空 contextParts 均必须在 begin_creation 前报 INVALID_PARAMS。
+            let mut local = Session::local(f.host.clone(), "local-validate".into()).unwrap();
+            let invalid_cases = [
+                json!({
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {
+                        "text": "check blob",
+                        "attachments": [{"type": "image", "url": "areal://blob/abc123"}]
+                    }
+                }),
+                json!({
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {
+                        "text": "",
+                        "contextParts": []
+                    }
+                }),
+                json!({
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {
+                        "text": "   ",
+                        "contextParts": []
+                    }
+                }),
+                json!({
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {
+                        "text": "",
+                        "mcpContent": [{"type": "text", "text": "   "}]
+                    }
+                }),
+            ];
+            for params in &invalid_cases {
+                let cmd = uuid::Uuid::new_v4().to_string();
+                let mut req = f.request("session.create", params.clone(), Some(&cmd));
+                req["context"] = context.clone();
+                let (next, res) = Fixture::dispatch(local, req).await.unwrap();
+                local = next;
+                assert_eq!(res.unwrap_err().to_string(), "INVALID_PARAMS");
+                assert!(
+                    f.calls.try_recv().is_err(),
+                    "invalid firstMessage must fail before any Core RPC"
+                );
+            }
+
+            // 2. 配对 gui-write 客户端同样在准入前拒绝 blob attachment 与空 text + 空 contextParts。
+            let mut paired = f.session("a");
+            paired.gui_write = true;
+            for params in [
+                json!({
+                    "firstMessage": {
+                        "text": "paired blob",
+                        "attachments": [{"type": "file", "url": "areal://blob/xyz999", "name": "a.txt"}]
+                    }
+                }),
+                json!({
+                    "firstMessage": {
+                        "text": "",
+                        "contextParts": []
+                    }
+                }),
+            ] {
+                let cmd = uuid::Uuid::new_v4().to_string();
+                let req = f.request("session.create", params, Some(&cmd));
+                let (next, res) = Fixture::dispatch(paired, req).await.unwrap();
+                paired = next;
+                assert_eq!(res.unwrap_err().to_string(), "INVALID_PARAMS");
+                assert!(f.calls.try_recv().is_err());
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn one_rtt_create_with_large_mcp_blocks_keeps_worktree_catalog_compact() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let engine = Engine::open(
+                dir.path(),
+                Arc::new(ConfigurableHeld(tx)),
+                Limits {
+                    context_window_bytes: 2 * 1024 * 1024,
+                    max_history_bytes: 4 * 1024 * 1024,
+                    ..Limits::default()
+                },
+            )
+            .unwrap();
+            let caps = real_engine_creation_caps(&engine).await;
+            let tool_host: Arc<dyn areal_engine::tools::DynamicToolHost> =
+                Arc::new(NoopDynamicToolHost);
+
+            let cmd = uuid::Uuid::new_v4().to_string();
+            let block = "a".repeat(61_000);
+            let mcp_content: Vec<Value> = (0..6)
+                .map(|idx| json!({"type": "text", "text": format!("{idx}:{block}")}))
+                .collect();
+            let mut create_req = f.request(
+                "session.create",
+                json!({
+                    "requestId": cmd,
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {
+                        "text": "six large mcp blocks",
+                        "mcpContent": mcp_content
+                    }
+                }),
+                Some(&cmd),
+            );
+            create_req["context"] = json!({
+                "projectId": "project",
+                "gatewayGeneration": f.host.identity.generation,
+                "grantRevision": 0,
+                "serviceGeneration": "core-generation"
+            });
+
+            let creating = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-large-mcp".into()).unwrap(),
+                create_req,
+            );
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"acceptingWork": true}));
+            f.call("areal/capabilities").await.reply(caps);
+            let start_call = f.call("areal/thread/start").await;
+            assert_eq!(
+                start_call.request["params"]["firstInput"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                7
+            );
+            let thread =
+                execute_real_engine_thread_start(&engine, &start_call.request["params"], tool_host)
+                    .await;
+            start_call.reply(core_thread_start_reply(&thread));
+            let (_, created) = creating.await.unwrap();
+            let created = created.unwrap();
+            assert_eq!(created["admissionState"], "accepted");
+            assert_eq!(created["threadId"], thread.id);
+
+            // 验证落盘的 worktree catalog 记录远小于 1 MiB（仅存摘要而非原始大块文本），且 operations() 正常读取。
+            let home = crate::server::library_store::source_home(&f.host, &f.source).unwrap();
+            let record_path = home.join("worktree-requests").join(format!("{cmd}.json"));
+            let persisted_size = std::fs::metadata(&record_path).unwrap().len();
+            assert!(
+                persisted_size < 16 * 1024,
+                "worktree catalog record must stay compact (got {persisted_size} bytes)"
+            );
+            let ops = crate::server::worktree_catalog::operations(&home).unwrap();
+            assert_eq!(ops.len(), 1);
+            assert_eq!(ops[0]["requestId"], cmd);
+
+            while let Ok((_, release)) = rx.try_recv() {
+                let _ = release.send(());
+            }
+            engine.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn conflicting_retry_does_not_poison_in_flight_pending_creation_or_queued_followup() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let root = f.host.slots.borrow()["project"]
+                .registration
+                .workspace
+                .clone();
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let engine = Engine::open(
+                dir.path(),
+                Arc::new(ConfigurableHeld(tx)),
+                Limits::default(),
+            )
+            .unwrap();
+            let caps = real_engine_creation_caps(&engine).await;
+            let tool_host: Arc<dyn areal_engine::tools::DynamicToolHost> =
+                Arc::new(NoopDynamicToolHost);
+            let context = json!({
+                "projectId": "project",
+                "gatewayGeneration": f.host.identity.generation,
+                "grantRevision": 0,
+                "serviceGeneration": "core-generation"
+            });
+
+            let c0 = uuid::Uuid::new_v4().to_string();
+            let c1 = uuid::Uuid::new_v4().to_string();
+            let mut create_req = f.request(
+                "session.create",
+                json!({
+                    "requestId": c0,
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {"text": "1"}
+                }),
+                Some(&c0),
+            );
+            create_req["context"] = context.clone();
+            let mut conflict_req = f.request(
+                "session.create",
+                json!({
+                    "requestId": c0,
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {"text": "CHANGED"}
+                }),
+                Some(&c0),
+            );
+            conflict_req["context"] = context.clone();
+            let mut send2_req = f.request(
+                "session.send",
+                json!({"creationCommandId": c0, "text": "2"}),
+                Some(&c1),
+            );
+            send2_req["context"] = context.clone();
+
+            // 1. 将 C0 挂起在准备阶段（尚未写入 native_admit），追发 "2" 进入共享 pending-creation 队列。
+            let creating = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-c0-owner".into()).unwrap(),
+                create_req,
+            );
+            let status_call = f.call("areal/server/status").await;
+            let mut sending2 = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-c0-followup".into()).unwrap(),
+                send2_req,
+            );
+            tokio::task::yield_now().await;
+
+            // 2. 另一条本机连接用同一 commandId 但篡改了 firstMessage 重试 -> 必须返回 COMMAND_CONFLICT 且不得毒化原条目！
+            let (_, conflict_pre_admit) = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-c0-conflict-1".into()).unwrap(),
+                conflict_req.clone(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                conflict_pre_admit.unwrap_err().to_string(),
+                "COMMAND_CONFLICT"
+            );
+
+            // 3. 放行准备阶段到 areal/thread/start（已落盘 native_admit），再次发冲突重试也必须返回 COMMAND_CONFLICT 且不毒化！
+            status_call.reply(json!({"acceptingWork": true}));
+            f.call("areal/capabilities").await.reply(caps.clone());
+            let start_call = f.call("areal/thread/start").await;
+            let (_, conflict_post_admit) = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-c0-conflict-2".into()).unwrap(),
+                conflict_req,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                conflict_post_admit.unwrap_err().to_string(),
+                "COMMAND_CONFLICT"
+            );
+
+            // 4. 原 C0 在真实 Engine 完成建会，原 "1" 与追发 "2" 必须全部成功！
+            let thread = execute_real_engine_thread_start(
+                &engine,
+                &start_call.request["params"],
+                tool_host,
+            )
+            .await;
+            start_call.reply(core_thread_start_reply(&thread));
+            let (_, created) = creating.await.unwrap();
+            let created = created.unwrap();
+            assert_eq!(created["admissionState"], "accepted");
+            assert_eq!(created["threadId"], thread.id);
+
+            let mut res2 = None;
+            while res2.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/thread/observe" => {
+                                let (mut snapshot, ownership, _) = engine
+                                    .snapshot_and_subscribe_with_ownership(&thread.id, None)
+                                    .await
+                                    .unwrap();
+                                snapshot.desktop.get_or_insert_with(Default::default);
+                                call.reply(json!({"thread": snapshot, "ownership": ownership}));
+                            }
+                            "thread/read" => call.reply(json!({"thread":{"id":thread.id,"sessionId":thread.id,"cwd":root,"desktop":{"configuration":{"options":{}}}}})),
+                            "areal/task/list" => call.reply(json!({"data":[],"nextCursor":null,"hasMore":false})),
+                            "areal/turn/submit" => {
+                                let native = call.request["params"].clone();
+                                let reply = engine
+                                    .submit_turn("owner".into(), serde_json::from_value(native).unwrap())
+                                    .await
+                                    .unwrap();
+                                call.reply(reply);
+                            }
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut sending2 => res2 = Some(r.unwrap().1.unwrap()),
+                }
+            }
+            let r2 = res2.unwrap();
+            assert_eq!(r2["admissionState"], "accepted");
+            assert_eq!(r2["threadId"], thread.id);
+
+            for expected in ["1", "2"] {
+                let (prompt, release) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(prompt, expected);
+                release.send(()).unwrap();
+            }
+            engine.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn lost_start_response_command_read_hydrates_config_revision_for_one_rtt_create() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let engine = Engine::open(
+                dir.path(),
+                Arc::new(ConfigurableHeld(tx)),
+                Limits::default(),
+            )
+            .unwrap();
+            let mut caps = real_engine_creation_caps(&engine).await;
+            caps["methods"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("thread/read"));
+            let tool_host: Arc<dyn areal_engine::tools::DynamicToolHost> =
+                Arc::new(NoopDynamicToolHost);
+            let context = json!({
+                "projectId": "project",
+                "gatewayGeneration": f.host.identity.generation,
+                "grantRevision": 0,
+                "serviceGeneration": "core-generation"
+            });
+
+            // 1. 本机工作台 1-RTT 路径：Core 实际创建成功但 start 响应丢失，随后 command.read 经 areal/request/read + thread/read 恢复 configRevision。
+            let local_cmd = uuid::Uuid::new_v4().to_string();
+            let mut local_create = f.request(
+                "session.create",
+                json!({
+                    "requestId": local_cmd,
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {"text": "lost local start"}
+                }),
+                Some(&local_cmd),
+            );
+            local_create["context"] = context.clone();
+            let local_creating = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-lost-1".into()).unwrap(),
+                local_create,
+            );
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"acceptingWork": true}));
+            f.call("areal/capabilities").await.reply(caps.clone());
+            let start_call = f.call("areal/thread/start").await;
+            let local_thread = execute_real_engine_thread_start(
+                &engine,
+                &start_call.request["params"],
+                tool_host.clone(),
+            )
+            .await;
+            let local_turn = local_thread.turns[0].id.clone();
+            let local_rev = local_thread
+                .desktop
+                .as_ref()
+                .unwrap()
+                .configuration
+                .revision;
+            // 模拟 start 响应丢失（不带 rejected/noMutation，随后内部对账仍先收到瞬断使 create 返回 unknown）。
+            start_call.invalid("transport lost");
+            let read_during_create = f.call("areal/request/read").await;
+            read_during_create.invalid("still reconnecting");
+            let (_, local_unknown) = local_creating.await.unwrap();
+            assert_eq!(local_unknown.unwrap()["admissionState"], "unknown");
+
+            // 客户端调用 command.read 恢复：真实 Engine 的 find_request 仅返回 threadId + turnId，
+            // Host 通过 thread/read 补回权威 configRevision。
+            let mut local_read_req =
+                f.request("command.read", json!({"commandId": local_cmd}), None);
+            local_read_req["context"] = json!({"projectId": "project"});
+            let mut local_reading = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-lost-read".into()).unwrap(),
+                local_read_req,
+            );
+            let mut local_recovered = None;
+            while local_recovered.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/request/read" => {
+                                let req_id = call.request["params"]["requestId"].as_str().unwrap();
+                                let receipts = engine.find_request("owner", req_id).await.unwrap();
+                                call.reply(receipts);
+                            }
+                            "thread/read" => {
+                                call.reply(json!({"thread": local_thread}));
+                            }
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut local_reading => local_recovered = Some(r.unwrap().1.unwrap()),
+                }
+            }
+            let local_recovered = local_recovered.unwrap();
+            assert_eq!(local_recovered["admissionState"], "accepted");
+            assert_eq!(local_recovered["threadId"], local_thread.id);
+            assert_eq!(local_recovered["turnId"], local_turn);
+            assert_eq!(local_recovered["configRevision"], local_rev);
+            assert_eq!(local_recovered["receipt"]["configRevision"], local_rev);
+            assert_eq!(
+                local_recovered["receipt"]["result"]["configRevision"],
+                local_rev
+            );
+            let (_, rel1) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            rel1.send(()).unwrap();
+
+            // 2. 配对 1-RTT 路径（areal/thread/start 直接对账）：同样经 command.read 恢复 threadId + turnId + configRevision。
+            let mut paired = f.session("a");
+            paired.gui_write = true;
+            let paired_cmd = uuid::Uuid::new_v4().to_string();
+            let paired_req = f.request(
+                "session.create",
+                json!({
+                    "requestId": paired_cmd,
+                    "firstMessage": {"text": "lost paired start"}
+                }),
+                Some(&paired_cmd),
+            );
+            let paired_creating = Fixture::dispatch(paired, paired_req);
+            let paired_start = f.call("areal/thread/start").await;
+            let paired_thread = execute_real_engine_thread_start(
+                &engine,
+                &paired_start.request["params"],
+                tool_host,
+            )
+            .await;
+            let paired_turn = paired_thread.turns[0].id.clone();
+            let paired_rev = paired_thread
+                .desktop
+                .as_ref()
+                .unwrap()
+                .configuration
+                .revision;
+            paired_start.invalid("transport lost");
+            let (_, paired_unknown) = paired_creating.await.unwrap();
+            assert_eq!(paired_unknown.unwrap()["admissionState"], "unknown");
+            let (_, pending_snapshot) = f.host.journal.native_snapshot("project").unwrap();
+            let paired_native_digest = pending_snapshot["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["remote"]["commandId"] == paired_cmd)
+                .unwrap()["nativeDigest"]
+                .clone();
+
+            let mut paired_reader = f.session("a");
+            paired_reader.gui_write = true;
+            let mut paired_reading = Fixture::dispatch(
+                paired_reader,
+                f.request("command.read", json!({"commandId": paired_cmd}), None),
+            );
+            let mut paired_recovered = None;
+            while paired_recovered.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/capabilities" => call.reply(caps.clone()),
+                            "areal/request/read" => {
+                                let req_id = call.request["params"]["requestId"].as_str().unwrap();
+                                let mut receipts = engine.find_request("owner", req_id).await.unwrap();
+                                // 测试夹具因未挂 Runtime 移除了 permissionPreset，回填原 nativeDigest 以保持真实 Engine 仅含 threadId/turnId 的回执形态。
+                                if let Some(rows) = receipts["data"].as_array_mut() {
+                                    for row in rows {
+                                        if row["method"] == "areal/thread/start" {
+                                            row["digest"] = paired_native_digest.clone();
+                                            assert!(row.get("configRevision").is_none());
+                                            assert!(row["result"].get("configRevision").is_none());
+                                        }
+                                    }
+                                }
+                                call.reply(receipts);
+                            }
+                            "thread/read" => call.reply(json!({"thread": paired_thread})),
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut paired_reading => paired_recovered = Some(r.unwrap().1.unwrap()),
+                }
+            }
+            let paired_recovered = paired_recovered.unwrap();
+            assert_eq!(paired_recovered["admissionState"], "accepted");
+            assert_eq!(paired_recovered["threadId"], paired_thread.id);
+            assert_eq!(paired_recovered["turnId"], paired_turn);
+            assert_eq!(paired_recovered["configRevision"], paired_rev);
+            assert_eq!(paired_recovered["receipt"]["configRevision"], paired_rev);
+            assert_eq!(
+                paired_recovered["receipt"]["result"]["configRevision"],
+                paired_rev
+            );
+            let (_, rel2) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            rel2.send(()).unwrap();
+            engine.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pending_creation_idle_submit_after_first_turn_settles_returns_turn_id() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let root = f.host.slots.borrow()["project"]
+                .registration
+                .workspace
+                .clone();
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let engine = Engine::open(
+                dir.path(),
+                Arc::new(ConfigurableHeld(tx)),
+                Limits::default(),
+            )
+            .unwrap();
+            let caps = real_engine_creation_caps(&engine).await;
+            let tool_host: Arc<dyn areal_engine::tools::DynamicToolHost> =
+                Arc::new(NoopDynamicToolHost);
+            let context = json!({
+                "projectId": "project",
+                "gatewayGeneration": f.host.identity.generation,
+                "grantRevision": 0,
+                "serviceGeneration": "core-generation"
+            });
+
+            let c0 = uuid::Uuid::new_v4().to_string();
+            let c1 = uuid::Uuid::new_v4().to_string();
+            let mut create_req = f.request(
+                "session.create",
+                json!({
+                    "requestId": c0,
+                    "worktree": {"mode": "source"},
+                    "firstMessage": {"text": "1"}
+                }),
+                Some(&c0),
+            );
+            create_req["context"] = context.clone();
+            let creating = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-idle-0".into()).unwrap(),
+                create_req,
+            );
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"acceptingWork": true}));
+            f.call("areal/capabilities").await.reply(caps.clone());
+            let start_call = f.call("areal/thread/start").await;
+            let created_thread = execute_real_engine_thread_start(
+                &engine,
+                &start_call.request["params"],
+                tool_host,
+            )
+            .await;
+            let thread = created_thread.id.clone();
+            let first_turn = created_thread.turns[0].id.clone();
+            start_call.reply(core_thread_start_reply(&created_thread));
+            let (_, created) = creating.await.unwrap();
+            assert_eq!(created.unwrap()["turnId"], first_turn);
+
+            // 放行第 1 轮并等待真实 Engine 回到空闲态。
+            let (prompt1, release1) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(prompt1, "1");
+            release1.send(()).unwrap();
+            for _ in 0..50 {
+                let (snap, _, _) = engine
+                    .snapshot_and_subscribe_with_ownership(&thread, None)
+                    .await
+                    .unwrap();
+                if matches!(snap.status, areal_protocol::ThreadStatus::Idle) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            // 空闲态下通过 creationCommandId 提交第 2 轮，必须直接立即启动并获得 turnId（无 queueItemId）。
+            let mut send2_req = f.request(
+                "session.send",
+                json!({"creationCommandId": c0, "text": "2"}),
+                Some(&c1),
+            );
+            send2_req["context"] = context;
+            let mut sending2 = Fixture::dispatch(
+                Session::local(f.host.clone(), "local-idle-1".into()).unwrap(),
+                send2_req,
+            );
+            let mut res2 = None;
+            while res2.is_none() {
+                tokio::select! {
+                    call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => {
+                        let call = call.unwrap().unwrap();
+                        match call.request["method"].as_str().unwrap() {
+                            "areal/thread/observe" => {
+                                let (mut snapshot, ownership, _) = engine
+                                    .snapshot_and_subscribe_with_ownership(&thread, None)
+                                    .await
+                                    .unwrap();
+                                snapshot.desktop.get_or_insert_with(Default::default);
+                                call.reply(json!({"thread": snapshot, "ownership": ownership}));
+                            }
+                            "thread/read" => call.reply(json!({"thread":{"id":thread,"sessionId":thread,"cwd":root,"desktop":{"configuration":{"options":{}}}}})),
+                            "areal/task/list" => call.reply(json!({"data":[],"nextCursor":null,"hasMore":false})),
+                            "areal/turn/submit" => {
+                                let native = call.request["params"].clone();
+                                let reply = engine
+                                    .submit_turn("owner".into(), serde_json::from_value(native).unwrap())
+                                    .await
+                                    .unwrap();
+                                call.reply(reply);
+                            }
+                            other => panic!("unexpected rpc {other}"),
+                        }
+                    }
+                    r = &mut sending2 => res2 = Some(r.unwrap().1.unwrap()),
+                }
+            }
+            let r2 = res2.unwrap();
+            assert_eq!(r2["admissionState"], "accepted");
+            assert_eq!(r2["threadId"], thread);
+            let turn2 = r2["turnId"]
+                .as_str()
+                .expect("idle submit after turn 1 settles must return turnId");
+            assert!(!turn2.is_empty());
+            assert_ne!(turn2, first_turn);
+            assert!(r2["receipt"].get("queueItemId").is_none());
+
+            let (prompt2, release2) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(prompt2, "2");
+            release2.send(()).unwrap();
+            engine.shutdown().await;
+        })
+        .await;
+}

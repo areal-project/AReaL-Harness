@@ -715,6 +715,7 @@ fn publish_event(host: &Rc<Host>, connection: &Rc<CoreSession>, value: Value) {
         slot.idle.reset();
     }
     if value["method"] == "areal/model/catalogChanged" && connection.shared_current(host) {
+        host.gateway.invalidate_capabilities(&connection.project_id);
         connection
             .model_revision
             .set(connection.model_revision.get() + 1);

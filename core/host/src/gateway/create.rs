@@ -18,8 +18,6 @@ struct RawFirstMessage {
     parameters: Option<areal_protocol::desktop::ModelParameters>,
     options: Option<FirstMessageOptions>,
     #[serde(default)]
-    attachments: Option<Value>,
-    #[serde(default)]
     conversation_quotes: Option<Value>,
     #[serde(default)]
     mcp_content: Option<Value>,
@@ -102,8 +100,7 @@ pub(crate) fn parse_first_message(
     );
     if !allow_rich {
         ensure!(
-            raw.attachments.is_none()
-                && raw.conversation_quotes.is_none()
+            raw.conversation_quotes.is_none()
                 && raw.mcp_content.is_none()
                 && raw.context_parts.is_none()
                 && !raw.text.trim().is_empty(),
@@ -381,29 +378,29 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)?;
         ensure!(scope.1 == generation, "RESYNC_REQUIRED");
-        let mut pending_guard =
-            PendingCreationGuard::new(self.host.gateway.register_pending_creation(
-                &self.host_peer,
-                &self.peer,
-                project,
-                &command,
-            ));
+        let mut pending_guard = self
+            .host
+            .gateway
+            .try_register_pending_creation(&self.host_peer, &self.peer, project, &command, &digest)?
+            .map(PendingCreationGuard::new);
         let outcome = self
             .create_session_inner(
                 project, &id, scope, generation, request, params, first, draft, &command, &digest,
             )
             .await;
-        match &outcome {
-            Ok(view) => pending_guard.settle_from_record(project, view),
-            Err(error) => {
-                let code = error_code(&error.to_string()).to_owned();
-                if gateway_owner::settled_failure(&code) {
-                    pending_guard.settle(gateway_owner::PendingCreationOutcome::Rejected {
-                        code,
-                        message: error.to_string(),
-                    });
-                } else {
-                    pending_guard.settle(gateway_owner::PendingCreationOutcome::Unknown);
+        if let Some(guard) = pending_guard.as_mut() {
+            match &outcome {
+                Ok(view) => guard.settle_from_record(project, view),
+                Err(error) => {
+                    let code = error_code(&error.to_string()).to_owned();
+                    if code != "COMMAND_CONFLICT" && gateway_owner::settled_failure(&code) {
+                        guard.settle(gateway_owner::PendingCreationOutcome::Rejected {
+                            code,
+                            message: error.to_string(),
+                        });
+                    } else {
+                        guard.settle(gateway_owner::PendingCreationOutcome::Unknown);
+                    }
                 }
             }
         }
@@ -1013,7 +1010,7 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)
             .ok()
-            != Some((service, generation, connection))
+            != Some((service.clone(), generation.clone(), connection.clone()))
         {
             return Ok(record.clone());
         }
@@ -1085,10 +1082,42 @@ impl NativeSession<'_> {
         }
         settled["receipt"] = Self::creation_receipt(operation, thread);
         Self::creation_turn_receipt(&mut settled);
-        if let Some(revision) = receipt["configRevision"]
+        let mut config_revision = receipt["configRevision"]
             .as_u64()
-            .or_else(|| receipt["result"]["configRevision"].as_u64())
-        {
+            .or_else(|| receipt["result"]["configRevision"].as_u64());
+        let supports_thread_read = caps["methods"]
+            .as_array()
+            .is_some_and(|methods| methods.iter().any(|method| method == "thread/read"));
+        if config_revision.is_none() && supports_thread_read {
+            // 丢失 start 响应后若 Core 回执仅含 threadId/turnId，向同一在线连接补读权威 configuration.revision。
+            let read = self
+                .host
+                .schedules
+                .connections
+                .remote_request(
+                    &self.host,
+                    &id,
+                    (&service, &generation, &connection),
+                    "thread/read",
+                    json!({"threadId": thread, "includeTurns": false}),
+                )
+                .await;
+            self.authorize(Some(project), "submit")?;
+            if self
+                .host
+                .schedules
+                .connections
+                .shared_identity(&self.host, &id)
+                .ok()
+                != Some((service, generation, connection))
+            {
+                return Ok(record.clone());
+            }
+            if let Ok(read) = read {
+                config_revision = read["thread"]["desktop"]["configuration"]["revision"].as_u64();
+            }
+        }
+        if let Some(revision) = config_revision {
             Self::creation_config_revision(&mut settled, revision);
         }
         settled["admissionState"] = json!("accepted");

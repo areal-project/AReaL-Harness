@@ -7900,7 +7900,7 @@
     },
     "RemoteSessionCreateParams": {
       "type": "object",
-      "description": "Optional firstMessage creates the ordinary session and admits its first turn in one Core journaled operation. Local and paired gui-write-v1 also support complete desktop/workbench creation options alongside firstMessage. fullAccess requires manage.",
+      "description": "Optional firstMessage creates the ordinary session and admits its first turn in one Core journaled operation. Local gui-write-v1 supports full desktop/workbench creation options (including worktree and browserEnabled) alongside firstMessage; paired gui-write-v1 supports draft creation options (requestId, parameters, options, profile, model) alongside firstMessage and rejects worktree and browserEnabled. Top-level model, parameters, and options/permissionPreset must not duplicate the corresponding group inside firstMessage. Worktree environments with a configured setup script require 2-step creation without firstMessage. fullAccess requires manage.",
       "properties": {
         "permissionPreset": {
           "type": "string",
@@ -48985,45 +48985,12 @@
     },
     "RemoteSessionCreateFirstMessage": {
       "type": "object",
+      "description": "First user message admitted atomically with session creation. Blob attachments are not supported on session.create (upload blobs after thread creation and send via session.send). Released clients must send non-whitespace text; gui-write-v1 clients may send empty text only with non-empty conversationQuotes, mcpContent, or contextParts.",
       "properties": {
         "text": {
           "type": "string",
-          "description": "Released clients must send non-whitespace text; gui-write-v1 clients may send empty text with other input.",
+          "description": "Released clients must send non-whitespace text; gui-write-v1 clients may send empty text only with non-empty conversationQuotes, mcpContent, or contextParts.",
           "x-maxUtf8Bytes": 65536
-        },
-        "attachments": {
-          "type": "array",
-          "description": "gui-write-v1 only. Blob references from attachment upload.",
-          "maxItems": 16,
-          "items": {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "image",
-                  "audio",
-                  "file"
-                ]
-              },
-              "url": {
-                "type": "string",
-                "pattern": "^areal://blob/[A-Za-z0-9_-]+$"
-              },
-              "name": {
-                "type": "string"
-              },
-              "mimeType": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "type",
-              "url"
-            ],
-            "additionalProperties": true,
-            "description": "May also carry _meta, which Host forwards as an MCP resource_link block."
-          }
         },
         "conversationQuotes": {
           "type": "array",
