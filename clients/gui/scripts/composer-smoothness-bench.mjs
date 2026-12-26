@@ -132,6 +132,7 @@ async function startBenchModel() {
       const ttftMs = isSlow ? 2000 : 120;
       const tailMs = isSlow ? 1600 : 80;
       res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.flushHeaders();
       activeResponses.add(res);
       let closed = false;
       res.once("close", () => {
@@ -653,8 +654,19 @@ async function runRunningControlsScenario({ page, tracer, model, env, workspace 
     ),
   );
 
-  // 如果成功召回则重新按 Enter 放回队列，并严格等待队列编辑横幅收起。
+  // 如果成功召回则等保存按钮就绪（队列暂停投影同步完成）后再按 Enter 放回队列，并严格等待编辑横幅收起。
   if (arrowUpRecalledQueued) {
+    const saveQueueBtn = page.locator(
+      '[data-testid="chat-send-button"][aria-label="保存排队消息"]',
+    );
+    await saveQueueBtn.waitFor({ state: "visible", timeout: 4000 });
+    await until(
+      async () => !(await saveQueueBtn.isDisabled()),
+      "queue edit save button enabled after pause projection",
+      4000,
+      25,
+    );
+    await input.click();
     await page.keyboard.press("Enter");
     await page.locator(".composer-queue-edit-banner").waitFor({ state: "detached", timeout: 6000 });
   }
@@ -779,11 +791,16 @@ async function runRunningControlsScenario({ page, tracer, model, env, workspace 
           .since(resumeRpcMark)
           .find(
             (r) =>
-              r.method === "session.control" &&
-              (r.operation === "queueSteer" || r.operation === "queueResume") &&
               r.recvAt !== null &&
               r.errorCode === null &&
-              r.admissionState === "accepted",
+              ((r.method === "session.control" &&
+                (r.operation === "queueSteer" || r.operation === "queueResume") &&
+                r.admissionState === "accepted") ||
+                (r.method === "desktop.command" &&
+                  r.command === "queueEdit" &&
+                  (r.request?.operation === "steer" || r.request?.operation === "resume") &&
+                  (typeof r.result?.queueRevision === "number" ||
+                    typeof r.result?.revision === "number"))),
           ) ?? null,
       6000,
       40,
@@ -820,10 +837,10 @@ async function runRunningControlsScenario({ page, tracer, model, env, workspace 
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
   const guardMark = tracer.mark();
-  const stopClickAt = performance.now();
   await page.mouse.click(cx, cy);
   const continueBtn = page.getByTestId("chat-continue-button");
-  await continueBtn.waitFor({ state: "visible", timeout: 450 });
+  await continueBtn.waitFor({ state: "visible", timeout: 6000 });
+  const landedAt = performance.now();
   const stopLandedReceipt = await pollUntil(
     async () =>
       tracer
@@ -835,18 +852,19 @@ async function runRunningControlsScenario({ page, tracer, model, env, workspace 
             r.errorCode === null &&
             r.admissionState === "accepted",
         ) ?? null,
-    450,
+    5000,
     10,
   );
-  const elapsedBeforeGuardClickMs = performance.now() - stopClickAt;
   const hitTargetTestId = await page.evaluate(
     ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid ?? null,
     { x: cx, y: cy },
   );
-  // 确认 Stop 已在 500ms 内落地并切出同坐标的 chat-continue-button，再执行同坐标二次点击。
+  // Stop 真正落地并切出同坐标的 chat-continue-button 后 150ms（仍在 500ms 保护窗内）再点一次。
+  await sleep(150);
+  const elapsedSinceLandedMs = performance.now() - landedAt;
   assert.ok(
-    elapsedBeforeGuardClickMs < 480,
-    `Stop landed too late (${round1(elapsedBeforeGuardClickMs)}ms) to exercise 500ms click guard`,
+    elapsedSinceLandedMs < 480,
+    `Second click landed too late after Stop (${round1(elapsedSinceLandedMs)}ms) to exercise 500ms guard`,
   );
   await page.mouse.click(cx, cy);
   await sleep(300);
@@ -869,7 +887,7 @@ async function runRunningControlsScenario({ page, tracer, model, env, workspace 
   const postStop500msGuardBlockedClick =
     Boolean(stopLandedReceipt) &&
     hitTargetTestId === "chat-continue-button" &&
-    elapsedBeforeGuardClickMs < 480 &&
+    elapsedSinceLandedMs < 480 &&
     afterCalls.length === 0 &&
     continueStillVisibleAfterGuardClick;
 

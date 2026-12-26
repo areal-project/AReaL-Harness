@@ -24,5 +24,10 @@ describe("Send → Stop", () => {
     expect(isPostStopGuardedClick(stop, { ...stop, timeStamp: 1200 })).toBe(true);
     expect(isPostStopGuardedClick(stop, { ...stop, timeStamp: 1500 })).toBe(true);
     expect(isPostStopGuardedClick(stop, { ...stop, timeStamp: 1501 })).toBe(false);
+    // 异步停机超过 500ms 才落地切出 Continue 时，保护窗从落地时刻起算 500ms。
+    const delayedStop = { ...stop, landedAt: 2300 };
+    expect(isPostStopGuardedClick(delayedStop, { ...stop, timeStamp: 2450 })).toBe(true);
+    expect(isPostStopGuardedClick(delayedStop, { ...stop, timeStamp: 2800 })).toBe(true);
+    expect(isPostStopGuardedClick(delayedStop, { ...stop, timeStamp: 2801 })).toBe(false);
   });
 });

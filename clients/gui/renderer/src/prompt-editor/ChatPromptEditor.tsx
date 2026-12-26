@@ -216,7 +216,7 @@ export function ChatPromptEditor({
     ? (submitDisabledReason ?? (blockedAttempt ? blockedSubmitMessage : undefined))
     : undefined;
   const toolbarRef = useComposerToolbarFit();
-  const sendClickGuard = useSendClickGuard();
+  const sendClickGuard = useSendClickGuard(toolbarRef, submitControl);
   const internalInputApiRef = useRef<LexicalChatInputHandle | null>(null);
   const resolvedInputApiRef = inputApiRef ?? internalInputApiRef;
   const catalogSelection = useRef<ReturnType<LexicalChatInputHandle["getEditorState"]> | undefined>(
