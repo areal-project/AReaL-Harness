@@ -1,0 +1,284 @@
+//! 使用独立进程启动真正的 Host，并从另一 PID 验证本地控制面和原请求恢复。
+use areal_host::{Client, HostExit, RunOptions, StopStrategy};
+use areal_local_service::storage;
+use serde_json::{Value, json};
+use std::{path::PathBuf, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::UnixStream,
+};
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_host_process() {
+    let Some(root) = std::env::var_os("AREAL_TEST_NATIVE_HOST_ROOT") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    assert!(root.join("isolated-fixture").is_file());
+    assert!(matches!(
+        areal_host::run(RunOptions {
+            home: root.join("home"),
+            bin_dir: root
+        })
+        .await
+        .unwrap(),
+        HostExit::Stopped
+    ));
+}
+async fn call(socket: &mut BufReader<UnixStream>, method: &str, params: Value) -> Value {
+    let request = json!({"version":1,"id":"native","method":method,"params":params});
+    socket
+        .get_mut()
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(10), socket.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert!(
+        response.get("error").is_none(),
+        "{method} {:?}",
+        response["error"]
+    );
+    response["result"].clone()
+}
+async fn connect(client: &Client) -> BufReader<UnixStream> {
+    let identity = client.identity();
+    let mut socket = BufReader::new(UnixStream::connect(&identity.socket_path).await.unwrap());
+    let token: String = storage::read(&identity.auth_file).unwrap();
+    let hello = call(
+        &mut socket,
+        "hello",
+        json!({"protocolVersions":[1],"capabilities":["nativeDesktopV2"],"authToken":token}),
+    )
+    .await;
+    assert_eq!(hello["generation"], identity.generation);
+    assert!(hello["ownerNonce"].is_string());
+    socket
+}
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_detached_discovery_registration_and_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("isolated-fixture"), []).unwrap();
+    let home = root.join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        r#"schema_version=1
+[model]
+catalog_version=1
+provider="ordinary"
+name="fixture"
+[model.providers.ordinary]
+name="ordinary"
+endpoint="http://127.0.0.1:1/v1/chat/completions"
+protocol="chat-completions"
+api_key_env="FIXTURE_MODEL_API_KEY"
+models=[{id="fixture",enabled=true}]
+[trajectory]
+headers_env="FIXTURE_FEEDBACK_HEADERS"
+"#,
+    )
+    .unwrap();
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "native_v2_host_process", "--nocapture"])
+        .env_remove("FIXTURE_MODEL_API_KEY")
+        .env_remove("FIXTURE_FEEDBACK_HEADERS")
+        .env("AREAL_TEST_NATIVE_HOST_ROOT", &root)
+        .env("HOME", &root)
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_CORE_HOME", root.join("core"))
+        .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
+        .env("AREAL_GUI_USER_DATA", root.join("gui"))
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            assert!(child.try_wait().unwrap().is_none());
+            if let Ok(client) = Client::connect_at(home.clone()).await {
+                break client;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(child.id(), Some(client.identity().pid));
+    let generation = &client.identity().generation;
+    assert!(home.join("host/auth-binding.json").is_file());
+    assert!(home.join("host/host.json").is_file());
+    assert!(!home.join("host/cutover-v2.json").exists());
+    let path = home.join("host/host.json");
+    let old = std::fs::read(&path).unwrap();
+    // 只替换隔离夹具的描述内容，保留 V1 发布者持有的 inode，退出时仍检验同一个文件。
+    std::fs::write(&path, b"{}").unwrap();
+    let current = Client::connect_at(home.clone()).await.unwrap();
+    std::fs::write(&path, &old).unwrap();
+    let mut socket = connect(&current).await;
+    let workspace = root.join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let id = uuid::Uuid::new_v4();
+    let params = json!({"commandId":id,"root":workspace,"expectedGeneration":generation});
+    let result = call(&mut socket, "worktree.project.add", params.clone()).await;
+    let project = &result["receipt"]["projectId"];
+    assert!(project.is_string(), "{result}");
+    drop(socket);
+    let mut socket = connect(&client).await;
+    let original = call(
+        &mut socket,
+        "native.receipt",
+        json!({"commandId":id,"expectedGeneration":generation}),
+    )
+    .await;
+    assert_eq!(original, result);
+    assert_eq!(
+        call(&mut socket, "worktree.project.add", params).await,
+        result
+    );
+    assert_eq!(client.status().await.unwrap().projects.len(), 1);
+    let scope = call(
+        &mut socket,
+        "workspace.resolve",
+        json!({"projectId":project,"expectedGeneration":generation}),
+    )
+    .await;
+    assert_eq!(scope["root"], json!(workspace));
+    let data = call(
+        &mut socket,
+        "workspace.command",
+        json!({"expectedGeneration":generation,"projectId":project,"operation":"list","path":"."}),
+    )
+    .await;
+    assert!(data.is_object());
+    let observed = call(
+        &mut socket,
+        "resources.status",
+        json!({"expectedGeneration":generation}),
+    )
+    .await;
+    assert_eq!(observed["projects"][0]["projectId"], *project);
+    let inspected = call(
+        &mut socket,
+        "resources.command",
+        json!({"expectedGeneration":generation,"operation":"inspect"}),
+    )
+    .await;
+    assert_eq!(inspected[0]["projectId"], *project);
+    let catalog = call(
+        &mut socket,
+        "providers.read",
+        json!({"expectedGeneration":generation,"operation":"list"}),
+    )
+    .await;
+    assert!(catalog["data"].is_array());
+    assert!(catalog["revision"].is_string());
+    assert_eq!(catalog["projects"][0]["projectId"], *project);
+    let trajectory = call(
+        &mut socket,
+        "trajectory.read",
+        json!({"expectedGeneration":generation,"operation":"status"}),
+    )
+    .await;
+    assert!(trajectory["enabled"].is_boolean());
+    for (method, operation, field) in [
+        ("plugins.read", "plugins", "data"),
+        ("plugins.read", "mcp", "data"),
+        ("feedback.read", "status", "enabled"),
+        ("analytics.read", "", "days"),
+    ] {
+        let mut params = json!({"expectedGeneration":generation});
+        if !operation.is_empty() {
+            params["operation"] = json!(operation);
+        }
+        let view = call(&mut socket, method, params).await;
+        assert!(view.get(field).is_some(), "{method} {operation}");
+    }
+    for (method, params) in [
+        ("schedules.list", json!({})),
+        ("host.updateStatus", json!({})),
+        ("bots.read", json!({"operation":"status"})),
+    ] {
+        assert!(!call(&mut socket, method, params).await.is_null());
+    }
+    assert_eq!(catalog["credentialStates"]["ordinary"], "unavailable");
+    let mut overlay = connect(&client).await;
+    let secret = uuid::Uuid::new_v4().to_string();
+    let params =
+        json!({"expectedGeneration":generation,"credentials":{"FIXTURE_MODEL_API_KEY":secret}});
+    assert_eq!(
+        call(&mut overlay, "host.sessionEnv.replace", params).await["accepted"],
+        true
+    );
+    let list = json!({"expectedGeneration":generation,"operation":"list"});
+    let active = call(&mut socket, "providers.read", list.clone()).await;
+    assert_eq!(active["credentialStates"]["ordinary"], "available");
+    assert!(!active.to_string().contains(&secret));
+    drop(overlay);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let current = call(&mut socket, "providers.read", list.clone()).await;
+            if current["credentialStates"]["ordinary"] == "unavailable" {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let status = json!({"expectedGeneration":generation});
+    assert_eq!(
+        call(&mut socket, "side.openOwned", status.clone()).await["settled"],
+        true
+    );
+    assert_eq!(
+        call(&mut socket, "side.closeOwned", status.clone()).await["settled"],
+        true
+    );
+    let directory = root.join("directory");
+    std::fs::create_dir(&directory).unwrap();
+    let command_id = uuid::Uuid::new_v4();
+    let written=call(&mut socket,"projectless.command",json!({"expectedGeneration":generation,"operation":"directory","path":directory,"commandId":command_id})).await;
+    assert_eq!(written["receipt"]["directory"], json!(directory));
+    assert_eq!(
+        call(
+            &mut socket,
+            "native.receipt",
+            json!({"expectedGeneration":generation,"commandId":command_id})
+        )
+        .await,
+        written
+    );
+    assert_eq!(
+        call(&mut socket, "projectless.summary", status.clone()).await["directoryConfigured"],
+        true
+    );
+    let registration = &client.status().await.unwrap().projects[0].registration;
+    let project_dir = home
+        .join("projects")
+        .join(storage::digest(registration.project_id.as_bytes()));
+    assert_eq!(registration.data_dir, project_dir.join("state"));
+    assert!(project_dir.join("scratch").is_dir());
+    let snap = call(&mut socket, "host.shellSettings.read", status).await;
+    assert!(snap["hardwareAcceleration"].is_boolean() && snap["networkSettings"].is_object());
+    drop(socket);
+    client
+        .stop(
+            &uuid::Uuid::new_v4().to_string(),
+            generation,
+            StopStrategy::IfIdle,
+        )
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(15), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+}

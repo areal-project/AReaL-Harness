@@ -22,8 +22,6 @@ mod feedback_context;
 mod frontend_notices;
 #[path = "gateway/owner.rs"]
 mod gateway_owner;
-#[path = "gui_project.rs"]
-mod gui_project;
 #[path = "idle.rs"]
 mod idle;
 #[path = "library_commands.rs"]
@@ -36,10 +34,14 @@ mod library_store;
 mod loopback;
 #[path = "manage_service.rs"]
 mod manage_service;
+#[path = "native_desktop.rs"]
+mod native_desktop;
 #[path = "plugins.rs"]
 mod plugins;
 #[path = "power.rs"]
 mod power;
+#[path = "project_inputs.rs"]
+mod project_inputs;
 #[path = "projectless.rs"]
 mod projectless;
 #[path = "provider_catalog.rs"]
@@ -398,6 +400,12 @@ struct ConnectionGuard {
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
         self.host.schedules.streams.borrow_mut().remove(&self.id);
+        self.host.gateway.workbench.desktop.disconnect(&self.id);
+        self.host
+            .gateway
+            .workbench
+            .windows
+            .revoke(&self.host, &self.id);
         self.host.loopback.revoke_native(&self.id);
         self.host.browsers().router.disconnect(&self.id);
         self.host.clients.borrow_mut().remove(&self.id);
@@ -491,6 +499,7 @@ fn local_hello(
         capabilities.push("runtimeMetadataV1".into());
     }
     areal_protocol::host::LocalHelloResult {
+        owner_nonce: None,
         version: VERSION.into(),
         host_id: identity.host_id.clone(),
         generation: identity.generation.clone(),
@@ -685,6 +694,7 @@ async fn run_local_mode_inner(
     };
     let lock = Arc::new(lock);
     let relocation = crate::workbench_cutover::startup(&home)?;
+    let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = crate::staged_runtime::activate(&home, managed)?;
     let directory = home.join("host");
     storage::private_dir(&directory)?;
@@ -728,6 +738,10 @@ async fn run_local_mode_inner(
         executable_digest: Some(storage::digest(&std::fs::read(std::env::current_exe()?)?)),
     };
     discovery_guard.write("auth.json", &token)?;
+    discovery_guard.write(
+        "auth-binding.json",
+        &crate::auth_binding::Binding::new(&identity, &lock, &token)?,
+    )?;
     let mut slots = BTreeMap::new();
     for path in storage::json_records(&directory.join("projects"), true)? {
         let registration: ProjectRegistration = match storage::read(&path) {
@@ -748,6 +762,9 @@ async fn run_local_mode_inner(
                 continue;
             }
         };
+        if quarantined.contains(&registration.project_id) {
+            continue;
+        }
         slots.insert(
             registration.project_id.clone(),
             Slot::imported(registration),
@@ -772,6 +789,9 @@ async fn run_local_mode_inner(
         );
     }
     for mut registration in registry.published()? {
+        if quarantined.contains(&registration.project_id) {
+            continue;
+        }
         if let Some((old, new)) = relocation.get(&registration.project_id)
             && old == &registration
         {
@@ -1335,6 +1355,51 @@ pub(super) fn prune_expired_operations(
     Ok(())
 }
 
+const NATIVE_METHODS: &[&str] = &[
+    "host.shellSettings.read",
+    "host.sessionEnv.replace",
+    "host.sessionEnv.names",
+    "terminals.settle",
+    "web.nativeRevoke",
+    "web.mintSurfaceBootstrap",
+    "web.redeemSurfaceBootstrap",
+    "web.revokeSurfaceBootstrap",
+    "providers.read",
+    "providers.command",
+    "feedback.read",
+    "feedback.command",
+    "library.command",
+    "manage.read",
+    "manage.command",
+    "trajectory.read",
+    "trajectory.command",
+    "cloud.settings",
+    "cloud.session",
+    "remote.control",
+    "workbench.utility",
+    "projectless.summary",
+    "analytics.read",
+    "plugins.read",
+    "plugins.command",
+    "side.start",
+    "side.send",
+    "side.create",
+    "side.close",
+    "side.recover",
+    "side.openOwned",
+    "side.closeOwned",
+    "side.list",
+    "side.context",
+    "resources.command",
+    "resources.status",
+    "resources.prepareCreator",
+    "projectless.command",
+    "worktree.project.add",
+    "plugins.importArchive",
+    "workspace.resolve",
+    "workspace.command",
+    "native.receipt",
+];
 const MAX_CONCURRENT_LOCAL_REQUESTS: usize = 64;
 
 fn is_concurrent_local_method(method: &str) -> bool {
@@ -1365,12 +1430,14 @@ async fn write_local_frame(
     Ok(())
 }
 
+fn authorize_uid(uid: u32) -> Result<()> {
+    ensure!(uid == unsafe { libc::geteuid() }, "unauthorized peer");
+    Ok(())
+}
+
 async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let credentials = stream.peer_cred()?;
-    ensure!(
-        credentials.uid() == unsafe { libc::geteuid() },
-        "unauthorized peer"
-    );
+    authorize_uid(credentials.uid())?;
 
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
@@ -1384,6 +1451,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     );
     let hello: Hello = serde_json::from_value(request.params)?;
     ensure!(hello.auth_token == host.token, "unauthorized");
+    let v2 = hello.capabilities.iter().any(|v| v == "nativeDesktopV2");
+    let parent = uuid::Uuid::new_v4().to_string();
     let nsh = hello.capabilities.iter().any(|v| v == "nativeNshDesktopV1");
     let native = hello.capabilities.iter().any(|v| v == "browserNativeV1");
     let (native_tx, mut native_rx) = tokio::sync::mpsc::channel::<Value>(8);
@@ -1407,6 +1476,14 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     {
         let state = host.gateway.workbench.source_status(&host);
         caps.push(json!(format!("workbenchSourceV1/{state}")));
+    }
+    if v2 && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.extend([
+            json!("nativeDesktopV2"),
+            json!("localDesktop"),
+            json!("surfaceV2"),
+        ]);
+        response["result"]["ownerNonce"] = json!(parent);
     }
     if nsh && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("nativeNshDesktopV1"));
@@ -1456,8 +1533,12 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     };
     let connection = ConnectionGuard {
         host: host.clone(),
-        id: uuid::Uuid::new_v4().to_string(),
+        id: parent,
     };
+    if v2 {
+        host.gateway.workbench.desktop.connect(&connection.id);
+    }
+    let mut shell_events: Option<tokio::sync::broadcast::Receiver<Value>> = None;
     host.clients.borrow_mut().insert(
         connection.id.clone(),
         credentials.pid().and_then(|pid| u32::try_from(pid).ok()),
@@ -1479,6 +1560,20 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         // 仅在宿主变更通知或周期对账触发时刷新订阅，避免每条流式事件与常规请求都全量探测所有项目。
         let mut refresh_subscription = false;
         tokio::select! {
+            event=async {shell_events.as_mut().unwrap().recv().await},if shell_events.is_some()=>{
+                let value=match event{
+                    Ok(event)=>event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=>{
+                        let source=native_desktop::source(&host)?;
+                        let (mut snapshot,rx)=host.gateway.workbench.desktop.subscribe(&host,&source)?;
+                        shell_events=Some(rx);
+                        snapshot["resync"]=json!(true);
+                        json!({"version":1,"method":"host.shellSettings.changed","params":snapshot})
+                    }
+                    Err(_)=>return Ok(()),
+                };
+                write_local_frame(&mut writer,&value,frame_limit).await?;
+            }
             Some(event)=native_rx.recv(), if native => {
                 if host.browsers().router.current_exec(&connection.id,&event) {
                     wire::write(&mut writer,&event).await?;
@@ -1496,6 +1591,21 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
                 // 仅此入口具有经 peer_cred 和令牌认证的控制连接身份，不能经网关转发。
+                if v2 && native_desktop::handles(&request.method,&request.params){
+                    let result=if request.version==VERSION && !request.id.is_empty(){
+                        Box::pin(native_desktop::request(&host,&connection.id,&request.method,request.params,&mut shell_events)).await
+                    }else{Err(error("invalidRequest","invalid native envelope"))};
+                    let response=match result{
+                        Ok(value)=>json!({"version":1,"id":request.id,"result":value}),
+                        Err(e)=>{
+                            let mut failure=local_command_error(&e);
+                            if matches!(e.to_string().as_str(),"FORBIDDEN"|"INVALID_PARAMS"|"TARGET_CHANGED"|"RESYNC_REQUIRED"|"COMMAND_CONFLICT"|"RESOURCE_UNAVAILABLE"){failure["code"]=json!(e.to_string());}
+                            json!({"version":1,"id":request.id,"error":failure})
+                        }
+                    };
+                    write_local_frame(&mut writer,&response,frame_limit).await?;
+                    continue;
+                }
                 if request.method == "setup.commit" || request.method == "setup.receipt" {
                     let result = async {
                         ensure!(request.version == VERSION && !request.id.is_empty()
@@ -2391,6 +2501,7 @@ impl Host {
                 "GENERATION_MISMATCH"
             );
             let key = window_terminals::Key::new(&input.client_instance_id, input.window_epoch)?;
+            self.gateway.workbench.windows.check_v1(key)?;
             return self.gateway.workbench.windows.settle(self, key).await;
         }
         if method == "desktop.core.callback" {
@@ -2731,6 +2842,10 @@ impl Host {
         self.admission()?;
         wire::request_id(&input.request_id)?;
         let r = &mut input.registration;
+        ensure!(
+            !crate::workbench_cutover::quarantined(&self.home)?.contains(&r.project_id),
+            "migrationConflict"
+        );
         ensure!(
             !r.project_id.is_empty() && r.project_id.len() <= 256,
             "invalidRequest: projectId must contain 1..256 bytes"
@@ -3470,7 +3585,7 @@ impl Host {
             None => match storage::read_optional(&saved_path)? {
                 Some(inputs) => (inputs, true),
                 None => (
-                    gui_project::missing_inputs(self, &registration).await?,
+                    project_inputs::missing_inputs(self, &registration).await?,
                     false,
                 ),
             },
@@ -3532,7 +3647,8 @@ impl Host {
                 .registry
                 .fallback_credential_source(&registration, uses_shared_host_config)?,
         };
-        if let crate::ProjectSource::Gui { .. } = registration.source
+        if (uses_shared_host_config
+            || matches!(registration.source, crate::ProjectSource::Gui { .. }))
             && let Some(source) = &credential_source
         {
             let network = self.gateway.workbench.model_network(self, source).await?;
@@ -3665,12 +3781,6 @@ impl Host {
             Ok(())
         };
         check_bindings()?;
-        for (name, value) in environment_credentials {
-            if providers.slots.contains_key(&name) || providers.unavailable.contains_key(&name) {
-                continue;
-            }
-            imported_credentials.insert(name, Some(value));
-        }
         let mut credentials: BTreeMap<_, _> = {
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(&input.project_id).unwrap();
@@ -3714,10 +3824,11 @@ impl Host {
             .as_ref()
             .is_none_or(|service| service.state == State::Stopped);
         if inputs.schedule_preparation.is_none()
-            && matches!(registration.source, crate::ProjectSource::Gui { .. })
+            && (matches!(registration.source, crate::ProjectSource::Gui { .. })
+                || uses_shared_host_config)
         {
             // 只有原请求决定启动权限，补全调度描述失败不能拒绝原本合法的启动。
-            if let Err(cause) = gui_project::recover_schedule_preparation(
+            if let Err(cause) = project_inputs::recover_schedule_preparation(
                 self,
                 &registration,
                 &mut inputs,
@@ -3730,7 +3841,22 @@ impl Host {
             }
             self.admission()?;
         } else if using_saved_inputs && stopped {
-            gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
+            project_inputs::refresh_saved_configuration(self, &registration, &mut inputs).await?;
+        }
+        // 仅在最后一次校验后注入，不能落进跨连接的槽缓存。
+        let live = self.gateway.workbench.project_environment_credentials(
+            &registration,
+            credential_source.as_deref(),
+            &mut Vec::new(),
+        );
+        for (name, value) in environment_credentials {
+            if live.get(&name) == Some(&value)
+                && !providers.slots.contains_key(&name)
+                && !providers.unavailable.contains_key(&name)
+                && !input.credentials.contains_key(&name)
+            {
+                credentials.insert(name, value);
+            }
         }
         let mut prepared = launch::prepare_activation(
             &self.home,

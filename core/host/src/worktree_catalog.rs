@@ -166,7 +166,7 @@ pub(super) struct Isolation {
 
 impl Isolation {
     pub(super) fn load(host: &Host, source: &str) -> Result<Self> {
-        if source == "host" {
+        if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
             return Ok(Self::default());
         }
         let registrations = host.registrations();
@@ -233,7 +233,7 @@ impl Isolation {
         source: &str,
         alias: &str,
     ) -> Result<ProjectRegistration> {
-        if source == "host" {
+        if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
             return host
                 .slots
                 .borrow()
@@ -266,10 +266,10 @@ impl Isolation {
 }
 
 fn source_projects(host: &Host, source: &str, home: &Path) -> Result<Vec<Value>> {
-    Ok(with_cli_projects(host, source, saved_projects(home)?))
+    with_cli_projects(host, source, saved_projects(home)?)
 }
-fn with_cli_projects(host: &Host, source: &str, mut saved: Vec<Value>) -> Vec<Value> {
-    if source == "host" {
+fn with_cli_projects(host: &Host, source: &str, mut saved: Vec<Value>) -> Result<Vec<Value>> {
+    if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
         for slot in host.slots.borrow().values() {
             if !matches!(slot.registration.source, ProjectSource::Cli) {
                 continue;
@@ -284,7 +284,7 @@ fn with_cli_projects(host: &Host, source: &str, mut saved: Vec<Value>) -> Vec<Va
             }
         }
     }
-    saved
+    Ok(saved)
 }
 
 fn merge_project_metadata(home: &Path, incoming: Value) -> Result<Value> {
@@ -308,12 +308,19 @@ fn merge_project_metadata(home: &Path, incoming: Value) -> Result<Value> {
 
 pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) -> Result<Value> {
     host.admission()?;
+    let native = host.registry.native_owner()?.as_deref() == Some(source);
     ensure!(source != "host", "FORBIDDEN");
     let root = PathBuf::from(required(&params, "root")?).canonicalize()?;
     ensure!(root.is_dir(), "project root is not a directory");
     let alias = storage::digest(root.to_string_lossy().as_bytes())[..24].to_owned();
     let home = super::library_store::source_home(host, source)?;
-    let profile = host.registry.source_profile(source)?;
+    let profile = if native {
+        None
+    } else {
+        Some(host.registry.source_profile(source)?)
+    };
+    let project_id = stable_id(&format!("{source}:{alias}"));
+    let alias = if native { project_id.clone() } else { alias };
     let mut row = json!({"id":alias,"root":root});
     for field in ["worktreeResources", "projectlessRequestId"] {
         if let Some(value) = params.get(field) {
@@ -324,7 +331,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
     if params.get("projectlessRequestId").is_some() {
         row["projectless"] = json!(true);
     }
-    let project_id = stable_id(&format!("{source}:{alias}"));
+
     let default_binding = !host.slots.borrow().values().any(|slot| {
         slot.registration.workspace == root
             && slot.registration.default_binding
@@ -352,7 +359,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
             "project alias cannot be rebound"
         );
         ensure!(
-            host.registry.credential_source(existing)?.as_deref() == Some(source),
+            native || host.registry.credential_source(existing)?.as_deref() == Some(source),
             crate::wire::error("aliasConflict", "project alias is not owned by this source")
         );
     } else {
@@ -361,13 +368,17 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
             request_id: stable_id(&format!("{source}:register:{alias}")),
             expected_generation: host.identity.generation.clone(),
             registration: ProjectRegistration {
-                project_id,
+                project_id: project_id.clone(),
                 workspace: root,
-                data_dir: home.join(&alias).join("state"),
-                source: ProjectSource::Gui {
+                data_dir: if native {
+                    super::project_inputs::directory(host, &project_id).join("state")
+                } else {
+                    home.join(&alias).join("state")
+                },
+                source: profile.map_or(ProjectSource::Cli, |profile| ProjectSource::Gui {
                     profile,
                     legacy_project_id: alias.clone(),
-                },
+                }),
                 default_binding,
             },
         })
@@ -376,7 +387,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
     // 受理登记可 await；整表合并必须在它之后同步读最新文件，不能回写调用方旧快照。
     let registration = project(host, source, &alias)?;
     merge_project_metadata(&home, row)?;
-    super::gui_project::initialize(host, source, &registration).await?;
+    super::project_inputs::initialize(host, source, &registration).await?;
     let mut unhid = false;
     super::library_store::change(host, source, |state| {
         if state["projects"]
@@ -1640,8 +1651,8 @@ async fn register_target(
     } else {
         stable_id(&format!("{source}:{execution_alias}"))
     };
-    let data_dir = if source == "host" {
-        host.home.join("projects").join(&execution_id).join("state")
+    let data_dir = if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
+        super::project_inputs::directory(host, &execution_id).join("state")
     } else {
         home.join(&execution_alias).join("state")
     };
@@ -1663,11 +1674,12 @@ async fn register_target(
                 && slot.registration.default_binding
         }),
     };
-    let saved_alias = if source == "host" {
-        execution_id.as_str()
-    } else {
-        execution_alias.as_str()
-    };
+    let saved_alias =
+        if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
+            execution_id.as_str()
+        } else {
+            execution_alias.as_str()
+        };
     Isolation::load(host, source)?.check(saved_alias)?;
     let check_target = |rows: &[Value]| -> Result<bool> {
         let Some(existing) = rows.iter().find(|row| row["id"] == saved_alias) else {
@@ -1695,7 +1707,13 @@ async fn register_target(
         .join(storage::digest(source_project.project_id.as_bytes()))
         .join("inputs.json");
     let launch: LaunchInputs = storage::read(&template_path)?;
-    let mut launch = target_launch_inputs(launch, &root, &target_data, home, &execution_alias)?;
+    let scope = super::project_inputs::resource_scope(
+        host,
+        &host.slots.borrow()[&execution_id].registration,
+        home,
+        &execution_alias,
+    );
+    let mut launch = target_launch_inputs(launch, &root, &target_data, home, &scope)?;
     if launch.schedule_preparation.is_some() {
         let registration = host.slots.borrow()[&execution_id].registration.clone();
         let resources = crate::schedule_resources::materialize(&host.home, &registration, &launch)?;
@@ -1721,7 +1739,7 @@ async fn register_target(
     let mut projects = load_projects(home)?;
     // 跨过注册和启动的等待后，按最新目录复核归属，幂等重试不改写目录。
     if !check_target(&projects.rows)? {
-        projects.rows = with_cli_projects(host, source, projects.rows);
+        projects.rows = with_cli_projects(host, source, projects.rows)?;
         if let Some(row) = projects
             .rows
             .iter_mut()
@@ -2075,9 +2093,9 @@ pub(super) async fn bind_thread_target_with_lease(
     } else {
         ensure!(value["state"] == "created", "SUBMISSION_UNKNOWN");
         host.admission()?;
-        if let Some(candidate) = super::gui_project::refresh_inputs(host, &execution).await? {
+        if let Some(candidate) = super::project_inputs::refresh_inputs(host, &execution).await? {
             ensure!(
-                super::gui_project::same_inputs(
+                super::project_inputs::same_inputs(
                     &super::schedule_connection::inputs(host, &execution.project_id)?,
                     &candidate
                 )?,

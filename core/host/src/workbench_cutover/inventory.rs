@@ -5,6 +5,7 @@ struct Inventory {
     sources: Vec<Source>,
     registrations: BTreeMap<String, ProjectRegistration>,
     aliases: BTreeMap<(String, String), String>,
+    collisions: BTreeMap<String, BTreeSet<String>>,
     native: Vec<PathBuf>,
     files: BTreeMap<PathBuf, disk::Stamp>,
     conflicts: BTreeSet<PathBuf>,
@@ -87,12 +88,15 @@ impl Inventory {
                     b["alias"]["profile"] == json!(profile) && b["workspace"] == json!(r.workspace),
                     "invalid import owner"
                 );
-                if inv
+                if let Some(previous) = inv
                     .aliases
                     .insert((id.clone(), r.project_id.clone()), alias.to_owned())
-                    .is_some()
+                    && previous != alias
                 {
-                    inv.conflicts.insert(path.clone());
+                    inv.collisions
+                        .entry(id.clone())
+                        .or_default()
+                        .extend([previous, alias.into()]);
                 }
                 inv.register(r, &path)?;
             }
@@ -168,6 +172,10 @@ pub(super) fn plan(
         .filter(|((id, _), _)| source.as_ref().and_then(|s| s.id.as_ref()) == Some(id))
         .map(|((_, project), alias)| (project, alias))
         .collect();
+    let mut quarantine = aliases::Quarantine::default();
+    if let Some(id) = source.as_ref().and_then(|s| s.id.as_ref()) {
+        quarantine.aliases = inv.collisions.remove(id).unwrap_or_default();
+    }
     let mut blocked = BTreeSet::new();
     for other in &inv.sources {
         if source
@@ -185,7 +193,8 @@ pub(super) fn plan(
         );
         let catalog = src.root.join("projects.json");
         if let Some(rows) = disk::read::<Vec<Value>>(&catalog)? {
-            for row in rows {
+            let mut seen = BTreeMap::new();
+            for row in &rows {
                 let alias = row["id"].as_str().context("missing project alias")?;
                 ensure!(
                     Path::new(alias).components().count() == 1
@@ -196,6 +205,9 @@ pub(super) fn plan(
                     "unsafe project alias"
                 );
                 let workspace = PathBuf::from(row["root"].as_str().context("missing workspace")?);
+                if seen.insert(alias, row).is_some_and(|prior| prior != row) {
+                    quarantine.aliases.insert(alias.into());
+                }
                 let existing = inv.registrations.values().find(|r| match &r.source {
                     ProjectSource::Gui {
                         profile,
@@ -206,7 +218,7 @@ pub(super) fn plan(
                 });
                 if let Some(r) = existing {
                     if r.workspace != workspace {
-                        inv.conflicts.insert(catalog.clone());
+                        quarantine.aliases.insert(alias.into());
                     }
                 } else {
                     let project_id = storage::digest(&serde_json::to_vec(&(&src.root, alias))?);
@@ -249,6 +261,7 @@ pub(super) fn plan(
         source,
         phase: Phase::Planned,
         routes: vec![],
+        quarantine,
         conflicts: inv.conflicts,
         blocked_deletion: blocked,
         suppressed: BTreeSet::new(),
@@ -262,10 +275,14 @@ pub(super) fn plan(
         copies: BTreeMap::new(),
         empty,
     };
-    let mut aliases = BTreeSet::new();
+    plan.isolate_aliases(&inv.registrations, &explicit)?;
     let mut destinations = BTreeSet::new();
     let mut data = BTreeSet::new();
     for old in inv.registrations.into_values() {
+        if plan.quarantine.projects.contains(&old.project_id) {
+            plan.blocked_deletion.insert(old.data_dir.clone());
+            continue;
+        }
         let mut new = old.clone();
         let key = storage::digest(old.project_id.as_bytes());
         let mut alias = explicit.get(&old.project_id).cloned();
@@ -288,11 +305,6 @@ pub(super) fn plan(
                     plan.conflicts.insert(old.data_dir.clone());
                 }
                 alias = Some(legacy_project_id.clone());
-            }
-            if let Some(a) = &alias
-                && !aliases.insert(a.clone())
-            {
-                plan.conflicts.insert(old.data_dir.clone());
             }
             if old.data_dir.starts_with(&s.profile) {
                 new.data_dir = home.join("projects").join(&key).join("state");

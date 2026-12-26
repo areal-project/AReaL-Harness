@@ -1666,6 +1666,10 @@
           },
           "maxItems": 14,
           "uniqueItems": true
+        },
+        "ownerNonce": {
+          "type": "string",
+          "format": "uuid"
         }
       },
       "required": [
@@ -12221,6 +12225,135 @@
         },
         {
           "$ref": "#/$defs/LocalSetupReceiptRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeHostShellSettingsReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeHostSessionEnvReplaceRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeHostSessionEnvNamesRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeTerminalsSettleRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWebNativeRevokeRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWebMintSurfaceBootstrapRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWebRedeemSurfaceBootstrapRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWebRevokeSurfaceBootstrapRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeProvidersReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeProvidersCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeFeedbackReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeFeedbackCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeLibraryCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeManageReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeManageCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeTrajectoryReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeTrajectoryCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeCloudSettingsRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeCloudSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeRemoteControlRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorkbenchUtilityRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeProjectlessSummaryRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeAnalyticsReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativePluginsReadRequest"
+        },
+        {
+          "$ref": "#/$defs/NativePluginsCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideStartRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideSendRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCreateRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCloseRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideRecoverRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideOpenOwnedRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCloseOwnedRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideListRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideContextRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesPrepareCreatorRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeProjectlessCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorktreeProjectAddRequest"
+        },
+        {
+          "$ref": "#/$defs/NativePluginsImportArchiveRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorkspaceResolveRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorkspaceCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeNativeReceiptRequest"
         }
       ]
     },
@@ -12390,6 +12523,84 @@
         },
         {
           "$ref": "#/$defs/LocalSetupReceiptResult"
+        },
+        {
+          "$ref": "#/$defs/NativeShellSnapshot"
+        },
+        {
+          "$ref": "#/$defs/NativeEnvAccepted"
+        },
+        {
+          "$ref": "#/$defs/NativeSessionNames"
+        },
+        {
+          "$ref": "#/$defs/LocalDesktopCoreTerminalsSettleResult"
+        },
+        {
+          "$ref": "#/$defs/NativeRevocation"
+        },
+        {
+          "$ref": "#/$defs/SurfaceMintResult"
+        },
+        {
+          "$ref": "#/$defs/SurfaceRedeemResult"
+        },
+        {
+          "$ref": "#/$defs/SurfaceRevokeResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchProviderReadResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchProviderCommandResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchFeedbackReadResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchFeedbackCommandResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchLibraryResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchManageReadResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchManageCommandResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchTrajectoryReadResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchTrajectoryCommandResult"
+        },
+        {
+          "$ref": "#/$defs/NativeDomainResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchAnalyticsReadResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchPluginsReadResult"
+        },
+        {
+          "$ref": "#/$defs/WorkbenchPluginsCommandResult"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesResult"
+        },
+        {
+          "$ref": "#/$defs/LocalDesktopResourceStatus"
+        },
+        {
+          "$ref": "#/$defs/NativeProjectlessResult"
+        },
+        {
+          "$ref": "#/$defs/NativeResolvedWorkspace"
+        },
+        {
+          "$ref": "#/$defs/NativeOriginalReceipt"
         }
       ]
     },
@@ -12742,6 +12953,12 @@
         },
         {
           "$ref": "#/$defs/BrowserNativeExec"
+        },
+        {
+          "$ref": "#/$defs/NativeShellChanged"
+        },
+        {
+          "$ref": "#/$defs/NativeNotice"
         }
       ]
     },
@@ -13419,7 +13636,14 @@
           "const": "web.ticket"
         },
         "params": {
-          "$ref": "#/$defs/LocalWebTicketParams"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LocalWebTicketParams"
+            },
+            {
+              "$ref": "#/$defs/NativeTicketParams"
+            }
+          ]
         }
       },
       "required": [
@@ -13836,6 +14060,60 @@
         },
         {
           "$ref": "#/$defs/LoopbackBrowserRuntimePruneRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideStartRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideSendRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCreateRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCloseRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideRecoverRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideOpenOwnedRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCloseOwnedRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideListRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeSideContextRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesStatusRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesPrepareCreatorRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeProjectlessCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorktreeProjectAddRequest"
+        },
+        {
+          "$ref": "#/$defs/NativePluginsImportArchiveRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorkspaceResolveRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeWorkspaceCommandRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeNativeReceiptRequest"
         }
       ]
     },
@@ -13903,6 +14181,24 @@
         },
         {
           "$ref": "#/$defs/SurfaceRedeemResult"
+        },
+        {
+          "$ref": "#/$defs/NativeDomainResult"
+        },
+        {
+          "$ref": "#/$defs/NativeResourcesResult"
+        },
+        {
+          "$ref": "#/$defs/LocalDesktopResourceStatus"
+        },
+        {
+          "$ref": "#/$defs/NativeProjectlessResult"
+        },
+        {
+          "$ref": "#/$defs/NativeResolvedWorkspace"
+        },
+        {
+          "$ref": "#/$defs/NativeOriginalReceipt"
         }
       ]
     },
@@ -45287,7 +45583,18 @@
           "const": "lifecycle.read"
         },
         "params": {
-          "$ref": "#/$defs/LocalLifecycleReadParams"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LocalLifecycleReadParams"
+            },
+            {
+              "$ref": "#/$defs/NativeLifecycleParams"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "const": 1
         }
       },
       "required": [
@@ -45316,6 +45623,9 @@
         },
         {
           "type": "null"
+        },
+        {
+          "$ref": "#/$defs/NativeLifecycleSnapshot"
         }
       ],
       "examples": [
@@ -49482,7 +49792,14 @@
           "const": "providers.revealKey"
         },
         "params": {
-          "$ref": "#/$defs/LocalProviderRevealKeyParams"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LocalProviderRevealKeyParams"
+            },
+            {
+              "$ref": "#/$defs/NativeRevealParams"
+            }
+          ]
         }
       },
       "required": [
@@ -51020,7 +51337,17 @@
         "starting",
         "projects"
       ],
-      "type": "object"
+      "type": "object",
+      "examples": [
+        {
+          "busy": false,
+          "canStop": true,
+          "connected": true,
+          "projects": [],
+          "providerUpdating": false,
+          "starting": 0
+        }
+      ]
     },
     "BotsEvent": {
       "type": "object",
@@ -64765,6 +65092,3916 @@
           }
         }
       ]
+    },
+    "NativeShellSnapshot": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "networkSettings": {
+          "$ref": "#/$defs/LocalDesktopNetworkSettings"
+        },
+        "hardwareAcceleration": {
+          "type": "boolean"
+        },
+        "resync": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sourceId",
+        "generation",
+        "revision",
+        "networkSettings",
+        "hardwareAcceleration"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "sourceId": "01234567-89ab-cdef-0123-456789abcdef",
+          "generation": "01234567-89ab-cdef-0123-456789abcdef",
+          "revision": 1,
+          "networkSettings": {
+            "httpProxy": "",
+            "httpProxyNoProxy": "",
+            "httpProxyCaCertPath": ""
+          },
+          "hardwareAcceleration": true
+        }
+      ]
+    },
+    "NativeSessionNames": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "names": []
+        }
+      ]
+    },
+    "NativeEnvAccepted": {
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "accepted": true
+        }
+      ]
+    },
+    "NativeResolvedWorkspace": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionProjectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "projectId",
+        "executionProjectId",
+        "generation",
+        "root"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "projectId": "p",
+          "executionProjectId": "p",
+          "generation": "01234567-89ab-cdef-0123-456789abcdef",
+          "root": "/workspace"
+        }
+      ]
+    },
+    "NativeRevocation": {
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revoked"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "revoked": true
+        }
+      ]
+    },
+    "NativeDomainResult": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Method-specific receipt or read projection validated by the existing Host domain owner.",
+      "examples": [
+        {}
+      ]
+    },
+    "NativeMutationReceipt": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "submissionUnknown": {
+          "type": "boolean"
+        },
+        "admissionState": {
+          "type": "string",
+          "const": "accepted"
+        },
+        "receipt": {
+          "$ref": "#/$defs/NativeDomainResult"
+        }
+      },
+      "required": [
+        "commandId",
+        "method",
+        "submissionUnknown",
+        "admissionState"
+      ],
+      "additionalProperties": false
+    },
+    "NativeResourcesResult": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalDesktopResourceResult"
+        },
+        {
+          "$ref": "#/$defs/NativeMutationReceipt"
+        }
+      ],
+      "examples": [
+        []
+      ]
+    },
+    "NativeProjectlessResult": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LocalDesktopProjectlessResult"
+        },
+        {
+          "$ref": "#/$defs/NativeMutationReceipt"
+        }
+      ],
+      "examples": [
+        {
+          "directory": "/workspace"
+        }
+      ]
+    },
+    "NativeOriginalReceipt": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NativeDomainResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "examples": [
+        null
+      ]
+    },
+    "NativeLifecycleSnapshot": {
+      "type": "object",
+      "properties": {
+        "desktopGeneration": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "ownedRequestIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkbenchLifecycleReceipt"
+          }
+        }
+      },
+      "required": [
+        "desktopGeneration",
+        "ownedRequestIds",
+        "records"
+      ],
+      "additionalProperties": false
+    },
+    "NativeTicketParams": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "windowEpoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "ownerNonce": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "origin",
+        "expectedGeneration",
+        "ownerNonce"
+      ],
+      "additionalProperties": false
+    },
+    "NativeRevealParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "expectedRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerNonce": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "expectedGeneration",
+        "ownerNonce"
+      ],
+      "additionalProperties": false
+    },
+    "NativeLifecycleParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "desktopGeneration": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "read",
+                "reconcile"
+              ]
+            },
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ownerNonce": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "requestId",
+            "desktopGeneration",
+            "expectedGeneration",
+            "ownerNonce"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "snapshot"
+            },
+            "ownerNonce": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "ownerNonce",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "NativeShellChanged": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.shellSettings.changed"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeShellSnapshot"
+        }
+      },
+      "required": [
+        "version",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNotice": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.notice"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "generation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "notice": {
+              "$ref": "#/$defs/NativeDomainResult"
+            }
+          },
+          "required": [
+            "generation",
+            "notice"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHostShellSettingsReadParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHostShellSettingsReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.shellSettings.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeHostShellSettingsReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "host.shellSettings.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeHostSessionEnvReplaceParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "credentials": {
+          "type": "object",
+          "x-sensitive": true,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          }
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "credentials"
+      ],
+      "additionalProperties": false,
+      "x-sensitive": true
+    },
+    "NativeHostSessionEnvReplaceRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.sessionEnv.replace"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeHostSessionEnvReplaceParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "host.sessionEnv.replace",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "credentials": {}
+          }
+        }
+      ]
+    },
+    "NativeHostSessionEnvNamesParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHostSessionEnvNamesRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "host.sessionEnv.names"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeHostSessionEnvNamesParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "host.sessionEnv.names",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeTerminalsSettleParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerNonce": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "clientInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "windowEpoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "ownerNonce",
+        "clientInstanceId",
+        "windowEpoch",
+        "projectId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeTerminalsSettleRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "terminals.settle"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeTerminalsSettleParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "terminals.settle",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "ownerNonce": "01234567-89ab-cdef-0123-456789abcdef",
+            "clientInstanceId": "01234567-89ab-cdef-0123-456789abcdef",
+            "windowEpoch": 1,
+            "projectId": "project"
+          }
+        }
+      ]
+    },
+    "NativeWebNativeRevokeParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWebNativeRevokeRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "web.nativeRevoke"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWebNativeRevokeParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "web.nativeRevoke",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeWebMintSurfaceBootstrapParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "windowInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "committedDocumentGeneration": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "surface": {
+          "type": "string",
+          "enum": [
+            "settings",
+            "tasks",
+            "bots",
+            "trajectory"
+          ]
+        },
+        "readOnly": {
+          "type": "boolean",
+          "description": "Settings only. Explicitly attenuate to read access. Required for an observe-only paired parent. Never grants additional scopes."
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pageOrigin": {
+          "type": "string",
+          "pattern": "^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}$"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "windowInstanceId",
+        "committedDocumentGeneration",
+        "surface",
+        "pageOrigin"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWebMintSurfaceBootstrapRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "web.mintSurfaceBootstrap"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWebMintSurfaceBootstrapParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "web.mintSurfaceBootstrap",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "windowInstanceId": "01234567-89ab-4def-8123-456789abcdef",
+            "committedDocumentGeneration": 1,
+            "surface": "settings",
+            "pageOrigin": "http://127.0.0.1:9876"
+          }
+        }
+      ]
+    },
+    "NativeWebRedeemSurfaceBootstrapParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "windowInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "committedDocumentGeneration": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "bootstrapGrant": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "windowInstanceId",
+        "committedDocumentGeneration",
+        "bootstrapGrant"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWebRedeemSurfaceBootstrapRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "web.redeemSurfaceBootstrap"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWebRedeemSurfaceBootstrapParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "web.redeemSurfaceBootstrap",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "windowInstanceId": "01234567-89ab-4def-8123-456789abcdef",
+            "committedDocumentGeneration": 1,
+            "bootstrapGrant": "example"
+          }
+        }
+      ]
+    },
+    "NativeWebRevokeSurfaceBootstrapParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "windowInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "committedDocumentGeneration": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "windowInstanceId",
+        "committedDocumentGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWebRevokeSurfaceBootstrapRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "web.revokeSurfaceBootstrap"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWebRevokeSurfaceBootstrapParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "web.revokeSurfaceBootstrap",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "windowInstanceId": "01234567-89ab-4def-8123-456789abcdef",
+            "committedDocumentGeneration": 1
+          }
+        }
+      ]
+    },
+    "NativeProvidersReadParams": {
+      "type": "object",
+      "properties": {
+        "recheck": {
+          "type": "boolean"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "list"
+          ]
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "operation",
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeProvidersReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "providers.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeProvidersReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "providers.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "list"
+          }
+        }
+      ]
+    },
+    "NativeProvidersCommandParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation",
+        "commandId"
+      ],
+      "additionalProperties": true,
+      "x-sensitive": true
+    },
+    "NativeProvidersCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "providers.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeProvidersCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "providers.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "apply",
+            "expectedRevision": "fixture",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeFeedbackReadParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation"
+      ],
+      "additionalProperties": true
+    },
+    "NativeFeedbackReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "feedback.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeFeedbackReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "feedback.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "status"
+          }
+        }
+      ]
+    },
+    "NativeFeedbackCommandParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation",
+        "commandId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeFeedbackCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "feedback.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeFeedbackCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "feedback.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "preference",
+            "enabled": false,
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeLibraryCommandParams": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "renameProject",
+            "renameThread",
+            "pinThread",
+            "pinProject",
+            "createSection",
+            "renameSection",
+            "removeSection",
+            "orderSection",
+            "moveThread",
+            "moveProject",
+            "readThread",
+            "markAllRead",
+            "orderSidebarThread",
+            "hideProject",
+            "orderProject",
+            "orderThread",
+            "dropSidebar",
+            "settings"
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "completionId": {
+          "type": "string"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sectionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string",
+          "enum": [
+            "snapShot",
+            "showPinned",
+            "showCompleted",
+            "permissionNotifications",
+            "questionNotifications",
+            "preventSleep",
+            "showInMenuBar",
+            "betaUpdates",
+            "terminalInheritSystemProfile",
+            "hardwareAcceleration",
+            "taskNotifications",
+            "browserFullAddress",
+            "terminalFontFamily",
+            "httpProxy",
+            "httpProxyNoProxy",
+            "httpProxyCaCertPath",
+            "busyEnter",
+            "sidebarSort",
+            "sidebarSortChats",
+            "sidebarSortProjects",
+            "sidebarSortPinned",
+            "turnNotifications",
+            "notificationSound",
+            "fileOpenTarget",
+            "browserLinkTarget",
+            "browserLocalTarget"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "$ref": "#/$defs/WorkbenchSnapShotSettings"
+            }
+          ]
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/WorkbenchSidebarItem"
+        },
+        "target": {
+          "$ref": "#/$defs/WorkbenchSidebarItem"
+        },
+        "anchor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edge": {
+          "type": "string",
+          "enum": [
+            "before",
+            "after",
+            "inside"
+          ]
+        },
+        "expectedSidebarRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "operation",
+        "expectedGeneration",
+        "commandId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeLibraryCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "library.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeLibraryCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "library.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "createSection",
+            "title": "Fixture",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeManageReadParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation"
+      ],
+      "additionalProperties": true
+    },
+    "NativeManageReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "manage.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeManageReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "manage.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "plugins",
+            "projectId": "project"
+          }
+        }
+      ]
+    },
+    "NativeManageCommandParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation",
+        "commandId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeManageCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "manage.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeManageCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "manage.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "archive",
+            "threadId": "thread",
+            "projectId": "project",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeTrajectoryReadParams": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "status"
+          ]
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "operation",
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeTrajectoryReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "trajectory.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeTrajectoryReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "trajectory.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "status"
+          }
+        }
+      ]
+    },
+    "NativeTrajectoryCommandParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation",
+        "commandId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeTrajectoryCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "trajectory.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeTrajectoryCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "trajectory.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "retry",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeCloudSettingsParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation"
+      ],
+      "additionalProperties": true,
+      "x-sensitive": true
+    },
+    "NativeCloudSettingsRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "cloud.settings"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeCloudSettingsParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "cloud.settings",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "status"
+          }
+        }
+      ]
+    },
+    "NativeCloudSessionParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation"
+      ],
+      "additionalProperties": true
+    },
+    "NativeCloudSessionRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "cloud.session"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeCloudSessionParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "cloud.session",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "status"
+          }
+        }
+      ]
+    },
+    "NativeRemoteControlParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation"
+      ],
+      "additionalProperties": true
+    },
+    "NativeRemoteControlRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "remote.control"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeRemoteControlParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "remote.control",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "status"
+          }
+        }
+      ]
+    },
+    "NativeWorkbenchUtilityParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "operation"
+      ],
+      "additionalProperties": true
+    },
+    "NativeWorkbenchUtilityRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "workbench.utility"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWorkbenchUtilityParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "workbench.utility",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "status"
+          }
+        }
+      ]
+    },
+    "NativeProjectlessSummaryParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeProjectlessSummaryRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "projectless.summary"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeProjectlessSummaryParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "projectless.summary",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeAnalyticsReadParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeAnalyticsReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "analytics.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeAnalyticsReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "analytics.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativePluginsReadParams": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "plugins",
+            "plugin",
+            "mcp"
+          ]
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "operation",
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativePluginsReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "plugins.read"
+        },
+        "params": {
+          "$ref": "#/$defs/NativePluginsReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "plugins.read",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "plugins"
+          }
+        }
+      ]
+    },
+    "NativePluginsCommandParams": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "pluginInstall",
+            "pluginUninstall",
+            "pluginConfigure",
+            "pluginResolve",
+            "marketplaceAdd",
+            "marketplaceAddGit",
+            "marketplaceRemove",
+            "marketplaceUpdate",
+            "marketplaceSyncDefault",
+            "mcpSave",
+            "mcpRemove"
+          ]
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedDigest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "refName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sparsePaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "server": {
+          "x-opaque": true,
+          "x-source": "core/plugins/src/local_mcp.rs",
+          "description": "One server declaration in Codex .mcp.json form; the plugin store validates it with the plugin MCP normalizer before writing."
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "operation",
+        "expectedGeneration",
+        "commandId"
+      ],
+      "additionalProperties": false
+    },
+    "NativePluginsCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "plugins.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativePluginsCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "plugins.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "mcpSave",
+            "name": "docs",
+            "server": {
+              "url": "https://mcp.example.test/mcp",
+              "auth": "oauth"
+            },
+            "expectedRevision": 0,
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeSideStartParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "requestId",
+        "sourceThreadId",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideStartRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.start"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideStartParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.start",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+            "sourceThreadId": "thread",
+            "text": "hello"
+          }
+        }
+      ]
+    },
+    "NativeSideSendParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "requestId",
+        "threadId",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideSendRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.send"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideSendParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.send",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+            "threadId": "thread",
+            "text": "hello"
+          }
+        }
+      ]
+    },
+    "NativeSideCreateParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "requestId",
+        "sourceThreadId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideCreateRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.create"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideCreateParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.create",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+            "sourceThreadId": "thread"
+          }
+        }
+      ]
+    },
+    "NativeSideCloseParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "requestId",
+        "threadId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideCloseRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.close"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideCloseParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.close",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+            "threadId": "thread"
+          }
+        }
+      ]
+    },
+    "NativeSideRecoverParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "requestId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideRecoverRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.recover"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideRecoverParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.recover",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "requestId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeSideOpenOwnedParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeSideOpenOwnedRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.openOwned"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideOpenOwnedParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.openOwned",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeSideCloseOwnedParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeSideCloseOwnedRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.closeOwned"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideCloseOwnedParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.closeOwned",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeSideListParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "sourceThreadId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideListRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.list"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideListParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.list",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "sourceThreadId": "thread"
+          }
+        }
+      ]
+    },
+    "NativeSideContextParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "threadId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeSideContextRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "side.context"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeSideContextParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "side.context",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "threadId": "thread"
+          }
+        }
+      ]
+    },
+    "NativeResourcesCommandParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "hooks"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "hooksSave"
+            },
+            "expectedRevision": {
+              "type": "string"
+            },
+            "hooks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LocalDesktopResourceHook"
+              },
+              "maxItems": 64
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "expectedRevision",
+            "hooks",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "builtinSkill"
+            },
+            "id": {
+              "type": "string",
+              "const": "openai-skill-creator"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skills"
+            },
+            "scope": {
+              "type": "string",
+              "const": "user"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skillRead"
+            },
+            "scope": {
+              "type": "string",
+              "const": "user"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "id",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skillToggle"
+            },
+            "scope": {
+              "type": "string",
+              "const": "user"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "id",
+            "expectedRevision",
+            "enabled",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skillSave"
+            },
+            "scope": {
+              "type": "string",
+              "const": "user"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "content": {
+              "type": "string"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "id",
+            "expectedRevision",
+            "content",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skills"
+            },
+            "scope": {
+              "type": "string",
+              "const": "project"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "includeDefaultSelection": {
+              "type": "boolean"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "projectId",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skillRead"
+            },
+            "scope": {
+              "type": "string",
+              "const": "project"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "projectId",
+            "id",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skillToggle"
+            },
+            "scope": {
+              "type": "string",
+              "const": "project"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "projectId",
+            "id",
+            "expectedRevision",
+            "enabled",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "skillSave"
+            },
+            "scope": {
+              "type": "string",
+              "const": "project"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "content": {
+              "type": "string"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "projectId",
+            "id",
+            "expectedRevision",
+            "content",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "includeTasks": {
+              "type": "boolean"
+            },
+            "operation": {
+              "enum": [
+                "inspect",
+                "status"
+              ],
+              "type": "string"
+            },
+            "purpose": {
+              "enum": [
+                "quit",
+                "manage"
+              ],
+              "type": "string"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "expectedGeneration"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NativeResourcesCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "resources.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeResourcesCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "resources.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "hooks"
+          }
+        }
+      ]
+    },
+    "NativeResourcesStatusParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "includeTasks": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "expectedGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "NativeResourcesStatusRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "resources.status"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeResourcesStatusParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "resources.status",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
+    },
+    "NativeResourcesPrepareCreatorParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "commandId",
+        "projectId"
+      ],
+      "additionalProperties": true
+    },
+    "NativeResourcesPrepareCreatorRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "resources.prepareCreator"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeResourcesPrepareCreatorParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "resources.prepareCreator",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project"
+          }
+        }
+      ]
+    },
+    "NativeProjectlessCommandParams": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "catalog"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "operation",
+            "expectedGeneration"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "scratch"
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "directory"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "path",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation": {
+              "type": "string",
+              "const": "prepare"
+            },
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "directory": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expectedGeneration": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "operation",
+            "requestId",
+            "expectedGeneration",
+            "commandId"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "NativeProjectlessCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "projectless.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeProjectlessCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "projectless.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "operation": "catalog"
+          }
+        }
+      ]
+    },
+    "NativeWorktreeProjectAddParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectlessRequestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "worktreeResources": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "commandId",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWorktreeProjectAddRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "worktree.project.add"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWorktreeProjectAddParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "worktree.project.add",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef",
+            "root": "/workspace"
+          }
+        }
+      ]
+    },
+    "NativePluginsImportArchiveParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "commandId",
+        "projectId",
+        "path",
+        "expectedRevision"
+      ],
+      "additionalProperties": true
+    },
+    "NativePluginsImportArchiveRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "plugins.importArchive"
+        },
+        "params": {
+          "$ref": "#/$defs/NativePluginsImportArchiveParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "plugins.importArchive",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "path": "/archive",
+            "expectedRevision": 1
+          }
+        }
+      ]
+    },
+    "NativeWorkspaceResolveParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWorkspaceResolveRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "workspace.resolve"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWorkspaceResolveParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "workspace.resolve",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project"
+          }
+        }
+      ]
+    },
+    "NativeWorkspaceCommandParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "projectId",
+        "operation"
+      ],
+      "additionalProperties": true
+    },
+    "NativeWorkspaceCommandRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "workspace.command"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeWorkspaceCommandParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "workspace.command",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef",
+            "projectId": "project",
+            "operation": "info"
+          }
+        }
+      ]
+    },
+    "NativeNativeReceiptParams": {
+      "type": "object",
+      "properties": {
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "expectedGeneration",
+        "commandId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeNativeReceiptRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "native.receipt"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeNativeReceiptParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "native.receipt",
+          "params": {
+            "expectedGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+            "commandId": "01234567-89ab-cdef-0123-456789abcdef"
+          }
+        }
+      ]
     }
   },
   "x-current": {
@@ -65295,6 +69532,264 @@
           "result": "#/$defs/SchedulesRunHistoryResult",
           "source": "core/host/src/server.rs",
           "x-owner": "host"
+        },
+        "host.shellSettings.read": {
+          "request": "#/$defs/NativeHostShellSettingsReadRequest",
+          "result": "#/$defs/NativeShellSnapshot",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "host.sessionEnv.replace": {
+          "request": "#/$defs/NativeHostSessionEnvReplaceRequest",
+          "result": "#/$defs/NativeEnvAccepted",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "host.sessionEnv.names": {
+          "request": "#/$defs/NativeHostSessionEnvNamesRequest",
+          "result": "#/$defs/NativeSessionNames",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "terminals.settle": {
+          "request": "#/$defs/NativeTerminalsSettleRequest",
+          "result": "#/$defs/LocalDesktopCoreTerminalsSettleResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "web.nativeRevoke": {
+          "request": "#/$defs/NativeWebNativeRevokeRequest",
+          "result": "#/$defs/NativeRevocation",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "web.mintSurfaceBootstrap": {
+          "request": "#/$defs/NativeWebMintSurfaceBootstrapRequest",
+          "result": "#/$defs/SurfaceMintResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "web.redeemSurfaceBootstrap": {
+          "request": "#/$defs/NativeWebRedeemSurfaceBootstrapRequest",
+          "result": "#/$defs/SurfaceRedeemResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "web.revokeSurfaceBootstrap": {
+          "request": "#/$defs/NativeWebRevokeSurfaceBootstrapRequest",
+          "result": "#/$defs/SurfaceRevokeResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "providers.read": {
+          "request": "#/$defs/NativeProvidersReadRequest",
+          "result": "#/$defs/WorkbenchProviderReadResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "providers.command": {
+          "request": "#/$defs/NativeProvidersCommandRequest",
+          "result": "#/$defs/WorkbenchProviderCommandResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "feedback.read": {
+          "request": "#/$defs/NativeFeedbackReadRequest",
+          "result": "#/$defs/WorkbenchFeedbackReadResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "feedback.command": {
+          "request": "#/$defs/NativeFeedbackCommandRequest",
+          "result": "#/$defs/WorkbenchFeedbackCommandResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "library.command": {
+          "request": "#/$defs/NativeLibraryCommandRequest",
+          "result": "#/$defs/WorkbenchLibraryResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "manage.read": {
+          "request": "#/$defs/NativeManageReadRequest",
+          "result": "#/$defs/WorkbenchManageReadResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "manage.command": {
+          "request": "#/$defs/NativeManageCommandRequest",
+          "result": "#/$defs/WorkbenchManageCommandResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "trajectory.read": {
+          "request": "#/$defs/NativeTrajectoryReadRequest",
+          "result": "#/$defs/WorkbenchTrajectoryReadResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "trajectory.command": {
+          "request": "#/$defs/NativeTrajectoryCommandRequest",
+          "result": "#/$defs/WorkbenchTrajectoryCommandResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "cloud.settings": {
+          "request": "#/$defs/NativeCloudSettingsRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "cloud.session": {
+          "request": "#/$defs/NativeCloudSessionRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "remote.control": {
+          "request": "#/$defs/NativeRemoteControlRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "workbench.utility": {
+          "request": "#/$defs/NativeWorkbenchUtilityRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "projectless.summary": {
+          "request": "#/$defs/NativeProjectlessSummaryRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "analytics.read": {
+          "request": "#/$defs/NativeAnalyticsReadRequest",
+          "result": "#/$defs/WorkbenchAnalyticsReadResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "plugins.read": {
+          "request": "#/$defs/NativePluginsReadRequest",
+          "result": "#/$defs/WorkbenchPluginsReadResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "plugins.command": {
+          "request": "#/$defs/NativePluginsCommandRequest",
+          "result": "#/$defs/WorkbenchPluginsCommandResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.start": {
+          "request": "#/$defs/NativeSideStartRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.send": {
+          "request": "#/$defs/NativeSideSendRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.create": {
+          "request": "#/$defs/NativeSideCreateRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.close": {
+          "request": "#/$defs/NativeSideCloseRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.recover": {
+          "request": "#/$defs/NativeSideRecoverRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.openOwned": {
+          "request": "#/$defs/NativeSideOpenOwnedRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.closeOwned": {
+          "request": "#/$defs/NativeSideCloseOwnedRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.list": {
+          "request": "#/$defs/NativeSideListRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.context": {
+          "request": "#/$defs/NativeSideContextRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "resources.command": {
+          "request": "#/$defs/NativeResourcesCommandRequest",
+          "result": "#/$defs/NativeResourcesResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "resources.status": {
+          "request": "#/$defs/NativeResourcesStatusRequest",
+          "result": "#/$defs/LocalDesktopResourceStatus",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "resources.prepareCreator": {
+          "request": "#/$defs/NativeResourcesPrepareCreatorRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "projectless.command": {
+          "request": "#/$defs/NativeProjectlessCommandRequest",
+          "result": "#/$defs/NativeProjectlessResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "worktree.project.add": {
+          "request": "#/$defs/NativeWorktreeProjectAddRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "plugins.importArchive": {
+          "request": "#/$defs/NativePluginsImportArchiveRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "workspace.resolve": {
+          "request": "#/$defs/NativeWorkspaceResolveRequest",
+          "result": "#/$defs/NativeResolvedWorkspace",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "workspace.command": {
+          "request": "#/$defs/NativeWorkspaceCommandRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "native.receipt": {
+          "request": "#/$defs/NativeNativeReceiptRequest",
+          "result": "#/$defs/NativeOriginalReceipt",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
         }
       },
       "framing": {
@@ -65335,6 +69830,16 @@
         },
         "schedules.changed": {
           "schema": "#/$defs/LocalSchedulesChanged",
+          "direction": "hostToClient",
+          "x-owner": "host"
+        },
+        "host.shellSettings.changed": {
+          "schema": "#/$defs/NativeShellChanged",
+          "direction": "hostToClient",
+          "x-owner": "host"
+        },
+        "host.notice": {
+          "schema": "#/$defs/NativeNotice",
           "direction": "hostToClient",
           "x-owner": "host"
         }
@@ -66170,6 +70675,114 @@
           "request": "#/$defs/LoopbackSurfaceSessionRequest",
           "result": "#/$defs/ShellSubscriptionResult",
           "source": "core/host/src/loopback.rs"
+        },
+        "side.start": {
+          "request": "#/$defs/NativeSideStartRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.send": {
+          "request": "#/$defs/NativeSideSendRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.create": {
+          "request": "#/$defs/NativeSideCreateRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.close": {
+          "request": "#/$defs/NativeSideCloseRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.recover": {
+          "request": "#/$defs/NativeSideRecoverRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.openOwned": {
+          "request": "#/$defs/NativeSideOpenOwnedRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.closeOwned": {
+          "request": "#/$defs/NativeSideCloseOwnedRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.list": {
+          "request": "#/$defs/NativeSideListRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "side.context": {
+          "request": "#/$defs/NativeSideContextRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "resources.command": {
+          "request": "#/$defs/NativeResourcesCommandRequest",
+          "result": "#/$defs/NativeResourcesResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "resources.status": {
+          "request": "#/$defs/NativeResourcesStatusRequest",
+          "result": "#/$defs/LocalDesktopResourceStatus",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "resources.prepareCreator": {
+          "request": "#/$defs/NativeResourcesPrepareCreatorRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "projectless.command": {
+          "request": "#/$defs/NativeProjectlessCommandRequest",
+          "result": "#/$defs/NativeProjectlessResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "worktree.project.add": {
+          "request": "#/$defs/NativeWorktreeProjectAddRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "plugins.importArchive": {
+          "request": "#/$defs/NativePluginsImportArchiveRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "workspace.resolve": {
+          "request": "#/$defs/NativeWorkspaceResolveRequest",
+          "result": "#/$defs/NativeResolvedWorkspace",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "workspace.command": {
+          "request": "#/$defs/NativeWorkspaceCommandRequest",
+          "result": "#/$defs/NativeDomainResult",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
+        },
+        "native.receipt": {
+          "request": "#/$defs/NativeNativeReceiptRequest",
+          "result": "#/$defs/NativeOriginalReceipt",
+          "source": "core/host/src/native_desktop.rs",
+          "capability": "nativeDesktopV2"
         }
       },
       "framing": {

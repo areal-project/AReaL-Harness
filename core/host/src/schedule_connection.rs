@@ -239,7 +239,8 @@ impl Connections {
             .context("RESOURCE_UNAVAILABLE")?
             .registration
             .clone();
-        let Some(candidate) = super::gui_project::refresh_inputs(host, &registration).await? else {
+        let Some(candidate) = super::project_inputs::refresh_inputs(host, &registration).await?
+        else {
             return Ok(());
         };
         let session = self
@@ -255,7 +256,7 @@ impl Connections {
         ensure!(session.shared_current(host), unavailable());
         if status["executionReady"] == true {
             let current_inputs = inputs(host, id)?;
-            if super::gui_project::same_inputs(&current_inputs, &candidate)? {
+            if super::project_inputs::same_inputs(&current_inputs, &candidate)? {
                 return Ok(());
             }
         }
@@ -290,7 +291,7 @@ impl Connections {
                     );
                     let restarted_inputs = inputs(host, id)?;
                     ensure!(
-                        super::gui_project::same_inputs(&restarted_inputs, &candidate)?,
+                        super::project_inputs::same_inputs(&restarted_inputs, &candidate)?,
                         "RESYNC_REQUIRED"
                     );
                     return Ok(());
@@ -938,7 +939,7 @@ impl CoreSession {
     fn request_refresh_inputs(&self, candidate: LaunchInputs) -> Result<()> {
         if let Some(pending) = self.refresh_inputs.borrow().as_ref() {
             ensure!(
-                super::gui_project::same_inputs(pending, &candidate)?,
+                super::project_inputs::same_inputs(pending, &candidate)?,
                 "configuration update already pending"
             );
         }
@@ -1786,8 +1787,9 @@ async fn callback(
         return Ok(json!({}));
     }
     let inputs = inputs(host, &connection.project_id)?;
-    if let Some(candidate) = super::gui_project::refresh_inputs(host, &project.registration).await?
-        && !super::gui_project::same_inputs(&inputs, &candidate)?
+    if let Some(candidate) =
+        super::project_inputs::refresh_inputs(host, &project.registration).await?
+        && !super::project_inputs::same_inputs(&inputs, &candidate)?
     {
         connection.require_current(host)?;
         connection.request_refresh_inputs(candidate)?;

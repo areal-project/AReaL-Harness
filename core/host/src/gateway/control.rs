@@ -121,7 +121,7 @@ impl Host {
         snapshot: Value,
     ) -> Result<Value> {
         if snapshot["sourceId"].is_null() {
-            self.registry.source_profile(source_id)?;
+            crate::server::library_store::source_home(self, source_id)?;
         } else {
             ensure!(snapshot["sourceId"] == source_id, "sourceNotFound");
         }
@@ -1187,7 +1187,8 @@ impl Host {
         use crate::server::browser_service::{BrowserService, id, validate_uuid};
         use areal_protocol::host as protocol;
         let write = method != "browser.runtime.status";
-        let desktop = matches!(loopback, Some((None, true, Some(ticket))) if ticket.electron(self));
+        let desktop =
+            matches!(loopback, Some((None, true, Some(ticket))) if ticket.local_desktop(self));
         let (project, manage, principal, params, command) = if let Some((device, writable, _)) =
             loopback
         {

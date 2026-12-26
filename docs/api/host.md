@@ -50,6 +50,16 @@ Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均�
 
 仅当已认证的本地 `hello` 提供 `runtimeMetadataV1` 时，支持该能力的 Host 才回送能力名、`runtimeVersion` 和 `stagedRuntime`。暂存运行时还返回清单的 SHA-256 `bundleDigest`。`executableDigest` 仍只标识可执行文件。发现描述和未协商的 v1 响应保持原有形状。
 
+### 本机原生桌面连接
+
+在同 UID 且令牌已验证的 Unix 连接上，客户端用 `hello` 协商 `nativeDesktopV2`。返回的 `ownerNonce` 只对这条父连接有效。后续原生请求携带 `expectedGeneration`，不传 GUI 路径或来源。Host 每代持锁原子发布 `host/auth-binding.json`，凭据助手核对启动 UUID、锁、进程、可执行文件和令牌。该文件只用于认证。升级期间继续发布 `host/host.json`，旧客户端可使用原有 profile 接口。
+
+- `web.ticket` 绑定父连接、允许的原生 Origin 和一次性票据。窗口另绑定 `clientInstanceId`、`windowEpoch` 和规范 `projectId`。重连替换窗口连接，`terminals.settle` 等待原进程清理证明。断线宽限期内可以重新连接。父连接断开或 `web.nativeRevoke` 撤销子票据。嵌入页用 `web.mintSurfaceBootstrap` 指定 `pageOrigin`，再由同一父连接兑换。子页只获限定页面与操作，拒绝 Cookie 和跨 Origin 使用。
+- `providers.revealKey` 校验连接 nonce、供应商 ID 和读取前后的配置版本。生命周期快照用同一连接的 `lifecycle.read` 获取，后续按请求 ID 与桌面代次核对。网页、配对设备和远程网关不能获得这些本机权限。
+- `host.sessionEnv.names` 返回配置引用的环境变量名。用 `host.sessionEnv.replace` 的 `credentials` 一次替换当前连接的内存值，空对象清除，断开即失效。绑定或已撤销的 Vault 槽优先。显式外部配置不继承共享凭据。
+- `host.shellSettings.read` 返回初始快照并订阅本连接。按 generation、revision 消费 `host.shellSettings.changed` 中的 `networkSettings` 和 `hardwareAcceleration`。遇到缺口或重连时重新读取，慢读者可能直接收到带 `resync` 的完整快照。`host.notice` 只投递实时通知。现有 Electron 继续读写原资料库，自动迁移保持关闭。
+- `workspace.resolve` 接收规范项目和可选线程，返回实际执行项目与根目录。窗口侧使用 `side.*`、`workspace.command` 等专用接口。项目登记、资源修改、归档导入和项目外目录写带 `commandId`，丢失响应时用 `native.receipt` 查询原操作，未知结果不可重放。
+
 ## 回环 WebSocket 与共享读路径
 
 Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选择随机端口，私有 `host/web-bind.json` 保留本 Host 的端口以维持浏览器 origin；端口被占用时重新选择。`host/endpoint.json` 保存本代 `{version,hostId,generation,origin,websocketUrl}`，正常退出移除。地址来自运行时发现，不写入 Renderer 构建。

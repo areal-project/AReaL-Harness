@@ -2097,7 +2097,7 @@ async fn loopback_auto_open_returns_persisted_history_without_service_generation
         .await;
 }
 
-async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
+async fn project_inputs(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
     let workspace = fixture.host.home.join("cloud-barrier-ws");
     let profile = fixture.host.home.join("cloud-barrier-profile");
     let core_home = fixture.host.home.join("cloud-barrier-data");
@@ -2165,7 +2165,7 @@ async fn workspace_media_http() {
 }
 async fn check_workspace_media() {
     let fixture = Fixture::start().await;
-    let (root, profile, source, alias) = gui_project(&fixture).await;
+    let (root, profile, source, alias) = project_inputs(&fixture).await;
     let endpoint = fixture.host.loopback.endpoint().unwrap();
     let url = format!("{}/host/media", endpoint.origin);
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -2303,7 +2303,7 @@ async fn loopback_pending_cloud_open_does_not_block_status_and_cancels_upstream_
         .run_until(async {
             let fixture = Fixture::start().await;
             let client = fixture.client().await;
-            let (_,_,source,alias)=gui_project(&fixture).await;
+            let (_,_,source,alias)=project_inputs(&fixture).await;
             // 模拟远端 Cloud WS：收到 initialize 后故意挂起不回复，验证 Host 不阻塞 host.status 且取消时立刻关闭上游连接。
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -2713,6 +2713,11 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         write(&mut socket,status.clone()).await;
         let before=read(&mut socket).await;
         assert_eq!(before["result"]["canPrefetch"],true);
+        let (mut parent,nonce)=v2_parent(host).await;
+        let ticket=v2_call(&mut parent,host,"web.ticket",json!({"origin":NSH_ORIGIN,"ownerNonce":nonce})).await;
+        let mut native=browser_socket(&serde_json::from_value(ticket["result"].clone()).unwrap()).await;
+        write(&mut native,status.clone()).await;
+        assert_eq!(read(&mut native).await["result"]["canPrefetch"],true);
         let root=host.home.join("runtime/browser/darwin-arm64");
         for dir in root.ancestors().take(3).collect::<Vec<_>>().into_iter().rev(){storage::private_dir(dir).unwrap();}
         let lock = std::fs::File::create(root.join(format!(".{}.install",before["result"]["digest"].as_str().unwrap()))).unwrap();
@@ -2725,6 +2730,8 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         assert_eq!(progress["result"]["phase"],"installing","{progress}");
         assert_eq!(progress["result"]["operationId"],first["commandId"]);
         assert!(host.browsers().blocks_idle_stop());
+        write(&mut native,call(install,background.clone())).await;
+        assert_eq!(read(&mut native).await["result"]["operationId"],first["commandId"]);
         let manual=call(install,json!({"userIntent":true}));
         write(&mut socket,manual.clone()).await;
         let attached=read(&mut socket).await;
@@ -5040,7 +5047,7 @@ async fn native_nsh_parent_revokes_active_and_unused_tickets() {
             let id=host.loopback.native.borrow().keys().next().unwrap().clone();
             let desktop=host.browsers().client(&id).unwrap().desktop.unwrap();
             assert!(desktop.bound(host,&id));
-            assert!(!desktop.electron(host));
+            assert!(!desktop.local_desktop(host));
             assert!(!desktop.bound(host,"wrong"));
             assert!(nsh_control(&mut unrelated,"web.nativeNshRevoke",args.clone()).await["result"].is_object());
             assert!(desktop.current(host));
@@ -5169,3 +5176,157 @@ async fn create_capability_rejection_requires_an_absent_original_command() {
 
 #[path = "window_terminal_tests.rs"]
 mod window_terminal_tests;
+
+type Control = tokio::io::BufReader<tokio::net::UnixStream>;
+async fn v2_parent(host: &Host) -> (Control, String) {
+    let mut socket = Control::new(
+        tokio::net::UnixStream::connect(&host.identity.socket_path)
+            .await
+            .unwrap(),
+    );
+    let response = nsh_control(
+        &mut socket,
+        "hello",
+        json!({"protocolVersions":[1],"capabilities":["nativeDesktopV2"],"authToken":host.token}),
+    )
+    .await;
+    for cap in ["nativeDesktopV2", "surfaceV2", "localDesktop"] {
+        assert!(
+            response["result"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(cap))
+        );
+    }
+    (
+        socket,
+        response["result"]["ownerNonce"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    )
+}
+async fn v2_call(socket: &mut Control, host: &Host, method: &str, mut params: Value) -> Value {
+    params["expectedGeneration"] = json!(host.identity.generation);
+    nsh_control(socket, method, params).await
+}
+async fn v2_event(socket: &mut Control) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), wire::read(socket))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_fanout_resync_notices_and_old_frontend_takeover() {
+    tokio::task::LocalSet::new().run_until(async{
+        let f=Fixture::start().await;
+        let host=&f.host;
+        let (mut a,_)=v2_parent(host).await;
+        let (mut b,_)=v2_parent(host).await;
+        let (mut writer,_)=v2_parent(host).await;
+        let read="host.shellSettings.read";
+        let initial=v2_call(&mut a,host,read,json!({})).await;
+        assert_eq!(initial["result"]["hardwareAcceleration"],true,"{initial}");
+        assert_eq!(v2_call(&mut b,host,read,json!({})).await,initial);
+        let mut revision=initial["result"]["revision"].as_u64().unwrap();
+        for (key,value) in [("hardwareAcceleration",json!(false)),("httpProxy",json!("http://127.0.0.1:8888"))] {
+            let result=v2_call(&mut writer,host,"library.command",json!({"operation":"settings","commandId":uuid::Uuid::new_v4(),"key":key,"value":value})).await;
+            assert!(result["result"].is_object(),"{result}");
+            let event=v2_event(&mut a).await;
+            assert_eq!(event,v2_event(&mut b).await);
+            revision+=1;
+            assert_eq!(event["method"],"host.shellSettings.changed");
+            assert_eq!(event["params"]["revision"],revision);
+            assert_eq!(event["params"]["hardwareAcceleration"],false);
+            if key=="httpProxy" {assert!(event["params"]["networkSettings"]["httpProxy"].as_str().unwrap().contains("8888"));}
+        }
+        let notify=||host.schedules.connections.frontend_notice(host,"project",&json!({"method":"areal/owner/invalidated","params":{"generation":"g","sequence":1,"changedTasks":[],"changedThreads":[],"facts":[{"kind":"taskCompleted","taskId":"task","runId":"run","objectivePreview":"done"}]}}));
+        notify();
+        let event=v2_event(&mut a).await;
+        assert_eq!(event,v2_event(&mut b).await);
+        assert_eq!(event["method"],"host.notice");
+        assert_eq!(event["params"]["notice"]["taskId"],"task");
+        for _ in 0..70 {notify();}
+        let event=v2_event(&mut a).await;
+        assert_eq!(event["params"]["resync"],true);
+        assert_eq!(event["params"]["revision"],revision);
+        drop(b);
+        let (mut c,_)=v2_parent(host).await;
+        assert_eq!(v2_call(&mut c,host,read,json!({})).await["result"]["revision"],revision);
+        let (_,_,source,_)=project_inputs(&f).await;
+        assert_eq!(host.gateway.workbench.active_source().as_deref(),Some(source.as_str()));
+        assert_eq!(v2_event(&mut a).await["params"]["sourceId"],source);
+        let changed=v2_call(&mut writer,host,"library.command",json!({"operation":"settings","commandId":uuid::Uuid::new_v4(),"key":"hardwareAcceleration","value":false})).await;
+        assert!(changed["result"].is_object(),"{changed}");
+        let saved:Value=storage::read(&host.home.join("cloud-barrier-data/library.json")).unwrap();
+        assert_eq!(saved["settings"]["hardwareAcceleration"],false);
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_authorization_overlay_and_disconnect() {
+    tokio::task::LocalSet::new().run_until(async{
+        let f=Fixture::start().await;
+        let host=&f.host;
+        let mut bad=Control::new(tokio::net::UnixStream::connect(&host.identity.socket_path).await.unwrap());
+        wire::write(bad.get_mut(),&json!({"version":1,"id":"unauthorized","method":"hello","params":{"authToken":"incorrect","capabilities":["nativeDesktopV2"],"protocolVersions":[1]}})).await.unwrap();
+        assert!(wire::read(&mut bad).await.unwrap().is_none());
+        assert!(super::super::authorize_uid(unsafe{libc::geteuid()}.wrapping_add(1)).is_err());
+        let (mut a,nonce)=v2_parent(host).await;
+        let (mut b,other)=v2_parent(host).await;
+        assert!(nsh_control(&mut a,"host.shellSettings.read",json!({"expectedGeneration":"old"})).await["error"].is_object());
+        for method in ["providers.revealKey","web.ticket","lifecycle.read"]{
+            assert_eq!(v2_call(&mut a,host,method,json!({"ownerNonce":other})).await["error"]["code"],"FORBIDDEN");
+        }
+        let snapshot=v2_call(&mut a,host,"lifecycle.read",json!({"ownerNonce":nonce,"operation":"snapshot"})).await;
+        assert!(snapshot["result"]["desktopGeneration"].is_string(),"{snapshot}");
+        let unrelated=v2_call(&mut b,host,"lifecycle.read",json!({"ownerNonce":other,"operation":"read","desktopGeneration":snapshot["result"]["desktopGeneration"],"requestId":uuid::Uuid::new_v4()})).await;
+        assert_eq!(unrelated["error"]["code"],"FORBIDDEN");
+        std::fs::write(host.home.join("config.toml"),r#"schema_version=1
+[model]
+catalog_version=1
+provider="ordinary"
+name="fixture"
+[model.providers.ordinary]
+name="ordinary"
+endpoint="http://127.0.0.1:1/v1/chat/completions"
+protocol="chat-completions"
+api_key_env="FIXTURE_MODEL_API_KEY"
+models=[{id="fixture",enabled=true}]
+[trajectory]
+headers_env="FIXTURE_FEEDBACK_HEADERS"
+"#).unwrap();
+        let names=v2_call(&mut a,host,"host.sessionEnv.names",json!({})).await;
+        assert_eq!(names["result"]["names"],json!(["FIXTURE_FEEDBACK_HEADERS","FIXTURE_MODEL_API_KEY"]),"{names}");
+        let replace="host.sessionEnv.replace";
+        for name in ["AREAL_CREDENTIAL_saved","HOME","UNDECLARED"]{
+            assert_eq!(v2_call(&mut a,host,replace,json!({"credentials":{(name):"forbidden"}})).await["error"]["code"],"INVALID_PARAMS");
+        }
+        let env=json!({"credentials":{"FIXTURE_MODEL_API_KEY":"isolated-session-secret","FIXTURE_FEEDBACK_HEADERS":"session-headers"}});
+        assert_eq!(v2_call(&mut a,host,replace,env.clone()).await["result"]["accepted"],true);
+        assert_eq!(v2_call(&mut b,host,replace,env).await["error"]["code"],"FORBIDDEN");
+        let wb=&host.gateway.workbench;
+        let source=&host.identity.host_id;
+        assert_eq!(wb.environment_credentials(source)["FIXTURE_FEEDBACK_HEADERS"],"session-headers");
+        assert!(wb.environment_credentials("other").is_empty());
+        let stale=v2_call(&mut a,host,"providers.revealKey",json!({"ownerNonce":nonce,"id":"ordinary","expectedRevision":"stale"})).await;
+        assert_eq!(stale["error"]["code"],"TARGET_CHANGED","{stale}");
+        drop(a);
+        tokio::time::timeout(Duration::from_secs(2),async{while wb.desktop.parent(&nonce){tokio::task::yield_now().await;}}).await.unwrap();
+        assert!(wb.environment_credentials(source).is_empty());
+        fn check(path:&Path){
+            for entry in std::fs::read_dir(path).unwrap(){
+                let path=entry.unwrap().path();
+                if path.is_dir(){check(&path);}else if path.is_file(){
+                    let data=std::fs::read(path).unwrap();
+                    for secret in ["isolated-session-secret","session-headers"]{
+                        assert!(!data.windows(secret.len()).any(|v| v==secret.as_bytes()));
+                    }
+                }
+            }
+        }
+        check(&host.home);
+    }).await;
+}

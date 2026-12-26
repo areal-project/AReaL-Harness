@@ -80,6 +80,8 @@ struct Plan {
     source: Option<Source>,
     phase: Phase,
     routes: Vec<Route>,
+    #[serde(default)]
+    quarantine: aliases::Quarantine,
     conflicts: BTreeSet<PathBuf>,
     blocked_deletion: BTreeSet<PathBuf>,
     suppressed: BTreeSet<String>,
@@ -139,7 +141,7 @@ impl Plan {
         json!({
             "version": 2, "job": self.job, "host_owner_id": self.host_owner_id,
             "source": self.source, "empty": self.empty, "phase": "committed",
-            "projects": self.routes.len(), "conflicts": self.conflicts,
+            "projects": self.routes.len(), "quarantine":self.quarantine, "conflicts": self.conflicts,
             "blockedDeletion": self.blocked_deletion,
             "deletionEligible": self.blocked_deletion.is_empty() && self.conflicts.is_empty() && self.source.is_some()
         })
@@ -274,6 +276,7 @@ pub(crate) fn startup(
             && done["version"] == 2
             && map["host_owner_id"] == done["host_owner_id"]
             && map["job"] == done["job"]
+            && map["quarantine"] == done["quarantine"]
             && done["phase"] == "committed",
         "incomplete workbench publication"
     );
@@ -319,4 +322,16 @@ pub(crate) fn owner(home: &Path) -> Result<Option<(String, String)>> {
     crate::wire::request_id(new)?;
     ensure!(done["phase"] == "committed" && done["version"] == 2);
     Ok(Some((old.into(), new.into())))
+}
+
+pub(crate) fn quarantined(home: &Path) -> Result<BTreeSet<String>> {
+    let Some(done) = disk::read::<Value>(&home.join(DONE))? else {
+        return Ok(BTreeSet::new());
+    };
+    if done.get("quarantine").is_none() {
+        return Ok(BTreeSet::new());
+    }
+    Ok(serde_json::from_value(
+        done["quarantine"]["projects"].clone(),
+    )?)
 }

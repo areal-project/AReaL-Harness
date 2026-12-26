@@ -904,7 +904,7 @@ impl Connections {
         params: &Value,
         owner: Option<&str>,
     ) -> Result<Value> {
-        host.registry.source_profile(source)?;
+        crate::server::library_store::source_home(host, source)?;
         let url = params["baseURL"].as_str().context("INVALID_PARAMS")?;
         let url = url::Url::parse(url)?;
         ensure!(

@@ -537,8 +537,9 @@ impl Session {
     }
 
     fn accepted_model(&self, source: &str, mut accepted: Value) -> Result<Value> {
-        if self.gui_read
-            && let Some(home) = self.host.registry.power_sources()?.get(source)
+        if (self.gui_read || self.local)
+            && !source.is_empty()
+            && let Ok(home) = crate::server::library_store::source_home(&self.host, source)
         {
             let path = home.join("model-selection.json");
             let saved = match read_saved_accepted_model(&path) {

@@ -134,7 +134,7 @@ async fn desktop_command_forbids_all_process_operations_even_for_current_window(
     tokio::task::LocalSet::new()
         .run_until(async {
             let f = Fixture::start().await;
-            let (_, profile, _, alias) = gui_project(&f).await;
+            let (_, profile, _, alias) = project_inputs(&f).await;
             let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
             assert_desktop_process_routes_forbidden(
                 &mut socket,
@@ -148,12 +148,18 @@ async fn desktop_command_forbids_all_process_operations_even_for_current_window(
 #[tokio::test(flavor = "current_thread")]
 async fn ticket_window_reconnect_grace_expiry_and_concurrent_start_settlement() {
     tokio::task::LocalSet::new()
-        .run_until(check_windows())
+        .run_until(check_windows(false))
         .await;
 }
-async fn check_windows() {
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_window_lifecycle_and_project_scope() {
+    tokio::task::LocalSet::new()
+        .run_until(check_windows(true))
+        .await;
+}
+async fn check_windows(native: bool) {
     let mut f = Fixture::start().await;
-    let (workspace, profile, source, alias) = gui_project(&f).await;
+    let (workspace, profile, source, alias) = project_inputs(&f).await;
     let host = f.host.clone();
     let registration = worktree_catalog::project(&host, &source, &alias).unwrap();
     let id = &registration.project_id;
@@ -206,6 +212,11 @@ async fn check_windows() {
     let client = uuid::Uuid::new_v4().to_string();
     let registry = &host.gateway.workbench.windows;
     let key = |epoch| Key::new(&client, epoch).unwrap();
+    if native {
+        check_native_windows(&host, &core, id, &alias).await;
+        close();
+        return;
+    }
     let mut first = window(&f, &profile, &client, 1).await;
     let original = uuid::Uuid::new_v4().to_string();
     let mut forged = start(&alias, &original, 80);
@@ -329,4 +340,87 @@ async fn check_windows() {
         registry.settle(&host, key(4)).await.unwrap()["cleanupConfirmed"],
         true
     );
+}
+
+async fn native_window(control: &mut Control, host: &Host, mut params: Value) -> ClientSocket {
+    params["origin"] = json!(NSH_ORIGIN);
+    let issued = v2_call(control, host, "web.ticket", params).await;
+    assert!(
+        issued["result"]["ticket"].is_string(),
+        "{:?}",
+        issued["error"]
+    );
+    browser_socket(&serde_json::from_value(issued["result"].clone()).unwrap()).await
+}
+async fn check_native_windows(host: &Rc<Host>, core: &Core, id: &str, alias: &str) {
+    let (mut a, nonce) = v2_parent(host).await;
+    let (mut b, other) = v2_parent(host).await;
+    let client = uuid::Uuid::new_v4();
+    let target = |epoch| json!({"ownerNonce":nonce,"clientInstanceId":client,"windowEpoch":epoch,"projectId":id});
+    let mut first = native_window(&mut a, host, target(1)).await;
+    let mut foreign = target(1);
+    foreign["ownerNonce"] = json!(other);
+    let settle = "terminals.settle";
+    for args in [
+        target(2),
+        json!({"ownerNonce":nonce,"clientInstanceId":client,"windowEpoch":1,"projectId":"other"}),
+    ] {
+        assert_eq!(
+            v2_call(&mut a, host, settle, args).await["error"]["code"],
+            "FORBIDDEN"
+        );
+    }
+    assert_eq!(
+        v2_call(&mut b, host, settle, foreign.clone()).await["error"]["code"],
+        "FORBIDDEN"
+    );
+    foreign["origin"] = json!(NSH_ORIGIN);
+    assert_eq!(
+        v2_call(&mut b, host, "web.ticket", foreign).await["error"]["code"],
+        "FORBIDDEN"
+    );
+    let original = uuid::Uuid::new_v4().to_string();
+    write(&mut first, start(alias, &original, 80)).await;
+    let reply = read(&mut first).await;
+    assert_eq!(reply["result"]["receipt"]["id"], original, "{reply}");
+    let mut resumed = native_window(&mut a, host, target(1)).await;
+    let mut next = native_window(&mut a, host, target(2)).await;
+    let lookup = json!({"version":1,"method":"manage.read","id":"lookup","params":{"operation":"processSubmission","guiOwned":true,"projectId":alias,"threadId":"t","requestId":original}});
+    for socket in [&mut first, &mut next] {
+        write(socket, lookup.clone()).await;
+        let reply = read(socket).await;
+        assert_eq!(reply["error"]["code"], "FORBIDDEN", "{reply}");
+    }
+    write(&mut resumed, lookup).await;
+    assert_eq!(read(&mut resumed).await["result"]["result"]["id"], original);
+    let resolve = v2_call(
+        &mut a,
+        host,
+        "workspace.resolve",
+        json!({"projectId":id,"threadId":"t"}),
+    )
+    .await;
+    assert_eq!(resolve["result"]["executionProjectId"], id, "{resolve}");
+    let result = v2_call(&mut a, host, settle, target(1)).await;
+    assert_eq!(result["result"]["cleanupConfirmed"], true, "{result}");
+    assert!(core.processes.borrow()[&original]);
+    assert_eq!(
+        v2_call(&mut a, host, settle, target(1)).await["error"]["code"],
+        "FORBIDDEN"
+    );
+    let second = uuid::Uuid::new_v4().to_string();
+    write(&mut next, start(alias, &second, 80)).await;
+    assert_eq!(read(&mut next).await["result"]["receipt"]["id"], second);
+    let registry = &host.gateway.workbench.windows;
+    registry.reconnect_grace_ms.set(Some(5));
+    drop(a);
+    closed(&mut next).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !core.processes.borrow()[&second] {
+            core.cleaned.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    registry.reconnect_grace_ms.set(None);
 }

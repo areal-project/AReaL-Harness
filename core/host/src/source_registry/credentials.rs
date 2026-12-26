@@ -42,6 +42,11 @@ impl Plan {
 }
 impl SourceRegistry {
     pub(crate) fn source_credential_metadata(&self, source: &str) -> Result<Value> {
+        if self.native_owner()?.as_deref() == Some(source) {
+            return Ok(
+                json!({"references":self.vault.provider_references(source)?,"migratedConfigPaths":[]}),
+            );
+        }
         let record = self.profile_source(&self.source_profile(source)?)?;
         self.credential_metadata(&record)
     }
@@ -227,6 +232,9 @@ impl SourceRegistry {
     }
     pub fn vault_seed(&self, slot: &vault::Slot) -> Result<Option<vault::Receipt>> {
         let source = slot.source_id()?;
+        if self.native_owner()?.as_deref() == Some(source) {
+            return Ok(None);
+        }
         // 切换后旧种子仅作审计，不能覆盖新槽上已物化的撤销。
         if let Some((old, new)) = crate::workbench_cutover::owner(&self.home)? {
             if source == new {
@@ -272,6 +280,12 @@ impl SourceRegistry {
         Ok(None)
     }
     pub fn credential_source(&self, project: &ProjectRegistration) -> Result<Option<String>> {
+        if matches!(project.source, ProjectSource::Gui { .. })
+            && let Some(owner) = self.native_owner()?
+            && self.home.join("host/cutover-v2.json").try_exists()?
+        {
+            return Ok(Some(owner));
+        }
         if let Some(source) = self.explicit_project_source(project)? {
             return Ok(Some(source));
         }
@@ -285,6 +299,9 @@ impl SourceRegistry {
         project: &ProjectRegistration,
         shared: bool,
     ) -> Result<Option<String>> {
+        if !shared && matches!(project.source, ProjectSource::Cli) {
+            return Ok(None);
+        }
         if let Some(source) = self.credential_source(project)? {
             return Ok(Some(source));
         }
@@ -299,6 +316,9 @@ impl SourceRegistry {
     ) -> Result<bool> {
         if !shared && !matches!(project.source, ProjectSource::Gui { .. }) {
             return Ok(false);
+        }
+        if self.native_owner()?.as_deref() == Some(source) {
+            return Ok(true);
         }
         if let Some(bound) = self.explicit_project_source(project)? {
             return Ok(bound == source);
@@ -316,6 +336,9 @@ impl SourceRegistry {
     ) -> Result<Option<String>> {
         if !shared || !matches!(project.source, ProjectSource::Cli) {
             return Ok(None);
+        }
+        if let Some(owner) = self.native_owner()? {
+            return Ok(Some(owner));
         }
         let sources = self.ready_sources()?;
         Ok(if sources.len() == 1 {

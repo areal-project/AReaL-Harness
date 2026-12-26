@@ -1766,3 +1766,52 @@ async fn surface_v2_plain_keep_alive_cannot_hold_upgrade_slots() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_scoped_parent_rejects_foreign_reuse_cookie_and_cross_owner() {
+    tokio::task::LocalSet::new().run_until(async{
+        let f=Fixture::start().await;
+        let host=&f.host;
+        let (mut a,_)=v2_parent(host).await;
+        let (mut b,_)=v2_parent(host).await;
+        let v=&vectors()[1];
+        let origin=v["pageOrigin"].as_str().unwrap();
+        for read_only in [false,true]{
+            let mut input=target("settings");
+            input["readOnly"]=json!(read_only);
+            input["pageOrigin"]=json!(origin);
+            let mint=v2_call(&mut a,host,"web.mintSurfaceBootstrap",input.clone()).await;
+            assert!(mint["result"]["bootstrapGrant"].is_string(),"{:?}",mint["error"]);
+            let grant=json!({"windowInstanceId":input["windowInstanceId"],"committedDocumentGeneration":1,"bootstrapGrant":mint["result"]["bootstrapGrant"]});
+            let redeem="web.redeemSurfaceBootstrap";
+            assert!(v2_call(&mut b,host,redeem,grant.clone()).await["error"].is_object());
+            let response=v2_call(&mut a,host,redeem,grant.clone()).await;
+            let t=&response["result"];
+            assert_eq!(t["surfaceProtocol"],"surface-v2","{:?}",response["error"]);
+            assert!(v2_call(&mut a,host,redeem,grant).await["error"].is_object());
+            assert_eq!(upgrade(t,origin,true).await.err(),Some(403));
+            assert_eq!(upgrade(t,"http://127.0.0.1:1",false).await.err(),Some(403));
+            let mut ws=upgrade(t,origin,false).await.unwrap();
+            child(&mut ws,t,&v["hello"]).await;
+            let greeting=read(&mut ws).await;
+            let caps=&greeting["result"]["scopedSettingsCapabilities"];
+            assert_eq!(caps["pages"],json!(["general","appearance","usage","plugins","browser","Worktrees","hooks","providers","session","Cloud","trajectory","mobile","Labs","diagnostics"]));
+            assert_eq!(caps["writableOps"].as_array().unwrap().len(),if read_only{0}else{6});
+            assert_eq!(upgrade(t,origin,false).await.err(),Some(403));
+            deny(&mut ws,"providers.revealKey",json!({})).await;
+            deny(&mut ws,"providers.command",json!({"operation":"remove"})).await;
+            if read_only {
+                for (method,op) in [("library.command","settings"),("worktree.command","worktreeSettings"),("providers.command","default"),("providers.command","defaultAndApply"),("trajectory.command","setEnabled"),("trajectory.command","retry")]{
+                    deny(&mut ws,method,json!({"operation":op})).await;
+                }
+            }
+            if !read_only{
+                let result=v2_call(&mut a,host,"web.revokeSurfaceBootstrap",json!({"windowInstanceId":input["windowInstanceId"],"committedDocumentGeneration":1})).await;
+                assert_eq!(result["result"]["revoked"],true);
+            }else{
+                v2_call(&mut a,host,"web.nativeRevoke",json!({})).await;
+            }
+            closed(&mut ws).await;
+        }
+    }).await;
+}

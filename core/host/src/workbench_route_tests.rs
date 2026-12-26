@@ -2104,16 +2104,16 @@ async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
         super::super::worktree_catalog::add_project(&host,&source,json!({"root":workspace})).await.unwrap();
         assert!(crate::activity::observe(&host.home,&registration,&host.owner(),false,None).await.is_err(),"re-registering cannot reset unknown launch history");
         assert_eq!(std::fs::read(&saved).unwrap(),before,"repeated registration retains original launch inputs");
-        let same=super::super::gui_project::refresh_inputs(&host,&registration).await.unwrap().unwrap();
-        assert!(super::super::gui_project::same_inputs(&launched_inputs,&same).unwrap(),"first execution refresh must match the actual activated inputs including managed network policy");
-        assert!(super::super::gui_project::same_inputs(&inputs,&same).unwrap(),"unchanged settings must not request a restart; differing keys: {:?}", serde_json::to_value(&inputs).unwrap().as_object().unwrap().iter().filter_map(|(key,value)|(Some(value)!=serde_json::to_value(&same).unwrap().get(key)).then_some(key)).collect::<Vec<_>>());
+        let same=super::super::project_inputs::refresh_inputs(&host,&registration).await.unwrap().unwrap();
+        assert!(super::super::project_inputs::same_inputs(&launched_inputs,&same).unwrap(),"first execution refresh must match the actual activated inputs including managed network policy");
+        assert!(super::super::project_inputs::same_inputs(&inputs,&same).unwrap(),"unchanged settings must not request a restart; differing keys: {:?}", serde_json::to_value(&inputs).unwrap().as_object().unwrap().iter().filter_map(|(key,value)|(Some(value)!=serde_json::to_value(&same).unwrap().get(key)).then_some(key)).collect::<Vec<_>>());
         let hook_path=inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"].clone();
         let mut relocated=inputs.clone();let copied_hooks=root.join("copied-hooks.json");
         std::fs::copy(&hook_path,&copied_hooks).unwrap();
         relocated.environment.insert("AREAL_HARNESS_TOOL_EXTENSIONS".into(),copied_hooks.to_string_lossy().into_owned());
         let copied_deployment=root.join("copied-deployment.json");std::fs::copy(inputs.deployment_path.as_ref().unwrap(),&copied_deployment).unwrap();
         relocated.deployment_path=Some(copied_deployment.clone());relocated.options.desktop_config=Some(copied_deployment);
-        assert!(super::super::gui_project::same_inputs(&inputs,&relocated).unwrap(),"identical immutable snapshots in a worktree retain their configuration identity");
+        assert!(super::super::project_inputs::same_inputs(&inputs,&relocated).unwrap(),"identical immutable snapshots in a worktree retain their configuration identity");
         let original_hooks=std::fs::read(&hook_path).unwrap();
         let saved_command=host.gateway.workbench.resources.command(&host,&source,&json!({"operation":"skillSave","scope":"project","projectId":alias,"id":"new-skill","content":"Use the current task.","expectedRevision":0})).await.unwrap();
         assert_eq!(saved_command["revision"],1);
@@ -2122,9 +2122,9 @@ async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
         storage::write(&root.join("data/tool-extensions.json"),&json!({"hooks":[{"name":"audit","event":"PostToolUse","matcher":"*","argv":["echo","fixture"],"timeoutMs":1000}]})).unwrap();
         let mut failed=inputs.clone();failed.options.history_only=true;
         storage::write(&saved,&failed).unwrap();let frozen=std::fs::read(&saved).unwrap();
-        let candidate=super::super::gui_project::refresh_inputs(&host,&registration).await.unwrap().unwrap();
+        let candidate=super::super::project_inputs::refresh_inputs(&host,&registration).await.unwrap().unwrap();
         assert!(!candidate.options.history_only);
-        assert!(!super::super::gui_project::same_inputs(&inputs,&candidate).unwrap());
+        assert!(!super::super::project_inputs::same_inputs(&inputs,&candidate).unwrap());
         assert_eq!(std::fs::read(&saved).unwrap(),frozen);
         assert_eq!(std::fs::read(&hook_path).unwrap(),original_hooks);
         assert_ne!(candidate.environment["AREAL_HARNESS_TOOL_EXTENSIONS"],hook_path);
@@ -2168,13 +2168,13 @@ async fn gui_refresh_compares_external_deployment_using_host_snapshots() {
         let (spec, launched) = crate::launch::prepare(&host.home, &host.bin, &registration, &initial, &Default::default()).unwrap();
         assert!(!spec.args.history_only);
         let before = std::fs::read(&saved).unwrap();
-        let refresh = || super::super::gui_project::refresh_inputs(&host, &registration);
+        let refresh = || super::super::project_inputs::refresh_inputs(&host, &registration);
         let candidate = refresh().await.unwrap().unwrap();
-        assert!(super::super::gui_project::same_inputs(&launched, &candidate).unwrap());
+        assert!(super::super::project_inputs::same_inputs(&launched, &candidate).unwrap());
 
         let mut missing = launched.clone();
         missing.schedule_preparation = None;
-        super::super::gui_project::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap();
+        super::super::project_inputs::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap();
         assert!(matches!(missing.schedule_preparation, Some(crate::SchedulePreparation::External { .. })));
         assert_eq!(missing.deployment_path, launched.deployment_path);
         write_deployment("Updated instructions");
@@ -2182,11 +2182,11 @@ async fn gui_refresh_compares_external_deployment_using_host_snapshots() {
         let snapshots = || std::fs::read_dir(saved.parent().unwrap()).unwrap()
             .map(|entry| entry.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
         let original = snapshots();
-        super::super::gui_project::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap_err();
+        super::super::project_inputs::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap_err();
         assert!(missing.schedule_preparation.is_none());
         assert_eq!(snapshots(), original, "an unrelated deployment must not be copied during recovery");
         let updated = refresh().await.unwrap().unwrap();
-        assert!(!super::super::gui_project::same_inputs(&launched, &updated).unwrap());
+        assert!(!super::super::project_inputs::same_inputs(&launched, &updated).unwrap());
         assert_eq!(std::fs::read(&saved).unwrap(), before);
         assert_eq!(std::fs::metadata(&external).unwrap().permissions().mode() & 0o777, 0o644);
     }).await;
@@ -2227,13 +2227,13 @@ async fn gui_refresh_keeps_managed_launch_snapshots_stable() {
             assert!(!spec.args.history_only);
             let before = std::fs::read(&saved).unwrap();
             for _ in 0..2 {
-                let candidate = super::super::gui_project::refresh_inputs(&host, &registration).await.unwrap().unwrap();
+                let candidate = super::super::project_inputs::refresh_inputs(&host, &registration).await.unwrap().unwrap();
                 let launched_json = serde_json::to_value(&launched).unwrap();
                 let candidate_json = serde_json::to_value(&candidate).unwrap();
                 let changed_keys = launched_json.as_object().unwrap().iter()
                     .filter_map(|(key, value)| (Some(value) != candidate_json.get(key)).then_some(key))
                     .collect::<Vec<_>>();
-                assert!(super::super::gui_project::same_inputs(&launched, &candidate).unwrap(),
+                assert!(super::super::project_inputs::same_inputs(&launched, &candidate).unwrap(),
                     "unchanged managed launch must not restart (project skill={with_project_skill}); raw differing fields: {changed_keys:?}");
                 assert_eq!(std::fs::read(&saved).unwrap(), before, "preparing a refresh cannot replace the active launch record");
             }
@@ -2275,7 +2275,7 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
             "mcpServers":{"ordinary":{"transport":{"type":"stdio","command":"fixture-mcp"}}}
         });
         storage::write(&root.join("data/tool-extensions.json"), &current).unwrap();
-        super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert!(!inputs.options.history_only);
         assert_eq!(
             inputs.environment.get("SSH_AUTH_SOCK").cloned(),
@@ -2297,16 +2297,16 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
         assert_eq!(std::fs::read(&obsolete).unwrap(), old_bytes);
         assert_eq!(std::fs::read(&saved).unwrap(), saved_bytes, "candidate preparation must not overwrite the active launch record");
         let first = inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"].clone();
-        super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert_eq!(inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"], first);
         // 源配置错误仍禁止执行，不能通过忽略未知字段恢复已退役能力。
         storage::write(&root.join("data/tool-extensions.json"), &json!({"genUi":true})).unwrap();
-        super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert!(inputs.options.history_only);
         let mut cli = registration.clone();
         cli.source = crate::ProjectSource::Cli;
         let before = serde_json::to_value(&inputs).unwrap();
-        super::super::gui_project::refresh_saved_configuration(&host, &cli, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &cli, &mut inputs).await.unwrap();
         assert_eq!(serde_json::to_value(&inputs).unwrap(), before);
     }).await;
 }
@@ -3202,7 +3202,7 @@ async fn native_gui_terminal_uses_its_window_and_original_process_receipt() {
         let close_shared=host.schedules.connections.connect_test_core(host.clone(),&registration.project_id,service).await.unwrap();
         let command = async |mut request: Value| -> anyhow::Result<Value> {
             request["sourceId"]=json!(source);
-            windows.owner("terminal-main",&request)?.unwrap().execute(&host,request).await
+            windows.owner("terminal-main",&request)?.unwrap().execute(&host,"terminal-main",request).await
         };
         let request_id=uuid::Uuid::new_v4().to_string();
         let request=json!({"operation":"processStart","projectId":alias,"threadId":"terminal-thread","guiOwned":true,"requestId":request_id,"lifetime":"thread","argv":["/bin/sh"],"tty":true});
@@ -3777,7 +3777,7 @@ async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner
                         .is_err()
                 );
                 assert_eq!(std::fs::read(&path).unwrap(), before);
-                let repair = super::super::gui_project::recover_schedule_preparation;
+                let repair = super::super::project_inputs::recover_schedule_preparation;
                 let mut paused = old.clone();
                 host.schedules.suppress(id, true).unwrap();
                 repair(&host, &registration, &mut paused, true, true)
@@ -3955,7 +3955,7 @@ async fn first_gui_activation_waits_for_its_native_launch_configuration() {
             let configuration = root.join("configuration");
             storage::private_dir(&configuration).unwrap();
             input.options["configHome"] = json!(configuration);
-            let mut preparation = Box::pin(super::super::gui_project::missing_inputs(
+            let mut preparation = Box::pin(super::super::project_inputs::missing_inputs(
                 &host,
                 &registration,
             ));
@@ -4459,7 +4459,7 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
             .join("host/launch")
             .join(storage::digest(project_id.as_bytes()));
         let saved_inputs_path = launch_dir.join("inputs.json");
-        let initial = super::super::gui_project::refresh_inputs(&host, &registration)
+        let initial = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
@@ -4493,13 +4493,13 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
         assert_eq!(std::fs::read(&saved_inputs_path).unwrap(), healthy_inputs_bytes);
 
         // 外部部署现已恢复健康，与旧 inputs.json 逻辑相等。
-        let fixed_candidate = super::super::gui_project::refresh_inputs(&host, &registration)
+        let fixed_candidate = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
         assert!(!fixed_candidate.options.history_only);
         assert!(
-            super::super::gui_project::same_inputs(&healthy_saved, &fixed_candidate).unwrap(),
+            super::super::project_inputs::same_inputs(&healthy_saved, &fixed_candidate).unwrap(),
             "fixed candidate must match preserved inputs.json to exercise the early-return hazard"
         );
 
@@ -4711,12 +4711,12 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
             b"---\nname: Local fixture\ndescription: Updated project skill v2\n---\nRead the updated task.\n",
         )
         .unwrap();
-        let candidate_b = super::super::gui_project::refresh_inputs(&host, &registration)
+        let candidate_b = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
         assert!(
-            !super::super::gui_project::same_inputs(&healthy_saved, &candidate_b).unwrap(),
+            !super::super::project_inputs::same_inputs(&healthy_saved, &candidate_b).unwrap(),
             "candidate B must differ from running Core A's inputs"
         );
         let ensure_b_err = host
@@ -4816,7 +4816,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         let original_resources = std::fs::read(&resources_path).ok();
         storage::write_bytes(&resources_path, b"{corrupt resources").unwrap();
         let _ = std::fs::remove_dir_all(&launch_dir);
-        let first_degraded = super::super::gui_project::missing_inputs(&host, &registration)
+        let first_degraded = super::super::project_inputs::missing_inputs(&host, &registration)
             .await
             .unwrap();
         assert!(first_degraded.options.history_only);
@@ -4839,7 +4839,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
             Some(bytes) => storage::write_bytes(&resources_path, &bytes).unwrap(),
             None => std::fs::remove_file(&resources_path).unwrap(),
         }
-        let baseline = super::super::gui_project::refresh_inputs(&host, &registration)
+        let baseline = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
@@ -4953,7 +4953,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         )
         .unwrap();
         assert!(!healthy_spec.args.history_only);
-        assert!(super::super::gui_project::same_inputs(&healthy_saved, &baseline).unwrap());
+        assert!(super::super::project_inputs::same_inputs(&healthy_saved, &baseline).unwrap());
         host.slots.borrow_mut().get_mut(&project_id).unwrap().service = Some(gen2.clone());
         let close_gen2 = host
             .schedules
@@ -5755,7 +5755,7 @@ fn saved_source_recovers_electron_profiles_and_preserves_external_config() {
         storage::write(&launch_record(&host), &input).unwrap();
         let options = saved_launch(&host).unwrap().unwrap().options;
         assert_eq!(
-            super::super::gui_project::managed(&host, &options).unwrap(),
+            super::super::project_inputs::managed(&host, &options).unwrap(),
             managed,
             "{path}"
         );

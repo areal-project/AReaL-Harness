@@ -12,6 +12,7 @@ macro_rules! eprintln {
 }
 
 mod activity;
+mod auth_binding;
 mod browser_auth;
 mod builtin_skills;
 mod client;

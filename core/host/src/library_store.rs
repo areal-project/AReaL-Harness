@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// Host 原生来源不伪装 GUI profile；已发布 GUI 来源仍只读原位置。
 pub(super) fn source_home(host: &Host, source: &str) -> Result<PathBuf> {
-    if source == "host" {
+    if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
         return Ok(host.home.join("workbench/native"));
     }
     host.registry
@@ -91,6 +91,14 @@ pub(super) fn change(
     let bytes = serde_json::to_vec(&value)?;
     crate::shell::validate_library(&bytes)?;
     storage::write_bytes(&path, &bytes)?;
+    if host.gateway.workbench.desktop.watching()
+        && host.gateway.workbench.backend_has_source(source)
+    {
+        host.gateway
+            .workbench
+            .desktop
+            .settings(host, source, &value);
+    }
     host.changed();
     Ok(value)
 }

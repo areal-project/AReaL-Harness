@@ -1,7 +1,108 @@
 //! 旧工作台文件使用来源别名。原生目录使用登记 ID，远程授权保留其各自的历史命名空间。
 use super::*;
 
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Quarantine {
+    pub(super) projects: BTreeSet<String>,
+    pub(super) aliases: BTreeSet<String>,
+}
+
 impl Plan {
+    pub(super) fn isolate_aliases(
+        &mut self,
+        registrations: &BTreeMap<String, ProjectRegistration>,
+        explicit: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        let Some(src) = &self.source else {
+            return Ok(());
+        };
+        let mut names = explicit.clone();
+        let q = &mut self.quarantine;
+        for (id, r) in registrations {
+            // 过渡：到 0.2.0 删。未绑定的 CLI 同名登记不属于来源别名空间。
+            if let ProjectSource::Gui {
+                profile,
+                legacy_project_id: alias,
+            } = &r.source
+                && *profile == src.profile
+                && let Some(other) = names.insert(id.clone(), alias.clone())
+                && other != *alias
+            {
+                q.aliases.extend([other, alias.clone()]);
+            }
+        }
+        let mut unique = BTreeSet::new();
+        for alias in names.values() {
+            if !unique.insert(alias) {
+                q.aliases.insert(alias.clone());
+            }
+        }
+        let mut children = BTreeMap::<String, Vec<String>>::new();
+        let rows = disk::read::<Vec<Value>>(&src.root.join("projects.json"))?.unwrap_or_default();
+        for row in rows {
+            if let (Some(parent), Some(child)) =
+                (row["logicalProjectId"].as_str(), row["id"].as_str())
+            {
+                children
+                    .entry(parent.into())
+                    .or_default()
+                    .push(child.into());
+            }
+        }
+        for path in disk::entries(&src.root.join("worktree-requests"))? {
+            if path.extension().is_some_and(|x| x == "json") {
+                let row: Value = disk::read(&path)?.context("missing worktree receipt")?;
+                if let (Some(parent), Some(child)) = (
+                    row["logicalProjectId"]
+                        .as_str()
+                        .or_else(|| row["projectId"].as_str()),
+                    row["executionProjectId"].as_str(),
+                ) {
+                    children
+                        .entry(parent.into())
+                        .or_default()
+                        .push(child.into());
+                }
+            }
+        }
+        let mut pending: Vec<_> = q.aliases.iter().cloned().collect();
+        while let Some(alias) = pending.pop() {
+            for child in children.remove(&alias).unwrap_or_default() {
+                if q.aliases.insert(child.clone()) {
+                    pending.push(child);
+                }
+            }
+        }
+        for (id, alias) in names {
+            if q.aliases.contains(&alias) {
+                q.projects.insert(id);
+            }
+        }
+        Ok(())
+    }
+
+    // 技能目录与 resources.json 使用同一项目键。未知的历史范围保留原名，不能覆盖已迁移的范围。
+    pub(super) fn skill_scope(&self, name: &str) -> Result<Option<String>> {
+        if name == "user" {
+            return Ok(Some(name.into()));
+        }
+        if self.quarantine.aliases.contains(name) {
+            return Ok(None);
+        }
+        if let Some(route) = self
+            .routes
+            .iter()
+            .find(|r| r.old_alias.as_deref() == Some(name))
+        {
+            return Ok(Some(route.opaque_key.clone()));
+        }
+        ensure!(
+            !self.routes.iter().any(|r| r.opaque_key == name),
+            "conflicting resource scope"
+        );
+        Ok(Some(name.into()))
+    }
+
     fn canonical(&self, id: &str) -> Result<String> {
         let mut found = self
             .routes
@@ -28,25 +129,65 @@ impl Plan {
         let Ok(rel) = src.strip_prefix(&source.root) else {
             return Ok(false);
         };
+        let blocked = |name: &str| self.quarantine.aliases.contains(name);
+        if ["thread-owners", "task-owners"]
+            .iter()
+            .any(|dir| rel.parent() == Some(Path::new(dir)))
+            && rel
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .is_some_and(blocked)
+        {
+            return Ok(true);
+        }
         let worktree = rel.parent() == Some(Path::new("worktree-requests"))
             && rel.extension().is_some_and(|x| x == "json");
-        if !worktree && rel != Path::new("projects.json") && rel != Path::new("library.json") {
+        if !worktree
+            && rel != Path::new("resources.json")
+            && rel != Path::new("projects.json")
+            && rel != Path::new("library.json")
+        {
             return Ok(false);
         }
         let original: Value = disk::read(src)?.context("workbench input missing")?;
         let mut v = original.clone();
-        if worktree {
+        let depends = |v: &Value| {
+            ["projectId", "logicalProjectId", "executionProjectId"]
+                .iter()
+                .any(|k| v[*k].as_str().is_some_and(blocked))
+        };
+        if rel == Path::new("resources.json") {
+            if let Some(rows) = v.get_mut("skills").and_then(Value::as_object_mut) {
+                for (name, row) in std::mem::take(rows) {
+                    if let Some(scope) = self.skill_scope(&name)? {
+                        ensure!(
+                            rows.insert(scope, row).is_none(),
+                            "conflicting skill settings"
+                        );
+                    }
+                }
+            }
+        } else if worktree {
+            if depends(&v) {
+                return Ok(true);
+            }
             self.project_fields(
                 &mut v,
                 &["projectId", "executionProjectId", "logicalProjectId"],
             )?;
         } else if rel == Path::new("projects.json") {
+            v.as_array_mut()
+                .context("invalid project catalog")?
+                .retain(|row| !row["id"].as_str().is_some_and(blocked) && !depends(row));
             for row in v.as_array_mut().context("invalid project catalog")? {
                 self.project_fields(row, &["id", "logicalProjectId"])?;
             }
         } else {
             if let Some(rows) = v.get_mut("projects").and_then(Value::as_object_mut) {
                 for (alias, value) in std::mem::take(rows) {
+                    if blocked(&alias) {
+                        continue;
+                    }
                     ensure!(
                         rows.insert(self.canonical(&alias)?, value).is_none(),
                         "conflicting library entries"
@@ -54,6 +195,7 @@ impl Plan {
                 }
             }
             if let Some(order) = v.get_mut("projectOrder").and_then(Value::as_array_mut) {
+                order.retain(|id| !id.as_str().is_some_and(blocked));
                 for id in order {
                     if let Some(alias) = id.as_str() {
                         *id = json!(self.canonical(alias)?);
@@ -61,6 +203,9 @@ impl Plan {
                 }
             }
             if let Some(threads) = v.get_mut("threads").and_then(Value::as_object_mut) {
+                threads.retain(|key, row| {
+                    !blocked(key.split(':').next().unwrap_or(key)) && !depends(row)
+                });
                 for row in threads.values_mut() {
                     self.project_fields(
                         row,

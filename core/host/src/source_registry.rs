@@ -322,6 +322,23 @@ impl SourceRegistry {
         }
         Ok(records)
     }
+    pub(crate) fn native_owner(&self) -> Result<Option<String>> {
+        if let Some(done) =
+            storage::read_optional::<Value>(&self.home.join("host/cutover-v2.json"))?
+        {
+            ensure!(
+                done["phase"] == "committed" && done["version"] == 2,
+                "incomplete cutover"
+            );
+            let owner = done["host_owner_id"].as_str().context("missing owner")?;
+            crate::wire::request_id(owner)?;
+            return Ok(Some(owner.into()));
+        }
+        if self.records()?.is_empty() {
+            return storage::read_optional(&self.home.join("host/identity.json"));
+        }
+        Ok(None)
+    }
     // V1 的最终回执独立落盘，已提交的记录仍可能保留 fencing 阶段。
     pub(crate) fn cutover_ready(&self, request: &str, value: &Value) -> Result<bool> {
         let record: Record = serde_json::from_value(value.clone())?;
@@ -722,6 +739,12 @@ impl SourceRegistry {
         source_id: &str,
         current: &[ProjectRegistration],
     ) -> Result<Vec<(String, String)>> {
+        if source_id == "host" || self.native_owner()?.as_deref() == Some(source_id) {
+            return Ok(current
+                .iter()
+                .map(|r| (r.project_id.clone(), r.project_id.clone()))
+                .collect());
+        }
         self.source_bindings(source_id, current, false)
     }
     pub(crate) fn remote_bindings(
@@ -729,6 +752,14 @@ impl SourceRegistry {
         source_id: &str,
         current: &[ProjectRegistration],
     ) -> Result<Vec<(String, String)>> {
+        if self.native_owner()?.as_deref() == Some(source_id)
+            && crate::workbench_cutover::owner(&self.home)?.is_none()
+        {
+            return Ok(current
+                .iter()
+                .map(|p| (p.project_id.clone(), p.project_id.clone()))
+                .collect());
+        }
         self.source_bindings(source_id, current, true)
     }
     fn source_bindings(
@@ -752,6 +783,10 @@ impl SourceRegistry {
         let record =
             selected.ok_or_else(|| error("sourceNotFound", "Remote source is not published"))?;
         let mut bindings = record.explicit_bindings(current);
+        if owner.is_some() {
+            let blocked = crate::workbench_cutover::quarantined(&self.home)?;
+            bindings.retain(|(id, _)| !blocked.contains(id));
+        }
         let conflicts = if remote {
             BTreeSet::new()
         } else {

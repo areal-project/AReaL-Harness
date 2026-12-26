@@ -12,7 +12,18 @@ use std::{
 pub(crate) const ID: &str = "openai-skill-creator";
 const DIGEST: &str = "0f1420873667f4997fc9342ed78a543228c66f977f4f8be37a88e573a1a5ae71";
 const REVISION: &str = "49f948faa9258a0c61caceaf225e179651397431";
-macro_rules! asset { ($path:literal) => { ($path, include_bytes!(concat!("../../../clients/gui/packages/workbench/assets/builtin-skills/openai-skill-creator/", $path)).as_slice()) }; }
+macro_rules! asset {
+    ($path:literal) => {
+        (
+            $path,
+            include_bytes!(concat!(
+                "../assets/builtin-skills/openai-skill-creator/",
+                $path
+            ))
+            .as_slice(),
+        )
+    };
+}
 const FILES: &[(&str, &[u8])] = &[
     asset!("LICENSE.txt"),
     asset!("SKILL.md"),
@@ -107,7 +118,7 @@ fn verify(root: &Path, manifest: &Manifest) -> Result<()> {
 
 pub(crate) fn materialize(home: &Path) -> Result<Skill> {
     let manifest: Manifest = serde_json::from_str(include_str!(
-        "../../../clients/gui/packages/workbench/assets/builtin-skills/openai-skill-creator.source.json"
+        "../assets/builtin-skills/openai-skill-creator.source.json"
     ))?;
     ensure!(
         manifest.upstream == "https://github.com/openai/skills"

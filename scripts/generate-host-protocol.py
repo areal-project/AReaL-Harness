@@ -278,7 +278,14 @@ def current_inventory(root):
     if not browser_match:
         raise ValueError("Browser method inventory missing")
     browser = set(re.findall(r'"(browser[.a-z]+)"', browser_match[1]))
-    local = browser | {"command.read", "subscription.close"}
+    native = re.search(r"const NATIVE_METHODS:\s*&\[&str\]\s*=\s*&\[(.*?)\];", server, re.S)
+    if not native:
+        raise ValueError("Native control inventory missing")
+    local = (
+        browser
+        | {"command.read", "subscription.close"}
+        | set(re.findall(r'"([A-Za-z][A-Za-z0-9_.:/-]*)"', native[1]))
+    )
     for source, start, end in (
         (server, "fn client_state(", "fn "),
         (server, "async fn dispatch(&self", "async fn register("),

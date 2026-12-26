@@ -184,7 +184,44 @@ impl Plan {
             {
                 ensure!(id == old, "remote owner mismatch");
             }
-            if rebind(&mut v, old, &self.host_owner_id) {
+            let mut changed = false;
+            if category.starts_with("remote") && !self.quarantine.aliases.is_empty() {
+                for root in ["", "/settings", "/config", "/gateway", "/gateway/config"] {
+                    if let Some(root) = v.pointer_mut(root) {
+                        for (list, scope) in
+                            [("deviceGrants", "projectIds"), ("devices", "projects")]
+                        {
+                            if let Some(grants) = root.get_mut(list).and_then(Value::as_array_mut) {
+                                for grant in grants {
+                                    if let Some(ids) =
+                                        grant.get_mut(scope).and_then(Value::as_array_mut)
+                                    {
+                                        let n = ids.len();
+                                        ids.retain(|id| {
+                                            !id.as_str().is_some_and(|a| {
+                                                self.quarantine.aliases.contains(a)
+                                            })
+                                        });
+                                        changed |= n != ids.len();
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(ids) = root
+                            .get_mut("allowedProjects")
+                            .and_then(Value::as_array_mut)
+                        {
+                            let n = ids.len();
+                            ids.retain(|id| {
+                                !id.as_str()
+                                    .is_some_and(|a| self.quarantine.aliases.contains(a))
+                            });
+                            changed |= n != ids.len();
+                        }
+                    }
+                }
+            }
+            if rebind(&mut v, old, &self.host_owner_id) || changed {
                 self.edit(path, Some(v), category)?;
             }
         }

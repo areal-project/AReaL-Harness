@@ -89,14 +89,15 @@ pub(super) struct Supervisor {
     >,
     feedback: super::feedback::Feedback,
     trajectory: Rc<super::trajectory::Trajectory>,
+    pub(super) desktop: super::native_desktop::Desktop,
     pub(super) windows: super::window_terminals::Registry,
     pub(super) side_owners: super::side_owners::SideWindowOwners,
-    workspace_ops: super::workspace_ops::WorkspaceOps,
+    pub(super) workspace_ops: super::workspace_ops::WorkspaceOps,
     pub(super) manage_service: super::manage_service::ManageService,
     pub(super) resources: super::resources::Resources,
     pub(super) cloud: super::cloud::Cloud,
     pub(super) projectless: super::projectless::Projectless,
-    remote_commands: super::remote_commands::RemoteCommands,
+    pub(super) remote_commands: super::remote_commands::RemoteCommands,
     backend: Backend,
 }
 
@@ -413,13 +414,16 @@ impl Supervisor {
         &self,
         source: &str,
     ) -> std::collections::BTreeMap<String, String> {
-        self.backend
+        let mut values = self
+            .backend
             .environment_credentials
             .borrow()
             .as_ref()
             .filter(|credentials| credentials.source_id == source)
             .map(|credentials| credentials.values.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        values.extend(self.desktop.credentials(source));
+        values
     }
 
     pub(super) fn project_environment_credentials(
@@ -431,6 +435,10 @@ impl Supervisor {
         let credentials = if matches!(project.source, crate::ProjectSource::Gui { .. }) {
             source
                 .map(|source| self.environment_credentials(source))
+                .unwrap_or_default()
+        } else if matches!(project.source, crate::ProjectSource::Cli) {
+            source
+                .map(|id| self.desktop.credentials(id))
                 .unwrap_or_default()
         } else {
             Default::default()
@@ -444,6 +452,19 @@ impl Supervisor {
     }
 
     // 只探测，不导入配置、不创建附件。没有 GUI 来源时仍允许独立 CLI 项目。
+    pub(super) fn native_source(&self, host: &Host) -> Result<String> {
+        self.restore_source(host)?;
+        if let Some(source) = self.active_source() {
+            return Ok(source);
+        }
+        let source = super::project_inputs::default_source(host)?;
+        let home = super::library_store::source_home(host, &source)?;
+        let options = json!({"home":home,"configHome":host.home,"desktopProcesses":true});
+        *self.backend.source.borrow_mut() = Some(source.clone());
+        *self.backend.utility_options.borrow_mut() = Some(options);
+        Ok(source)
+    }
+
     pub(super) fn source_status(&self, host: &Host) -> &'static str {
         if host.admission().is_err() {
             return "shutdownBlocked";
@@ -785,7 +806,7 @@ pub(super) async fn backend_command_for(
         payload["sourceId"] = json!(source);
         super::task_catalog::command(host, &payload).await
     } else if let Some(owner) = window {
-        owner.execute(host, payload).await
+        owner.execute(host, connection, payload).await
     } else if native_manage {
         host.gateway
             .workbench
@@ -1193,7 +1214,7 @@ pub(super) async fn backend_read_with_scope(
     }
     if method == "manage.read" {
         if let Some(owner) = terminal_owner(host, connection, method, &params)? {
-            let value = owner.execute(host, params).await?;
+            let value = owner.execute(host, connection, params).await?;
             validate_backend_result(method, &value)?;
             return Ok(value);
         }
@@ -1296,7 +1317,9 @@ fn launch_record(host: &Host) -> PathBuf {
     host.home.join("workbench/backend-launch.json")
 }
 
-fn environment_credential_names(options: &Value) -> Result<std::collections::BTreeSet<String>> {
+pub(super) fn environment_credential_names(
+    options: &Value,
+) -> Result<std::collections::BTreeSet<String>> {
     let inputs = super::workbench_utility::inputs(options)?;
     let (document, resolved) = areal_config::models::read_resolved(&inputs, &[])?;
     Ok(document
@@ -1304,6 +1327,8 @@ fn environment_credential_names(options: &Value) -> Result<std::collections::BTr
         .into_iter()
         .filter_map(|provider| provider.api_key_env)
         .chain(resolved.model.api_key_env)
+        .chain(resolved.model.headers_env)
+        .chain(resolved.model.session_id_env)
         .chain(resolved.trajectory.headers_env)
         .filter(|name| !name.starts_with("AREAL_CREDENTIAL_"))
         .collect())
@@ -1419,12 +1444,9 @@ pub(super) fn frontend_options(
     }
     let backend = &host.gateway.workbench.backend;
     // 独立终端附件保留自己的来源和选项，不能改绑当前工作台或写它的凭据。
-    if backend
-        .source
-        .borrow()
-        .as_deref()
-        .is_some_and(|active| active != source)
-    {
+    if backend.source.borrow().as_deref().is_some_and(|active| {
+        active != source && active != "host" && active != host.identity.host_id
+    }) {
         ensure!(
             input
                 .environment_credentials
@@ -1454,6 +1476,14 @@ pub(super) fn frontend_options(
     host.retain_for_gui()?;
     *backend.source.borrow_mut() = Some(source.into());
     *backend.utility_options.borrow_mut() = Some(launch.options.clone());
+    if host.gateway.workbench.desktop.watching()
+        && let Ok(library) = super::library_store::read_source(host, source)
+    {
+        host.gateway
+            .workbench
+            .desktop
+            .settings(host, source, &library);
+    }
     *backend.environment_credentials.borrow_mut() = Some(EnvironmentCredentials {
         source_id: source.into(),
         launch_key: key,

@@ -97,7 +97,20 @@ impl Client {
                 "Host discovery directory must be private and owned by this user"
             );
         }
-        let identity: HostIdentity = storage::read(&home.join("host/host.json"))?;
+        let identity: HostIdentity = if let Some(binding) =
+            storage::read_optional::<crate::auth_binding::Binding>(
+                &home.join("host/auth-binding.json"),
+            )? {
+            let token: String = storage::read(&home.join("host/auth.json"))?;
+            binding.verify(
+                &home,
+                &storage::open_private(&home.join("host.lock"), false)?,
+                &token,
+            )?
+        } else {
+            // 过渡：到 0.2.0 删。升级前已经运行的 Host 尚未发布新描述。
+            storage::read(&home.join("host/host.json"))?
+        };
         ensure!(
             identity.version == VERSION
                 && identity.auth_file == home.join("host/auth.json")
@@ -202,7 +215,11 @@ impl Client {
         })?;
         let stream = UnixStream::connect(&self.identity.socket_path).await?;
         ensure!(
-            stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
+            stream.peer_cred()?.uid() == unsafe { libc::geteuid() }
+                && stream
+                    .peer_cred()?
+                    .pid()
+                    .is_some_and(|pid| pid as u32 == self.identity.pid),
             "invalid Host peer"
         );
         let mut connection = BufReader::new(stream);

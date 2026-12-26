@@ -66,8 +66,21 @@ impl Plan {
         if disk::is_dir(src)? {
             self.roots
                 .insert(src.into(), disk::directory(src)?.unwrap());
+            let skills = self
+                .source
+                .as_ref()
+                .is_some_and(|s| src == s.root.join("resources"));
             for child in disk::entries(src)? {
-                self.include(&child, &dst.join(child.file_name().unwrap()))?;
+                let name = child.file_name().unwrap();
+                if skills {
+                    if let Some(scope) =
+                        self.skill_scope(name.to_str().context("invalid resource name")?)?
+                    {
+                        self.include(&child, &dst.join(scope))?;
+                    }
+                } else {
+                    self.include(&child, &dst.join(name))?;
+                }
             }
         } else {
             let stamp = disk::stamp(src)?.context("missing input")?;
@@ -169,6 +182,35 @@ impl Plan {
                 }
             }
         }
+        if let Some(crate::SchedulePreparation::Managed {
+            resource_state_path,
+            user_managed_skills_root,
+            project_managed_skills_root,
+            project_resource_scope,
+            ..
+        }) = &mut inputs.schedule_preparation
+            && let Some(src) = &self.source
+            && *resource_state_path == src.root.join("resources.json")
+        {
+            ensure!(
+                r.old_alias.as_ref() == Some(project_resource_scope)
+                    && project_resource_scope != "user"
+                    && *user_managed_skills_root == src.root.join("resources/user/skills")
+                    && *project_managed_skills_root
+                        == src
+                            .root
+                            .join("resources")
+                            .join(&*project_resource_scope)
+                            .join("skills"),
+                "inconsistent managed resources"
+            );
+            let native = self.home.join("workbench/native");
+            *resource_state_path = native.join("resources.json");
+            *user_managed_skills_root = native.join("resources/user/skills");
+            *project_managed_skills_root =
+                native.join("resources").join(&r.opaque_key).join("skills");
+            project_resource_scope.clone_from(&r.opaque_key);
+        }
         crate::launch::validate(&inputs, &r.new)?;
         let v = serde_json::to_value(inputs)?;
         if let Some(source) = &self.source {
@@ -236,7 +278,7 @@ impl Plan {
         }
         let map = self.home.join("host/workbench-identities-v2.json");
         ensure!(disk::stamp(&map)?.is_none(), "existing identities");
-        self.edit(map,Some(json!({"version":2,"job":self.job,"host_owner_id":self.host_owner_id,"source":self.source,"routes":identities})),"identities")?;
+        self.edit(map,Some(json!({"version":2,"job":self.job,"host_owner_id":self.host_owner_id,"source":self.source,"routes":identities,"quarantine":self.quarantine})),"identities")?;
         let old = self.home.join("workbench/backend-launch.json");
         if disk::stamp(&old)?.is_some() {
             self.edit(old, None, "retire-bootstrap")?;

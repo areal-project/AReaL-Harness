@@ -666,3 +666,130 @@ fn missing_schedule_evidence_blocks_startup_and_never_recreates_db() -> Result<(
     assert!(!db.exists());
     Ok(())
 }
+
+#[test]
+fn quarantine_excludes_both_aliases_and_descendants_but_keeps_cli_twin_and_clean_store()
+-> Result<()> {
+    let f = Fixture::new()?;
+    let mut projects = vec![];
+    for (id, alias, parent) in [
+        ("second", "twin", None),
+        ("child", "child", Some("twin")),
+        ("grand", "grand", Some("child")),
+        ("healthy", "ok", None),
+    ] {
+        let data_dir = f.root.join(id).join("state");
+        disk::mkdir(&data_dir)?;
+        disk::save(&data_dir.join("proof"), &json!(id))?;
+        // 过渡：到 0.2.0 删。构造来源别名重复和依赖工作树。
+        save_registration(
+            &f.home,
+            &ProjectRegistration {
+                project_id: id.into(),
+                data_dir,
+                source: ProjectSource::Gui {
+                    profile: f.profile.clone(),
+                    // 过渡：到 0.2.0 删。V1 来源别名。
+                    legacy_project_id: alias.into(),
+                },
+                ..f.r.clone()
+            },
+        )?;
+        let mut row = json!({"id":alias,"root":f.r.workspace});
+        if let Some(p) = parent {
+            row["logicalProjectId"] = json!(p);
+        }
+        projects.push(row);
+    }
+    disk::save(&f.root.join("projects.json"), &projects)?;
+    let remote = f.home.join("host/remote-state.json");
+    disk::save(
+        &remote,
+        &json!({"sourceId":f.source,"settings":{"deviceGrants":[{"projectIds":["twin","child","grand","ok"]}]},"allowedProjects":["twin","child","grand","ok"]}),
+    )?;
+    let receipt = f.run()?;
+    assert_eq!(receipt["deletionEligible"], false);
+    assert_eq!(
+        quarantined(&f.home)?,
+        [
+            f.r.project_id,
+            "second".into(),
+            "child".into(),
+            "grand".into()
+        ]
+        .into()
+    );
+    let routes = startup(&f.home)?;
+    assert_eq!(routes.len(), 2);
+    assert!(routes.contains_key("twin"));
+    assert!(routes["healthy"].1.data_dir.join("proof").exists());
+    assert_eq!(
+        disk::read::<Value>(&remote)?.unwrap()["settings"]["deviceGrants"][0]["projectIds"],
+        json!(["ok"])
+    );
+    assert_eq!(
+        disk::read::<Vec<Value>>(&f.home.join("workbench/native/projects.json"))?
+            .unwrap()
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn managed_skills_and_schedule_inputs_share_the_relocated_scope() -> Result<()> {
+    let f = Fixture::new()?;
+    let scope = storage::digest(f.r.project_id.as_bytes());
+    let path = f.home.join("host/launch").join(&scope).join("inputs.json");
+    let mut launch: crate::LaunchInputs = storage::read(&path)?;
+    launch.schedule_preparation = Some(crate::SchedulePreparation::Managed {
+        resource_state_path: f.root.join("resources.json"),
+        user_managed_skills_root: f.root.join("resources/user/skills"),
+        project_managed_skills_root: f.root.join("resources/twin/skills"),
+        project_resource_scope: "twin".into(),
+        default_profile: json!({"id":"main","revision":"r1"}),
+    });
+    disk::save(&path, &launch)?;
+    disk::save(
+        &f.root.join("resources.json"),
+        &json!({"revision":3,"skills":{"user":{"a":true},"twin":{"b":false}}}),
+    )?;
+    disk::save(
+        &f.root.join("resources/twin/skills/b/descriptor.json"),
+        &json!("skill"),
+    )?;
+    let receipt = f.run()?;
+    assert_eq!(receipt, f.run()?);
+    let native = f.home.join("workbench/native");
+    let migrated: crate::LaunchInputs = storage::read(&path)?;
+    let Some(crate::SchedulePreparation::Managed {
+        resource_state_path,
+        user_managed_skills_root,
+        project_managed_skills_root,
+        project_resource_scope,
+        ..
+    }) = migrated.schedule_preparation
+    else {
+        panic!("missing managed preparation")
+    };
+    assert_eq!(project_resource_scope, scope);
+    assert_eq!(resource_state_path, native.join("resources.json"));
+    assert_eq!(
+        user_managed_skills_root,
+        native.join("resources/user/skills")
+    );
+    assert_eq!(
+        project_managed_skills_root,
+        native.join("resources").join(&scope).join("skills")
+    );
+    let state: Value = storage::read(&resource_state_path)?;
+    assert_eq!(
+        state["skills"],
+        json!({"user":{"a":true},(scope):{"b":false}})
+    );
+    assert_eq!(
+        storage::read::<Value>(&project_managed_skills_root.join("b/descriptor.json"))?,
+        "skill"
+    );
+    Ok(())
+}

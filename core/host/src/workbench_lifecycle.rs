@@ -35,12 +35,7 @@ struct Target {
 }
 
 fn directory(host: &Host, source: &str) -> Result<PathBuf> {
-    Ok(host
-        .registry
-        .power_sources()?
-        .remove(source)
-        .context("FORBIDDEN")?
-        .join("lifecycle-operations"))
+    Ok(library_store::source_home(host, source)?.join("lifecycle-operations"))
 }
 fn path(directory: &Path, request: &str) -> Result<PathBuf> {
     uuid::Uuid::parse_str(request).context("LIFECYCLE_INVALID_REQUEST")?;

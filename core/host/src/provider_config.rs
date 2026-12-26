@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RevealKey {
-    profile: std::path::PathBuf,
+    profile: Option<std::path::PathBuf>,
     expected_generation: String,
     id: String,
     expected_revision: String,
@@ -18,18 +18,29 @@ pub(super) struct RevealKey {
 pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
     host.generation(&input.expected_generation)?;
     ensure!(
-        input.profile.is_absolute() && !input.id.is_empty() && input.id.len() <= 128,
+        input.profile.as_ref().is_some_and(|p| p.is_absolute())
+            && !input.id.is_empty()
+            && input.id.len() <= 128,
         "INVALID_PARAMS"
     );
-    let profile = storage::canonical_pending(&input.profile)?;
+    let profile = storage::canonical_pending(input.profile.as_ref().context("FORBIDDEN")?)?;
     let source = host
         .registry
         .navigation_source_id(&profile)?
         .context("GUI_SOURCE_PENDING")?;
+    reveal_native(host, &source, input).await
+}
+
+pub(super) async fn reveal_native(host: &Host, source: &str, input: RevealKey) -> Result<Value> {
+    host.generation(&input.expected_generation)?;
+    ensure!(
+        !input.id.is_empty() && input.id.len() <= 128,
+        "INVALID_PARAMS"
+    );
     host.gateway.workbench.restore_source(host)?;
-    let options = host.gateway.workbench.utility_options(&source)?;
-    import_saved_configuration(host, &source, &options)?;
-    let current = super::workbench_utility::models_catalog(host, &source, &options)?;
+    let options = host.gateway.workbench.utility_options(source)?;
+    import_saved_configuration(host, source, &options)?;
+    let current = super::workbench_utility::models_catalog(host, source, &options)?;
     ensure!(
         current["revision"] == input.expected_revision,
         "TARGET_CHANGED"
@@ -40,14 +51,21 @@ pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
         .iter()
         .find(|value| value["id"] == input.id)
         .context("RESOURCE_UNAVAILABLE")?;
-    let key = super::provider_probe::saved_key(host, &source, provider, true).await?;
+    let key = super::provider_probe::saved_key(host, source, provider, true).await?;
     ensure!(!key.is_empty(), "RESOURCE_UNAVAILABLE");
     ensure!(
-        host.registry.navigation_source_id(&profile)?.as_deref() == Some(&source),
+        host.gateway.workbench.backend_has_source(source)
+            && input.profile.as_ref().is_none_or(|profile| host
+                .registry
+                .navigation_source_id(profile)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(source)),
         "TARGET_CHANGED"
     );
-    let latest_options = host.gateway.workbench.utility_options(&source)?;
-    let latest = super::workbench_utility::models_catalog(host, &source, &latest_options)?;
+    let latest_options = host.gateway.workbench.utility_options(source)?;
+    let latest = super::workbench_utility::models_catalog(host, source, &latest_options)?;
     ensure!(
         latest["revision"] == input.expected_revision,
         "TARGET_CHANGED"

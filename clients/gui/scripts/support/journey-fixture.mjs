@@ -154,7 +154,7 @@ export async function startWebWorkbenchHost({
   const resolvedDesktopConfig =
     desktopConfig ??
     env.AREAL_CORE_DESKTOP_CONFIG ??
-    join(gui, "packages/workbench/assets/desktop-profile.json");
+    join(gui, "../../core/host/assets/desktop-profile.json");
   const resolvedDefaultProfile =
     defaultProfile !== undefined
       ? defaultProfile

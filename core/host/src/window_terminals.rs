@@ -27,6 +27,7 @@ impl Key {
 
 #[derive(Default)]
 pub(super) struct Registry {
+    parents: RefCell<BTreeMap<Key, (String, String)>>,
     windows: RefCell<BTreeMap<Key, Rc<Window>>>,
     connections: RefCell<BTreeMap<String, Key>>,
     sealed: RefCell<BTreeMap<Key, usize>>,
@@ -57,6 +58,71 @@ pub(super) struct Window {
     attach: Mutex<()>,
 }
 impl Registry {
+    pub(super) fn check_reservation(&self, key: Key, parent: &str, project: &str) -> Result<()> {
+        ensure!(!self.sealed.borrow().contains_key(&key), "FORBIDDEN");
+        if let Some((id, p)) = self.parents.borrow().get(&key) {
+            ensure!(id == parent && p == project, "FORBIDDEN");
+        } else {
+            ensure!(!self.windows.borrow().contains_key(&key), "FORBIDDEN");
+        }
+        Ok(())
+    }
+    pub(super) fn reserve(&self, key: Key, parent: &str, project: String) {
+        self.parents
+            .borrow_mut()
+            .insert(key, (parent.into(), project));
+    }
+    pub(super) fn check_v1(&self, key: Key) -> Result<()> {
+        ensure!(!self.parents.borrow().contains_key(&key), "FORBIDDEN");
+        Ok(())
+    }
+    pub(super) fn check_parent(&self, key: Key, parent: &str, project: Option<&str>) -> Result<()> {
+        self.check_connection(key, parent)?;
+        ensure!(
+            self.parents
+                .borrow()
+                .get(&key)
+                .is_some_and(|(_, p)| Some(p.as_str()) == project),
+            "FORBIDDEN"
+        );
+        Ok(())
+    }
+    pub(super) fn check_connection(&self, key: Key, parent: &str) -> Result<()> {
+        ensure!(
+            self.parents
+                .borrow()
+                .get(&key)
+                .is_some_and(|(id, _)| id == parent)
+                && !self.sealed.borrow().contains_key(&key),
+            "FORBIDDEN"
+        );
+        Ok(())
+    }
+    pub(super) fn revoke(&self, host: &Rc<Host>, parent: &str) {
+        let keys = self
+            .parents
+            .borrow()
+            .iter()
+            .filter(|(_, v)| v.0 == parent)
+            .map(|(k, _)| *k)
+            .collect::<Vec<_>>();
+        for key in keys {
+            self.sealed.borrow_mut().entry(key).or_default();
+            if let Some(window) = self.windows.borrow().get(&key) {
+                window.seal_requested.set(true);
+            }
+            let connections = self
+                .connections
+                .borrow()
+                .iter()
+                .filter(|(_, k)| **k == key)
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>();
+            for id in connections {
+                self.disconnect(host, &id);
+            }
+        }
+    }
     pub(super) fn bind(&self, key: Key, source: String, connection: &str) -> Result<()> {
         ensure!(!self.sealed.borrow().contains_key(&key), "RESYNC_REQUIRED");
         let mut windows = self.windows.borrow_mut();
@@ -76,6 +142,11 @@ impl Registry {
             window.source == source && !window.closing.get(),
             "FORBIDDEN"
         );
+        if self.parents.borrow().contains_key(&key) {
+            self.connections
+                .borrow_mut()
+                .retain(|_, other| *other != key);
+        }
         window.revision.set(window.revision.get() + 1);
         self.connections.borrow_mut().insert(connection.into(), key);
         Ok(())
@@ -101,7 +172,7 @@ impl Registry {
             while let Some(host) = weak.upgrade() {
                 let registry = &host.gateway.workbench.windows;
                 if window.revision.get() != revision
-                    || window.closing.get()
+                    || (window.closing.get() && !window.seal_requested.get())
                     || !registry
                         .windows
                         .borrow()
@@ -325,15 +396,24 @@ impl Window {
     pub(super) fn digest_scope(&self) -> Value {
         json!([self.key.0, self.key.1])
     }
-    pub(super) async fn execute(self: Rc<Self>, host: &Rc<Host>, params: Value) -> Result<Value> {
+    pub(super) async fn execute(
+        self: Rc<Self>,
+        host: &Rc<Host>,
+        connection: &str,
+        params: Value,
+    ) -> Result<Value> {
         let host = host.clone();
+        let connection = connection.to_owned();
         // 启动不能随 WS 请求任务被取消，否则已派发的原操作无法加入结算屏障。
         if params["operation"] == "processStart" || params["operation"] == "processSubmission" {
-            return tokio::task::spawn_local(async move { self.run(&host, &params).await }).await?;
+            return tokio::task::spawn_local(
+                async move { self.run(&host, &connection, &params).await },
+            )
+            .await?;
         }
-        self.run(&host, &params).await
+        self.run(&host, &connection, &params).await
     }
-    async fn run(&self, host: &Rc<Host>, params: &Value) -> Result<Value> {
+    async fn run(&self, host: &Rc<Host>, connection: &str, params: &Value) -> Result<Value> {
         let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
         let start = operation == "processStart";
         let recovery = operation == "processSubmission";
@@ -361,6 +441,20 @@ impl Window {
         )
         .await?;
         let project = &scope.canonical_id;
+        let windows = &host.gateway.workbench.windows;
+        let current = || -> Result<()> {
+            if let Some((parent, target)) = windows.parents.borrow().get(&self.key) {
+                ensure!(
+                    target == project
+                        && windows.connections.borrow().get(connection) == Some(&self.key)
+                        && host.gateway.workbench.desktop.parent(parent)
+                        && !windows.sealed.borrow().contains_key(&self.key),
+                    "FORBIDDEN"
+                );
+            }
+            Ok(())
+        };
+        current()?;
         if let Some(id) = params["id"].as_str() {
             ensure!(
                 self.resources
@@ -416,6 +510,7 @@ impl Window {
                 lease
             }
         };
+        current()?;
         if start || recovery {
             crate::wire::request_id(request)?;
             // 两个窗口可同时完成异步工作区解析。派发前在同一轮事件循环内复核并登记归属。

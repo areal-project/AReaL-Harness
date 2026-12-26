@@ -97,6 +97,10 @@ pub(super) fn migrate(plan: &Plan) -> Result<()> {
             )?;
         }
     }
+    for id in &plan.quarantine.projects {
+        controls["projects"][id]["suppressed"] = json!(true);
+        controls["projects"][id]["importBlocked"] = json!(true);
+    }
     for (id, p) in controls["projects"]
         .as_object_mut()
         .context("invalid projects")?

@@ -58,11 +58,12 @@ fn page_origin(value: &str) -> bool {
 }
 
 fn native_parent(host: &Host, id: &str) -> bool {
-    host.loopback.native.borrow().get(id).is_some_and(|child| {
-        child.surface_v2
-            && !child.cancel.is_cancelled()
-            && host.clients.borrow().contains_key(&child.parent)
-    })
+    host.gateway.workbench.desktop.parent(id)
+        || host.loopback.native.borrow().get(id).is_some_and(|child| {
+            child.surface_v2
+                && !child.cancel.is_cancelled()
+                && host.clients.borrow().contains_key(&child.parent)
+        })
 }
 
 impl Registry {

@@ -198,6 +198,13 @@ pub(crate) fn allowed_environment(name: &str) -> bool {
                 | "LOGNAME"
         )
 }
+pub(crate) fn credential_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !allowed_environment(name)
+        && !name.starts_with("AREAL_HARNESS_")
+        && !matches!(name, "HOME" | "DYLD_INSERT_LIBRARIES" | "LD_PRELOAD")
+}
 pub(crate) fn validate(inputs: &LaunchInputs, registration: &ProjectRegistration) -> Result<()> {
     ensure!(
         inputs.workspace == registration.workspace,
@@ -245,14 +252,7 @@ pub(crate) fn validate(inputs: &LaunchInputs, registration: &ProjectRegistration
     );
     for name in &inputs.credential_names {
         ensure!(
-            !name.is_empty()
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                && !allowed_environment(name)
-                && !name.starts_with("AREAL_HARNESS_")
-                && !matches!(
-                    name.as_str(),
-                    "HOME" | "DYLD_INSERT_LIBRARIES" | "LD_PRELOAD"
-                ),
+            credential_name(name),
             "invalidRequest: invalid credential name"
         );
     }

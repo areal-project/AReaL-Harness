@@ -42,6 +42,24 @@ use tokio_tungstenite::{
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 const METHODS: &[&str] = &[
+    "side.start",
+    "side.send",
+    "side.create",
+    "side.close",
+    "side.recover",
+    "side.openOwned",
+    "side.closeOwned",
+    "side.list",
+    "side.context",
+    "resources.command",
+    "resources.status",
+    "resources.prepareCreator",
+    "projectless.command",
+    "worktree.project.add",
+    "plugins.importArchive",
+    "workspace.resolve",
+    "workspace.command",
+    "native.receipt",
     "web.mintSurfaceBootstrap",
     "web.redeemSurfaceBootstrap",
     "web.revokeSurfaceBootstrap",
@@ -201,7 +219,7 @@ struct Ticket {
 #[derive(Clone)]
 enum DesktopTicketKind {
     Electron,
-    NativeNsh { parent: String },
+    Native { parent: String, desktop: bool },
 }
 #[derive(Clone)]
 pub(super) struct DesktopTicket {
@@ -214,7 +232,7 @@ impl DesktopTicket {
         self.generation == host.identity.generation
             && match &self.kind {
                 DesktopTicketKind::Electron => true,
-                DesktopTicketKind::NativeNsh { parent } => host
+                DesktopTicketKind::Native { parent, .. } => host
                     .loopback
                     .native
                     .borrow()
@@ -222,8 +240,11 @@ impl DesktopTicket {
                     .is_some_and(|child| &child.parent == parent),
             }
     }
-    pub(super) fn electron(&self, host: &Host) -> bool {
-        matches!(self.kind, DesktopTicketKind::Electron) && self.current(host)
+    pub(super) fn local_desktop(&self, host: &Host) -> bool {
+        matches!(
+            self.kind,
+            DesktopTicketKind::Electron | DesktopTicketKind::Native { desktop: true, .. }
+        ) && self.current(host)
     }
     pub(super) fn bound(&self, host: &Host, connection: &str) -> bool {
         self.connection == connection && self.current(host)
@@ -309,13 +330,48 @@ impl Loopback {
                 profile: None,
             },
             None,
-            Some(DesktopTicketKind::NativeNsh {
+            Some(DesktopTicketKind::Native {
+                desktop: false,
                 parent: parent.into(),
             }),
         )
     }
+    pub(super) fn desktop_ticket(
+        &self,
+        parent: &str,
+        input: LocalWebTicketParams,
+    ) -> Result<LocalWebTicketResult> {
+        ensure!(
+            input.profile.is_none()
+                && matches!(input.origin.as_str(), ELECTRON_ORIGIN | NSH_ORIGIN),
+            "FORBIDDEN"
+        );
+        self.issue(
+            input,
+            None,
+            Some(DesktopTicketKind::Native {
+                parent: parent.into(),
+                desktop: true,
+            }),
+        )
+    }
+    pub(super) fn native_surface(
+        &self,
+        host: &Host,
+        parent: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        ensure!(host.gateway.workbench.desktop.parent(parent), "FORBIDDEN");
+        ensure!(
+            method != "web.mintSurfaceBootstrap" || params["pageOrigin"].is_string(),
+            "FORBIDDEN"
+        );
+        self.surface_control(host, parent, None, method, params)
+    }
     pub(super) fn revoke_native(&self, parent: &str) {
-        self.tickets.borrow_mut().retain(|_, t| !matches!(&t.desktop, Some(DesktopTicketKind::NativeNsh { parent: id }) if id == parent));
+        self.surfaces.borrow_mut().disconnect(parent);
+        self.tickets.borrow_mut().retain(|_, t| !matches!(&t.desktop, Some(DesktopTicketKind::Native { parent: id,.. }) if id == parent));
         self.native
             .borrow_mut()
             .retain(|_, child| child.parent != parent);
@@ -350,8 +406,12 @@ impl Loopback {
         let window = match (input.client_instance_id.as_deref(), input.window_epoch) {
             (None, None) => None,
             (Some(client), Some(epoch))
-                if matches!(desktop, Some(DesktopTicketKind::Electron))
+                if (matches!(desktop, Some(DesktopTicketKind::Electron))
                     && input.profile.is_some()
+                    || matches!(
+                        desktop,
+                        Some(DesktopTicketKind::Native { desktop: true, .. })
+                    ))
                     && device_id.is_none() =>
             {
                 Some(super::window_terminals::Key::new(client, epoch)?)
@@ -948,7 +1008,7 @@ async fn connection(
         .loopback
         .consume(&hello.ticket, &origin, &hello.expected_generation)?;
     ensure!(
-        !matches!(desktop, Some(DesktopTicketKind::NativeNsh { .. }))
+        !matches!(desktop, Some(DesktopTicketKind::Native { .. }))
             || (device_id.is_none() && !cookie),
         "FORBIDDEN"
     );
@@ -992,8 +1052,8 @@ async fn connection(
         && device_id.is_none()
         && !cookie
         && hello.capabilities.iter().any(|c| c == "surfaceV2")
-        && matches!(&desktop,Some(DesktopTicketKind::NativeNsh{parent}) if host.clients.borrow().contains_key(parent));
-    if let Some(DesktopTicketKind::NativeNsh { parent }) = &desktop {
+        && matches!(&desktop,Some(DesktopTicketKind::Native{parent,..}) if host.clients.borrow().contains_key(parent));
+    if let Some(DesktopTicketKind::Native { parent, .. }) = &desktop {
         host.loopback.native.borrow_mut().insert(
             connection_id.clone(),
             NativeChild {
@@ -1041,16 +1101,24 @@ async fn connection(
     })
     .transpose()?;
     if let Some(key) = window {
-        ensure!(
-            device_id.is_none()
-                && writer.is_some()
-                && matches!(desktop, Some(DesktopTicketKind::Electron)),
-            "FORBIDDEN"
-        );
-        let source = host
-            .registry
-            .navigation_source_id(Path::new(profile.as_deref().context("FORBIDDEN")?))?
-            .context("FORBIDDEN")?;
+        ensure!(device_id.is_none() && writer.is_some(), "FORBIDDEN");
+        let windows = &host.gateway.workbench.windows;
+        let source = match &desktop {
+            Some(DesktopTicketKind::Native {
+                desktop: true,
+                parent,
+            }) => {
+                windows.check_connection(key, parent)?;
+                super::native_desktop::source(&host)?
+            }
+            Some(DesktopTicketKind::Electron) => {
+                windows.check_v1(key)?;
+                host.registry
+                    .navigation_source_id(Path::new(profile.as_deref().context("FORBIDDEN")?))?
+                    .context("FORBIDDEN")?
+            }
+            _ => anyhow::bail!("FORBIDDEN"),
+        };
         host.gateway
             .workbench
             .windows
@@ -1144,6 +1212,14 @@ async fn connection(
             METHODS
                 .iter()
                 .filter(|method| !method.starts_with("browser.runtime."))
+                .filter(|method| {
+                    !super::NATIVE_METHODS.contains(method)
+                        || method.starts_with("web.")
+                        || writer.is_some()
+                            && device_id.is_none()
+                            && !cookie
+                            && desktop.as_ref().is_some_and(|t| t.local_desktop(&host))
+                })
                 .filter(|method| {
                     !method.starts_with("web.")
                         || (**method != "web.surfaceSession"
@@ -1426,6 +1502,24 @@ async fn connection(
                     Message::Text(bytes) => {
                         ensure!(alive(), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
+                        if let Some(method)=raw["method"].as_str().filter(|m|super::NATIVE_METHODS.contains(m) && METHODS.contains(m) && !m.starts_with("web.") && (*m!="worktree.project.add" || raw["params"].get("expectedGeneration").is_some())) {
+                            let result=async{
+                                ensure!(raw["version"]==VERSION && raw["id"].as_str().is_some_and(|id|!id.is_empty()) && raw.get("context").is_none() && raw.get("commandId").is_none(),"INVALID_PARAMS");
+                                ensure!(writable && device_id.is_none() && !cookie && desktop.as_ref().is_some_and(|ticket|ticket.local_desktop(&host)),"FORBIDDEN");
+                                let mut params=raw["params"].clone();
+                                host.generation(params["expectedGeneration"].as_str().context("INVALID_PARAMS")?)?;
+                                params.as_object_mut().unwrap().remove("expectedGeneration");
+                                host.admission()?;
+                                Box::pin(super::native_desktop::gateway(&host,&connection_id,method,params)).await
+                            }.await;
+                            ensure!(alive(),"FORBIDDEN");
+                            let reply=match result{
+                                Ok(result)=>json!({"version":VERSION,"id":raw["id"],"result":result}),
+                                Err(e)=>json!({"version":VERSION,"id":raw["id"],"error":loopback_error_with_host(Some(&host),&raw,&e)}),
+                            };
+                            send(&mut socket,&reply).await?;
+                            continue;
+                        }
                         if let Some(method)=raw["method"].as_str().filter(|m|m.starts_with("browser.runtime.")) {
                             let result = if runtime && METHODS.contains(&method) {
                                 host.runtime_rpc(method,raw.clone(),Some((device_id.as_deref(),writable,desktop.as_ref()))).await

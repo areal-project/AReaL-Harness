@@ -73,12 +73,14 @@ impl Connections {
         let Some(source) = host.gateway.workbench.active_source() else {
             return;
         };
-        if !self
-            .frontends
-            .borrow()
-            .values()
-            .any(|frontend| frontend.source == source)
-            || super::super::workbench_route::backend_project_alias(host, &source, project).is_err()
+        if !host.gateway.workbench.desktop.watching()
+            && (!self
+                .frontends
+                .borrow()
+                .values()
+                .any(|frontend| frontend.source == source)
+                || super::super::workbench_route::backend_project_alias(host, &source, project)
+                    .is_err())
         {
             return;
         }
@@ -95,6 +97,12 @@ impl Connections {
             event,
             chrono::Local::now().timestamp(),
         );
+        for notice in &notices {
+            host.gateway.workbench.desktop.publish(
+                "host.notice",
+                &json!({"generation":host.identity.generation,"notice":notice}),
+            );
+        }
         if notices.is_empty() {
             return;
         }

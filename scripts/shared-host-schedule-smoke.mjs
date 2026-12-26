@@ -928,11 +928,13 @@ async function browserCandidate({
       try {
         sendLocal("hello", {
           protocolVersions: [1],
-          capabilities: ["browserServiceV1", ...capabilities],
+          capabilities: ["browserServiceV1", "nativeDesktopV2", ...capabilities],
           authToken: JSON.parse(await readFile(identity.authFile, "utf8")),
         });
         const greeting = JSON.parse((await lines.next()).value);
         assert(greeting.result.capabilities.includes("browserServiceV1"));
+        assert(greeting.result.capabilities.includes("nativeDesktopV2"));
+        assert(greeting.result.ownerNonce);
         await operation(sendLocal, async () => JSON.parse((await lines.next()).value));
       } finally {
         local.destroy();

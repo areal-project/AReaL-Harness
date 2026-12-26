@@ -593,7 +593,11 @@ impl SourceRegistry {
         if !record.published(doc) || record.entry_id.is_none() {
             return Err(MigrationPending);
         }
-        let ids = self.ready_sources().map_err(|_| InvalidMetadata)?;
+        let mut ids = self.ready_sources().map_err(|_| InvalidMetadata)?;
+        if let Some(owner) = self.native_owner().map_err(|_| InvalidMetadata)? {
+            ids.clear();
+            ids.insert(owner);
+        }
         if let Some(scope) = &record.source_id {
             if !ids.contains(scope) || source.is_some_and(|id| id != scope) {
                 return Err(MultiSourceConflict);
