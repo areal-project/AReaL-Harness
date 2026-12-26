@@ -98,7 +98,42 @@ struct Fixture {
     host: Rc<Host>,
     tasks: JoinSet<()>,
 }
+// 测试使用与 Main 一致的认证父连接，生命周期由本地异步执行器限定。
+impl Client {
+    async fn web_ticket(&self, origin: &str) -> Result<LocalWebTicketResult> {
+        let identity = self.identity();
+        let mut socket = tokio::io::BufReader::new(
+            tokio::net::UnixStream::connect(&identity.socket_path).await?,
+        );
+        let token: String = storage::read(&identity.auth_file)?;
+        wire::write(socket.get_mut(),&json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":["nativeDesktopV2"],"authToken":token}})).await?;
+        let reply = wire::read(&mut socket).await?.context("missing hello")?;
+        ensure!(
+            reply["result"]["generation"] == identity.generation,
+            "wrong generation"
+        );
+        wire::write(socket.get_mut(),&json!({"version":1,"id":"ticket","method":"web.ticket","params":{"origin":origin,"expectedGeneration":identity.generation,"ownerNonce":reply["result"]["ownerNonce"]}})).await?;
+        let reply = wire::read(&mut socket).await?.context("missing ticket")?;
+        ensure!(
+            reply["result"].is_object(),
+            "ticket failed: {:?}",
+            reply["error"]
+        );
+        tokio::task::spawn_local(async move {
+            while let Ok(Some(_)) = wire::read(&mut socket).await {}
+        });
+        Ok(serde_json::from_value(reply["result"].clone())?)
+    }
+}
 impl Fixture {
+    fn local_ticket(&self, origin: &str) -> Result<LocalWebTicketResult> {
+        self.host.loopback.ticket(LocalWebTicketParams {
+            origin: origin.into(),
+            expected_generation: self.host.identity.generation.clone(),
+            client_instance_id: None,
+            window_epoch: None,
+        })
+    }
     async fn start() -> Self {
         Self::start_in(Rc::new(tempfile::tempdir().unwrap())).await
     }
@@ -116,7 +151,7 @@ impl Fixture {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
         let (changes, _) = watch::channel(0);
-        let mut registry = crate::source_registry::SourceRegistry::new(&home).unwrap();
+        let mut registry = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(&home);
         let host = Rc::new(Host {
             identity: HostIdentity {
@@ -159,7 +194,12 @@ impl Fixture {
         )
         .unwrap();
         storage::write(&host.identity.auth_file, &host.token).unwrap();
-        storage::write(&host.home.join("host/host.json"), &host.identity).unwrap();
+        let lock = storage::open_private(&host.home.join("host.lock"), true).unwrap();
+        storage::write(
+            &host.home.join("host/auth-binding.json"),
+            &crate::auth_binding::Binding::new(&host.identity, &lock, &host.token).unwrap(),
+        )
+        .unwrap();
         let mut listener = bind(host.clone(), true).await.unwrap();
         let mut tasks = JoinSet::new();
         tasks.spawn_local(async move {
@@ -404,7 +444,7 @@ async fn ticket_is_single_use_and_origin_generation_and_expiry_bound() {
             let mut socket = connect(&expired, ELECTRON_ORIGIN).await;
             write(&mut socket, hello(&expired)).await;
             closed(&mut socket).await;
-            let own_ticket = client.web_ticket(&own_origin).await.unwrap();
+            let own_ticket = fixture.local_ticket(&own_origin).unwrap();
             let mut local = connect(&own_ticket, &own_origin).await;
             write(
                 &mut local,
@@ -721,7 +761,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                     for dir in [&profile, &core_home, &workspace, &data_dir] {
                         storage::private_dir(dir).unwrap();
                     }
-                    let src = crate::source_registry::Source {
+                    let src = crate::workbench_owner::Source {
                         profile: profile.clone(),
                         core_home: core_home.clone(),
                         legacy_service_home: legacy,
@@ -756,7 +796,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                             "parameters":{},"state":"created","intent":"continue","events":[]}),
                     ).unwrap();
                     std::fs::write(fixture.host.bin.join("areal"), "").unwrap();
-                    super::super::workbench_route::frontend_options(&fixture.host, &source_id,
+                    super::super::workbench_route::fixture_options(&fixture.host, &source_id,
                         json!({"binary":fixture.host.bin.join("areal"),"home":core_home,"guiProfile":profile,"hostHome":fixture.host.home,"userHome":base,"configHome":base.join(".areal")}), None).unwrap();
                     fixture.host.journal.initialize("project", json!({"version":1,"pending":[],"outcomes":{"original":{"method":"areal/turn/start","accepted":true,"threadId":"thread","turnId":"original-turn"}}})).unwrap();
 
@@ -1171,7 +1211,7 @@ async fn browser_write_scopes_are_explicit_enforced_and_revocable() {
             assert_eq!(methods.contains(&json!("interaction.respond")), scope == "approve");
             write(&mut socket, json!({"version":1,"id":"write","method":"library.command","params":{"sourceId":"fixture","operation":"createSection","title":"fixture"},"commandId":uuid::Uuid::new_v4().to_string()})).await;
             let error = read(&mut socket).await["error"].clone();
-            assert_eq!(error["code"], if scope == "manage" { "CAPABILITY_UNAVAILABLE" } else { "FORBIDDEN" });
+            assert_eq!(error["code"], "FORBIDDEN");
             assert_eq!(error["submissionUnknown"], false);
             fixture.client().await.revoke_browser(&grant.device_id).await.unwrap();
             write(&mut socket, json!({"version":1,"id":"revoked","method":"host.status","params":{}})).await;
@@ -2097,7 +2137,7 @@ async fn loopback_auto_open_returns_persisted_history_without_service_generation
         .await;
 }
 
-async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
+async fn project_inputs(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
     let workspace = fixture.host.home.join("cloud-barrier-ws");
     let profile = fixture.host.home.join("cloud-barrier-profile");
     let core_home = fixture.host.home.join("cloud-barrier-data");
@@ -2109,10 +2149,10 @@ async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
     ] {
         areal_local_service::storage::private_dir(&path).unwrap();
     }
-    let migration_source = crate::source_registry::Source {
+    let migration_source = crate::workbench_owner::Source {
         profile: profile.clone(),
         core_home,
-        // 过渡：到 v0.2.0 删（沿用既有 source_registry::Source 字段）
+        // 过渡：到 v0.2.0 删（沿用既有 workbench_owner::Source 字段）
         legacy_service_home: fixture.host.home.join("cloud-barrier-old"),
     };
     fixture.host.registry.register_fixture(&migration_source);
@@ -2123,7 +2163,7 @@ async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
         .unwrap()
         .unwrap();
     std::fs::write(fixture.host.bin.join("areal"), "").unwrap();
-    let options = super::super::workbench_route::frontend_options(
+    let options = super::super::workbench_route::fixture_options(
         &fixture.host,
         &source,
         json!({
@@ -2137,12 +2177,7 @@ async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
         None,
     )
     .unwrap();
-    fixture
-        .host
-        .schedules
-        .connections
-        .frontend_subscribe(&fixture.host, "cloud-barrier-ui", &source, options, None)
-        .unwrap();
+    crate::server::workbench_route::fixture_options(&fixture.host, &source, options, None).unwrap();
     let alias = super::super::worktree_catalog::add_project(
         &fixture.host,
         &source,
@@ -2165,21 +2200,24 @@ async fn workspace_media_http() {
 }
 async fn check_workspace_media() {
     let fixture = Fixture::start().await;
-    let (root, profile, source, alias) = gui_project(&fixture).await;
+    let (root, _profile, source, alias) = project_inputs(&fixture).await;
     let endpoint = fixture.host.loopback.endpoint().unwrap();
     let url = format!("{}/host/media", endpoint.origin);
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    fixture.host.gateway.workbench.desktop.connect("media");
     let ticket = || {
         fixture
             .host
             .loopback
-            .ticket(LocalWebTicketParams {
-                client_instance_id: None,
-                window_epoch: None,
-                profile: Some(profile.display().to_string()),
-                origin: ELECTRON_ORIGIN.into(),
-                expected_generation: endpoint.generation.clone(),
-            })
+            .desktop_ticket(
+                "media",
+                LocalWebTicketParams {
+                    client_instance_id: None,
+                    window_epoch: None,
+                    origin: ELECTRON_ORIGIN.into(),
+                    expected_generation: endpoint.generation.clone(),
+                },
+            )
             .unwrap()
             .ticket
     };
@@ -2303,7 +2341,7 @@ async fn loopback_pending_cloud_open_does_not_block_status_and_cancels_upstream_
         .run_until(async {
             let fixture = Fixture::start().await;
             let client = fixture.client().await;
-            let (_,_,source,alias)=gui_project(&fixture).await;
+            let (_,_,source,alias)=project_inputs(&fixture).await;
             // 模拟远端 Cloud WS：收到 initialize 后故意挂起不回复，验证 Host 不阻塞 host.status 且取消时立刻关闭上游连接。
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -2696,7 +2734,7 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         assert!(host.runtime_control(install,unix,None).is_err());
         let key = browser_key();
         approve_browser(&fixture,&key).await;
-        for ticket in [cli.web_ticket(&host.loopback.endpoint().unwrap().origin).await.unwrap(),browser_ticket(&fixture,&key).await] {
+        for ticket in [fixture.local_ticket(&host.loopback.endpoint().unwrap().origin).unwrap(),browser_ticket(&fixture,&key).await] {
             let mut other = connect(&ticket,&ticket.origin).await;
             let mut request = hello(&ticket);
             request["params"]["capabilities"]=json!(["gui-read-v1","gui-write-v1","browserRuntimeV1"]);
@@ -2713,6 +2751,11 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         write(&mut socket,status.clone()).await;
         let before=read(&mut socket).await;
         assert_eq!(before["result"]["canPrefetch"],true);
+        let (mut parent,nonce)=v2_parent(host).await;
+        let ticket=v2_call(&mut parent,host,"web.ticket",json!({"origin":NSH_ORIGIN,"ownerNonce":nonce})).await;
+        let mut native=browser_socket(&serde_json::from_value(ticket["result"].clone()).unwrap()).await;
+        write(&mut native,status.clone()).await;
+        assert_eq!(read(&mut native).await["result"]["canPrefetch"],true);
         let root=host.home.join("runtime/browser/darwin-arm64");
         for dir in root.ancestors().take(3).collect::<Vec<_>>().into_iter().rev(){storage::private_dir(dir).unwrap();}
         let lock = std::fs::File::create(root.join(format!(".{}.install",before["result"]["digest"].as_str().unwrap()))).unwrap();
@@ -2725,6 +2768,8 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         assert_eq!(progress["result"]["phase"],"installing","{progress}");
         assert_eq!(progress["result"]["operationId"],first["commandId"]);
         assert!(host.browsers().blocks_idle_stop());
+        write(&mut native,call(install,background.clone())).await;
+        assert_eq!(read(&mut native).await["result"]["operationId"],first["commandId"]);
         let manual=call(install,json!({"userIntent":true}));
         write(&mut socket,manual.clone()).await;
         let attached=read(&mut socket).await;
@@ -2829,7 +2874,7 @@ async fn assert_non_desktop_denied(fixture: &Fixture, open: &Value) {
     .unwrap();
     // 非设备 HTTP 票据即使和桌面共享本机主体，也不能获得 Electron 的页面授权。
     for ticket in [
-        cli.web_ticket(&endpoint.origin).await.unwrap(),
+        fixture.local_ticket(&endpoint.origin).unwrap(),
         browser_ticket(fixture, &key).await,
     ] {
         let mut socket = browser_socket(&ticket).await;
@@ -3442,6 +3487,8 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert_non_desktop_denied(&fixture, &resize).await;
     assert_non_desktop_denied(&fixture, &pick).await;
     assert_non_desktop_denied(&fixture, &trial).await;
+    let existing: std::collections::BTreeSet<_> =
+        host.loopback.native.borrow().keys().cloned().collect();
     let mut parent = nsh_parent(host).await;
     let issued = nsh_control(
         &mut parent,
@@ -3460,7 +3507,14 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     let stream = read(&mut native).await;
     assert_eq!(stream["result"]["stream"]["codec"], "hybrid", "{stream}");
     assert_eq!(stream["result"]["stream"]["maxFps"], 60);
-    let id = host.loopback.native.borrow().keys().next().unwrap().clone();
+    let id = host
+        .loopback
+        .native
+        .borrow()
+        .keys()
+        .find(|id| !existing.contains(*id))
+        .unwrap()
+        .clone();
     let cancel = host.loopback.native.borrow()[&id].cancel.clone();
     let subscriptions = host.browsers().client(&id).unwrap().subscriptions;
     let first = tokio::time::timeout(Duration::from_secs(2), native.next())
@@ -4735,6 +4789,7 @@ async fn exercise_native_control() {
             "project",
             "areal/thread/start",
             &mut params,
+            None,
         )
         .await
         .unwrap();
@@ -4800,6 +4855,7 @@ async fn assert_chat_after_revocation(host: &Rc<Host>, parent: &str) {
         "project",
         "areal/turn/start",
         &mut params,
+        None,
     )
     .await
     .unwrap();
@@ -4842,6 +4898,7 @@ async fn native_creation_keeps_core_receipt_when_view_disconnects_during_start()
                 "project",
                 "areal/thread/start",
                 &mut params,
+                None,
             )
             .await
             .unwrap();
@@ -4875,6 +4932,7 @@ async fn native_existing_turn_releases_on_drop_and_rejection_then_desktop_binds_
                     "project",
                     "areal/turn/start",
                     &mut params,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -5022,7 +5080,7 @@ async fn native_nsh_parent_revokes_active_and_unused_tickets() {
         let f=Fixture::start().await;
         let host=&f.host;
         let args=json!({"expectedGeneration":host.identity.generation});
-        assert!(f.client().await.web_ticket(NSH_ORIGIN).await.is_err());
+        assert!(f.local_ticket(NSH_ORIGIN).is_err());
         for explicit in [true,false] {
             let mut parent=nsh_parent(host).await;
             let mut unrelated=nsh_parent(host).await;
@@ -5040,7 +5098,7 @@ async fn native_nsh_parent_revokes_active_and_unused_tickets() {
             let id=host.loopback.native.borrow().keys().next().unwrap().clone();
             let desktop=host.browsers().client(&id).unwrap().desktop.unwrap();
             assert!(desktop.bound(host,&id));
-            assert!(!desktop.electron(host));
+            assert!(!desktop.local_desktop(host));
             assert!(!desktop.bound(host,"wrong"));
             assert!(nsh_control(&mut unrelated,"web.nativeNshRevoke",args.clone()).await["result"].is_object());
             assert!(desktop.current(host));
@@ -5169,3 +5227,160 @@ async fn create_capability_rejection_requires_an_absent_original_command() {
 
 #[path = "window_terminal_tests.rs"]
 mod window_terminal_tests;
+
+type Control = tokio::io::BufReader<tokio::net::UnixStream>;
+async fn v2_parent(host: &Host) -> (Control, String) {
+    let mut socket = Control::new(
+        tokio::net::UnixStream::connect(&host.identity.socket_path)
+            .await
+            .unwrap(),
+    );
+    let response = nsh_control(
+        &mut socket,
+        "hello",
+        json!({"protocolVersions":[1],"capabilities":["nativeDesktopV2"],"authToken":host.token}),
+    )
+    .await;
+    for cap in ["nativeDesktopV2", "surfaceV2", "localDesktop"] {
+        assert!(
+            response["result"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(cap))
+        );
+    }
+    (
+        socket,
+        response["result"]["ownerNonce"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    )
+}
+async fn v2_call(socket: &mut Control, host: &Host, method: &str, mut params: Value) -> Value {
+    params["expectedGeneration"] = json!(host.identity.generation);
+    nsh_control(socket, method, params).await
+}
+async fn v2_event(socket: &mut Control) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), wire::read(socket))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_fanout_resync_notices_and_reconnect() {
+    tokio::task::LocalSet::new().run_until(async{
+        let f=Fixture::start().await;
+        let host=&f.host;
+        let (mut a,_)=v2_parent(host).await;
+        let (mut b,_)=v2_parent(host).await;
+        let (mut writer,_)=v2_parent(host).await;
+        let read="host.shellSettings.read";
+        let initial=v2_call(&mut a,host,read,json!({})).await;
+        assert_eq!(initial["result"]["hardwareAcceleration"],true,"{initial}");
+        assert_eq!(v2_call(&mut b,host,read,json!({})).await,initial);
+        let mut revision=initial["result"]["revision"].as_u64().unwrap();
+        for (key,value) in [("hardwareAcceleration",json!(false)),("httpProxy",json!("http://127.0.0.1:8888"))] {
+            let result=v2_call(&mut writer,host,"library.command",json!({"operation":"settings","commandId":uuid::Uuid::new_v4(),"key":key,"value":value})).await;
+            assert!(result["result"].is_object(),"{result}");
+            let event=v2_event(&mut a).await;
+            assert_eq!(event,v2_event(&mut b).await);
+            revision+=1;
+            assert_eq!(event["method"],"host.shellSettings.changed");
+            assert_eq!(event["params"]["revision"],revision);
+            assert_eq!(event["params"]["hardwareAcceleration"],false);
+            if key=="httpProxy" {assert!(event["params"]["networkSettings"]["httpProxy"].as_str().unwrap().contains("8888"));}
+        }
+        register_runtime_project(host);
+        let notify=||host.schedules.connections.frontend_notice(host,"project",&json!({"method":"areal/owner/invalidated","params":{"generation":"g","sequence":1,"changedTasks":[],"changedThreads":[],"facts":[{"kind":"taskCompleted","taskId":"task","runId":"run","objectivePreview":"done"}]}}));
+        notify();
+        let event=v2_event(&mut a).await;
+        assert_eq!(event,v2_event(&mut b).await);
+        assert_eq!(event["method"],"host.notice");
+        assert_eq!(event["params"]["notice"]["taskId"],"task");
+        for _ in 0..70 {notify();}
+        let event=v2_event(&mut a).await;
+        assert_eq!(event["params"]["resync"],true);
+        assert_eq!(event["params"]["revision"],revision);
+        drop(b);
+        let (mut c,_)=v2_parent(host).await;
+        assert_eq!(v2_call(&mut c,host,read,json!({})).await["result"]["revision"],revision);
+        let changed=v2_call(&mut writer,host,"library.command",json!({"operation":"settings","commandId":uuid::Uuid::new_v4(),"key":"hardwareAcceleration","value":false})).await;
+        assert!(changed["result"].is_object(),"{changed}");
+        let saved:Value=storage::read(&host.home.join("workbench/native/library.json")).unwrap();
+        assert_eq!(saved["settings"]["hardwareAcceleration"],false);
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_v2_authorization_overlay_and_disconnect() {
+    tokio::task::LocalSet::new().run_until(async{
+        let f=Fixture::start().await;
+        let host=&f.host;
+        let mut bad=Control::new(tokio::net::UnixStream::connect(&host.identity.socket_path).await.unwrap());
+        wire::write(bad.get_mut(),&json!({"version":1,"id":"unauthorized","method":"hello","params":{"authToken":"incorrect","capabilities":["nativeDesktopV2"],"protocolVersions":[1]}})).await.unwrap();
+        assert!(wire::read(&mut bad).await.unwrap().is_none());
+        assert!(super::super::authorize_uid(unsafe{libc::geteuid()}.wrapping_add(1)).is_err());
+        let (mut a,nonce)=v2_parent(host).await;
+        let (mut b,other)=v2_parent(host).await;
+        assert!(nsh_control(&mut a,"host.shellSettings.read",json!({"expectedGeneration":"old"})).await["error"].is_object());
+        for method in ["providers.revealKey","web.ticket","lifecycle.read"]{
+            assert_eq!(v2_call(&mut a,host,method,json!({"ownerNonce":other})).await["error"]["code"],"FORBIDDEN");
+        }
+        let snapshot=v2_call(&mut a,host,"lifecycle.read",json!({"ownerNonce":nonce,"operation":"snapshot"})).await;
+        assert!(snapshot["result"]["desktopGeneration"].is_string(),"{snapshot}");
+        let unrelated=v2_call(&mut b,host,"lifecycle.read",json!({"ownerNonce":other,"operation":"read","desktopGeneration":snapshot["result"]["desktopGeneration"],"requestId":uuid::Uuid::new_v4()})).await;
+        assert_eq!(unrelated["error"]["code"],"FORBIDDEN");
+        std::fs::write(host.home.join("config.toml"),r#"schema_version=1
+[model]
+catalog_version=1
+provider="ordinary"
+name="fixture"
+[model.providers.ordinary]
+name="ordinary"
+endpoint="http://127.0.0.1:1/v1/chat/completions"
+protocol="chat-completions"
+api_key_env="FIXTURE_MODEL_API_KEY"
+models=[{id="fixture",enabled=true}]
+[trajectory]
+headers_env="FIXTURE_FEEDBACK_HEADERS"
+"#).unwrap();
+        let names=v2_call(&mut a,host,"host.sessionEnv.names",json!({})).await;
+        assert_eq!(names["result"]["names"],json!(["FIXTURE_FEEDBACK_HEADERS","FIXTURE_MODEL_API_KEY"]),"{names}");
+        let replace="host.sessionEnv.replace";
+        for name in ["AREAL_CREDENTIAL_saved","HOME","UNDECLARED"]{
+            assert_eq!(v2_call(&mut a,host,replace,json!({"credentials":{(name):"forbidden"}})).await["error"]["code"],"INVALID_PARAMS");
+        }
+        let env=json!({"credentials":{"FIXTURE_MODEL_API_KEY":"isolated-session-secret","FIXTURE_FEEDBACK_HEADERS":"session-headers"}});
+        assert_eq!(v2_call(&mut a,host,replace,env).await["result"]["accepted"],true);
+        let second=json!({"credentials":{"FIXTURE_MODEL_API_KEY":"second-parent-secret"}});
+        assert_eq!(v2_call(&mut b,host,replace,second).await["result"]["accepted"],true);
+        let wb=&host.gateway.workbench;
+        let source=&host.identity.host_id;
+        assert_eq!(wb.environment_credentials(source)["FIXTURE_MODEL_API_KEY"],"isolated-session-secret");
+        assert_eq!(wb.environment_credentials(source)["FIXTURE_FEEDBACK_HEADERS"],"session-headers");
+        assert!(wb.environment_credentials("other").is_empty());
+        let stale=v2_call(&mut a,host,"providers.revealKey",json!({"ownerNonce":nonce,"id":"ordinary","expectedRevision":"stale"})).await;
+        assert_eq!(stale["error"]["code"],"TARGET_CHANGED","{stale}");
+        drop(a);
+        tokio::time::timeout(Duration::from_secs(2),async{while wb.desktop.parent(&nonce){tokio::task::yield_now().await;}}).await.unwrap();
+        assert_eq!(wb.environment_credentials(source),std::collections::BTreeMap::from([("FIXTURE_MODEL_API_KEY".into(),"second-parent-secret".into())]));
+        drop(b);
+        tokio::time::timeout(Duration::from_secs(2),async{while wb.desktop.parent(&other){tokio::task::yield_now().await;}}).await.unwrap();
+        assert!(wb.environment_credentials(source).is_empty());
+        fn check(path:&Path){
+            for entry in std::fs::read_dir(path).unwrap(){
+                let path=entry.unwrap().path();
+                if path.is_dir(){check(&path);}else if path.is_file(){
+                    let data=std::fs::read(path).unwrap();
+                    for secret in ["isolated-session-secret","session-headers","second-parent-secret"]{
+                        assert!(!data.windows(secret.len()).any(|v| v==secret.as_bytes()));
+                    }
+                }
+            }
+        }
+        check(&host.home);
+    }).await;
+}

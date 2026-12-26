@@ -221,62 +221,107 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
   assert.equal((await f.client.stopState()).state, "attachable");
 });
 
-test("fresh profiles retain separate sources and project bindings across Host restart", async (t) => {
-  const f = await fixture(t);
-  const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
-  const sessions = ["first", "second"].map(
-    (name) =>
-      new GuiSourceSession({
-        binary,
-        home: f.home,
-        singletonHeld: true,
-        source: {
-          profile: join(f.home, name, "profile"),
-          coreHome: join(f.home, name, "core"),
-          legacyServiceHome: f.home,
-        },
-      }),
-  );
-  t.after(() => sessions.forEach((session) => session.close()));
-  for (const session of sessions) {
-    await session.publish();
-    assert.equal(session.state.migrationId, undefined);
-    const id = requestIdFor("gui.registerSource:" + JSON.stringify(session.source));
-    const registered = await session.client.request("gui.registerSource", {
-      requestId: id,
-      expectedGeneration: session.client.generation,
-      source: session.source,
-    });
-    assert.equal(registered.sourceId, session.sourceId);
-    assert.equal((await session.client.operation(id)).operation.method, "gui.registerSource");
+test("lost native write response recovers the original command without replay", async (t) => {
+  const { connectNativeParent } = require("../app/src/core/generated/native-parent.cjs");
+  const { home } = await fixture(t);
+  const profile = join(home, "electron");
+  const workspace = join(home, "workspace");
+  await mkdir(profile, { mode: 0o700 });
+  await mkdir(workspace);
+  const client = new HostClient({ nativeDesktop: true });
+  await client.connect(home);
+  const parent = await connectNativeParent({
+    client,
+    profile,
+    onClosed() {},
+    onNetworkSettings() {},
+  });
+  t.after(() => parent.close());
+  const commandId = randomUUID();
+  let submissions = 0;
+  const request = client.request.bind(client);
+  client.request = async (method, params) => {
+    assert.equal(method, "worktree.project.add");
+    assert.equal(params.commandId, commandId);
+    submissions++;
+    const original = await request(method, params);
+    assert.ok(original.receipt.projectId);
+    client.close();
+    throw new Error("lost response after commit");
+  };
+  const recovered = await parent.call("worktree.project.add", {
+    root: workspace,
+    requestId: commandId,
+  });
+  assert.equal(submissions, 1);
+  const observer = new HostClient();
+  try {
+    await observer.connect(home);
+    assert.deepEqual(
+      (await observer.listProjects()).projects.map((p) => p.projectId),
+      [recovered.projectId],
+    );
+  } finally {
+    observer.close();
   }
-  const [first, second] = sessions;
-  const ids = sessions.map((session) => session.sourceId);
-  assert.notEqual(ids[0], ids[1]);
-  const alias = "a".repeat(24);
+});
+
+test("independent desktop parents share canonical projects and durable receipts across restarts", async (t) => {
+  const f = await fixture(t);
   const workspace = join(f.home, "workspace");
   await mkdir(workspace);
-  await first.client.registerProject(randomUUID(), {
-    projectId: alias,
-    workspace,
-    dataDir: join(first.source.coreHome, alias, "state"),
-    source: { kind: "gui", profile: first.source.profile, legacyProjectId: alias },
-    defaultBinding: true,
+  const parents = await Promise.all(
+    [0, 1].map(async () => {
+      const client = new HostClient({ nativeDesktop: true });
+      await client.connect(f.home);
+      t.after(() => client.close());
+      return client;
+    }),
+  );
+  const [first, second] = parents;
+  assert.notEqual(first.hello.ownerNonce, second.hello.ownerNonce);
+  const snapshot = (client) =>
+    client.request("host.shellSettings.read", { expectedGeneration: client.generation });
+  const owner = (await snapshot(first)).sourceId;
+  assert.equal((await snapshot(second)).sourceId, owner);
+  const commandId = randomUUID();
+  const added = await first.request("worktree.project.add", {
+    commandId,
+    root: workspace,
+    expectedGeneration: first.generation,
   });
-  assert.equal((await first.client.sourceState(first.source)).bindings[0].projectId, alias);
-  assert.deepEqual((await second.client.sourceState(second.source)).bindings, []);
-  const stop = await first.client.stop(randomUUID(), first.client.generation, "cancel");
-  assert.equal(stop.state, "completed");
-  sessions.forEach((session) => session.close());
+  const { projectId } = added.receipt;
+  assert.equal(
+    (
+      await second.request("workspace.resolve", {
+        projectId,
+        expectedGeneration: second.generation,
+      })
+    ).root,
+    workspace,
+  );
+  await assert.rejects(
+    second.request("web.ticket", {
+      ownerNonce: first.hello.ownerNonce,
+      origin: "areal-ui://app",
+      expectedGeneration: second.generation,
+    }),
+    { code: "FORBIDDEN" },
+  );
+  second.close();
+  assert.equal((await first.stop(randomUUID(), first.generation, "cancel")).state, "completed");
+  first.close();
   await waitFor(() => !alive(f.original.pid), "original Host survived stop");
-  for (const [index, session] of sessions.entries()) {
-    await session.publish();
-    assert.equal(session.sourceId, ids[index]);
-    assert.deepEqual(
-      session.state.bindings.map((binding) => binding.projectId),
-      index === 0 ? [alias] : [],
-    );
-  }
+  await second.connectOrStart(f.home, binary);
+  assert.equal((await snapshot(second)).sourceId, owner);
+  assert.deepEqual(
+    await second.request("native.receipt", { commandId, expectedGeneration: second.generation }),
+    added,
+  );
+  assert.deepEqual(
+    (await second.listProjects()).projects.map((row) => row.projectId),
+    [projectId],
+  );
 });
 
 test("Host discovery rejects loose, oversized, linked and FIFO descriptors", async (t) => {
@@ -285,7 +330,7 @@ test("Host discovery rejects loose, oversized, linked and FIFO descriptors", asy
   const dir = join(home, "host");
   await fs.mkdir(dir, { mode: 0o700 });
   t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const file = join(dir, "host.json");
+  const file = join(dir, "auth-binding.json");
   const client = new HostClient();
   await assert.rejects(client.connect(home), { code: "ENOENT" });
   await writeFile(file, "{}", { mode: 0o644 });
@@ -357,7 +402,10 @@ test("old desktop owner retains its fd 3 contract after a new desktop attaches",
     await done;
     await rm(home, { recursive: true, force: true });
   });
-  await waitFor(() => require("node:fs").existsSync(join(home, "host/host.json")), "owner failed");
+  await waitFor(
+    () => require("node:fs").existsSync(join(home, "host/auth-binding.json")),
+    "owner failed",
+  );
   const owner = new DesktopHostOwner();
   await owner.connect(client, home, binary);
   assert.equal(owner.target.appRunId, id);
@@ -450,7 +498,7 @@ async function spawnedHost(t) {
     await rm(home, { recursive: true, force: true });
   });
   await waitFor(
-    () => require("node:fs").existsSync(join(home, "host/host.json")),
+    () => require("node:fs").existsSync(join(home, "host/auth-binding.json")),
     "Host did not start",
     15000,
   );
@@ -502,50 +550,27 @@ test("loopback serves a complete response after keep-alive idle time", async (t)
 
 test("project Core restart revokes the old lease and admits the successor", async (t) => {
   const { projectCoreRestart } = require("./support/lifecycle-fault-matrix.mts");
-  const { GuiSourceSession } = require("@areal/client/desktop-source");
-  const { home, client } = await fixture(t);
-  const source = {
-    profile: join(home, "profile"),
-    coreHome: join(home, "core"),
-    legacyServiceHome: home,
-  };
-  const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
+  const { connect } = await import("../../../scripts/core-ws-client.mjs");
+  const { home } = await fixture(t);
+  const client = new HostClient({ nativeDesktop: true });
   const workspace = join(home, "workspace");
-  const user = join(home, "user");
   await mkdir(workspace);
   await client.connect(home);
+  const sessions = new Map();
   try {
-    await owner.publish();
-    const { options } = await owner.prepareNative(
-      {
-        binary,
-        home: source.coreHome,
-        guiProfile: source.profile,
-        hostHome: home,
-        harnessHome: home,
-        userHome: user,
-        configHome: user,
-      },
-      {},
-    );
-    const { sourceId } = owner;
-    owner.client.desktopCoreEvent = () => {};
-    const { attachmentId } = await owner.client.request("desktop.core.subscribe", {
-      sourceId,
-      options,
+    const {
+      receipt: { projectId },
+    } = await client.request("worktree.project.add", {
+      root: workspace,
+      commandId: randomUUID(),
+      expectedGeneration: client.generation,
     });
-    const call = (call, params) =>
-      client.request("desktop.core.call", { attachmentId, call, params });
-    await call("worktree.project.add", { root: workspace });
-    const { projectId } = (await client.status()).projects.find(
-      ({ registration }) => registration.workspace === workspace,
-    ).registration;
     let service = (await client.ensureProject(randomUUID(), projectId)).service;
     await projectCoreRestart(
       async () => {
-        const { coreGeneration, lease } = await call("core.attach", { sourceId, projectId });
-        assert.equal(coreGeneration, service.generation);
-        return { projectId, generation: coreGeneration, lease };
+        const session = await connect(service.endpoint, service.authFile);
+        sessions.set(session.socket, session);
+        return { projectId, generation: service.generation, lease: session.socket };
       },
       async () => {
         const stopped = await client.stopProject(
@@ -558,22 +583,14 @@ test("project Core restart revokes the old lease and admits the successor", asyn
         service = (await client.ensureProject(randomUUID(), projectId)).service;
       },
       async (lease) => {
-        try {
-          await call("core.request", {
-            sourceId,
-            projectId,
-            lease,
-            method: "areal/server/status",
-            params: {},
-          });
-          return true;
-        } catch (error) {
-          if (error.code === "scheduleHostUnavailable") return false;
-          throw error;
-        }
+        const session = sessions.get(lease);
+        if (session.socket.readyState === session.socket.CLOSED) return false;
+        await session.call("areal/server/status");
+        return true;
       },
     );
   } finally {
-    owner.close();
+    for (const session of sessions.values()) await session.close();
+    client.close();
   }
 });

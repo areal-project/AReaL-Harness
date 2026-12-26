@@ -1,4 +1,4 @@
-//! GUI 首次登记沿 Host 的既有启动输入与资源物化器准备，不启动 Node 或 Core。
+//! 所有客户端沿 Host 的启动输入与资源物化器准备。显式外部配置和已有授权保持隔离。
 use super::{Host, library_store, workbench_route, workbench_utility};
 use crate::{
     LaunchInputs, ProjectRegistration, ProjectSource, SchedulePreparation, builtin_skills, launch,
@@ -14,6 +14,45 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
+
+pub(super) fn default_source(host: &Host) -> Result<String> {
+    if let Some(id) = host.registry.native_owner()? {
+        return Ok(id);
+    }
+    let sources = host.registry.power_sources()?;
+    ensure!(sources.len() == 1, "RESOURCE_UNAVAILABLE");
+    sources.into_keys().next().context("RESOURCE_UNAVAILABLE")
+}
+pub(super) fn directory(host: &Host, project: &str) -> PathBuf {
+    host.home
+        .join("projects")
+        .join(storage::digest(project.as_bytes()))
+}
+fn local_directory(
+    host: &Host,
+    project: &ProjectRegistration,
+    home: &Path,
+    alias: &str,
+) -> PathBuf {
+    if matches!(project.source, ProjectSource::Cli) || host.home.join("workbench/native") == home {
+        directory(host, &project.project_id)
+    } else {
+        home.join(alias)
+    }
+}
+
+pub(super) fn resource_scope(
+    host: &Host,
+    project: &ProjectRegistration,
+    home: &Path,
+    alias: &str,
+) -> String {
+    if matches!(project.source, ProjectSource::Cli) || home == host.home.join("workbench/native") {
+        storage::digest(project.project_id.as_bytes())
+    } else {
+        alias.into()
+    }
+}
 
 fn launch_path(host: &Host, project: &ProjectRegistration) -> PathBuf {
     host.home
@@ -34,7 +73,7 @@ pub(super) async fn initialize(
     if storage::read_optional::<LaunchInputs>(&path)?.is_some() {
         return Ok(());
     }
-    let options = initial_options(host, source).await?;
+    let options = options(host, source)?;
     let inputs = prepare(host, source, project, &options).await?;
     ensure!(self::options(host, source)? == options, "RESYNC_REQUIRED");
     launch::write_initial(&host.home, project, &inputs)
@@ -44,17 +83,14 @@ pub(super) async fn missing_inputs(
     host: &Host,
     project: &ProjectRegistration,
 ) -> Result<LaunchInputs> {
-    if !matches!(project.source, ProjectSource::Gui { .. }) {
-        return Err(crate::wire::error(
-            "configurationConflict",
-            "first activation requires launchInputs",
-        ));
-    }
-    let source = host
-        .registry
-        .credential_source(project)?
-        .context("GUI_SOURCE_PENDING")?;
-    let original = initial_options(host, &source).await?;
+    let source = if matches!(project.source, ProjectSource::Cli) {
+        default_source(host)?
+    } else {
+        host.registry
+            .credential_source(project)?
+            .context("RESOURCE_UNAVAILABLE")?
+    };
+    let original = options(host, &source)?;
     let prepared = prepare(host, &source, project, &original).await?;
     ensure!(options(host, &source)? == original, "RESYNC_REQUIRED");
     Ok(prepared)
@@ -69,6 +105,42 @@ pub(super) async fn recover_schedule_preparation(
     stopped: bool,
     using_saved_inputs: bool,
 ) -> Result<()> {
+    if matches!(project.source, ProjectSource::Cli) || host.registry.native_owner()?.is_some() {
+        if !host.uses_shared_host_config(inputs)
+            || inputs.options.history_only
+            || !stopped
+            || host.schedules.suppressed(&project.project_id)
+            || host.schedules.import_blocked(&project.project_id)
+        {
+            return Ok(());
+        }
+        let source = default_source(host)?;
+        let original = options(host, &source)?;
+        let candidate = prepare(host, &source, project, &original).await?;
+        ensure!(
+            options(host, &source)? == original && !candidate.options.history_only,
+            "RESYNC_REQUIRED"
+        );
+        host.admission()?;
+        if inputs.deployment_path.is_none() && inputs.options.desktop_config.is_none() {
+            inputs.schedule_preparation = candidate.schedule_preparation;
+            inputs.deployment_path = candidate.deployment_path;
+            inputs.options.desktop_config = inputs.deployment_path.clone();
+        }
+        if inputs.options.scratch.is_none() {
+            inputs.options.scratch = candidate.options.scratch;
+        }
+        for (name, value) in candidate.environment {
+            if areal_config::TLS_ENV_VARS.contains(&name.as_str())
+                || areal_config::PROXY_ENV_VARS.contains(&name.as_str())
+                || (name == "AREAL_HARNESS_TOOL_EXTENSIONS"
+                    && !inputs.environment.contains_key(&name))
+            {
+                inputs.environment.insert(name, value);
+            }
+        }
+        return Ok(());
+    }
     let ProjectSource::Gui { profile, .. } = &project.source else {
         return Ok(());
     };
@@ -207,51 +279,38 @@ pub(super) async fn recover_schedule_preparation(
 }
 
 pub(super) fn options(host: &Host, source: &str) -> Result<Value> {
-    host.schedules
-        .connections
-        .frontend_launch_options(source)
-        .map(Ok)
-        .unwrap_or_else(|| {
-            host.gateway.workbench.restore_source(host)?;
-            host.gateway.workbench.utility_options(source)
-        })
-}
-
-async fn initial_options(host: &Host, source: &str) -> Result<Value> {
-    let mut changes = host.changes.subscribe();
-    // 来源可先于Main附件公开；首次启动等待同来源的配置事件，不扩大到其它后台。
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
-        loop {
-            host.admission()?;
-            host.registry.source_profile(source)?;
-            if let Ok(options) = options(host, source) {
-                return Ok::<_, anyhow::Error>(options);
+    if host.registry.native_owner()?.as_deref() == Some(source) {
+        let mut options = json!({"home":host.home.join("workbench/native"),"configHome":host.home,"desktopProcesses":true});
+        for (key, name) in [
+            ("configHome", "AREAL_CORE_CONFIG_HOME"),
+            ("userHome", "AREAL_CORE_USER_HOME"),
+            ("config", "AREAL_HARNESS_CONFIG"),
+            ("config", "AREAL_CORE_CONFIG"),
+            ("toolExtensions", "AREAL_HARNESS_TOOL_EXTENSIONS"),
+            ("desktopConfig", "AREAL_CORE_DESKTOP_CONFIG"),
+            ("sandboxProfile", "AREAL_CORE_SANDBOX_PROFILE"),
+            ("workgroupPolicy", "AREAL_CORE_WORKGROUP_POLICY"),
+            ("workgroupToolchain", "AREAL_CORE_WORKGROUP_TOOLCHAIN"),
+        ] {
+            if let Ok(value) = std::env::var(name)
+                && !value.is_empty()
+            {
+                options[key] = json!(value);
             }
-            changes.changed().await.context("GUI_SOURCE_PENDING")?;
         }
-    })
-    .await
-    .map_err(|_| crate::wire::error("GUI_SOURCE_PENDING", "原生启动配置尚未就绪"))?
+        return Ok(options);
+    }
+    host.gateway.workbench.restore_source(host)?;
+    host.gateway.workbench.utility_options(source)
 }
 
-pub(super) fn managed(host: &Host, options: &Value) -> Result<bool> {
+pub(super) fn managed(_host: &Host, options: &Value) -> Result<bool> {
     let Some(path) = options["desktopConfig"].as_str() else {
         return Ok(true);
     };
     let requested = Path::new(path);
     ensure!(requested.is_absolute(), "INVALID_PARAMS");
-    let source = host
-        .bin
-        .join("../../clients/gui/packages/workbench/assets/desktop-profile.json")
-        .canonicalize()
-        .ok();
-    let packaged = host
-        .bin
-        .join("../../app.asar")
-        .canonicalize()
-        .ok()
-        .map(|path| path.join("node_modules/@areal/workbench/assets/desktop-profile.json"));
-    Ok(source.as_deref() == Some(requested) || packaged.as_deref() == Some(requested))
+    Ok(requested == Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/desktop-profile.json"))
 }
 
 /// 工作树复制资源到自身路径；技能按内容寻址版本身份、钩子与证书按内容比较。
@@ -264,10 +323,28 @@ pub(super) async fn refresh_inputs(
     host: &Host,
     project: &ProjectRegistration,
 ) -> Result<Option<LaunchInputs>> {
-    if !matches!(project.source, ProjectSource::Gui { .. }) {
-        return Ok(None);
-    }
     let saved: Option<LaunchInputs> = storage::read_optional(&launch_path(host, project))?;
+    if !matches!(project.source, ProjectSource::Gui { .. }) {
+        // 复用 CLI 原请求的权限、工作目录和外部配置，只刷新由 Host 管理的共享资源。
+        let Some(mut candidate) = saved else {
+            return Ok(None);
+        };
+        if !matches!(project.source, ProjectSource::Cli)
+            || !host.uses_shared_host_config(&candidate)
+            || !matches!(
+                candidate.schedule_preparation,
+                Some(SchedulePreparation::Managed { .. })
+            )
+        {
+            return Ok(None);
+        }
+        refresh_saved_configuration(host, project, &mut candidate).await?;
+        let path =
+            schedule_resources::materialize(&host.home, project, &candidate)?.deployment_path;
+        candidate.options.desktop_config = Some(path.clone());
+        candidate.deployment_path = Some(path);
+        return Ok(Some(candidate));
+    }
     if saved
         .as_ref()
         .is_some_and(|input| input.schedule_preparation.is_none())
@@ -277,7 +354,7 @@ pub(super) async fn refresh_inputs(
     let source = host
         .registry
         .credential_source(project)?
-        .context("GUI_SOURCE_PENDING")?;
+        .context("RESOURCE_UNAVAILABLE")?;
     let options = self::options(host, &source)?;
     let mut candidate = prepare(host, &source, project, &options).await?;
     if matches!(
@@ -407,18 +484,19 @@ pub(super) async fn refresh_saved_configuration(
     project: &ProjectRegistration,
     inputs: &mut LaunchInputs,
 ) -> Result<()> {
-    if !matches!(project.source, ProjectSource::Gui { .. }) || inputs.schedule_preparation.is_none()
-    {
+    if inputs.schedule_preparation.is_none() {
         return Ok(());
     }
-    let source = host
+    let Some(source) = host
         .registry
-        .credential_source(project)?
-        .context("GUI_SOURCE_PENDING")?;
+        .shared_credential_source(project, host.uses_shared_host_config(inputs))?
+    else {
+        return Ok(());
+    };
     let options = self::options(host, &source)?;
     let home = library_store::source_home(host, &source)?;
     let alias = workbench_route::backend_project_alias(host, &source, &project.project_id)?;
-    let directory = home.join(alias);
+    let directory = local_directory(host, project, &home, &alias);
     storage::private_dir(&directory)?;
     // 唤醒已停止的存量 GUI 项目时同步刷新宿主非机密运行环境与 SSH_AUTH_SOCK，避免停留在旧会话或重启前的过期路径。
     refresh_host_environment(&mut inputs.environment, std::env::vars());
@@ -463,7 +541,7 @@ fn managed_preparation(home: &Path, alias: &str, options: &Value) -> Result<Sche
 
 fn builtin_profile() -> Result<Value> {
     Ok(serde_json::from_str(include_str!(
-        "../../../clients/gui/packages/workbench/assets/desktop-profile.json"
+        "../assets/desktop-profile.json"
     ))?)
 }
 
@@ -475,7 +553,7 @@ async fn prepare(
 ) -> Result<LaunchInputs> {
     let home = library_store::source_home(host, source)?;
     let alias = workbench_route::backend_project_alias(host, source, &project.project_id)?;
-    let directory = home.join(&alias);
+    let directory = local_directory(host, project, &home, &alias);
     storage::private_dir(&directory)?;
     let scratch = directory.join("scratch");
     storage::private_dir(&scratch)?;
@@ -523,8 +601,9 @@ async fn prepare(
     }
     prepare_tool_extensions(&home, &directory, options, &mut args, &mut environment)?;
     let is_managed = managed(host, options)?;
+    let scope = resource_scope(host, project, &home, &alias);
     let preparation = if is_managed {
-        managed_preparation(&home, &alias, options)?
+        managed_preparation(&home, &scope, options)?
     } else {
         SchedulePreparation::External {
             default_profile: options.get("defaultProfile").cloned(),
@@ -566,7 +645,7 @@ async fn prepare(
                 .context("external deployment missing");
         }
         let builtin = builtin_skills::materialize(&home)?;
-        let seed = home.join(format!("{alias}-desktop.json"));
+        let seed = home.join(format!("{scope}-desktop.json"));
         if !seed.try_exists()? {
             let mut value = builtin_profile()?;
             value["skills"] = json!([{"id":builtin_skills::ID,"revision":builtin.revision,"root":builtin.root,"metadata":{"name":builtin.metadata.name,"description":builtin.metadata.description}}]);

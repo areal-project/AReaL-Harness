@@ -24,7 +24,7 @@ import { withSmokeDeadline } from "./smoke-deadline.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
-const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
+const { HostClient } = require("@areal/client/node");
 const { values } = parseArgs({
   options: {
     source: { type: "string" },
@@ -131,31 +131,27 @@ async function stateEntries(root, relative) {
   return (await readdir(join(root, relative))).sort();
 }
 
-// 这是全新隔离项目的历史读取夹具，不声称验证旧后台的迁移或清理。
+// 先登记全新外部 Store，再安装空闲历史副本，不覆盖 Host 已经打开的文件。
 async function prepareHistorySource(owner, projects) {
-  const coreHome = owner.source.coreHome;
+  const { coreHome, profile } = owner.source;
   const staged = coreHome + "-history-staging";
   await rename(coreHome, staged);
   await mkdir(coreHome, { mode: 0o700 });
-  await owner.publish();
+  await mkdir(profile, { mode: 0o700, recursive: true });
+  await mkdir(owner.home, { mode: 0o700, recursive: true });
+  await owner.client.connectOrStart(owner.home, owner.binary);
   for (const project of projects) {
     const dataDir = join(coreHome, project.id, "state");
-    const projectId = requestIdFor(`${owner.sourceId}:${project.id}`);
-    const { projects: registered } = await owner.client.listProjects();
+    const { projects: known } = await owner.client.listProjects();
     const receipt = await owner.client.registerProject(randomUUID(), {
-      projectId,
+      projectId: project.id,
       workspace: project.root,
+      source: { kind: "cli" },
       dataDir,
-      source: { kind: "gui", profile: owner.source.profile, legacyProjectId: project.id },
-      defaultBinding: !registered.some(
-        (item) => item.workspace === project.root && item.defaultBinding,
-      ),
+      defaultBinding: !known.some((row) => row.workspace === project.root && row.defaultBinding),
     });
-    assert.equal(receipt.registration.projectId, projectId);
-    const state = await owner.client.sourceState(owner.source);
-    const binding = state.bindings.find((entry) => entry.alias.legacyProjectId === project.id);
-    assert.equal(binding?.projectId, projectId);
-    assert.equal(binding.dataDir, dataDir);
+    assert.equal(receipt.registration.projectId, project.id);
+    assert.equal(receipt.registration.dataDir, dataDir);
     // V2 登记已固定两个锁的 inode。仅允许复制无租约的历史，且不得覆盖登记锁。
     const locks = ["owner.lock", "service.lock"];
     for (const name of locks)
@@ -169,7 +165,7 @@ for fd in files:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     st = os.fstat(fd)
     print(st.st_dev, st.st_ino)`,
-        ...locks.map((name) => join(binding.dataDir, name)),
+        ...locks.map((name) => join(dataDir, name)),
       ]);
     const before = inspect();
     const source = join(staged, project.id, "state");
@@ -183,6 +179,17 @@ for fd in files:
     assert.deepEqual(inspect(), before);
   }
   await writeFile(join(coreHome, "projects.json"), JSON.stringify(projects), { mode: 0o600 });
+  owner.sourceId = (
+    await owner.client.request("host.shellSettings.read", {
+      expectedGeneration: owner.client.generation,
+    })
+  ).sourceId;
+  const { projects: registered } = await owner.client.listProjects();
+  for (const project of projects) {
+    const binding = registered.find((row) => row.projectId === project.id);
+    assert.equal(binding.workspace, project.root);
+    assert.equal(binding.dataDir, join(coreHome, project.id, "state"));
+  }
 }
 
 async function call(name, params) {
@@ -373,27 +380,25 @@ try {
     AREAL_HISTORY_FIXTURE_KEY: "fixture-key",
   });
   if (!executablePath) env.AREAL_CORE_BIN = binary;
-  historyOwner = new GuiSourceSession({
+  historyOwner = {
+    client: new HostClient({ nativeDesktop: true }),
     binary,
     home: env.AREAL_HARNESS_SERVICE_HOME,
-    singletonHeld: true,
     source: {
       profile: env.AREAL_GUI_USER_DATA,
       coreHome: env.AREAL_CORE_HOME,
       legacyServiceHome: env.AREAL_HARNESS_SERVICE_HOME,
     },
-  });
+  };
   await prepareHistorySource(historyOwner, isolatedProjects);
-  const setupHostPid = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-  ).pid;
+  const setupHostPid = historyOwner.client.identity.pid;
   const setupStop = await historyOwner.client.stop(
     randomUUID(),
     historyOwner.client.generation,
     "ifIdle",
   );
   assert.equal(setupStop.state, "completed", "setup Host stop is not settled");
-  historyOwner.close();
+  historyOwner.client.close();
   historyOwner = null;
   await assertApplicationStopped(binary, env, { pid: setupHostPid });
   assert.equal(await unchanged(join(scratch, "core"), copyHashes), true);
@@ -412,8 +417,8 @@ try {
     { timeout: 120000 },
   );
   hostPid = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-  ).pid;
+    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json"), "utf8"),
+  ).identity.pid;
   for (const project of isolatedProjects) {
     await call("connect", { projectId: project.id });
     // 历史视图有界缓存；逐个确认打开结果，避免后续打开淘汰已验证的会话。
@@ -832,7 +837,7 @@ try {
   } catch (error) {
     cleanup.errors.push(`Host stop: ${error.message}`);
   }
-  historyOwner?.close();
+  historyOwner?.client.close();
   // 精确 Electron 子进程退出不代表私有 Desktop/Core 已退出，仍独立核验库存。
   try {
     if (env) {

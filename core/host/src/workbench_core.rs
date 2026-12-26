@@ -764,6 +764,8 @@ impl AdmissionRpc for CommandAdmission<'_> {
                 .inspect_err(|cause| {
                     admission_diagnostic(id, method, cause);
                 })?
+        } else if let Some(page) = self.host.cold_peer_catalog(id, method, &params).await? {
+            page
         } else {
             let scope = self
                 .host
@@ -871,11 +873,6 @@ impl Connections {
 }
 
 impl Connections {
-    pub(crate) fn workbench_remote(&self, source: &str, id: &str, lease: &str) -> bool {
-        self.terminals.borrow().get(lease).is_some_and(|session| {
-            session.project_id == id && session.remote_source.as_deref() == Some(source)
-        })
-    }
     pub(crate) async fn workbench_cloud_attach(
         &self,
         host: &Rc<Host>,
@@ -904,7 +901,7 @@ impl Connections {
         params: &Value,
         owner: Option<&str>,
     ) -> Result<Value> {
-        host.registry.source_profile(source)?;
+        crate::server::library_store::source_home(host, source)?;
         let url = params["baseURL"].as_str().context("INVALID_PARAMS")?;
         let url = url::Url::parse(url)?;
         ensure!(
@@ -979,70 +976,6 @@ impl Connections {
         self.terminals.borrow_mut().insert(lease, session);
         guard.0 = None;
         Ok(result)
-    }
-}
-
-impl Connections {
-    pub(crate) async fn workbench_media(
-        &self,
-        host: &Host,
-        id: &str,
-        lease: &str,
-        params: &Value,
-    ) -> Result<Value> {
-        let session = self.workbench_session(host, id, lease)?;
-        ensure!(session.remote_source.is_none(), "FORBIDDEN");
-        let thread = params["threadId"].as_str().context("INVALID_PARAMS")?;
-        let requested = super::super::conversation_media::MediaParams {
-            view: String::new(),
-            thread_id: thread.into(),
-            subscription_id: String::new(),
-            service_generation: session.service.identity.generation.clone(),
-            source_thread_id: None,
-            turn_id: params["turnId"].as_str().context("INVALID_PARAMS")?.into(),
-            item_id: params["itemId"].as_str().context("INVALID_PARAMS")?.into(),
-            uri: params["uri"].as_str().context("INVALID_PARAMS")?.into(),
-            offset: None,
-            length: None,
-        };
-        let snapshot = session
-            .request(
-                "thread/read",
-                json!({"threadId":thread,"includeTurns":true}),
-            )
-            .await?;
-        let reference = super::super::conversation_media::snapshot_references(&snapshot)
-            .into_iter()
-            .find(|reference| reference.matches(&requested))
-            .context("RESOURCE_UNAVAILABLE")?;
-        let cache =
-            super::super::conversation_media::fetch(&session.service, thread, reference, || {
-                ensure!(session.shared_current(host), unavailable());
-                Ok(())
-            })
-            .await?;
-        let after = session
-            .request(
-                "thread/read",
-                json!({"threadId":thread,"includeTurns":true}),
-            )
-            .await?;
-        ensure!(
-            session.shared_current(host)
-                && super::super::conversation_media::snapshot_references(&after)
-                    .iter()
-                    .any(|reference| reference.matches(&requested)),
-            "RESOURCE_UNAVAILABLE"
-        );
-        let offset = params["offset"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .context("INVALID_PARAMS")?;
-        let length = params["length"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .context("INVALID_PARAMS")?;
-        cache.chunk(offset, length)
     }
 }
 

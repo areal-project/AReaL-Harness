@@ -72,7 +72,9 @@ impl NativeCoreAdapter {
                 }
             };
             let message = match code {
-                "CAPABILITY_UNAVAILABLE" => "桌面工具宿主不可用，请重新打开提供工具的桌面端",
+                "CAPABILITY_UNAVAILABLE" => {
+                    "Host 无法连接此会话所需的工具，请检查工具运行环境后重试"
+                }
                 "PROVIDER_CREDENTIAL_REQUIRED" => "模型服务凭据不可用，请检查模型服务设置后重试",
                 "EXECUTION_CONFIGURATION_UNAVAILABLE" => {
                     "历史仍可读取，请修复会话的执行配置后再发送"

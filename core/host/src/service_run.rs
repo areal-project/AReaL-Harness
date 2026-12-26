@@ -705,6 +705,11 @@ mod tests {
             std::fs::set_permissions(&next.socket_path, std::fs::Permissions::from_mode(0o600))
                 .unwrap();
             storage::write(&next.auth_file, &"test").unwrap();
+            storage::write(
+                &home.join("host/auth-binding.json"),
+                &crate::auth_binding::Binding::new(&next, &lock, "test").unwrap(),
+            )
+            .unwrap();
             let (stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
                 .await
                 .unwrap()

@@ -21,7 +21,7 @@ function configureUserData(app, env = process.env) {
 }
 /** @param {import('electron').App} app */
 function serviceHome(app) {
-  return process.env.AREAL_CORE_HOME || join(app.getPath("userData"), "areal-core");
+  return join(hostHome(app), "workbench", "native");
 }
 /** 首次启动时目录可能尚未创建，预检和后续启动必须使用同一路径。
  * @param {string} path @returns {string}
@@ -62,7 +62,6 @@ function hostHome(app) {
 function serviceOptions(app) {
   // 配置文件参与后台身份；环境变量选择也必须固定，避免新窗口复用另一份配置的后台。
   const config = process.env.AREAL_CORE_CONFIG || process.env.AREAL_HARNESS_CONFIG;
-  const bundledProfile = require("@areal/workbench/desktop-profile").profiles[0];
   const configHome = process.env.AREAL_HARNESS_HOME
     ? resolve(process.env.AREAL_HARNESS_HOME)
     : canonicalHome(resolve(defaultHostDirectory(app)));
@@ -80,21 +79,6 @@ function serviceOptions(app) {
     applicationOwner: process.env.AREAL_GUI_OWNER
       ? require("@areal/workbench/node/application-owner").parseOwner(process.env.AREAL_GUI_OWNER)
       : undefined,
-    // macOS Unix socket 长度有限，注册目录不能嵌入较长的 userData 路径。
-    harnessHome:
-      process.env.AREAL_HARNESS_SERVICE_HOME ||
-      process.env.AREAL_HARNESS_HOME ||
-      (app.isPackaged === false
-        ? configHome
-        : join(
-            app.getPath("home"),
-            ".areal",
-            "gui",
-            createHash("sha256")
-              .update(resolve(serviceHome(app)))
-              .digest("hex")
-              .slice(0, 12),
-          )),
     userHome: process.env.AREAL_CORE_USER_HOME,
     config: config ? resolve(config) : undefined,
     configHome,
@@ -102,12 +86,8 @@ function serviceOptions(app) {
     sandboxProfile: process.env.AREAL_CORE_SANDBOX_PROFILE,
     workgroupPolicy: process.env.AREAL_CORE_WORKGROUP_POLICY,
     workgroupToolchain: process.env.AREAL_CORE_WORKGROUP_TOOLCHAIN,
-    desktopConfig:
-      process.env.AREAL_CORE_DESKTOP_CONFIG || require.resolve("@areal/workbench/desktop-profile"),
+    desktopConfig: process.env.AREAL_CORE_DESKTOP_CONFIG,
     desktopProcesses: true,
-    defaultProfile: !process.env.AREAL_CORE_DESKTOP_CONFIG
-      ? { id: bundledProfile.id, revision: bundledProfile.revision }
-      : undefined,
   };
 }
 module.exports = { ...bootstrap, configureUserData, serviceHome, hostHome, serviceOptions };

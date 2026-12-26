@@ -167,7 +167,6 @@ pub(super) struct Connections {
     sessions: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     terminals: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     terminal_connecting: Cell<usize>,
-    frontends: RefCell<BTreeMap<String, workbench_frontend::Frontend>>,
     pub changed: Notify,
 }
 impl Default for Connections {
@@ -177,7 +176,6 @@ impl Default for Connections {
             sessions: RefCell::new(BTreeMap::new()),
             terminals: RefCell::new(BTreeMap::new()),
             terminal_connecting: Cell::new(0),
-            frontends: RefCell::new(BTreeMap::new()),
             changed: Notify::new(),
         }
     }
@@ -239,7 +237,8 @@ impl Connections {
             .context("RESOURCE_UNAVAILABLE")?
             .registration
             .clone();
-        let Some(candidate) = super::gui_project::refresh_inputs(host, &registration).await? else {
+        let Some(candidate) = super::project_inputs::refresh_inputs(host, &registration).await?
+        else {
             return Ok(());
         };
         let session = self
@@ -255,7 +254,7 @@ impl Connections {
         ensure!(session.shared_current(host), unavailable());
         if status["executionReady"] == true {
             let current_inputs = inputs(host, id)?;
-            if super::gui_project::same_inputs(&current_inputs, &candidate)? {
+            if super::project_inputs::same_inputs(&current_inputs, &candidate)? {
                 return Ok(());
             }
         }
@@ -290,7 +289,7 @@ impl Connections {
                     );
                     let restarted_inputs = inputs(host, id)?;
                     ensure!(
-                        super::gui_project::same_inputs(&restarted_inputs, &candidate)?,
+                        super::project_inputs::same_inputs(&restarted_inputs, &candidate)?,
                         "RESYNC_REQUIRED"
                     );
                     return Ok(());
@@ -708,12 +707,6 @@ fn task_connection_ready(host: &Rc<Host>, session: &Rc<CoreSession>) {
     );
 }
 
-fn emit_workbench_event(host: &Host, project: &str, lease: &str, event: &Value) {
-    host.schedules
-        .connections
-        .frontend_event(project, lease, event);
-}
-
 fn publish_event(host: &Rc<Host>, connection: &Rc<CoreSession>, value: Value) {
     if connection.shared_current(host)
         && let Some(slot) = host.slots.borrow_mut().get_mut(&connection.project_id)
@@ -792,15 +785,6 @@ fn publish_event(host: &Rc<Host>, connection: &Rc<CoreSession>, value: Value) {
     let sequence = connection.event_sequence.get() + 1;
     connection.event_sequence.set(sequence);
     if connection.terminal {
-        if (connection.observer.get()
-            || connection.desktop.get()
-            || connection.remote_source.is_some())
-            && let Some(lease) = connection.workbench_lease.borrow().as_deref()
-        {
-            let mut event = value.clone();
-            event["sequence"] = json!(sequence);
-            emit_workbench_event(host, &connection.project_id, lease, &event);
-        }
         // Host 持有的 Cloud 会话复用 terminal 连接池，同时由 ConversationReader 经 connection.events 订阅实时事件。
         if connection.host_owned.get() {
             let _ = connection.events.send(CoreEvent { sequence, value });
@@ -861,11 +845,6 @@ fn publish_event(host: &Rc<Host>, connection: &Rc<CoreSession>, value: Value) {
     host.gateway
         .workbench
         .core_event(&host.home, &connection.project_id, &value);
-    if let Some(lease) = connection.workbench_lease.borrow().as_deref() {
-        let mut event = value.clone();
-        event["sequence"] = json!(sequence);
-        emit_workbench_event(host, &connection.project_id, lease, &event);
-    }
     let _ = connection.events.send(CoreEvent { sequence, value });
 }
 
@@ -938,7 +917,7 @@ impl CoreSession {
     fn request_refresh_inputs(&self, candidate: LaunchInputs) -> Result<()> {
         if let Some(pending) = self.refresh_inputs.borrow().as_ref() {
             ensure!(
-                super::gui_project::same_inputs(pending, &candidate)?,
+                super::project_inputs::same_inputs(pending, &candidate)?,
                 "configuration update already pending"
             );
         }
@@ -1289,12 +1268,6 @@ impl Drop for DriverGuard {
             && let Some(lease) = self.0.workbench_lease.borrow().as_deref()
         {
             host.browsers().router.revoke_lease(lease);
-            emit_workbench_event(
-                &host,
-                &self.0.project_id,
-                lease,
-                &json!({"method":"host/connectionClosed","params":{}}),
-            );
         }
     }
 }
@@ -1656,6 +1629,12 @@ impl AdmissionRpc for Admission<'_> {
         self.connection.require_current(self.host)?;
         let result = if project_id == self.connection.project_id {
             self.connection.request(method, params).await?
+        } else if let Some(page) = self
+            .host
+            .cold_peer_catalog(project_id, method, &params)
+            .await?
+        {
+            page
         } else {
             let status = self.host.project_status(project_id).await;
             let service = status
@@ -1786,8 +1765,9 @@ async fn callback(
         return Ok(json!({}));
     }
     let inputs = inputs(host, &connection.project_id)?;
-    if let Some(candidate) = super::gui_project::refresh_inputs(host, &project.registration).await?
-        && !super::gui_project::same_inputs(&inputs, &candidate)?
+    if let Some(candidate) =
+        super::project_inputs::refresh_inputs(host, &project.registration).await?
+        && !super::project_inputs::same_inputs(&inputs, &candidate)?
     {
         connection.require_current(host)?;
         connection.request_refresh_inputs(candidate)?;
@@ -2246,8 +2226,12 @@ async fn project_inner(
         session.require_current(&host)?;
         let capabilities = session.request("areal/capabilities", json!({})).await?;
         session.require_current(&host)?;
-        let mut ready = if matches!(&registration.source, crate::ProjectSource::Gui { .. })
-            && capabilities["features"]["taskPrepareCreate"] == true
+        let mut ready = if capabilities["features"]["taskPrepareCreate"] == true
+            && !matches!(
+                registration.source,
+                crate::ProjectSource::InternalGlobal { .. }
+            )
+            && host.registry.scheduling_metadata(&registration)?.is_some()
         {
             json!({"prepareCreate":true})
         } else {

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub const API_VERSION: &str = "areal.core.v1";
 pub const MAX_SUBSCRIPTIONS: usize = 128;
 
+pub const BROWSER_V1_DETACH: &str = "areal.browser.v1.detach";
 pub const BROWSER_V1_BUNDLE: &str = "areal.browser.v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]

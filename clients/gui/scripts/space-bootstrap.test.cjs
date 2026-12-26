@@ -82,7 +82,7 @@ echo '{"status":"ready"}'
   for (const call of [
     "cfg.configureUserData(app)",
     "createOwner(app.",
-    "readLibraryStartupSettings(cfg.",
+    'readShellPreferences(app.getPath("userData"), cfg.hostHome(app))',
     "app.requestSingleInstanceLock()",
   ])
     assert.ok(main.indexOf(call) > check);
@@ -166,7 +166,11 @@ test("development defaults never share installed Host or configuration homes", (
   assert.notEqual(first.hostHome, installed.hostHome);
   assert.notEqual(first.configHome, installed.configHome);
   assert.notEqual(first.hostHome, second.hostHome);
-  assert.equal(first.harnessHome, first.hostHome);
+  const { hostEnvironment } = require("@areal/client/node");
+  const env = hostEnvironment(first.hostHome, {});
+  assert.equal(env.AREAL_HARNESS_HOME, first.hostHome);
+  assert.equal(env.AREAL_HARNESS_SERVICE_HOME, first.hostHome);
+  assert.equal(first.home, join(first.hostHome, "workbench", "native"));
   assert.equal(first.configHome, first.hostHome);
   assert.equal(serviceOptions(app("/tmp/dev-profile-one", false)).hostHome, first.hostHome);
   process.env.AREAL_HARNESS_HOME = "/tmp/explicit-isolated-host";

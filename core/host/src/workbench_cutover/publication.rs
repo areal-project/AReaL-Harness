@@ -10,7 +10,7 @@ struct Publication {
     project_id: Option<String>,
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(super) fn source_digest(&self, r: &Record) -> Result<String> {
         Ok(storage::digest(&serde_json::to_vec(&json!({
             "source":r.source,"sourceId":r.source_id,"manifestDigest":r.manifest_digest,
@@ -126,6 +126,12 @@ impl SourceRegistry {
                 ));
             }
             if let Some(index) = r.vault_receipts.iter().position(|v| v.request_id == id) {
+                if crate::workbench_cutover::owner(&self.home)?
+                    .is_some_and(|(old, _)| old == r.source_id)
+                    && let Some(receipt) = vault::Vault::operation_offline(&self.home, id)?
+                {
+                    return Ok(Some(receipt));
+                }
                 let receipt = &r.vault_receipts[index];
                 return Ok(Some(
                     json!({"requestId":id,"method":"gui.importSecret","state":receipt.state,"result":receipt}),
@@ -164,5 +170,11 @@ impl SourceRegistry {
                 Ok(Some(serde_json::from_slice(&bytes)?))
             }
         }
+    }
+}
+
+impl Record {
+    fn registration_receipt(&self, id: &str) -> Option<Value> {
+        (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
     }
 }

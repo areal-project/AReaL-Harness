@@ -57,7 +57,7 @@ struct Upstream {
     terminal: Cell<bool>,
     missing_type: Cell<bool>,
     invalid_stream: Cell<bool>,
-    fail_commit: RefCell<Option<Rc<SourceRegistry>>>,
+    fail_commit: RefCell<Option<Rc<WorkbenchOwner>>>,
     received: RefCell<Vec<Value>>,
     headers: RefCell<Vec<reqwest::header::HeaderMap>>,
     forms: RefCell<Vec<String>>,
@@ -287,7 +287,7 @@ impl Server {
 }
 struct Rig {
     _root: tempfile::TempDir,
-    registry: Rc<SourceRegistry>,
+    registry: Rc<WorkbenchOwner>,
     source: Rc<SourceSubscription>,
     server: Server,
     transport: transport::Listener,

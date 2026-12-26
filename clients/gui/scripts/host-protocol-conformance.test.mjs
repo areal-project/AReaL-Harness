@@ -72,7 +72,9 @@ async function deadline(promise) {
   }
 }
 async function localConnection(t, fixture) {
-  const descriptor = JSON.parse(await readFile(join(fixture.home, "host/host.json"), "utf8"));
+  const descriptor = JSON.parse(
+    await readFile(join(fixture.home, "host/auth-binding.json"), "utf8"),
+  ).identity;
   const authToken = JSON.parse(await readFile(descriptor.authFile, "utf8"));
   const socket = connect(descriptor.socketPath);
   const failed = new Promise((_, reject) => socket.once("error", reject));
@@ -102,8 +104,12 @@ async function localConnection(t, fixture) {
       return response.result;
     }
   };
-  await request("hello", { protocolVersions: [1], capabilities: [], authToken });
-  return { request, send, next };
+  const { ownerNonce } = await request("hello", {
+    protocolVersions: [1],
+    capabilities: ["nativeDesktopV2"],
+    authToken,
+  });
+  return { request, send, next, ownerNonce };
 }
 async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   const invite = new URLSearchParams(
@@ -224,12 +230,14 @@ test("native settings accept notification preferences on subscribe and push", ()
     turnNotifications: "never",
     notificationSound: "silent",
   };
-  conforms("#/$defs/LocalDesktopCoreSubscribeResult", {
-    attachmentId: randomUUID(),
-    networkSettings: settings,
+  const snapshot = { ...schema.$defs.NativeShellSnapshot.examples[0], networkSettings: settings };
+  conforms("#/$defs/NativeShellSnapshot", snapshot);
+  const push = (value) => ({
+    version: 1,
+    method: "host.shellSettings.changed",
+    params: { ...snapshot, networkSettings: value },
   });
-  const push = (value) => ({ event: "host.networkSettings", settings: value });
-  const ref = "#/$defs/WorkbenchPrivateDesktopCoreEventPayload";
+  const ref = schema["x-current"].local.events["host.shellSettings.changed"].schema;
   conforms(ref, push(settings));
   conforms(ref, push({ ...settings, turnNotifications: true }), false);
   conforms(ref, push({ ...settings, notificationSound: "always" }), false);
@@ -237,7 +245,7 @@ test("native settings accept notification preferences on subscribe and push", ()
 });
 
 test("local native notice has a bounded logical target and body", () => {
-  const ref = schema["x-current"].local.events["desktop.core.event"].schema;
+  const ref = schema["x-current"].local.events["host.notice"].schema;
   const notice = {
     id: "original",
     projectId: "logical-project",
@@ -247,12 +255,28 @@ test("local native notice has a bounded logical target and body", () => {
   };
   const envelope = (value) => ({
     version: 1,
-    method: "desktop.core.event",
-    params: { attachmentId: randomUUID(), event: { event: "host.notice", notice: value } },
+    method: "host.notice",
+    params: { generation: randomUUID(), notice: value },
   });
   conforms(ref, envelope(notice));
   conforms(ref, envelope({ ...notice, body: "x".repeat(201) }), false);
   conforms(ref, envelope({ ...notice, requestBody: "private" }), false);
+});
+
+test("workspace resolution and degraded configuration follow the native wire contract", () => {
+  const params = { expectedGeneration: randomUUID(), projectId: "project", canonical: true };
+  conforms("#/$defs/NativeWorkspaceResolveParams", params);
+  conforms("#/$defs/NativeWorkspaceResolveParams", { ...params, canonical: "true" }, false);
+  conforms("#/$defs/NativeWorkspaceResolveParams", { ...params, extra: true }, false);
+  conforms("#/$defs/NativeResolvedWorkspace", {
+    projectId: "project",
+    executionProjectId: "project",
+    generation: params.expectedGeneration,
+    root: "/checkout",
+    projectName: "Custom",
+    hidden: true,
+  });
+  conforms("#/$defs/NativeSessionNames", { names: [], configurationError: true });
 });
 
 if (!process.env.RC12_TLS_HOME) {
@@ -281,6 +305,7 @@ if (!process.env.RC12_TLS_HOME) {
 
     const endpoint = await local.request("web.endpoint");
     const ticket = await local.request("web.ticket", {
+      ownerNonce: local.ownerNonce,
       origin: "areal-ui://app",
       expectedGeneration: endpoint.generation,
     });

@@ -1800,14 +1800,14 @@ mod chatgpt_tests {
 
     fn host_with_registered_source(base: &Path) -> (Rc<Host>, String) {
         let mut host = crate::server::schedules::tests::fixture(base);
-        let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+        let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();
         registry.vault = crate::vault::Vault::isolated_files(&host.home);
         let core = base.join("core");
         let profile = base.join("profile");
         storage::private_dir(&core).unwrap();
         storage::private_dir(&profile).unwrap();
 
-        let source_desc = crate::source_registry::Source {
+        let source_desc = crate::workbench_owner::Source {
             profile,
             core_home: core,
             // 过渡：到 0.2.0 删；登记夹具保留来源身份字段。
@@ -2036,7 +2036,7 @@ mod chatgpt_tests {
 
                 let mut restarted = crate::server::schedules::tests::fixture(&base);
                 let mut registry =
-                    crate::source_registry::SourceRegistry::new(&restarted.home).unwrap();
+                    crate::workbench_owner::WorkbenchOwner::new(&restarted.home).unwrap();
                 registry.vault = crate::vault::Vault::isolated_files(&restarted.home);
                 restarted.registry = Rc::new(registry);
                 let restarted = Rc::new(restarted);

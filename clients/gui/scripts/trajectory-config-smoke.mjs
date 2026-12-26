@@ -9,13 +9,11 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-// 在原生 Host 的来源附件上读取状态，再与同配置的独立 CLI 对照。
+// 通过原生 Host 父连接读取状态，再与同配置的独立 CLI 对照。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
-const { GuiSourceSession } = require("@areal/client/desktop-source");
-const {
-  createNativeHostTransport,
-} = require("../app/src/core/generated/native-host-transport.cjs");
+const { HostClient, DesktopHostOwner } = require("@areal/client/node");
+const { connectNativeParent } = require("../app/src/core/generated/native-parent.cjs");
 const WebSocket = require("ws");
 const { build } = createRequire(join(gui, "packages/browser-data/package.json"))("esbuild");
 const scratch = await makeTempDir("atc-");
@@ -80,43 +78,34 @@ async function check(options, expectedPath, label, explicitSpool = false) {
   const cliStatus = JSON.parse(stdout);
   assert.equal(cliStatus.configPath, expectedPath);
   assert.equal(cliStatus.spool_dir, expectedSpool);
-  const launch = {
-    ...options,
-    userHome: environment.HOME,
-    guiProfile: join(evidence, "profile"),
-    home: join(evidence, "core"),
-    harnessHome: join(evidence, "prior-registry"),
-  };
-  const source = new GuiSourceSession({
-    binary,
-    home: options.hostHome,
-    source: {
-      profile: launch.guiProfile,
-      coreHome: launch.home,
-      legacyServiceHome: launch.harnessHome,
-    },
-    singletonHeld: true,
-  });
+  const source = new HostClient({ nativeDesktop: true });
+  const before = { ...process.env };
   let attachment,
     web,
-    stage = "source publication";
+    stage = "native parent";
   try {
-    await source.publish();
-    stage = "configuration preparation";
-    const prepared = await source.prepareNative(launch, environment);
-    stage = "desktop attachment";
-    attachment = await createNativeHostTransport({
-      home: source.home,
-      sourceId: source.sourceId,
-      launch: prepared.options,
-      environmentCredentials: source.environmentCredentials,
-      onClosed: () => {},
+    Object.assign(process.env, environment, {
+      AREAL_GUI_USER_DATA: join(evidence, "profile"),
+      AREAL_CORE_HOME: join(evidence, "core"),
+    });
+    await mkdir(process.env.AREAL_GUI_USER_DATA, { mode: 0o700 });
+    await new DesktopHostOwner().connect(source, options.hostHome, binary, {
+      profile: process.env.AREAL_GUI_USER_DATA,
+      configHome: options.configHome,
+      config: options.config,
+    });
+    attachment = await connectNativeParent({
+      client: source,
+      profile: process.env.AREAL_GUI_USER_DATA,
+      onClosed() {},
+      onNetworkSettings() {},
     });
     stage = "loopback negotiation";
     const origin = "areal-ui://app";
-    const ticket = await source.client.request("web.ticket", {
+    const ticket = await source.request("web.ticket", {
+      ownerNonce: source.hello.ownerNonce,
       origin,
-      expectedGeneration: source.client.generation,
+      expectedGeneration: source.generation,
     });
     web = await connectWebSocket(
       { origin, writes: true, bootstrap: async () => ticket },
@@ -128,7 +117,6 @@ async function check(options, expectedPath, label, explicitSpool = false) {
     );
     stage = "trajectory status";
     const status = await web.transport.request("trajectory.read", {
-      sourceId: source.sourceId,
       operation: "status",
     });
     assert.equal(status.configPath, cliStatus.configPath);
@@ -144,10 +132,14 @@ async function check(options, expectedPath, label, explicitSpool = false) {
     web?.transport.close();
     attachment?.close();
     source.close();
-    const descriptor = await readFile(join(options.hostHome, "host/host.json")).catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+    for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+    Object.assign(process.env, before);
+    const descriptor = await readFile(join(options.hostHome, "host/auth-binding.json")).catch(
+      (error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
     if (descriptor) await stopAndAssertFixtureHost(binary, environment, evidence);
   }
   checks.push(label);
@@ -161,10 +153,10 @@ const installedFile = await config(join(process.env.HOME, ".areal", "config.toml
 const defaultFile = await config(join(options.configHome, "config.toml"), "shared-default");
 assert.notEqual(defaultFile, installedFile);
 const sharedSpool = await check(options, defaultFile, "shared-default");
-assert.equal(options.harnessHome, options.configHome);
+assert.equal(options.hostHome, options.configHome);
 process.env.AREAL_HARNESS_SERVICE_HOME = join(scratch, "fixed-registry");
 const registryOptions = serviceOptions(app);
-assert.notEqual(registryOptions.harnessHome, registryOptions.configHome);
+assert.notEqual(registryOptions.hostHome, registryOptions.configHome);
 assert.equal(await check(registryOptions, defaultFile, "shared-default"), sharedSpool);
 process.env.AREAL_CORE_USER_HOME = join(scratch, "core-user-home");
 const userOptions = serviceOptions(app);
@@ -175,8 +167,8 @@ const homeOptions = serviceOptions(app);
 const homeFile = await config(join(process.env.AREAL_HARNESS_HOME, "config.toml"), "explicit-home");
 await check(homeOptions, homeFile, "explicit-home");
 assert.equal(
-  homeOptions.harnessHome,
-  registryOptions.harnessHome,
+  homeOptions.hostHome,
+  registryOptions.hostHome,
   "explicit service home wins over configuration home",
 );
 process.env.AREAL_HARNESS_HOME = join(scratch, "other-home");

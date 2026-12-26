@@ -20,7 +20,6 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DesktopHostOwner, HostClient } from "@areal/client/node";
-import { GuiSourceSession } from "@areal/client/desktop-source";
 import { readOfflineHostReceipt, waitReleased } from "./support/host-cleanup.cjs";
 import { PINNED_NODE_VERSION } from "./browser-preflight.mjs";
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";
@@ -195,9 +194,9 @@ async function generation({
   });
   const exited = new Promise((resolve) => child.once("close", (...result) => resolve(result)));
 
-  const client = new HostClient();
+  const client = new HostClient({ nativeDesktop: true });
   const owner = new DesktopHostOwner(undefined, () => false);
-  const descriptor = join(home, "host/host.json");
+  const descriptor = join(home, "host/auth-binding.json");
   try {
     await once(child, "spawn");
     while (true) {
@@ -214,7 +213,7 @@ async function generation({
     await owner.connect(client, home, verifier ?? packaged);
     tick("connect");
     const { generation, hostId } = client;
-    const { socketPath } = await read(descriptor);
+    const { socketPath } = (await read(descriptor)).identity;
     assert.equal(client.hello.pid, child.pid);
     assert.equal(owner.target.managed, managed);
     assert.equal(client.hello.stagedRuntime, !!verifier);
@@ -223,30 +222,19 @@ async function generation({
     assert.notEqual(dirname(executable), dirname(packaged));
 
     tick("authority");
-    const session = new GuiSourceSession({
-      home,
-      source,
-      binary,
-      singletonHeld: true,
-      requireAttached: true,
-    });
-    session.client = client;
-    await session.publish();
-    const options = {
-      guiProfile: source.profile,
-      home: source.coreHome,
-      hostHome: home,
-      harnessHome: source.legacyServiceHome,
-      binary: packaged,
-    };
+    const expectedGeneration = client.generation;
+    client.shellEvent = () => {};
+    const snapshot = await client.request("host.shellSettings.read", { expectedGeneration });
+    assert.equal(snapshot.generation, generation);
+    assert.equal(typeof snapshot.sourceId, "string");
     await assert.rejects(
-      client.request("backend.credentialNames", { profile: source.profile, options }),
-      { code: "invalidRequest", message: /Core executable is not the Host Core/ },
+      client.request("host.shellSettings.read", {
+        expectedGeneration,
+        profile: source.profile,
+        options: { binary: packaged },
+      }),
+      { code: "FORBIDDEN" },
     );
-    const prepared = await session.prepareNative(options, {});
-    assert.equal(prepared.options.binary, binary);
-    assert.equal(Object.hasOwn(prepared.options, "binary"), binary !== undefined);
-
     tick("binding");
     if (previous) {
       assert.equal(hostId, previous.hostId);
@@ -273,7 +261,7 @@ async function generation({
       const contender = exec(packaged, ["host", "run"], { env, timeout: 5000 });
       if (process.platform === "linux") await assert.rejects(contender, { code: 73 });
       else await contender;
-      assert.equal((await read(descriptor)).pid, child.pid);
+      assert.equal((await read(descriptor)).identity.pid, child.pid);
     }
 
     client.close();
@@ -454,10 +442,10 @@ for (const failFirst of [false, true]) {
         if (managed) {
           await assert.rejects(assertUnmanaged(home), { code: "ERR_ASSERTION" });
           await access(join(home, "host/service-install.json"));
-          await save(join(home, "host/host.json"), { pid: 42 });
+          await save(join(home, "host/auth-binding.json"), { pid: 42 });
           throw failure;
         }
-        for (const path of ["host/service-install.json", "service", "host/host.json"])
+        for (const path of ["host/service-install.json", "service", "host/auth-binding.json"])
           await assert.rejects(access(join(home, path)), { code: "ENOENT" }, path);
       },
     });

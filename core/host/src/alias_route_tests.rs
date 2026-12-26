@@ -250,16 +250,24 @@ async fn workbench_excludes_child_from_aliases_notices_and_leases() {
     let temp = tempfile::tempdir().unwrap();
     let (host, source) = twins(&temp.path().canonicalize().unwrap());
     let connections = &host.schedules.connections;
-    let options = host.gateway.workbench.utility_options(&source).unwrap();
-    let (subscription, mut events) = connections
-        .frontend_subscribe(&host, "desktop", &source, options, None)
+    let (_, mut events) = host
+        .gateway
+        .workbench
+        .desktop
+        .subscribe(&host, &source)
         .unwrap();
     let notice = json!({"method":"areal/owner/invalidated","params":{
         "generation":"current","sequence":2,"changedTasks":[],"changedThreads":[],
         "facts":[{"kind":"turnCompleted","threadId":"t","turnId":"turn","objectivePreview":"done"}]}});
     for id in ["child", A, "gui"] {
         connections.frontend_notice(&host, id, &notice);
-        let attach = connections.frontend_call(&host,&json!({"attachmentId":subscription["attachmentId"],"call":"core.attach","params":{"sourceId":source,"projectId":id}})).await;
+        let attach = crate::server::native_desktop::gateway(
+            &host,
+            "desktop",
+            "workspace.resolve",
+            json!({"projectId":id}),
+        )
+        .await;
         assert_eq!(
             attach.unwrap_err().to_string(),
             "RESOURCE_UNAVAILABLE",
@@ -274,7 +282,7 @@ async fn workbench_excludes_child_from_aliases_notices_and_leases() {
     }
     connections.frontend_notice(&host, "healthy", &notice);
     assert_eq!(
-        events.try_recv().unwrap()["event"]["notice"]["projectId"],
+        events.try_recv().unwrap()["params"]["notice"]["projectId"],
         H
     );
     assert!(events.try_recv().is_err());

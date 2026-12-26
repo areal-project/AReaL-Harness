@@ -89,6 +89,7 @@ impl Cloud {
             value["value"].clone(),
         ))
     }
+    #[cfg(test)]
     pub(super) async fn attach(
         &self,
         host: &Rc<Host>,

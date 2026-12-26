@@ -118,11 +118,6 @@ export const ERROR_CODES = {
   localRelayStartFailed: { action: "retry", retryable: false },
   DESKTOP_RESPONSE_INVALID: { action: "refresh", retryable: false },
   // 只用于诊断的码：用户看到通用说明，原码进详情。
-  GUI_SOURCE_PENDING: {
-    message: "errors.CAPABILITY_UNAVAILABLE",
-    action: "retry",
-    retryable: true,
-  },
   LIFECYCLE_INVALID_REQUEST: { message: "errors.lifecycle", action: "retry", retryable: false },
   LIFECYCLE_RECEIPT_INVALID: { message: "errors.lifecycle", action: "retry", retryable: false },
   LIFECYCLE_BLOCKED: { message: "errors.lifecycle", action: "retry", retryable: false },

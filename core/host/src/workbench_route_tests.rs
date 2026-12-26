@@ -22,7 +22,7 @@ async fn native_host_rejects_the_retired_backend_start() {
                 assert_eq!(response["result"], json!({"hostId":host.identity.host_id,"generation":host.identity.generation,"owned":false,"service":null}));
             }
         }
-        assert!(!launch_record(&host).exists());
+        assert!(!host.home.join("workbench/backend-launch.json").exists());
         drop(client);
         server.await.unwrap().unwrap();
     }).await;
@@ -95,7 +95,7 @@ fn resumable_host(root: &Path) -> (Rc<Host>, Ensure, String) {
         areal_local_service::storage::private_dir(&path).unwrap();
     }
     std::fs::write(host.bin.join("areal"), "").unwrap();
-    let source = crate::source_registry::Source {
+    let source = crate::workbench_owner::Source {
         profile: root.join("profile"),
         core_home: root.join("data"),
         legacy_service_home: root.join("legacy"),
@@ -116,7 +116,6 @@ fn resumable_host(root: &Path) -> (Rc<Host>, Ensure, String) {
             "binary":host.bin.join("areal"),"home":source.core_home,"guiProfile":source.profile,"hostHome":host.home,"userHome":root,
             "configHome":root.join(".areal"),
         }),
-        environment_credentials: Default::default(),
     };
     (Rc::new(host), input, source_id)
 }
@@ -326,146 +325,16 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
 }
 
 #[test]
-fn native_frontend_publishes_validated_launch_without_node_or_persisting_credentials() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    let (host, input, source) = resumable_host(&root);
-
-    std::fs::create_dir(root.join(".areal")).unwrap();
-    std::fs::write(root.join(".areal/config.toml"), "schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='http://127.0.0.1:1/'\nprotocol='responses'\napi_key_env='FIXTURE_KEY'\n").unwrap();
-    let credentials = std::collections::BTreeMap::from([(
-        "FIXTURE_KEY".into(),
-        "synthetic-native-secret".into(),
-    )]);
-    let options =
-        frontend_options(&host, &source, input.options.clone(), Some(credentials)).unwrap();
-    assert_eq!(
-        host.gateway.workbench.active_source().as_deref(),
-        Some(source.as_str())
-    );
-    assert_eq!(
-        host.gateway.workbench.utility_options(&source).unwrap(),
-        options
-    );
-    assert_eq!(
-        host.gateway
-            .workbench
-            .environment_credentials(&source)
-            .get("FIXTURE_KEY")
-            .map(String::as_str),
-        Some("synthetic-native-secret")
-    );
-    let persisted = std::fs::read(launch_record(&host)).unwrap();
-    assert!(!String::from_utf8_lossy(&persisted).contains("synthetic-native-secret"));
-    assert!(!String::from_utf8_lossy(&persisted).contains("environmentCredentials"));
-    // 过渡：到 0.2.0 删；次附件仍需核验导入来源的旧目录身份。
-    let secondary = crate::source_registry::Source {
-        profile: root.join("secondary-profile"),
-        core_home: root.join("secondary-core"),
-        legacy_service_home: root.join("secondary-services"),
-    };
-    // 过渡：到 0.2.0 删；来源目录属于同一次停机导入。
-    for directory in [
-        &secondary.profile,
-        &secondary.core_home,
-        &secondary.legacy_service_home,
-    ] {
-        storage::private_dir(directory).unwrap();
-    }
-
-    host.registry.register_fixture(&secondary);
-    let secondary_id = host
-        .registry
-        .navigation_source_id(&secondary.profile)
-        .unwrap()
-        .unwrap();
-    let mut secondary_options = input.options.clone();
-    secondary_options["home"] = json!(secondary.core_home);
-    secondary_options["guiProfile"] = json!(secondary.profile);
-    frontend_options(&host, &secondary_id, secondary_options.clone(), None).unwrap();
-    assert_eq!(
-        host.gateway.workbench.active_source().as_deref(),
-        Some(source.as_str())
-    );
-    assert_eq!(std::fs::read(launch_record(&host)).unwrap(), persisted);
-    let secondary_secret =
-        std::collections::BTreeMap::from([("FIXTURE_KEY".into(), "secondary-secret".into())]);
-    assert_eq!(
-        frontend_options(
-            &host,
-            &secondary_id,
-            secondary_options,
-            Some(secondary_secret)
-        )
-        .unwrap_err()
-        .to_string(),
-        "CONFLICT"
-    );
-    assert_eq!(
-        host.gateway
-            .workbench
-            .environment_credentials(&source)
-            .get("FIXTURE_KEY")
-            .map(String::as_str),
-        Some("synthetic-native-secret")
-    );
-    let forbidden =
-        std::collections::BTreeMap::from([("UNDECLARED_KEY".into(), "forbidden".into())]);
-    assert_eq!(
-        frontend_options(&host, &source, input.options.clone(), Some(forbidden))
-            .unwrap_err()
-            .to_string(),
-        "INVALID_PARAMS"
-    );
-    assert_eq!(std::fs::read(launch_record(&host)).unwrap(), persisted);
-    frontend_options(&host, &source, input.options.clone(), None).unwrap();
-    assert!(
-        !host
-            .gateway
-            .workbench
-            .environment_credentials(&source)
-            .is_empty()
-    );
-    frontend_options(&host, &source, input.options, Some(Default::default())).unwrap();
+fn inactive_desktop_does_not_persist_environment_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, _, source) = resumable_host(&temp.path().canonicalize().unwrap());
     assert!(
         host.gateway
             .workbench
             .environment_credentials(&source)
             .is_empty()
     );
-    host.gateway.workbench.backend.source.borrow_mut().take();
-    host.gateway
-        .workbench
-        .backend
-        .utility_options
-        .borrow_mut()
-        .take();
-    host.gateway.workbench.restore_source(&host).unwrap();
-    assert_eq!(
-        host.gateway.workbench.active_source().as_deref(),
-        Some(source.as_str())
-    );
-    assert!(!root.join("data/service.json").exists());
-}
-
-#[test]
-fn inaccessible_model_configuration_is_not_hidden() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    let (host, mut input, _) = resumable_host(&root);
-    input.options["config"] = json!(root.join("missing.toml"));
-    let error = host
-        .gateway
-        .workbench
-        .credential_names(&host, input)
-        .unwrap_err();
-    assert_eq!(
-        error
-            .downcast_ref::<areal_config::ConfigError>()
-            .unwrap()
-            .kind,
-        areal_config::ConfigErrorKind::Io
-    );
+    assert!(!host.home.join("workbench/backend-launch.json").exists());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -475,8 +344,17 @@ async fn worktree_progress_reads_the_original_record_without_reconciling_setup()
             let root = tempfile::tempdir().unwrap();
             let root = root.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
-            storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-            storage::write(&launch_record(&host), &input).unwrap();
+            fixture_options(
+                &host,
+                &host
+                    .registry
+                    .navigation_source_id(&input.profile)
+                    .unwrap()
+                    .unwrap(),
+                input.options.clone(),
+                None,
+            )
+            .unwrap();
             let requests = root.join("data/worktree-requests");
             storage::private_dir(&requests).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
@@ -519,10 +397,22 @@ async fn native_catalog_reads_restore_saved_source_without_starting_workbench() 
             let root = root.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
             bind_cli_fixture_store(&host);
-            storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-            storage::write(&launch_record(&host), &input).unwrap();
+            fixture_options(
+                &host,
+                &host
+                    .registry
+                    .navigation_source_id(&input.profile)
+                    .unwrap()
+                    .unwrap(),
+                input.options.clone(),
+                None,
+            )
+            .unwrap();
 
-            assert!(host.gateway.workbench.active_source().is_none());
+            assert_eq!(
+                host.gateway.workbench.active_source().as_ref(),
+                Some(&source)
+            );
             for (method, operation) in [
                 ("tasks.read", "list"),
                 ("worktree.read", "worktreeList"),
@@ -574,7 +464,7 @@ async fn gui_task_receipt_read_uses_original_desktop_principal() {
             let root = tempfile::tempdir().unwrap();
             let root = root.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
-            frontend_options(&host, &source, input.options, None).unwrap();
+            fixture_options(&host, &source, input.options, None).unwrap();
             let request_id = uuid::Uuid::new_v4().to_string();
             let scope = format!("tasks-{}", storage::digest(b"local-desktop"));
             let (revision, mut journal) = host.journal.native_snapshot(&scope).unwrap();
@@ -615,10 +505,11 @@ async fn cold_native_provider_read_restores_the_persisted_launch() {
             let root = tempfile::tempdir().unwrap();
             let root = root.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
-            frontend_options(&host, &source, input.options, None).unwrap();
-            assert!(launch_record(&host).is_file());
+            fixture_options(&host, &source, input.options, None).unwrap();
+            assert!(!host.home.join("workbench/backend-launch.json").exists());
             // 重建 Host，只有磁盘记录，不保留 Supervisor 内存状态。
-            let (host, _, _) = resumable_host(&root);
+            let (host, input, _) = resumable_host(&root);
+            fixture_options(&host, &source, input.options, None).unwrap();
             let request =
                 json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
             let result = backend_read(&host, "web:fixture", &request).await.unwrap();
@@ -685,12 +576,14 @@ async fn local_project_picker_registers_once_without_node_and_fences_source() {
             storage::private_dir(&host.home.join("host/projects")).unwrap();
             let workspace = root.join("browser-project");
             storage::private_dir(&workspace).unwrap();
-            let (attachment, _events) = host
-                .schedules
-                .connections
-                .frontend_subscribe(&host, "native-project-picker", &source, input.options, None)
-                .unwrap();
-            assert!(attachment["attachmentId"].is_string());
+            let attachment = crate::server::workbench_route::fixture_options(
+                &host,
+                &source,
+                input.options,
+                None,
+            )
+            .unwrap();
+            assert_eq!(attachment["binary"], json!(host.bin.join("areal")));
             let mut local = crate::server::gateway_owner::LocalSession::new(
                 host.clone(),
                 "web-project-picker".into(),
@@ -922,8 +815,7 @@ async fn provider_catalog_publishes_credential_checks_and_rechecks_in_flight() {
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
 
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(root.join(".areal/config.toml"), "schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://api.openai.com/v1/responses'\nprotocol='responses'\napi_key_env='AREAL_CREDENTIAL_fixture'\n[model.providers.raw]\nendpoint='https://example.invalid/custom/'\nprotocol='responses'\n").unwrap();
@@ -1006,8 +898,17 @@ async fn native_provider_settings_import_legacy_configuration_once_without_node(
             )
             .unwrap();
             let (host, input, source) = resumable_host(&root);
-            storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-            storage::write(&launch_record(&host), &input).unwrap();
+            fixture_options(
+                &host,
+                &host
+                    .registry
+                    .navigation_source_id(&input.profile)
+                    .unwrap()
+                    .unwrap(),
+                input.options.clone(),
+                None,
+            )
+            .unwrap();
 
             let request =
                 json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
@@ -1068,8 +969,7 @@ async fn upgrade_v17_provider_import_keeps_healthy_siblings_and_current_config()
         storage::write(&original,&saved).unwrap();
         let (host, mut input, source) = resumable_host(&root);
         input.options["config"]=json!(path);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         let list=json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
         for _ in 0..2 {
             let result=backend_read(&host,"web:fixture",&list).await.unwrap();
@@ -1098,8 +998,7 @@ async fn native_provider_import_preserves_conflicting_current_configuration() {
         let original = "schema_version=1\n[model.providers.old]\nname='Current name'\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\n";
         std::fs::write(&path, original).unwrap();
         let (host, input, source) = resumable_host(&root);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         let error = backend_read(&host,"web:fixture",&json!({"method":"providers.read",
             "params":{"sourceId":source,"operation":"list"}})).await.unwrap_err();
         assert!(error.to_string().contains("conflicts with current model configuration"));
@@ -1110,15 +1009,14 @@ async fn native_provider_import_preserves_conflicting_current_configuration() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn provider_configuration_writes_do_not_start_node_and_preserve_original_receipts() {
-    tokio::task::LocalSet::new().run_until(async {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         host.slots.borrow_mut().get_mut("project").unwrap().registration.source =
             crate::ProjectSource::Gui { profile: input.profile.clone(), legacy_project_id: "logical".into() };
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
 
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(root.join(".areal/config.toml"), "schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/custom/'\nprotocol='responses'\napi_key_env='CLI_FIXTURE_KEY'\nmodels=[{id='fixture'}]\n").unwrap();
@@ -1186,19 +1084,21 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
             "kind":"providerCredential","sourceId":source,"reference":references.first().unwrap()},"interactionAllowed":false}),
             &host.identity.generation,&host.registry).await.unwrap();
         assert_eq!(key["value"],"synthetic-native-provider-secret");
-        let reveal = json!({"profile":input.profile,"expectedGeneration":host.identity.generation,
+        host.gateway.workbench.desktop.connect("reveal");
+        let reveal_key=|p|async { crate::server::native_desktop::request(&host,"reveal","providers.revealKey",p,&mut None).await };
+        let reveal = json!({"ownerNonce":"reveal","expectedGeneration":host.identity.generation,
             "id":"fixture","expectedRevision":keyed["receipt"]["revision"]});
-        assert_eq!(host.dispatch("providers.revealKey",reveal.clone()).await.unwrap()["apiKey"],
+        assert_eq!(reveal_key(reveal.clone()).await.unwrap()["apiKey"],
             "synthetic-native-provider-secret");
         let mut stale_reveal = reveal.clone();
         stale_reveal["expectedRevision"] = initial["revision"].clone();
-        assert_eq!(host.dispatch("providers.revealKey",stale_reveal).await.unwrap_err().to_string(),"TARGET_CHANGED");
+        assert_eq!(reveal_key(stale_reveal).await.unwrap_err().to_string(),"TARGET_CHANGED");
         let mut other_profile = reveal.clone();
         other_profile["profile"] = json!(root.join("other-profile"));
-        assert_eq!(host.dispatch("providers.revealKey",other_profile).await.unwrap_err().to_string(),"GUI_SOURCE_PENDING");
+        assert_eq!(reveal_key(other_profile).await.unwrap_err().to_string(),"FORBIDDEN");
         let mut wrong_generation = reveal;
         wrong_generation["expectedGeneration"] = json!("stale");
-        assert!(host.dispatch("providers.revealKey",wrong_generation).await.is_err());
+        assert!(reveal_key(wrong_generation).await.is_err());
         let mut conflict = with_key.clone();
         conflict["params"]["apiKey"] = json!("changed-secret");
         assert_eq!(backend_command(&host,"web:fixture",&conflict).await.unwrap_err().to_string(),"COMMAND_CONFLICT");
@@ -1210,7 +1110,7 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         assert!(removed["receipt"]["data"].as_array().unwrap().is_empty());
         assert!(removed["receipt"]["defaultModel"].is_null());
         assert!(host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap().1["pending"].as_array().unwrap().is_empty());
-    }).await;
+    })).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1231,8 +1131,7 @@ async fn provider_write_preserves_desired_configuration_when_core_wakes_during_v
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = vault;
         host.slots.borrow_mut().get_mut("project").unwrap().registration.source =
             crate::ProjectSource::Gui { profile: input.profile.clone(), legacy_project_id: "logical".into() };
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         std::fs::create_dir(root.join(".areal")).unwrap();
         let config = root.join(".areal/config.toml");
         std::fs::write(&config,"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
@@ -1269,8 +1168,7 @@ async fn online_provider_save_commits_desired_configuration_without_waiting_for_
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         host.slots.borrow_mut().get_mut("project").unwrap().registration.source =
             crate::ProjectSource::Gui { profile: input.profile.clone(), legacy_project_id: "logical".into() };
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
 
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(root.join(".areal/config.toml"),"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
@@ -1321,8 +1219,7 @@ async fn provider_discovery_uses_native_transport_without_node_or_secret_receipt
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (host, input, source) = resumable_host(&root);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1366,7 +1263,7 @@ async fn provider_network_rejection_is_definitive_and_original_receipt_never_res
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();let root=root.path().canonicalize().unwrap();
         let (host,input,source)=resumable_host(&root);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host),&input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let url=format!("http://{}/v1",listener.local_addr().unwrap());
         let server=tokio::task::spawn_local(async move {
@@ -1396,7 +1293,7 @@ async fn provider_http_and_auth_rejections_return_specific_codes_and_status() {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();let root = root.path().canonicalize().unwrap();
         let (host, input, source) = resumable_host(&root);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -1432,7 +1329,7 @@ async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_sub
         let root = tempfile::tempdir().unwrap();let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(
@@ -1511,8 +1408,7 @@ async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_c
         let (mut host, input, source) = resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(
@@ -1591,7 +1487,7 @@ async fn provider_save_discovers_models_natively_before_canonical_write() {
         let root=tempfile::tempdir().unwrap();let root=root.path().canonicalize().unwrap();
         let (mut host,input,source)=resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host),&input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(root.join(".areal/config.toml"),"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
 
@@ -1641,7 +1537,7 @@ async fn provider_network_deadline_closes_original_request_and_does_not_replay()
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();let root=root.path().canonicalize().unwrap();let (host,input,source)=resumable_host(&root);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host),&input).unwrap();host.gateway.workbench.restore_source(&host).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();host.gateway.workbench.restore_source(&host).unwrap();
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let url=format!("http://{}/v1",listener.local_addr().unwrap());
         let entered=Rc::new(tokio::sync::Notify::new());let signal=entered.clone();
         let server=tokio::task::spawn_local(async move {
@@ -1686,8 +1582,7 @@ async fn blocked_provider_credential_is_a_definitive_original_rejection() {
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         let list = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
         let initial = backend_read(&host,"web:fixture",&list).await.unwrap();
         let command = uuid::Uuid::new_v4().to_string();
@@ -1731,8 +1626,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         let (mut host, input, source) = resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         let list = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
         let initial = backend_read(&host, "web:fixture", &list).await.unwrap();
         let save_cmd = uuid::Uuid::new_v4().to_string();
@@ -1872,8 +1766,7 @@ async fn feedback_receiver_uses_source_credentials_without_cli_node_or_core() {
         let reference = "AREAL_CREDENTIAL_feedback_fixture";
         std::fs::write(&config_path,format!("schema_version=1\n[trajectory]\nenabled=true\nendpoint='{endpoint}'\nspool_dir='{}'\nheaders_env='{reference}'\n",spool.display())).unwrap();
         input.options["config"] = json!(config_path);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host),&input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         let config = areal_config::load_management_config(&super::super::workbench_utility::inputs(&input.options).unwrap()).unwrap();
         storage::private_dir(&spool).unwrap();
@@ -1984,8 +1877,7 @@ async fn feedback_refinement_recovers_the_original_core_receipt_and_closes_witho
     tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap(); let root=temp.path().canonicalize().unwrap();
         let (host,input,source)=resumable_host(&root);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host),&input).unwrap();
+        fixture_options(&host,&host.registry.navigation_source_id(&input.profile).unwrap().unwrap(),input.options.clone(),None).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         let registration=host.slots.borrow()["project"].registration.clone();
         let alias=host.registry.workbench_bindings(&source,std::slice::from_ref(&registration)).unwrap().remove(0).1;
@@ -2062,7 +1954,7 @@ async fn feedback_refinement_recovers_the_original_core_receipt_and_closes_witho
 
 #[tokio::test(flavor = "current_thread")]
 async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
-    tokio::task::LocalSet::new().run_until(async {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();let root=root.path().canonicalize().unwrap();
         let (host,mut input,source)=resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
@@ -2070,16 +1962,16 @@ async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
         let config_home=root.join("configuration");storage::private_dir(&config_home).unwrap();
         storage::write_bytes(&config_home.join("config.toml"),b"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='http://127.0.0.1:1/'\nprotocol='responses'\napi_key_env='FIXTURE_KEY'\n").unwrap();
         input.options["configHome"]=json!(config_home);input.options["desktopProcesses"]=json!(true);
-        let launch_options=frontend_options(&host,&source,input.options,Some(std::collections::BTreeMap::from([("FIXTURE_KEY".into(),"synthetic-initial-secret".into())]))).unwrap();
+        let launch_options=fixture_options(&host,&source,input.options,Some(std::collections::BTreeMap::from([("FIXTURE_KEY".into(),"synthetic-initial-secret".into())]))).unwrap();
         super::super::library_store::change(&host,&source,|value| {value["settings"]["httpProxy"]=json!("http://127.0.0.1:8888");Ok(())}).unwrap();
         let workspace=root.join("fresh-project");storage::private_dir(&workspace).unwrap();
         for (base,name) in [(&root,"user"),(&workspace,"project")] {
             let skill=base.join(".agents/skills/shared");storage::private_dir(&skill).unwrap();
             storage::write_bytes(&skill.join("SKILL.md"),format!("---\nname: {name}\ndescription: local fixture\n---\nRead the task.\n").as_bytes()).unwrap();
         }
-        let (subscribed,_)=host.schedules.connections.frontend_subscribe(&host,"native-picker",&source,launch_options,None).unwrap();
-        let result=host.schedules.connections.frontend_call(&host,&json!({"attachmentId":subscribed["attachmentId"],"call":"worktree.project.add","params":{"root":workspace}})).await.unwrap();
-        let alias=result["projectId"].as_str().unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source,launch_options,None).unwrap();
+        let result=crate::server::native_desktop::gateway(&host,"native-picker","worktree.project.add",json!({"commandId":uuid::Uuid::new_v4().to_string(),"root":workspace})).await.unwrap();
+        let alias=&backend_project_alias(&host,&source,result["receipt"]["projectId"].as_str().unwrap()).unwrap();
         let registration=super::super::worktree_catalog::project(&host,&source,alias).unwrap();
         let saved=host.home.join("host/launch").join(storage::digest(registration.project_id.as_bytes())).join("inputs.json");
         assert!(matches!(crate::activity::observe(&host.home,&registration,&host.owner(),false,None).await.unwrap(),crate::ProjectActivity::Observed{idle_allowed:true,..}),"preparing a fresh GUI project must not claim Core was launched");
@@ -2104,16 +1996,16 @@ async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
         super::super::worktree_catalog::add_project(&host,&source,json!({"root":workspace})).await.unwrap();
         assert!(crate::activity::observe(&host.home,&registration,&host.owner(),false,None).await.is_err(),"re-registering cannot reset unknown launch history");
         assert_eq!(std::fs::read(&saved).unwrap(),before,"repeated registration retains original launch inputs");
-        let same=super::super::gui_project::refresh_inputs(&host,&registration).await.unwrap().unwrap();
-        assert!(super::super::gui_project::same_inputs(&launched_inputs,&same).unwrap(),"first execution refresh must match the actual activated inputs including managed network policy");
-        assert!(super::super::gui_project::same_inputs(&inputs,&same).unwrap(),"unchanged settings must not request a restart; differing keys: {:?}", serde_json::to_value(&inputs).unwrap().as_object().unwrap().iter().filter_map(|(key,value)|(Some(value)!=serde_json::to_value(&same).unwrap().get(key)).then_some(key)).collect::<Vec<_>>());
+        let same=super::super::project_inputs::refresh_inputs(&host,&registration).await.unwrap().unwrap();
+        assert!(super::super::project_inputs::same_inputs(&launched_inputs,&same).unwrap(),"first execution refresh must match the actual activated inputs including managed network policy");
+        assert!(super::super::project_inputs::same_inputs(&inputs,&same).unwrap(),"unchanged settings must not request a restart; differing keys: {:?}", serde_json::to_value(&inputs).unwrap().as_object().unwrap().iter().filter_map(|(key,value)|(Some(value)!=serde_json::to_value(&same).unwrap().get(key)).then_some(key)).collect::<Vec<_>>());
         let hook_path=inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"].clone();
         let mut relocated=inputs.clone();let copied_hooks=root.join("copied-hooks.json");
         std::fs::copy(&hook_path,&copied_hooks).unwrap();
         relocated.environment.insert("AREAL_HARNESS_TOOL_EXTENSIONS".into(),copied_hooks.to_string_lossy().into_owned());
         let copied_deployment=root.join("copied-deployment.json");std::fs::copy(inputs.deployment_path.as_ref().unwrap(),&copied_deployment).unwrap();
         relocated.deployment_path=Some(copied_deployment.clone());relocated.options.desktop_config=Some(copied_deployment);
-        assert!(super::super::gui_project::same_inputs(&inputs,&relocated).unwrap(),"identical immutable snapshots in a worktree retain their configuration identity");
+        assert!(super::super::project_inputs::same_inputs(&inputs,&relocated).unwrap(),"identical immutable snapshots in a worktree retain their configuration identity");
         let original_hooks=std::fs::read(&hook_path).unwrap();
         let saved_command=host.gateway.workbench.resources.command(&host,&source,&json!({"operation":"skillSave","scope":"project","projectId":alias,"id":"new-skill","content":"Use the current task.","expectedRevision":0})).await.unwrap();
         assert_eq!(saved_command["revision"],1);
@@ -2122,9 +2014,9 @@ async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
         storage::write(&root.join("data/tool-extensions.json"),&json!({"hooks":[{"name":"audit","event":"PostToolUse","matcher":"*","argv":["echo","fixture"],"timeoutMs":1000}]})).unwrap();
         let mut failed=inputs.clone();failed.options.history_only=true;
         storage::write(&saved,&failed).unwrap();let frozen=std::fs::read(&saved).unwrap();
-        let candidate=super::super::gui_project::refresh_inputs(&host,&registration).await.unwrap().unwrap();
+        let candidate=super::super::project_inputs::refresh_inputs(&host,&registration).await.unwrap().unwrap();
         assert!(!candidate.options.history_only);
-        assert!(!super::super::gui_project::same_inputs(&inputs,&candidate).unwrap());
+        assert!(!super::super::project_inputs::same_inputs(&inputs,&candidate).unwrap());
         assert_eq!(std::fs::read(&saved).unwrap(),frozen);
         assert_eq!(std::fs::read(&hook_path).unwrap(),original_hooks);
         assert_ne!(candidate.environment["AREAL_HARNESS_TOOL_EXTENSIONS"],hook_path);
@@ -2135,7 +2027,7 @@ async fn fresh_gui_registration_prepares_launch_without_node_or_core() {
         let expected=preview["defaultSelection"].as_array().unwrap().iter().map(|row|json!({"id":row["id"],"revision":row["revision"]})).collect::<Vec<_>>();
         assert_eq!(selected["skills"],json!(expected),"the prepared next-chat deployment must match the live default preview");
         assert!(host.slots.borrow()[&registration.project_id].service.is_none());
-    }).await;
+    })).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2154,8 +2046,8 @@ async fn gui_refresh_compares_external_deployment_using_host_snapshots() {
         };
         write_deployment("Initial instructions");
         input.options["desktopConfig"] = json!(external);
-        let options = frontend_options(&host, &source, input.options, None).unwrap();
-        host.schedules.connections.frontend_subscribe(&host, "external-profile", &source, options, None).unwrap();
+        let options = fixture_options(&host, &source, input.options, None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source, options, None).unwrap();
         let workspace = root.join("external-workspace");
         storage::private_dir(&workspace).unwrap();
         let added = super::super::worktree_catalog::add_project(&host, &source, json!({"root":workspace})).await.unwrap();
@@ -2168,13 +2060,13 @@ async fn gui_refresh_compares_external_deployment_using_host_snapshots() {
         let (spec, launched) = crate::launch::prepare(&host.home, &host.bin, &registration, &initial, &Default::default()).unwrap();
         assert!(!spec.args.history_only);
         let before = std::fs::read(&saved).unwrap();
-        let refresh = || super::super::gui_project::refresh_inputs(&host, &registration);
+        let refresh = || super::super::project_inputs::refresh_inputs(&host, &registration);
         let candidate = refresh().await.unwrap().unwrap();
-        assert!(super::super::gui_project::same_inputs(&launched, &candidate).unwrap());
+        assert!(super::super::project_inputs::same_inputs(&launched, &candidate).unwrap());
 
         let mut missing = launched.clone();
         missing.schedule_preparation = None;
-        super::super::gui_project::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap();
+        super::super::project_inputs::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap();
         assert!(matches!(missing.schedule_preparation, Some(crate::SchedulePreparation::External { .. })));
         assert_eq!(missing.deployment_path, launched.deployment_path);
         write_deployment("Updated instructions");
@@ -2182,11 +2074,11 @@ async fn gui_refresh_compares_external_deployment_using_host_snapshots() {
         let snapshots = || std::fs::read_dir(saved.parent().unwrap()).unwrap()
             .map(|entry| entry.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
         let original = snapshots();
-        super::super::gui_project::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap_err();
+        super::super::project_inputs::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap_err();
         assert!(missing.schedule_preparation.is_none());
         assert_eq!(snapshots(), original, "an unrelated deployment must not be copied during recovery");
         let updated = refresh().await.unwrap().unwrap();
-        assert!(!super::super::gui_project::same_inputs(&launched, &updated).unwrap());
+        assert!(!super::super::project_inputs::same_inputs(&launched, &updated).unwrap());
         assert_eq!(std::fs::read(&saved).unwrap(), before);
         assert_eq!(std::fs::metadata(&external).unwrap().permissions().mode() & 0o777, 0o644);
     }).await;
@@ -2205,8 +2097,8 @@ async fn gui_refresh_keeps_managed_launch_snapshots_stable() {
             storage::write_bytes(&config_home.join("config.toml"), b"schema_version=1\n").unwrap();
             input.options["configHome"] = json!(config_home);
             input.options["desktopProcesses"] = json!(true);
-            let options = frontend_options(&host, &source, input.options, None).unwrap();
-            host.schedules.connections.frontend_subscribe(&host, "managed-profile", &source, options, None).unwrap();
+            let options = fixture_options(&host, &source, input.options, None).unwrap();
+            crate::server::workbench_route::fixture_options(&host,&source, options, None).unwrap();
             let workspace = root.join("managed-workspace");
             storage::private_dir(&workspace).unwrap();
             if with_project_skill {
@@ -2227,13 +2119,13 @@ async fn gui_refresh_keeps_managed_launch_snapshots_stable() {
             assert!(!spec.args.history_only);
             let before = std::fs::read(&saved).unwrap();
             for _ in 0..2 {
-                let candidate = super::super::gui_project::refresh_inputs(&host, &registration).await.unwrap().unwrap();
+                let candidate = super::super::project_inputs::refresh_inputs(&host, &registration).await.unwrap().unwrap();
                 let launched_json = serde_json::to_value(&launched).unwrap();
                 let candidate_json = serde_json::to_value(&candidate).unwrap();
                 let changed_keys = launched_json.as_object().unwrap().iter()
                     .filter_map(|(key, value)| (Some(value) != candidate_json.get(key)).then_some(key))
                     .collect::<Vec<_>>();
-                assert!(super::super::gui_project::same_inputs(&launched, &candidate).unwrap(),
+                assert!(super::super::project_inputs::same_inputs(&launched, &candidate).unwrap(),
                     "unchanged managed launch must not restart (project skill={with_project_skill}); raw differing fields: {changed_keys:?}");
                 assert_eq!(std::fs::read(&saved).unwrap(), before, "preparing a refresh cannot replace the active launch record");
             }
@@ -2252,8 +2144,8 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
         storage::private_dir(&config_home).unwrap();
         storage::write_bytes(&config_home.join("config.toml"), b"schema_version=1\n").unwrap();
         input.options["configHome"] = json!(config_home);
-        let options = frontend_options(&host, &source, input.options, None).unwrap();
-        host.schedules.connections.frontend_subscribe(&host, "upgrade-tools", &source, options, None).unwrap();
+        let options = fixture_options(&host, &source, input.options, None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source, options, None).unwrap();
         let workspace = root.join("workspace");
         storage::private_dir(&workspace).unwrap();
         let added = super::super::worktree_catalog::add_project(&host, &source, json!({"root":workspace})).await.unwrap();
@@ -2275,7 +2167,7 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
             "mcpServers":{"ordinary":{"transport":{"type":"stdio","command":"fixture-mcp"}}}
         });
         storage::write(&root.join("data/tool-extensions.json"), &current).unwrap();
-        super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert!(!inputs.options.history_only);
         assert_eq!(
             inputs.environment.get("SSH_AUTH_SOCK").cloned(),
@@ -2297,16 +2189,16 @@ async fn saved_gui_launch_rebuilds_tool_extensions_from_current_source() {
         assert_eq!(std::fs::read(&obsolete).unwrap(), old_bytes);
         assert_eq!(std::fs::read(&saved).unwrap(), saved_bytes, "candidate preparation must not overwrite the active launch record");
         let first = inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"].clone();
-        super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert_eq!(inputs.environment["AREAL_HARNESS_TOOL_EXTENSIONS"], first);
         // 源配置错误仍禁止执行，不能通过忽略未知字段恢复已退役能力。
         storage::write(&root.join("data/tool-extensions.json"), &json!({"genUi":true})).unwrap();
-        super::super::gui_project::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &registration, &mut inputs).await.unwrap();
         assert!(inputs.options.history_only);
         let mut cli = registration.clone();
         cli.source = crate::ProjectSource::Cli;
         let before = serde_json::to_value(&inputs).unwrap();
-        super::super::gui_project::refresh_saved_configuration(&host, &cli, &mut inputs).await.unwrap();
+        super::super::project_inputs::refresh_saved_configuration(&host, &cli, &mut inputs).await.unwrap();
         assert_eq!(serde_json::to_value(&inputs).unwrap(), before);
     }).await;
 }
@@ -2318,8 +2210,8 @@ async fn projectless_allocations_keep_original_roots_without_node() {
         let (host,input,source)=resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
 
-        let options=frontend_options(&host,&source,input.options,None).unwrap();
-        host.schedules.connections.frontend_subscribe(&host,"projectless",&source,options,None).unwrap();
+        let options=fixture_options(&host,&source,input.options,None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source,options,None).unwrap();
         let base=root.join("tasks");storage::private_dir(&base).unwrap();
         { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&base,std::fs::Permissions::from_mode(0o755)).unwrap(); }
         let call=|params:Value| {let host=host.clone();let source=source.clone();async move {
@@ -2345,7 +2237,7 @@ async fn projectless_allocations_keep_original_roots_without_node() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn projectless_native_catalog_and_scratch_share_source_authority() {
-    tokio::task::LocalSet::new().run_until(async {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (host,mut input,source)=resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
@@ -2353,10 +2245,12 @@ async fn projectless_native_catalog_and_scratch_share_source_authority() {
         let config=root.join("config");storage::private_dir(&config).unwrap();
         storage::write_bytes(&config.join("config.toml"),b"schema_version=1\n[model]\nprovider='fixture'\nname='example'\n[model.providers.fixture]\nprotocol='responses'\nendpoint='http://127.0.0.1:9/private-endpoint'\napi_key_env='PROJECTLESS_FIXTURE_KEY'\n").unwrap();
         input.options["configHome"]=json!(config);
-        let options=frontend_options(&host,&source,input.options,Some(std::collections::BTreeMap::from([("PROJECTLESS_FIXTURE_KEY".into(),"private-fixture-value".into())]))).unwrap();
-        let (subscribed,_)=host.schedules.connections.frontend_subscribe(&host,"native-projectless",&source,options,None).unwrap();
-        let call=|request:Value|{let host=host.clone();let attachment=subscribed["attachmentId"].clone();async move {
-            host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"projectless.command","params":request})).await
+        let options=fixture_options(&host,&source,input.options,Some(std::collections::BTreeMap::from([("PROJECTLESS_FIXTURE_KEY".into(),"private-fixture-value".into())]))).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source,options,None).unwrap();
+        let call=|mut request:Value|{let host=host.clone();async move {
+            request["commandId"]=json!(uuid::Uuid::new_v4().to_string());
+            let result=crate::server::native_desktop::gateway(&host,"native-projectless","projectless.command",request).await?;
+            Ok::<_,anyhow::Error>(result.get("receipt").cloned().unwrap_or(result))
         }};
         let catalog=call(json!({"operation":"catalog"})).await.unwrap();
         assert!(catalog["models"].as_array().unwrap().iter().any(|row|row["modelId"]=="example" && row["available"]==true));
@@ -2365,26 +2259,26 @@ async fn projectless_native_catalog_and_scratch_share_source_authority() {
         assert_eq!(scratch["cwd"],json!(config.join("scratch")));
         assert_eq!(scratch,call(json!({"operation":"scratch"})).await.unwrap());
         assert!(call(json!({"operation":"prepare","requestId":uuid::Uuid::new_v4().to_string(),"directory":root.join("../escape")})).await.is_err());
-    }).await;
+    })).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn native_resource_settings_own_skills_hooks_and_revisions_without_node() {
-    tokio::task::LocalSet::new().run_until(async {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (host,input,source)=resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
 
-        let options=frontend_options(&host,&source,input.options,None).unwrap();
-        let (subscription,_)=host.schedules.connections.frontend_subscribe(&host,"resources",&source,options,None).unwrap();
+        let options=fixture_options(&host,&source,input.options,None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source,options,None).unwrap();
         let workspace=root.join("project");storage::private_dir(&workspace).unwrap();
         let project=super::super::worktree_catalog::add_project(&host,&source,json!({"root":workspace})).await.unwrap()["projectId"].as_str().unwrap().to_owned();
         let command=|request:Value|{let host=host.clone();let source=source.clone();async move {
             desktop_command(&host,"local","resources",&json!({"params":{"sourceId":source,"command":"resources","request":request}})).await
         }};
-        let initial=host.schedules.connections.frontend_call(&host,&json!({"attachmentId":subscription["attachmentId"],"call":"resources.command","params":{"operation":"skills","scope":"user"}})).await.unwrap();
+        let initial=crate::server::native_desktop::gateway(&host,"resources","resources.command",json!({"operation":"skills","scope":"user"})).await.unwrap();
         assert_eq!(initial["revision"],0);
-        assert!(host.schedules.connections.frontend_call(&host,&json!({"attachmentId":subscription["attachmentId"],"call":"resources.command","params":{"operation":"skills","scope":"user","root":"/untrusted"}})).await.is_err());
+        assert!(crate::server::native_desktop::gateway(&host,"resources","resources.command",json!({"operation":"skills","scope":"user","root":"/untrusted"})).await.is_err());
         let saved=command(json!({"operation":"skillSave","scope":"user","id":"shared","name":"User skill","description":"fixture","content":"Read the current task.","expectedRevision":0})).await.unwrap();
         assert_eq!(saved,json!({"revision":1,"warning":null}));
         let user=command(json!({"operation":"skills","scope":"user"})).await.unwrap();
@@ -2419,7 +2313,7 @@ async fn native_resource_settings_own_skills_hooks_and_revisions_without_node() 
         assert_ne!(next["revision"],hooks["revision"]);assert_eq!(next["hooks"][0]["name"],"audit");assert_eq!(next["projects"][0]["connected"],false);assert_eq!(next["projects"][0]["applied"],false);
         assert!(command(json!({"operation":"hooksSave","expectedRevision":hooks["revision"],"hooks":[]})).await.is_err());
         let builtin=command(json!({"operation":"builtinSkill","id":"openai-skill-creator"})).await.unwrap();assert_eq!(builtin["skill"]["id"],"openai-skill-creator");assert_eq!(builtin["provenance"]["upstream"],"https://github.com/openai/skills");
-    }).await;
+    })).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2429,8 +2323,8 @@ async fn native_cloud_settings_bind_tokens_to_the_saved_service_without_node() {
         let (mut host,input,source)=resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
 
-        let options=frontend_options(&host,&source,input.options,None).unwrap();
-        let _=host.schedules.connections.frontend_subscribe(&host,"cloud-settings",&source,options,None).unwrap();
+        let options=fixture_options(&host,&source,input.options,None).unwrap();
+        let _=crate::server::workbench_route::fixture_options(&host,&source,options,None).unwrap();
         let command=|request:Value|{let host=host.clone();let source=source.clone();async move {
             desktop_command(&host,"local","cloud",&json!({"params":{"sourceId":source,"command":"cloud","request":request}})).await
         }};
@@ -2476,11 +2370,8 @@ async fn configured_cloud_handshake_cannot_publish_after_token_revision_changes(
             Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
-            let options = frontend_options(&host, &source, input.options, None).unwrap();
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "cloud-race", &source, options, None)
-                .unwrap();
+            let options = fixture_options(&host, &source, input.options, None).unwrap();
+            crate::server::workbench_route::fixture_options(&host, &source, options, None).unwrap();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("ws://{}/app-server/", listener.local_addr().unwrap());
             host.gateway
@@ -2589,8 +2480,8 @@ async fn native_cloud_sessions_create_and_submit_without_node_or_local_core() {
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
 
-        let options=frontend_options(&host,&source,input.options,None).unwrap();
-        host.schedules.connections.frontend_subscribe(&host,"cloud-sessions",&source,options,None).unwrap();
+        let options=fixture_options(&host,&source,input.options,None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source,options,None).unwrap();
         let workspace=root.join("workspace");storage::private_dir(&workspace).unwrap();
         let alias=super::super::worktree_catalog::add_project(&host,&source,json!({"root":workspace})).await.unwrap()["projectId"].as_str().unwrap().to_owned();
         let registration=super::super::worktree_catalog::project(&host,&source,&alias).unwrap();
@@ -2731,10 +2622,8 @@ async fn cold_persisted_cloud_session_opens_atomically_and_classifies_remote_htt
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             storage::private_dir(&host.home.join("host/projects")).unwrap();
-            let options = frontend_options(&host, &source, input.options, None).unwrap();
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "cloud-cold", &source, options, None)
+            let options = fixture_options(&host, &source, input.options, None).unwrap();
+            crate::server::workbench_route::fixture_options(&host,&source, options, None)
                 .unwrap();
             let workspace = root.join("workspace");
             storage::private_dir(&workspace).unwrap();
@@ -3132,7 +3021,7 @@ async fn native_gui_terminal_uses_its_window_and_original_process_receipt() {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (host,input,source)=resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
-        frontend_options(&host,&source,input.options,None).unwrap();
+        fixture_options(&host,&source,input.options,None).unwrap();
         let windows=&host.gateway.workbench.windows;
         let key=super::super::window_terminals::Key::new(&uuid::Uuid::new_v4().to_string(),1).unwrap();
         windows.bind(key,source.clone(),"terminal-main").unwrap();
@@ -3148,7 +3037,7 @@ async fn native_gui_terminal_uses_its_window_and_original_process_receipt() {
         storage::write(&service.auth_file,&json!({"principals":[{"id":"desktop-owner","token":"synthetic-terminal-token"}]})).unwrap();
         {let mut slots=host.slots.borrow_mut();let slot=slots.get_mut(&registration.project_id).unwrap();slot.state="ready".into();slot.service=Some(service.clone());let(writer,lifetime)=areal_local_service::OwnerLifetime::pair().unwrap();slot.writer=Some(writer);slot.lifetime=Some(Rc::new(lifetime));}
         let home=super::super::library_store::source_home(&host,&source).unwrap();
-        storage::private_dir(&home.join("thread-owners")).unwrap();storage::write(&home.join("thread-owners").join(format!("{alias}.json")),&json!(["terminal-thread"])).unwrap();
+        storage::private_dir(&home.join("thread-owners")).unwrap();storage::write(&super::super::session_commands::thread_owner_file(&home,&alias),&json!(["terminal-thread"])).unwrap();
 
         let calls=Rc::new(RefCell::new(Vec::<Value>::new()));let recorded=calls.clone();let remote_cwd=workspace.clone();
         let core=tokio::task::spawn_local(async move {
@@ -3202,7 +3091,7 @@ async fn native_gui_terminal_uses_its_window_and_original_process_receipt() {
         let close_shared=host.schedules.connections.connect_test_core(host.clone(),&registration.project_id,service).await.unwrap();
         let command = async |mut request: Value| -> anyhow::Result<Value> {
             request["sourceId"]=json!(source);
-            windows.owner("terminal-main",&request)?.unwrap().execute(&host,request).await
+            windows.owner("terminal-main",&request)?.unwrap().execute(&host,"terminal-main",request).await
         };
         let request_id=uuid::Uuid::new_v4().to_string();
         let request=json!({"operation":"processStart","projectId":alias,"threadId":"terminal-thread","guiOwned":true,"requestId":request_id,"lifetime":"thread","argv":["/bin/sh"],"tty":true});
@@ -3233,7 +3122,7 @@ async fn native_remote_status_and_control_do_not_start_node() {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (mut host,input,source)=resumable_host(&root);
         Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
-        frontend_options(&host,&source,input.options,None).unwrap();
+        fixture_options(&host,&source,input.options,None).unwrap();
 
         let call=|request:Value| {let host=host.clone();let source=source.clone();async move {desktop_command(&host,"local","remote-fixture",&json!({"params":{"command":"remoteControl","sourceId":source,"request":request}})).await}};
         let status=call(json!({"operation":"status"})).await.unwrap();
@@ -3268,7 +3157,7 @@ async fn upgrade_v17_remote_status_keeps_unknown_enrollment() {
             Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
-            frontend_options(&host, &source, input.options, None).unwrap();
+            fixture_options(&host, &source, input.options, None).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
             host.remote
                 .begin_enrollment(&id, &source, &host.identity, "digest", 4)
@@ -3312,7 +3201,7 @@ async fn upgrade_v17_native_remote_disables_corrupt_state_until_explicit_configu
             Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
-            frontend_options(&host, &source, input.options, None).unwrap();
+            fixture_options(&host, &source, input.options, None).unwrap();
             let call =
                 |op: &'static str| {
                     let host = host.clone();
@@ -3357,7 +3246,7 @@ async fn bot_relay_workbench_commands_pass_schema_and_do_not_wedge_pending() {
             Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
-            frontend_options(&host, &source, input.options, None).unwrap();
+            fixture_options(&host, &source, input.options, None).unwrap();
 
             let call = |request: Value| {
                 let host = host.clone();
@@ -3474,10 +3363,7 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
                 .workbench
                 .set_test_source_and_options(other, options);
         } else if matches!(case, CliLaunch::OtherSource { attached: true }) {
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "other", other, options, None)
-                .unwrap();
+            crate::server::workbench_route::fixture_options(&host, other, options, None).unwrap();
         }
     }
     if matches!(case, CliLaunch::ConflictingAlias) {
@@ -3492,10 +3378,13 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
         host.slots
             .borrow_mut()
             .insert(alias.into(), crate::server::Slot::imported(cli));
-        host.schedules
-            .connections
-            .frontend_subscribe(&host, "owner", &source, input.options.clone(), None)
-            .unwrap();
+        crate::server::workbench_route::fixture_options(
+            &host,
+            &source,
+            input.options.clone(),
+            None,
+        )
+        .unwrap();
         assert!(backend_project_alias(&host, &source, &registration.project_id).is_err());
     }
     for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
@@ -3519,9 +3408,7 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
         },
     };
     if matches!(case, CliLaunch::HistoryOnly | CliLaunch::ForeignDeployment) {
-        host.schedules
-            .connections
-            .frontend_subscribe(&host, "owner", &source, input.options, None)
+        crate::server::workbench_route::fixture_options(&host, &source, input.options, None)
             .unwrap();
         if matches!(case, CliLaunch::HistoryOnly) {
             cli.options.history_only = true;
@@ -3633,7 +3520,7 @@ async fn gui_ensure_keeps_historical_managed_revisions_and_refreshes_saved_envir
         let root = temp.path().canonicalize().unwrap();
         let (host, input, source) = resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
-        host.schedules.connections.frontend_subscribe(&host, "owner", &source, input.options, None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source, input.options, None).unwrap();
         let workspace = root.join("retained");
         let skill = workspace.join(".agents/skills/previous");
         storage::private_dir(&skill).unwrap();
@@ -3693,10 +3580,13 @@ async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner
                 let root = temp.path().canonicalize().unwrap();
                 let (host, input, source) = resumable_host(&root);
                 storage::private_dir(&host.home.join("host/projects")).unwrap();
-                host.schedules
-                    .connections
-                    .frontend_subscribe(&host, "owner", &source, input.options, None)
-                    .unwrap();
+                crate::server::workbench_route::fixture_options(
+                    &host,
+                    &source,
+                    input.options,
+                    None,
+                )
+                .unwrap();
                 let workspace = root.join("schedule-project");
                 storage::private_dir(&workspace).unwrap();
                 let added = super::super::worktree_catalog::add_project(
@@ -3777,7 +3667,7 @@ async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner
                         .is_err()
                 );
                 assert_eq!(std::fs::read(&path).unwrap(), before);
-                let repair = super::super::gui_project::recover_schedule_preparation;
+                let repair = super::super::project_inputs::recover_schedule_preparation;
                 let mut paused = old.clone();
                 host.schedules.suppress(id, true).unwrap();
                 repair(&host, &registration, &mut paused, true, true)
@@ -3872,9 +3762,7 @@ async fn cold_native_gui_activation_applies_current_network_settings() {
             storage::private_dir(&host.home.join("host/projects")).unwrap();
             let workspace = root.join("cold-project");
             storage::private_dir(&workspace).unwrap();
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "cold-network", &source, input.options, None)
+            crate::server::workbench_route::fixture_options(&host, &source, input.options, None)
                 .unwrap();
             super::super::library_store::change(&host, &source, |library| {
                 library["settings"]["httpProxy"] = json!("http://127.0.0.1:8888");
@@ -3928,7 +3816,7 @@ async fn cold_native_gui_activation_applies_current_network_settings() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn first_gui_activation_waits_for_its_native_launch_configuration() {
+async fn first_gui_activation_uses_native_configuration_without_attachment() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -3955,30 +3843,18 @@ async fn first_gui_activation_waits_for_its_native_launch_configuration() {
             let configuration = root.join("configuration");
             storage::private_dir(&configuration).unwrap();
             input.options["configHome"] = json!(configuration);
-            let mut preparation = Box::pin(super::super::gui_project::missing_inputs(
-                &host,
-                &registration,
-            ));
-            assert!(
-                matches!(
-                    futures_util::poll!(preparation.as_mut()),
-                    std::task::Poll::Pending
-                ),
-                "published source must await its Main launch configuration before activation"
-            );
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "native-initial-source", &source, input.options, None)
-                .unwrap();
+            fixture_options(&host, &source, input.options, None).unwrap();
+            let preparation = super::super::project_inputs::missing_inputs(&host, &registration);
             let inputs = tokio::time::timeout(std::time::Duration::from_secs(1), preparation)
                 .await
                 .unwrap()
                 .unwrap();
             assert_eq!(inputs.workspace, registration.workspace);
             assert_eq!(inputs.config_home, configuration);
-            host.schedules
-                .connections
-                .frontend_disconnect("native-initial-source");
+            host.gateway
+                .workbench
+                .desktop
+                .disconnect("native-initial-source");
         })
         .await;
 }
@@ -4022,9 +3898,7 @@ async fn admitted_gui_activation_settles_after_its_client_disconnects() {
             drop(session);
             // 首次配置到达后明确拒绝这个相对路径，测试不启动外部进程。
             input.options["workgroupPolicy"] = json!("relative-fixture-policy.toml");
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "native-initial-source", &source, input.options, None)
+            crate::server::workbench_route::fixture_options(&host,&source, input.options, None)
                 .unwrap();
             let mut changes = host.changes.subscribe();
             let terminal = tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -4048,7 +3922,7 @@ async fn admitted_gui_activation_settles_after_its_client_disconnects() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn native_attachment_reads_original_lifecycle_without_replaying_legacy_unknown() {
-    tokio::task::LocalSet::new().run_until(async {
+    Box::pin(tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();
         let root=root.path().canonicalize().unwrap();
         let (host,input,source)=resumable_host(&root);
@@ -4060,27 +3934,22 @@ async fn native_attachment_reads_original_lifecycle_without_replaying_legacy_unk
         let path=directory.join(format!("{original}.json"));
         storage::write(&path,&receipt).unwrap();
         let bytes=std::fs::read(&path).unwrap();
-        let connection = crate::server::ConnectionGuard { host:host.clone(), id:"cold-recovery".into() };
-        let mut cold = json!({"profile":input.profile,"operation":"reconcile","requestId":original,"desktopGeneration":receipt["desktopGeneration"]});
-        assert_eq!(host.dispatch_connection("lifecycle.read", cold.clone(), &connection).await.unwrap(), receipt);
-        assert!(host.gateway.workbench.active_source().is_none());
-        cold["profile"] = json!(root);
-        assert_eq!(host.dispatch_connection("lifecycle.read", cold, &connection).await.unwrap_err().to_string(), "FORBIDDEN");
-        let (attachment,_events)=host.schedules.connections.frontend_subscribe(&host,"native-recovery",&source,input.options,None).unwrap();
-        let mut request=json!({"attachmentId":attachment["attachmentId"],"call":"lifecycle.read","params":{"sourceId":source,"operation":"reconcile","requestId":original,"desktopGeneration":receipt["desktopGeneration"]}});
+        fixture_options(&host,&source,input.options,None).unwrap();
+        let wb=&host.gateway.workbench;
+        wb.desktop.connect("parent");
+        let call=|p| crate::server::native_desktop::gateway(&host,"parent","native.receipt",p);
+        assert!(call(json!({"sourceId":source,"commandId":original})).await.is_err());
+        let mut request=json!({"operation":"reconcile","requestId":original,"desktopGeneration":receipt["desktopGeneration"]});
         for _ in 0..2 {
-            let result=host.schedules.connections.frontend_call(&host,&request).await.unwrap();
+            let result=crate::server::workbench_lifecycle::read_request(&host,&source,"reconcile",&request).await.unwrap();
             assert_eq!(result,receipt);
             assert_eq!(std::fs::read(&path).unwrap(),bytes);
         }
-        let mut stale=request.clone();
-        stale["params"]["desktopGeneration"]=json!(uuid::Uuid::new_v4().to_string());
-        assert!(host.schedules.connections.frontend_call(&host,&stale).await.is_err());
-        request["params"]["sourceId"]=json!("another-source");
-        assert!(host.schedules.connections.frontend_call(&host,&request).await.is_err());
+        request["desktopGeneration"]=json!(uuid::Uuid::new_v4().to_string());
+        assert!(crate::server::workbench_lifecycle::read_request(&host,&source,"reconcile",&request).await.is_err());
         assert!(storage::json_records(&host.home.join("host/operations"),false).unwrap().is_empty());
-        host.schedules.connections.frontend_disconnect("native-recovery");
-    }).await;
+        wb.desktop.disconnect("parent");
+    })).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -4097,10 +3966,8 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
             .vault = crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
 
-        let options = frontend_options(&host, &source, input.options, None).unwrap();
-        host.schedules
-            .connections
-            .frontend_subscribe(&host, "cloud-task-catalog", &source, options, None)
+        let options = fixture_options(&host, &source, input.options, None).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source, options, None)
             .unwrap();
         let workspace = root.join("workspace");
         storage::private_dir(&workspace).unwrap();
@@ -4402,7 +4269,7 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
             .await
             .expect("mock cloud server should exit after closing leases")
             .unwrap();
-        host.schedules.connections.frontend_disconnect("cloud-task-catalog");
+        host.gateway.workbench.desktop.disconnect("cloud-task-catalog");
     })
     .await;
 }
@@ -4430,10 +4297,8 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
         storage::write_bytes(&config_home.join("config.toml"), b"schema_version=1\n").unwrap();
         input.options["configHome"] = json!(config_home);
         input.options["desktopProcesses"] = json!(true);
-        let options = frontend_options(&host, &source, input.options, Some(BTreeMap::new())).unwrap();
-        host.schedules
-            .connections
-            .frontend_subscribe(&host, "ensure-reject-refresh", &source, options, None)
+        let options = fixture_options(&host, &source, input.options, Some(BTreeMap::new())).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source, options, None)
             .unwrap();
         let workspace = root.join("managed-workspace");
         storage::private_dir(&workspace).unwrap();
@@ -4459,7 +4324,7 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
             .join("host/launch")
             .join(storage::digest(project_id.as_bytes()));
         let saved_inputs_path = launch_dir.join("inputs.json");
-        let initial = super::super::gui_project::refresh_inputs(&host, &registration)
+        let initial = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
@@ -4493,13 +4358,13 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
         assert_eq!(std::fs::read(&saved_inputs_path).unwrap(), healthy_inputs_bytes);
 
         // 外部部署现已恢复健康，与旧 inputs.json 逻辑相等。
-        let fixed_candidate = super::super::gui_project::refresh_inputs(&host, &registration)
+        let fixed_candidate = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
         assert!(!fixed_candidate.options.history_only);
         assert!(
-            super::super::gui_project::same_inputs(&healthy_saved, &fixed_candidate).unwrap(),
+            super::super::project_inputs::same_inputs(&healthy_saved, &fixed_candidate).unwrap(),
             "fixed candidate must match preserved inputs.json to exercise the early-return hazard"
         );
 
@@ -4711,12 +4576,12 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
             b"---\nname: Local fixture\ndescription: Updated project skill v2\n---\nRead the updated task.\n",
         )
         .unwrap();
-        let candidate_b = super::super::gui_project::refresh_inputs(&host, &registration)
+        let candidate_b = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
         assert!(
-            !super::super::gui_project::same_inputs(&healthy_saved, &candidate_b).unwrap(),
+            !super::super::project_inputs::same_inputs(&healthy_saved, &candidate_b).unwrap(),
             "candidate B must differ from running Core A's inputs"
         );
         let ensure_b_err = host
@@ -4763,7 +4628,7 @@ async fn rejected_ensure_preserves_failed_attempt_marker_for_subsequent_refresh_
         control_server.abort();
         ws_server.abort();
         drop(service_lock);
-        host.schedules.connections.frontend_disconnect("ensure-reject-refresh");
+        host.gateway.workbench.desktop.disconnect("ensure-reject-refresh");
     })
     .await;
 }
@@ -4786,10 +4651,8 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         storage::write_bytes(&config_home.join("config.toml"), b"schema_version=1\n").unwrap();
         input.options["configHome"] = json!(config_home);
         input.options["desktopProcesses"] = json!(true);
-        let options = frontend_options(&host, &source, input.options, Some(BTreeMap::new())).unwrap();
-        host.schedules
-            .connections
-            .frontend_subscribe(&host, "refresh-takeover-degraded", &source, options, None)
+        let options = fixture_options(&host, &source, input.options, Some(BTreeMap::new())).unwrap();
+        crate::server::workbench_route::fixture_options(&host,&source, options, None)
             .unwrap();
         let workspace = root.join("managed-workspace");
         storage::private_dir(&workspace).unwrap();
@@ -4816,7 +4679,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         let original_resources = std::fs::read(&resources_path).ok();
         storage::write_bytes(&resources_path, b"{corrupt resources").unwrap();
         let _ = std::fs::remove_dir_all(&launch_dir);
-        let first_degraded = super::super::gui_project::missing_inputs(&host, &registration)
+        let first_degraded = super::super::project_inputs::missing_inputs(&host, &registration)
             .await
             .unwrap();
         assert!(first_degraded.options.history_only);
@@ -4839,7 +4702,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
             Some(bytes) => storage::write_bytes(&resources_path, &bytes).unwrap(),
             None => std::fs::remove_file(&resources_path).unwrap(),
         }
-        let baseline = super::super::gui_project::refresh_inputs(&host, &registration)
+        let baseline = super::super::project_inputs::refresh_inputs(&host, &registration)
             .await
             .unwrap()
             .unwrap();
@@ -4953,7 +4816,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         )
         .unwrap();
         assert!(!healthy_spec.args.history_only);
-        assert!(super::super::gui_project::same_inputs(&healthy_saved, &baseline).unwrap());
+        assert!(super::super::project_inputs::same_inputs(&healthy_saved, &baseline).unwrap());
         host.slots.borrow_mut().get_mut(&project_id).unwrap().service = Some(gen2.clone());
         let close_gen2 = host
             .schedules
@@ -5007,9 +4870,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         for server in servers {
             server.abort();
         }
-        host.schedules
-            .connections
-            .frontend_disconnect("refresh-takeover-degraded");
+        host.gateway.workbench.desktop.disconnect("refresh-takeover-degraded");
     })
     .await;
 }
@@ -5029,10 +4890,8 @@ async fn cloud_session_attention_read_and_respond_use_interaction_read_through_w
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             storage::private_dir(&host.home.join("host/projects")).unwrap();
-            let options = frontend_options(&host, &source, input.options, None).unwrap();
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "cloud-interaction-read", &source, options, None)
+            let options = fixture_options(&host, &source, input.options, None).unwrap();
+            crate::server::workbench_route::fixture_options(&host,&source, options, None)
                 .unwrap();
             let workspace = root.join("workspace");
             storage::private_dir(&workspace).unwrap();
@@ -5270,9 +5129,7 @@ async fn cloud_session_attention_read_and_respond_use_interaction_read_through_w
 
             host.gateway.workbench.cloud.sessions.close_all(&host);
             server.abort();
-            host.schedules
-                .connections
-                .frontend_disconnect("cloud-interaction-read");
+            host.gateway.workbench.desktop.disconnect("cloud-interaction-read");
         })
         .await;
 }
@@ -5333,11 +5190,8 @@ async fn add_project_auto_unhides_hidden_alias_and_skips_rewrite_when_already_vi
             let root = temp.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
             storage::private_dir(&host.home.join("host/projects")).unwrap();
-            let options = frontend_options(&host, &source, input.options, None).unwrap();
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "auto-unhide", &source, options, None)
-                .unwrap();
+            let options = fixture_options(&host, &source, input.options, None).unwrap();
+            crate::server::workbench_route::fixture_options(&host, &source, options, None).unwrap();
 
             let workspace = root.join("hidden-workspace");
             storage::private_dir(&workspace).unwrap();
@@ -5413,9 +5267,7 @@ async fn add_project_auto_unhides_hidden_alias_and_skips_rewrite_when_already_vi
                 *host.changes.borrow() > changes_after_unhide,
                 "already-visible add_project must preserve host.changed() broadcast"
             );
-            host.schedules
-                .connections
-                .frontend_disconnect("auto-unhide");
+            host.gateway.workbench.desktop.disconnect("auto-unhide");
         })
         .await;
 }
@@ -5476,11 +5328,8 @@ async fn host_restart_preserves_unarchived_main_thread_visibility_and_history() 
             let root = temp.path().canonicalize().unwrap();
             let (host, input, source) = resumable_host(&root);
             storage::private_dir(&host.home.join("host/projects")).unwrap();
-            let options = frontend_options(&host, &source, input.options.clone(), None).unwrap();
-            host.schedules
-                .connections
-                .frontend_subscribe(&host, "restart-unarchive", &source, options, None)
-                .unwrap();
+            let options = fixture_options(&host, &source, input.options.clone(), None).unwrap();
+            crate::server::workbench_route::fixture_options(&host, &source, options, None).unwrap();
 
             let workspace = root.join("unarchive-workspace");
             storage::private_dir(&workspace).unwrap();
@@ -5612,9 +5461,10 @@ async fn host_restart_preserves_unarchived_main_thread_visibility_and_history() 
                 created.id
             };
 
-            host.schedules
-                .connections
-                .frontend_disconnect("restart-unarchive");
+            host.gateway
+                .workbench
+                .desktop
+                .disconnect("restart-unarchive");
             let saved_project_id = registration.project_id.clone();
             drop(host);
 
@@ -5683,86 +5533,15 @@ async fn host_restart_preserves_unarchived_main_thread_visibility_and_history() 
 }
 
 #[test]
-fn saved_source_uses_only_host_core() {
-    for exists in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
-        let (host, mut input, source) = resumable_host(&root);
-        let wb = &host.gateway.workbench;
-        assert_eq!(wb.source_status(&host), "none");
-        let other = root.join("areal");
-        if exists {
-            std::fs::write(&other, "foreign").unwrap();
-        }
-        input.options["binary"] = json!(other);
-        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-        storage::write(&launch_record(&host), &input).unwrap();
-        assert_eq!(wb.source_status(&host), "ready");
-        assert_eq!(wb.active_source(), None);
-        wb.restore_source(&host).unwrap();
-        assert_eq!(
-            wb.utility_options(&source).unwrap()["binary"],
-            json!(host.bin.join("areal"))
-        );
-        input.options["binary"] = json!(host.bin.join("areal"));
-        input.options["marker"] = json!("attached");
-        frontend_options(&host, &source, input.options.clone(), None).unwrap();
-        let valid_profile = input.profile.clone();
-        input.profile = root.clone();
-        input.options["guiProfile"] = json!(root);
-        storage::write(&launch_record(&host), &input).unwrap();
-        wb.restore_source(&host).unwrap();
-        assert_eq!(wb.utility_options(&source).unwrap()["marker"], "attached");
-        wb.backend.source.borrow_mut().take();
-        assert_eq!(wb.source_status(&host), "invalid");
-        input.profile = valid_profile;
-        input.options["guiProfile"] = json!(input.profile);
-        storage::write(&launch_record(&host), &input).unwrap();
-        assert_eq!(wb.source_status(&host), "ready");
-        host.stop.replace(Some(json!({"state":"stopping"})));
-        assert_eq!(wb.source_status(&host), "shutdownBlocked");
-        assert!(wb.restore_source(&host).is_err());
-        assert_eq!(wb.active_source(), None);
-
-        let stop = json!({"generation":host.identity.generation, "state":"blocked", "hostBlocked":true, "projects":[]});
-        assert!(crate::server::settled_refusal(&stop));
-        storage::write(&host.home.join("host/stop.json"), &stop).unwrap();
-        host.stop.replace(None);
-        assert_eq!(wb.source_status(&host), "ready");
-        wb.restore_source(&host).unwrap();
-        assert_eq!(wb.active_source().as_deref(), Some(source.as_str()));
-    }
-}
-
-#[test]
-fn saved_source_recovers_electron_profiles_and_preserves_external_config() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    let (host, mut input, _) = resumable_host(&root);
-    storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-    for (path, managed) in [
-        (
-            "AReaL Harness GUI.app/Contents/Resources/app.asar/node_modules/@areal/workbench/assets/desktop-profile.json",
-            true,
-        ),
-        (
-            "clients/gui/packages/workbench/assets/desktop-profile.json",
-            true,
-        ),
-        ("custom/assets/desktop-profile.json", false),
-    ] {
-        input.options["desktopConfig"] = json!(root.join(path));
-        storage::write(&launch_record(&host), &input).unwrap();
-        let options = saved_launch(&host).unwrap().unwrap().options;
-        assert_eq!(
-            super::super::gui_project::managed(&host, &options).unwrap(),
-            managed,
-            "{path}"
-        );
-        if !managed {
-            assert_eq!(options["desktopConfig"], input.options["desktopConfig"]);
-        }
-    }
+fn stale_desktop_configuration_cannot_change_host_binary() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, mut input, _) = resumable_host(&temp.path().canonicalize().unwrap());
+    input.options["binary"] = json!("/untrusted");
+    let path = host.home.join("workbench/backend-launch.json");
+    storage::private_dir(path.parent().unwrap()).unwrap();
+    storage::write(&path, &input).unwrap();
+    host.gateway.workbench.restore_source(&host).unwrap();
+    assert!(host.gateway.workbench.active_source().is_none());
 }
 
 async fn setup_storage_host(root: &Path) -> (Rc<Host>, String, String) {
@@ -5771,10 +5550,19 @@ async fn setup_storage_host(root: &Path) -> (Rc<Host>, String, String) {
         .unwrap()
         .vault = crate::vault::Vault::isolated_files(&host.home);
     input.options["configHome"] = json!(host.home);
-    storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
-    storage::write(&launch_record(&host), &input).unwrap();
+    fixture_options(
+        &host,
+        &host
+            .registry
+            .navigation_source_id(&input.profile)
+            .unwrap()
+            .unwrap(),
+        input.options.clone(),
+        None,
+    )
+    .unwrap();
     host.gateway.workbench.restore_source(&host).unwrap();
-    let op = crate::source_registry::setup::tests::commit(&host.registry);
+    let op = crate::workbench_owner::setup::tests::commit(&host.registry);
     let path = host
         .home
         .join("host/provider-setups")
@@ -5877,7 +5665,7 @@ async fn setup_r1_targeted_reset_clears_only_damaged_setup() {
     tokio::task::LocalSet::new().run_until(async {
         let dir=tempfile::tempdir().unwrap();
         let (host,source,entry)=setup_storage_host(&dir.path().canonicalize().unwrap()).await;
-        let mut op=crate::source_registry::setup::tests::commit(&host.registry);
+        let mut op=crate::workbench_owner::setup::tests::commit(&host.registry);
         op.provider_id="healthy".into();
         op.expected_slot_revision=0;
         host.registry.commit_setup(op).await.unwrap();

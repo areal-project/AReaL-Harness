@@ -20,7 +20,7 @@ import test from "node:test";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
+const { HostClient } = require("@areal/client/node");
 
 const source = await readFile(new URL("./history-copy-smoke.mjs", import.meta.url), "utf8");
 const prepareHistorySource = new Function(
@@ -29,29 +29,16 @@ const prepareHistorySource = new Function(
   "mkdir",
   "writeFile",
   "join",
-  "randomUUID",
   "lstat",
   "cp",
-  "requestIdFor",
+  "randomUUID",
   "execFileSync",
   "readdir",
   source.slice(
     source.indexOf("async function prepareHistorySource("),
     source.indexOf("async function call("),
   ) + "return prepareHistorySource;",
-)(
-  assert,
-  rename,
-  mkdir,
-  writeFile,
-  join,
-  randomUUID,
-  lstat,
-  cp,
-  requestIdFor,
-  execFileSync,
-  readdir,
-);
+)(assert, rename, mkdir, writeFile, join, lstat, cp, randomUUID, execFileSync, readdir);
 
 // 原迁移拒绝非空且无清理凭据的 Store；新夹具必须用全新 Host 登记来承载副本。
 test("history copy publishes a fresh Host source before installing idle bytes", async (t) => {
@@ -64,17 +51,17 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
   const path = join(project.id, "state", randomUUID() + ".json");
   await writeFile(join(coreHome, path), history);
   await writeFile(join(coreHome, "projects.json"), JSON.stringify([project]));
-  const owner = new GuiSourceSession({
+  const owner = {
+    client: new HostClient({ nativeDesktop: true }),
     binary: process.env.AREAL_CORE_BIN,
     home: join(root, "host"),
     source: { profile: join(root, "profile"), coreHome, legacyServiceHome: join(root, "host") },
-    singletonHeld: true,
-  });
+  };
   t.after(async () => {
     try {
       if (owner.client.generation) {
         await stopAndAssertFixtureHost(
-          owner.options.binary,
+          owner.binary,
           {
             ...process.env,
             AREAL_HARNESS_HOME: owner.home,
@@ -85,7 +72,7 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
         );
       }
     } finally {
-      owner.close();
+      owner.client.close();
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -93,9 +80,8 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
   assert.ok(owner.sourceId);
   assert.deepEqual(await readFile(join(coreHome, path)), history);
   assert.deepEqual(await readFile(join(coreHome + "-history-staging", path)), history);
-  const matchBinding = (state) =>
-    state.bindings.find((entry) => entry.alias.legacyProjectId === project.id);
-  const binding = matchBinding(await owner.client.sourceState(owner.source));
+  const matchBinding = (state) => state.projects.find((row) => row.projectId === project.id);
+  const binding = matchBinding(await owner.client.listProjects());
   assert.equal(binding.workspace, project.root);
   const manifest = JSON.parse(await readFile(join(owner.home, "host/inventory-manifest.json")));
   for (const name of ["owner.lock", "service.lock"]) {
@@ -109,11 +95,18 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
       code: "ENOENT",
     });
   }
-  const observer = new GuiSourceSession({ ...owner.options, singletonHeld: false });
+  const observer = new HostClient({ nativeDesktop: true });
   try {
-    await observer.publish();
-    assert.equal(observer.sourceId, owner.sourceId);
-    assert.equal(matchBinding(observer.state).projectId, binding.projectId);
+    await observer.connect(owner.home);
+    assert.equal(
+      (
+        await observer.request("host.shellSettings.read", {
+          expectedGeneration: observer.generation,
+        })
+      ).sourceId,
+      owner.sourceId,
+    );
+    assert.deepEqual(matchBinding(await observer.listProjects()), binding);
   } finally {
     observer.close();
   }

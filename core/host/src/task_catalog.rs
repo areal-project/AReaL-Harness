@@ -283,6 +283,7 @@ pub(super) fn published_catalog(
     Ok((target, catalog))
 }
 /// 冷目录读取共用原 published 校验，不取得或启动 Core 连接。
+#[cfg(test)]
 pub(super) async fn preview(host: &Rc<Host>, params: &Value) -> Result<Value> {
     let project = resolve_project(host, params).await?;
     let limit = params["limit"].as_u64().context("INVALID_PARAMS")? as usize;

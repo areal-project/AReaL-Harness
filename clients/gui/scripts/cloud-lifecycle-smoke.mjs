@@ -13,9 +13,6 @@ const gui = resolve(fileURLToPath(new URL("..", import.meta.url))),
   root = await realpath(await mkdtemp(join(tmpdir(), "cloud-native-")));
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
-const { createNativeHostTransport } = require(
-  join(gui, "app/src/core/generated/native-host-transport.cjs"),
-);
 const WebSocket = require("ws"),
   { WebSocketServer } = WebSocket;
 const repository = resolve(gui, "../..");
@@ -33,7 +30,7 @@ const source = {
   legacyServiceHome: join(root, "legacy"),
 };
 for (const p of [home, user, workspace, ...Object.values(source)]) await mkdir(p, { mode: 0o700 });
-const projectId = createHash("sha256").update(workspace).digest("hex").slice(0, 24);
+
 const evidence = {
   root,
   binary,
@@ -42,9 +39,8 @@ const evidence = {
   calls: [],
   cleanup: {},
 };
-const host = new HostClient();
-let transport,
-  browser,
+const host = new HostClient({ nativeDesktop: true });
+let browser,
   page,
   socket,
   hostPid,
@@ -250,42 +246,37 @@ try {
   evidence.rendererInputHash = initialBuild.renderer.inputHash;
   evidence.reached.push("verification preflight");
   stage = "host startup";
+  Object.assign(process.env, {
+    HOME: user,
+    AREAL_CORE_USER_HOME: user,
+    AREAL_CORE_HOME: source.coreHome,
+    AREAL_GUI_USER_DATA: source.profile,
+  });
   await host.connectOrStart(home, binary);
-  hostPid = JSON.parse(await readFile(join(home, "host/host.json"))).pid;
-  stage = "register source";
-  const { sourceId } = await host.request("gui.registerSource", {
-    requestId: randomUUID(),
-    expectedGeneration: host.generation,
-    source,
+  hostPid = host.identity.pid;
+  const expectedGeneration = host.generation;
+  const { sourceId } = await host.request("host.shellSettings.read", { expectedGeneration });
+  const {
+    receipt: { projectId },
+  } = await host.request("worktree.project.add", {
+    expectedGeneration,
+    commandId: randomUUID(),
+    root: workspace,
   });
-  await host.registerProject(randomUUID(), {
-    projectId,
-    workspace,
-    dataDir: join(source.coreHome, projectId, "state"),
-    source: { kind: "gui", profile: source.profile, legacyProjectId: projectId },
-    defaultBinding: true,
-  });
-  evidence.host = { pid: hostPid, hostId: host.hostId, generation: host.generation, sourceId };
-  stage = "desktop subscription";
-  transport = await createNativeHostTransport({
-    home,
+  assert.ok(projectId);
+  evidence.host = {
+    pid: hostPid,
+    hostId: host.hostId,
+    generation: host.generation,
     sourceId,
-    launch: {
-      binary,
-      home: source.coreHome,
-      guiProfile: source.profile,
-      hostHome: home,
-      harnessHome: source.legacyServiceHome,
-      userHome: user,
-      configHome: user,
-    },
-    onClosed: () => {},
-  });
-  evidence.reached.push("native Host source and desktop subscription");
+    projectId,
+  };
+  evidence.reached.push("native Host project and desktop subscription");
   stage = "web ticket";
   const ticket = await host.request("web.ticket", {
     origin: "areal-ui://app",
     expectedGeneration: host.generation,
+    ownerNonce: host.hello.ownerNonce,
   });
   socket = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });
   socket.on("message", (raw) => {
@@ -526,7 +517,6 @@ try {
 } finally {
   await browser?.close();
   socket?.terminate();
-  transport?.close();
   for (const ws of wss.clients) ws.terminate();
   await new Promise((r) => wss.close(r));
   await new Promise((r) => remote.close(r));

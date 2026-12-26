@@ -40,8 +40,13 @@ impl Plan {
         json!({"requestId":self.request_id,"migrationId":self.migration_id,"planId":self.plan_id,"state":if self.completed {"completed"} else {"applying"},"next":null})
     }
 }
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(crate) fn source_credential_metadata(&self, source: &str) -> Result<Value> {
+        if self.native_owner()?.as_deref() == Some(source) {
+            return Ok(
+                json!({"references":self.vault.provider_references(source)?,"migratedConfigPaths":[]}),
+            );
+        }
         let record = self.profile_source(&self.source_profile(source)?)?;
         self.credential_metadata(&record)
     }
@@ -143,6 +148,28 @@ impl SourceRegistry {
     }
     pub(crate) fn subscription_retired(&self, source_id: &str, migration_id: &str) -> Result<()> {
         wire::request_id(source_id)?;
+        if self.committed_owner()?.as_deref() == Some(source_id) {
+            ensure!(
+                self.source_migration_id(source_id)? == migration_id,
+                "sourceNotFound"
+            );
+            if source_id == migration_id {
+                return Ok(());
+            }
+            let record = self.read(migration_id)?;
+            ensure!(
+                crate::workbench_cutover::owner(&self.home)?
+                    .is_some_and(|(old, new)| old == record.source_id && new == source_id)
+                    && self.source_ready(&record)?,
+                "sourceNotFound"
+            );
+            ensure!(
+                record.phase == Phase::Registered
+                    || self.retirement_status(migration_id)?["state"] == "completed",
+                "migrationPending"
+            );
+            return Ok(());
+        }
         let record = self.read(migration_id)?;
         ensure!(
             record.source_id == source_id && self.source_ready(&record)?,
@@ -161,11 +188,16 @@ impl SourceRegistry {
     }
     pub fn remote_seed(&self) -> Result<Option<(String, String, Vec<String>)>> {
         let selected = crate::remote_state::RemoteState::selected_source(&self.home)?;
+        let mapping = crate::workbench_cutover::owner(&self.home)?;
         let mut pending = false;
         for r in self.records()? {
-            if selected
+            let owner = mapping
                 .as_ref()
-                .is_some_and(|source| *source != r.source_id)
+                .filter(|(old, _)| *old == r.source_id)
+                .map_or(&r.source_id, |(_, new)| new);
+            if selected.as_ref().is_some_and(|source| source != owner)
+                || selected.is_none()
+                    && mapping.as_ref().is_some_and(|(old, _)| *old != r.source_id)
             {
                 continue;
             }
@@ -187,7 +219,7 @@ impl SourceRegistry {
                 })
             {
                 return Ok(Some((
-                    r.source_id,
+                    owner.clone(),
                     receipt.entry_id.clone(),
                     r.bindings
                         .iter()
@@ -222,6 +254,19 @@ impl SourceRegistry {
     }
     pub fn vault_seed(&self, slot: &vault::Slot) -> Result<Option<vault::Receipt>> {
         let source = slot.source_id()?;
+        if self.native_owner()?.as_deref() == Some(source) {
+            return Ok(None);
+        }
+        // 切换后旧种子仅作审计，不能覆盖新槽上已物化的撤销。
+        if let Some((old, new)) = crate::workbench_cutover::owner(&self.home)? {
+            if source == new {
+                return Ok(None);
+            }
+            ensure!(
+                source != old,
+                error("sourceNotFound", "credential owner retired")
+            );
+        }
         for record in self.records()? {
             if record.source_id == source && self.source_ready(&record)? {
                 let receipt = record
@@ -257,6 +302,15 @@ impl SourceRegistry {
         Ok(None)
     }
     pub fn credential_source(&self, project: &ProjectRegistration) -> Result<Option<String>> {
+        if matches!(project.source, ProjectSource::Gui { .. })
+            && let Some(owner) = self.native_owner()?
+            && self.home.join("host/cutover-v2.json").try_exists()?
+        {
+            return Ok(Some(owner));
+        }
+        if self.committed_owner()?.is_some() {
+            return Ok(None);
+        }
         if let Some(source) = self.explicit_project_source(project)? {
             return Ok(Some(source));
         }
@@ -270,6 +324,9 @@ impl SourceRegistry {
         project: &ProjectRegistration,
         shared: bool,
     ) -> Result<Option<String>> {
+        if !shared && matches!(project.source, ProjectSource::Cli) {
+            return Ok(None);
+        }
         if let Some(source) = self.credential_source(project)? {
             return Ok(Some(source));
         }
@@ -283,6 +340,12 @@ impl SourceRegistry {
         source: &str,
     ) -> Result<bool> {
         if !shared && !matches!(project.source, ProjectSource::Gui { .. }) {
+            return Ok(false);
+        }
+        if self.native_owner()?.as_deref() == Some(source) {
+            return Ok(true);
+        }
+        if self.committed_owner()?.is_some() {
             return Ok(false);
         }
         if let Some(bound) = self.explicit_project_source(project)? {
@@ -302,6 +365,9 @@ impl SourceRegistry {
         if !shared || !matches!(project.source, ProjectSource::Cli) {
             return Ok(None);
         }
+        if let Some(owner) = self.native_owner()? {
+            return Ok(Some(owner));
+        }
         let sources = self.ready_sources()?;
         Ok(if sources.len() == 1 {
             sources.into_iter().next()
@@ -310,6 +376,9 @@ impl SourceRegistry {
         })
     }
     pub(super) fn ready_sources(&self) -> Result<BTreeSet<String>> {
+        if let Some(owner) = self.committed_owner()? {
+            return Ok(BTreeSet::from([owner]));
+        }
         let mut sources = BTreeSet::new();
         for record in self.records()? {
             if self.source_ready(&record)? {
@@ -327,7 +396,12 @@ impl SourceRegistry {
             return Ok(None);
         }
         let subscription = reference == "AREAL_CREDENTIAL_areal_openai";
-        let slot = vault::Slot::model(source_id, reference);
+        let owner = crate::workbench_cutover::owner(&self.home)?;
+        let source = owner
+            .as_ref()
+            .filter(|(old, _)| old == source_id)
+            .map_or(source_id, |(_, new)| new);
+        let slot = vault::Slot::model(source, reference);
         // 启动和计划没有交互授权意图。仅由显式的桌面授权操作触发系统提示。
         let result = self
             .vault

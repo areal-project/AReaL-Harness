@@ -152,7 +152,7 @@ impl Fixture {
         let mut host = crate::server::schedules::tests::fixture(root.path());
         Rc::get_mut(&mut host.registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
-        let source = crate::source_registry::Source {
+        let source = crate::workbench_owner::Source {
             profile: root.path().join("profile"),
             core_home: root.path().join("legacy-core"),
             legacy_service_home: root.path().join("legacy-service"),
@@ -3154,7 +3154,6 @@ async fn loopback_attention_read_and_interaction_respond_share_connection_token_
                     window_epoch: None,
                     expected_generation: f.host.identity.generation.clone(),
                     origin: "areal-ui://app".into(),
-                    profile: None,
                 })
                 .unwrap();
             let _server = tokio::task::spawn_local(async move {

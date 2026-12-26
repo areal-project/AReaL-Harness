@@ -826,7 +826,12 @@ try {
     async () => (await readHostSnapshot(page)).library.settings.taskNotifications === false,
     "Host publishes the notification preference",
   );
-  const library = JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "library.json"), "utf8"));
+  const library = JSON.parse(
+    await readFile(
+      join(env.AREAL_HARNESS_SERVICE_HOME, "workbench", "native", "library.json"),
+      "utf8",
+    ),
+  );
   assert.equal(library.settings.taskNotifications, false);
   await shot("settings");
   record(await inspectPage(page, "W4 设置页"));

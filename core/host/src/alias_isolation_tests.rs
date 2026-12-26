@@ -37,7 +37,7 @@ fn prepare(base: &Path) {
         "home/host/projects",
         "home/workbench",
         "profile",
-        "core/worktree-requests",
+        "profile/areal-core/worktree-requests",
         "workspace",
         "healthy",
         "checkout",
@@ -49,7 +49,7 @@ fn prepare(base: &Path) {
 
 async fn seed_twins(base: &Path, creation: &str) -> ([ProjectRegistration; 4], Vec<PathBuf>) {
     let home = base.join("home");
-    let core = base.join("core");
+    let core = base.join("profile/areal-core");
     let profile = base.join("profile");
     let workspace = base.join("workspace");
     let healthy = base.join("healthy");
@@ -86,7 +86,7 @@ async fn seed_twins(base: &Path, creation: &str) -> ([ProjectRegistration; 4], V
             .join("host/projects")
             .join(format!("{}.json", storage::digest(r.project_id.as_bytes())));
         storage::write(&path, r).unwrap();
-        preserved.push(path);
+
         storage::private_dir(&r.data_dir).unwrap();
         let engine = areal_engine::Engine::open(
             &r.data_dir,
@@ -114,7 +114,7 @@ async fn seed_twins(base: &Path, creation: &str) -> ([ProjectRegistration; 4], V
     storage::write(
         &ready,
         &json!({"requestId":creation,"projectId":alias,"executionProjectId":child,
-        "state":"ready","threadId":"thread","record":{"directory":checkout,"branch":"child"}}),
+        "state":"ready","threadId":"thread","record":{"directory":checkout,"branch":"child","base":"main","target":checkout}}),
     )
     .unwrap();
     preserved.push(ready);
@@ -126,12 +126,11 @@ async fn check_restart() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let home = base.join("home");
-    let core = base.join("core");
+    let core = base.join("profile/areal-core");
     let profile = base.join("profile");
-    let workspace = base.join("workspace");
     let child = "c".repeat(24);
     prepare(&base);
-    let source = crate::source_registry::SourceRegistry::new(&home)
+    let old_owner = crate::workbench_owner::WorkbenchOwner::new(&home)
         .unwrap()
         .register_source(
             serde_json::from_value(json!({
@@ -144,13 +143,6 @@ async fn check_restart() {
         .as_str()
         .unwrap()
         .to_owned();
-    storage::write(
-        &home.join("workbench/backend-launch.json"),
-        &json!({"profile":profile,"options":{
-            "home":core,"guiProfile":profile,"hostHome":home,"binary":base.join("areal")
-        }}),
-    )
-    .unwrap();
     let creation = uuid::Uuid::new_v4().to_string();
     let (registrations, preserved) = seed_twins(&base, &creation).await;
     let alias = registrations[1].project_id.clone();
@@ -169,114 +161,100 @@ async fn check_restart() {
     };
     let original = bytes();
     let mut last_generation = String::new();
-    for round in 0..2 {
+    let native = home.join("workbench/native");
+    let library = native.join("library.json");
+    let [gui, cli, healthy, tree] = &registrations;
+    let good = &healthy.project_id;
+    assert_eq!(cli.project_id, alias);
+    let histories: Vec<_> = preserved[..4]
+        .iter()
+        .map(|path| {
+            (
+                path.file_name().unwrap().to_owned(),
+                std::fs::read(path).unwrap(),
+            )
+        })
+        .collect();
+    for round in 0..3 {
         let (task, client) = start_host(&base, &home).await;
         assert_ne!(last_generation, client.identity().generation);
         last_generation = client.identity().generation.clone();
         let current = client.list().await.unwrap();
         assert_eq!(current.len(), 4);
-        assert!(registrations.iter().all(|r| current.contains(r)));
+        let marker: Value = storage::read(&home.join("host/cutover-v2.json")).unwrap();
+        assert_eq!(marker["deletionEligible"], true, "{marker}");
+        let source = marker["host_owner_id"].as_str().unwrap();
+        assert_ne!(source, old_owner);
+        for (index, old) in registrations.iter().enumerate() {
+            let new = current
+                .iter()
+                .find(|r| r.project_id == old.project_id)
+                .unwrap();
+            assert_eq!(new.workspace, old.workspace);
+            assert_eq!(new.data_dir == old.data_dir, index == 1);
+            let (name, bytes) = &histories[index];
+            assert_eq!(std::fs::read(new.data_dir.join(name)).unwrap(), *bytes);
+        }
         let ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
         let mut socket = browser_socket(&ticket).await;
-        // 冷启动的插件入口可能先于工作台订阅到达。网页传登记 ID，桌面也可传来源别名。
-        for id in [&alias, &registrations[3].project_id, &child] {
-            let read = request(
-                &mut socket,
-                "plugins.read",
-                json!({"operation":"plugins","projectId":id}),
-            )
-            .await;
-            assert_eq!(read["error"]["code"], "RESOURCE_UNAVAILABLE", "{read}");
-        }
-        // WS 只请求激活登记项目。无已存启动输入时，GUI 需要通过同源别名准备目录。
-        let activation = exchange(
+        let denied = request(
             &mut socket,
-            json!({"version":1,"id":"activate-child","method":"project.activate",
-            "context":{"projectId":registrations[3].project_id},"params":{}}),
+            "plugins.read",
+            json!({"operation":"plugins","projectId":child}),
         )
         .await;
-        assert_eq!(activation["result"]["state"], "blocked", "{activation}");
+        assert!(denied["error"].is_object(), "{denied}");
         assert!(!core.join(&child).join("scratch").exists());
         let response = request(&mut socket, "shell.subscribe", json!({})).await;
         let snapshot = &response["result"]["snapshot"];
         assert!(snapshot.is_object(), "{response}");
         let nav = &snapshot["navigation"][0];
         assert_eq!(nav["state"], "available", "{nav}");
-        assert_eq!(nav["bindings"].as_array().unwrap().len(), 1);
-        assert_eq!(nav["bindings"][0]["projectId"], registrations[2].project_id);
+        let bindings = nav["bindings"].as_array().unwrap();
+        assert_eq!(bindings.len(), 4, "{nav}");
+        for project in &registrations {
+            assert!(
+                bindings
+                    .iter()
+                    .any(|row| row["projectId"] == project.project_id
+                        && row["alias"] == project.project_id),
+                "{nav}"
+            );
+        }
         assert_eq!(
-            nav["projects"][&good]["title"],
+            nav["projects"][&gui.project_id]["title"], "original",
+            "{nav}"
+        );
+        assert_eq!(
+            nav["projects"][good]["title"],
             if round == 0 { "healthy" } else { "updated" }
         );
-        assert!(nav["projects"].get(&alias).is_none());
-        assert!(crate::fault_events::snapshot().iter().any(|e| e.code
-            == "navigationAliasConflict"
-            && e.quarantined
-            && e.resource_id
-                == crate::fault_events::safe_resource_id(&format!("{source}:{alias}"))));
+        assert!(nav["projects"].get(&cli.project_id).is_none());
+        let ready: Value = storage::read(
+            &native
+                .join("worktree-requests")
+                .join(format!("{creation}.json")),
+        )
+        .unwrap();
+        assert_eq!(ready["projectId"], gui.project_id);
+        assert_eq!(ready["executionProjectId"], tree.project_id);
         let rename = |id: &str| json!({"sourceId":source,"operation":"renameProject","projectId":id,"title":"updated"});
         let before = std::fs::read(&library).unwrap();
-        let add = request(
-            &mut socket,
-            "worktree.project.add",
-            json!({"root":workspace}),
-        )
-        .await;
-        assert_eq!(add["error"]["code"], "aliasConflict", "{add}");
-        let refused = request(&mut socket, "library.command", rename(&alias)).await;
-        assert_eq!(
-            refused["error"]["code"], "RESOURCE_UNAVAILABLE",
-            "{refused}"
-        );
+        let refused = request(&mut socket, "library.command", rename(&child)).await;
+        assert!(refused["error"].is_object(), "{refused}");
         assert_eq!(refused["error"]["submissionUnknown"], false);
         assert_eq!(std::fs::read(&library).unwrap(), before);
-        let list = request(
-            &mut socket,
-            "worktree.read",
-            json!({"sourceId":source,"operation":"worktreeList"}),
-        )
-        .await;
-        let snapshot = request(
-            &mut socket, "worktree.read",
-            json!({"sourceId":source,"operation":"worktreeRead","projectId":alias,"snapshotOnly":true,"requestId":creation}),
-        ).await;
         let save = |id: &str| {
             json!({"sourceId":source,"operation":"worktreeEnvironmentSave",
             "projectId":id,"expectedRevision":round,"environment":{"id":"dev","name":"dev","setup":{"default":""},"cleanup":{"default":""},"actions":[]}})
         };
-        let child_rename = request(&mut socket, "library.command", rename(&child)).await;
-        let denied = request(&mut socket, "worktree.command", save(&alias)).await;
-        let denied_child = request(&mut socket, "worktree.command", save(&child)).await;
-        assert_eq!(
-            list["result"]["projects"].as_array().unwrap().len(),
-            1,
-            "{list}"
-        );
-        assert_eq!(list["result"]["projects"][0]["id"], good);
-        assert_eq!(list["result"]["worktrees"], json!([]));
-        assert_eq!(snapshot["error"]["code"], "RESOURCE_UNAVAILABLE");
-        let delete = request(
-            &mut socket,
-            "worktree.command",
-            json!({"sourceId":source,"operation":"worktreeEnvironmentDelete","projectId":alias,
-                "expectedRevision":0,"environmentId":"dev"}),
-        )
-        .await;
-        for refusal in [child_rename, denied, denied_child, delete] {
-            assert_eq!(
-                refusal["error"]["code"], "RESOURCE_UNAVAILABLE",
-                "{refusal}"
-            );
-            assert_eq!(refusal["error"]["submissionUnknown"], false);
-        }
-        assert_eq!(std::fs::read(&library).unwrap(), before);
-        let accepted = request(&mut socket, "worktree.command", save(&good)).await;
+        let accepted = request(&mut socket, "worktree.command", save(good)).await;
         assert_eq!(accepted["result"]["submissionUnknown"], false, "{accepted}");
         assert_eq!(
             accepted["result"]["receipt"]["environmentRevision"],
             round + 1
         );
-        let result = request(&mut socket, "library.command", rename(&good)).await;
+        let result = request(&mut socket, "library.command", rename(good)).await;
         assert_eq!(result["result"]["submissionUnknown"], false, "{result}");
         assert!(
             result["result"]["receipt"]["projects"]
@@ -284,11 +262,26 @@ async fn check_restart() {
                 .is_none()
         );
         let saved: Value = storage::read(&library).unwrap();
-        assert_eq!(saved["projects"][&good]["title"], "updated");
-        assert_eq!(saved["projects"][&alias]["title"], "original");
+        assert_eq!(saved["projects"][good]["title"], "updated");
+        assert_eq!(saved["projects"][&gui.project_id]["title"], "original");
         drop(socket);
         stop_host(task, client).await;
-        assert_eq!(bytes(), original);
+        if round == 0 {
+            assert_eq!(bytes(), original);
+            assert_eq!(profile.parent(), Some(base.as_path()));
+            assert_eq!(profile.canonicalize().unwrap(), profile);
+            assert_eq!(marker["source"]["profile"], json!(profile));
+            assert!(
+                std::process::Command::new("rm")
+                    .arg("-rf")
+                    .arg("--")
+                    .arg(&profile)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        assert!(!profile.exists());
         assert!(!home.join("workspaces").exists());
     }
 }
@@ -376,11 +369,11 @@ async fn check_plugin_routes() {
     let base = temp.path().canonicalize().unwrap();
     let home = base.join("home");
     let profile = base.join("profile");
-    let core = base.join("core");
+    let core = base.join("profile/areal-core");
     prepare(&base);
     // 在空白来源上完成提交，再模拟旧版双登记。不启动 GUI 或工作台。
     let source = json!({"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")});
-    let mut registry = crate::source_registry::SourceRegistry::new(&home).unwrap();
+    let mut registry = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
     registry.vault = crate::vault::Vault::isolated_files(&home);
     registry.register_fixture(&serde_json::from_value(source).unwrap());
     drop(registry);
@@ -399,7 +392,7 @@ async fn check_plugin_routes() {
             .collect::<Vec<_>>()
     };
     let original = hashes(&preserved);
-    let baseline = hashes(&states);
+
     let plugin_id = format!("docs@{}", areal_plugins::LOCAL_MCP_MARKETPLACE);
     let read = |id: &str| json!({"operation":"plugin","id":plugin_id,"projectId":id});
     let configure = |id: &str, revision: u64, enabled: bool| json!({"operation":"pluginConfigure","id":plugin_id,"projectId":id,"expectedRevision":revision,"enabled":enabled});
@@ -426,35 +419,38 @@ async fn check_plugin_routes() {
             launch.exists(),
             [&original[1], &original[3]]
         );
-        for (label, id) in [
-            ("A", cli.project_id.as_str()),
-            ("G", &gui.project_id),
-            ("child", &child.project_id),
-            ("C", &"c".repeat(24)),
-        ] {
-            let detail = request(&mut socket, "plugins.read", read(id)).await;
-            let write = request(&mut socket, "plugins.command", configure(id, 1, false)).await;
-            let after = hashes(&states);
-            eprintln!(
-                "plugin RPC target={label} readRevision={} readError={} expectedRevision=1 writeError={} admission={} unknown={} receiptRevision={} enabled={} configs={after:?}",
-                detail["result"]["revision"],
-                detail["error"]["code"],
-                write["error"]["code"],
-                write["result"]["admissionState"],
-                write["result"]["submissionUnknown"],
+        // 同名 CLI、GUI 和工作树分别路由到各自的配置，不接受旧的子目录别名。
+        for (index, project) in [(0, gui), (1, cli), (3, child)] {
+            let detail = request(&mut socket, "plugins.read", read(&project.project_id)).await;
+            let revision = round + 1;
+            assert_eq!(detail["result"]["revision"], revision, "{detail}");
+            let prior = hashes(&states);
+            let write = request(
+                &mut socket,
+                "plugins.command",
+                configure(&project.project_id, revision, round % 2 == 1),
+            )
+            .await;
+            assert_eq!(
                 write["result"]["receipt"]["revision"],
-                write["result"]["receipt"]["enabled"]
+                revision + 1,
+                "{write}"
             );
-            if detail["error"]["code"] != "RESOURCE_UNAVAILABLE"
-                || write["error"]["code"] != "RESOURCE_UNAVAILABLE"
-            {
-                drop(socket);
-                stop_host(task, client).await;
-                panic!("unexpected plugin access for {label}");
+            let after = hashes(&states);
+            for i in 0..4 {
+                assert_eq!(prior[i] != after[i], i == index);
             }
-            assert_eq!(write["error"]["submissionUnknown"], false);
-            assert_eq!(after, before);
         }
+        let prior = hashes(&states);
+        let write = request(
+            &mut socket,
+            "plugins.command",
+            configure(&"c".repeat(24), 1, false),
+        )
+        .await;
+        assert!(write["error"].is_object(), "{write}");
+        assert_eq!(write["error"]["submissionUnknown"], false);
+        assert_eq!(hashes(&states), prior);
         let id = healthy.project_id.as_str();
         let detail = request(&mut socket, "plugins.read", read(id)).await;
         let revision = round + 1;
@@ -488,36 +484,24 @@ async fn check_plugin_routes() {
         eprintln!("plugin RPC round={round} stopped=true historyUnchanged=true");
         let after = hashes(&states);
         for index in [0, 1, 3] {
-            assert_eq!(baseline[index], after[index]);
+            assert_ne!(before[index], after[index]);
         }
         assert_ne!(before[2], after[2]);
     }
 
-    // 没有启动记录时不应猜测两个已发布来源中的任意一个。
-    std::fs::remove_file(&launch).unwrap();
-    for dir in ["another-profile", "another-core"] {
-        storage::private_dir(&base.join(dir)).unwrap();
-    }
-    crate::source_registry::SourceRegistry::new(&home).unwrap().register_source(serde_json::from_value(json!({
-        "requestId":uuid::Uuid::new_v4(),"expectedGeneration":"old","source":{
-            "profile":base.join("another-profile"),"coreHome":base.join("another-core"),"legacyServiceHome":base.join("another-old")}
-    })).unwrap()).unwrap();
+    // 切换后的第二份来源不能覆盖已选所有者。
+    let baseline = hashes(&states);
+    let owner = crate::workbench_cutover::owner(&home).unwrap().unwrap();
+    let extra = base.join("another-core");
+    storage::private_dir(&extra).unwrap();
+    storage::write(&extra.join("projects.json"), &json!([])).unwrap();
     let (task, client) = start_host(&base, &home).await;
-    let mut socket = browser_socket(&client.web_ticket(ELECTRON_ORIGIN).await.unwrap()).await;
-    let before = hashes(&states);
-    let id = healthy.project_id.as_str();
-    let detail = request(&mut socket, "plugins.read", read(id)).await;
-    let saved = request(&mut socket, "plugins.command", configure(id, 4, true)).await;
-    eprintln!(
-        "plugin RPC multiple sources readError={} writeError={}",
-        detail["error"]["code"], saved["error"]["code"]
+    assert_eq!(
+        crate::workbench_cutover::owner(&home).unwrap().unwrap(),
+        owner
     );
-    assert_eq!(detail["error"]["code"], "GUI_SOURCE_PENDING");
-    assert_eq!(saved["error"]["code"], "GUI_SOURCE_PENDING");
-    drop(socket);
     stop_host(task, client).await;
-    assert_eq!(hashes(&states), before);
-
+    assert_eq!(hashes(&states), baseline);
     // 纯 CLI 对照使用相同的登记 ID 和独立的插件配置。
 
     let standalone = base.join("standalone");

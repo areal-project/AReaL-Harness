@@ -1,6 +1,6 @@
 "use strict";
 // CLI 自动拉起的 Host 用 setsid 脱离测试进程组，测试结束或 Ctrl-C 都碰不到它；
-// 这里在测试进程退出时按临时目录里的 host/host.json 逐个 host stop，停不下再 SIGTERM。
+// 这里在测试进程退出时按临时目录里的 host/auth-binding.json 逐个 host stop，停不下再 SIGTERM。
 const { execFileSync } = require("node:child_process");
 const { readFileSync, readdirSync, readlinkSync } = require("node:fs");
 const { mkdtemp } = require("node:fs/promises");
@@ -48,8 +48,8 @@ function hostDescriptors(directory, depth) {
     if (entry.name === "host") {
       try {
         found.push({
-          path: join(path, "host.json"),
-          ...JSON.parse(readFileSync(join(path, "host.json"), "utf8")),
+          path: join(path, "auth-binding.json"),
+          ...JSON.parse(readFileSync(join(path, "auth-binding.json"), "utf8")).identity,
         });
         continue;
       } catch {}

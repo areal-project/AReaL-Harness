@@ -171,11 +171,11 @@ try {
   hostExited = once(hostProc, "exit");
   await until(async () => {
     const bytes = await readFile(
-      join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"),
+      join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json"),
       "utf8",
     ).catch(() => null);
     if (!bytes) return false;
-    const identity = JSON.parse(bytes);
+    const identity = JSON.parse(bytes).identity;
     if (identity.pid !== hostProc.pid) return false;
     generation = identity.generation;
     return true;

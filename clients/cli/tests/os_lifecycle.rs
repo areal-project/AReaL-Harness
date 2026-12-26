@@ -612,3 +612,127 @@ async fn lifecycle_status_observers_do_not_need_exclusive_project_or_relay_locks
     }
     stop(&mut p, &c, StopStrategy::IfIdle).await
 }
+
+async fn cutover_home(tracked: bool, offline: bool, quarantine: bool) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().canonicalize()?;
+    let profile = home.join("gui");
+    let root = profile.join("areal-core");
+    let request = id();
+    let source = id();
+    let import = home.join("host/imports").join(&request);
+    storage::private_dir(&import)?;
+    // 过渡：到 0.2.0 删。旧来源已确认，允许 Host 启动时自动切换。
+    storage::write(
+        &import.join("record.json"),
+        &json!({
+            "requestId":request,"sourceId":source,"phase":"registered",
+            "source":{"profile":profile,"coreHome":root,"legacyServiceHome":home.join("old")},
+            "manifestDigest":"","bindings":[],"originals":[],"secrets":[],"vaultReceipts":[],"fences":[],"blockers":[]
+        }),
+    )?;
+    let projects = home.join("host/projects");
+    storage::private_dir(&projects)?;
+    let mut registrations = vec![];
+    for name in ["healthy", "ambiguous"] {
+        if name == "ambiguous" && !quarantine {
+            continue;
+        }
+        let registration = ProjectRegistration {
+            project_id: name.into(),
+            workspace: home.join(name),
+            data_dir: root.join(name).join("state"),
+            source: ProjectSource::Gui {
+                profile: profile.clone(),
+                // 过渡：到 0.2.0 删。旧目录按别名定位。
+                legacy_project_id: name.into(),
+            },
+            default_binding: false,
+        };
+        storage::private_dir(&registration.workspace)?;
+        storage::private_dir(&registration.data_dir)?;
+        storage::write(&registration.data_dir.join("proof.json"), &name)?;
+        storage::write(
+            &projects.join(format!("{}.json", storage::digest(name.as_bytes()))),
+            &registration,
+        )?;
+        registrations.push((json!(registration), true));
+    }
+    let mut catalog = vec![json!({"id":"unopened","root":home.join("unopened")})];
+    storage::private_dir(&home.join("unopened"))?;
+    if quarantine {
+        catalog.push(json!({"id":"ambiguous","root":home.join("other")}));
+    }
+    storage::write(&root.join("projects.json"), &catalog)?;
+    if tracked {
+        let lock = storage::open_private(&home.join("host.lock"), true)?;
+        lock.try_lock_exclusive()?;
+        inventory::initialize(&home, &registrations)?;
+        assert_eq!(fs::read(home.join("host.lock"))?, b"inventory-v2");
+        inventory::load(&home)?;
+    }
+    if offline {
+        let out = cli(&home)
+            .args([
+                "cutover-workbench",
+                "--source",
+                &source,
+                "--confirm",
+                "--json",
+            ])
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let (_host, client) = start(&home).await?;
+    let status = client.status().await?;
+    let loaded = inventory::load(&home)?;
+    assert_eq!(loaded.count(), 2);
+    assert_eq!(status.projects.len(), 2);
+    for project in status.projects {
+        let r = project.registration;
+        loaded.verify_registration(&json!(r))?;
+        assert!(r.data_dir.starts_with(home.join("projects")));
+        if r.project_id == "healthy" {
+            assert_eq!(
+                storage::read::<String>(&r.data_dir.join("proof.json"))?,
+                "healthy"
+            );
+        } else {
+            assert_eq!(r.workspace, home.join("unopened"));
+        }
+    }
+    if quarantine {
+        let receipt: Value = storage::read(&home.join("host/cutover-v2.json"))?;
+        assert_eq!(receipt["quarantine"]["projects"], json!(["ambiguous"]));
+        let name = format!("{}.json", storage::digest(b"ambiguous"));
+        assert!(!projects.join(&name).exists());
+        let saved: Value = storage::read(&home.join("host/quarantined-projects").join(name))?;
+        assert_eq!(saved, registrations[1].0);
+        assert!(root.join("ambiguous/state/proof.json").is_file());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn tracked_startup_cutover() -> Result<()> {
+    cutover_home(true, false, false).await
+}
+
+#[tokio::test]
+async fn tracked_offline_cutover() -> Result<()> {
+    cutover_home(true, true, false).await
+}
+
+#[tokio::test]
+async fn quarantined_cutover_before_tracking() -> Result<()> {
+    cutover_home(false, false, true).await
+}
+
+#[tokio::test]
+async fn quarantined_cutover_after_tracking() -> Result<()> {
+    cutover_home(true, false, true).await
+}

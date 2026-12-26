@@ -87,7 +87,7 @@ impl Roots {
             return Ok(true);
         }
         for home in homes {
-            if !home.symlink_metadata()?.is_dir() || exists(&home.join("host/host.json"))? {
+            if !home.symlink_metadata()?.is_dir() || exists(&home.join("host/auth-binding.json"))? {
                 return Ok(true);
             }
             let lock = home.join("host.lock").symlink_metadata()?;
@@ -293,7 +293,7 @@ async fn settle(home: &Path) -> Result<Option<Value>> {
         lifecycle::protected_operations(home)?.is_empty(),
         "unresolved lifecycle request"
     );
-    if !exists(&home.join("host/host.json"))? {
+    if !exists(&home.join("host/auth-binding.json"))? {
         return Ok(None);
     }
     let client =
@@ -330,7 +330,7 @@ async fn settle(home: &Path) -> Result<Option<Value>> {
 fn verify_exit(home: &Path, stopped: Option<Value>) -> Result<()> {
     let host = home.join("host");
     ensure!(
-        !exists(&host.join("host.json"))?
+        !exists(&host.join("auth-binding.json"))?
             && !exists(&host.join("service-install.json"))?
             && lifecycle::protected_operations(home)?.is_empty(),
         "Host changed or operation pending"

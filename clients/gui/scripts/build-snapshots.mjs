@@ -60,14 +60,14 @@ results.push(
   await build({
     metafile: true,
     absWorkingDir: gui,
-    entryPoints: ["app/src/core/native-host-transport.ts"],
+    entryPoints: ["app/src/core/native-parent.ts", "app/src/core/shell-prefs.ts"],
     outdir: "app/src/core/generated",
     outExtension: { ".js": ".cjs" },
     bundle: true,
     platform: "node",
     format: "cjs",
     target: "node22",
-    external: ["@areal/client/node"],
+    external: ["@areal/client/node", "@areal/workbench/desktop-contract/library-media"],
   }),
 );
 results.push(

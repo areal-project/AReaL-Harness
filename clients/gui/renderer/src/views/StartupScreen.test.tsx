@@ -33,7 +33,6 @@ function renderStartup(overrides?: {
       <StartupScreen
         services={
           {
-            archiveGuiData: vi.fn(),
             capabilities: { mutations: true, native: true, settings: [] },
           } as never
         }
@@ -133,7 +132,7 @@ it("renders settings view with back button when settingsPage is active during st
   expect(html).toContain("SettingsBody");
 });
 
-it("only offers a fresh start for a confirmed desktop source failure", () => {
+it("keeps pending migration recoverable without local archive", () => {
   const connection = {
     state: "unavailable" as const,
     code: "migrationPending",
@@ -143,10 +142,10 @@ it("only offers a fresh start for a confirmed desktop source failure", () => {
   expect(unavailable).not.toContain("startup.archive");
   expect(unavailable).toContain("recovery.checkSettings");
   const html = renderStartup({
-    connection: { ...connection, recovery: "archiveGuiData" },
+    connection: { ...connection, recovery: "reconnect" },
     delayed: true,
   });
-  expect(html).toContain("startup.archive");
+  expect(html).not.toContain("startup.archive");
   expect(html).not.toContain("startup.delayed");
   expect(html).toContain("startup.reconnect");
   expect(html).toContain("startup.quit");

@@ -96,10 +96,6 @@ export async function connectWebSocket(
   }
   if (!v2 && bootstrap.origin !== options.origin) throw new Error("Host origin mismatch");
   const { hostId, generation } = bootstrap;
-  const preferredSourceId =
-    "preferredSourceId" in bootstrap && typeof bootstrap.preferredSourceId === "string"
-      ? bootstrap.preferredSourceId
-      : undefined;
   if (!current()) throw new Error("Connection cancelled");
   if (options.scopedSurface) bindProtocol?.(protocol);
   const socket = createSocket(bootstrap.websocketUrl);
@@ -402,7 +398,6 @@ export async function connectWebSocket(
             hostGeneration: generation,
             connectionId: value.connectionId,
             gatewayGeneration: generation,
-            preferredSourceId,
             persistedHistory: value.negotiatedCapabilities.includes("persistedHistoryV1"),
             persistedWatch: value.negotiatedCapabilities.includes("sessionWatchPersistedV1"),
             sessionOpenAuto: value.negotiatedCapabilities.includes("sessionOpenAutoV1"),

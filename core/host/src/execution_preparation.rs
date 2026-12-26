@@ -29,7 +29,6 @@ pub(super) fn trace_failure(phase: &str, error: &anyhow::Error) {
             "CORE_CONNECTION_TIMEOUT" => Some("core_connection_timeout"),
             "RESYNC_REQUIRED" => Some("resync_required"),
             "RESOURCE_UNAVAILABLE" => Some("resource_unavailable"),
-            "GUI_SOURCE_PENDING" => Some("gui_source_pending"),
             "INVALID_PARAMS" => Some("invalid_params"),
             "INVALID_RESPONSE" => Some("invalid_response"),
             "CORE_INCOMPATIBLE" => Some("core_incompatible"),
@@ -92,6 +91,7 @@ pub(super) async fn prepare_core(
     project: &str,
     method: &str,
     params: &mut Value,
+    observed: Option<&Value>,
 ) -> Result<PreparedCore> {
     ensure!(
         [
@@ -148,7 +148,36 @@ pub(super) async fn prepare_core(
         .frontend_browser_lease(host, &provider, project)
         .await?
     {
-        None => None,
+        None => {
+            // 同一次原子观察已核对会话归属。只撤下失去宿主的完整内建工具，保留业务工具。
+            if let Some(state) = observed
+                && !host.browsers().owns(project)
+                && state["status"]["type"] == "idle"
+                && state["desktop"]["archived"] != true
+                && state["parentThreadId"].is_null()
+                && state["conversation"]["policy"]["kind"] != "sideReadOnlyV1"
+                && state["dynamicTools"] == json!([areal_protocol::desktop::browser_v1_tool()])
+            {
+                ensure!(state["id"].as_str() == thread.as_deref(), "TARGET_CHANGED");
+                let result = connections
+                    .remote_request(
+                        host,
+                        project,
+                        (&scope.0, &scope.1, &scope.2),
+                        "areal/thread/tools/attach",
+                        json!({"requestId":uuid::Uuid::new_v4().to_string(),"threadId":thread,
+                    "expectedToolsetRevision":state["toolsetRevision"].as_u64().unwrap_or(0),
+                    "bundleId":areal_protocol::desktop::BROWSER_V1_DETACH}),
+                    )
+                    .await?;
+                ensure!(
+                    result["bundleId"] == areal_protocol::desktop::BROWSER_V1_DETACH
+                        && result["threadId"] == state["id"],
+                    "INVALID_RESPONSE"
+                );
+            }
+            None
+        }
         Some(lease) => {
             let identity = connections.workbench_identity(host, project, &lease)?;
             ensure!(

@@ -2,10 +2,8 @@ import { randomUUID, createHash, createHmac } from "node:crypto";
 import type {
   LocalMethodMap,
   LocalHostActivityResult,
-  LocalGuiSourceResult,
   LocalHelloResult,
   ProjectRegistration,
-  Source,
 } from "@areal/client/protocol";
 import { constants } from "node:fs";
 import { open, lstat, realpath, mkdir, readFile } from "node:fs/promises";
@@ -112,6 +110,16 @@ async function openHostLog(home: string) {
   return log;
 }
 const HOST_PASSTHROUGH_ENV_KEYS = [
+  "AREAL_GUI_USER_DATA",
+  "AREAL_CORE_HOME",
+  "AREAL_CORE_USER_HOME",
+  "AREAL_CORE_CONFIG",
+  "AREAL_CORE_CONFIG_HOME",
+  "AREAL_HARNESS_TOOL_EXTENSIONS",
+  "AREAL_CORE_DESKTOP_CONFIG",
+  "AREAL_CORE_SANDBOX_PROFILE",
+  "AREAL_CORE_WORKGROUP_POLICY",
+  "AREAL_CORE_WORKGROUP_TOOLCHAIN",
   "HOME",
   "PATH",
   "TMPDIR",
@@ -224,7 +232,7 @@ export class HostClient {
     sequence: number;
     onState: (state: unknown) => void;
   } | null = null;
-  readonly desktopCore: boolean;
+  readonly nativeDesktop: boolean;
   readonly stopBlockers: boolean;
   readonly maxFrame: number;
   pending = new Map<
@@ -239,13 +247,13 @@ export class HostClient {
   home = "";
   identity?: { pid: number; executableDigest?: string; executableVersion: string };
   hello?: LocalHelloResult;
-  desktopCoreEvent: ((event: unknown) => void) | null = null;
-  desktopCoreClosed: (() => void) | null = null;
+  shellEvent: ((event: unknown) => void) | null = null;
+  shellClosed: (() => void) | null = null;
   journals = new Map<string, HostJournal>();
-  constructor(options: { desktopCore?: boolean; stopBlockers?: boolean } = {}) {
+  constructor(options: { nativeDesktop?: boolean; stopBlockers?: boolean } = {}) {
     this.stopBlockers = options.stopBlockers === true;
-    this.desktopCore = options.desktopCore === true;
-    this.maxFrame = this.desktopCore ? 64 * 1024 * 1024 : MAX_FRAME;
+    this.nativeDesktop = options.nativeDesktop === true;
+    this.maxFrame = this.nativeDesktop ? 64 * 1024 * 1024 : MAX_FRAME;
   }
   async connect(home: string) {
     if (this.socket) throw new Error("Host client already connected");
@@ -267,9 +275,19 @@ export class HostClient {
       (hostStat.mode & 0o077) !== 0
     )
       throw new Error("Host discovery directory must be private and owned by this user");
-    const descriptor = await privateJson(join(canonical, "host", "host.json"));
+    const binding = await privateJson(join(canonical, "host", "auth-binding.json"));
+    const descriptor = binding.identity;
+    const lock = await lstat(join(canonical, "host.lock"));
     if (
-      descriptor.version !== 1 ||
+      !lock.isFile() ||
+      lock.uid !== process.getuid?.() ||
+      (lock.mode & 0o077) !== 0 ||
+      binding.uid !== lock.uid ||
+      binding.lock?.[0] !== lock.dev ||
+      binding.lock?.[1] !== lock.ino ||
+      typeof binding.bootUUID !== "string" ||
+      !binding.bootUUID ||
+      descriptor?.version !== 1 ||
       typeof descriptor.generation !== "string" ||
       typeof descriptor.hostId !== "string" ||
       !isAbsolute(descriptor.socketPath) ||
@@ -284,6 +302,8 @@ export class HostClient {
       throw error;
     });
     if (typeof token !== "string" || !token) throw new Error("Invalid Host authentication token");
+    if (binding.tokenDigest !== createHash("sha256").update(token).digest("hex"))
+      throw new Error("Host authentication binding changed");
     const stat = await lstat(descriptor.socketPath);
     if (!stat.isSocket() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       throw new Error("Host socket must be private and owned by this user");
@@ -305,7 +325,7 @@ export class HostClient {
       protocolVersions: [1],
       capabilities: [
         "runtimeMetadataV1",
-        ...(this.desktopCore ? ["desktopCore"] : []),
+        ...(this.nativeDesktop ? ["nativeDesktopV2"] : []),
         ...(this.stopBlockers ? ["stopBlockersV1"] : []),
       ],
       authToken: token,
@@ -318,7 +338,8 @@ export class HostClient {
       hello.version !== 1 ||
       hello.hostId !== descriptor.hostId ||
       hello.generation !== descriptor.generation ||
-      !Array.isArray(hello.capabilities)
+      !Array.isArray(hello.capabilities) ||
+      (this.nativeDesktop && (!hello.capabilities.includes("nativeDesktopV2") || !hello.ownerNonce))
     ) {
       this.close();
       throw Object.assign(new Error("Host identity changed during authentication"), {
@@ -425,8 +446,8 @@ export class HostClient {
           this.gatewayState(response.params, false);
           continue;
         }
-        if (response.method === "desktop.core.event" && this.desktopCoreEvent) {
-          this.desktopCoreEvent(response.params);
+        if (["host.shellSettings.changed", "host.notice"].includes(response.method)) {
+          this.shellEvent?.(response);
           continue;
         }
         if (typeof response.id !== "string") throw new Error("Invalid Host response");
@@ -437,6 +458,7 @@ export class HostClient {
           request.reject(
             Object.assign(new Error(response.error.message), {
               code: response.error.code,
+              hostReply: true,
             }),
           );
         else if (Object.hasOwn(response, "result")) request.resolve(response.result);
@@ -449,9 +471,10 @@ export class HostClient {
   fail(error: Error) {
     this.#intentKey = "";
     this.#gatewaySubscription = null;
-    this.desktopCoreClosed?.();
-    this.desktopCoreEvent = null;
-    this.desktopCoreClosed = null;
+    const closed = this.shellClosed;
+    this.shellEvent = null;
+    this.shellClosed = null;
+    closed?.();
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.socket?.destroy();
@@ -468,14 +491,7 @@ export class HostClient {
       return Promise.reject(new Error("Host request exceeds 1 MiB"));
     return new Promise((resolve, reject) => {
       // Cloud 沙箱冷启动或休眠唤醒可能超过 30 秒，避免过早断开 Host 控制连接。
-      const timeoutMs =
-        method === "desktop.command" &&
-        params &&
-        typeof params === "object" &&
-        "command" in params &&
-        params.command === "cloudSession"
-          ? 150000
-          : 30000;
+      const timeoutMs = method === "cloud.session" ? 150000 : 30000;
       const timeout = setTimeout(
         () => this.fail(new Error("Host request timed out; mutation outcome may be unknown")),
         timeoutMs,
@@ -561,9 +577,6 @@ export class HostClient {
       .update("\0")
       .update(canonicalJson)
       .digest("hex");
-  }
-  sourceState(source: Source): Promise<LocalGuiSourceResult | null> {
-    return this.request("gui.source", { source });
   }
   listProjects() {
     this.requireCapability("projects");
@@ -693,6 +706,8 @@ export type LifecycleReply = {
   };
 };
 
+type DesktopConfig = { configHome?: string; config?: string };
+
 export async function hostLifecycle(
   binary: string,
   home: string,
@@ -701,6 +716,7 @@ export async function hostLifecycle(
   profile?: string,
   signal?: AbortSignal,
   timeout = 20000,
+  desktop?: DesktopConfig,
 ): Promise<LifecycleReply> {
   const { stdout } = await executeHost(
     binary,
@@ -713,7 +729,16 @@ export async function hostLifecycle(
       ...(profile ? ["--profile", profile] : []),
       ...args,
     ],
-    { env: hostEnvironment(home), timeout: timeout + 1000, signal },
+    {
+      env: {
+        ...hostEnvironment(home),
+        ...(desktop && profile ? { AREAL_GUI_USER_DATA: profile } : {}),
+        ...(desktop?.configHome ? { AREAL_CORE_CONFIG_HOME: desktop.configHome } : {}),
+        ...(desktop?.config ? { AREAL_CORE_CONFIG: desktop.config } : {}),
+      },
+      timeout: timeout + 1000,
+      signal,
+    },
   );
   const result: LifecycleReply = JSON.parse(stdout);
   if (!result || typeof result.outcome !== "string")
@@ -727,8 +752,18 @@ async function ensureHost(
   args: string[] = [],
   profile?: string,
   signal?: AbortSignal,
+  desktop?: DesktopConfig,
 ) {
-  const reply = await hostLifecycle(binary, home, "ensure-running", args, profile, signal, 140000);
+  const reply = await hostLifecycle(
+    binary,
+    home,
+    "ensure-running",
+    args,
+    profile,
+    signal,
+    140000,
+    desktop,
+  );
   if (reply.outcome !== "attached" || !reply.target)
     throw Object.assign(new Error("后台尚未就绪，请检查原操作"), {
       code: reply.code ?? "LIFECYCLE_INCOMPLETE",
@@ -843,7 +878,7 @@ export class DesktopHostOwner {
     client: HostClient,
     home: string,
     binary: string,
-    options: { profile?: string; automatic?: boolean; signal?: AbortSignal } = {},
+    options: DesktopConfig & { profile?: string; automatic?: boolean; signal?: AbortSignal } = {},
   ) {
     try {
       const target = await ensureHost(
@@ -855,6 +890,7 @@ export class DesktopHostOwner {
         ],
         options.profile,
         options.signal,
+        options,
       );
       // CLI 已完成准入，连接只核对本次批准的同一代，不能在换代时自行重新选主。
       try {

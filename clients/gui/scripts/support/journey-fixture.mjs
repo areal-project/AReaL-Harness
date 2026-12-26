@@ -119,77 +119,39 @@ export async function startModel() {
   };
 }
 
-/** 无 Electron 窗口启动真实 Host、发布 GUI source 并挂接 Core 订阅，供共享 Web 旅程复用。 */
+/** 直接连接真实 Host 的原生父连接，供共享 Web 旅程复用。 */
 export async function startWebWorkbenchHost({
   binary = coreBin,
   env,
-  legacyServiceHome,
   desktopConfig,
   defaultProfile,
 }) {
-  const source = {
-    profile: env.AREAL_GUI_USER_DATA,
-    coreHome: env.AREAL_CORE_HOME,
-    legacyServiceHome:
-      legacyServiceHome ?? join(env.AREAL_HARNESS_HOME || env.AREAL_HARNESS_SERVICE_HOME, "legacy"),
-  };
-  for (const dir of [
-    env.AREAL_HARNESS_SERVICE_HOME,
-    env.AREAL_HARNESS_HOME,
-    source.profile,
-    source.coreHome,
-    source.legacyServiceHome,
-  ].filter(Boolean)) {
+  const home = env.AREAL_HARNESS_SERVICE_HOME;
+  for (const dir of [home, env.AREAL_HARNESS_HOME].filter(Boolean))
     await mkdir(dir, { recursive: true, mode: 0o700 });
-  }
-  // 用隔离环境变量直接启动真实 Host 并开启本机 loopback Web 入口，不拉起 Electron。
-  await execFileAsync(binary, ["web", "--json"], { env, timeout: 30_000 });
-  const { GuiSourceSession } = require("@areal/client/desktop-source");
-  const session = new GuiSourceSession({
-    binary,
-    home: env.AREAL_HARNESS_SERVICE_HOME,
-    source,
-    singletonHeld: true,
+  await execFileAsync(binary, ["web", "--json"], {
+    env: {
+      ...env,
+      ...(desktopConfig ? { AREAL_CORE_DESKTOP_CONFIG: desktopConfig } : {}),
+      ...(defaultProfile ? { AREAL_CORE_DEFAULT_PROFILE: JSON.stringify(defaultProfile) } : {}),
+    },
+    timeout: 30000,
   });
-  const resolvedDesktopConfig =
-    desktopConfig ??
-    env.AREAL_CORE_DESKTOP_CONFIG ??
-    join(gui, "packages/workbench/assets/desktop-profile.json");
-  const resolvedDefaultProfile =
-    defaultProfile !== undefined
-      ? defaultProfile
-      : !desktopConfig && !env.AREAL_CORE_DESKTOP_CONFIG
-        ? { id: "areal-standard", revision: "v2" }
-        : undefined;
+  const { HostClient } = require("@areal/client/node");
+  const client = new HostClient({ nativeDesktop: true });
+  const session = { client, close: () => client.close() };
   try {
-    await session.publish();
-    const launch = await session.prepareNative(
-      {
-        binary,
-        home: session.source.coreHome,
-        guiProfile: session.source.profile,
-        hostHome: env.AREAL_HARNESS_SERVICE_HOME,
-        harnessHome: session.source.legacyServiceHome,
-        userHome: env.AREAL_CORE_USER_HOME,
-        configHome: env.AREAL_CORE_USER_HOME,
-        config: env.AREAL_CORE_CONFIG,
-        toolExtensions: env.AREAL_HARNESS_TOOL_EXTENSIONS,
-        sandboxProfile: env.AREAL_CORE_SANDBOX_PROFILE,
-        workgroupPolicy: env.AREAL_CORE_WORKGROUP_POLICY,
-        workgroupToolchain: env.AREAL_CORE_WORKGROUP_TOOLCHAIN,
-        desktopConfig: resolvedDesktopConfig,
-        desktopProcesses: true,
-        ...(resolvedDefaultProfile ? { defaultProfile: resolvedDefaultProfile } : {}),
-      },
-      env,
-    );
-    session.client.desktopCoreEvent = () => {};
-    const { attachmentId } = await session.client.request("desktop.core.subscribe", {
-      sourceId: session.sourceId,
-      options: launch.options,
-      environmentCredentials: launch.environmentCredentials,
+    await client.connect(home);
+    const expectedGeneration = client.generation;
+    const { sourceId } = await client.request("host.shellSettings.read", { expectedGeneration });
+    const { names, configurationError } = await client.request("host.sessionEnv.names", {
+      expectedGeneration,
     });
-    if (!attachmentId) throw new Error("Failed to subscribe headless Web workbench source");
+    const credentials = Object.fromEntries(
+      names.filter((name) => env[name]).map((name) => [name, env[name]]),
+    );
+    if (!configurationError)
+      await client.request("host.sessionEnv.replace", { expectedGeneration, credentials });
     const { port } = JSON.parse(
       await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json"), "utf8"),
     );
@@ -203,7 +165,7 @@ export async function startWebWorkbenchHost({
       const ticket = await session.client.request("web.ticket", {
         origin,
         expectedGeneration: session.client.generation,
-        profile: session.source.profile,
+        ownerNonce: client.hello.ownerNonce,
       });
       return await new Promise((resolveRequest, rejectRequest) => {
         const socket = new WebSocket(ticket.websocketUrl, { origin, followRedirects: false });
@@ -286,7 +248,7 @@ export async function startWebWorkbenchHost({
       origin: endpoint.origin,
       hostId: session.client.hostId,
       generation: session.client.generation,
-      sourceId: session.sourceId,
+      sourceId,
       session,
       gatewayRead,
       close,
@@ -454,7 +416,9 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
   async function environment(name, modelPort, { extraModels = [] } = {}) {
     const root = join(scratch, name);
     await mkdir(join(root, "home"), { recursive: true });
-    const config = join(root, "config.toml");
+    const registry = join(root, "registry");
+    await mkdir(registry, { recursive: true, mode: 0o700 });
+    const config = join(registry, "config.toml");
     const modelsToml = ["fixture", ...extraModels]
       .map((id) => `{id="${id}",enabled=true}`)
       .join(",");
@@ -472,8 +436,9 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
       AREAL_CORE_BIN: coreBin,
       AREAL_CORE_HOME: join(root, "core"),
       AREAL_CORE_USER_HOME: join(root, "home"),
-      AREAL_HARNESS_HOME: join(root, "runtime"),
-      AREAL_HARNESS_SERVICE_HOME: join(root, "registry"),
+      AREAL_HARNESS_HOME: registry,
+      AREAL_HARNESS_SERVICE_HOME: registry,
+      AREAL_CORE_CONFIG_HOME: registry,
       AREAL_CORE_CONFIG: config,
       AREAL_GUI_USER_DATA: join(root, "electron"),
     };
@@ -482,7 +447,7 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
     return env;
   }
 
-  /** 无 Electron 窗口启动真实 Host、发布 GUI source 并挂接 Core 订阅，供共享 Web 旅程使用。 */
+  /** 无 Electron 窗口启动真实 Host 并接入原生父连接，供共享 Web 旅程使用。 */
   async function launchWebWorkbench(name, modelPort, options) {
     const env = await environment(name, modelPort, options);
     return startWebWorkbenchHost({
@@ -530,8 +495,8 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
   async function stopLeftovers() {
     // macOS 没有可读的 /proc；先用本次现场自己的 Host 元数据发出一次
     // 有界停止，再由 Linux 的 PID 兜底清理 Core/Runtime 子进程。
-    const hostFile = join(scratch, "web", "registry", "host", "host.json");
-    const host = JSON.parse(await readFile(hostFile, "utf8").catch(() => "null"));
+    const hostFile = join(scratch, "web", "registry", "host", "auth-binding.json");
+    const host = JSON.parse(await readFile(hostFile, "utf8").catch(() => "null"))?.identity;
     if (host?.pid) {
       const env = await environment("web");
       try {
@@ -543,9 +508,6 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
       } catch {
         // 进程可能已经退出；下面只处理仍由本现场认领的 PID。
       }
-      try {
-        process.kill(host.pid, "SIGKILL");
-      } catch {}
     }
     if (process.platform !== "linux") return;
     const owned = (entry) => entry.startsWith("AREAL_") && entry.includes(`=${scratch}/`);

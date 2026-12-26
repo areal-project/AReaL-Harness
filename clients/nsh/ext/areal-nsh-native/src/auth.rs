@@ -52,6 +52,26 @@ fn field<'a>(obj: &'a Value, k: &str) -> Result<&'a str> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "missing field".into())
 }
+fn boot_uuid() -> Result<String> {
+    let mut bytes = [0u8; 64];
+    let mut len = bytes.len();
+    if unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            bytes.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return Err("boot identity unavailable".into());
+    }
+    Ok(std::str::from_utf8(&bytes[..len])?
+        .trim_end_matches('\0')
+        .to_ascii_lowercase())
+}
+
 fn endpoint() -> Result<Value> {
     let home = env::var_os("AREAL_HARNESS_SERVICE_HOME")
         .or_else(|| env::var_os("AREAL_HARNESS_HOME"))
@@ -67,7 +87,19 @@ fn endpoint() -> Result<Value> {
         }
     }
     let dir = home.canonicalize()?.join("host");
-    let desc = read(&dir.join("host.json"))?;
+    let binding = read(&dir.join("auth-binding.json"))?;
+    let desc = &binding["identity"];
+    let lock = fs::symlink_metadata(home.join("host.lock"))?;
+    let token = read(&dir.join("auth.json"))?;
+    if !lock.is_file()
+        || !private(&lock)
+        || binding["bootUUID"] != boot_uuid()?
+        || binding["uid"] != unsafe { libc::geteuid() }
+        || binding["lock"] != json!([lock.dev(), lock.ino()])
+        || binding["tokenDigest"] != format!("{:x}", Sha256::digest(token.as_str().ok_or("auth")?))
+    {
+        return Err("invalid binding".into());
+    }
     let auth = dir.join("auth.json");
     let mut path = dir.join("control.sock");
     if path.as_os_str().as_encoded_bytes().len() >= 104 {
@@ -93,6 +125,22 @@ fn endpoint() -> Result<Value> {
     {
         return Err("peer".into());
     }
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
+    if unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&mut pid as *mut libc::pid_t).cast(),
+            &mut len,
+        )
+    } != 0
+        || pid <= 0
+        || desc["pid"] != pid
+    {
+        return Err("invalid Host peer".into());
+    }
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut io = BufReader::new(stream);
@@ -108,8 +156,8 @@ fn endpoint() -> Result<Value> {
         let result = &frame["result"];
         if frame["version"] != 1
             || frame["id"] != method
-            || field(result, "hostId")? != field(&desc, "hostId")?
-            || field(result, "generation")? != field(&desc, "generation")?
+            || field(result, "hostId")? != field(desc, "hostId")?
+            || field(result, "generation")? != field(desc, "generation")?
         {
             return Err("identity".into());
         }
@@ -117,7 +165,7 @@ fn endpoint() -> Result<Value> {
     };
     call(
         "hello",
-        json!({"protocolVersions":[1],"capabilities":["projects"],"authToken":read(&auth)?}),
+        json!({"protocolVersions":[1],"capabilities":["projects"],"authToken":token}),
     )?;
     let ep = call("web.endpoint", json!({}))?;
     let origin = field(&ep, "origin")?;

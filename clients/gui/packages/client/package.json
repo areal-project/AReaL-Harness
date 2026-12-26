@@ -18,11 +18,7 @@
       "default": "./dist/node/host-client.cjs"
     },
     "./protocol": "./src/protocol.ts",
-    "./host-uuid": "./src/host-uuid.ts",
-    "./desktop-source": {
-      "types": "./src/node/desktop-source.ts",
-      "default": "./dist/node/desktop-source.cjs"
-    }
+    "./host-uuid": "./src/host-uuid.ts"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

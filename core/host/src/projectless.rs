@@ -1,5 +1,5 @@
 //! 项目外目录先持久预约，再创建目录和登记项目；重试只恢复原预约。
-use super::{Host, gui_project, library_store, worktree_catalog};
+use super::{Host, library_store, project_inputs, worktree_catalog};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ impl Projectless {
         request: &Value,
     ) -> Result<Value> {
         host.admission()?;
-        let options = gui_project::options(host, source)?;
+        let options = project_inputs::options(host, source)?;
         let operation = request["operation"].as_str().context("INVALID_PARAMS")?;
         let fields: &[&str] = match operation {
             "catalog" | "scratch" => &["operation"],
@@ -97,7 +97,7 @@ impl Projectless {
         let _pending = self.pending.lock().await;
         host.admission()?;
         ensure!(
-            gui_project::options(host, source)? == options,
+            project_inputs::options(host, source)? == options,
             "RESYNC_REQUIRED"
         );
         if operation == "directory" {
@@ -166,6 +166,8 @@ impl Projectless {
                 "directory belongs to an existing project"
             );
             allocations.insert(id.into(), Allocation { root, existing });
+            // 首次启动时，草稿预约可能是原生工作台的第一笔写入。
+            storage::private_dir(&home)?;
             storage::write(&path, &allocations)?;
         }
         let allocation = &allocations[id];

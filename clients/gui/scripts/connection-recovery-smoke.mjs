@@ -27,6 +27,21 @@ import {
   settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
 
+function isNativeRegistration(registration, id) {
+  return (
+    Boolean(id) &&
+    registration.source.kind === "cli" &&
+    registration.projectId === id &&
+    registration.dataDir ===
+      join(
+        env.AREAL_HARNESS_SERVICE_HOME,
+        "projects",
+        createHash("sha256").update(id).digest("hex"),
+        "state",
+      )
+  );
+}
+
 const execute = promisify(execFile);
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
@@ -866,12 +881,7 @@ try {
     );
     if (!alias) return false;
     const { projects } = await host.status();
-    const project = projects.find(
-      ({ registration: { source } }) =>
-        source.kind === "gui" &&
-        source.profile === env.AREAL_GUI_USER_DATA &&
-        source.legacyProjectId === alias,
-    );
+    const project = projects.find(({ registration }) => isNativeRegistration(registration, alias));
     return project?.state === "ready" && snapshotProject(project).serviceGeneration && project;
   }, "The browser's own initial draft is ready before switching workspaces");
   const { stdout } = await execute(coreBin, ["schedule", "list", "--json"], {
@@ -903,18 +913,12 @@ try {
     const status = await host.status();
     const matches = status.projects.filter(
       ({ registration }) =>
-        registration.workspace === scene.project &&
-        registration.source.kind === "gui" &&
-        registration.source.legacyProjectId === alias,
+        registration.workspace === scene.project && isNativeRegistration(registration, alias),
     );
     if (!matches.length) return false;
     assert.equal(matches.length, 1, "The selected GUI alias has exactly one Host registration");
     const registration = matches[0].registration;
-    assert.equal(
-      registration.source.profile,
-      env.AREAL_GUI_USER_DATA,
-      "GUI alias belongs to this isolated profile",
-    );
+    assert.equal(registration.projectId, alias, "UI and Host must identify the same project");
     return { projectId: registration.projectId, uiProjectId: alias };
   }, "Selected project belongs to this fixture workspace");
   await ready(uiProjectId);

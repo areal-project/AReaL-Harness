@@ -66,7 +66,8 @@ impl Anchor {
     }
 
     pub async fn recheck(&self, live: &Live) -> Result<()> {
-        let current: crate::HostIdentity = storage::read(&self.home.join("host/host.json"))?;
+        let client = crate::Client::discover(self.home.clone())?;
+        let current = client.identity();
         ensure!(
             self.same_host(live)
                 && current.host_id == self.target_host_id.to_string()

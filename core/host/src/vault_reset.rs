@@ -1,5 +1,5 @@
 use super::*;
-use crate::source_registry::setup;
+use crate::workbench_owner::setup;
 use anyhow::Context;
 use std::fs::File;
 
@@ -110,7 +110,7 @@ impl Vault {
                     plan.entries.insert(id.into());
                 }
             }
-            let registry = SourceRegistry::new(&self.home)?;
+            let registry = WorkbenchOwner::new(&self.home)?;
             for seed in registry.reset_seeds()? {
                 if seed.slot == Slot::RemoteIdentity {
                     // 未发布的导入回执不拥有 Remote 身份。下方仍检查现役状态和在途操作。
@@ -153,6 +153,7 @@ impl Vault {
         for (path, (slot, seed)) in slots {
             // 空槽不需要为只读检查创建文件。
             let mut state = storage::read_json::<SlotState>(&path)?.unwrap_or_else(|| SlotState {
+                version: None,
                 slot: slot.clone(),
                 revision: seed.as_ref().map_or(0, |r| r.revision),
                 entry_id: seed.map(|r| r.entry_id),
@@ -282,6 +283,7 @@ impl Vault {
         for target in &plan.slots {
             let mut state = storage::read_json::<SlotState>(&self.state_path(&target.slot)?)?
                 .unwrap_or_else(|| SlotState {
+                    version: None,
                     slot: target.slot.clone(),
                     entry_id: Some(target.entry.clone()),
                     revision: target.revision,
@@ -350,7 +352,7 @@ impl Vault {
         targets: ProviderStorage,
         scope: &str,
         command: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<usize> {
         wire::request_id(source)?;
         wire::request_id(command)?;
@@ -437,7 +439,7 @@ mod tests {
 
     #[test]
     fn missing_master_reset_archives_pending_import_without_publishing_it() {
-        let (_root, registry, source) = crate::source_registry::tests::fixture();
+        let (_root, registry, source) = crate::workbench_owner::tests::fixture();
         let vault = &registry.vault;
         let name = "AREAL_CREDENTIAL_interrupted";
         let id = registry.pending_credentials_fixture(&source, &[name]);
@@ -488,7 +490,7 @@ mod tests {
 
     #[test]
     fn missing_master_reset_preserves_remote_owner_even_with_pending_import() {
-        let (_root, registry, source) = crate::source_registry::tests::fixture();
+        let (_root, registry, source) = crate::workbench_owner::tests::fixture();
         let vault = &registry.vault;
         let id = registry.publication_fixture(&source, &[], true);
         let entry = uuid::Uuid::new_v4().to_string();
@@ -524,9 +526,9 @@ mod tests {
     async fn setup_r1_pending_blocks_reset_and_archive_revokes_offline_binding() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().canonicalize().unwrap();
-        let mut m = SourceRegistry::new(&home).unwrap();
+        let mut m = WorkbenchOwner::new(&home).unwrap();
         m.vault = Vault::isolated_files(&home);
-        let op = crate::source_registry::setup::tests::commit(&m);
+        let op = crate::workbench_owner::setup::tests::commit(&m);
         let id = op.request_id.clone();
         let receipt = m.commit_setup(op).await.unwrap();
         let path = home.join("host/provider-setups").join(format!("{id}.json"));
@@ -568,7 +570,7 @@ mod tests {
         );
         assert_eq!(m.setup_receipt(&id).unwrap(), receipt);
         assert_eq!(
-            m.commit_setup(crate::source_registry::setup::tests::commit(&m))
+            m.commit_setup(crate::workbench_owner::setup::tests::commit(&m))
                 .await
                 .unwrap()["slotRevision"],
             2
@@ -578,7 +580,7 @@ mod tests {
     #[test]
     fn provider_storage_recovery_missing_master_plan_accounts_for_all_owned_slots_and_orphans() {
         let dir = tempfile::tempdir().unwrap();
-        let registry = SourceRegistry::new(dir.path()).unwrap();
+        let registry = WorkbenchOwner::new(dir.path()).unwrap();
         let vault = Vault::isolated_files(dir.path());
         let source = uuid::Uuid::new_v4().to_string();
         let slot = Slot::SubscriptionTransport { source_id: source };
@@ -589,6 +591,7 @@ mod tests {
         }
         vault
             .save_state(&SlotState {
+                version: None,
                 slot: slot.clone(),
                 revision: 5,
                 entry_id: Some(owned.clone()),

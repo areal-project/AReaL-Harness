@@ -103,7 +103,14 @@ impl Client {
                 "Host discovery directory must be private and owned by this user"
             );
         }
-        let identity: HostIdentity = storage::read(&home.join("host/host.json"))?;
+        let binding: crate::auth_binding::Binding =
+            storage::read(&home.join("host/auth-binding.json"))?;
+        let token: String = storage::read(&home.join("host/auth.json"))?;
+        let identity = binding.verify(
+            &home,
+            &storage::open_private(&home.join("host.lock"), false)?,
+            &token,
+        )?;
         ensure!(
             identity.version == VERSION
                 && identity.auth_file == home.join("host/auth.json")
@@ -209,7 +216,11 @@ impl Client {
         })?;
         let stream = UnixStream::connect(&self.identity.socket_path).await?;
         ensure!(
-            stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
+            stream.peer_cred()?.uid() == unsafe { libc::geteuid() }
+                && stream
+                    .peer_cred()?
+                    .pid()
+                    .is_some_and(|pid| pid as u32 == self.identity.pid),
             "invalid Host peer"
         );
         let mut connection = BufReader::new(stream);
@@ -317,16 +328,6 @@ impl Client {
             "wrong setup receipt"
         );
         Ok(receipt)
-    }
-    pub async fn web_ticket(
-        &self,
-        origin: &str,
-    ) -> Result<areal_protocol::host::LocalWebTicketResult> {
-        self.call(
-            "web.ticket",
-            json!({"origin":origin,"expectedGeneration":self.identity.generation}),
-        )
-        .await
     }
     pub async fn web_endpoint(&self) -> Result<areal_protocol::host::LoopbackEndpoint> {
         self.call("web.endpoint", json!({})).await
@@ -733,6 +734,16 @@ fn host_spawn_environment(
         "USER",
         "LOGNAME",
         "SSH_AUTH_SOCK",
+        "AREAL_GUI_USER_DATA",
+        "AREAL_CORE_HOME",
+        "AREAL_CORE_USER_HOME",
+        "AREAL_CORE_CONFIG_HOME",
+        "AREAL_CORE_CONFIG",
+        "AREAL_HARNESS_TOOL_EXTENSIONS",
+        "AREAL_CORE_DESKTOP_CONFIG",
+        "AREAL_CORE_SANDBOX_PROFILE",
+        "AREAL_CORE_WORKGROUP_POLICY",
+        "AREAL_CORE_WORKGROUP_TOOLCHAIN",
         "AREAL_HOST_WEBSOCKET",
         "AREAL_STAGED_RUNTIME_CACHE",
         "AREAL_STAGED_RUNTIME_CHANNEL",
@@ -860,7 +871,10 @@ mod tests {
                 executable_version: version.into(),
                 executable_digest: None,
             };
-            storage::write(&host_dir.join("host.json"), &identity).unwrap();
+            let lock = storage::open_private(&home.join("host.lock"), true).unwrap();
+            let binding =
+                crate::auth_binding::Binding::new(&identity, &lock, "fixture-token").unwrap();
+            storage::write(&host_dir.join("auth-binding.json"), &binding).unwrap();
             storage::write(&identity.auth_file, &"fixture-token").unwrap();
             let server = tokio::spawn(async move {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -873,8 +887,9 @@ mod tests {
             assert_eq!(client.identity().executable_version, version);
             assert_eq!(client.identity().generation, identity.generation);
             assert_eq!(
-                storage::read::<HostIdentity>(&host_dir.join("host.json"))
+                storage::read::<crate::auth_binding::Binding>(&host_dir.join("auth-binding.json"))
                     .unwrap()
+                    .identity
                     .executable_version,
                 version
             );

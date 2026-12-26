@@ -518,8 +518,9 @@ impl Engine {
         host: Arc<dyn crate::tools::DynamicToolHost>,
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
+            let detach=request.bundle_id==areal_protocol::desktop::BROWSER_V1_DETACH;
             let tool = match request.bundle_id.as_str() {
-                BROWSER_V1_BUNDLE => areal_protocol::desktop::browser_v1_tool(),
+                BROWSER_V1_BUNDLE | areal_protocol::desktop::BROWSER_V1_DETACH => areal_protocol::desktop::browser_v1_tool(),
                 _ => return Err(invalid("unsupported desktop tool bundle")),
             };
             if host.is_closed() || host.identity() != identity {
@@ -546,6 +547,8 @@ impl Engine {
             {
                 return Err(Error::Conflict);
             }
+            // 和其他工具表更新保持相同锁顺序，直到持久化完成前禁止后台 Run 接管。
+            let _ordinary=if detach {Some(engine.toolset_admission(&state.thread).await?)}else{None};
             let mut bindings = cell.bindings.write().await;
             // 空工具表没有客户端工具执行权，共享连接不能阻止原生浏览器附件。
             if !state.thread.dynamic_tools.is_empty()
@@ -565,7 +568,15 @@ impl Engine {
             }
             let mut candidate = state.thread.clone();
             let mut registry = bindings.registry.clone();
-            if present.is_none() {
+            if detach {
+                // 仅允许已授权桌面通道在原工具宿主离线、线程空闲且版本一致时撤下单独的内建工具。
+                if identity!="desktop-owner" || present.is_none() || candidate.dynamic_tools.len()!=1
+                    || candidate.is_side() || data.queue.items.iter().any(|i| matches!(i.status.as_str(),"running"|"pending"))
+                    || bindings.host.as_ref().is_some_and(|h| !h.is_closed()) {return Err(Error::Conflict);}
+                candidate.dynamic_tools.clear();
+                candidate.toolset_revision=candidate.toolset_revision.checked_add(1).ok_or(Error::Conflict)?;
+                registry=engine.managed_registry(&candidate,cell.research).map_err(invalid)?;
+            } else if present.is_none() {
                 registry = registry.with_dynamic(std::slice::from_ref(&tool)).map_err(invalid)?;
                 candidate.dynamic_tools.push(tool);
                 candidate.toolset_revision = candidate.toolset_revision.checked_add(1)
@@ -584,7 +595,8 @@ impl Engine {
             }
             state.thread = candidate;
             bindings.registry = registry;
-            bindings.host = Some(host);
+            bindings.host = (!detach).then_some(host);
+            if detach {bindings.schedule_host=None;crate::prompt_prediction::invalidate(&mut state);}
             cell.emit("areal/thread/tools/attached", json!({"threadId":request.thread_id,
                 "toolsetRevision":state.thread.toolset_revision,
                 "dynamicTools":state.thread.dynamic_tools}));

@@ -82,7 +82,7 @@ pub(super) async fn execute_with_options(
     params: Value,
     options: Value,
 ) -> Result<Value> {
-    host.registry.source_profile(source)?;
+    crate::server::library_store::source_home(host, source)?;
     let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
     let fields: &[&str] = match operation {
         "modelsCatalog" | "modelsRead" | "configShow" => &["operation"],
@@ -264,7 +264,7 @@ pub(super) async fn execute_with_options(
 }
 
 pub(super) async fn feedback(host: &Host, source: &str, document: Option<Value>) -> Result<Value> {
-    host.registry.source_profile(source)?;
+    crate::server::library_store::source_home(host, source)?;
     if let Some(document) = &document {
         ensure!(document.is_object(), "INVALID_PARAMS");
         ensure!(
@@ -297,7 +297,7 @@ async fn feedback_inner(
         ensure!(document.is_none(), "feedback_export_disabled");
         return Ok(json!({"enabled":false,"connected":false}));
     }
-    let profile = host.registry.source_profile(source)?;
+    let profile = crate::server::library_store::source_home(host, source)?;
     if config.headers_file.is_none()
         && let Some(reference) = &config.headers_env
     {
@@ -341,7 +341,7 @@ async fn feedback_inner(
         .map_err(|_| anyhow::anyhow!("feedback_network_unavailable"))?;
     host.admission()?;
     ensure!(
-        host.registry.source_profile(source)? == profile
+        crate::server::library_store::source_home(host, source)? == profile
             && host.gateway.workbench.backend_has_source(source),
         "TARGET_CHANGED"
     );

@@ -1026,3 +1026,37 @@ async fn native_conversation_read_preserves_archive_fragments_and_inherited_iden
         println!("native conversation evidence: {}",native.run.display());
     }).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "真实 Core 和 Runtime，需要 AREAL_CORE_BIN 和 AREAL_NATIVE_FAULT_EVIDENCE"]
+async fn native_text_send_detaches_orphaned_browser_v1() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f=Fixture::new().await;
+        (f.close)();
+        f.server.abort();
+        let mut native=start_native_core(&f).await;
+        let direct=native.direct.clone();
+        assert!(!f.host.browsers().owns("project"));
+        f.host.gateway.workbench.test_source(&f.source);
+        // 只用临时连接建立带浏览器工具的持久线程；连接断开后原工具宿主已经离线。
+        let created=areal_local_service::rpc(&direct,"areal/thread/start",json!({
+            "requestId":uuid::Uuid::new_v4().to_string(),"cwd":direct.identity.workspace,
+            "agentProfile":{"id":"ordinary","revision":"v1"},
+            "dynamicTools":[areal_protocol::desktop::browser_v1_tool()]
+        })).await.unwrap();
+        let thread=created["thread"]["id"].as_str().unwrap();
+        assert_eq!(created["thread"]["dynamicTools"][0]["name"],"browser_v1");
+        let proxy=attach_native_proxy(&mut f,&native,"never-drop",NativeReplyFault::DropSuccess).await;
+        let command=uuid::Uuid::new_v4().to_string();
+        let request=f.request("session.send",json!({"threadId":thread,"expectedConfigRevision":1,"text":"Append the original send marker"}),Some(&command));
+        let result=f.session("a").request(&request).await.unwrap();
+        assert_eq!(result["admissionState"],"accepted","{result}");
+        let turn=wait_native_turn(&direct,thread,result["turnId"].as_str().unwrap()).await;
+        assert_eq!(turn["status"],"completed","{turn}");
+        let saved=areal_local_service::rpc(&direct,"thread/read",json!({"threadId":thread,"includeTurns":true})).await.unwrap();
+        assert!(saved["thread"]["dynamicTools"].as_array().is_none_or(Vec::is_empty));
+        assert_eq!(saved["thread"]["turns"].as_array().unwrap().len(),1);
+        assert_eq!(f.session("a").request(&request).await.unwrap(),result);
+        stop_native(&mut f,&mut native,proxy).await;
+    }).await;
+}

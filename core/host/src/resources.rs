@@ -1,6 +1,6 @@
 //! 资源设置沿来源与项目登记选路径；Host 串行写入，Core 继续拥有执行与生效代际。
 use super::{
-    Host, gui_project, library_store, schedule_connection, workbench_route, workbench_utility,
+    Host, library_store, project_inputs, schedule_connection, workbench_route, workbench_utility,
     worktree_catalog,
 };
 use crate::{
@@ -82,7 +82,8 @@ fn resolve_scope(
     let (base, name) = if project {
         let registration = worktree_catalog::project(host, source, text(request, "projectId")?)?;
         let alias = workbench_route::backend_project_alias(host, source, &registration.project_id)?;
-        (registration.workspace, alias)
+        let scope = super::project_inputs::resource_scope(host, &registration, home, &alias);
+        (registration.workspace, scope)
     } else {
         (
             workbench_utility::inputs(options)?
@@ -195,7 +196,7 @@ impl Resources {
         let _guard = self.gate.lock().await;
         host.admission()?;
         let home = library_store::source_home(host, source)?;
-        let options = gui_project::options(host, source)?;
+        let options = project_inputs::options(host, source)?;
         let operation = text(request, "operation")?;
         if operation == "builtinSkill" {
             ensure!(request["id"] == builtin_skills::ID, "INVALID_PARAMS");
@@ -228,7 +229,7 @@ impl Resources {
             } else {
                 Default::default()
             };
-            let managed = gui_project::managed(host, &options)?;
+            let managed = project_inputs::managed(host, &options)?;
             let default_selection = if scope.project
                 && managed
                 && request["includeDefaultSelection"] == true

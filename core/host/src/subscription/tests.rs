@@ -1,5 +1,5 @@
 use super::*;
-use crate::{source_registry::Source, vault::Slot};
+use crate::{vault::Slot, workbench_owner::Source};
 use areal_local_service::storage;
 use serde_json::json;
 
@@ -20,7 +20,7 @@ pub(super) fn grant() -> Value {
 pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
     pub(super) home: std::path::PathBuf,
-    pub(super) registry: SourceRegistry,
+    pub(super) registry: WorkbenchOwner,
     pub(super) sources: Vec<String>,
 }
 
@@ -29,7 +29,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         storage::private_dir(&home.join("host")).unwrap();
-        let mut registry = SourceRegistry::new(&home).unwrap();
+        let mut registry = WorkbenchOwner::new(&home).unwrap();
         registry.vault = Vault::isolated_files(&home);
         let sources = (0..2)
             .map(|index| {

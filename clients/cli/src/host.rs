@@ -1,5 +1,5 @@
 mod paths;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use areal_host::lifecycle::{self, Command, Intent};
 use areal_host::{Client, ResolveProject, StopStrategy};
 use clap::{Subcommand, ValueEnum};
@@ -105,6 +105,17 @@ pub enum WebCommand {
 }
 #[derive(Subcommand)]
 pub enum HostCommand {
+    /// 离线列出工作台来源，或在停止后台后明确选择并迁移。
+    CutoverWorkbench {
+        #[arg(long, conflicts_with_all = ["source", "confirm"], required_unless_present = "source")]
+        list: bool,
+        #[arg(long, requires = "confirm")]
+        source: Option<String>,
+        #[arg(long, requires = "source")]
+        confirm: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// 只读检查旧空间。确认后停止空闲后台、冷备双根并封存原目录，不导入任务或凭据。
     ConvergeSpaces {
         #[arg(long)]
@@ -321,6 +332,23 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         areal_host::check_installed_home()?;
     }
     let value = match command {
+        HostCommand::CutoverWorkbench {
+            list,
+            source,
+            confirm,
+            json,
+        } => {
+            anyhow::ensure!(
+                list || confirm && source.is_some(),
+                "explicit selection required"
+            );
+            let result = cutover(list, source)?;
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+                return Ok(());
+            }
+            result
+        }
         HostCommand::ConvergeSpaces { confirm } => areal_host::converge_spaces(confirm).await?,
         HostCommand::Paths { json } => return paths::print(json),
         #[cfg(target_os = "macos")]
@@ -658,4 +686,30 @@ fn stop_client(client: Client) -> Client {
     } else {
         client.with_stop_blockers()
     }
+}
+
+fn cutover(list: bool, source: Option<String>) -> Result<serde_json::Value> {
+    use areal_local_service::storage::canonical_pending;
+    let home = canonical_pending(&areal_local_service::home()?)?;
+    let mut roots = areal_host::workbench_cutover::profile_roots(&home)?;
+    let mut source = source;
+    if let Some(value) = &mut source {
+        let path = std::path::Path::new(value);
+        if path.is_absolute() {
+            let path = canonical_pending(path)?;
+            if !roots
+                .iter()
+                .any(|(profile, root)| *profile == path || *root == path)
+            {
+                let profile = if path.file_name().is_some_and(|name| name == "areal-core") {
+                    path.parent().context("missing GUI profile")?
+                } else {
+                    &path
+                };
+                roots.push((profile.to_owned(), profile.join("areal-core")));
+            }
+            *value = path.to_str().context("invalid cutover source")?.into();
+        }
+    }
+    areal_host::workbench_cutover::offline(&home, &roots, source.as_deref(), list)
 }

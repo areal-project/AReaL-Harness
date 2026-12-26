@@ -127,7 +127,7 @@ export interface Snapshot {
     state: "connecting" | "ready" | "unavailable";
     stage?: string;
     message?: string;
-    recovery?: "check" | "reconnect" | "archiveGuiData";
+    recovery?: "check" | "reconnect";
     prerequisite?: HostPrerequisite;
   };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };
@@ -307,11 +307,10 @@ export interface PlatformServices {
   recoverPersistedHistory?(target: { projectId: string; threadId: string } | null): Promise<void>;
   hostBrowser?: boolean;
   browserPrefetchAllowed?: boolean;
-  getHostTicket?(): Promise<unknown>;
+  getHostTicket?(projectId?: string, threadId?: string): Promise<unknown>;
   snapShots?: SnapShotServices;
   /** The themed initial window has painted; desktop may reveal before backend or history restoration. */
   presentReady?(): Promise<void>;
-  archiveGuiData?(): Promise<void>;
   installCommandLineTools?(): Promise<{ started: boolean; message?: string }>;
   onQuitRequested?(listener: (prompting: (open: boolean) => void) => Promise<boolean>): () => void;
   onWindowClosing?(listener: () => Promise<boolean>): () => void;

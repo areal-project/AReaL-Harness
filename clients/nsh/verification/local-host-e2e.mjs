@@ -168,11 +168,11 @@ try {
     exited = once(owner, "exit");
     await until(async () => {
       const bytes = await readFile(
-        join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"),
+        join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json"),
         "utf8",
       ).catch(() => null);
       if (!bytes) return false;
-      const identity = JSON.parse(bytes);
+      const identity = JSON.parse(bytes).identity;
       assert.equal(identity.pid, owner.pid);
       generation = identity.generation;
       return true;

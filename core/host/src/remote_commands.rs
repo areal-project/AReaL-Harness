@@ -136,7 +136,7 @@ impl RemoteCommands {
         source: &str,
         request: &Value,
     ) -> Result<Value> {
-        host.registry.source_profile(source)?;
+        crate::server::library_store::source_home(host, source)?;
         let mut control = request.clone();
         control
             .as_object_mut()

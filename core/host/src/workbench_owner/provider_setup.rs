@@ -262,7 +262,7 @@ pub fn setup_versions(
     Ok((document.revision, revision))
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     fn setup_scope(&self, chosen: Option<&str>) -> Result<Option<String>> {
         let ids = self.ready_sources()?;
         if let Some(id) = chosen {
@@ -517,7 +517,7 @@ impl ProviderBindings {
     }
     pub(crate) fn references(
         &self,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         source: Option<&str>,
     ) -> Result<Vec<String>> {
         let mut refs = source
@@ -530,7 +530,7 @@ impl ProviderBindings {
     }
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(crate) fn provider_bindings(
         &self,
         inputs: &ConfigInputs,
@@ -593,7 +593,11 @@ impl SourceRegistry {
         if !record.published(doc) || record.entry_id.is_none() {
             return Err(MigrationPending);
         }
-        let ids = self.ready_sources().map_err(|_| InvalidMetadata)?;
+        let mut ids = self.ready_sources().map_err(|_| InvalidMetadata)?;
+        if let Some(owner) = self.native_owner().map_err(|_| InvalidMetadata)? {
+            ids.clear();
+            ids.insert(owner);
+        }
         if let Some(scope) = &record.source_id {
             if !ids.contains(scope) || source.is_some_and(|id| id != scope) {
                 return Err(MultiSourceConflict);
@@ -623,4 +627,5 @@ impl SourceRegistry {
 }
 
 #[cfg(test)]
+#[path = "setup/tests.rs"]
 pub(crate) mod tests;

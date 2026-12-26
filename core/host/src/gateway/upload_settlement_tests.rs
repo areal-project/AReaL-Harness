@@ -115,7 +115,7 @@ async fn disconnected_cloud_upload_preserves_its_diagnostic_and_proves_the_new_i
 
         let mut listener = crate::server::loopback::bind(f.host.clone(), true).await.unwrap();
         let ticket = f.host.loopback.ticket(areal_protocol::host::LocalWebTicketParams { client_instance_id:None,window_epoch:None,
-            expected_generation: f.host.identity.generation.clone(), origin: "areal-ui://app".into(), profile: None,
+            expected_generation: f.host.identity.generation.clone(), origin: "areal-ui://app".into(),
         }).unwrap();
         let _server = tokio_util::task::AbortOnDropHandle::new(tokio::task::spawn_local(async move { listener.run().await }));
         let mut ws = ticket.websocket_url.into_client_request().unwrap();

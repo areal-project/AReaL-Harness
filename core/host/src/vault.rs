@@ -1,6 +1,6 @@
 use crate::{
-    source_registry::SourceRegistry,
     wire::{self, error},
+    workbench_owner::WorkbenchOwner,
 };
 use anyhow::{Result, ensure};
 use areal_local_service::storage;
@@ -80,10 +80,23 @@ pub(crate) struct Receipt {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SlotState {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "slot_version"
+    )]
+    version: Option<u8>,
     slot: Slot,
     revision: u64,
     entry_id: Option<String>,
     receipt: Option<Value>,
+}
+
+fn slot_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    match u8::deserialize(d)? {
+        v @ (1 | 2) => Ok(Some(v)),
+        _ => Err(serde::de::Error::custom("unsupported vault slot version")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -271,8 +284,8 @@ impl Vault {
         let mismatch = || error("generationMismatch", "setup owner changed");
         storage::check_lock_identity(&owner, &self.home.join("host.lock"))
             .map_err(|_| mismatch())?;
-        let identity: crate::HostIdentity =
-            storage::read(&self.home.join("host/host.json")).map_err(|_| mismatch())?;
+        let client = crate::Client::discover(self.home.clone()).map_err(|_| mismatch())?;
+        let identity = client.identity();
         ensure!(
             identity.pid == std::process::id() && identity.generation == generation,
             mismatch()
@@ -477,7 +490,7 @@ impl Vault {
         method: &str,
         params: &Value,
         slot: &Slot,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<()> {
         if let Slot::CloudAccount { source_id } = slot
             && method == "vault.replace"
@@ -502,7 +515,7 @@ impl Vault {
         method: &str,
         params: Value,
         generation: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Value> {
         if method == "vault.replace" {
             let input: Replace = serde_json::from_value(params.clone())?;
@@ -544,7 +557,7 @@ impl Vault {
     pub(crate) async fn subscription_slot_async(
         &self,
         slot: Slot,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<(u64, Value)> {
         let result = self
             .dispatch_async("vault.read", json!({"slot":slot}), "", registry)
@@ -560,7 +573,7 @@ impl Vault {
         request_id: &str,
         expected_revision: u64,
         value: Value,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Value> {
         wire::request_id(request_id)?;
         let input = Replace {
@@ -585,7 +598,7 @@ impl Vault {
     pub(crate) async fn operation_async(
         &self,
         id: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Option<Value>> {
         let Some(receipt) = Self::operation_offline(&self.home, id)? else {
             return Ok(None);
@@ -615,7 +628,7 @@ impl Vault {
         source: &str,
         revision: u64,
         entry: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<bool> {
         let slot = Slot::SubscriptionTransport {
             source_id: source.to_owned(),
@@ -636,7 +649,7 @@ impl Vault {
         account_revision: u64,
         transport_revision: u64,
         transport_entry: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<()> {
         wire::request_id(source)?;
         wire::request_id(request)?;
@@ -671,7 +684,7 @@ impl Vault {
         source: &str,
         references: &[String],
         generation: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<BTreeMap<String, Result<Option<Value>>>> {
         if references.is_empty() {
             return Ok(BTreeMap::new());
@@ -789,7 +802,7 @@ impl Vault {
         &self,
         source: &str,
         targets: ProviderStorage,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<()> {
         wire::request_id(source)?;
         let mut slots = Vec::with_capacity(targets.references.len());
@@ -921,7 +934,7 @@ impl Vault {
         }
         Ok(json!(stamps))
     }
-    fn state(&self, slot: &Slot, registry: &SourceRegistry) -> Result<SlotState> {
+    fn state(&self, slot: &Slot, registry: &WorkbenchOwner) -> Result<SlotState> {
         self.idle()?;
         self.state_seed(slot, registry.vault_seed(slot)?)
     }
@@ -953,6 +966,7 @@ impl Vault {
             return Ok(state);
         }
         let state = SlotState {
+            version: None,
             slot: slot.clone(),
             revision: seed.as_ref().map_or(0, |r| r.revision),
             entry_id: seed.map(|r| r.entry_id),
@@ -1218,7 +1232,7 @@ impl Vault {
         }
         Ok(unreadable_found)
     }
-    pub fn operation(&self, id: &str, registry: &SourceRegistry) -> Result<Option<Value>> {
+    pub fn operation(&self, id: &str, registry: &WorkbenchOwner) -> Result<Option<Value>> {
         wire::request_id(id)?;
         if !self.worker && !self.flight.lock().unwrap().is_empty() {
             return Self::operation_offline(&self.home, id);
@@ -1248,7 +1262,7 @@ impl Vault {
         method: &str,
         params: Value,
         generation: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Value> {
         self.idle()?;
         let slot: Slot = serde_json::from_value(params["slot"].clone())?;
@@ -1327,7 +1341,7 @@ impl Vault {
     fn replace(
         &self,
         input: Replace,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         native_subscription: bool,
     ) -> Result<Value> {
         self.idle()?;
@@ -1422,7 +1436,7 @@ impl Vault {
     pub(crate) fn subscription_account(
         &self,
         source: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<(u64, Value)> {
         self.subscription_slot(
             &Slot::SubscriptionAccount {
@@ -1432,7 +1446,7 @@ impl Vault {
             registry,
         )
     }
-    fn subscription_slot(&self, slot: &Slot, registry: &SourceRegistry) -> Result<(u64, Value)> {
+    fn subscription_slot(&self, slot: &Slot, registry: &WorkbenchOwner) -> Result<(u64, Value)> {
         let mut state = self.state(slot, registry)?;
         self.recover(&mut state)?;
         let value = match state.entry_id {
@@ -1446,7 +1460,7 @@ impl Vault {
     pub(crate) fn subscription_transport(
         &self,
         source: &str,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<(u64, Value)> {
         self.subscription_slot(
             &Slot::SubscriptionTransport {
@@ -1462,7 +1476,7 @@ impl Vault {
         request_id: &str,
         expected_revision: u64,
         value: Value,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Value> {
         wire::request_id(request_id)?;
         self.replace(
@@ -1485,7 +1499,7 @@ impl Vault {
         request_id: &str,
         expected_revision: u64,
         value: Value,
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
     ) -> Result<Value> {
         wire::request_id(request_id)?;
         self.replace(
@@ -1799,7 +1813,7 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source_registry::Source;
+    use crate::workbench_owner::Source;
 
     #[test]
     fn upgrade_v17_remote_backup_allows_absent_sealed_directory() {
@@ -1826,13 +1840,17 @@ mod tests {
             version: crate::VERSION,
             host_id: uuid::Uuid::new_v4().to_string(),
             generation: uuid::Uuid::new_v4().to_string(),
-            socket_path: home.join("socket"),
+            socket_path: storage::control_socket(&home.join("host")).unwrap(),
             auth_file: home.join("host/auth.json"),
             pid: std::process::id(),
             executable_version: "fixture".into(),
             executable_digest: None,
         };
-        storage::write(&home.join("host/host.json"), &identity).unwrap();
+        storage::write(
+            &home.join("host/auth-binding.json"),
+            &crate::auth_binding::Binding::new(&identity, &owner, "synthetic-auth").unwrap(),
+        )
+        .unwrap();
         storage::write(&identity.auth_file, &"synthetic-auth").unwrap();
         let mut vault = Vault::new(&home);
         vault.hold_owner(owner, &identity, "synthetic-auth");
@@ -1880,7 +1898,7 @@ mod tests {
 
     struct Fixture {
         _root: tempfile::TempDir,
-        registry: SourceRegistry,
+        registry: WorkbenchOwner,
         slot: Slot,
     }
     impl Fixture {
@@ -1897,7 +1915,7 @@ mod tests {
                 core_home: core,
                 legacy_service_home: root.path().join("legacy"),
             };
-            let mut registry = SourceRegistry::new(&home).unwrap();
+            let mut registry = WorkbenchOwner::new(&home).unwrap();
             registry.vault = Vault::isolated_files(&home);
             let registered = registry.register_fixture(&source);
             let slot = Slot::SubscriptionAccount {
@@ -1969,6 +1987,7 @@ mod tests {
         vault.write(&id, &json!("provider")).unwrap();
         vault
             .save_state(&SlotState {
+                version: None,
                 slot: slot.clone(),
                 revision: 1,
                 entry_id: Some(id.clone()),
@@ -2048,6 +2067,7 @@ mod tests {
             storage::write_bytes(&vault.path(id), b"{").unwrap();
             vault
                 .save_state(&SlotState {
+                    version: None,
                     slot: slot.clone(),
                     revision: 1,
                     entry_id: Some(id.clone()),
@@ -2106,6 +2126,7 @@ mod tests {
         vault.write(&replacement, &json!("replacement")).unwrap();
         vault
             .save_state(&SlotState {
+                version: None,
                 slot: slots[0].clone(),
                 revision: 2,
                 entry_id: Some(replacement.clone()),

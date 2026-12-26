@@ -42,11 +42,7 @@ pub(super) fn bootstrap(home: &Path, slots: &BTreeMap<String, Slot>) -> Result<(
 }
 
 pub(super) fn check_home(home: &Path) -> Result<()> {
-    if inventory::tracked(home)? {
-        inventory::recover(home)?;
-        inventory::load(home)?;
-    }
-    Ok(())
+    crate::workbench_cutover::check_inventory(home)
 }
 
 // 准入已可重开与中途崩溃的原聚合结果分开判定。旧的无 Relay 回执仍按原契约核对。

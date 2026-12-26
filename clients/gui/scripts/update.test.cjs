@@ -613,19 +613,22 @@ test("broken startup uses the disk proxy and CA before checking, downloading and
   const {
     createDesktopNetworkPolicyCoordinator,
   } = require("@areal/workbench/node/desktop-network");
-  const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
+  const {
+    readShellPreferences,
+    writeShellPreferences,
+  } = require("../app/src/core/generated/shell-prefs.cjs");
   const { mkdtemp, writeFile, rm } = require("node:fs/promises");
   const { join } = require("node:path");
   const home = await mkdtemp(join(require("node:os").tmpdir(), "repair-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const ca = join(home, "root.pem");
   await writeFile(ca, require("node:tls").rootCertificates[0]);
-  await writeFile(
-    join(home, "library.json"),
-    JSON.stringify({
-      settings: { httpProxy: "http://proxy.invalid:3128", httpProxyCaCertPath: ca },
-    }),
+  writeShellPreferences(
+    home,
+    { httpProxy: "http://proxy.invalid:3128", httpProxyNoProxy: "", httpProxyCaCertPath: ca },
+    false,
   );
+  assert.equal(readShellPreferences(home).hardwareAcceleration, false);
   const events = [];
   const session = {
     webRequest: { onBeforeRequest() {} },
@@ -656,7 +659,7 @@ test("broken startup uses the disk proxy and CA before checking, downloading and
       },
       serviceHome: () => home,
     },
-    retryNetworkPolicy: () => network.apply(readLibraryStartupSettings(home)),
+    retryNetworkPolicy: () => network.apply(readShellPreferences(home)),
     setupUpdater(options) {
       assert.equal(options.repairMode, true);
       events.push("setup");

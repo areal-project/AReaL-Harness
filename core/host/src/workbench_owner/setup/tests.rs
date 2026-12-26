@@ -1,16 +1,16 @@
 use super::*;
 use std::fs;
 
-fn fixture() -> (tempfile::TempDir, SourceRegistry) {
+fn fixture() -> (tempfile::TempDir, WorkbenchOwner) {
     let root = tempfile::tempdir().unwrap();
-    let home = root.path().canonicalize().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
     storage::private_dir(&home.join("host")).unwrap();
-    let mut registry = SourceRegistry::new(&home).unwrap();
+    let mut registry = WorkbenchOwner::new(&home).unwrap();
     registry.vault = vault::Vault::isolated_files(&home);
     (root, registry)
 }
 
-pub(crate) fn commit(m: &SourceRegistry) -> Commit {
+pub(crate) fn commit(m: &WorkbenchOwner) -> Commit {
     let doc = models::read(&inputs(&m.home), &[]).unwrap();
     Commit {
         request_id: Uuid::new_v4().to_string(),
@@ -25,12 +25,12 @@ pub(crate) fn commit(m: &SourceRegistry) -> Commit {
         api_key_env: None,
     }
 }
-fn entries(m: &SourceRegistry) -> usize {
+fn entries(m: &WorkbenchOwner) -> usize {
     storage::json_records(&m.home.join("host/vault"), false)
         .unwrap()
         .len()
 }
-pub(crate) fn source(m: &SourceRegistry) -> String {
+pub(crate) fn source(m: &WorkbenchOwner) -> String {
     let id = Uuid::new_v4().to_string();
     let root = m.home.join(&id);
     let record = Record::new(
@@ -109,7 +109,7 @@ fn restart_on_both_sides_of_config_rename_never_replays() {
         let expected = if published { "completed" } else { "unknown" };
         assert_eq!(m.setup_receipt(&id).unwrap()["state"], expected);
         assert_eq!(m.home.join("config.toml").exists(), published);
-        let mut restarted = SourceRegistry::new(&m.home).unwrap();
+        let mut restarted = WorkbenchOwner::new(&m.home).unwrap();
         restarted.vault = vault::Vault::isolated_files(&m.home);
         restarted.recover_setups().unwrap();
         let receipt = restarted.setup_receipt(&id).unwrap();
@@ -299,7 +299,7 @@ async fn copied_publication_and_changed_metadata_are_not_authority() {
     storage::private_dir(&directory(&other.home)).unwrap();
     fs::copy(m.home.join("config.toml"), other.home.join("config.toml")).unwrap();
     fs::copy(&record, path(&other.home, &id).unwrap()).unwrap();
-    let binding = |m: &SourceRegistry| {
+    let binding = |m: &WorkbenchOwner| {
         let config = inputs(&m.home);
         let (_, resolved) = models::read_resolved(&config, &[]).unwrap();
         OfflineBindings::new(&config, &resolved, None).resolve(&config, Some(&name))
@@ -354,7 +354,7 @@ async fn setup_r1_recover_after_later_config_edit() {
         revision
     );
     assert_eq!(m.setup_receipt(&id).unwrap()["state"], "completed");
-    let mut restarted = SourceRegistry::new(&m.home).unwrap();
+    let mut restarted = WorkbenchOwner::new(&m.home).unwrap();
     restarted.vault = vault::Vault::isolated_files(&m.home);
     restarted.recover_setups().unwrap();
     let receipt = restarted.setup_receipt(&id).unwrap();
@@ -378,7 +378,7 @@ async fn setup_r1_recover_after_later_config_edit() {
     );
 }
 
-fn install_owner(m: &mut SourceRegistry, generation: &str) {
+fn install_owner(m: &mut WorkbenchOwner, generation: &str) {
     let lock = storage::open_private(&m.home.join("host.lock"), true).unwrap();
     fs2::FileExt::try_lock_exclusive(&lock).unwrap();
     let identity = crate::HostIdentity {
@@ -386,12 +386,18 @@ fn install_owner(m: &mut SourceRegistry, generation: &str) {
         host_id: Uuid::new_v4().to_string(),
         generation: generation.into(),
         pid: std::process::id(),
-        socket_path: m.home.join("socket"),
+        socket_path: storage::control_socket(&m.home.join("host")).unwrap(),
         auth_file: m.home.join("host/auth.json"),
         executable_version: "fixture".into(),
         executable_digest: None,
     };
-    storage::write(&m.home.join("host/host.json"), &identity).unwrap();
+    storage::write(&identity.auth_file, &"fixture").unwrap();
+    storage::write(
+        &m.home.join("host/auth-binding.json"),
+        &crate::auth_binding::Binding::new(&identity, &lock, "fixture").unwrap(),
+    )
+    .unwrap();
+    crate::Client::discover(m.home.clone()).unwrap();
     m.vault
         .hold_owner(std::sync::Arc::new(lock), &identity, "fixture");
 }
@@ -408,7 +414,7 @@ async fn setup_r1_graceful_drain_cleans_candidate() {
         let (release, resume) = std::sync::mpsc::channel();
         let work = m.vault.run(json!({"requestId":id}), move |vault| {
             let entered = std::cell::RefCell::new(Some(entered));
-            SourceRegistry::reader(&home).save_setup(&vault, op, |stage| {
+            WorkbenchOwner::reader(&home).save_setup(&vault, op, |stage| {
                 if stage == stop_at {
                     entered.borrow_mut().take().unwrap().send(()).unwrap();
                     resume.recv_timeout(std::time::Duration::from_secs(5))?;
@@ -450,14 +456,15 @@ fn setup_r1_replaced_owner_does_not_clean_successor_state() {
                     fs::rename(m.home.join("host.lock"), m.home.join("retired"))?;
                     storage::open_private(&m.home.join("host.lock"), true)?;
                 } else {
-                    let path = m.home.join("host/host.json");
-                    let mut identity: crate::HostIdentity = storage::read(&path)?;
+                    let path = m.home.join("host/auth-binding.json");
+                    let mut binding: crate::auth_binding::Binding = storage::read(&path)?;
+                    let identity = &mut binding.identity;
                     if fault == "generation" {
                         identity.generation = Uuid::new_v4().to_string();
                     } else {
                         identity.pid += 1;
                     }
-                    storage::write(&path, &identity)?;
+                    storage::write(&path, &binding)?;
                 }
                 Ok(())
             })

@@ -29,6 +29,7 @@ pub(crate) struct Publication {
     parent: File,
     bound: Option<(u64, u64)>,
     descriptor: Option<(u64, u64)>,
+    binding: Option<(u64, u64)>,
     armed: bool,
 }
 
@@ -55,6 +56,7 @@ impl Publication {
             socket,
             bound: None,
             descriptor: None,
+            binding: None,
             armed: true,
         };
         this.check()?;
@@ -73,6 +75,12 @@ impl Publication {
             ensure!(
                 socket_identity(&self.socket)? == bound,
                 "Host socket displaced"
+            );
+        }
+        if let Some(id) = self.binding {
+            ensure!(
+                socket_identity(&self.home.join("host/auth-binding.json"))? == id,
+                "Host authentication displaced"
             );
         }
         if let Some(id) = self.descriptor {
@@ -160,6 +168,15 @@ impl Publication {
                     "invalid previous Host auth file"
                 );
             }
+            if let Some(meta) = metadata(&self.home.join("host/auth-binding.json"))? {
+                ensure!(
+                    meta.is_file()
+                        && meta.uid() == unsafe { libc::geteuid() }
+                        && meta.mode() & 0o077 == 0,
+                    "invalid previous Host authentication binding"
+                );
+                fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
+            }
             let descriptor = self.home.join("host/host.json");
             if let Some(meta) = metadata(&descriptor)? {
                 ensure!(
@@ -197,6 +214,10 @@ impl Publication {
         }
         result
     }
+    pub fn authenticate(&mut self, binding: &crate::auth_binding::Binding) -> Result<()> {
+        self.binding = Some(self.write("auth-binding.json", binding)?);
+        self.check()
+    }
     pub fn publish(&mut self, identity: &crate::HostIdentity) -> Result<()> {
         self.descriptor = Some(self.write("host.json", identity)?);
         self.check()
@@ -216,6 +237,12 @@ impl Publication {
             Ok(true)
         };
         matches(&self.socket, self.bound)?;
+        let binding = self.home.join("host/auth-binding.json");
+        matches(&descriptor, self.descriptor)?;
+        if matches(&binding, self.binding)? {
+            fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
+        }
+        self.binding = None;
         if matches(&descriptor, self.descriptor)? {
             fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
         }
@@ -276,6 +303,25 @@ mod tests {
                         .unwrap()["active"],
                     false
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_binding_is_cleared_before_publication() {
+        for tampered in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut p = owner(dir.path()).await;
+            let path = dir.path().join("host/auth-binding.json");
+            storage::write(&path, &"stale").unwrap();
+            if tampered {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+                assert!(p.bind().await.is_err());
+                assert!(!p.socket.exists());
+                assert!(path.exists());
+            } else {
+                let (_listener, _) = p.bind().await.unwrap();
+                assert!(!path.exists());
             }
         }
     }

@@ -66,7 +66,7 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const sourcePaths = [
   "../../core/host/src/browser_service/mod.rs",
   "app/src/core/main.cjs",
-  "app/src/core/native-host-transport.ts",
+  "app/src/core/native-parent.ts",
   "app/src/core/service-client.cjs",
   "../../core/host/src/workbench_frontend.rs",
   "scripts/architecture-smoke.mjs",

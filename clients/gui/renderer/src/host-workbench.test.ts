@@ -15,9 +15,9 @@ import { hostCommandError, readCommandResult } from "./desktop-response.js";
 import type { PlatformServices } from "./services.js";
 import { refreshModelCatalogs } from "./host-auxiliary-reads.js";
 
-describe("project registration ownership", () => {
+const projectIds = ["a".repeat(24), "b2d53244-22c4-42e3-a2b4-d396aa3324ff"];
+describe.each(projectIds)("project registration ownership %s", (projectId) => {
   const root = "/selected/workspace";
-  const projectId = "a".repeat(24);
   const makeShellRead = (
     overrides: {
       subscriptionId?: string;
@@ -59,7 +59,9 @@ describe("project registration ownership", () => {
             bindings: [{ projectId: "host-original", alias: projectId, owned: true }],
             projects: overrides.omitProjectMeta
               ? {}
-              : { [projectId]: overrides.hidden !== undefined ? { hidden: overrides.hidden } : {} },
+              : {
+                  [projectId]: overrides.hidden !== undefined ? { hidden: overrides.hidden } : {},
+                },
             threads: {},
             projectOrder: [projectId],
             sections: [],
@@ -71,6 +73,22 @@ describe("project registration ownership", () => {
         ],
       },
     }) as unknown as ShellRead;
+
+  it("accepts the registered ID and bounds opaque IDs by UTF-8 bytes", async () => {
+    const workbench = vi.fn().mockResolvedValue({ projectId });
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: {} }),
+      writable: () => true,
+      workbench,
+      refreshShell: vi.fn(),
+    } as unknown as HostClient;
+    const choose = () => chooseHostProject(client, (register) => register(root), "original");
+    expect(await choose()).toBe(projectId);
+    for (const invalid of ["", "项".repeat(86), null]) {
+      workbench.mockResolvedValueOnce({ projectId: invalid });
+      await expect(choose()).rejects.toThrow("项目登记结果无效");
+    }
+  });
 
   it("finds a lost reply by directory and original source without repeating the write", async () => {
     const lost = Object.assign(new Error("timeout"), { clientCode: "TIMEOUT" });

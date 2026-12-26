@@ -441,6 +441,18 @@ async fn run(
         }
     }
     if matches!(request.command, Command::Status) {
+        // 核对原回执可能一直等到原进程退出。不能再用它的连接补读状态，
+        // 也不能把原代的停止证明套用在随后启动的新代上。
+        if online.is_none()
+            && last.as_ref().is_some_and(|view| {
+                view["stopped"] == true
+                    && live
+                        .as_ref()
+                        .is_some_and(|l| view["targetGeneration"] == l.client.identity().generation)
+            })
+        {
+            live = connect(&home).await?;
+        }
         let mut status = match online.take() {
             Some(snapshot) => snapshot,
             None => status(&home, live.as_ref()).await?,

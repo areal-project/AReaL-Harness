@@ -35,7 +35,12 @@ pub(super) fn candidate(home: &Path) -> Result<bool> {
         );
         return Ok(true);
     }
-    Ok(exists(&host.join("host.json"))? && dead(Client::discover(home.to_owned())?.identity().pid))
+    // 历史描述符只用于离线证据封存，绝不据此连接或发起停机。
+    if !exists(&host.join("host.json"))? {
+        return Ok(false);
+    }
+    let original: crate::HostIdentity = storage::read(&host.join("host.json"))?;
+    Ok(dead(original.pid))
 }
 
 #[derive(PartialEq, serde::Serialize)]

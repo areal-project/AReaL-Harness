@@ -110,7 +110,7 @@ impl Host {
                 .slots
                 .borrow()
                 .get(&project)
-                .map(|s| cutover::binding(&s.registration))
+                .map(|s| cutover::execution(&store.db, &s.registration))
                 .transpose()?;
             if current.as_ref() != Some(&binding) {
                 let tx = store.db.transaction()?;
@@ -160,8 +160,14 @@ impl Host {
                 .borrow()
                 .get(&project)
                 .map(|s| s.registration.clone());
+            let same = r
+                .as_ref()
+                .map(|reg| cutover::execution(&self.schedules.store.borrow().db, reg))
+                .transpose()?
+                .as_ref()
+                == Some(&binding);
             if let Some(r) = r
-                && cutover::binding(&r)? == binding
+                && same
                 && Uuid::parse_str(&thread).is_ok()
             {
                 let path = r.data_dir.join(format!("{thread}.json"));
@@ -373,7 +379,7 @@ fn previous_core_exited(
     service: &str,
     generation: &str,
 ) -> Result<bool> {
-    Ok(store.db.query_row("SELECT (core_service_id=? AND core_generation<>?) OR (core_service_id IS NULL AND core_generation IS NULL AND session_ref_json IS NULL AND status='dispatching') FROM active_runs WHERE run_id=?",params![service,generation,run],|r|r.get::<_,Option<bool>>(0)).optional()?.flatten().unwrap_or(false))
+    Ok(store.db.query_row("SELECT (core_service_id=? AND core_generation<>?) OR EXISTS(SELECT 1 FROM meta WHERE key='retired:'||active_runs.run_id AND json_extract(value,'$[0]')=core_service_id AND json_extract(value,'$[1]')=core_generation AND json_extract(value,'$[2]')=?1) OR (core_service_id IS NULL AND core_generation IS NULL AND session_ref_json IS NULL AND status='dispatching') FROM active_runs WHERE run_id=?",params![service,generation,run],|r|r.get::<_,Option<bool>>(0)).optional()?.flatten().unwrap_or(false))
 }
 fn attempt_state(store: &ScheduleStore, attempt: &Attempt) -> Result<Option<(String, bool)>> {
     Ok(store.db.query_row("SELECT status,cancel_requested FROM active_runs WHERE run_id=? AND attempt_token=? AND host_generation=?",params![attempt.run,attempt.token,store.generation],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
@@ -401,7 +407,7 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
         let Some(r) = host.slots.borrow().get(id).map(|s| s.registration.clone()) else {
             return host.mark_unavailable(&task, "registrationChanged");
         };
-        if cutover::binding(&r)? != binding {
+        if cutover::execution(&store.borrow().db, &r)? != binding {
             return host.mark_unavailable(&task, "registrationChanged");
         }
         let blocked = host.schedules.suppressed(id) || host.schedules.import_blocked(id);

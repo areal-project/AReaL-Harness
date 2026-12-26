@@ -1,7 +1,6 @@
 {
   "clients/cli/src/main.rs": 11,
   "clients/cli/src/run.rs": 1,
-  "clients/gui/app/src/core/service-client.cjs": 1,
   "clients/gui/packages/browser-data/src/chromeCookieManager.ts": 6,
   "clients/gui/packages/chatgpt-provider/core.js": 2,
   "clients/gui/packages/client/src/node/host-client.ts": 2,
@@ -72,7 +71,6 @@
   "core/host/src/subscription/tests.rs": 4,
   "core/host/src/task_catalog.rs": 2,
   "core/host/src/vault.rs": 1,
-  "core/host/src/workbench_frontend.rs": 2,
   "core/host/src/worktree_catalog.rs": 7,
   "core/local-service/src/gui_owner.rs": 6,
   "core/local-service/src/gui_owner/tests.rs": 3,

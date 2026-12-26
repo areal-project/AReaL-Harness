@@ -12,6 +12,7 @@ macro_rules! eprintln {
 }
 
 mod activity;
+mod auth_binding;
 mod browser_auth;
 mod builtin_skills;
 mod client;
@@ -31,8 +32,8 @@ mod file_inputs;
 mod launch;
 pub mod lifecycle;
 mod local_relay;
-mod source_registry;
-pub use source_registry::{
+mod workbench_owner;
+pub use workbench_owner::{
     CredentialBinding, OfflineBindings, setup_shared_config, setup_versions,
 };
 mod network;
@@ -55,6 +56,7 @@ pub use staged_runtime::{
 mod subscription;
 mod vault;
 mod wire;
+pub mod workbench_cutover;
 use areal_local_service::LocalArgs;
 use areal_protocol::service::Service;
 pub use client::{Client, Subscription};
@@ -81,7 +83,6 @@ pub const CAPABILITIES: &[&str] = &[
     "stopStateV1",
     "subscriptions",
     "legacyMigration",
-    "guiSourceV1",
     "submissionJournal",
     "credentialVault",
     "credentialVaultNoninteractiveV1",
@@ -286,7 +287,7 @@ pub fn operation_offline(
         };
         return Ok(Some(restore_host_stop(record["receipt"].clone(), snapshot)));
     }
-    if let Some(receipt) = source_registry::SourceRegistry::operation_offline(home, request_id)? {
+    if let Some(receipt) = workbench_owner::WorkbenchOwner::operation_offline(home, request_id)? {
         return Ok(Some(receipt));
     }
     if let Some(receipt) = journal::Journal::operation_offline(home, request_id)? {

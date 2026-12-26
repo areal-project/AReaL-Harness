@@ -805,7 +805,9 @@ fn authenticate(channel: &UnixStream, owner: &File, authority: &Authority) -> Re
             "credential owner is not the inherited lock",
         )
     })?;
-    let identity: crate::HostIdentity = storage::read(&home.join("host/host.json"))?;
+    let binding: crate::auth_binding::Binding =
+        storage::read(&home.join("host/auth-binding.json"))?;
+    let identity = binding.verify(&home, owner, &authority.token)?;
     ensure!(
         identity.version == crate::VERSION
             && identity.pid == peer as u32
@@ -819,6 +821,7 @@ fn authenticate(channel: &UnixStream, owner: &File, authority: &Authority) -> Re
         bool::from(expected.as_bytes().ct_eq(authority.token.as_bytes())),
         "credential Host authentication failed"
     );
+    binding.check_executable()?;
     let mut executable = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     ensure!(
         unsafe {
@@ -845,7 +848,7 @@ fn authenticate(channel: &UnixStream, owner: &File, authority: &Authority) -> Re
     Ok(home)
 }
 
-fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
+pub(crate) fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
     crate::wire::request_id(entry)?;
     for directory in [
         "provider-setups",
@@ -891,7 +894,7 @@ fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
             };
             let owned = if directory == "provider-setups" {
                 path.file_stem().and_then(|v| v.to_str()).is_some_and(|id| {
-                    crate::source_registry::setup::setup_owns_entry(home, id, entry)
+                    crate::workbench_owner::setup::setup_owns_entry(home, id, entry)
                 })
             } else if directory == "imports" {
                 record["vaultReceipts"].as_array().is_some_and(|receipts| {
@@ -1308,13 +1311,17 @@ mod tests {
                 version: crate::VERSION,
                 host_id: uuid::Uuid::new_v4().to_string(),
                 generation: uuid::Uuid::new_v4().to_string(),
-                socket_path: home.join("socket"),
+                socket_path: storage::control_socket(&home.join("host")).unwrap(),
                 auth_file: home.join("host/auth.json"),
                 pid: std::process::id(),
                 executable_version: "fixture".into(),
                 executable_digest: None,
             };
-            storage::write(&home.join("host/host.json"), &identity).unwrap();
+            storage::write(
+                &home.join("host/auth-binding.json"),
+                &crate::auth_binding::Binding::new(&identity, &owner, "synthetic-auth").unwrap(),
+            )
+            .unwrap();
             storage::write(&identity.auth_file, &"synthetic-auth").unwrap();
             Self {
                 root,
@@ -1331,7 +1338,9 @@ mod tests {
                     request: Request::Hold,
                 },
             );
-            let response = sent.and_then(|()| receive::<Reply>(&mut channel));
+            let response = sent
+                .and_then(|()| receive::<Reply>(&mut channel))
+                .and_then(reply_value);
             if response.is_ok() {
                 send(&mut channel, &Value::Null).unwrap();
                 let _: Reply = receive(&mut channel).unwrap();
@@ -1395,9 +1404,25 @@ mod tests {
             )
             .is_err()
         );
-        let path = fixture.root.path().join("host/host.json");
-        let mut identity: crate::HostIdentity = storage::read(&path).unwrap();
-        identity.pid = 0;
+        let path = fixture.root.path().join("host/auth-binding.json");
+        let original: Value = storage::read(&path).unwrap();
+        for (key, value) in [
+            ("bootUUID", serde_json::json!(uuid::Uuid::new_v4())),
+            ("lock", serde_json::json!([0, 0])),
+            ("executable", serde_json::json!([0, 0])),
+            ("uid", serde_json::json!(u32::MAX)),
+        ] {
+            let mut binding = original.clone();
+            binding[key] = value;
+            storage::write(&path, &binding).unwrap();
+            assert!(
+                !fixture.held(Some(&fixture.owner), fixture.authority.clone()),
+                "{key}"
+            );
+        }
+        storage::write(&path, &original).unwrap();
+        let mut identity: crate::auth_binding::Binding = storage::read(&path).unwrap();
+        identity.identity.pid = 0;
         storage::write(&path, &identity).unwrap();
         assert!(!fixture.held(Some(&fixture.owner), fixture.authority.clone()));
     }

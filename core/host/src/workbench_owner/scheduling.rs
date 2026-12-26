@@ -14,11 +14,17 @@ pub(super) fn check_worktree_directory(directory: &Path, uid: u32) -> Result<()>
     Ok(())
 }
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub fn scheduling_metadata(
         &self,
         project: &ProjectRegistration,
     ) -> Result<Option<(PathBuf, String)>> {
+        if self.committed_owner()?.is_some() {
+            return Ok(Some((
+                self.home.join("workbench/native"),
+                project.project_id.clone(),
+            )));
+        }
         let mut owner = None;
         for record in self.records()? {
             if !self.source_ready(&record)? {

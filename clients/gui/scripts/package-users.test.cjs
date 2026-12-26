@@ -284,7 +284,14 @@ test(
   },
 );
 
-for (const field of ["connecting", "initializing", "archiving", "lifecyclePending"]) {
+for (const field of [
+  "connecting",
+  "initializing",
+  "archiving",
+  "hostStopInFlight",
+  "restarting",
+  "lifecyclePending",
+]) {
   test("offline package scan rejects concurrent " + field, async (t) => {
     const f = await fixture(t);
     const backend = { desktopOwner: {} };

@@ -1,4 +1,4 @@
-import type { HostClient, JsonObject } from "@areal/client";
+import { HostClient, type JsonObject } from "@areal/client";
 import type { NativeServices, PickBrowserProject, PlatformServices } from "./services.js";
 import {
   commandResponseError,
@@ -408,6 +408,10 @@ export function backendUnavailable(message: string) {
   });
 }
 
+function validProjectId(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && new TextEncoder().encode(id).length <= 256;
+}
+
 /** 系统选择框和网页路径输入共用同一 Host 登记及回执核对。 */
 export async function chooseHostProject(
   client: HostClient,
@@ -474,11 +478,7 @@ export async function chooseHostProject(
               .map((binding) => binding.alias),
           ]);
           const [id] = ids;
-          if (
-            ids.size === 1 &&
-            /^[a-f0-9]{24}$/.test(id) &&
-            sourceNav.projects?.[id]?.hidden !== true
-          ) {
+          if (ids.size === 1 && validProjectId(id) && sourceNav.projects?.[id]?.hidden !== true) {
             return id;
           }
         }
@@ -486,12 +486,7 @@ export async function chooseHostProject(
       throw error;
     }
     original();
-    if (
-      !object(reply) ||
-      typeof reply.projectId !== "string" ||
-      !/^[a-f0-9]{24}$/.test(reply.projectId)
-    )
-      throw new Error("项目登记结果无效");
+    if (!object(reply) || !validProjectId(reply.projectId)) throw new Error("项目登记结果无效");
     await client.refreshShell();
     original();
     return reply.projectId;
@@ -543,6 +538,12 @@ export function createWorkbenchRoutes(
   source: () => string | undefined,
   scopedSurface?: import("@areal/client").HostClientOptions["scopedSurface"],
 ): NonNullable<PlatformServices["workbench"]> {
+  const terminalClients = new Map<string, HostClient>();
+  events?.addEventListener("pagehide", (event) => {
+    if ("persisted" in event && event.persisted) return;
+    for (const terminal of terminalClients.values()) terminal.close();
+    terminalClients.clear();
+  });
   const scopedSettings = desktop === undefined && scopedSurface === "settings";
   const scopedWritableOp = (opId: string) => {
     const caps = client.scopedSettingsCapabilities?.();
@@ -573,6 +574,7 @@ export function createWorkbenchRoutes(
   for (const name of ["focus", "blur"]) events?.addEventListener(name, report);
   return {
     async call(name, params) {
+      let route = client;
       if (name === "connectService") {
         if (desktop) {
           if (!desktop.shell) throw backendUnavailable("本机启动入口不可用");
@@ -613,11 +615,26 @@ export function createWorkbenchRoutes(
         if (params.guiOwned !== true) {
           const { guiOwned: _owner, ...request } = params;
           params = request;
+        } else if (desktop?.getHostTicket) {
+          const { projectId, threadId } = params;
+          if (typeof projectId !== "string" || typeof threadId !== "string")
+            throw backendUnavailable("终端工作树未确认");
+          const key = JSON.stringify([projectId, threadId]);
+          const ticket = desktop.getHostTicket;
+          route =
+            terminalClients.get(key) ??
+            new HostClient({
+              bootstrap: () => ticket(projectId, threadId),
+              origin: "areal-ui://app",
+              writes: true,
+            });
+          terminalClients.set(key, route);
+          if (route.snapshot().connection !== "ready") await route.retry();
         }
         const method = MANAGE_READS.has(String(params.operation))
           ? "manage.read"
           : "manage.command";
-        if (!client.writable(method)) throw backendUnavailable("进程服务尚未就绪");
+        if (!route.writable(method)) throw backendUnavailable("进程服务尚未就绪");
       }
       if (name === "manage") {
         const operation = String(params.operation);
@@ -698,7 +715,7 @@ export function createWorkbenchRoutes(
           Parameters<HostClient["workbench"]>[1]
         >;
         if (read) {
-          const value = await client.workbench(method, payload);
+          const value = await route.workbench(method, payload);
           if (name === "providers")
             modelServiceObserved(client, value, "recheck" in params && params.recheck === true);
           return { value };
@@ -751,7 +768,7 @@ export function createWorkbenchRoutes(
           }
         }
         try {
-          const result = (await client.workbench(method, commandPayload, commandId)) as {
+          const result = (await route.workbench(method, commandPayload, commandId)) as {
             commandId?: string;
             method?: string;
             admissionState?: string;

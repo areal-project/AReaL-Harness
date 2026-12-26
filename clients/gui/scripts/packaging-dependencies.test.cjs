@@ -38,7 +38,7 @@ const { FileList } = jakeRequire("filelist");
 test("desktop resolves client Node entrypoints to built CommonJS", () => {
   for (const [entry, file, symbol] of [
     ["node", "host-client", "HostClient"],
-    ["desktop-source", "desktop-source", "GuiSourceSession"],
+    ["node", "host-client", "DesktopHostOwner"],
   ]) {
     assert.equal(
       appRequire.resolve(`@areal/client/${entry}`),
@@ -376,7 +376,8 @@ test("staged desktop runtime closure declares every @areal/* and bare import wit
     "packages/workbench/dist/desktop-contract.js",
     "packages/workbench/dist/desktop-contract/shared.js",
     "packages/client/dist/node/host-client.cjs",
-    "packages/client/dist/node/desktop-source.cjs",
+    "app/src/core/generated/native-parent.cjs",
+    "app/src/core/generated/shell-prefs.cjs",
     "app/src/core/snapshots/build/DesktopSnapShots.cjs",
     "app/src/core/snapshots/build/SnapShotAccessibilityWorker.cjs",
   ]) {
@@ -553,7 +554,7 @@ for (const specifier of exportsList) {
 assert.equal(typeof stagedRequire("@areal/workbench/desktop-contract").desktopError, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").HostClient, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").DesktopHostOwner, "function");
-assert.equal(typeof stagedRequire("@areal/client/desktop-source").GuiSourceSession, "function");
+assert.throws(()=>stagedRequire("@areal/client/desktop-source"));
 if (hasBrowserHostTool) {
   assert.equal(typeof stagedRequire("@areal/browser-automation/host-tool").validToolInput, "function");
 }`,

@@ -8,28 +8,22 @@ use serde_json::{Value, json};
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RevealKey {
-    profile: std::path::PathBuf,
     expected_generation: String,
     id: String,
     expected_revision: String,
 }
 
 /// 仅本机认证连接可显式查看一个供应商的密钥，秘密不进入命令 journal。
-pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
+pub(super) async fn reveal_native(host: &Host, source: &str, input: RevealKey) -> Result<Value> {
     host.generation(&input.expected_generation)?;
     ensure!(
-        input.profile.is_absolute() && !input.id.is_empty() && input.id.len() <= 128,
+        !input.id.is_empty() && input.id.len() <= 128,
         "INVALID_PARAMS"
     );
-    let profile = storage::canonical_pending(&input.profile)?;
-    let source = host
-        .registry
-        .navigation_source_id(&profile)?
-        .context("GUI_SOURCE_PENDING")?;
     host.gateway.workbench.restore_source(host)?;
-    let options = host.gateway.workbench.utility_options(&source)?;
-    import_saved_configuration(host, &source, &options)?;
-    let current = super::workbench_utility::models_catalog(host, &source, &options)?;
+    let options = host.gateway.workbench.utility_options(source)?;
+    import_saved_configuration(host, source, &options)?;
+    let current = super::workbench_utility::models_catalog(host, source, &options)?;
     ensure!(
         current["revision"] == input.expected_revision,
         "TARGET_CHANGED"
@@ -40,14 +34,14 @@ pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
         .iter()
         .find(|value| value["id"] == input.id)
         .context("RESOURCE_UNAVAILABLE")?;
-    let key = super::provider_probe::saved_key(host, &source, provider, true).await?;
+    let key = super::provider_probe::saved_key(host, source, provider, true).await?;
     ensure!(!key.is_empty(), "RESOURCE_UNAVAILABLE");
     ensure!(
-        host.registry.navigation_source_id(&profile)?.as_deref() == Some(&source),
+        host.gateway.workbench.backend_has_source(source),
         "TARGET_CHANGED"
     );
-    let latest_options = host.gateway.workbench.utility_options(&source)?;
-    let latest = super::workbench_utility::models_catalog(host, &source, &latest_options)?;
+    let latest_options = host.gateway.workbench.utility_options(source)?;
+    let latest = super::workbench_utility::models_catalog(host, source, &latest_options)?;
     ensure!(
         latest["revision"] == input.expected_revision,
         "TARGET_CHANGED"
@@ -400,7 +394,7 @@ pub(super) async fn write(
                 && previous.api_key_env == reference
                 && reference
                     .as_deref()
-                    .and_then(crate::source_registry::setup::setup_id)
+                    .and_then(crate::workbench_owner::setup::setup_id)
                     .is_some()
             {
                 ensure!(

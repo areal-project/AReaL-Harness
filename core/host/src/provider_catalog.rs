@@ -62,7 +62,7 @@ fn storage_targets(
         .iter()
         .filter_map(|p| p["apiKeyEnv"].as_str())
     {
-        if crate::source_registry::setup::setup_id(name).is_some() {
+        if crate::workbench_owner::setup::setup_id(name).is_some() {
             if let Some(entry) = bindings.slots.get(name).and_then(|b| b.entry()) {
                 selected.setup_entries.insert(entry.to_owned());
             }

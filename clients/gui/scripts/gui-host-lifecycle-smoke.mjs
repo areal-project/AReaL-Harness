@@ -16,7 +16,7 @@ import {
 } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceSession } = require("@areal/client/desktop-source");
+import { execFileSync } from "node:child_process";
 const { HostClient } = require("@areal/client/node");
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
@@ -46,9 +46,9 @@ Object.assign(process.env, {
   AREAL_CORE_USER_HOME: user,
   AREAL_GUI_USER_DATA: source.profile,
 });
-const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
+const owner = new HostClient({ nativeDesktop: true });
 const checks = [];
-const clients = [owner.client];
+const clients = [owner];
 let core, originalStop, hostPid, failure;
 let releaseModel;
 let modelFailure;
@@ -87,50 +87,43 @@ try {
   // 已有项目目录必须原样保留，即便目录文件内容为空。首次登记只接受全新来源。
   const catalog = join(source.coreHome, "projects.json");
   await writeFile(catalog, "[]", { mode: 0o600 });
-  await assert.rejects(owner.publish(), { code: "migrationPending" });
+  assert.throws(
+    () => execFileSync(binary, ["host", "run", "--managed"], { stdio: "pipe", timeout: 20000 }),
+    (error) => error.signal === null && /migrationPending/.test(error.stderr),
+  );
   assert.equal(await readFile(catalog, "utf8"), "[]");
   await rename(catalog, join(root, "original-projects.json"));
-  await owner.publish();
-  assert.ok(owner.sourceId);
-  hostPid = owner.client.identity.pid;
-  assert.deepEqual(await owner.client.activity(), {
+  await owner.connectOrStart(home, binary);
+  assert.ok(owner.hello.ownerNonce);
+  hostPid = owner.identity.pid;
+  assert.deepEqual(await owner.activity(), {
     complete: true,
     projects: [],
     totalActiveTasks: 0,
   });
-  checks.push("ordinary-owner-source-init-empty-secret-manifest");
-  const launchOptions = await owner.prepareNative(
-    {
-      binary,
-      home: source.coreHome,
-      guiProfile: source.profile,
-      hostHome: home,
-      harnessHome: source.legacyServiceHome,
-      userHome: user,
-      configHome: user,
-    },
-    process.env,
-  );
-  owner.client.desktopCoreEvent = () => {};
-  const { attachmentId } = await owner.client.request("desktop.core.subscribe", {
-    sourceId: owner.sourceId,
-    options: launchOptions.options,
-    environmentCredentials: launchOptions.environmentCredentials,
-  });
+  checks.push("native-parent-empty-workbench");
   const identifiers = { projectlessRequestId: randomUUID(), worktreeResources: randomUUID() };
-  const { projectId: alias } = await owner.client.request("desktop.core.call", {
-    attachmentId,
-    call: "worktree.project.add",
-    params: { root: workspace, ...identifiers },
+  const {
+    receipt: { projectId: alias },
+  } = await owner.request("worktree.project.add", {
+    expectedGeneration: owner.generation,
+    commandId: randomUUID(),
+    root: workspace,
+    ...identifiers,
   });
-  assert.equal(alias, createHash("sha256").update(workspace).digest("hex").slice(0, 24));
-  const [project] = JSON.parse(await readFile(join(source.coreHome, "projects.json"), "utf8"));
+  const [project] = JSON.parse(
+    await readFile(join(home, "workbench/native/projects.json"), "utf8"),
+  );
   assert.deepEqual(project, { id: alias, root: workspace, projectless: true, ...identifiers });
-  const binding = (await owner.client.status()).projects.find(
+  const binding = (await owner.status()).projects.find(
     ({ registration }) => registration.workspace === workspace,
   ).registration;
-  assert.equal(binding.dataDir, join(source.coreHome, alias, "state"));
-  const dormant = await owner.client.activity();
+  assert.equal(binding.projectId, alias);
+  assert.equal(
+    binding.dataDir,
+    join(home, "projects", createHash("sha256").update(alias).digest("hex"), "state"),
+  );
+  const dormant = await owner.activity();
   assert.equal(dormant.complete, true);
   assert.equal(
     dormant.projects.find((item) => item.projectId === binding.projectId).idleAllowed,
@@ -139,10 +132,10 @@ try {
   await assert.rejects(readFile(join(binding.dataDir, "service.lock")), { code: "ENOENT" });
   checks.push("activity-does-not-start-or-create-core-locks-for-registration");
   const emptyJournal = { version: 1, pending: [], outcomes: {} };
-  assert.deepEqual((await owner.client.journal(binding.projectId).read()).snapshot, emptyJournal);
-  const started = await owner.client.ensureProject(randomUUID(), binding.projectId);
+  assert.deepEqual((await owner.journal(binding.projectId).read()).snapshot, emptyJournal);
+  const started = await owner.ensureProject(randomUUID(), binding.projectId);
   assert.equal(started.service.owner.kind, "host");
-  assert.equal(started.service.owner.hostId, owner.client.hostId);
+  assert.equal(started.service.owner.hostId, owner.hostId);
   owner.close();
   const observer = new HostClient();
   clients.push(observer);

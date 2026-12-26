@@ -6,12 +6,20 @@ use areal_protocol::tasks::{
 use fs2::FileExt;
 
 pub(super) fn binding(r: &ProjectRegistration) -> Result<String> {
-    Ok(storage::digest(&serde_json::to_vec(&(
-        &r.project_id,
-        &r.source,
-        &r.workspace,
-        &r.data_dir,
-    ))?))
+    crate::workbench_cutover::binding(r)
+}
+
+// 冻结键由原授权产生，只有经离线持锁验证的同一登记可继续使用。
+pub(super) fn execution(db: &rusqlite::Connection, r: &ProjectRegistration) -> Result<String> {
+    let live = binding(r)?;
+    Ok(db
+        .query_row(
+            "SELECT value FROM meta WHERE key=?",
+            [format!("execution:{live}")],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(live))
 }
 
 fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
@@ -23,8 +31,73 @@ fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
 }
 
 impl Host {
+    // 同一检出的别名项目可能未启动。只在三把锁内证明整个任务根为空时，
+    // 才可回答第一页。非空、无法核实或换代时仍须由该项目的 Core 核对。
+    pub(in crate::server) async fn cold_peer_catalog(
+        &self,
+        id: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Option<Value>> {
+        if method != "areal/task/list"
+            || params != &json!({"limit":100,"after":null})
+            || self.schedules.connections.shared_identity(self, id).is_ok()
+            || self.schedules.import_blocked(id)
+        {
+            return Ok(None);
+        }
+        let gate = self.gate(id)?;
+        let Ok(_guard) = gate.try_read() else {
+            return Ok(None);
+        };
+        let Some(registration) = self
+            .slots
+            .borrow()
+            .get(id)
+            .filter(|slot| {
+                slot.service.is_none() && !slot.uncertain_start && slot.live_ensure.is_none()
+            })
+            .map(|slot| slot.registration.clone())
+        else {
+            return Ok(None);
+        };
+        let home = self.home.clone();
+        let empty = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let dir = storage::registry(&home, &Host::service_id(&registration))?;
+            let data = &registration.data_dir;
+            ensure!(data.canonicalize()? == *data && dir.canonicalize()? == dir);
+            let mut locks = Vec::new();
+            for path in [
+                dir.join("start.lock"),
+                data.join("service.lock"),
+                data.join("owner.lock"),
+            ] {
+                let file = storage::open_private(&path, false)?;
+                file.try_lock_exclusive()?;
+                storage::check_lock_identity(&file, &path)?;
+                locks.push((file, path));
+            }
+            verify_source(&dir, &registration)?;
+            let workspace: std::path::PathBuf = storage::read(&data.join("service-workspace"))?;
+            ensure!(workspace == registration.workspace);
+            let empty = matches!(
+                areal_engine::read_published_task_catalog(data, None, 1)?,
+                areal_engine::PublishedTaskCatalog::Empty
+            );
+            for (file, path) in &locks {
+                storage::check_lock_identity(file, path)?;
+            }
+            verify_source(&dir, &registration)?;
+            Ok(empty)
+        })
+        .await??;
+        Ok(empty.then(|| json!({"data":[],"nextCursor":null,"hasMore":false})))
+    }
+
     pub(in crate::server) fn import_schedules(&self, rs: &[ProjectRegistration]) -> Result<()> {
-        self.schedules.import(&self.registry, rs)?;
+        if !self.home.join("host/cutover-v2.json").try_exists()? {
+            self.schedules.import(&self.registry, rs)?;
+        }
         for r in rs {
             let reason = self.cutover(r).err().map(|e| {
                 if e.to_string() == "RequiresCore" {
@@ -62,6 +135,14 @@ impl Host {
         let id = &r.project_id;
         let binding = binding(r)?;
         let mut store = self.schedules.store.borrow_mut();
+        if store.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)",
+            [format!("import-complete:{binding}")],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(());
+        }
+        let execution = execution(&store.db, r)?;
         let key = format!("registration:{id}");
         let previous: Option<String> = store
             .db
@@ -107,7 +188,7 @@ impl Host {
         };
         let mut tx = store.db.transaction()?;
         let ms = now();
-        tx.execute("INSERT INTO migration_sources(source_key,source_id,registration_id,canonical_data_dir,registration_generation,status,diagnostics_json,migrated_at_ms) VALUES(?,'local',?,?,?,'skipped_empty','{}',?)",params![source,binding,data.to_str(),generation,ms])?;
+        tx.execute("INSERT INTO migration_sources(source_key,source_id,registration_id,canonical_data_dir,registration_generation,status,diagnostics_json,migrated_at_ms) VALUES(?,'local',?,?,?,'skipped_empty','{}',?) ON CONFLICT(source_key) DO UPDATE SET status='skipped_empty', migrated_at_ms=excluded.migrated_at_ms WHERE cutover_completed=0",params![source,binding,data.to_str(),generation,ms])?;
         let mut tasks = 0;
         let mut runs = 0;
         let mut bad = 0;
@@ -133,7 +214,7 @@ impl Host {
                 for t in schedules {
                     let old = t.task.id.clone();
                     let sp = tx.savepoint()?;
-                    match import_task(&sp, &source, id, &binding, t, workspace_available, ms) {
+                    match import_task(&sp, &source, id, &execution, t, workspace_available, ms) {
                         Ok(n) => {
                             sp.commit()?;
                             tasks += 1;

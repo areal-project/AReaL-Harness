@@ -168,7 +168,7 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
     let stage = tempfile::tempdir_in(&dir)?;
     if scope == "db" {
         // 明确确认重置后禁止自动唤醒旧任务，原数据库只能由用户核查后恢复。
-        let new = crate::schedule_store::ScheduleStore::open(
+        let mut new = crate::schedule_store::ScheduleStore::open(
             stage.path(),
             uuid::Uuid::new_v4().to_string(),
         )?;
@@ -186,6 +186,7 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
                 [id],
             )?;
         }
+        crate::workbench_cutover::record_repaired_schedule(home, &mut new.db)?;
         new.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         drop(new);
         File::open(stage.path().join(DB[0]))?.sync_all()?;

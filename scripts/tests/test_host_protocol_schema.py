@@ -18,6 +18,55 @@ SPEC.loader.exec_module(GEN)
 
 
 class HostProtocolSchemaTests(unittest.TestCase):
+    def test_native_workbench_has_no_retired_dependencies(self):
+        self.assertFalse(
+            (ROOT / "clients/gui/packages/workbench/assets/desktop-profile.json").exists()
+        )
+        retired = re.compile(
+            r"backend-launch\.json|gui\.(?:registerSource|source)\b|desktop\.core\."
+            r"|GUI_SOURCE_PENDING|workbenchSourceV1|backend\.credentialNames"
+            r"|app\.asar/node_modules/@areal/workbench|source_registry"
+        )
+        roots = (
+            "core/host/src",
+            "core/protocol",
+            "clients/cli/src",
+            "clients/gui/app/src",
+            "clients/gui/packages",
+            "clients/gui/renderer/src",
+            "clients/nsh/ext",
+            "schemas/areal-host-protocol-v1.json",
+            "scripts/shared-host-schedule-smoke.mjs",
+            "clients/gui/scripts/support/journey-fixture.mjs",
+        )
+        paths = subprocess.check_output(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *roots],
+            cwd=ROOT,
+            text=True,
+        ).splitlines()
+        failures = []
+        for path in paths:
+            file = ROOT / path
+            if not file.is_file() or file.suffix not in {
+                ".rs",
+                ".ts",
+                ".tsx",
+                ".json",
+                ".js",
+                ".mjs",
+                ".cjs",
+                ".toml",
+            }:
+                continue
+            if path.startswith("core/host/src/workbench_cutover/"):
+                continue
+            if re.search(r"(?:/tests?/|(?:^|[/_.])tests?[_.])", path):
+                continue
+            for number, line in enumerate(file.read_text().splitlines(), 1):
+                if match := retired.search(line):
+                    failures.append(f"{path}:{number} {match.group()}")
+        self.assertEqual(failures, [])
+
     @classmethod
     def setUpClass(cls):
         cls.schema = json.loads((ROOT / GEN.SCHEMA).read_text())
@@ -252,11 +301,17 @@ const explicitWorktreeProfile = {commandId:canonicalUuid,request:{sourceId:'host
 validate('#/$defs/LocalWorktreeCommandParams', explicitWorktreeProfile);
 validate('#/$defs/LocalWorktreeCommandParams', {...explicitWorktreeProfile,request:{...explicitWorktreeProfile.request,operation:'worktreeDelete'}}, false);
 validate('#/$defs/LocalWorktreeCommandParams', {...explicitWorktreeProfile,request:{...explicitWorktreeProfile.request,agentProfile:{id:'',revision:'revision'}}}, false);
-const nativeDetach = {attachmentId:canonicalUuid,call:'core.detach',params:{sourceId:'fixture',projectId:'project',lease:canonicalUuid}};
-validate('#/$defs/LocalDesktopCoreCallParams', nativeDetach);
-validate('#/$defs/LocalDesktopCoreCallParams', {...nativeDetach,call:'unregistered.execute'}, false);
-validate('#/$defs/LocalDesktopCoreCallParams', {...nativeDetach,call:'core.attach'}, false);
-validate('#/$defs/LocalDesktopCoreCallParams', {...nativeDetach,params:{...nativeDetach.params,extra:true}}, false);
+const settleWindow = {expectedGeneration:'current',ownerNonce:canonicalUuid,windowEpoch:1,clientInstanceId:canonicalUuid,projectId:'project'};
+validate('#/$defs/NativeTerminalsSettleParams', settleWindow);
+for(const field of ['ownerNonce','windowEpoch','clientInstanceId','projectId','expectedGeneration']){
+ const missing={...settleWindow}; delete missing[field];
+ validate('#/$defs/NativeTerminalsSettleParams', missing,false);
+}
+for(const extra of [{profile:'/private'},{sourceId:'other'},{windowEpoch:0},{call:'core.attach'}]){
+ validate('#/$defs/NativeTerminalsSettleParams',{...settleWindow,...extra},false);
+ validate('#/$defs/NativeTicketParams',{...settleWindow,origin:'areal-ui://app',...extra},false);
+}
+assert(!schema.$defs.LocalDesktopCoreCallParams);
 const coreMedia = {sourceId:'fixture',projectId:'project',lease:canonicalUuid,threadId:'thread',turnId:'turn',itemId:'item',uri:'areal://blob/'+'a'.repeat(64),offset:0,length:65536};
 validate('#/$defs/WorkbenchPrivateCoreMediaParams', coreMedia);
 validate('#/$defs/WorkbenchPrivateCoreMediaParams', {...coreMedia,uri:'file:///private/arbitrary'}, false);

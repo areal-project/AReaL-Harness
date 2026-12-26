@@ -3,7 +3,7 @@ use serde_json::json;
 
 impl SourceSubscription {
     pub(crate) async fn stored_accounts_async(
-        registry: &SourceRegistry,
+        registry: &WorkbenchOwner,
         source: &str,
     ) -> Result<Value> {
         Ok(

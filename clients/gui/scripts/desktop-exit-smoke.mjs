@@ -307,7 +307,7 @@ const sourceHashes = Object.fromEntries(
     [
       "app/src/core/main.cjs",
       "app/src/core/startup-recovery.cjs",
-      "app/src/core/native-host-transport.ts",
+      "app/src/core/native-parent.ts",
       "app/src/core/service-client.cjs",
       "../../core/host/src/workbench_lifecycle.rs",
       "scripts/support/core-process-fixture.cjs",

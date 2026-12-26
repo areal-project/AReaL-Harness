@@ -42,7 +42,7 @@ impl CredentialBinding {
 }
 
 pub struct OfflineBindings {
-    registry: SourceRegistry,
+    registry: WorkbenchOwner,
     providers: Result<setup::ProviderBindings, CredentialBinding>,
     source: Result<String, CredentialBinding>,
 }
@@ -71,7 +71,7 @@ impl OfflineBindings {
             })
             .unwrap_or(&config.home);
         let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
-        let registry = SourceRegistry::reader(&home);
+        let registry = WorkbenchOwner::reader(&home);
         let source = if !shared_config(&home, &config.home, config.config_file.as_deref())
             || !home.join("host/imports").is_dir()
         {

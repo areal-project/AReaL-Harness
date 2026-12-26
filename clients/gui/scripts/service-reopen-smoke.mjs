@@ -25,6 +25,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { connect } from "../../../scripts/core-ws-client.mjs";
 import {
   assertApplicationStopped,
+  readFixtureHost,
   closeSmokeApplication,
   stopAndAssertFixtureHost,
 } from "./application-cleanup.mjs";
@@ -240,13 +241,7 @@ const records = async () => {
 const hostPids = new Set();
 const hostStops = [];
 const stoppingGenerations = new Set();
-const readMetadata = () =>
-  readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8")
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+const readMetadata = () => readFixtureHost(env);
 const metadata = async () => {
   const value = await readMetadata();
   assert.ok(value, "fixture Host is running");
@@ -481,7 +476,7 @@ const entryAssets = [...builtEntry.matchAll(/(?:src|href)="\.\/(assets\/[^"]+\.(
 );
 const sourcePaths = [
   "app/src/core/main.cjs",
-  "app/src/core/native-host-transport.ts",
+  "app/src/core/native-parent.ts",
   "app/src/core/service-client.cjs",
   "../../core/host/src/workbench_frontend.rs",
   "../../core/host/src/workbench_submissions.rs",

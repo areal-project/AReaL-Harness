@@ -1,7 +1,7 @@
 use super::*;
 use uuid::Uuid;
 
-impl SourceRegistry {
+impl WorkbenchOwner {
     pub(crate) fn register_fixture(&self, source: &Source) -> String {
         if let Some(id) = self.source(source.clone(), &[]).unwrap()["sourceId"].as_str() {
             return id.into();
@@ -147,7 +147,7 @@ pub(crate) fn gui_registration(source: &Source, id: &str, workspace: &Path) -> P
     }
 }
 
-pub(crate) fn fixture() -> (tempfile::TempDir, SourceRegistry, Source) {
+pub(crate) fn fixture() -> (tempfile::TempDir, WorkbenchOwner, Source) {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let source = Source {
@@ -159,7 +159,7 @@ pub(crate) fn fixture() -> (tempfile::TempDir, SourceRegistry, Source) {
     for dir in [&source.profile, &source.core_home, &base.join("host")] {
         storage::private_dir(dir).unwrap();
     }
-    let mut registry = SourceRegistry::new(&base).unwrap();
+    let mut registry = WorkbenchOwner::new(&base).unwrap();
     registry.vault = vault::Vault::isolated_files(&base);
     (temp, registry, source)
 }
@@ -188,13 +188,13 @@ fn registration_retries_by_request_and_rejects_an_unclaimed_catalog() {
     std::fs::remove_file(catalog).unwrap();
     let reply = register().unwrap();
     assert_eq!(register().unwrap(), reply);
-    let restarted = SourceRegistry::new(&registry.home).unwrap();
+    let restarted = WorkbenchOwner::new(&registry.home).unwrap();
     assert_eq!(
         restarted.source(source.clone(), &[]).unwrap()["sourceId"],
         reply["sourceId"]
     );
     assert_eq!(
-        SourceRegistry::operation_offline(&registry.home, &request_id)
+        WorkbenchOwner::operation_offline(&registry.home, &request_id)
             .unwrap()
             .unwrap()["result"],
         reply
@@ -212,7 +212,7 @@ fn interrupted_publication_keeps_sibling_available_and_unpublished_store_reserve
     storage::private_dir(&directory).unwrap();
     let marker = directory.join(format!("{}.json", projects[0].project_id));
     storage::write(&marker,&json!({"version":1,"sourceDigest":registry.source_digest(&r).unwrap(),"projectId":projects[0].project_id})).unwrap();
-    let restarted = SourceRegistry::new(&registry.home).unwrap();
+    let restarted = WorkbenchOwner::new(&registry.home).unwrap();
     assert_eq!(restarted.published().unwrap(), projects[..1]);
     assert_eq!(
         restarted.pending_projects().unwrap(),
@@ -260,7 +260,7 @@ async fn existing_seed_is_noninteractive_and_cannot_revive_a_revoked_slot() {
     );
     for (revision, value) in [(1, json!("replacement")), (2, Value::Null)] {
         registry.vault.dispatch("vault.replace",json!({"requestId":Uuid::new_v4(),"expectedGeneration":"fixture","slot":slot,"expectedRevision":revision,"value":value}),"fixture",&registry).unwrap();
-        let mut restarted = SourceRegistry::new(&registry.home).unwrap();
+        let mut restarted = WorkbenchOwner::new(&registry.home).unwrap();
         restarted.vault = vault::Vault::isolated_files(&registry.home);
         assert_eq!(
             restarted
@@ -280,7 +280,7 @@ async fn existing_seed_is_noninteractive_and_cannot_revive_a_revoked_slot() {
     }
 }
 
-fn remote_record(registry: &SourceRegistry, source: &Source) -> Record {
+fn remote_record(registry: &WorkbenchOwner, source: &Source) -> Record {
     let id = registry.publication_fixture(source, &[], true);
     let mut record = registry.read(&id).unwrap();
     let entry = Uuid::new_v4().to_string();

@@ -209,6 +209,24 @@ impl Inventory {
         self.projects.insert(id.to_owned(), p);
         Ok(())
     }
+    /// 仅供持有新旧项目锁的工作台切换使用。不得用普通登记变更重置锁身份。
+    pub fn cutover_project(&mut self, home: &Path, old: &Value, new: &Value) -> Result<()> {
+        let id = old["projectId"].as_str().context("missing project id")?;
+        ensure!(old["projectId"] == new["projectId"]);
+        if self.projects.contains_key(id) {
+            if self.verify_registration(new).is_ok() {
+                return self.add(home, new, true, false);
+            }
+            self.verify_registration(old)?;
+            self.projects.remove(id);
+        }
+        self.add(home, new, true, false)
+    }
+
+    pub fn quarantine_project(&mut self, id: &str) {
+        self.projects.remove(id);
+    }
+
     pub fn verify_data(&self, lock: &Path) -> Result<()> {
         ensure!(
             self.projects
@@ -357,9 +375,9 @@ pub fn load(home: &Path) -> Result<Inventory> {
     .context("inventoryUnverifiable")
 }
 
-pub fn recover(home: &Path) -> Result<()> {
+fn verified_pending(home: &Path) -> Result<Option<(Pending, String)>> {
     let Some(p) = storage::read_optional::<Pending>(&home.join(PENDING))? else {
-        return Ok(());
+        return Ok(None);
     };
     p.old.verify(home)?;
     p.new.verify(home)?;
@@ -374,6 +392,31 @@ pub fn recover(home: &Path) -> Result<()> {
             && (head == p.old.checksum || head == p.new.checksum)
             && p.managed_stop == (p.old.inventory.latched() || p.new.inventory.latched())
     );
+    Ok(Some((p, head)))
+}
+
+/// 多文件发布中断时，只有原计划能从旧清单精确推导出待发布清单，才可续写。
+pub fn pending_matches(
+    home: &Path,
+    update: impl FnOnce(&mut Inventory) -> Result<()>,
+) -> Result<bool> {
+    let Some((p, _)) = verified_pending(home)? else {
+        return Ok(false);
+    };
+    let mut expected = p.old.inventory;
+    update(&mut expected)?;
+    expected.publication_generation = p.new.inventory.publication_generation;
+    ensure!(
+        expected == p.new.inventory,
+        "pending inventory change mismatch"
+    );
+    Ok(true)
+}
+
+pub fn recover(home: &Path) -> Result<()> {
+    let Some((p, head)) = verified_pending(home)? else {
+        return Ok(());
+    };
     let committed = if let Some(id) = p.new.inventory.completed_stop()
         && p.old.inventory.completed_stop() != Some(id)
     {

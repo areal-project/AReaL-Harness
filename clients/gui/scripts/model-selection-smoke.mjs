@@ -14,11 +14,13 @@ import {
   stopFixtureHost,
 } from "./application-cleanup.mjs";
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { buildIsolatedHost } from "./remote-native-host-fixture.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import {
@@ -35,7 +37,9 @@ const scratch = await makeTempDir("ams-");
 const workspace = join(scratch, "workspace"),
   userHome = join(scratch, "user");
 await mkdir(workspace);
-await mkdir(join(userHome, ".areal"), { recursive: true });
+await mkdir(userHome);
+const registry = join(scratch, "registry");
+await mkdir(registry, { mode: 0o700 });
 execFileSync("git", ["init", "-b", "main"], { cwd: workspace, stdio: "ignore" });
 const requests = [];
 const modelRequests = [];
@@ -105,7 +109,7 @@ const server = createServer(async (request, response) => {
   );
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const config = join(userHome, ".areal", "config.toml");
+const config = join(registry, "config.toml");
 const composerPicker = process.argv.includes("--composer-picker");
 const pickerEfforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const composerFast = process.argv.includes("--composer-fast");
@@ -147,7 +151,8 @@ const env = {
   AREAL_GUI_USER_DATA: join(scratch, "electron"),
   AREAL_CORE_HOME: join(scratch, "core"),
   AREAL_CORE_USER_HOME: userHome,
-  AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
+  AREAL_HARNESS_SERVICE_HOME: registry,
+  AREAL_CORE_CONFIG_HOME: registry,
   AREAL_CORE_BIN: process.env.AREAL_CORE_BIN || resolve(gui, "../../target/debug/areal"),
 };
 for (const key of [
@@ -163,6 +168,7 @@ for (const key of [
 for (const key of Object.keys(env))
   if (key.startsWith("AREAL_HARNESS_") && key !== "AREAL_HARNESS_SERVICE_HOME") delete env[key];
 // 夹具配置显式传入，避免开发版隔离配置根使该目录被忽略。
+env.AREAL_HARNESS_HOME = registry;
 env.AREAL_CORE_CONFIG = config;
 const noProxy = [env.NO_PROXY, env.no_proxy, "127.0.0.1", "localhost"].filter(Boolean).join(",");
 env.NO_PROXY = noProxy;
@@ -522,12 +528,70 @@ async function showModel(name) {
   await page.getByRole("tab", { name: provider, exact: true }).click();
   return page.getByRole("radio", { name, exact: true });
 }
+// macOS 的模型写入使用与 Relay 旅程相同的测试 Host，禁止把临时凭据送入真实钥匙串。
+const useFileVault =
+  process.platform === "darwin" &&
+  !process.env.AREAL_GUI_EXECUTABLE &&
+  process.env.AREAL_TEST_HOST_KEYCHAIN !== "1";
+let testHostBinary;
+let testHost;
+async function startFileVaultHost() {
+  const home = env.AREAL_HARNESS_SERVICE_HOME;
+  const { hostEnvironment } = createRequire(new URL("../app/package.json", import.meta.url))(
+    "@areal/client/node",
+  );
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  testHostBinary ??= await buildIsolatedHost();
+  testHost = spawn(
+    testHostBinary,
+    ["--exact", "server::tests::isolated_remote_host", "--ignored", "--nocapture"],
+    {
+      env: {
+        ...hostEnvironment(home, env),
+        HOME: userHome,
+        TMPDIR: scratch,
+        AREAL_WEB_UI_ROOT: env.AREAL_WEB_UI_ROOT,
+        AREAL_CORE_BIN: coreBinary,
+      },
+      stdio: ["ignore", "ignore", "inherit"],
+    },
+  );
+  stoppingHost = await untilValue(async () => {
+    assert.equal(testHost.exitCode ?? testHost.signalCode, null, "isolated Host must be running");
+    const current = await readFixtureHost(env);
+    return current?.pid === testHost.pid && current;
+  }, "isolated Host publication");
+}
+
+async function cleanupFileVault() {
+  const vault = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "vault");
+  for (const name of await readdir(vault).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  })) {
+    const path = join(vault, name);
+    const stat = await lstat(path);
+    assert.ok(stat.isFile() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o600);
+    await unlink(path);
+    await assert.rejects(lstat(path), { code: "ENOENT" });
+  }
+}
+
 async function stopServiceImpl() {
   console.log("[model-selection] stopping isolated Host");
   if (!stoppingHost) return;
   const receipt = await stopFixtureHost(coreBinary, env.AREAL_HARNESS_SERVICE_HOME, scratch);
   assert.equal(receipt?.state, "completed", "original fixture Host stop remains UNKNOWN");
   await assertApplicationStopped(coreBinary, env, { hostPid: stoppingHost.pid });
+  if (testHost) {
+    assert.equal(testHost.pid, stoppingHost.pid);
+    await untilValue(
+      () => testHost.exitCode !== null || testHost.signalCode !== null,
+      "isolated Host exit",
+    );
+    assert.equal(testHost.exitCode, 0);
+    testHost = undefined;
+  }
   stoppedServices.push({ pid: stoppingHost.pid, exited: true });
   stoppingHost = undefined;
 }
@@ -560,6 +624,7 @@ async function launchImpl() {
   console.log("[model-selection] launching Web workbench");
   const savedStorage = { ...persistedLocalStorage };
   const useLargeFont = composerPicker || composerFast;
+  if (useFileVault) await startFileVaultHost();
   webSession = await launchWebWorkbenchBrowser({
     binary: coreBinary,
     env,
@@ -587,6 +652,7 @@ async function launchImpl() {
       );
     },
   });
+  if (testHost) assert.equal((await readFixtureHost(env))?.pid, testHost.pid);
   page = webSession.page;
   page.setDefaultTimeout(15000);
   await until((s) => s.connection?.state === "ready", "web workbench ready");
@@ -2869,9 +2935,11 @@ try {
   } catch (error) {
     cleanupFailure("stop service", error);
   }
-  await cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch).catch((error) =>
-    cleanupFailure("cleanup keychain", error),
-  );
+  await (
+    useFileVault
+      ? cleanupFileVault()
+      : cleanupSyntheticHostKeychain(env.AREAL_HARNESS_SERVICE_HOME, scratch)
+  ).catch((error) => cleanupFailure("cleanup vault", error));
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   markPhase("report");

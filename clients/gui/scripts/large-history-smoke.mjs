@@ -19,10 +19,8 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const catalogBackend = process.env.AREAL_CATALOG_TEST_BACKEND ?? "memory";
 assert.ok(["memory", "sqlite", "memory-lazy", "sqlite-lazy"].includes(catalogBackend));
 const require = createRequire(join(gui, "app/package.json"));
-const { GuiSourceSession } = require("@areal/client/desktop-source");
-const {
-  createNativeHostTransport,
-} = require("../app/src/core/generated/native-host-transport.cjs");
+const { HostClient } = require("@areal/client/node");
+const { connectNativeParent } = require("../app/src/core/generated/native-parent.cjs");
 const { build } = createRequire(join(gui, "packages/browser-data/package.json"))("esbuild");
 const WebSocket = require("ws");
 const execute = promisify(execFile);
@@ -52,18 +50,19 @@ await writeFile(
   join(scratch, "user", ".areal", "config.toml"),
   `schema_version=1\n[storage]\nsession_catalog="${catalogBackend}"\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\ncontext_window_tokens=2000000\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n`,
 );
-const deployment = join(gui, "packages/workbench/assets/desktop-profile.json");
+const deployment = join(gui, "../../core/host/assets/desktop-profile.json");
 const binary = process.env.AREAL_CORE_BIN || resolve(gui, "../../target/debug/areal");
 const userHome = join(scratch, "user");
 const profile = join(scratch, "electron");
 const registry = join(scratch, "registry");
-const priorRegistry = join(scratch, "prior-registry");
 for (const key of Object.keys(process.env)) {
   if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(key) || key === "ELECTRON_RUN_AS_NODE")
     delete process.env[key];
 }
 Object.assign(process.env, {
   HOME: userHome,
+  AREAL_CORE_CONFIG: join(userHome, ".areal/config.toml"),
+  AREAL_CORE_DESKTOP_CONFIG: deployment,
   AREAL_CORE_HOME: home,
   AREAL_CORE_USER_HOME: userHome,
   AREAL_GUI_USER_DATA: profile,
@@ -72,12 +71,7 @@ Object.assign(process.env, {
 });
 const env = { ...process.env };
 await mkdir(profile);
-const source = new GuiSourceSession({
-  binary,
-  home: registry,
-  source: { profile, coreHome: home, legacyServiceHome: priorRegistry },
-  singletonHeld: true,
-});
+const client = new HostClient({ nativeDesktop: true });
 let main,
   web,
   originalHost,
@@ -114,10 +108,10 @@ await build({
 });
 const { connectWebSocket } = await import(pathToFileURL(bundle));
 async function connectWeb() {
-  const ticket = await source.client.request("web.ticket", {
+  const ticket = await client.request("web.ticket", {
     origin,
-    expectedGeneration: source.client.generation,
-    profile,
+    expectedGeneration: client.generation,
+    ownerNonce: client.hello.ownerNonce,
   });
   const connection = await connectWebSocket(
     { origin, writes: true, bootstrap: async () => ticket },
@@ -172,36 +166,14 @@ const history = async (baseline, cursor) => {
 };
 try {
   console.log("History evidence:", scratch);
-  await source.publish();
+  await client.connectOrStart(registry, binary);
   originalHost = await readFixtureHost(env);
-  const launch = await source.prepareNative(
-    {
-      binary,
-      home,
-      guiProfile: profile,
-      hostHome: registry,
-      harnessHome: priorRegistry,
-      userHome,
-      configHome: userHome,
-      config: join(userHome, ".areal/config.toml"),
-      desktopConfig: deployment,
-      defaultProfile: { id: "areal-standard", revision: "v2" },
-    },
-    env,
-  );
-  main = await createNativeHostTransport({
-    home: registry,
-    sourceId: source.sourceId,
-    launch: launch.options,
-    environmentCredentials: source.environmentCredentials,
-    onClosed() {},
-  });
+  main = await connectNativeParent({ client, profile, onNetworkSettings() {}, onClosed() {} });
   ({ projectId: sourceProjectId } = await main.call("worktree.project.add", { root: workspace }));
   web = await connectWeb();
   const shell = await web.request("shell.subscribe", {});
   ({ projectId } = shell.snapshot.projects.find(
-    (entry) =>
-      entry.alias?.sourceId === source.sourceId && entry.alias.projectId === sourceProjectId,
+    (entry) => entry.projectId === sourceProjectId && entry.alias?.projectId === sourceProjectId,
   ));
   ({ serviceGeneration } = await web.write("project.activate", {}, { projectId }));
   assert.ok(serviceGeneration);
@@ -246,20 +218,18 @@ try {
   const { dataDir } = JSON.parse(stdout).find(
     (record) => record.workspace === workspace && record.generation === serviceGeneration,
   );
-  assert.ok(dataDir.startsWith(home + "/"), "Persisted fixture must stay inside its Core home");
+  assert.ok(
+    dataDir ===
+      join(registry, "projects", createHash("sha256").update(projectId).digest("hex"), "state"),
+    "Persisted fixture must stay inside its Core home",
+  );
   if (catalogBackend === "sqlite")
     assert.ok((await readFile(join(dataDir, "catalog/index.sqlite3"))).length > 0);
   progress("seed-stop");
   web.close();
   web = null;
   const stopId = randomUUID();
-  const stopped = await source.client.stopProject(
-    stopId,
-    projectId,
-    serviceGeneration,
-    "cancel",
-    false,
-  );
+  const stopped = await client.stopProject(stopId, projectId, serviceGeneration, "cancel", false);
   assert.equal(stopped.requestId, stopId);
   assert.equal(stopped.state, "completed", JSON.stringify(stopped));
   await assertApplicationStopped(binary, env);
@@ -457,7 +427,7 @@ try {
 } finally {
   web?.close();
   main?.close();
-  source.close();
+  client.close();
   try {
     await settleFixtureHostAfterQuit(binary, env, scratch, { host: originalHost });
   } catch (error) {

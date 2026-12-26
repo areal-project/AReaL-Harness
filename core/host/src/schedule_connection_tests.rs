@@ -259,7 +259,7 @@ async fn lifecycle_completion(snapshot_only: bool, library_failure: bool) {
         let root = tempfile::tempdir().unwrap();
         let mut base = super::super::schedules::tests::fixture(root.path());
         Rc::get_mut(&mut base.registry).unwrap().vault = crate::vault::Vault::isolated_files(&base.home);
-        let source = crate::source_registry::Source { profile:root.path().join("profile"),core_home:root.path().join("core"),legacy_service_home:root.path().join("legacy") };
+        let source = crate::workbench_owner::Source { profile:root.path().join("profile"),core_home:root.path().join("core"),legacy_service_home:root.path().join("legacy") };
         storage::private_dir(&source.profile).unwrap();
         storage::private_dir(&source.core_home).unwrap();
 

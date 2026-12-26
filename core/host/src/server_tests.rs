@@ -574,7 +574,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         .unwrap();
     std::fs::write(slot["writePath"].as_str().unwrap(), bytes).unwrap();
     let (changes, _) = watch::channel(0);
-    let mut registry = crate::source_registry::SourceRegistry::new(&home).unwrap();
+    let mut registry = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
     registry.vault = crate::vault::Vault::isolated_files(&home);
     let host = Rc::new(Host {
         home: home.clone(),
@@ -618,7 +618,11 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
     };
     let source = json!({"profile":base.join("profile"),"coreHome":core,"legacyServiceHome":base.join("legacy")});
     assert!(
-        host.client_state("gui.source", json!({"source":source}), &connection)
+        host.registry
+            .source(
+                serde_json::from_value(source.clone()).unwrap(),
+                &host.registrations()
+            )
             .unwrap()
             .is_null()
     );
@@ -652,7 +656,11 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         "completed"
     );
     let original_source = host
-        .client_state("gui.source", json!({"source":source}), &connection)
+        .registry
+        .source(
+            serde_json::from_value(source.clone()).unwrap(),
+            &host.registrations(),
+        )
         .unwrap();
     assert_eq!(
         original_source["bindings"][0]["registration"]["source"]["kind"],
@@ -746,7 +754,11 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
     }
     assert_eq!(host.slots.borrow().len(), 2);
     let view = host
-        .client_state("gui.source", json!({"source":source}), &connection)
+        .registry
+        .source(
+            serde_json::from_value(source.clone()).unwrap(),
+            &host.registrations(),
+        )
         .unwrap();
     assert_eq!(view["bindings"].as_array().unwrap().len(), 2);
     assert_eq!(view["bindings"][0], original_source["bindings"][0]);
@@ -760,7 +772,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
     );
     let persisted: ProjectRegistration =
         storage::read(&host.record_path(&gui_registration.project_id)).unwrap();
-    let restarted = crate::source_registry::SourceRegistry::new(&home).unwrap();
+    let restarted = crate::workbench_owner::WorkbenchOwner::new(&home).unwrap();
     let restarted_view = restarted
         .source(
             serde_json::from_value(source.clone()).unwrap(),
@@ -1423,7 +1435,7 @@ async fn host_stop_waits_for_live_activation_before_classifying_pending_admissio
         for path in [&home,&home.join("host/operations"),&home.join("host/projects")] {storage::private_dir(path).unwrap();}
         let mut slots=BTreeMap::new();
         slots.insert("project".into(),Slot::imported(ProjectRegistration {project_id:"project".into(),workspace:root.path().into(),data_dir:home.join("data"),source:ProjectSource::Cli,default_binding:false}));
-        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::source_registry::SourceRegistry::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
+        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::workbench_owner::WorkbenchOwner::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let activation=uuid::Uuid::new_v4().to_string();
         let mut record=Operation {digest:"fixture".into(),receipt:json!({"requestId":activation,"method":"project.ensure","projectId":"project","state":"acceptedPending"}),evidence:Value::Null};
         storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
@@ -1448,7 +1460,7 @@ async fn stop_barrier_closes_pre_admission_awaits_and_reconciliation_observes_bu
         let workspace=root.path().join("workspace");std::fs::create_dir(&workspace).unwrap();let workspace=workspace.canonicalize().unwrap();
         let mut slots=BTreeMap::new();
         for id in ["a","b","c"] {slots.insert(id.into(),Slot::imported(ProjectRegistration {project_id:id.into(),workspace:workspace.clone(),data_dir:home.join(id),source:ProjectSource::Cli,default_binding:false}));}
-        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::source_registry::SourceRegistry::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
+        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::workbench_owner::WorkbenchOwner::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let registration=host.slots.borrow()["b"].registration.clone();storage::private_dir(&registration.data_dir).unwrap();let instance=Host::service_id(&registration);let directory=storage::registry(&home,&instance).unwrap();storage::private_dir(&directory).unwrap();
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","owner":host.owner(),"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();storage::write(&directory.join("service.json"),&service).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:service.identity.clone(),owner:service.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
         let activation=uuid::Uuid::new_v4().to_string();let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":activation,"method":"project.ensure","projectId":"b","state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":host.owner(),"registration":registration,"previousService":null})};storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
@@ -1696,7 +1708,7 @@ async fn restored_host_does_not_settle_an_old_relay_without_original_exit_eviden
         clients: Default::default(),
         changes,
         exit: Notify::new(),
-        registry: crate::source_registry::SourceRegistry::new(&home)
+        registry: crate::workbench_owner::WorkbenchOwner::new(&home)
             .unwrap()
             .into(),
         journal: crate::journal::Journal::new(&home).unwrap(),
@@ -1750,7 +1762,7 @@ async fn interrupted_host_stop_preparation_recovers_without_replaying_stop() {
         clients: Default::default(),
         changes,
         exit: Notify::new(),
-        registry: crate::source_registry::SourceRegistry::new(&home)
+        registry: crate::workbench_owner::WorkbenchOwner::new(&home)
             .unwrap()
             .into(),
         journal: crate::journal::Journal::new(&home).unwrap(),
@@ -1992,7 +2004,7 @@ async fn reconcile_preserves_settled_blocked_and_closes_not_started_crash_window
                 clients: Default::default(),
                 changes,
                 exit: Notify::new(),
-                registry: crate::source_registry::SourceRegistry::new(&home)
+                registry: crate::workbench_owner::WorkbenchOwner::new(&home)
                     .unwrap()
                     .into(),
                 gateway: gateway_owner::Gateway::default(),
@@ -2630,8 +2642,14 @@ async fn startup_survives_corrupt_and_missing_associated_stop_receipt_while_serv
                     source: ProjectSource::Cli,
                     default_binding: false,
                 };
-                storage::write(&home.join("host/projects/healthy-proj.json"), &registration)
-                    .unwrap();
+                storage::write(
+                    &home.join("host/projects").join(format!(
+                        "{}.json",
+                        storage::digest(registration.project_id.as_bytes())
+                    )),
+                    &registration,
+                )
+                .unwrap();
 
                 let prepare_id = uuid::Uuid::new_v4().to_string();
                 let apply_id = uuid::Uuid::new_v4().to_string();
@@ -3105,7 +3123,14 @@ fn startup_isolates_fifo_project_registration_without_blocking_healthy_project()
         source: ProjectSource::Cli,
         default_binding: false,
     };
-    storage::write(&home.join("host/projects/healthy-proj.json"), &registration).unwrap();
+    storage::write(
+        &home.join("host/projects").join(format!(
+            "{}.json",
+            storage::digest(registration.project_id.as_bytes())
+        )),
+        &registration,
+    )
+    .unwrap();
     let fifo_path = home.join("host/projects/aaa-blocking-fifo.json");
     let c_fifo = std::ffi::CString::new(fifo_path.as_os_str().as_encoded_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
@@ -3146,14 +3171,7 @@ fn startup_isolates_fifo_project_registration_without_blocking_healthy_project()
 
 #[test]
 fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions() {
-    for method in [
-        "desktop.core.call",
-        "desktop.command",
-        "host.status",
-        "lifecycle.read",
-        "tasks.read",
-        "worktree.read",
-    ] {
+    for method in ["host.status", "tasks.read", "worktree.read"] {
         assert!(
             is_concurrent_local_method(method),
             "{method} should dispatch concurrently on control.sock"
@@ -3163,9 +3181,9 @@ fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions
         "hello",
         "host.subscribe",
         "remote.gateway.subscribe",
-        "desktop.core.subscribe",
-        "desktop.core.callback",
-        "desktop.core.terminals.settle",
+        "host.shellSettings.read",
+        "terminals.settle",
+        "lifecycle.read",
         "host.stop",
         "gui.attach",
     ] {
@@ -3222,7 +3240,7 @@ async fn project_status_preserves_ready_on_transient_unavailable_while_core_sess
                 clients: Default::default(),
                 changes,
                 exit: Notify::new(),
-                registry: crate::source_registry::SourceRegistry::new(&home)
+                registry: crate::workbench_owner::WorkbenchOwner::new(&home)
                     .unwrap()
                     .into(),
                 gateway: gateway_owner::Gateway::default(),
@@ -3466,7 +3484,14 @@ async fn desktop_owned_host_clears_stale_discovery_and_exits_past_prior_generati
                 default_binding: false,
             };
             storage::private_dir(&registration.data_dir).unwrap();
-            storage::write(&home.join("host/projects/project-1.json"), &registration).unwrap();
+            storage::write(
+                &home.join("host/projects").join(format!(
+                    "{}.json",
+                    storage::digest(registration.project_id.as_bytes())
+                )),
+                &registration,
+            )
+            .unwrap();
 
             let instance = Host::service_id(&registration);
             let service_dir = storage::registry(&home, &instance).unwrap();
@@ -4167,7 +4192,7 @@ async fn setup_r1_launch_reports_changed_target() {
     ] {
         std::fs::write(host.bin.join(name), "fixture").unwrap();
     }
-    let op = crate::source_registry::setup::tests::commit(&host.registry);
+    let op = crate::workbench_owner::setup::tests::commit(&host.registry);
     let path = host
         .home
         .join("host/provider-setups")
@@ -4211,8 +4236,8 @@ async fn setup_r1_launch_reports_changed_target() {
         let mut data = record.clone();
         match expected {
             "multiSourceConflict" => {
-                crate::source_registry::setup::tests::source(&host.registry);
-                crate::source_registry::setup::tests::source(&host.registry);
+                crate::workbench_owner::setup::tests::source(&host.registry);
+                crate::workbench_owner::setup::tests::source(&host.registry);
             }
             "migrationPending" => data["state"] = json!("preparing"),
             "invalidMetadata" => data["configId"] = json!("another config"),

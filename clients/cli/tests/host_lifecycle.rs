@@ -3,7 +3,7 @@ use areal_local_service::storage;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
     process::Command,
     sync::{Arc, Mutex},
@@ -115,8 +115,8 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn current_host_attaches_with_source_registration_only() {
-    detached_host_handshake("0.1.36", "guiSourceV1").await;
+async fn current_host_attaches_with_native_desktop() {
+    detached_host_handshake("0.1.36", "nativeDesktopV2").await;
 }
 
 async fn detached_host_handshake(version: &'static str, source_capability: &'static str) {
@@ -133,7 +133,31 @@ async fn detached_host_handshake(version: &'static str, source_capability: &'sta
     let generation = Uuid::new_v4();
     let identity = json!({"hostId":host,"generation":generation,"version":1,"pid":std::process::id(),
         "executableVersion":version,"socketPath":socket,"authFile":dir.join("auth.json")});
-    storage::write(&dir.join("host.json"), &identity).unwrap();
+    let inode = |file: &fs::File| {
+        let m = file.metadata().unwrap();
+        [m.dev(), m.ino()]
+    };
+    #[cfg(target_os = "macos")]
+    let boot = String::from_utf8(
+        Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.bootsessionuuid"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    #[cfg(not(target_os = "macos"))]
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    storage::write(
+        &dir.join("auth-binding.json"),
+        &json!({
+            "identity":identity,"bootUUID":Uuid::parse_str(boot.trim()).unwrap(),
+            "uid":lock.metadata().unwrap().uid(),"lock":inode(&lock),
+            "executable":inode(&fs::File::open(std::env::current_exe().unwrap()).unwrap()),
+            "tokenDigest":storage::digest(b"fixture")
+        }),
+    )
+    .unwrap();
     storage::write(&dir.join("identity.json"), &host).unwrap();
     storage::write(&dir.join("auth.json"), &"fixture").unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -199,7 +223,7 @@ async fn detached_host_handshake(version: &'static str, source_capability: &'sta
     assert_eq!(start["outcome"], "attached", "{start}");
     assert_eq!(start["target"]["version"], version, "{start}");
     assert_eq!(start["target"]["generation"], generation.to_string());
-    if source_capability == "guiSourceV1" {
+    if source_capability == "nativeDesktopV2" {
         server.abort();
         return;
     }
@@ -831,4 +855,83 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
     assert_eq!(stopped["stopped"], true, "{stopped}");
     fs::set_permissions(old, fs::Permissions::from_mode(0o700))?;
     Ok(())
+}
+
+#[test]
+fn offline_cutover_requires_confirmation_and_never_starts_host() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    let core = home.join("core");
+    storage::private_dir(&core).unwrap();
+    storage::write(&core.join("library.json"), &json!({"setting":true})).unwrap();
+    let listed = run(&home, &["cutover-workbench", "--list"]);
+    assert_eq!(listed["sources"][0]["root"], json!(core));
+    assert!(!home.join("host.lock").exists());
+    let path = core.to_str().unwrap();
+    for args in [
+        vec!["--source", path],
+        vec!["--confirm"],
+        vec!["--source", "unknown", "--confirm"],
+    ] {
+        assert!(
+            !host_command(&home)
+                .arg("cutover-workbench")
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!home.join("host/cutover-plan-v2.json").exists());
+    let result = run(&home, &["cutover-workbench", "--source", path, "--confirm"]);
+    assert_eq!(result["phase"], "committed");
+    assert!(!home.join("host/host.json").exists());
+    assert!(core.join("library.json").exists());
+}
+
+#[test]
+fn native_cutover_isolates_home_and_canonicalizes_profile() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().canonicalize().unwrap();
+    let link = root.join("tmp");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    let profile = root.join("selected");
+    let fake = root.join("user");
+    for dir in [
+        profile.clone(),
+        fake.join("Library/Application Support/AReaL Harness GUI"),
+    ] {
+        let core = dir.join("areal-core");
+        storage::private_dir(&core).unwrap();
+        storage::write(&core.join("library.json"), &json!({"settings":{}})).unwrap();
+    }
+    let home = link.join("isolated");
+    storage::private_dir(&root.join("isolated")).unwrap();
+    let invoke = |args: &[&str]| {
+        let output = host_command(&home)
+            .env("HOME", &fake)
+            .env_remove("AREAL_CORE_HOME")
+            .env_remove("AREAL_GUI_USER_DATA")
+            .arg("cutover-workbench")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(invoke(&["--list"])["sources"], json!([]));
+    let result = invoke(&[
+        "--source",
+        link.join("selected").to_str().unwrap(),
+        "--confirm",
+    ]);
+    assert_eq!(result["phase"], "committed");
+    assert_eq!(result["deletionEligible"], true);
+    assert!(home.join("workbench/native/library.json").is_file());
 }

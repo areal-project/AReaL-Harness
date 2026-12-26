@@ -257,6 +257,12 @@ async fn read_only_import_unlocks_before_the_first_rpc_and_preserves_refusals() 
             "generation":item.target_generation,"pid":item.pid,"executableVersion":"0.1.32",
             "socketPath":socket,"authFile":dir.join("auth.json")}),
         )?;
+        let lock = storage::open_private(&home.join("host.lock"), true)?;
+        let identity = storage::read(&dir.join("host.json"))?;
+        storage::write(
+            &dir.join("auth-binding.json"),
+            &crate::auth_binding::Binding::new(&identity, &lock, "fixture")?,
+        )?;
         let path = root.path().join("host-intents.json");
         let old = json!({"version":1,"pending":[{"kind":"stopHost","requestId":item.request_id,
             "home":home,"hostId":item.target_host_id,"generation":item.target_generation,

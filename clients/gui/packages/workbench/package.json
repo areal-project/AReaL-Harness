@@ -136,7 +136,6 @@
       "browser": "./client/desktop-contract/snapshots.ts",
       "default": "./dist/desktop-contract/snapshots.js"
     },
-    "./desktop-profile": "./assets/desktop-profile.json",
     "./builtin-skills/*": "./assets/builtin-skills/*",
     "./node/*": "./node/*.cjs",
     "./desktop-contract/shell-capabilities": {

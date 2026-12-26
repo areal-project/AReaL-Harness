@@ -450,7 +450,7 @@ export function configurationIdentity(configuration: unknown) {
 export function createHostSnapshotProjector(
   client: HostClient,
   desktop: NativeServices | undefined,
-  options: HostClientOptions & { preferredSourceId?: string },
+  options: HostClientOptions,
   ids: Map<string, string>,
   threadTargets: Map<string, string>,
   creationTargets: Map<string, string>,
@@ -464,7 +464,6 @@ export function createHostSnapshotProjector(
   > = new Map(),
 ) {
   let revision = 0;
-  let lastSourceId: string | undefined;
   const projectViews = new Map<
     string,
     {
@@ -527,17 +526,10 @@ export function createHostSnapshotProjector(
     threadTargets.clear();
     for (const [target, execution] of creationTargets) threadTargets.set(target, execution);
     const connection = client.snapshot();
-    if (connection.connection === "ready") lastSourceId = connection.identity.preferredSourceId;
-    const preferredSourceId = options.preferredSourceId ?? lastSourceId;
     fresh = fresh && connection.connection === "ready";
     const sources = shell?.snapshot.navigation ?? [];
-    const navigation = preferredSourceId
-      ? sources.find((source) => source.sourceId === preferredSourceId)
-      : sources.length === 1
-        ? sources[0]
-        : undefined;
-    // 新装时资料库还没有导航条目，命令通道仍按本连接的首选来源走。
-    const sourceId = navigation?.sourceId ?? preferredSourceId;
+    const navigation = sources.length === 1 ? sources[0] : undefined;
+    const sourceId = navigation?.sourceId;
     for (const project of shell?.snapshot.projects ?? [])
       ids.set(
         project.projectId,

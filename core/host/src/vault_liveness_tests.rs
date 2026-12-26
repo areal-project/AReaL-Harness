@@ -70,14 +70,14 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let mut host = schedules::tests::fixture(&base);
-    let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+    let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();
     registry.vault = crate::vault::Vault::isolated_files(&host.home);
     let core = base.join("core");
     let profile = base.join("profile");
     storage::private_dir(&core).unwrap();
     storage::private_dir(&profile).unwrap();
 
-    let source = crate::source_registry::Source {
+    let source = crate::workbench_owner::Source {
         profile,
         core_home: core,
         legacy_service_home: base.join("legacy"),
@@ -248,13 +248,13 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let mut host = schedules::tests::fixture(&base);
-    let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+    let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();
     registry.vault = crate::vault::Vault::isolated_files(&host.home);
     let core = base.join("core");
     let profile = base.join("profile");
     storage::private_dir(&core).unwrap();
     storage::private_dir(&profile).unwrap();
-    let source = crate::source_registry::Source {
+    let source = crate::workbench_owner::Source {
         profile,
         core_home: core,
         legacy_service_home: base.join("legacy"),
@@ -453,14 +453,14 @@ async fn blocked_write(handoff: bool) {
             .block_on(tokio::task::LocalSet::new().run_until(async move {
                 let mut host = schedules::tests::fixture(&root_path);
                 host.slots.borrow_mut().clear();
-                let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+                let mut registry = crate::workbench_owner::WorkbenchOwner::new(&host.home).unwrap();
                 registry.vault = crate::vault::Vault::isolated_files(&host.home);
                 let core = root_path.join("core");
                 let profile = root_path.join("profile");
                 storage::private_dir(&core).unwrap();
                 storage::private_dir(&profile).unwrap();
 
-                let source = crate::source_registry::Source {
+                let source = crate::workbench_owner::Source {
                     profile,
                     core_home: core,
                     legacy_service_home: root_path.join("legacy"),

@@ -38,10 +38,29 @@ async function fixture(
   t.after(() => require("node:fs/promises").rm(root, { recursive: true, force: true }));
   const hostId = randomUUID();
   let child;
+  const socketPath = join(hostHome, "host/control.sock");
   const start = async () => {
     if (!physical) return;
-    child = require("node:child_process").spawn("/bin/sleep", ["120"], { stdio: "ignore" });
-    await once(child, "spawn");
+    // Rust 会核对 Unix 对端 PID，真实监听进程退出后只能读取落盘操作回执。
+    child = require("node:child_process").spawn(
+      process.execPath,
+      [
+        "-e",
+        `
+      const server = require("node:net").createServer({pauseOnConnect:true}, socket => process.send("socket", socket));
+      server.listen(process.argv[1], () => process.send("ready"));
+      process.on("disconnect", () => process.exit());
+    `,
+        socketPath,
+      ],
+      { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+    );
+    await once(child, "message");
+    child.on("message", (_, socket) => {
+      server.emit("connection", socket);
+      socket.resume();
+    });
+    await chmod(socketPath, 0o600);
     helloFields.pid = child.pid;
   };
   const exit = async () => {
@@ -49,6 +68,7 @@ async function fixture(
     const exited = once(child, "exit");
     child.kill();
     await exited;
+    await require("node:fs/promises").rm(socketPath, { force: true });
   };
   await start();
   t.after(exit);
@@ -66,8 +86,7 @@ async function fixture(
     });
   };
   let generation = randomUUID();
-  const authFile = join(hostHome, "host/auth.json"),
-    socketPath = join(hostHome, "host/control.sock");
+  const authFile = join(hostHome, "host/auth.json");
   const descriptor = () =>
     Object.fromEntries(
       Object.entries(helloFields).filter(([key]) =>
@@ -75,24 +94,38 @@ async function fixture(
       ),
     );
   await writeFile(authFile, JSON.stringify("test-token"), { mode: 0o600 });
-  await writeFile(
-    join(hostHome, "host/host.json"),
-    JSON.stringify({
-      version: 1,
-      hostId,
-      generation,
-      socketPath,
-      authFile,
-      pid: process.pid,
-      executableVersion: "0.1.0",
-      ...descriptor(),
-    }),
-    { mode: 0o600 },
-  );
+  const publish = async () => {
+    const lock = await stat(join(hostHome, "host.lock"));
+    const bootUUID =
+      process.platform === "darwin"
+        ? require("node:child_process")
+            .execFileSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" })
+            .trim()
+        : (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+    const exe = await stat(process.execPath);
+    await save(join(hostHome, "host/auth-binding.json"), {
+      executable: [exe.dev, exe.ino],
+      uid: lock.uid,
+      bootUUID: bootUUID.toLowerCase(),
+      lock: [lock.dev, lock.ino],
+      tokenDigest: require("node:crypto").createHash("sha256").update("test-token").digest("hex"),
+      identity: {
+        version: 1,
+        hostId,
+        generation,
+        socketPath,
+        authFile,
+        pid: process.pid,
+        executableVersion: "0.1.0",
+        ...descriptor(),
+      },
+    });
+  };
+  await publish();
   const calls = [],
     sockets = new Set(),
     operations = new Map();
-  let handler;
+  let handler, onSettings;
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
@@ -116,6 +149,7 @@ async function fixture(
               version: 1,
               hostId,
               generation,
+              ownerNonce: randomUUID(),
               capabilities: [
                 "runtimeMetadataV1",
                 "credentialVault",
@@ -127,13 +161,24 @@ async function fixture(
                 "activity",
                 "idleReleaseV1",
                 "stopOperations",
-                "guiSourceV1",
+                "nativeDesktopV2",
                 "projects",
                 "scheduledActivation",
                 "scheduledPreparation",
               ],
             };
-          } else if (request.method === "host.updateStatus")
+          } else if (request.method === "host.shellSettings.read") {
+            assert.equal(request.params.expectedGeneration, generation);
+            result = onSettings
+              ? await onSettings(request, socket)
+              : {
+                  generation,
+                  revision: 1,
+                  hardwareAcceleration: true,
+                  networkSettings: { httpProxy: "", httpProxyNoProxy: "", httpProxyCaCertPath: "" },
+                };
+          } else if (request.method === "host.sessionEnv.names") result = { names: [] };
+          else if (request.method === "host.updateStatus")
             result = { restartPending: false, operation: null };
           else if (request.method === "host.release")
             result = { requestId: request.params.requestId, generation, state: "armed" };
@@ -160,8 +205,19 @@ async function fixture(
           result = transform(request.method, result);
           const stop = request.method === "host.stop" ? result : result?.operation;
           if (physical && stop?.state === "completed" && stop.generation === generation) {
+            await mkdir(join(hostHome, "host/operations"), { recursive: true, mode: 0o700 });
+            const key = require("node:crypto")
+              .createHash("sha256")
+              .update(stop.requestId)
+              .digest("hex");
+            await save(join(hostHome, "host/operations", key + ".json"), { receipt: stop });
             await prove(generation);
+            // 已接收的连接在父进程中。先等夹具监听进程退出，再交付已完成回执，
+            // 使后续查询不会撞上正在退出、已无法处理新连接的旧监听器。
             await exit();
+            if (!socket.destroyed)
+              socket.end(JSON.stringify({ version: 1, id: request.id, result }) + "\n");
+            return;
           }
           if (!socket.destroyed)
             socket.write(
@@ -178,9 +234,11 @@ async function fixture(
     });
     socket.on("error", () => {});
   });
-  server.listen(socketPath);
-  await once(server, "listening");
-  await chmod(socketPath, 0o600);
+  if (!physical) {
+    server.listen(socketPath);
+    await once(server, "listening");
+    await chmod(socketPath, 0o600);
+  }
   const backend = new SharedCoreBackend({
     app: { getPath: () => profile },
     home,
@@ -197,7 +255,7 @@ async function fixture(
   backend.desktopOwner.assertOwned = (client) => assert.equal(client.hostId, hostId);
   t.after(async () => {
     for (const socket of sockets) socket.destroy();
-    await new Promise((done) => server.close(done));
+    if (server.listening) await new Promise((done) => server.close(done));
   });
   const receipt = (requestId, state = "completed", projects = []) => ({
     version: 1,
@@ -242,6 +300,17 @@ async function fixture(
         ],
       });
     },
+    setSettings: (value) => {
+      onSettings = value;
+    },
+    attach: async (previous) => {
+      const { HostClient } = require("@areal/client/node");
+      const client = new HostClient({ nativeDesktop: true });
+      await client.connect(hostHome);
+      t.after(() => client.close());
+      await backend.connectNativeHost(client, profile, previous);
+      return client;
+    },
     setHandler: (value) => {
       handler = value;
     },
@@ -249,20 +318,7 @@ async function fixture(
       generation = value;
       await exit();
       await start();
-      await writeFile(
-        join(hostHome, "host/host.json"),
-        JSON.stringify({
-          version: 1,
-          hostId,
-          generation,
-          socketPath,
-          authFile,
-          pid: process.pid,
-          executableVersion: "0.1.0",
-          ...descriptor(),
-        }),
-        { mode: 0o600 },
-      );
+      await publish();
     },
   };
 }
@@ -378,7 +434,11 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
   f.backend.connectionState = { state: "ready" };
   assert.deepEqual(await f.backend.readHostActivity(), activity);
   const result = await f.backend.requestHostStop({ strategy: "cancel" });
-  assert.equal(result.stopped, true);
+  assert.equal(
+    result.stopped,
+    true,
+    JSON.stringify({ result, calls: f.calls.map((r) => r.method) }),
+  );
   assert.equal(result.operation.kind, "stopHost");
   assert.doesNotThrow(() =>
     validateResponse("serviceLifecycle", { operation: "quitInterface" }, result),
@@ -587,7 +647,11 @@ for (const state of ["partial", "settlementIncomplete", "completed"]) {
     const first = await f.backend.requestHostStop({ strategy: "cancel" });
     const second = await f.backend.requestHostStop({ strategy: "cancel" });
     assert.equal(first.operation.requestId, second.operation.requestId);
-    assert.equal(second.stopped, state === "completed");
+    assert.equal(
+      second.stopped,
+      state === "completed",
+      JSON.stringify({ first, second, calls: f.calls.map((r) => r.method) }),
+    );
     assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
   });
 }
@@ -676,7 +740,7 @@ test("unverifiable successor discovery does not report the original completion a
   });
   await f.backend.requestHostStop({ strategy: "cancel" });
   await writeFile(
-    join(f.hostHome, "host/host.json"),
+    join(f.hostHome, "host/auth-binding.json"),
     JSON.stringify({ version: 1, generation: "invalid" }),
     { mode: 0o600 },
   );
@@ -706,6 +770,7 @@ test("missing Core executable preserves the original explicit Host recovery inte
   f.operations.set(requestId, f.receipt(requestId));
   await f.importIntent(requestId);
   await f.backend.checkLifecycle();
+  f.backend.options.binary = undefined;
   let reconnects = 0;
   f.backend.connectNativeHost = async () => {
     reconnects++;
@@ -798,76 +863,76 @@ test("automatic initialization resumes after a definitively refused Host stop", 
   );
 });
 
-test("Main keeps one read-only event socket and closes each authenticated RPC", async (t) => {
+test("Main keeps one authenticated parent for events, workspace resolution and writes", async (t) => {
   const f = await fixture(t);
-  let events;
-  const closed = [];
-  f.setHandler(async (request, socket) => {
-    if (request.method === "desktop.core.subscribe") {
-      events = socket;
-      return { attachmentId: "native" };
-    }
-    assert.notEqual(socket, events);
-    assert.equal(request.params.attachmentId, "native");
-    closed.push(once(socket, "close"));
-    return { root: f.root, executionProjectId: "project" };
-  });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  const parent = await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.equal(f.sockets.size, 1);
+  const [events] = f.sockets;
+  f.setHandler(async (request, socket) => {
+    assert.equal(socket, events);
+    assert.equal(request.params.expectedGeneration, parent.generation);
+    if (request.method === "workspace.resolve")
+      return {
+        root: f.root,
+        projectId: "project",
+        executionProjectId: "project",
+        generation: f.generation,
+      };
+    assert.equal(request.method, "projectless.command");
+    return {
+      commandId: request.params.commandId,
+      receipt: { projectId: "a".repeat(24), cwd: f.root },
+    };
+  });
   await f.backend.resolveWorkspace("project");
   await f.backend.command("projectless", { operation: "directory", path: f.root });
-  await Promise.all(closed);
   assert.deepEqual([...f.sockets], [events]);
   assert.deepEqual(
-    f.calls.map(({ method }) => method),
-    ["hello", "desktop.core.subscribe", "hello", "desktop.core.call", "hello", "desktop.command"],
+    f.calls.map((q) => q.method),
+    [
+      "hello",
+      "host.shellSettings.read",
+      "host.sessionEnv.names",
+      "workspace.resolve",
+      "projectless.command",
+    ],
   );
   const notice = Promise.withResolvers();
   f.backend.onNotification = notice.resolve;
   events.write(
     JSON.stringify({
       version: 1,
-      method: "desktop.core.event",
-      params: {
-        attachmentId: "native",
-        event: { event: "host.notice", notice: { id: "one" } },
-      },
+      method: "host.notice",
+      params: { generation: f.generation, notice: { id: "one" } },
     }) + "\n",
   );
   assert.deepEqual(await notice.promise, { id: "one" });
 });
 
 test(
-  "an unexpected callback revokes the attachment and leaves an in-flight import unknown",
+  "an unexpected callback disconnects the parent and leaves an unconfirmed import unknown",
   { timeout: 5000 },
   async (t) => {
     const f = await fixture(t);
-    let events;
     const requestId = randomUUID();
     f.setHandler(async (request, socket) => {
-      if (request.method === "desktop.core.subscribe") {
-        events = socket;
-        return { attachmentId: "native" };
-      }
-      assert.equal(request.method, "desktop.command");
-      assert.equal(request.params.command.request.requestId, requestId);
+      assert.equal(request.params.commandId, requestId);
+      if (request.method === "native.receipt") return null;
+      assert.equal(request.method, "plugins.importArchive");
       const closed = once(socket, "close");
-      events.write(
+      socket.write(
         JSON.stringify({
           version: 1,
-          method: "desktop.core.event",
-          params: {
-            attachmentId: "native",
-            event: { event: "core.callback", requestId: "unexpected" },
-          },
+          method: "core.callback",
+          params: { requestId: "unexpected" },
         }) + "\n",
       );
       await closed;
       return {};
     });
-    await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+    await f.attach();
     t.after(() => f.backend.shutdown());
     f.backend.status.connected = true;
     await assert.rejects(
@@ -883,7 +948,14 @@ test(
     assert.equal(f.backend.status.connected, false);
     assert.deepEqual(
       f.calls.map((q) => q.method),
-      ["hello", "desktop.core.subscribe", "hello", "desktop.command"],
+      [
+        "hello",
+        "host.shellSettings.read",
+        "host.sessionEnv.names",
+        "plugins.importArchive",
+        "hello",
+        "native.receipt",
+      ],
     );
   },
 );
@@ -891,9 +963,8 @@ test(
 test("failed initial native subscription never schedules a reconnect", async (t) => {
   const f = await fixture(t);
   const reconnect = t.mock.method(f.backend, "scheduleReconnect", () => {});
-  f.setHandler(async () => ({ __rpcError: { code: "FORBIDDEN", message: "denied" } }));
-  f.backend.initialize = () =>
-    f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  f.setSettings(async () => ({ __rpcError: { code: "FORBIDDEN", message: "denied" } }));
+  f.backend.initialize = () => f.attach();
   await assert.rejects(f.backend.init(), { code: "FORBIDDEN" });
   assert.equal(reconnect.mock.callCount(), 0);
 });
@@ -901,13 +972,13 @@ test("failed initial native subscription never schedules a reconnect", async (t)
 test("shutdown aborts a stalled native subscription", { timeout: 3000 }, async (t) => {
   const f = await fixture(t);
   const subscribed = Promise.withResolvers();
-  f.setHandler(async (request, socket) => {
-    assert.equal(request.method, "desktop.core.subscribe");
+  f.setSettings(async (request, socket) => {
+    assert.equal(request.method, "host.shellSettings.read");
     const closed = once(socket, "close");
     subscribed.resolve({ closed });
     await closed;
   });
-  const connecting = f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  const connecting = f.attach();
   const { closed } = await subscribed.promise;
   const rejected = assert.rejects(connecting, /disconnected/);
   await f.backend.shutdown();
@@ -933,9 +1004,10 @@ test("closing during discovery cancels hello and permits a fresh connection", as
 test("cancelled native import during discovery is known unsent", async (t) => {
   const f = await fixture(t);
   f.setHandler(async () => ({ attachmentId: "native" }));
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   f.backend.status.connected = true;
   const requestId = randomUUID();
+  f.backend.closeNativeHost();
   const command = f.backend.command("manage", {
     operation: "pluginArchiveImport",
     requestId,
@@ -943,7 +1015,6 @@ test("cancelled native import during discovery is known unsent", async (t) => {
     path: join(f.root, "plugin.zip"),
     expectedRevision: 0,
   });
-  f.backend.closeNativeHost();
   await assert.rejects(command, (error) => {
     assert.notEqual(error.code, "HOST_IDENTITY_CHANGED");
     assert.equal(error.requestId, requestId);
@@ -953,38 +1024,38 @@ test("cancelled native import during discovery is known unsent", async (t) => {
   });
   assert.deepEqual(
     f.calls.map((q) => q.method),
-    ["hello", "desktop.core.subscribe"],
+    ["hello", "host.shellSettings.read", "host.sessionEnv.names"],
   );
 });
 
 test("native RPC refuses a new Host generation before sending an operation", async (t) => {
   const f = await fixture(t);
   f.setHandler(async () => ({ attachmentId: "native" }));
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
+  const disconnected = once(f.backend.nativeHost.client.socket, "close");
   await f.setGeneration(randomUUID());
-  await assert.rejects(f.backend.resolveWorkspace("project"), {
-    code: "HOST_IDENTITY_CHANGED",
-    submissionUnknown: false,
-    outcome: { kind: "noMutation" },
-  });
+  for (const socket of f.sockets) socket.destroy();
+  await disconnected;
+  await assert.rejects(f.backend.resolveWorkspace("project"));
   assert.equal(
-    f.calls.some((q) => q.method === "desktop.core.call"),
+    f.calls.some((q) => q.method === "workspace.resolve"),
     false,
   );
+  f.backend.clearReconnect();
 });
 
 test("initial workspace registers through the native Host without a Node projection", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
-    if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(request.method, "desktop.core.call");
-    assert.equal(request.params.call, "worktree.project.add");
-    assert.deepEqual(request.params.params, { root: f.root });
-    return { projectId: "a".repeat(24) };
+    assert.equal(request.method, "worktree.project.add");
+    assert.equal(request.params.root, f.root);
+    assert.equal(request.params.expectedGeneration, f.generation);
+    assert.ok(request.params.commandId);
+    return { commandId: request.params.commandId, receipt: { projectId: "a".repeat(24) } };
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   f.backend.init = async () => {};
@@ -994,7 +1065,6 @@ test("initial workspace registers through the native Host without a Node project
 test("cross-generation native reconnect verifies the old Host exited", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
-    if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
     throw new Error(`unexpected ${request.method}`);
   });
   const oldGeneration = f.generation;
@@ -1003,7 +1073,7 @@ test("cross-generation native reconnect verifies the old Host exited", async (t)
   f.backend.nativeHostGeneration = oldGeneration;
   const nextGeneration = randomUUID();
   await f.setGeneration(nextGeneration);
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget);
+  await f.attach(oldTarget);
   t.after(() => f.backend.closeNativeHost());
   assert.equal(f.backend.nativeHostGeneration, nextGeneration);
 });
@@ -1011,7 +1081,6 @@ test("cross-generation native reconnect verifies the old Host exited", async (t)
 test("cross-generation native reconnect fails closed when old Host exit is unconfirmed", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
-    if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
     throw new Error(`unexpected ${request.method}`);
   });
   const oldGeneration = f.generation;
@@ -1024,10 +1093,7 @@ test("cross-generation native reconnect fails closed when old Host exit is uncon
   f.backend.nativeHostGeneration = oldGeneration;
   const nextGeneration = randomUUID();
   await f.setGeneration(nextGeneration);
-  await assert.rejects(
-    f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget),
-    { code: "LIFECYCLE_INCOMPLETE" },
-  );
+  await assert.rejects(f.attach(oldTarget), { code: "LIFECYCLE_INCOMPLETE" });
   assert.equal(f.backend.nativeHostGeneration, oldGeneration);
   assert.equal(f.backend.desktopOwner.target.generation, oldGeneration);
 });
@@ -1036,15 +1102,17 @@ test("projectless picker submits the selected directory through the native sourc
   const f = await fixture(t);
   const request = { operation: "directory", path: f.root };
   f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.command");
-    assert.deepEqual(frame.params, {
-      attachmentId: "attachment",
-      command: { command: "projectless", request },
-    });
-    return { projectId: "a".repeat(24), cwd: f.root };
+    assert.equal(frame.method, "projectless.command");
+    assert.equal(frame.params.expectedGeneration, f.generation);
+    assert.equal(frame.params.path, request.path);
+    assert.equal(frame.params.operation, request.operation);
+    assert.ok(frame.params.commandId);
+    return {
+      commandId: frame.params.commandId,
+      receipt: { projectId: "a".repeat(24), cwd: f.root },
+    };
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.command("projectless", request), {
@@ -1058,27 +1126,28 @@ test("a selected plugin archive imports through a one-shot RPC without Node", as
   const { PluginArchives } = require("../app/src/core/plugin-archives.cjs");
   const requestId = randomUUID();
   f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    if (frame.method === "desktop.core.call") {
-      assert.equal(frame.params.call, "workspace.resolve");
-      assert.equal(frame.params.params.projectId, "project");
-      return { root: f.root, executionProjectId: "project" };
-    }
-    assert.equal(frame.method, "desktop.command");
-    assert.equal(frame.params.attachmentId, "attachment");
-    assert.deepEqual(frame.params.command, {
-      command: "manage",
-      request: {
-        operation: "pluginArchiveImport",
+    if (frame.method === "workspace.resolve") {
+      assert.equal(frame.params.projectId, "project");
+      return {
+        root: f.root,
         projectId: "project",
-        path: join(f.root, "plugin.zip"),
-        expectedRevision: 7,
-        requestId,
-      },
+        executionProjectId: "project",
+        generation: f.generation,
+      };
+    }
+    assert.equal(frame.method, "plugins.importArchive");
+    assert.deepEqual(frame.params, {
+      operation: "pluginArchiveImport",
+      projectId: "project",
+      path: join(f.root, "plugin.zip"),
+      expectedRevision: 7,
+      requestId,
+      commandId: requestId,
+      expectedGeneration: f.generation,
     });
-    return { id: "imported-plugin" };
+    return { commandId: requestId, receipt: { id: "imported-plugin" } };
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
 
@@ -1103,7 +1172,7 @@ test("a selected plugin archive imports through a one-shot RPC without Node", as
     ),
     { id: "imported-plugin" },
   );
-  const business = f.calls.filter((frame) => frame.method === "desktop.command");
+  const business = f.calls.filter((frame) => frame.method === "plugins.importArchive");
   assert.equal(business.length, 1);
 });
 
@@ -1128,13 +1197,12 @@ test("native command late replies cannot settle a replacement source or replay a
     admitted = resolve;
   });
   f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.command");
+    assert.equal(frame.method, "plugins.importArchive");
     admitted();
     await reply;
-    return { id: "imported-plugin" };
+    return { commandId: frame.params.commandId, receipt: { id: "imported-plugin" } };
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   const requestId = randomUUID();
@@ -1156,7 +1224,7 @@ test("native command late replies cannot settle a replacement source or replay a
   f.backend.nativeHostEpoch = {};
   release();
   await rejected;
-  assert.equal(f.calls.filter((frame) => frame.method === "desktop.command").length, 1);
+  assert.equal(f.calls.filter((frame) => frame.method === "plugins.importArchive").length, 1);
 });
 
 test("a native Core rejection keeps its original ID and no-mutation outcome", async (t) => {
@@ -1166,7 +1234,7 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
   f.backend.nativeHostEpoch = {};
   f.backend.nativeHost = {
     closed: false,
-    async command() {
+    async call() {
       throw Object.assign(new Error("Core rejected task request"), { code: "TASK_REJECTED" });
     },
   };
@@ -1191,7 +1259,7 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
 test("Main cannot forward Renderer-owned Host commands", async (t) => {
   const f = await fixture(t);
   f.setHandler(async () => ({ attachmentId: "native" }));
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   for (const [command, operation] of [
@@ -1205,7 +1273,7 @@ test("Main cannot forward Renderer-owned Host commands", async (t) => {
     await assert.rejects(f.backend.command(command, { operation }), { code: "FORBIDDEN" });
   assert.deepEqual(
     f.calls.map((q) => q.method),
-    ["hello", "desktop.core.subscribe"],
+    ["hello", "host.shellSettings.read", "host.sessionEnv.names"],
   );
 });
 
@@ -1248,12 +1316,17 @@ test("native attachment verifies Host and settings without a second shell subscr
     notificationSound: "silent",
   };
   let events;
-  f.setHandler(async (frame, socket) => {
+  f.setSettings(async (frame, socket) => {
     events = socket;
-    assert.equal(frame.method, "desktop.core.subscribe");
-    return { attachmentId: "native", networkSettings: settings };
+    assert.equal(frame.method, "host.shellSettings.read");
+    return {
+      generation: f.generation,
+      revision: 1,
+      hardwareAcceleration: true,
+      networkSettings: settings,
+    };
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   const snapshot = f.backend.snapshot();
   assert.equal(snapshot.networkSettingsVerified, true);
@@ -1266,8 +1339,13 @@ test("native attachment verifies Host and settings without a second shell subscr
   events.write(
     JSON.stringify({
       version: 1,
-      method: "desktop.core.event",
-      params: { attachmentId: "native", event: { event: "host.networkSettings", settings: next } },
+      method: "host.shellSettings.changed",
+      params: {
+        generation: f.generation,
+        revision: 2,
+        hardwareAcceleration: true,
+        networkSettings: next,
+      },
     }) + "\n",
   );
   await changed.promise;
@@ -1321,13 +1399,12 @@ test("Main checks service status for install over native Host RPC", async (t) =>
   };
   const operations = [];
   f.setHandler(async (q) => {
-    if (q.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(q.method, "desktop.core.call");
-    assert.equal(q.params.call, "resources.command");
-    operations.push(q.params.params.operation);
-    return q.params.params.operation === "status" ? status : rows;
+    assert.equal(q.method, "resources.status");
+    assert.deepEqual(q.params, { expectedGeneration: f.generation });
+    operations.push("status");
+    return status;
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await f.attach();
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   assert.deepEqual(await f.backend.serviceStatus(), status);
@@ -1373,9 +1450,6 @@ test("native recovery stops through the original Host receipt without Node lifec
 
 test("Main startup prepares the source and attaches native Host without Node startup or projection", async (t) => {
   const f = await fixture(t);
-  const { GuiSourceSession } = require("node:module").createRequire(
-    require.resolve("../app/package.json"),
-  )("@areal/client/desktop-source");
   const patch = (owner, name, value) => {
     const original = owner[name];
     owner[name] = value;
@@ -1397,15 +1471,6 @@ test("Main startup prepares the source and attaches native Host without Node sta
       runtimeMetadata: true,
     };
   });
-  patch(GuiSourceSession.prototype, "publish", async function () {
-    steps.push("source");
-    this.sourceId = "source";
-  });
-  patch(GuiSourceSession.prototype, "prepareNative", async function () {
-    steps.push("prepare");
-    this.environmentCredentials = {};
-    return { options: { prepared: true } };
-  });
   f.backend.options = {
     ...f.backend.options,
     binary: "/synthetic/areal",
@@ -1413,18 +1478,21 @@ test("Main startup prepares the source and attaches native Host without Node sta
     harnessHome: f.hostHome,
   };
   f.backend.prerequisiteCheck = async () => {};
-  f.backend.connectNativeHost = async (source, options) => {
-    assert.equal(source.sourceId, "source");
-    assert.equal(options.prepared, true);
+  const attach = f.backend.connectNativeHost.bind(f.backend);
+  f.backend.connectNativeHost = async (client, profile, previous) => {
+    assert.ok(client.hello.ownerNonce);
+    assert.equal(profile, f.profile);
+    await attach(client, profile, previous);
     steps.push("native");
   };
   await f.backend.initializeHostBackend();
-  assert.deepEqual(steps, ["owner", "source", "prepare", "native"]);
+  assert.deepEqual(steps, ["owner", "native"]);
   assert.equal(f.backend.connectionState.state, "ready");
   assert.equal(f.backend.status.connected, true);
   steps.length = 0;
   await f.backend.initializeHostBackend({ recover: true });
-  assert.deepEqual(steps, ["owner", "source", "prepare", "native"]);
+  assert.deepEqual(steps, ["owner", "native"]);
+  f.backend.closeNativeHost();
   let revoked = 0;
   f.backend.closeNativeHost = () => {
     revoked++;
@@ -1536,9 +1604,7 @@ for (const fails of [false, true]) {
 
 test("default desktop profile identity follows the bundled deployment", (t) => {
   const { serviceOptions } = require("../app/src/core/service-config.cjs");
-  const profile = require("node:module").createRequire(require.resolve("../app/package.json"))(
-    "@areal/workbench/desktop-profile",
-  ).profiles[0];
+  assert.throws(() => require.resolve("@areal/workbench/desktop-profile"));
   const previous = process.env.AREAL_CORE_DESKTOP_CONFIG;
   t.after(() => {
     if (previous === undefined) delete process.env.AREAL_CORE_DESKTOP_CONFIG;
@@ -1546,10 +1612,7 @@ test("default desktop profile identity follows the bundled deployment", (t) => {
   });
   delete process.env.AREAL_CORE_DESKTOP_CONFIG;
   const app = { isPackaged: false, getPath: () => "/tmp/areal-profile-test" };
-  assert.deepEqual(serviceOptions(app).defaultProfile, {
-    id: profile.id,
-    revision: profile.revision,
-  });
+  assert.equal(serviceOptions(app).defaultProfile, undefined);
   process.env.AREAL_CORE_DESKTOP_CONFIG = "/tmp/custom-deployment.json";
   assert.equal(serviceOptions(app).defaultProfile, undefined);
 });
@@ -1857,30 +1920,11 @@ async function archiveFixture(t, scenario = "") {
     binary: "/unused",
     prerequisiteCheck: async () => {},
   });
-  const { GuiSourceSession } = require("node:module").createRequire(
-    require.resolve("../app/package.json"),
-  )("@areal/client/desktop-source");
   backend.desktopOwner.connect = async () => {
-    backend.desktopOwner.target = {
-      home: hostHome,
-      hostId: "fixture-host",
-      generation: "fixture-generation",
-      pid: 42,
-      managed: false,
-      version: "0.1.33",
-      runtimeMetadata: true,
-    };
+    if (scenario === "missing" && !(await stat(join(guiProfile, "moved")).catch(() => null)))
+      await rename(home, join(guiProfile, "moved"));
+    throw Object.assign(new Error("source import required"), { code: "migrationPending" });
   };
-  if (scenario === "credentials")
-    t.mock.method(GuiSourceSession.prototype, "publish", async () => {});
-  t.mock.method(
-    GuiSourceSession.prototype,
-    scenario === "credentials" ? "prepareNative" : "publish",
-    async () => {
-      if (scenario === "missing") await rename(home, join(guiProfile, "moved"));
-      throw Object.assign(new Error("source import required"), { code: "migrationPending" });
-    },
-  );
   await mkdir(hostHome);
   await mkdir(guiProfile, { recursive: true });
   if (scenario === "symlink") {
@@ -1902,92 +1946,35 @@ async function archiveFixture(t, scenario = "") {
     onDesktopIpc() {},
     nativeTheme: { on() {} },
   });
-  const invoke = handlers.get("areal-core:archive-gui-data");
-  const archive = (...args) => invoke("trusted", ...args);
-  await assert.rejects(backend.init(), { code: "migrationPending" });
-  return { backend, archive, invoke, home, hostHome, guiProfile };
-}
-
-test("desktop archive IPC only moves pending GUI data once and reconnects", async (t) => {
-  const { readdir } = require("node:fs/promises");
-  const { backend, archive, invoke, home, hostHome, guiProfile } = await archiveFixture(t);
-  let attempts = 0;
-  backend.initializeHostBackend = async () => {
-    attempts++;
-    assert.deepEqual(await readdir(home), []);
-    backend.status.connected = true;
-    backend.connectionState = { state: "ready" };
-  };
-  assert.equal(backend.snapshot().connection.code, "migrationPending");
-  assert.equal(backend.snapshot().connection.recovery, "archiveGuiData");
-  await assert.rejects(invoke("untrusted"), { code: "ERR_ASSERTION" });
-  await assert.rejects(archive(hostHome));
-  const { rename, stat } = require("node:fs/promises");
+  if (scenario === "credentials")
+    await writeFile(join(home, "provider-credentials.json"), "opaque");
+  assert.equal(handlers.has("areal-core:archive-gui-data"), false);
   const original = await stat(home);
-  const moved = join(guiProfile, "moved");
-  await rename(home, moved);
-  await mkdir(home);
-  await assert.rejects(archive(), /Unsafe GUI archive/);
-  await rename(home, join(guiProfile, "replacement"));
-  await rename(moved, home);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
-  const collision = "areal-core.backup-20260101-000000";
-  await mkdir(join(guiProfile, collision));
-  const first = archive();
-  const ready = backend.waitForApplicationReady().then(() => backend.snapshot().connection.state);
-  await assert.rejects(backend.requestHostStop({ strategy: "ifIdle" }), {
-    code: "LIFECYCLE_BLOCKED",
-  });
-  await assert.rejects(archive());
-  await first;
-  assert.equal(await ready, "ready");
-  assert.equal(backend.snapshot().connection.state, "ready");
-  await assert.rejects(archive());
-  assert.equal(attempts, 1);
-  assert.deepEqual(await readdir(join(guiProfile, collision)), []);
-  const backup = join(guiProfile, collision + "-1");
-  assert.equal((await stat(backup)).ino, original.ino);
-  assert.equal(await readFile(join(backup, "projects.json"), "utf8"), "old");
-  assert.equal(await readFile(join(hostHome, "config.toml"), "utf8"), "cli");
-  assert.equal(await readFile(join(guiProfile, "sibling"), "utf8"), "other");
-});
-
-for (const scenario of ["symlink", ".git", ".areal", "custom", "credentials", "missing"]) {
-  test(`desktop archive is unavailable for ${scenario}`, async (t) => {
-    const { backend, archive } = await archiveFixture(t, scenario);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(backend.init(), { code: "migrationPending" });
     const connection = backend.snapshot().connection;
     assert.equal(connection.code, "migrationPending");
-    assert.equal(connection.message, "source import required");
     assert.equal(connection.recovery, undefined);
-    await assert.rejects(archive());
-  });
+    const path = scenario === "missing" ? join(guiProfile, "moved") : home;
+    assert.equal((await stat(path)).ino, original.ino);
+    assert.equal(await readFile(join(path, "projects.json"), "utf8"), "old");
+    assert.equal(await readFile(join(hostHome, "config.toml"), "utf8"), "cli");
+    assert.equal(await readFile(join(guiProfile, "sibling"), "utf8"), "other");
+    if (scenario === "credentials")
+      assert.equal(await readFile(join(path, "provider-credentials.json"), "utf8"), "opaque");
+    assert.equal(
+      (await require("node:fs/promises").readdir(guiProfile)).some((name) =>
+        name.startsWith("areal-core.backup-"),
+      ),
+      false,
+    );
+  }
 }
-
-test("desktop archive preserves the backup if reconnect fails", async (t) => {
-  const { readdir } = require("node:fs/promises");
-  const { backend, archive, home, guiProfile } = await archiveFixture(t);
-  await assert.rejects(archive(), { code: "migrationPending" });
-  assert.equal(backend.pendingGuiHome, undefined);
-  assert.equal(backend.snapshot().connection.recovery, undefined);
-  assert.deepEqual(await readdir(home), []);
-  const backups = (await readdir(guiProfile)).filter((name) =>
-    name.startsWith("areal-core.backup-"),
+for (const scenario of ["", "symlink", ".git", ".areal", "custom", "credentials", "missing"]) {
+  test("pending migration never exposes profile archival or modifies old data " + scenario, (t) =>
+    archiveFixture(t, scenario),
   );
-  assert.equal(backups.length, 1);
-  assert.equal(await readFile(join(guiProfile, backups[0], "projects.json"), "utf8"), "old");
-  await assert.rejects(archive(), /archive unavailable/);
-  await assert.rejects(backend.init(), { code: "migrationPending" });
-  await assert.rejects(archive(), /archive unavailable/);
-});
-
-test("desktop archive stops when backup names are exhausted", async (t) => {
-  const { archive, home, guiProfile } = await archiveFixture(t);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
-  const base = join(guiProfile, "areal-core.backup-20260101-000000");
-  for (let index = 0; index <= 1000; index++) await mkdir(index ? base + "-" + index : base);
-  await assert.rejects(archive(), /backup name/);
-  assert.equal(await readFile(join(home, "projects.json"), "utf8"), "old");
-});
+}
 
 test("a ticket before desktop ownership reports service readiness without suggesting quit", async (t) => {
   const root = await realpath(await trackedMkdtemp("/tmp/ah-ticket-not-ready-"));
@@ -2197,8 +2184,9 @@ for (const reason of ["ownership", "persistence", "process instance"]) {
     if (reason === "ownership") await f.setGeneration(randomUUID());
     if (reason === "persistence") await mkdir(join(f.hostHome, "host/lifecycle.json"));
     if (reason === "process instance") {
-      const path = join(f.hostHome, "host/host.json");
-      await save(path, { ...(await read(path)), pid: 2147483647 });
+      const path = join(f.hostHome, "host/auth-binding.json");
+      const binding = await read(path);
+      await save(path, { ...binding, identity: { ...binding.identity, pid: 2147483647 } });
     }
     await assert.rejects(f.backend.requestHostStop({ strategy: "cancel" }));
     assert.equal(
@@ -2389,7 +2377,7 @@ test("offline shutdown releases local connections without reconnecting to revoke
   assert.equal(backend.desktopOwner.target, undefined);
 });
 
-for (const field of ["connecting", "initializing", "archiving"]) {
+for (const field of ["connecting", "initializing", "restarting"]) {
   test(
     "install blocks " + field + " before and during successful and missing Host probes",
     async (t) => {
@@ -2742,9 +2730,9 @@ async function windowTickets(f) {
       require: (name) => (name === "electron" ? { ipcMain } : require(name)),
     },
   );
+  const parent = await f.attach();
   const leases = module.exports.registerHostTicket({
-    home: f.hostHome,
-    profile: f.profile,
+    parent: () => parent,
     waitForOwner: async () => {},
     assertOwned: (client) => assert.equal(client.generation, f.generation),
     trusted: (event) => assert.ok(event.sender),
@@ -2753,6 +2741,11 @@ async function windowTickets(f) {
     settled = [];
   let valid = true;
   f.setHandler(async ({ method, params }) => {
+    if (method === "workspace.resolve") {
+      assert.equal(params.projectId, "project");
+      return { executionProjectId: params.projectId };
+    }
+    assert.equal(params.ownerNonce, parent.hello.ownerNonce);
     if (method === "web.ticket") {
       issued.push(params);
       return {
@@ -2765,12 +2758,13 @@ async function windowTickets(f) {
         expiresAt: Date.now() + 30000,
       };
     }
-    assert.equal(method, "desktop.core.terminals.settle");
+    assert.equal(method, "terminals.settle");
     settled.push(params.windowEpoch);
     return { ...params, cleanupConfirmed: valid, terminals: 1 };
   });
   return {
-    ticket,
+    ticket: (event, ...args) =>
+      args.length ? ticket(event, ...args) : ticket(event, "project", "thread"),
     leases,
     issued,
     settled,
@@ -2780,13 +2774,33 @@ async function windowTickets(f) {
   };
 }
 
+test("one window keeps distinct live terminal routes across T1, T2 and T1", async (t) => {
+  const f = await fixture(t);
+  const { ticket, leases, issued, settled } = await windowTickets(f);
+  const sender = new (require("node:events").EventEmitter)();
+  for (const id of ["T1", "T2", "T1"]) await ticket({ sender }, "project", id);
+  assert.deepEqual(
+    issued.map((row) => row.projectId),
+    ["project", "project", "project"],
+  );
+  assert.deepEqual(
+    issued.map((row) => row.windowEpoch),
+    [1, 2, 1],
+  );
+  assert.equal(issued[0].clientInstanceId, issued[2].clientInstanceId);
+  assert.notEqual(issued[0].clientInstanceId, issued[1].clientInstanceId);
+  sender.emit("destroyed");
+  await leases.settle();
+  assert.deepEqual(settled.sort(), [1, 2]);
+});
+
 test("Main binds tickets to WebContents across hide and reload, then settles only destroyed epochs", async (t) => {
   const f = await fixture(t);
   const { EventEmitter } = require("node:events");
   const { ticket, leases, issued, settled, setValid } = await windowTickets(f);
   const first = new EventEmitter(),
     second = new EventEmitter();
-  await assert.rejects(ticket({ sender: first }, { windowEpoch: 2 }), /takes no arguments/);
+  await assert.rejects(ticket({ sender: first }, { windowEpoch: 2 }), /Invalid window project/);
   await ticket({ sender: first });
   first.emit("hide");
   await ticket({ sender: first });
@@ -2795,7 +2809,8 @@ test("Main binds tickets to WebContents across hide and reload, then settles onl
     issued.map((row) => row.windowEpoch),
     [1, 1, 2],
   );
-  assert.equal(new Set(issued.map((row) => row.clientInstanceId)).size, 1);
+  assert.equal(issued[0].clientInstanceId, issued[1].clientInstanceId);
+  assert.notEqual(issued[0].clientInstanceId, issued[2].clientInstanceId);
   assert.deepEqual(settled, []);
   first.emit("destroyed");
   await leases.settle();
@@ -2815,8 +2830,9 @@ for (const unavailable of ["missing descriptor", "changed generation"]) {
     f.backend.windowLeases = leases;
     await ticket({ sender: new (require("node:events").EventEmitter)() });
     if (unavailable === "missing descriptor") {
-      await require("node:fs/promises").unlink(join(f.hostHome, "host/host.json"));
-      await assert.rejects(f.backend.prepareQuit(), { code: "ENOENT" });
+      await require("node:fs/promises").unlink(join(f.hostHome, "host/auth-binding.json"));
+      f.backend.nativeHost.client.close();
+      await assert.rejects(f.backend.prepareQuit(), /disconnected/);
       await f.exit();
     } else {
       await f.setGeneration(randomUUID());
