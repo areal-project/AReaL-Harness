@@ -942,3 +942,50 @@ async fn catalog_performance_comparison() {
         engine.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn deployment_mcp_failure_keeps_profile_and_skill_lists_readable() {
+    let root = tempfile::tempdir().unwrap();
+    let extensions = serde_json::from_value(json!({
+        "mcpServers":{"fixture":{"transport":{"type":"stdio","command":"python3",
+            "args":["-c","import sys; sys.exit(1)"]}}}
+    }))
+    .unwrap();
+    let engine = Engine::open_with_mcp(
+        root.path(),
+        model(),
+        catalog_limits(),
+        None,
+        extensions,
+        vec![],
+    )
+    .unwrap();
+    let deployment = root.path().join("deployment.json");
+    std::fs::write(
+        &deployment,
+        r#"{"profiles":[{"id":"local","revision":"1","displayName":"Local","instructions":""}]}"#,
+    )
+    .unwrap();
+    engine.install_deployment(&deployment).unwrap();
+    let task = engine
+        .prewarm_deployment_mcp(std::env::vars_os().collect(), root.path().into())
+        .unwrap();
+    let mut profiles = Box::pin(desktop::dispatch(
+        &engine,
+        "owner",
+        "areal/profile/list",
+        json!({}),
+    ));
+    let mut skills = Box::pin(desktop::dispatch(
+        &engine,
+        "owner",
+        "areal/skill/list",
+        json!({"agentProfile":{"id":"local","revision":"1"}}),
+    ));
+    assert!(futures_util::poll!(&mut profiles).is_pending());
+    assert!(futures_util::poll!(&mut skills).is_pending());
+    assert!(task.await.unwrap().unwrap().is_none());
+    assert_eq!(profiles.await.unwrap()["data"][0]["id"], "local");
+    assert_eq!(skills.await.unwrap()["data"], json!([]));
+    engine.shutdown().await;
+}

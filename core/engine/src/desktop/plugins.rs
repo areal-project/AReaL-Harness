@@ -748,6 +748,7 @@ impl Engine {
         expected: u64,
         expected_digest: String,
     ) -> Result<Value> {
+        self.wait_for_deployment_mcp().await?;
         let store = self.plugin_store()?;
         self.mutate(move |engine| async move {
             let changes_mcp = matches!(

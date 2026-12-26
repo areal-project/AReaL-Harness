@@ -169,6 +169,9 @@ impl Engine {
                 .unwrap_or_default();
             // 显式 target 是全新的普通配置选择；空对象表示当前部署默认模型。
             let config = if let Some(target) = &request.target {
+                if target.agent_profile.is_some() {
+                    engine.wait_for_deployment_mcp().await?;
+                }
                 let mut config = engine.resolve_config(
                     target.agent_profile.clone(),
                     target.model.clone(),

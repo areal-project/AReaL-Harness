@@ -284,6 +284,14 @@ pub(crate) async fn create_side(
     Ok(json!({"thread":thread,"turn":turn,"requestId":request_id}))
 }
 
+// 只读目录等插件发布结束。MCP 启动失败时仍可读取基础目录，停机则照常返回错误。
+async fn settle_profile_catalog(engine: &Engine) -> Result<(), RpcError> {
+    match engine.wait_for_deployment_mcp().await {
+        Ok(()) | Err(Error::Invalid(_)) => Ok(()),
+        Err(error) => Err(map_error(error)),
+    }
+}
+
 async fn dispatch_inner(
     engine: &Arc<Engine>,
     identity: &str,
@@ -644,7 +652,7 @@ async fn dispatch_inner(
         }
         "areal/profile/list" => {
             let _: ModelList = parse(params)?;
-            engine.wait_for_deployment_mcp().await.map_err(map_error)?;
+            settle_profile_catalog(engine).await?;
             Ok(engine.profiles())
         }
         "areal/profile/read" => {
@@ -656,7 +664,10 @@ async fn dispatch_inner(
             let p: SkillList = parse(params)?;
             match (p.thread_id, p.agent_profile) {
                 (Some(thread_id), None) => engine.skills(&thread_id).await,
-                (None, Some(profile)) => engine.profile_skills(&profile),
+                (None, Some(profile)) => {
+                    settle_profile_catalog(engine).await?;
+                    engine.profile_skills(&profile)
+                }
                 _ => Err(Error::Invalid("provide threadId or agentProfile".into())),
             }
         }

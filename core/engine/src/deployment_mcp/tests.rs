@@ -310,6 +310,12 @@ async fn delayed_plugin_profile_is_published_with_deployment_tools() {
     let root = dir.path();
     let store = agent_store(root);
     let engine = open(root, "gated-startup");
+    let source = engine.create("/fixture".into()).await.unwrap();
+    engine
+        .start(&source.id, vec![Input::text("seed")])
+        .await
+        .unwrap();
+    let source = engine.wait(&source.id).await.unwrap();
     let agent = &store.enabled_component("sample@local").unwrap().agents[0].identity;
     let reference = Engine::plugin_profile_ref(agent).unwrap();
     engine.install_startup_plugin_store(store, true).unwrap();
@@ -319,13 +325,26 @@ async fn delayed_plugin_profile_is_published_with_deployment_tools() {
     wait_for_initialize(root).await;
     let request =
         serde_json::from_value(json!({"requestId":"profile","agentProfile":reference})).unwrap();
+    let fork_request = serde_json::from_value(json!({
+        "requestId":"fork","sourceThreadId":source.id,"workspaceMode":"sharedCurrent",
+        "anchor":{"turnId":source.turns[0].id,"boundary":"before"},
+        "target":{"agentProfile":reference}
+    }))
+    .unwrap();
+    let mut fork = Box::pin(engine.fork_thread("owner".into(), fork_request));
     let mut creation = Box::pin(engine.create_configured("owner".into(), request, Arc::new(Host)));
     tokio::select! {
+        result=&mut fork => panic!("fork resolved before MCP discovery: {result:?}"),
         result=&mut creation => panic!("profile resolved before MCP discovery: {result:?}"),
         _=tokio::time::sleep(Duration::from_millis(50))=>{}
     }
     fs::write(root.join("gate"), "").unwrap();
     let thread = creation.await.unwrap();
+    let fork = fork.await.unwrap();
+    assert_eq!(
+        fork.desktop.unwrap().configuration.profile.unwrap().id,
+        reference.id
+    );
     let profile = engine.profiles()["data"][0].clone();
     assert_eq!(profile["toolAllowlist"], json!(["mcp__fixture__echo"]));
     assert_eq!(profile["id"], reference.id);
@@ -353,23 +372,41 @@ async fn delayed_plugin_profile_is_published_with_deployment_tools() {
 async fn failed_startup_leaves_plugin_store_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    fs::create_dir_all(root.join("pkg/skills/check")).unwrap();
+    fs::write(
+        root.join("pkg/skills/check/SKILL.md"),
+        "---\nname: check\ndescription: Check files\n---\nCheck files.",
+    )
+    .unwrap();
     let store = agent_store(root);
+    let detail = store.read("sample@local").unwrap();
     let engine = open(root, "hang-startup");
     engine.install_plugin_store(store.clone()).unwrap();
     let revision = store.list().unwrap().revision;
     let task = engine
         .prewarm_deployment_mcp(std::env::vars_os().collect(), root.into())
         .unwrap();
-    let error = engine
-        .plugin_configure("sample@local".into(), "user".into(), false, revision)
-        .await
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("EXECUTION_CONFIGURATION_UNAVAILABLE"),
-        "{error}"
+    let component = areal_plugins::PluginComponentId::Skill {
+        id: detail.skills[0].id.clone(),
+    };
+    let (component, plugin) = tokio::join!(
+        engine.plugin_component_configure(
+            detail.id.clone(),
+            component,
+            false,
+            revision,
+            detail.review_digest().into(),
+        ),
+        engine.plugin_configure("sample@local".into(), "user".into(), false, revision)
     );
+    for error in [component.unwrap_err(), plugin.unwrap_err()] {
+        assert!(
+            error
+                .to_string()
+                .contains("EXECUTION_CONFIGURATION_UNAVAILABLE"),
+            "{error}"
+        );
+    }
     assert!(task.await.unwrap().unwrap().is_none());
     assert_eq!(store.list().unwrap().revision, revision);
     store.enabled_component("sample@local").unwrap();
