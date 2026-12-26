@@ -5,6 +5,7 @@ import {
   forgetPendingDraft,
   forgetPipelinedPendingDraft,
   listPipelinedPendingDrafts,
+  markPipelinedStop,
   popLastWaitingDraft,
   popWaitingDraftById,
   readOutbox,
@@ -240,31 +241,50 @@ export function DraftComposer(props: DraftComposerProps) {
     },
     [key],
   );
+  const recoveredDraftText = (nextKey: string, dispatched: boolean) =>
+    [dispatched ? null : composerDraftStorage.getItem(key), composerDraftStorage.getItem(nextKey)]
+      .filter(Boolean)
+      .join("\n\n");
+  const failRecoveredCreation = (requestId: string, outcome: Data) => {
+    const reason =
+      outcome.admissionState === "notAdmitted"
+        ? t("recovery.creationNotAdmitted")
+        : outcome.message || "创建对话未完成，草稿已保留，请检查后重试。";
+    const nextKey = nextDraftKey(key, requestId);
+    if (composerDraftStorage.getItem(nextKey) !== null) {
+      const restored = recoveredDraftText(nextKey, false);
+      if (composerDraftStorage.setItem(key, restored)) composerDraftStorage.removeItem(nextKey);
+      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+    }
+    failDraftsForCreation(key, requestId, reason);
+    forgetCreationPipelined(requestId);
+    safeRemoveItem(`${key}:pending-create`);
+    safeRemoveItem(`${key}:pending-create-request`);
+    setUnknown(null);
+    setDraftError(reason);
+  };
   const finishRecoveredCreation = async (id: string) => {
-    if (acceptedRecovery.current === unknown) return;
+    if (!unknown || acceptedRecovery.current === unknown) return;
     const recoveredRequestId = unknown;
     transferNewReviewComments(project.id, id);
     acceptedRecovery.current = unknown;
     const targetKey = `areal-gui:draft:${project.id}:${id}`;
     const genBeforeAwait = draftGenerationRef.current;
-    const nextKey = recoveredRequestId && nextDraftKey(key, recoveredRequestId);
+    const nextKey = nextDraftKey(key, recoveredRequestId);
     // 原键保留首发的恢复副本。已派发时，即使下一份草稿为空也不能取回首发。
     const dispatched = listPipelinedPendingDrafts(key).some(
       (row) => row.creationCommandId === recoveredRequestId && row.id === recoveredRequestId,
     );
-    const nextText = nextKey ? composerDraftStorage.getItem(nextKey) : null;
     stageThreadDraft(
       project.id,
       id,
-      nextText ?? (dispatched ? "" : (composerDraftStorage.getItem(key) ?? "")),
+      recoveredDraftText(nextKey, dispatched),
       attachmentDrafts.get(key) ?? [],
     );
     await moveSnapShotDraft(key, targetKey);
-    if (nextKey) composerDraftStorage.removeItem(nextKey);
-    if (draftGenerationRef.current !== genBeforeAwait && !dispatched && nextText === null) {
-      const latestText = composerDraftStorage.getItem(key) ?? "";
+    if (draftGenerationRef.current !== genBeforeAwait && !dispatched) {
+      composerDraftStorage.setItem(targetKey, recoveredDraftText(nextKey, false));
       const latestFiles = attachmentDrafts.get(key) ?? [];
-      if (latestText) composerDraftStorage.setItem(targetKey, latestText);
       if (latestFiles.length) {
         const existing = attachmentDrafts.get(targetKey) ?? [];
         attachmentDrafts.set(targetKey, [
@@ -273,12 +293,11 @@ export function DraftComposer(props: DraftComposerProps) {
         ]);
       }
     }
+    composerDraftStorage.removeItem(nextKey);
     transferComposerSkills(key, targetKey);
     transferComposerPlugins(key, targetKey);
-    if (recoveredRequestId) {
-      transferOutbox(key, targetKey, recoveredRequestId);
-      transferPipelinedPendingDrafts(key, targetKey, recoveredRequestId);
-    }
+    transferOutbox(key, targetKey, recoveredRequestId);
+    transferPipelinedPendingDrafts(key, targetKey, recoveredRequestId);
     if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
@@ -311,16 +330,7 @@ export function DraftComposer(props: DraftComposerProps) {
           ? outcome
           : undefined;
       if (creationOutcome?.status === "failed" || creationOutcome?.accepted === false) {
-        const failureReason =
-          creationOutcome.admissionState === "notAdmitted"
-            ? t("recovery.creationNotAdmitted")
-            : creationOutcome.message || "创建对话未完成，草稿已保留，请检查后重试。";
-        failDraftsForCreation(key, requestId, failureReason);
-        forgetCreationPipelined(requestId);
-        safeRemoveItem(`${key}:pending-create`);
-        safeRemoveItem(`${key}:pending-create-request`);
-        setUnknown(null);
-        setDraftError(failureReason);
+        failRecoveredCreation(requestId, creationOutcome);
         return;
       }
       const worktreeRecord = await readAction("workspace", {
@@ -400,16 +410,7 @@ export function DraftComposer(props: DraftComposerProps) {
     if (!outcome || (outcome.operation && outcome.operation.method !== "areal/thread/start"))
       return;
     if (outcome.status === "failed" || outcome.accepted === false) {
-      const failureReason =
-        outcome.admissionState === "notAdmitted"
-          ? t("recovery.creationNotAdmitted")
-          : outcome.message || "创建对话未完成，草稿已保留，请检查后重试。";
-      failDraftsForCreation(key, unknown, failureReason);
-      forgetCreationPipelined(unknown);
-      localStorage.removeItem(`${key}:pending-create`);
-      localStorage.removeItem(`${key}:pending-create-request`);
-      setUnknown(null);
-      setDraftError(failureReason);
+      failRecoveredCreation(unknown, outcome);
       return;
     }
     if (!outcome.threadId || outcome.accepted !== true) return;
@@ -819,23 +820,29 @@ export function DraftComposer(props: DraftComposerProps) {
         requestStopOnCreatedThread(owner.id, result.threadId, creationTracker);
       }
       onWorktreeCreated?.();
-      if (preview?.firstTurn && firstContext) {
-        const handoff = preview.firstTurn;
-        const oldNextKey = handoff.nextKey;
-        const nextFiles = [...(attachmentDrafts.get(key) ?? [])];
-        targetKey = `areal-gui:draft:${owner.id}:${result.threadId}`;
-        attachmentDrafts.set(targetKey, nextFiles);
-        creationTracker.targetKeyRef.current = targetKey;
-        // 截图迁移期间编辑器继续独占 nextKey，等最后一次异步操作结束再一次性合并暂存稿。
-        await moveSnapShotDraft(key, targetKey);
-        if (creationTracker.stopRequested && !creationTracker.firstDispatched) {
-          await moveSnapShotDraft(targetKey, key);
-          attachmentDrafts.delete(targetKey);
-          targetKey = undefined;
+      const handoff = preview?.firstTurn;
+      const nextFiles = attachmentDrafts.get(key) ?? [];
+      targetKey = handoff
+        ? `areal-gui:draft:${owner.id}:${result.threadId}`
+        : stageThreadDraft(owner.id, result.threadId, value, firstFiles);
+      if (handoff) attachmentDrafts.set(targetKey, nextFiles);
+      creationTracker.targetKeyRef.current = targetKey;
+      // 截图迁移期间编辑器继续独占 nextKey，所有首发路径都须在迁移后重新检查停止请求。
+      await moveSnapShotDraft(key, targetKey);
+      if (stoppedCreation.current.has(creationRequestId) && !creationTracker.firstDispatched) {
+        await moveSnapShotDraft(targetKey, key);
+        attachmentDrafts.delete(targetKey);
+        composerDraftStorage.removeItem(targetKey);
+        targetKey = undefined;
+        // 工作树取消仍由原取消请求核对结果。
+        if (selection?.mode !== "worktree") {
           safeRemoveItem(`${key}:pending-create`);
           safeRemoveItem(`${key}:pending-create-request`);
-          return;
         }
+        return;
+      }
+      if (handoff && firstContext) {
+        const oldNextKey = handoff.nextKey;
         const nextText = composerDraftStorage.getItem(oldNextKey) ?? "";
         const stashed = stashedDraftRef.current;
         const mergedText = [nextText, stashed?.text].filter(Boolean).join("\n\n");
@@ -843,7 +850,10 @@ export function DraftComposer(props: DraftComposerProps) {
         else composerDraftStorage.removeItem(targetKey);
         composerDraftStorage.removeItem(oldNextKey);
         handoff.nextKey = targetKey;
-        const movedFiles = attachmentDrafts.get(targetKey) ?? [];
+        // 预放的附件可能已被用户移除，目标侧只补入迁移期间新到达的截图。
+        const movedFiles = (attachmentDrafts.get(targetKey) ?? []).filter(
+          (file) => !nextFiles.includes(file),
+        );
         const mergedFiles = [
           ...new Set([
             ...movedFiles,
@@ -895,9 +905,6 @@ export function DraftComposer(props: DraftComposerProps) {
         // 将首发纳入 targetKey 的活动 outbox（原子 upsert），防止 Composer 切入时锁死后续输入。
         upsertDraft(targetKey, first);
       } else {
-        targetKey = stageThreadDraft(owner.id, result.threadId, value, firstFiles);
-        creationTracker.targetKeyRef.current = targetKey;
-        await moveSnapShotDraft(key, targetKey);
         transferNewReviewComments(owner.id, result.threadId);
         transferComposerSkills(key, targetKey);
         transferComposerPlugins(key, targetKey);
@@ -1000,8 +1007,10 @@ export function DraftComposer(props: DraftComposerProps) {
         if (targetKey) forgetPipelinedPendingDraft(targetKey, creationTracker.firstSendRequestId);
       }
       if (first && targetKey) {
-        if (requestId) savePendingDraft(targetKey, requestId, first);
-        else forgetPendingDraft(targetKey);
+        if (requestId) {
+          first = { ...first, stopOnAcceptance: creationTracker.stopRequested };
+          savePendingDraft(targetKey, requestId, first);
+        } else forgetPendingDraft(targetKey);
         if (
           !requestId &&
           !creationTracker.stopRequested &&
@@ -1018,7 +1027,6 @@ export function DraftComposer(props: DraftComposerProps) {
           // 原子替换 active 首发行（而非 enqueue 重复 ID），确保 takeDraft 和重试永不卡死。
           upsertDraft(targetKey, {
             ...first,
-            stopOnAcceptance: creationTracker.stopRequested && !!requestId,
             requestId,
             status: requestId ? "unknown" : "failed",
             reason: recoveryMessage(failure),
@@ -1173,6 +1181,11 @@ export function DraftComposer(props: DraftComposerProps) {
       inFlight.stopRequested = true;
       if (!hasDispatched) {
         inFlight.creationFailed = true;
+      } else if (
+        inFlight.firstSendRequestId &&
+        !markPipelinedStop(key, activeCreation.requestId, inFlight.firstSendRequestId)
+      ) {
+        setDraftError(t("chat.composer.sendIdentityUnavailable"));
       }
     }
     if (hasDispatched) {

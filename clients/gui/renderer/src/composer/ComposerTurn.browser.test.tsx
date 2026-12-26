@@ -8,7 +8,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { getPendingMessage } from "../pendingMessage.js";
-import { listPipelinedPendingDrafts, savePipelinedPendingDraft } from "./outbox.js";
+import {
+  listPipelinedPendingDrafts,
+  savePipelinedPendingDraft,
+  readOutbox,
+  updateDraft,
+} from "./outbox.js";
 import { acceptSnapShot, pinSnapShot } from "../snapshots/drafts.js";
 import type { ComposerProps } from "./types.js";
 import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
@@ -1029,6 +1034,26 @@ test("a real steer receipt unlocks selectors only when its untagged user item pr
   expect(model().disabled).toBe(false);
 });
 
+test("an idle-degraded steer unlocks only for the new ordinary turn", async () => {
+  const { render, action, input, draftKey, host } = mount();
+  const options = { configured: true, followUp: "steer" };
+  render("A", "inProgress", [], false, options);
+  action.mockResolvedValueOnce({ threadId: "thread", turnId: "B" });
+  await userEvent.click(input());
+  await userEvent.keyboard("correction{Enter}");
+  await vi.waitFor(() => expect(getPendingMessage(draftKey)?.accepted).toBe(true));
+  expect(action).toHaveBeenCalledWith("steer", expect.objectContaining({ expectedTurnId: "A" }));
+  const model = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!;
+  const user = { id: "new", type: "userMessage" };
+  render("A", "completed", [], false, { ...options, items: [user] });
+  expect(model().disabled).toBe(true);
+  render("B", "completed", [], false, { ...options, items: [{ ...user, requestId: "other" }] });
+  expect(model().disabled).toBe(true);
+  render("B", "completed", [], false, { ...options, items: [user] });
+  expect(model().disabled).toBe(false);
+});
+
 test("failed steer leaves the accepted preview and target for the next steer", async () => {
   const { render, action, input, draftKey } = mount();
   render("A", "completed", [], false, { followUp: "steer" });
@@ -1893,6 +1918,48 @@ function holdSnapshotMove() {
   return { release, entered: () => vi.waitFor(() => expect(txSpy).toHaveBeenCalled()) };
 }
 
+test.each(["accepted", "failed", "manual failure"])(
+  "reloaded creation preserves both undispatched drafts on %s",
+  async (mode) => {
+    const { newKey, draftKey, projectId, open, input, action, read } = mountNewChat();
+    const requestId = crypto.randomUUID();
+    const nextKey = newKey + ":next:" + requestId;
+    localStorage.setItem(
+      newKey + ":pending-create-request",
+      JSON.stringify({ requestId, projectId }),
+    );
+    composerDraftStorage.setItem(newKey, "sent-1");
+    composerDraftStorage.setItem(nextKey, "unsent-2");
+    const accepted = mode === "accepted";
+    const outcomes = {
+      [requestId]: {
+        accepted,
+        status: accepted ? "completed" : "failed",
+        threadId: accepted ? "thread" : undefined,
+        operation: {
+          requestId,
+          method: "areal/thread/start",
+          target: accepted ? { kind: "thread", threadId: "thread" } : { kind: "project" },
+        },
+      },
+    };
+    if (mode === "manual failure") {
+      read.mockImplementation(async (name) => (name === "reconcile" ? { outcomes } : { data: [] }));
+      open();
+      await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+      expect(read).toHaveBeenCalledWith("reconcile", { requestId, projectId });
+    } else open(outcomes);
+    await vi.waitFor(() =>
+      expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull(),
+    );
+    expect(composerDraftStorage.getItem(accepted ? draftKey : newKey)).toBe("sent-1\n\nunsent-2");
+    expect(composerDraftStorage.getItem(nextKey)).toBeNull();
+    expect(input().textContent).toContain("sent-1");
+    expect(input().textContent).toContain("unsent-2");
+    expect(action).not.toHaveBeenCalled();
+  },
+);
+
 test("reloaded creation stages only the next draft after both receipts settle", async () => {
   const { newKey, draftKey, open, render, input, action } = mountNewChat();
   const creation = crypto.randomUUID();
@@ -1967,6 +2034,77 @@ test("Stop during snapshot handoff cancels an undispatched first send", async ()
   expect(action).not.toHaveBeenCalled();
   expect(input().textContent).toContain("sent-1");
   expect(input().textContent).toContain("unsent-3");
+});
+
+test("Stop during goal snapshot handoff preserves the draft without creating a goal", async () => {
+  const { action, newKey, draftKey, input, open, read, create, first } = mountNewChat();
+  localStorage.setItem(newKey + ":goal", "true");
+  await pinSnapShot(crypto.randomUUID(), newKey);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("objective{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const { release, entered } = holdSnapshotMove();
+  create.resolve({ threadId: "thread" });
+  await entered();
+  await userEvent.keyboard("{Escape}");
+  release();
+  first.resolve({ revision: 0 });
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull(),
+  );
+  expect(action).not.toHaveBeenCalled();
+  expect(composerDraftStorage.getItem(draftKey)).toBeNull();
+  expect(input().textContent).toBe("objective");
+});
+
+test("removing an attachment during snapshot handoff does not restore it in the new thread", async () => {
+  const { host, action, newKey, draftKey, input, open, read, create, first } = mountNewChat();
+  await pinSnapShot(crypto.randomUUID(), newKey);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.upload(
+    host.querySelector<HTMLInputElement>('input[type="file"]')!,
+    new File(["x"], "remove.txt", { type: "text/plain" }),
+  );
+  await vi.waitFor(() => expect(attachmentDrafts.get(newKey)).toHaveLength(1));
+  const { release, entered } = holdSnapshotMove();
+  create.resolve({ threadId: "thread" });
+  await entered();
+  await page.getByRole("button", { name: "移除附件 remove.txt" }).click();
+  await vi.waitFor(() => expect(attachmentDrafts.get(newKey)).toHaveLength(0));
+  release();
+  first.resolve({ turnId: "A" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith("send", expect.anything()));
+  expect(attachmentDrafts.get(draftKey) ?? []).toHaveLength(0);
+  expect(host.querySelector('[data-testid="composer-attachment"]')).toBeNull();
+});
+
+test("reloading a stopped UNKNOWN first send interrupts only its accepted turn", async () => {
+  const { action, input, open, read, create, first, render, draftKey, root } = mountNewChat();
+  action.mockResolvedValue({ queued: true, queueItemId: "q2" });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("sent-2{Enter}");
+  const requestId = action.mock.calls[0][1].requestId as string;
+  await userEvent.keyboard("{Escape}");
+  first.reject(Object.assign(new Error("lost"), { submissionUnknown: true, requestId }));
+  create.resolve({ threadId: "thread" });
+  await vi.waitFor(() => expect(localStorage.getItem(draftKey + ":pending")).toBe(requestId));
+  flushSync(() => root.render(null));
+  for (const row of readOutbox(draftKey)) updateDraft(draftKey, row.id);
+  render("B", "inProgress", [], false, {
+    configured: true,
+    outcomes: { [requestId]: acceptedFirstTurn(requestId) },
+  });
+  await vi.waitFor(() => expect(localStorage.getItem(draftKey + ":pending")).toBeNull());
+  expect(action.mock.calls.filter(([name]) => name === "stop")).toEqual([
+    ["stop", expect.objectContaining({ threadId: "thread", turnId: "A" })],
+  ]);
 });
 
 test("creation Stop interrupts only the original turn after command.read resolves UNKNOWN and keeps unsent text", async () => {

@@ -102,6 +102,7 @@ export function duplicatesPendingText(turns: Turns | undefined, message: Pending
   );
 }
 export type PendingMessageReceipt = {
+  steer?: boolean;
   commandId?: string;
   operationId?: string;
   turnId?: string;
