@@ -58,6 +58,7 @@ pub(super) struct PreparedThread {
         Option<CancellationToken>,
         OwnedSemaphorePermit,
     )>,
+    model_changed: bool,
     scratch: PendingScratch,
 }
 
@@ -89,13 +90,20 @@ impl ThreadSlot<'_> {
     }
 
     /// rename 后的同步失败仍可能留下第一次提交。只发布同一 UUID 的落盘事实，禁止执行。
-    pub(super) async fn recover(self, cell: &Arc<Cell>, state: &mut State) {
+    pub(super) async fn recover(self, cell: &Arc<Cell>, state: &mut State) -> bool {
         if let Ok(saved) = self.0.store.read_thread(&cell.id).await {
             self.0.desktop.request_index.publish(&saved);
+            let has_accepted_model = saved
+                .desktop
+                .as_ref()
+                .and_then(|d| d.last_accepted_model.as_ref())
+                .is_some();
             state.thread = saved;
             state.poisoned = true;
             self.publish(cell).await;
+            return has_accepted_model;
         }
+        false
     }
 }
 
@@ -230,6 +238,7 @@ impl Engine {
             mut thread,
             cell,
             initial,
+            model_changed,
             scratch: mut scratch_reservation,
         } = self
             .prepare_thread(
@@ -273,7 +282,11 @@ impl Engine {
             return Err(Error::Closed);
         }
         if let Err(error) = self.persist(&thread).await {
-            slot.recover(&cell, &mut guard).await;
+            let recovered_model = slot.recover(&cell, &mut guard).await;
+            drop(guard);
+            if model_changed && recovered_model {
+                self.emit_model_catalog_changed();
+            }
             return Err(error);
         }
         // drain 关门后在同一目录取快照。如果它先取到目录，未发布的首轮只结算、不执行；
@@ -300,7 +313,11 @@ impl Engine {
             thread.status = ThreadStatus::Idle;
             *thread.turns.last_mut().unwrap() = turn.clone();
             if let Err(error) = self.persist(&thread).await {
-                slot.recover(&cell, &mut guard).await;
+                let recovered_model = slot.recover(&cell, &mut guard).await;
+                drop(guard);
+                if model_changed && recovered_model {
+                    self.emit_model_catalog_changed();
+                }
                 return Err(error);
             }
             guard.thread = thread.clone();
@@ -336,6 +353,9 @@ impl Engine {
         drop(parent);
         drop(owner);
         scratch_reservation.0 = None;
+        if model_changed {
+            self.emit_model_catalog_changed();
+        }
         Ok((thread, turn))
     }
 
@@ -494,12 +514,16 @@ impl Engine {
             toolset_revision: 0,
         };
         let parent_cancel = parent.map(|p| p.parent_cancel.clone());
+        let mut model_changed = false;
         let initial = match initial {
             Some((input, cancel, permit)) => {
                 if cancel.is_cancelled() {
                     return Err(Error::Closed);
                 }
-                let (candidate, turn) = self.prepare_turn(&thread, input)?;
+                let (mut candidate, turn) = self.prepare_turn(&thread, input)?;
+                if let Some(configuration) = turn.configuration.clone() {
+                    model_changed = self.remember_accepted_model(&mut candidate, &configuration)?;
+                }
                 let admission = match permit {
                     Some(permit) => permit,
                     None => self.reserve_active_turn()?,
@@ -580,6 +604,7 @@ impl Engine {
             thread,
             cell,
             initial,
+            model_changed,
             scratch: scratch_reservation,
         })
     }

@@ -65,4 +65,33 @@ it("freezes the prepared owner's model, selected profile revision and worktree f
     reasoningEffort: "low",
     temperature: 0.5,
   });
+  expect(request).not.toHaveProperty("firstMessage");
+
+  const oneRtt = makeCreationRequest(
+    {
+      id: "prepared",
+      core: { features: { permissionPresets: true } },
+      profiles: [profile],
+      models: [{ providerId: "p", modelId: "m", parameters, capabilities: { reasoning: false } }],
+    },
+    undefined,
+    "one-rtt",
+    {
+      profileSelection: JSON.stringify(profile),
+      permission: "ask",
+      plan: true,
+      effectiveModel: "p/m",
+      currentModel: { parameters: { temperature: 1 } },
+      requestedServiceTier: "fast",
+    },
+    { text: "hello 1-rtt" },
+  );
+  expect(oneRtt).toMatchObject({
+    projectId: "prepared",
+    requestId: "one-rtt",
+    model: { providerId: "p", modelId: "m" },
+    options: { readOnly: true, permissionPreset: "ask" },
+    profile,
+    firstMessage: { text: "hello 1-rtt" },
+  });
 });

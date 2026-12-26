@@ -134,7 +134,25 @@ export function SendContinuityFixture() {
         ),
       };
     }
-    if (name === "create") return { threadId: thread.id };
+    if (name === "create") {
+      if (params.firstMessage && typeof params.firstMessage.text === "string") {
+        const index = sequence + 1;
+        const text = params.firstMessage.text;
+        setSequence(index);
+        setPhase("sending");
+        await new Promise<void>((resolve) => {
+          pending.current = { resolve, text, index, attachments: [] };
+        });
+        setPhase("receipt");
+        return {
+          threadId: thread.id,
+          requestId: params.requestId,
+          commandId: params.requestId,
+          turnId: `turn-${index}`,
+        };
+      }
+      return { threadId: thread.id, requestId: params.requestId };
+    }
     if (name !== "send") return {};
     const index = sequence + 1;
     const text = params.text;
@@ -149,6 +167,7 @@ export function SendContinuityFixture() {
   const snapshot = () => {
     const request = pending.current;
     if (!request) return;
+    setOpened(true);
     setTurns((previous) => [
       ...previous,
       {

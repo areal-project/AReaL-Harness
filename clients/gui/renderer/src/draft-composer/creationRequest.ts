@@ -89,6 +89,7 @@ export function makeCreationRequest(
     requestedServiceTier?: "fast" | "default";
     plan: boolean;
   },
+  firstMessage?: { text: string },
 ) {
   validateDraftCreation(owner, profileSelection, permission);
   const profile = resolveDraftProfile(owner, profileSelection);
@@ -110,6 +111,7 @@ export function makeCreationRequest(
       ? { model: { providerId: chosen.providerId, modelId: chosen.modelId } }
       : {}),
     ...(selection ? { worktree: { ...selection } } : {}),
+    ...(firstMessage ? { firstMessage } : {}),
   };
 }
 

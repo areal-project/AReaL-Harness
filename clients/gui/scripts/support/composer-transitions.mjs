@@ -112,7 +112,6 @@ export async function checkComposerTransitions(browser, url, evidence) {
     assert.equal(await model.textContent(), longModel);
     await send();
     await wait("open");
-    await wait("receipt");
     await settle();
     assert.deepEqual(
       await page.evaluate(() =>
@@ -127,7 +126,6 @@ export async function checkComposerTransitions(browser, url, evidence) {
     await meter("A");
     await project();
     await settle();
-    await release("receipt");
     await finish("first");
     for (const order of ["projectionFirst", "receiptFirst"]) {
       await complete();

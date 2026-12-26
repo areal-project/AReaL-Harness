@@ -116,6 +116,7 @@ export type WorktreeOperation = Record<string, unknown> & {
   record?: WorktreeRecord;
   executionProjectId?: string;
   threadId?: string;
+  turnId?: string;
   sourceRoot?: string;
   environment?: EnvironmentDefinition;
   environmentRevision?: number;
@@ -313,6 +314,7 @@ export function isOperation(value: unknown): value is WorktreeOperation {
     [
       "executionProjectId",
       "threadId",
+      "turnId",
       "sourceRoot",
       "intent",
       "createdAt",

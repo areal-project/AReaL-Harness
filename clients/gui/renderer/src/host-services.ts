@@ -1656,6 +1656,7 @@ export function createHostReadServices(
         const { projectId: _projectId, ...input } = params;
         const commandId =
           typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
+        const hasFirstMessage = input.firstMessage !== undefined;
         const result = commands.admitTracked(
           owner.identity.hostId,
           project.hostProjectId,
@@ -1671,15 +1672,44 @@ export function createHostReadServices(
             target: { kind: "project" },
           },
         );
-        if (typeof result.threadId !== "string")
-          throw Object.assign(new Error("创建结果尚未确认，草稿已保留。"), {
-            requestId: commandId,
-            submissionUnknown: true,
-          });
         const receipt =
           object(result.receipt) && object(result.receipt.result)
             ? result.receipt.result
             : undefined;
+        const turnId =
+          typeof result.turnId === "string" && result.turnId
+            ? result.turnId
+            : typeof receipt?.turnId === "string" && receipt.turnId
+              ? receipt.turnId
+              : object(result.receipt) &&
+                  typeof result.receipt.turnId === "string" &&
+                  result.receipt.turnId
+                ? result.receipt.turnId
+                : undefined;
+        const queueItemId =
+          typeof result.queueItemId === "string" && result.queueItemId
+            ? result.queueItemId
+            : typeof receipt?.queueItemId === "string" && receipt.queueItemId
+              ? receipt.queueItemId
+              : object(result.receipt) &&
+                  typeof result.receipt.queueItemId === "string" &&
+                  result.receipt.queueItemId
+                ? result.receipt.queueItemId
+                : undefined;
+        const configRevision =
+          typeof result.configRevision === "number"
+            ? result.configRevision
+            : typeof receipt?.configRevision === "number"
+              ? receipt.configRevision
+              : object(result.receipt) && typeof result.receipt.configRevision === "number"
+                ? result.receipt.configRevision
+                : undefined;
+        // 缺少 threadId，或 1-RTT 建会附带首条消息却缺少权威 turnId/queueItemId 时均按 UNKNOWN 收口，绝不降级重发。
+        if (typeof result.threadId !== "string" || (hasFirstMessage && !turnId && !queueItemId))
+          throw Object.assign(new Error("创建结果尚未确认，草稿已保留。"), {
+            requestId: commandId,
+            submissionUnknown: true,
+          });
         const execution =
           typeof receipt?.executionProjectId === "string"
             ? receipt.executionProjectId
@@ -1693,7 +1723,23 @@ export function createHostReadServices(
         if (execution !== project.hostProjectId) await refresh;
         return {
           routed: true,
-          value: { threadId: result.threadId, requestId: result.nativeRequestId ?? commandId },
+          value: {
+            threadId: result.threadId,
+            requestId: result.nativeRequestId ?? commandId,
+            ...(hasFirstMessage
+              ? {
+                  commandId,
+                  ...(typeof result.operationId === "string" && result.operationId
+                    ? { operationId: result.operationId }
+                    : {}),
+                  ...(turnId ? { turnId } : {}),
+                  ...(queueItemId ? { queueItemId } : {}),
+                  ...(configRevision !== undefined ? { configRevision } : {}),
+                }
+              : configRevision !== undefined
+                ? { configRevision }
+                : {}),
+          },
         };
       }
       if (

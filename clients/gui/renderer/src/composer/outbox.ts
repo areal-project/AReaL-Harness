@@ -234,6 +234,10 @@ function pipelinedAttachmentKey(key: string, requestId: string) {
   return key + ":pending-pipelined:" + requestId;
 }
 
+function retainedPipelinedStorageKey(key: string, requestId: string) {
+  return key + ":retained-pipelined:" + requestId;
+}
+
 export function listPipelinedPendingDrafts(key: string): PersistedDraftRecord[] {
   const raw = composerDraftStorage.getItem(pipelinedStorageKey(key));
   if (!raw) return [];
@@ -243,6 +247,41 @@ export function listPipelinedPendingDrafts(key: string): PersistedDraftRecord[] 
     return parsed.filter(isPersistedDraftRecord);
   } catch {
     return [];
+  }
+}
+
+/** 保留未决建会及其已派发管线追发的独立恢复记录（原 commandId 与正文），禁止清空或换号重放。 */
+export function retainPipelinedPendingDrafts(
+  key: string,
+  creationCommandId: string,
+): { ok: boolean; retained: PersistedDraftRecord[] } {
+  const retained = listPipelinedPendingDrafts(key).filter(
+    (item) => item.creationCommandId === creationCommandId,
+  );
+  for (const record of retained) {
+    if (
+      !composerDraftStorage.setItem(
+        retainedPipelinedStorageKey(key, record.requestId),
+        JSON.stringify(record),
+      )
+    ) {
+      return { ok: false, retained };
+    }
+  }
+  return { ok: true, retained };
+}
+
+export function readRetainedPipelinedDraft(
+  key: string,
+  requestId: string,
+): PersistedDraftRecord | null {
+  const raw = composerDraftStorage.getItem(retainedPipelinedStorageKey(key, requestId));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return isPersistedDraftRecord(parsed) && parsed.requestId === requestId ? parsed : null;
+  } catch {
+    return null;
   }
 }
 

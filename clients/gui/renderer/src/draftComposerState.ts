@@ -39,12 +39,17 @@ export function useDraftComposerState(
   connected = false,
   restorationBanner?: string,
   persistentEditor?: PersistentEditorBridge,
+  resolveTextKey?: () => string,
 ) {
+  const resolveTextKeyRef = useRef(resolveTextKey);
+  resolveTextKeyRef.current = resolveTextKey;
   const [profileSelection, setProfileSelection] = useState(
     () => safeReadString(`${key}:profile`) ?? "",
   );
   useEffect(() => flushComposerDrafts, [key]);
-  const [text, setText] = useState(() => composerDraftStorage.getItem(key) ?? "");
+  const [text, setText] = useState(
+    () => composerDraftStorage.getItem(resolveTextKey ? resolveTextKey() : key) ?? "",
+  );
   const [draftError, setDraftError] = useState("");
   const wasConnected = useRef(connected);
   useEffect(() => {
@@ -58,7 +63,9 @@ export function useDraftComposerState(
       if ((event as CustomEvent<string>).detail !== key) return;
       const pending = getPendingMessage(key);
       if (sending.has(key) && !pending?.firstTurn) return;
-      const draftKeyForText = pending?.firstTurn ? pending.firstTurn.nextKey : key;
+      const draftKeyForText = pending?.firstTurn
+        ? pending.firstTurn.nextKey
+        : (resolveTextKeyRef.current?.() ?? key);
       const draft = composerDraftStorage.getItem(draftKeyForText) ?? "";
       if (!pending?.firstTurn) {
         setProfileSelection(safeReadString(`${key}:profile`) ?? "");

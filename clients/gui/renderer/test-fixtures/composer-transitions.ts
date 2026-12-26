@@ -651,8 +651,21 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
         await hold("upload");
         return { ok: false, error: { code: "ATTACHMENT_UNSUPPORTED", message: "binary file" } };
       }
-      if (name === "create" && "requestId" in params)
+      if (name === "create" && "requestId" in params) {
+        if ("firstMessage" in params && params.firstMessage) {
+          sequence++;
+          return {
+            ok: true,
+            value: {
+              requestId: params.requestId,
+              commandId: params.requestId,
+              threadId: "A",
+              turnId: "run" + sequence,
+            },
+          };
+        }
         return { ok: true, value: { requestId: params.requestId, threadId: "A" } };
+      }
       if (name === "send") {
         sequence++;
         const queued = "enqueue" in params && params.enqueue;

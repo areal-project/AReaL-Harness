@@ -3722,6 +3722,7 @@ describe("Host renderer read authority", () => {
       commandId?: string;
     }> = [];
     let admissionState = "accepted";
+    let omitCreateTurnId = false;
     let failShellRefresh = false;
     let heldShellRefresh: Promise<void> | undefined;
     let shellRefreshHeld = false;
@@ -3752,7 +3753,7 @@ describe("Host renderer read authority", () => {
               method: method === "command.read" ? "session.send" : method,
               target: { threadId: "thread" },
               threadId: "thread",
-              turnId: "turn",
+              ...(omitCreateTurnId && method === "session.create" ? {} : { turnId: "turn" }),
               ...(method === "session.control"
                 ? { receipt: { messageId: "u-steer" } }
                 : { nativeRequestId: commandId }),
@@ -3787,6 +3788,44 @@ describe("Host renderer read authority", () => {
       },
     });
     expect(writes.at(-1)?.params).not.toHaveProperty("projectId");
+    const oneRttRequestId = "44444444-4444-4444-8444-444444444444";
+    expect(
+      await call(services, "create", {
+        ...creation,
+        requestId: oneRttRequestId,
+        firstMessage: { text: "hello 1-rtt" },
+      }),
+    ).toEqual({
+      threadId: "thread",
+      requestId: oneRttRequestId,
+      commandId: oneRttRequestId,
+      turnId: "turn",
+    });
+    expect(writes.at(-1)).toMatchObject({
+      method: "session.create",
+      projectId: "canonical",
+      commandId: oneRttRequestId,
+      params: {
+        model: creation.model,
+        parameters: creation.parameters,
+        options: creation.options,
+        worktree: creation.worktree,
+        firstMessage: { text: "hello 1-rtt" },
+      },
+    });
+    const missingTurnRequestId = "55555555-5555-4555-8555-555555555555";
+    omitCreateTurnId = true;
+    await expect(
+      call(services, "create", {
+        ...creation,
+        requestId: missingTurnRequestId,
+        firstMessage: { text: "missing turn receipt" },
+      }),
+    ).rejects.toMatchObject({
+      requestId: missingTurnRequestId,
+      submissionUnknown: true,
+    });
+    omitCreateTurnId = false;
     let releaseShell!: () => void;
     heldShellRefresh = new Promise<void>((resolve) => {
       releaseShell = resolve;

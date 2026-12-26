@@ -3,13 +3,16 @@ import {
   enqueueDraft,
   failDraftsForCreation,
   forgetPendingDraft,
+  listPipelinedPendingDrafts,
   markPipelinedStop,
   savePendingDraft,
   nextUnknownDraftRequestId,
   popLastWaitingDraft,
   popWaitingDraftById,
   readOutbox,
+  readRetainedPipelinedDraft,
   recoverPendingDraft,
+  retainPipelinedPendingDrafts,
   retryDraft,
   savePipelinedPendingDraft,
   takeDraft,
@@ -190,4 +193,82 @@ it("persists, transfers, and recovers pipelined unknown drafts across reload and
   expect(popWaitingDraftById("queued-slot", "q1")).toBeUndefined();
   updateDraft("queued-slot", "q1");
   updateDraft("queued-slot", "q2");
+});
+
+it("retains pipelined follow-up recovery records without wiping them or letting a new creation absorb them", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  });
+  try {
+    const f2 = {
+      id: "follow-2",
+      text: "follow-up-2",
+      files: [],
+      steer: false,
+      creationCommandId: "c0",
+      context: { comments: [], references: [], skills: [], plugins: [] },
+      status: "unknown" as const,
+      requestId: "req-f2",
+    };
+    const other = {
+      id: "follow-c1",
+      text: "follow-up-c1",
+      files: [],
+      steer: false,
+      creationCommandId: "c1",
+      context: { comments: [], references: [], skills: [], plugins: [] },
+      status: "unknown" as const,
+      requestId: "req-c1",
+    };
+    expect(savePipelinedPendingDraft("retain-draft", "req-f2", f2)).toBe(true);
+    expect(savePipelinedPendingDraft("retain-draft", "req-c1", other)).toBe(true);
+
+    const result = retainPipelinedPendingDrafts("retain-draft", "c0");
+    expect(result.ok).toBe(true);
+    expect(result.retained).toHaveLength(1);
+    expect(result.retained[0]).toMatchObject({
+      requestId: "req-f2",
+      id: "follow-2",
+      text: "follow-up-2",
+      creationCommandId: "c0",
+    });
+    expect(readRetainedPipelinedDraft("retain-draft", "req-f2")).toMatchObject({
+      requestId: "req-f2",
+      text: "follow-up-2",
+      creationCommandId: "c0",
+    });
+    expect(listPipelinedPendingDrafts("retain-draft")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          requestId: "req-f2",
+          text: "follow-up-2",
+          creationCommandId: "c0",
+        }),
+      ]),
+    );
+
+    // 后续新会话 c1 的搬运只迁移 c1，不得吸收或删除已保留的 c0 追发 F2。
+    transferPipelinedPendingDrafts("retain-draft", "thread-c1", "c1");
+    expect(listPipelinedPendingDrafts("thread-c1").map((item) => item.requestId)).toEqual([
+      "req-c1",
+    ]);
+    expect(listPipelinedPendingDrafts("retain-draft").map((item) => item.requestId)).toEqual([
+      "req-f2",
+    ]);
+    expect(recoverPendingDraft("retain-draft", "req-f2")).toMatchObject({
+      requestId: "req-f2",
+      text: "follow-up-2",
+      creationCommandId: "c0",
+    });
+    updateDraft("retain-draft", "follow-2");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
