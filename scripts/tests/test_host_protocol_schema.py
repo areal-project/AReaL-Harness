@@ -327,6 +327,19 @@ for (const transport of ['local','remote','loopback']) {
     validate(entry.request, request, false);
   }
 }
+const catalog = { revision: 1, data: [], customDeployment: false };
+const skill = { id: 'fixture', revision: 'harness-1', name: 'Fixture', description: '' };
+const builtin = { id: 'openai-skill-creator', revision: 'builtin-1' };
+for (const transport of ['local', 'loopback']) {
+  const { result } = schema['x-current'][transport].methods['resources.command'];
+  validate(result, catalog);
+  validate(result, { ...catalog, defaultSelection: [skill, builtin] });
+  for (const invalid of [null, skill, [null], [{ ...skill, revision: 1 }], [{ ...skill, root: '/private' }],
+                         [{ id: skill.id, revision: skill.revision }], [{ ...builtin, name: 'partial' }]]) {
+    validate(result, { ...catalog, defaultSelection: invalid }, false);
+  }
+  validate(result, { ...catalog, extra: true }, false);
+}
 const scoped = schema['x-current'].loopback.scopedSettings.methods;
 const providerList = { revision: 'r', providerRevision: 'r', defaultModel: null, data: [] };
 validate(scoped['providers.read'].result, providerList);

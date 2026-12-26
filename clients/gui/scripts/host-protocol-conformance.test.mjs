@@ -319,6 +319,78 @@ if (!process.env.RC12_TLS_HOME) {
     await runWithIsolatedCA(import.meta.filename);
   });
 } else {
+  test("project skill writes and default selection conform on Unix and both native origins", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
+    const local = await localConnection(t, fixture);
+    const expectedGeneration = fixture.client.generation;
+    const root = join(fixture.evidence.root, "Skills Project");
+    await mkdir(root);
+    const { receipt } = await local.request("worktree.project.add", {
+      expectedGeneration,
+      commandId: randomUUID(),
+      root,
+    });
+    const project = { scope: "project", projectId: receipt.projectId };
+    const query = { expectedGeneration, operation: "skills", ...project };
+    const saved = [];
+    for (const scope of [{ scope: "user" }, project]) {
+      const id = `fixture-${scope.scope}`;
+      const before = await local.request("resources.command", {
+        expectedGeneration,
+        operation: "skills",
+        ...scope,
+      });
+      const write = await local.request("resources.command", {
+        expectedGeneration,
+        operation: "skillSave",
+        ...scope,
+        commandId: randomUUID(),
+        expectedRevision: before.revision,
+        id,
+        name: id,
+        description: "Fixture skill",
+        content: "Read the project.",
+      });
+      assert.equal(write.submissionUnknown, false);
+      const after = await local.request("resources.command", {
+        expectedGeneration,
+        operation: "skills",
+        ...scope,
+      });
+      assert.equal(after.revision, write.receipt.revision);
+      const { revision, name, description } = after.data.find((row) => row.id === id);
+      saved.push({ id, revision, name, description });
+    }
+    const readSelection = async (rpc) => {
+      const plain = await rpc("resources.command", { ...query, includeDefaultSelection: false });
+      assert.equal(Object.hasOwn(plain, "defaultSelection"), false);
+      assert.deepEqual(
+        plain.data.map((row) => row.id),
+        ["fixture-project"],
+      );
+      const { defaultSelection, ...catalog } = await rpc("resources.command", {
+        ...query,
+        includeDefaultSelection: true,
+      });
+      assert.deepEqual(catalog, plain);
+      for (const skill of saved)
+        assert.deepEqual(
+          defaultSelection.find((row) => row.id === skill.id),
+          skill,
+        );
+      assert.ok(defaultSelection.some((row) => row.id === "openai-skill-creator"));
+      return defaultSelection;
+    };
+    const selected = await readSelection(local.request);
+    for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
+      const { rpc } = await loopbackConnection(t, local, expectedGeneration, origin, [
+        "gui-read-v1",
+        "gui-write-v1",
+      ]);
+      assert.deepEqual(await readSelection(rpc), selected);
+    }
+  });
+
   test("writable window-bound loopback hello matches the schema for both native origins", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true });
     const local = await localConnection(t, fixture);
