@@ -78,10 +78,7 @@ impl Upgrade {
             .parent()
             .context("invalid staged path")?
             .to_owned();
-        let channel = std::env::var(CHANNEL)
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "stable".into());
+        let channel = runtime_channel();
         let upgrade = Self::read_offer(home, cache, channel, version)?;
         let runtime = lease(&upgrade.cache, home, upgrade.candidate.clone(), false)?;
         let team = signature::team(&std::env::current_exe()?).await?;

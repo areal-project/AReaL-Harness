@@ -142,7 +142,7 @@ pub fn repair(home: &Path, scope: &str, expect: &str, confirm: bool) -> Result<V
     let dir = home.join("host");
     let _init = if scope == "db" {
         let path = dir.join("schedules.init.lock");
-        let lock = storage::open_private(&path, false)?;
+        let lock = storage::open_private(&path, true)?;
         lock.try_lock_exclusive()
             .context("schedule initializer busy")?;
         storage::check_lock_identity(&lock, &path)?;

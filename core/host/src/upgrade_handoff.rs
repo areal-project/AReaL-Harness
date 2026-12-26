@@ -20,7 +20,7 @@ pub(in crate::server) struct Transition {
     host_id: String,
     old_boot_uuid: String,
     channel: String,
-    selection_revision: u64,
+    selection_revision: Option<u64>,
     verified_target_digest: String,
     permitted_successor_digest: String,
     one_use_handoff_nonce: Uuid,
@@ -37,16 +37,29 @@ fn home_id(home: &Path) -> Result<String> {
         m.ino(),
     ))?))
 }
+static INHERITED: std::sync::Mutex<Option<std::ffi::OsString>> = std::sync::Mutex::new(None);
+
+/// 在启动线程之前保存一次性交接描述符，防止后续子进程重复接管。
+///
+/// # Safety
+/// 调用期间不得有其他线程读取或修改进程环境。
+pub unsafe fn capture_upgrade_handoff() {
+    if let Some(pair) = std::env::var_os(crate::service_run::CONTROLLED_UPDATE) {
+        unsafe { std::env::remove_var(crate::service_run::CONTROLLED_UPDATE) };
+        *INHERITED.lock().unwrap() = Some(pair);
+    }
+}
+
+pub(crate) fn controlled_start() -> bool {
+    INHERITED.lock().unwrap().is_some()
+}
+
 impl Target {
     fn selection(&self) -> (&str, &str) {
         self.staged.as_ref().map_or_else(
             || {
                 (
-                    if self.version.contains("-beta.") {
-                        "beta"
-                    } else {
-                        "stable"
-                    },
+                    crate::staged_runtime::default_channel(&self.version),
                     self.manifest_digest.as_str(),
                 )
             },
@@ -62,8 +75,13 @@ impl Transition {
         target.verify()?;
         let (channel, digest) = target.selection();
         let permitted_successor_digest = storage::file_digest(&target.executable())?;
-        let selection_revision =
-            crate::staged_runtime::commit_upgrade(&host.home, channel, &target.version, digest)?;
+        let selection_revision = target
+            .staged
+            .as_ref()
+            .map(|_| {
+                crate::staged_runtime::commit_upgrade(&host.home, channel, &target.version, digest)
+            })
+            .transpose()?;
         Ok(Self {
             original_request_id: id.into(),
             home_id: home_id(&host.home)?,
@@ -91,20 +109,23 @@ impl Transition {
                 && self.managed == managed
                 && self.home_id == home_id(home)?
                 && self.host_id == storage::read::<String>(&home.join("host/identity.json"))?
-                && self.selection_revision > 0
+                && self.selection_revision.is_some() == target.staged.is_some()
                 && target.selection() == (&self.channel, &self.verified_target_digest)
                 && target.version == version
                 && executable == target.executable()
                 && self.permitted_successor_digest == storage::file_digest(executable)?,
             "wrong upgrade successor"
         );
-        crate::staged_runtime::check_selection(
-            home,
-            &self.channel,
-            version,
-            &self.verified_target_digest,
-            self.selection_revision,
-        )?;
+        if let Some(revision) = self.selection_revision {
+            ensure!(revision > 0);
+            crate::staged_runtime::check_selection(
+                home,
+                &self.channel,
+                version,
+                &self.verified_target_digest,
+                revision,
+            )?;
+        }
         target.verify()
     }
     pub(super) fn exec(&self, home: &Path, target: &Target, lock: &File) -> Result<()> {
@@ -236,7 +257,7 @@ fn take_fds(home: &Path, pair: &str) -> Result<(File, Uuid)> {
     Ok((lock, Uuid::from_bytes(bytes)))
 }
 pub(in crate::server) fn inherit(home: &Path, managed: bool) -> Result<Option<(File, Transition)>> {
-    let Some(pair) = std::env::var_os(crate::service_run::CONTROLLED_UPDATE) else {
+    let Some(pair) = INHERITED.lock().unwrap().take() else {
         return Ok(None);
     };
     let (lock, nonce) = take_fds(home, pair.to_str().context("invalid upgrade descriptors")?)?;
@@ -315,7 +336,11 @@ mod tests {
         let root = PathBuf::from(std::env::var_os("HOME").unwrap());
         let home = root.join("home");
         let case = std::env::var("CASE")?;
+        let managed = case == "error" || case.starts_with("managed-");
         if std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_some() {
+            // 独立 exec 对端只运行这一条用例，未启动异步运行时。
+            unsafe { capture_upgrade_handoff() };
+            assert!(controlled_start());
             storage::write(&root.join("after-exec"), &std::process::id())?;
             let deadline = Instant::now() + Duration::from_secs(20);
             while !root.join("resume").exists() {
@@ -329,12 +354,19 @@ mod tests {
                 assert!(inherit(&home, false).is_err());
                 return Ok(());
             }
-            let (lock, transition) = inherit(&home, false)?.unwrap();
+            let (lock, transition) = inherit(&home, managed)?.unwrap();
+            let publication = crate::publication::Publication::new(&home, &lock)?;
+            assert!(ServiceRun::prepare(&home, managed, &publication, true, None)?.is_some());
+            if case == "managed-crash" {
+                std::process::exit(0);
+            }
+            assert!(std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_none());
             assert_eq!(
                 unsafe { libc::fcntl(lock.as_raw_fd(), libc::F_GETFD) },
                 libc::FD_CLOEXEC
             );
             let mut host = schedules::tests::fixture(&root);
+            host.stop_admission.managed = managed;
             host.identity.host_id = transition.host_id.clone();
             host.identity.executable_version = env!("CARGO_PKG_VERSION").into();
             host.identity.executable_digest =
@@ -347,7 +379,9 @@ mod tests {
                 host.receipt("apply")?.unwrap().receipt["state"],
                 "acceptedPending"
             );
+            assert!(areal_local_service::inventory::load(&home)?.latched());
             host.settle_update_start(Some(&transition))?;
+            assert!(!areal_local_service::inventory::load(&home)?.latched());
             assert!(transition.consume(&host, &mut op, &target, &exe).is_err());
             op = host.receipt("apply")?.unwrap();
             assert!(transition.consume(&host, &mut op, &target, &exe).is_err());
@@ -363,7 +397,6 @@ mod tests {
         host.recovery.lease = Arc::downgrade(&lock);
         storage::write(&home.join("host/identity.json"), &host.identity.host_id)?;
         let publication = crate::publication::Publication::new(&home, &lock)?;
-        let managed = case == "error";
         ServiceRun::prepare(&home, managed, &publication, false, None)?;
         let target: Target = storage::read(&root.join("target"))?;
         let stop = json!({"version":VERSION,"requestId":"stop","hostId":host.identity.host_id,
@@ -436,6 +469,71 @@ mod tests {
             &lock,
             nonce,
         )
+    }
+
+    fn managed_peer(base: &Path, case: &str) -> Result<()> {
+        let bundle = base.join("cli");
+        super::super::tests::write_target_bundle(&bundle);
+        let entry = bundle.join("bin/areal");
+        fs::copy(std::env::current_exe()?, &entry)?;
+        let path = bundle.join("manifest.json");
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let version = env!("CARGO_PKG_VERSION");
+        manifest["productVersion"] = json!(format!("areal {version}"));
+        manifest["files"]["bin/areal"] = json!(storage::file_digest(&entry)?);
+        storage::write(&path, &manifest)?;
+        storage::write(
+            &base.join("target"),
+            &Target {
+                installation: bundle.clone(),
+                entry,
+                bundle,
+                version: version.into(),
+                manifest_digest: storage::file_digest(&path)?,
+                homebrew: true,
+                staged: None,
+            },
+        )?;
+        fs::write(base.join("resume"), [])?;
+        let mut child = peer(&std::env::current_exe()?, base, case).spawn()?;
+        ensure!(child.wait()?.success(), "managed peer failed: {case}");
+        assert_eq!(storage::read::<u32>(&base.join("after-exec"))?, child.id());
+        Ok(())
+    }
+
+    #[test]
+    fn managed_crash_after_prepare_keeps_cold_restart_latched() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path().canonicalize()?;
+        let home = base.join("home");
+        managed_peer(&base, "managed-crash")?;
+        let lock = storage::open_private(&home.join("host.lock"), false)?;
+        lock.try_lock_exclusive()?;
+        let publication = crate::publication::Publication::new(&home, &lock)?;
+        let op: Operation = storage::read(&wire::operation_path(&home, "apply"))?;
+        assert_eq!(op.receipt["state"], "acceptedPending");
+        assert!(op.evidence["upgradeTransition"].is_object());
+        assert!(areal_local_service::inventory::load(&home)?.latched());
+        assert!(ServiceRun::prepare(&home, true, &publication, false, None)?.is_none());
+        assert!(!home.join("runtime-selector.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn non_staged_exec_preserves_cold_runtime_selection() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path().canonicalize()?;
+        let home = base.join("home");
+        storage::private_dir(&home)?;
+        let staged = crate::staged_runtime::fixture_upgrade(&home);
+        let (channel, digest) = staged.selection();
+        crate::staged_runtime::commit_upgrade(&home, channel, "1.2.3", digest)?;
+        let path = home.join("runtime-selector.json");
+        let before = fs::read(&path)?;
+        managed_peer(&base, "managed-success")?;
+        assert_eq!(fs::read(&path)?, before);
+        crate::staged_runtime::check_cold_fixture(&home, &staged)?;
+        Ok(())
     }
 
     #[test]

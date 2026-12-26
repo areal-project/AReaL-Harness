@@ -237,7 +237,9 @@ async fn run(
             }
     );
     let mut writer = None;
-    if (!plain && import.is_some()) || (!read_only && !ensure) {
+    // 旧 Host 的 ensure 仍需归档已核实的待决引用。V2 只按显式请求编号查询。
+    let retire_pending = ensure && !tracked && host.join("lifecycle.json").try_exists()?;
+    if (!plain && import.is_some()) || (!read_only && (!ensure || retire_pending)) {
         let lock = Writer::acquire(&home).await?;
         if let Some(profile) = import {
             lock.import(profile)?;

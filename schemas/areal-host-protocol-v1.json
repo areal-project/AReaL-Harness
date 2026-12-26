@@ -1636,7 +1636,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer runtimeMetadataV1 for runtimeVersion, stagedRuntime and optional bundleDigest. Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer workbenchSourceV1 for one diagnostic capability workbenchSourceV1/ready, /none, /ambiguous, /invalid or /shutdownBlocked. It grants no access. Offer providerSetupV1 for authenticated local setup.commit and setup.receipt. No setup capability or fields are sent without the offer."
+          "description": "Offer lifecycleV2 for live phase, operation outcome and lifecycle blocking scope. Offer runtimeMetadataV1 for runtimeVersion, stagedRuntime and optional bundleDigest. Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer workbenchSourceV1 for one diagnostic capability workbenchSourceV1/ready, /none, /ambiguous, /invalid or /shutdownBlocked. It grants no access. Offer providerSetupV1 for authenticated local setup.commit and setup.receipt. No setup capability or fields are sent without the offer."
         },
         "authToken": {
           "type": "string"

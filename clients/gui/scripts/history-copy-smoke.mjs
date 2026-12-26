@@ -9,6 +9,7 @@ import {
   cleanupSyntheticHostKeychain,
 } from "./application-cleanup.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile, cp, readdir, lstat, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -155,14 +156,31 @@ async function prepareHistorySource(owner, projects) {
     const binding = state.bindings.find((entry) => entry.alias.legacyProjectId === project.id);
     assert.equal(binding?.projectId, projectId);
     assert.equal(binding.dataDir, dataDir);
-    // 登记只创建归属，尚未启动 Core；复制前不得存在任何服务持锁文件。
-    for (const name of ["owner.lock", "service.lock"])
-      await assert.rejects(lstat(join(binding.dataDir, name)), { code: "ENOENT" });
-    await cp(join(staged, project.id), join(coreHome, project.id), {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
+    // V2 登记已固定两个锁的 inode。仅允许复制无租约的历史，且不得覆盖登记锁。
+    const locks = ["owner.lock", "service.lock"];
+    for (const name of locks)
+      await assert.rejects(lstat(join(staged, project.id, "state", name)), { code: "ENOENT" });
+    const inspect = () =>
+      execFileSync("python3", [
+        "-c",
+        `import fcntl, os, sys
+files = [os.open(path, os.O_RDWR | os.O_NOFOLLOW) for path in sys.argv[1:]]
+for fd in files:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    st = os.fstat(fd)
+    print(st.st_dev, st.st_ino)`,
+        ...locks.map((name) => join(binding.dataDir, name)),
+      ]);
+    const before = inspect();
+    const source = join(staged, project.id, "state");
+    for (const name of await readdir(source)) {
+      await cp(join(source, name), join(dataDir, name), {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+      });
+    }
+    assert.deepEqual(inspect(), before);
   }
   await writeFile(join(coreHome, "projects.json"), JSON.stringify(projects), { mode: 0o600 });
 }

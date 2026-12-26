@@ -48,7 +48,7 @@ struct Target {
 }
 
 #[path = "upgrade_handoff.rs"]
-pub(super) mod handoff;
+pub(crate) mod handoff;
 
 pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> Result<Value> {
     use std::io::Read;
@@ -235,7 +235,7 @@ fn inactive_pointer(home: &Path, pending: &Pending) -> bool {
     false
 }
 // 只释放新操作的准入；不结算原 apply，也不改变已提交的受控换代。
-fn historical(home: &Path, generation: Option<&str>) -> Result<bool> {
+fn historical_record(home: &Path, generation: Option<&str>) -> Result<bool> {
     if !areal_local_service::inventory::tracked(home)? {
         return Ok(false);
     }
@@ -275,31 +275,24 @@ fn historical(home: &Path, generation: Option<&str>) -> Result<bool> {
             return Ok(false);
         }
     }
-    if generation.is_none() {
-        use fs2::FileExt;
-        let lock = storage::open_private(&home.join("host.lock"), false)?;
-        if lock.try_lock_exclusive().is_err() {
-            return Ok(false);
-        }
-        storage::check_lock_identity(&lock, &home.join("host.lock"))?;
-        return Ok(areal_local_service::inventory::load(home)?
-            .hold_all(home)
-            .is_ok());
-    }
-    Ok(areal_local_service::inventory::load(home)?
-        .hold_all(home)
-        .is_ok())
+    Ok(true)
 }
 
 pub(crate) fn historical_locked(home: &Path, lease: &std::fs::File) -> Result<bool> {
     storage::check_lock_identity(lease, &home.join("host.lock"))?;
-    // 独占启动锁已排除所有旧 Host 代际，不能再打开同一文件尝试第二次独占。
-    historical(home, Some(""))
+    Ok(historical_record(home, None)?
+        && areal_local_service::inventory::load(home)?
+            .hold_all(home)
+            .is_ok())
 }
 
 pub(crate) fn unsettled_update(home: &Path) -> Result<bool> {
-    if historical(home, None)? {
-        return Ok(false);
+    if historical_record(home, None)? {
+        use fs2::FileExt;
+        let lock = storage::open_private(&home.join("host.lock"), false)?;
+        if lock.try_lock_exclusive().is_ok() && historical_locked(home, &lock)? {
+            return Ok(false);
+        }
     }
     match pending(home) {
         Ok(None) => Ok(false),
@@ -970,7 +963,9 @@ impl Host {
     }
 
     pub(super) fn reserved_update_stop(&self) -> Result<UpdateStopReservation> {
-        if historical(&self.home, Some(&self.identity.generation))? {
+        if historical_record(&self.home, Some(&self.identity.generation))?
+            && self.verify_live_owners().is_ok()
+        {
             return Ok(UpdateStopReservation::None);
         }
         reservation(&self.home, |id| self.receipt(id))
@@ -1438,7 +1433,9 @@ impl Host {
             && executable == target.executable()
             && target.verify().is_ok()
         {
+            let stop_id = stop_id.to_owned();
             transition.consume(self, &mut record, &target, &executable)?;
+            crate::service_run::ServiceRun::acknowledge_upgrade(&self.home, &stop_id)?;
             let _ = std::fs::remove_file(&update_pointer);
         } else {
             anyhow::bail!("upgrade successor not verified")
@@ -1742,7 +1739,7 @@ mod tests {
         assert!(restart_pending(root.path()).unwrap());
     }
 
-    fn write_target_bundle(bundle: &Path) {
+    pub(super) fn write_target_bundle(bundle: &Path) {
         let mut names = vec![
             "bin/areal",
             "libexec/areal/areal-runtime",

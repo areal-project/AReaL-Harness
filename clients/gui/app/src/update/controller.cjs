@@ -249,6 +249,8 @@ function createUpdater({
         fence = acquireInstallFence(bundleExecutable, downloaded.version);
         if (!("recheckPackage" in admission) || typeof admission.recheckPackage !== "function")
           throw new Error(nativeText("lifecycle.installCanceled"));
+        // 首次扫描到取得围栏之间可能已有新进程打开旧包，此时尚可安全撤销。
+        await admission.recheckPackage();
         desktop?.autoUpdater.once("before-quit-for-update", () => {
           try {
             fence?.takeover();

@@ -210,6 +210,7 @@ async fn offline_repair_is_digest_checked_and_preserves_the_database_family() ->
     storage::write_bytes(&dir.join("schedules.db-wal"), b"changed")?;
     assert!(!repair()?.status.success());
     storage::write_bytes(&dir.join("schedules.db-wal"), b"schedules.db-wal")?;
+    fs::remove_file(dir.join("schedules.init.lock"))?;
     let out = repair()?;
     ensure!(
         out.status.success(),
@@ -263,6 +264,9 @@ impl Peer {
         })
     }
     async fn receive(&self) -> Result<(UnixStream, StopOperation)> {
+        self.receive_stop(true).await
+    }
+    async fn receive_stop(&self, expected_cancel: bool) -> Result<(UnixStream, StopOperation)> {
         loop {
             let (stream, _) = self.socket.accept().await?;
             let mut reader = BufReader::new(stream);
@@ -297,7 +301,9 @@ impl Peer {
                     request_id,
                     cancel,
                 } => {
-                    ensure!(generation == self.service.identity.generation && cancel);
+                    ensure!(
+                        generation == self.service.identity.generation && cancel == expected_cancel
+                    );
                     return Ok((
                         stream,
                         StopOperation {
@@ -495,4 +501,114 @@ async fn damaged_browser_grants_and_old_remote_reference_have_local_scope() -> R
     stop(&mut p, &c, StopStrategy::IfIdle).await?;
     assert_eq!(fs::read(grants)?, b"{invalid");
     Ok(())
+}
+
+#[tokio::test]
+async fn current_project_stops_despite_previous_update_and_release() -> Result<()> {
+    for strategy in [StopStrategy::IfIdle, StopStrategy::Cancel] {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().canonicalize()?;
+        let (p, old) = start(&home).await?;
+        let h = old.identity();
+        let (prepare, apply, stop_id, release) = (id(), id(), id(), id());
+        for (request, action, state, dispatch) in [
+            (&prepare, "prepare", "prepared", "notStarted"),
+            (&apply, "apply", "acceptedPending", "started"),
+        ] {
+            storage::write(
+                &operation(&home, request),
+                &json!({"digest":"fixture","receipt":{
+                "version":1,"hostId":h.host_id,"generation":h.generation,"requestId":request,
+                "method":"host.update","action":action,"state":state,"targetVersion":"99.0.0",
+                "stopRequestId":stop_id},"evidence":{"stopDispatch":dispatch}}),
+            )?;
+        }
+        storage::write(
+            &operation(&home, &stop_id),
+            &json!({"digest":"fixture","receipt":{
+            "version":1,"hostId":h.host_id,"generation":h.generation,"requestId":stop_id,
+            "state":"admissionUnknown","strategy":"ifIdle","projects":[],"localRelay":{"state":"settlementIncomplete"}}}),
+        )?;
+        storage::write(
+            &operation(&home, &release),
+            &json!({"digest":"fixture","receipt":{
+            "version":1,"hostId":h.host_id,"generation":h.generation,"requestId":release,
+            "method":"host.release","projectId":"","state":"acceptedPending"}}),
+        )?;
+        storage::write(
+            &home.join("host/update.json"),
+            &json!({"prepareRequestId":prepare,"applyRequestId":apply}),
+        )?;
+        drop(p);
+        let (mut p, c) = start(&home).await?;
+        assert_ne!(c.identity().generation, h.generation);
+        let mut x = Peer::bind(&home, &c, "live").await?;
+        let mut foreign = json!(x.service);
+        foreign["owner"]["generation"] = json!(h.generation);
+        storage::write(&x.dir.join("service.json"), &foreign)?;
+        let rejected = c
+            .stop(&id(), &c.identity().generation, strategy)
+            .await
+            .unwrap_err();
+        assert!(format!("{rejected:#}").contains("stopInProgress"));
+        storage::write(&x.dir.join("service.json"), &x.service)?;
+        let serve = async {
+            let (stream, op) = x
+                .receive_stop(matches!(strategy, StopStrategy::Cancel))
+                .await?;
+            storage::write_stop_receipt(
+                &x.dir,
+                &storage::StopReceipt {
+                    operation: op.clone(),
+                    service: x.service.clone(),
+                    cleanup_confirmed: true,
+                },
+            )?;
+            x.lease.take();
+            reply(
+                stream,
+                Response::Operation {
+                    operation: Box::new(op),
+                },
+            )
+            .await
+        };
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::try_join!(stop(&mut p, &c, strategy), serve)
+        })
+        .await??;
+        for request in [&apply, &release] {
+            assert_eq!(
+                storage::read::<Value>(&operation(&home, request))?["receipt"]["state"],
+                "acceptedPending"
+            );
+        }
+        let _exit = inventory::load(&home)?.hold_all(&home)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lifecycle_status_observers_do_not_need_exclusive_project_or_relay_locks() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().canonicalize()?;
+    let (mut p, c) = start(&home).await?;
+    let project = register(&home, &c, "idle").await?;
+    for path in [
+        project.data_dir.join("service.lock"),
+        home.join("host/local-relay/writer.lock"),
+    ] {
+        let reader = storage::open_private(&path, false)?;
+        FileExt::try_lock_shared(&reader)?;
+        let output = cli(&home).args(["status", "--json"]).output()?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let status: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(status["livePhase"], "idle", "{status}");
+        assert_eq!(status["blocksLifecycle"], false, "{status}");
+    }
+    stop(&mut p, &c, StopStrategy::IfIdle).await
 }

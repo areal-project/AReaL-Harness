@@ -72,6 +72,26 @@ impl Root {
         );
         Ok(())
     }
+    // 观察时逐个探测，取到共享锁就立即释放，不跨越其他文件访问或清单重读。
+    fn busy(&self) -> Result<bool> {
+        for (name, expected) in &self.locks {
+            let path = self.path.join(name);
+            let file = if name == "owner.lock" {
+                storage::open_store_lock(&self.path, false)?
+            } else {
+                storage::open_private(&path, false)?
+            };
+            storage::check_lock_identity(&file, &path)?;
+            ensure!(*expected == pin(&path, false)?);
+            match FileExt::try_lock_shared(&file) {
+                Ok(()) => drop(file),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(true),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(false)
+    }
+
     fn hold(&self, files: &mut Vec<File>) -> Result<()> {
         for name in self.locks.keys() {
             let path = self.path.join(name);
@@ -274,6 +294,13 @@ impl Inventory {
             self.verify_registration(&r)?;
         }
         Ok(())
+    }
+    pub fn project_busy(&self, id: &str) -> Result<bool> {
+        let project = self.projects.get(id).context("unregistered project")?;
+        Ok(project.registry.busy()? || project.data.busy()?)
+    }
+    pub fn relay_busy(&self) -> Result<bool> {
+        self.relay.busy()
     }
     pub fn hold_project(&self, id: &str) -> Result<Vec<File>> {
         let mut files = Vec::new();

@@ -534,3 +534,11 @@ fn clean_machine_rejects_unsigned_tampered_missing_and_revoked_distribution() ->
     assert_eq!(fs::read(home.join(SELECTOR))?, selector);
     Ok(())
 }
+
+#[test]
+fn distribution_channel_defaults_to_build_version() {
+    for (version, channel) in [("0.1.38-beta.1", "beta"), ("0.1.38", "stable")] {
+        assert_eq!(default_channel(version), channel);
+        channel_version(default_channel(version), version).unwrap();
+    }
+}

@@ -553,8 +553,8 @@ async fn https_mirror_uses_verified_tls_and_retries_before_commit() {
     let archive = fs::read(&f.archive).unwrap();
     let server = std::thread::spawn(move || {
         for (index, status) in [
-            "503 Service Unavailable",
             "301 Moved",
+            "503 Service Unavailable",
             "302 Found",
             "303 See Other",
             "307 Temporary Redirect",
@@ -571,7 +571,7 @@ async fn https_mirror_uses_verified_tls_and_retries_before_commit() {
             let mut stream = StreamOwned::new(ServerConnection::new(tls.clone()).unwrap(), stream);
             let mut request = [0; 4096];
             let n = stream.read(&mut request).unwrap();
-            let expected = if index <= 1 {
+            let expected = if index == 0 || index == 2 {
                 "GET /runtime HTTP/1.1".into()
             } else {
                 format!("GET /asset/{}?sig=fixture HTTP/1.1", index - 1)

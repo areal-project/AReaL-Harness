@@ -311,11 +311,23 @@ fn require_platform(os: &str) -> Result<()> {
     Ok(())
 }
 
-fn cache_channel(home: &Path) -> Result<Option<(PathBuf, String)>> {
-    let channel = std::env::var(CHANNEL)
+pub(crate) fn default_channel(version: &str) -> &'static str {
+    if version.contains("-beta.") {
+        "beta"
+    } else {
+        "stable"
+    }
+}
+
+fn runtime_channel() -> String {
+    std::env::var(CHANNEL)
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "stable".into());
+        .unwrap_or_else(|| default_channel(env!("CARGO_PKG_VERSION")).into())
+}
+
+fn cache_channel(home: &Path) -> Result<Option<(PathBuf, String)>> {
+    let channel = runtime_channel();
     let path = if let Some(value) = std::env::var_os(CACHE) {
         PathBuf::from(value)
     } else {
@@ -394,7 +406,7 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
 
 /// 返回受控缓存中的内容标识，调用方不能提供任意可执行路径。
 pub async fn prepare_staged_runtime(options: &crate::RunOptions) -> Result<StageLaunch> {
-    if std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_some() {
+    if crate::server::updates::handoff::controlled_start() {
         return Ok(StageLaunch::Disabled);
     }
     let home = storage::canonical_pending(&options.home)?;
@@ -528,4 +540,11 @@ pub(crate) fn executable_fixture(home: &Path) -> Result<Upgrade> {
     update::publish_offer(home, "stable", candidate)?;
     fs::remove_dir_all(home.join("source"))?;
     Upgrade::read_offer(home, cache, "stable".to_owned(), version)
+}
+
+#[cfg(test)]
+pub(crate) fn check_cold_fixture(home: &Path, staged: &Upgrade) -> Result<()> {
+    let runtime = choose_eligible(&home.join("cache"), home, staged.selection().0, None, false)?;
+    ensure!(runtime.root.join(EXE) == staged.executable());
+    Ok(())
 }

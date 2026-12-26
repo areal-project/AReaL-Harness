@@ -62,6 +62,7 @@ pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use server::updates::handoff::capture_upgrade_handoff;
 pub use server::updates::recover_pointer;
 pub use server::{
     HostExit, RunOptions, completed_stop, run, run_desktop, run_managed, settled_refusal,

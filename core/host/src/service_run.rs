@@ -215,15 +215,18 @@ impl ServiceRun {
             .as_millis()
             .try_into()?;
         if controlled {
-            // activate 已在命名锁内核验原停止、旧代干净退出、候选清单和当前可执行文件。
-            // 重新进入尚未结算的同一目标时，不能把崩溃的新代当作原停止代清除证据。
+            // 本次 exec 可以越过门闩，但在原 apply 消费交接凭据前不得改变持久确认。
             ensure!(
                 state.managed == managed && !state.active && completed_stop.is_some(),
                 "controlled stop changed"
             );
-            state.acknowledged_stop_request_id = completed_stop.clone();
         }
-        let delay = state.begin(managed, completed_stop, now);
+        let acknowledged = if controlled {
+            state.acknowledged_stop_request_id.clone()
+        } else {
+            completed_stop
+        };
+        let delay = state.begin(managed, acknowledged, now);
         if delay.is_some() {
             state.managed = managed;
             state.pid = std::process::id();
@@ -320,6 +323,21 @@ impl ServiceRun {
             write,
         )
     }
+    pub(crate) fn acknowledge_upgrade(home: &Path, stop_id: &str) -> Result<()> {
+        let path = home.join("host/service-run.json");
+        let mut state: Self = storage::read(&path)?;
+        ensure!(
+            state.active
+                && state.pid == std::process::id()
+                && last_stop(home)?.is_some_and(
+                    |stop| stop["requestId"] == stop_id && stop["state"] == "completed"
+                ),
+            "controlled stop changed"
+        );
+        state.acknowledged_stop_request_id = Some(stop_id.into());
+        state.publish(home, || storage::write(&path, &state))
+    }
+
     pub(crate) fn acknowledge_start(home: &Path) -> Result<()> {
         let path = home.join("host/service-run.json");
         let mut state = storage::read_optional::<Self>(&path)?.unwrap_or_default();
@@ -557,7 +575,12 @@ mod tests {
             ServiceRun::prepare(&home, true, &publication, true, None)?,
             Some(Duration::ZERO)
         );
+        let prepared: ServiceRun = storage::read(&path)?;
+        assert_eq!(prepared.acknowledged_stop_request_id, None);
+        assert!(ServiceRun::acknowledge_upgrade(&home, "unrelated").is_err());
+        ServiceRun::acknowledge_upgrade(&home, "original")?;
         let saved: ServiceRun = storage::read(&path)?;
+        assert!(saved.active);
         assert_eq!(
             saved.acknowledged_stop_request_id.as_deref(),
             Some("original")

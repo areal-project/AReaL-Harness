@@ -934,3 +934,37 @@ test("canonical bundle excludes a second profile across native submission and un
   );
   assert.equal(fs.readFileSync(effects, "utf8"), "writer\ninstaller\n");
 });
+
+test("post-fence opener aborts before native submission and releases the bundle", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { installMarker, admitPackageLaunch } = require("../app/src/update/package-users.cjs");
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "install-abort-"));
+  const executable = path.join(root, "target.app/Contents/MacOS/product");
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  fs.writeFileSync(executable, "");
+  const marker = installMarker(executable);
+  t.after(() => {
+    fs.rmSync(marker, { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const phases = [];
+  const { controller, calls } = fixture({
+    bundleExecutable: executable,
+    prepareInstall: async () => ({
+      clientQuitPrepared: true,
+      packageUsersReleased: true,
+      hostStopped: false,
+      recheckPackage: async () => {
+        phases.push(JSON.parse(fs.readFileSync(marker, "utf8").trim().split("\n").at(-1)).phase);
+        throw Object.assign(new Error("late opener"), { code: "LIFECYCLE_BLOCKED" });
+      },
+    }),
+  });
+  await controller.check();
+  await downloadAndRestart(controller);
+  assert.deepEqual(phases, ["acquired"]);
+  assert.deepEqual(calls.slice(1), ["download"]);
+  assert.equal(fs.existsSync(marker), false);
+  admitPackageLaunch(executable);
+});

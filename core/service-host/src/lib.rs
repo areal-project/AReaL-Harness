@@ -470,6 +470,7 @@ async fn serve(
 async fn start_launcher(spec: &LaunchSpec, launch: LaunchContext<'_>) -> Result<Child> {
     let mut command = TrustedCommand::supervised(&spec.bin_dir.join("areal"), &[launch.lease_fd])?;
     command
+        .env_remove(areal_local_service::SERVICE_LEASE_ENV)
         .env_remove(gui_owner::OWNER_ENV)
         .env_remove(gui_owner::LIFETIME_FD_ENV)
         .env_remove(gui_owner::SERVICE_OWNER_ENV)

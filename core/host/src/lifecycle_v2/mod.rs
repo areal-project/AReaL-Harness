@@ -96,6 +96,35 @@ impl Host {
         Ok(())
     }
 
+    // 旧请求只释放准入。当前代能按原身份停止的服务仍须在完成前通过 hold_exit。
+    pub(super) fn verify_live_owners(&self) -> Result<()> {
+        let inv = self.inventory()?.context("missing inventory")?;
+        self.registry.vault.idle()?;
+        if self.gateway.local_relay.state()["phase"] != "running" {
+            ensure!(!inv.relay_busy()?, "independent Relay writer");
+        }
+        for (id, slot) in self.slots.borrow().iter() {
+            if !inv.project_busy(id)? {
+                continue;
+            }
+            let service_id = Self::service_id(&slot.registration);
+            let path = storage::registry(&self.home, &service_id)?.join("service.json");
+            let service = storage::read_optional::<Service>(&path)?;
+            ensure!(
+                service
+                    .as_ref()
+                    .is_some_and(|s| s.owner.as_ref() == Some(&self.owner())
+                        && s.identity.service_id == service_id
+                        && s.identity.data_dir == slot.registration.data_dir
+                        && s.identity.workspace == slot.registration.workspace
+                        && s.state != State::Stopped)
+                    || (service.is_none() && slot.live_ensure.is_some()),
+                "unidentified project owner"
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn hold_exit(&self) -> Result<()> {
         if let Some(inventory) = self.inventory()? {
             self.registry.vault.idle()?;
@@ -136,13 +165,14 @@ impl Host {
                 r["state"].as_str(),
                 Some("admissionUnknown" | "acceptedPending")
             )
-            && self.registry.vault.idle().is_ok()
-            && self
-                .inventory()
-                .is_ok_and(|inv| inv.is_some_and(|v| v.hold_all(&self.home).is_ok()))
+            && self.verify_live_owners().is_ok()
     }
 
     pub(super) fn retired(&self, project: &str, record: &Operation) -> bool {
+        self.historical_project(project, record) && self.offline_project(project).is_some()
+    }
+
+    fn historical_project(&self, project: &str, record: &Operation) -> bool {
         let r = &record.receipt;
         let slots = self.slots.borrow();
         let Some(slot) = slots.get(project) else {
@@ -156,7 +186,7 @@ impl Host {
         {
             return false;
         }
-        let historical = if r["projects"].is_array() {
+        if r["projects"].is_array() {
             self.previous_generation_stop(r)
                 && r["projects"].as_array().is_some_and(|targets| {
                     targets.iter().all(|t| {
@@ -211,14 +241,10 @@ impl Host {
                 Some("project.stop" | "project.runtimeDrain")
             ) && r["projectId"] == project
                 && r["serviceId"] == Self::service_id(&slot.registration)
-        };
-        historical && self.offline_project(project).is_some()
+        }
     }
 
-    pub(super) fn unavailable(&self) -> Vec<String> {
-        let Ok(Some(inv)) = self.inventory() else {
-            return vec![];
-        };
+    fn unavailable(&self, inv: &Inventory) -> Vec<String> {
         self.slots
             .borrow()
             .iter()
@@ -226,14 +252,18 @@ impl Host {
                 deleted(&s.registration)
                     && s.live_ensure.is_none()
                     && s.writer.is_none()
-                    && inv.hold_project(id).is_ok()
+                    && matches!(inv.project_busy(id), Ok(false))
             })
             .map(|(id, _)| id.clone())
             .collect()
     }
 
     pub(super) fn isolate_deleted(&self) -> Result<()> {
-        for id in self.unavailable() {
+        // 旧目录含损坏登记时不能判定删除，也不能因此阻止健康项目上线。
+        let Ok(Some(inv)) = self.inventory() else {
+            return Ok(());
+        };
+        for id in self.unavailable(&inv) {
             if !self.schedules.suppressed(&id)
                 && !self.schedules.import_blocked(&id)
                 && !self.schedules.has_request(&id)
@@ -275,12 +305,25 @@ impl Host {
         if checked.is_err() {
             domains.push("inventoryUnverifiable".into());
         }
-        let survivor = checked.ok().flatten().is_some_and(|inv| {
-            self.stop_admission.fences.borrow().is_empty() && inv.hold_all(&self.home).is_err()
-        });
+        let inventory = checked.ok().flatten();
+        let survivor = self.stop_admission.fences.borrow().is_empty()
+            && inventory.as_ref().is_some_and(|inv| {
+                matches!(
+                    self.gateway.local_relay.state()["phase"].as_str(),
+                    Some("starting" | "running")
+                ) || inv.relay_busy().unwrap_or(true)
+                    || self.slots.borrow().iter().any(|(id, slot)| {
+                        slot.writer.is_some()
+                            || slot.live_ensure.is_some()
+                            || inv.project_busy(id).unwrap_or(true)
+                    })
+            });
         let pending = self.stop_admission.stopping.get()
             || current.as_ref().is_some_and(|r| !completed_stop(r));
-        let unavailable = self.unavailable();
+        let unavailable = inventory
+            .as_ref()
+            .map(|inv| self.unavailable(inv))
+            .unwrap_or_default();
         let blocked = survivor
             || pending
             || self.stop_admission.update_reserved.get()
@@ -301,12 +344,15 @@ impl Host {
             && !previous
             && !is_stop
             && unavailable.is_empty()
-            && self.slots.borrow().keys().any(|id| {
-                self.pending_operations(id).is_ok_and(|ops| {
-                    ops.iter().any(|(_, op)| {
-                        op.receipt["method"] == "project.ensure" && self.retired(id, op)
+            && inventory.is_some()
+            && self.slots.borrow().iter().any(|(id, slot)| {
+                slot.migration.is_none()
+                    && self.pending_operations(id).is_ok_and(|ops| {
+                        ops.iter().any(|(_, op)| {
+                            op.receipt["method"] == "project.ensure"
+                                && self.historical_project(id, op)
+                        })
                     })
-                })
             });
         let outcome = if complete {
             "completed"

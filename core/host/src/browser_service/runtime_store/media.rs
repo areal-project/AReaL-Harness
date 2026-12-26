@@ -212,9 +212,9 @@ async fn download(
     ensure!(!network.proxy_unavailable, "blocked");
     let client = crate::network::client(network).map_err(|_| anyhow::anyhow!("blocked"))?;
     let mut hops = 0;
-    let mut next = url.clone();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(600);
     for attempt in 0..3 {
+        let mut next = url.clone();
         let response = loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             ensure!(!remaining.is_zero(), "failed");

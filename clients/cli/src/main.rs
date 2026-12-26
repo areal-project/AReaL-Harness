@@ -233,15 +233,48 @@ fn check_bundle_install() -> Result<()> {
         let m = bundle.metadata()?;
         let marker = format!("/var/tmp/areal-install-{}-{}.fence", m.dev(), m.ino());
         ensure!(
-            matches!(std::fs::symlink_metadata(marker),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+            !trusted_install_fence(std::path::Path::new(&marker), m.uid())?,
             "desktop installation pending"
         );
     }
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn trusted_install_fence(path: &std::path::Path, bundle_uid: u32) -> Result<bool> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let trusted = |entry: &std::fs::Metadata| {
+        entry.is_file() && [unsafe { libc::geteuid() }, 0, bundle_uid].contains(&entry.uid())
+    };
+    let named = match path.symlink_metadata() {
+        Ok(entry) => entry,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    if !trusted(&named) {
+        return Ok(false);
+    }
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => Ok(trusted(&file.metadata()?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        // 另一位受信任用户创建的 0600 围栏同样阻止启动。
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn main() {
+    // 必须先于 Tokio 工作线程清除继承环境。
+    unsafe { areal_host::capture_upgrade_handoff() };
+    run_cli();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run_cli() {
     let raw: Vec<_> = std::env::args_os().collect();
     #[cfg(target_os = "macos")]
     if !(raw.get(1).is_some_and(|a| a == "host")
@@ -404,6 +437,21 @@ fn service_result(result: Result<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_regular_install_fences_block_bundled_cli() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("fence");
+        assert!(!trusted_install_fence(&path, 0)?);
+        std::os::unix::fs::symlink(std::env::current_exe()?, &path)?;
+        assert!(!trusted_install_fence(&path, 0)?);
+        std::fs::remove_file(&path)?;
+        std::fs::write(&path, [])?;
+        assert!(trusted_install_fence(&path, 0)?);
+        assert!(!trusted_install_fence(root.path(), 0)?);
+        Ok(())
+    }
 
     #[test]
     fn automatic_naming_opt_out_is_explicit_for_both_script_entries() {

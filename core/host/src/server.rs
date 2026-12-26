@@ -1019,6 +1019,12 @@ async fn run_local_mode_inner(
     );
     discovery_guard.publish(&host.identity)?;
     host.settle_update_start(transition.as_ref())?;
+    if controlled {
+        ensure!(
+            !areal_local_service::inventory::load(&host.home)?.latched(),
+            "upgrade handoff not consumed"
+        );
+    }
     host.refresh_update_stop_reservation();
     let active_stop_id = host
         .stop

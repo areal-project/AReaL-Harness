@@ -53,7 +53,8 @@ async function fixture(
   await start();
   t.after(exit);
   await save(join(hostHome, "host/identity.json"), hostId);
-  await save(join(hostHome, "host.lock"), {});
+  // 此对端模拟未启用清单的旧 Host；非空锁是 V2 清单已发布的持久标记。
+  await writeFile(join(hostHome, "host.lock"), "", { mode: 0o600 });
   const prove = async (generation) => {
     await save(join(hostHome, "host/service-run.json"), {
       active: false,
