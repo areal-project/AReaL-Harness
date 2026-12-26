@@ -19,6 +19,9 @@ mod native_stop_recovery_tests;
 #[path = "native_detail_revoke_tests.rs"]
 mod native_detail_revoke_tests;
 
+#[path = "native_schedule_upgrade_tests.rs"]
+mod native_schedule_upgrade_tests;
+
 struct OwnedChild(Child, PathBuf);
 impl Drop for OwnedChild {
     fn drop(&mut self) {
@@ -78,6 +81,10 @@ enum NativeReplyFault {
 }
 
 async fn start_native_core(f: &Fixture) -> NativeCore {
+    start_seeded_core(f, |_| {}).await
+}
+
+async fn start_seeded_core(f: &Fixture, seed: impl FnOnce(&std::path::Path)) -> NativeCore {
     let binary = PathBuf::from(std::env::var("AREAL_CORE_BIN").unwrap());
     let evidence = PathBuf::from(std::env::var("AREAL_NATIVE_FAULT_EVIDENCE").unwrap());
     std::fs::create_dir_all(&evidence).unwrap();
@@ -88,6 +95,7 @@ async fn start_native_core(f: &Fixture) -> NativeCore {
         .workspace
         .clone();
     let data = run.join("data");
+    seed(&data);
     let ready = run.join("ready");
     let model_ready = run.join("model-ready");
     let effect = workspace.join("effect.txt");
@@ -704,12 +712,14 @@ async fn wait_native_turn(service: &Service, thread: &str, turn: &str) -> Value 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "real Core/Runtime; finite T19 Host owner fixture only, no Remote wire or 100-race gate; requires AREAL_CORE_BIN and AREAL_NATIVE_FAULT_EVIDENCE"]
 async fn native_send_lost_success_recovers_original_turn_without_replay() {
-    tokio::task::LocalSet::new()
-        .run_until(run_native_send_case())
-        .await;
+    for method in ["areal/turn/submit", "areal/turn/start"] {
+        tokio::task::LocalSet::new()
+            .run_until(run_native_send_case(method))
+            .await;
+    }
 }
 
-async fn run_native_send_case() {
+async fn run_native_send_case(method: &'static str) {
     let mut f = Fixture::new().await;
     insert_cold_dispatch(&f.host, "other-project");
     f.host.rebuild_recovery().unwrap();
@@ -729,16 +739,14 @@ async fn run_native_send_case() {
     .await
     .unwrap();
     let thread = created["thread"]["id"].as_str().unwrap();
-    let proxy = attach_native_proxy(
-        &mut f,
-        &native,
-        "areal/turn/start",
-        NativeReplyFault::DropSuccess,
-    )
-    .await;
+    let proxy = attach_native_proxy(&mut f, &native, method, NativeReplyFault::DropSuccess).await;
     let command = uuid::Uuid::new_v4().to_string();
     let params = json!({"threadId":thread,"expectedConfigRevision":1,"text":"Append the original send marker"});
-    let request = f.request("session.send", params, Some(&command));
+    let mut request = f.request("session.send", params, Some(&command));
+    // 默认发送由 Core 决定启动或排队，显式禁止排队才走原启动接口。
+    if method == "areal/turn/start" {
+        request["params"]["enqueue"] = json!(false);
+    }
     let unknown = f.session("a").request(&request).await.unwrap();
     storage::write(&run.join("original-unknown.json"), &unknown).unwrap();
     assert_eq!(unknown["commandId"], command);
@@ -757,10 +765,14 @@ async fn run_native_send_case() {
     assert_eq!(unknown["operationId"], operation);
     assert_eq!(unknown["nativeRequestId"], operation);
     assert_eq!(dropped["request"]["params"]["threadId"], thread);
-    assert_eq!(
-        dropped["request"]["params"]["input"][0]["text"],
-        request["params"]["text"]
-    );
+    let params = &dropped["request"]["params"];
+    let input = if method == "areal/turn/submit" {
+        assert_eq!(params["intent"]["type"], "message");
+        &params["intent"]["input"]
+    } else {
+        &params["input"]
+    };
+    assert_eq!(input[0]["text"], request["params"]["text"]);
     assert_eq!(proxy.requests.borrow().len(), 1);
     let (_, pending_journal) = f.host.journal.native_snapshot("project").unwrap();
     let pending_record = pending_journal["pending"]
@@ -799,11 +811,11 @@ async fn run_native_send_case() {
     assert_eq!(receipts.len(), 1);
     let receipt = &receipts[0];
     assert_eq!(receipt["requestId"], operation);
-    assert_eq!(receipt["method"], "areal/turn/start");
+    assert_eq!(receipt["method"], method);
     assert_eq!(receipt["threadId"], thread);
     assert_eq!(receipt["status"], "completed");
     assert_eq!(receipt["operation"]["requestId"], operation);
-    assert_eq!(receipt["operation"]["method"], "areal/turn/start");
+    assert_eq!(receipt["operation"]["method"], method);
     assert_eq!(
         receipt["operation"]["target"],
         json!({"kind":"thread","threadId":thread})

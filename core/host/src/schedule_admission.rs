@@ -520,6 +520,14 @@ async fn catalog<R: AdmissionRpc>(
     project: &AdmissionProject,
     session: &str,
 ) -> Result<Vec<Task>> {
+    scan_catalog(rpc, project, Some(session)).await
+}
+
+async fn scan_catalog<R: AdmissionRpc>(
+    rpc: &R,
+    project: &AdmissionProject,
+    schedule_author: Option<&str>,
+) -> Result<Vec<Task>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Page {
@@ -527,7 +535,7 @@ async fn catalog<R: AdmissionRpc>(
         next_cursor: Option<String>,
         has_more: Option<bool>,
     }
-    let schedule = if session.starts_with("schedule:") {
+    let schedule = if schedule_author.is_some_and(|id| id.starts_with("schedule:")) {
         reservation(project)?
     } else {
         None
@@ -566,6 +574,11 @@ async fn catalog<R: AdmissionRpc>(
                 reject("任务目录包含无法核对的执行身份")
             );
             previous = Some(task.id.clone());
+            // 普通写入仍核对整页身份和游标。切换后 Core 只保留定时任务历史，
+            // 只有独占目录与 Scratch 的原作者核验需要检查任务家庭。
+            let Some(session) = schedule_author else {
+                continue;
+            };
             if task.mode != TaskMode::Scheduled {
                 continue;
             }
@@ -1035,7 +1048,7 @@ async fn directory_admission_inner<R: AdmissionRpc>(
     let checkout_peers = checkout_peers(project, peers, &root, exclusive).await?;
     let check_catalogs = async || -> Result<()> {
         for owner in std::iter::once(project).chain(checkout_peers.iter().copied()) {
-            catalog(rpc, owner, session).await?;
+            scan_catalog(rpc, owner, exclusive.then_some(session)).await?;
         }
         Ok(())
     };
@@ -1524,16 +1537,18 @@ async fn scheduled_command<R: AdmissionRpc>(
         if coordinators.is_empty() {
             return Ok(false);
         }
-        let candidates = catalog(rpc, project, session)
+        let candidates = scan_catalog(rpc, project, None)
             .await?
             .into_iter()
             .filter(|task| {
                 task.mode == TaskMode::Scheduled
                     && task.source_thread_id.is_some()
                     && task.runs.iter().any(|run| {
-                        run.thread_id
-                            .as_ref()
-                            .is_some_and(|id| coordinators.contains(id.as_str()))
+                        !run.status.terminal()
+                            && run
+                                .thread_id
+                                .as_ref()
+                                .is_some_and(|id| coordinators.contains(id.as_str()))
                     })
             })
             .collect::<Vec<_>>();

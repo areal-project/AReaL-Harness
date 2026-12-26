@@ -59,12 +59,14 @@ fn outcome_directory_permissions_restore_during_panic() {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "real Core/Runtime; finite T22 Host owner fixture only, pending projection is not a wire receipt; requires AREAL_CORE_BIN and AREAL_NATIVE_FAULT_EVIDENCE"]
 async fn native_outcome_write_denied_preserves_original_pending_and_recovers() {
-    tokio::task::LocalSet::new()
-        .run_until(run_native_outcome_case())
-        .await;
+    for method in ["areal/turn/submit", "areal/turn/start"] {
+        tokio::task::LocalSet::new()
+            .run_until(run_native_outcome_case(method))
+            .await;
+    }
 }
 
-async fn run_native_outcome_case() {
+async fn run_native_outcome_case(method: &'static str) {
     let mut f = Fixture::new().await;
     (f.close)();
     f.server.abort();
@@ -89,18 +91,22 @@ async fn run_native_outcome_case() {
     let proxy = attach_native_proxy(
         &mut f,
         &native,
-        "areal/turn/start",
+        method,
         NativeReplyFault::DenyOutcomeWrite(records.clone()),
     )
     .await;
     let command = uuid::Uuid::new_v4().to_string();
-    let request = f.request(
+    let mut request = f.request(
         "session.send",
         json!({
             "threadId":thread,"expectedConfigRevision":1,"text":"Append original outcome marker"
         }),
         Some(&command),
     );
+    // 默认发送由 Core 决定启动或排队，显式禁止排队才走原启动接口。
+    if method == "areal/turn/start" {
+        request["params"]["enqueue"] = json!(false);
+    }
     let error = f.session("a").request(&request).await.unwrap_err();
     let cause = error
         .downcast_ref::<std::io::Error>()
@@ -178,7 +184,7 @@ async fn run_native_outcome_case() {
     assert_eq!(receipts.len(), 1);
     let receipt = &receipts[0];
     assert_eq!(receipt["requestId"], operation);
-    assert_eq!(receipt["method"], "areal/turn/start");
+    assert_eq!(receipt["method"], method);
     assert_eq!(receipt["digest"], pending["nativeDigest"]);
     assert_eq!(
         receipt["identity"],
