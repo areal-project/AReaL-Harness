@@ -72,7 +72,11 @@ pub async fn execute(home: &Path, request: Request) -> Value {
             let code = match error {
                 Err(_) => "TIMEOUT",
                 Ok(Err(ref e)) => {
-                    if let Some(e) = e.downcast_ref::<wire::Error>() {
+                    if e.chain()
+                        .any(|cause| cause.to_string() == "inventoryUnverifiable")
+                    {
+                        "inventoryUnverifiable"
+                    } else if let Some(e) = e.downcast_ref::<wire::Error>() {
                         e.code
                     } else if let Some(e) = e.downcast_ref::<crate::client::RemoteError>() {
                         &e.code
@@ -191,6 +195,11 @@ async fn run(
         }
         storage::canonical_pending(raw)?
     };
+    if !matches!(request.command, Command::Status)
+        && areal_local_service::inventory::tracked(&home)?
+    {
+        areal_local_service::inventory::load(&home)?;
+    }
     let host = home.join("host");
     if host.try_exists()? {
         storage::check_private_dir(&host)?;
@@ -203,7 +212,8 @@ async fn run(
             *online = Some(status(&home, live.as_ref()).await?);
         }
     }
-    let import = request.profile.as_ref().filter(|p| {
+    let tracked = areal_local_service::inventory::tracked(&home)?;
+    let import = request.profile.as_ref().filter(|_| !tracked).filter(|p| {
         !matches!(p.join("host-intents.json").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     });
     if !plain && !host.try_exists()? && !ensure {
@@ -227,7 +237,9 @@ async fn run(
             }
     );
     let mut writer = None;
-    if (!plain && import.is_some()) || !read_only {
+    // 旧 Host 的 ensure 仍需归档已核实的待决引用。V2 只按显式请求编号查询。
+    let retire_pending = ensure && !tracked && host.join("lifecycle.json").try_exists()?;
+    if (!plain && import.is_some()) || (!read_only && (!ensure || retire_pending)) {
         let lock = Writer::acquire(&home).await?;
         if let Some(profile) = import {
             lock.import(profile)?;
@@ -363,6 +375,32 @@ async fn run(
         {
             result["readiness"] = json!("blocked");
             return Ok(result);
+        }
+        // 原 ID 的未知结论仍可查询；只有已认证后继持有同一份完整清单时才允许新的停机。
+        if requested.is_none()
+            && result["settled"] != true
+            && item.update.is_none()
+            && item.intent != Intent::QuitInterface
+            && matches!(
+                request.command,
+                Command::Settle {
+                    intent: Intent::StopHost | Intent::PrepareInstall,
+                    ..
+                }
+            )
+            && let Some(next) = &live
+            && next.client.identity().generation != item.target_generation.to_string()
+            && item.same_host(next)
+            && let Some(original) = result["receipt"].as_object()
+            && original.get("projects").is_some_and(Value::is_array)
+            && areal_local_service::inventory::tracked(&home)?
+        {
+            let inv = areal_local_service::inventory::load(&home)?;
+            let _held = inv.hold_all(&home)?;
+            if let Some(lock) = &writer {
+                lock.retire(item)?;
+            }
+            continue;
         }
         if result["settled"] == true
             && let Some(lock) = &writer
@@ -696,7 +734,13 @@ fn offline_lock(home: &Path) -> Result<Option<std::fs::File>> {
 
 fn offline_probe(home: &Path, unconfirmed: bool) -> Result<Value> {
     match offline_lock(home) {
-        Ok(_) => Ok(absent_status(unconfirmed)),
+        Ok(_lock) => {
+            if areal_local_service::inventory::tracked(home)? {
+                let inv = areal_local_service::inventory::load(home)?;
+                let _fences = inv.hold_all(home)?;
+            }
+            Ok(absent_status(unconfirmed))
+        }
         Err(e) if would_block(&e) => Ok(busy_status()),
         Err(e) => Err(e),
     }
@@ -713,7 +757,12 @@ fn absent_status(unconfirmed: bool) -> Value {
 
 async fn status(home: &Path, live: Option<&Live>) -> Result<Value> {
     if let Some(live) = live {
-        let mut status: Value = live.client.call("host.status", json!({})).await?;
+        let mut status: Value = live
+            .client
+            .clone()
+            .with_lifecycle_v2()
+            .call("host.status", json!({}))
+            .await?;
         let id = live.client.identity();
         ensure!(
             status["hostId"] == id.host_id && status["generation"] == id.generation,

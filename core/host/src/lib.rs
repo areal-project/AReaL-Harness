@@ -44,13 +44,14 @@ mod schedule_admission;
 mod schedule_resources;
 pub mod schedule_store;
 mod server;
+pub use server::lifecycle_v2::offline::{offline_status, repair};
 mod service;
 mod service_run;
 mod shell;
 mod staged_runtime;
 pub use staged_runtime::{
-    StageLaunch, prepare_staged_runtime, runtime_gc_preview, stage_host_launch, stage_update,
-    verify_runtime,
+    StageLaunch, prepare_staged_runtime, runtime_gc_preview, seal_host_runtime, stage_host_launch,
+    stage_update, verify_runtime,
 };
 mod subscription;
 mod vault;
@@ -63,6 +64,7 @@ pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use server::updates::handoff::capture_upgrade_handoff;
 pub use server::updates::recover_pointer;
 pub use server::{
     HostExit, RunOptions, completed_stop, run, run_desktop, run_managed, settled_refusal,
@@ -277,6 +279,7 @@ pub fn operation_offline(
         }
         let snapshot = if record["receipt"]["method"] == "host.stop"
             && !record["receipt"]["projects"].is_array()
+            && !areal_local_service::inventory::tracked(home)?
         {
             areal_local_service::storage::read_optional(&home.join("host/stop.json"))?
         } else {

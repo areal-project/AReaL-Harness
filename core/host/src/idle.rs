@@ -9,38 +9,23 @@ pub(super) struct Release {
     expected_generation: String,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ReleasePolicy {
-    generation: String,
-    stop_request_id: String,
-}
-
 impl Host {
     pub(super) fn has_external_clients(&self) -> bool {
         !self.clients.borrow().is_empty()
     }
     pub(super) fn retain_for_gui(&self) -> Result<()> {
-        let path = self.home.join("host/release.json");
-        if storage::read_optional::<ReleasePolicy>(&path)?
-            .is_some_and(|policy| policy.generation == self.identity.generation)
-        {
-            std::fs::remove_file(path)?;
-        }
+        self.stop_admission.release.borrow_mut().take();
         Ok(())
     }
     pub(super) fn release_when_unused(&self, input: Release) -> Result<Value> {
         self.generation(&input.expected_generation)?;
         self.admission()?;
+        self.inventory()?;
         let (digest, _) = self.accepted(&input.request_id, "host.release", &input, "")?;
-        let path = self.home.join("host/release.json");
-        let policy = storage::read_optional::<ReleasePolicy>(&path)?
-            .filter(|policy| policy.generation == self.identity.generation)
-            .unwrap_or_else(|| ReleasePolicy {
-                generation: self.identity.generation.clone(),
-                stop_request_id: uuid::Uuid::new_v4().to_string(),
-            });
-        storage::write(&path, &policy)?;
+        self.stop_admission
+            .release
+            .borrow_mut()
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
         self.save(&input.request_id, &digest, &json!({"version":VERSION,"requestId":input.request_id,"method":"host.release","hostId":self.identity.host_id,"generation":self.identity.generation,"state":"completed"}))?;
         self.changed();
         Ok(
@@ -92,17 +77,16 @@ fn transient_release_delay(retry: u32) -> Duration {
 }
 
 async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
-    let path = host.home.join("host/release.json");
-    let Some(mut policy) = storage::read_optional::<ReleasePolicy>(&path)? else {
+    let Some(mut request_id) = host.stop_admission.release.borrow().clone() else {
         return Ok("unarmed");
     };
     if host.stop_admission.app_run_id.is_some() {
         return Ok("desktopOwner");
     }
-    if policy.generation != host.identity.generation || host.has_external_clients() {
+    if host.has_external_clients() {
         return Ok("externalClients");
     }
-    if let Some(receipt) = host.reconcile(&policy.stop_request_id).await? {
+    if let Some(receipt) = host.reconcile(&request_id).await? {
         if receipt["state"] == "completed" {
             host.exit.notify_one();
             return Ok("stopped");
@@ -110,8 +94,12 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
         if !settled_refusal(&receipt) {
             return Ok("originalStopPending");
         }
-        policy.stop_request_id = uuid::Uuid::new_v4().to_string();
-        storage::write(&path, &policy)?;
+        let mut release = host.stop_admission.release.borrow_mut();
+        if release.as_ref() != Some(&request_id) {
+            return Ok("policyWithdrawn");
+        }
+        request_id = uuid::Uuid::new_v4().to_string();
+        *release = Some(request_id.clone());
     }
     host.admission()?;
     let epoch = *host.changes.borrow();
@@ -131,13 +119,11 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     host.admission()?;
     let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
     storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
+    host.inventory()?;
     if seq != host.schedules.store.borrow().demand()?.0
         || epoch != *host.changes.borrow()
         || host.has_external_clients()
-        || storage::read_optional::<ReleasePolicy>(&path)?.is_none_or(|current| {
-            current.generation != policy.generation
-                || current.stop_request_id != policy.stop_request_id
-        })
+        || host.stop_admission.release.borrow().as_ref() != Some(&request_id)
     {
         return Ok("policyWithdrawn");
     }
@@ -148,7 +134,7 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     let receipt = host
         .stop_host_locked(
             Stop {
-                request_id: policy.stop_request_id,
+                request_id,
                 expected_generation: host.identity.generation.clone(),
                 strategy: StopStrategy::IfIdle,
                 suppress_scheduling: false,
@@ -192,7 +178,10 @@ fn background_demand(host: &Host) -> Result<Option<&'static str>> {
         || host.browsers().blocks_idle_stop()
         || host.bots.in_flight_commands() > 0
         || host.schedules.has_unsettled_work()
-        || updates::unsettled_update(&host.home)?
+        || !matches!(
+            host.reserved_update_stop()?,
+            updates::UpdateStopReservation::None
+        )
     {
         return Ok(Some("backgroundConnectionOrService"));
     }
@@ -254,11 +243,8 @@ pub(super) async fn run(host: Rc<Host>) {
             _ = interval.tick() => false,
             _ = changes.changed() => true,
         };
-        let release = storage::read_optional::<ReleasePolicy>(&host.home.join("host/release.json"))
-            .ok()
-            .flatten()
-            .is_some_and(|policy| policy.generation == host.identity.generation)
-            && !host.has_external_clients();
+        let release =
+            host.stop_admission.release.borrow().is_some() && !host.has_external_clients();
         if changed && !release {
             continue;
         }

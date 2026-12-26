@@ -102,6 +102,16 @@ impl TrustedCommand {
         Self::new(binary, &[lifetime_fd], Supervision::Persistent)
     }
 
+    pub(crate) fn service_host(
+        binary: &Path,
+        lease: RawFd,
+        lifetime: Option<RawFd>,
+    ) -> io::Result<Self> {
+        let mut fds = vec![lease];
+        fds.extend(lifetime);
+        Self::new(binary, &fds, Supervision::Persistent)
+    }
+
     /// 受监督进程仅继承调用方明确指定的租约或生命周期描述符。
     pub fn supervised(binary: &Path, inherited: &[RawFd]) -> io::Result<Self> {
         Self::new(binary, inherited, Supervision::Supervised)

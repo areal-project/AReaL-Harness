@@ -372,7 +372,8 @@ async fn offline_damaged_history_stays_unknown_without_import_or_absence() -> Re
 }
 
 #[tokio::test]
-async fn plain_status_authenticates_before_history_and_never_admits_on_damage() -> Result<()> {
+async fn tracked_status_ignores_obsolete_ledgers_but_never_settles_damaged_requests() -> Result<()>
+{
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir()?;
@@ -401,85 +402,62 @@ async fn plain_status_authenticates_before_history_and_never_admits_on_damage() 
             let profile = root.path().to_owned();
             let id = Uuid::new_v4();
             let probe = || status(Some(profile.clone()));
-            for (path, source) in [
-                (profile.join("host-intents.json"), "desktopIntents"),
-                (home.join("host/lifecycle.json"), "pending"),
+            for path in [
+                profile.join("host-intents.json"),
+                home.join("host/lifecycle.json"),
+                home.join("host/stop.json"),
+                home.join("host/release.json"),
             ] {
                 storage::write_bytes(&path, b"{")?;
                 let view = execute(&home, probe()).await;
-                ensure!(
-                    view["live"] == true,
-                    "authenticated Host missing from {view}"
-                );
                 assert_eq!(view["generation"], client.identity().generation);
-                assert_eq!(view["hostId"], client.identity().host_id);
-                assert_eq!(view["warnings"][0]["source"], source);
-                assert_eq!(view["settled"], false);
-                assert_eq!(view["outcome"], "UNKNOWN");
-                assert!(!home.join("host/lifecycle.lock").exists());
-                for request in [
-                    Request {
-                        request_id: Some(id),
-                        ..probe()
-                    },
+                assert_eq!(view["live"], true);
+                let result = execute(
+                    &home,
                     Request {
                         command: Command::Ensure {
-                            attach_only: false,
+                            attach_only: true,
                             automatic: false,
                         },
                         ..probe()
                     },
+                )
+                .await;
+                assert_eq!(result["outcome"], "attached", "{result}");
+                let result = execute(
+                    &home,
                     Request {
-                        command: Command::Settle {
-                            intent: Intent::StopHost,
-                            strategy: StopStrategy::IfIdle,
-                            check_only: false,
-                            verify_runtime: false,
-                        },
+                        request_id: Some(id),
                         ..probe()
                     },
-                    Request {
-                        command: install_probe().command,
-                        ..probe()
-                    },
-                ] {
-                    let result = execute(&home, request).await;
-                    assert_eq!(result["outcome"], "UNKNOWN", "{result}");
-                    assert_ne!(result["readiness"], "offline");
-                    assert_ne!(result["live"], true);
-                }
-                assert_eq!(std::fs::read(&path)?, b"{");
-                std::fs::remove_file(path)?;
-                if home.join("host/lifecycle.lock").exists() {
-                    std::fs::remove_file(home.join("host/lifecycle.lock"))?;
-                }
+                )
+                .await;
+                assert_eq!(result["outcome"], "UNKNOWN");
+                assert_eq!(std::fs::read(path)?, b"{");
+                assert!(!home.join("host/lifecycle.lock").exists());
             }
             let mut item = anchor(&home);
             item.target_host_id = client.identity().host_id.parse()?;
             item.target_generation = client.identity().generation.parse()?;
             let writer = Writer::acquire(&home).await?;
             writer.save(std::slice::from_ref(&item))?;
-            let missing = execute(&home, probe()).await;
-            assert_eq!(missing["warnings"][0]["source"], "receipt");
-            assert_eq!(missing["requestId"], json!(item.request_id));
-            assert_eq!(missing["live"], true);
-            writer.remember(&item)?;
-            let previous = home.join(format!("host/lifecycle/{}.json", item.request_id));
-            storage::write_bytes(&previous, b"{")?;
-            let damaged = execute(&home, probe()).await;
-            assert_eq!(damaged["warnings"][0]["source"], "previous");
-            assert_eq!(damaged["settled"], false);
-            assert_eq!(damaged["generation"], client.identity().generation);
-            let explicit = execute(
-                &home,
-                Request {
-                    request_id: Some(item.request_id),
-                    ..probe()
-                },
-            )
-            .await;
-            assert_eq!(explicit["outcome"], "UNKNOWN");
-            assert_ne!(explicit["live"], true);
+            assert!(writer.save(std::slice::from_ref(&item)).is_err());
+            let previous = home.join(format!("host/requests/{}.json", item.request_id));
+            for damaged in [false, true] {
+                if damaged {
+                    storage::write_bytes(&previous, b"{")?;
+                }
+                let result = execute(
+                    &home,
+                    Request {
+                        request_id: Some(item.request_id),
+                        ..probe()
+                    },
+                )
+                .await;
+                assert_eq!(result["outcome"], "UNKNOWN");
+                assert_ne!(result["settled"], true);
+            }
             task.abort();
             assert!(matches!(task.await, Err(e) if e.is_cancelled()));
             Ok(())

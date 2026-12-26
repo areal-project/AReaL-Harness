@@ -72,11 +72,8 @@ impl Authority {
             let stat = path.metadata().ok()?;
             Some((path, stat.dev(), stat.ino()))
         });
-        let build = executable.as_ref().and_then(|(path, _, _)| {
-            let resources = path
-                .ancestors()
-                .find(|p| p.ends_with("Contents/Resources"))?;
-            let path = resources.join("desktop-build.json");
+        let build = crate::staged_runtime::resources().and_then(|resources| {
+            let path = resources.join("host-build.json");
             let identity = std::fs::read(&path).ok()?;
             Some((path, identity))
         });

@@ -120,6 +120,8 @@ use tokio::{
 
 #[path = "activation_recovery.rs"]
 mod activation_recovery;
+#[path = "lifecycle_v2/mod.rs"]
+pub(crate) mod lifecycle_v2;
 #[path = "recovery_index.rs"]
 mod recovery_index;
 #[path = "retirement.rs"]
@@ -323,6 +325,10 @@ struct Slot {
 }
 #[derive(Default)]
 struct StopAdmission {
+    release: RefCell<Option<String>>,
+    inventory_required: bool,
+    fences: RefCell<Vec<std::fs::File>>,
+    degraded: RefCell<Vec<String>>,
     managed: bool,
     stopping: Cell<bool>,
     exiting: Cell<bool>,
@@ -685,13 +691,24 @@ async fn run_local_mode_inner(
         "host.log"
     });
     let _ = storage::rotate_attached_stdio_log(&active_log_path, 2 * 1024 * 1024, 3);
-    let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await? else {
-        return Ok(HostExit::AlreadyRunning);
+    let (lock, transition) = match updates::handoff::inherit(&home, managed)? {
+        Some((lock, transition)) => (lock, Some(transition)),
+        None => {
+            let Some(lock) = crate::service_run::acquire_host_lock(&home, wait_for_lock).await?
+            else {
+                return Ok(HostExit::AlreadyRunning);
+            };
+            (lock, None)
+        }
     };
+    lifecycle_v2::check_home(&home).context("inventoryUnverifiable")?;
     let lock = Arc::new(lock);
     crate::workbench_cutover::activate(&home, &lock)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
-    let controlled = crate::staged_runtime::activate(&home, managed)?;
+    let controlled = transition.is_some();
+    if !controlled {
+        crate::staged_runtime::activate(&home, managed, &lock)?;
+    }
     let directory = home.join("host");
     storage::private_dir(&directory)?;
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
@@ -780,9 +797,26 @@ async fn run_local_mode_inner(
             true,
         );
     }
+    let importing = !areal_local_service::inventory::tracked(&home)?;
+    // 首次导入时把旧版仅保存在指针中的子目标合并到原操作，之后只查原操作。
+    if importing
+        && let Ok(Some(snapshot)) = storage::read_optional::<Value>(&directory.join("stop.json"))
+        && valid_stop_pointer(&snapshot)
+        && let Some(id) = snapshot["requestId"].as_str()
+    {
+        let path = wire::operation_path(&home, id);
+        if let Ok(mut record) = storage::read::<Operation>(&path)
+            && record.receipt["method"] == "host.stop"
+            && !record.receipt["projects"].is_array()
+        {
+            record.receipt = crate::restore_host_stop(record.receipt, Some(snapshot));
+            storage::write(&path, &record)?;
+        }
+    }
+    lifecycle_v2::bootstrap(&home, &slots).context("inventoryUnverifiable")?;
     let journal = crate::journal::Journal::new(&home)?;
     let remote = crate::remote_state::RemoteState::new(&home);
-    let stop: Option<Value> = if desktop.is_some() {
+    let stop: Option<Value> = if !importing || desktop.is_some() {
         // 桌面端显式启动的新一代强绑定 Host 已取得 host.lock，不继承上一代遗留的未结算 stop.json；
         // 各项目写入排他由各自 start.lock / service.lock / owner.lock 与 Runtime 租约独立守卫，
         // 历史停止回执仍保留在 host/operations/ 中供诊断查询。
@@ -823,6 +857,7 @@ async fn run_local_mode_inner(
         recovery: recovery_index::Recovery::new(&lock),
         host_stop_gate: Mutex::new(()),
         stop_admission: StopAdmission {
+            inventory_required: true,
             managed,
             app_run_id: desktop.map(|d| d.app_run_id.to_string()),
             ..Default::default()
@@ -865,7 +900,14 @@ async fn run_local_mode_inner(
                 if stale {
                     // receipt 可能从指针恢复了原操作缺少的目标。先持久化，再解除引用。
                     host.write_operation(&request_id, &record)?;
-                    std::fs::remove_file(directory.join("stop.json"))?;
+                    areal_local_service::inventory::change(
+                        &host.home,
+                        |v| {
+                            v.set_stop(&Value::Null);
+                            Ok(())
+                        },
+                        || Ok(std::fs::remove_file(directory.join("stop.json"))?),
+                    )?;
                     host.stop.borrow_mut().take();
                     // 此后仅结算历史目标，不重放停止，也不写回当前代的指针。
                     if host.reconcile(&request_id).await.is_err() {
@@ -893,6 +935,7 @@ async fn run_local_mode_inner(
     }
     let registrations = host.registrations();
     host.import_schedules(&registrations)?;
+    host.isolate_deleted()?;
     plugins::import(&host, &registrations);
     // 先恢复待生效的调度意图和中断的启动；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
     let startup_operations = match storage::json_records(&directory.join("operations"), true) {
@@ -952,9 +995,11 @@ async fn run_local_mode_inner(
     let restoring_subscriptions = host.restore_subscriptions();
     tokio::pin!(restoring_subscriptions);
     let mut restoring = true;
+    lifecycle_v2::isolate_endpoint(&host)?;
     let mut loopback = loopback::bind(
         host.clone(),
-        std::env::var_os("AREAL_HOST_WEBSOCKET").is_none_or(|value| value != "0"),
+        std::env::var_os("AREAL_HOST_WEBSOCKET").is_none_or(|value| value != "0")
+            && lifecycle_v2::browser_available(&host),
     )
     .await?;
     if let Some(owner) = desktop {
@@ -974,7 +1019,13 @@ async fn run_local_mode_inner(
         &lock,
         &host.token,
     )?)?;
-    host.settle_update_start()?;
+    host.settle_update_start(transition.as_ref())?;
+    if controlled {
+        ensure!(
+            !areal_local_service::inventory::load(&host.home)?.latched(),
+            "upgrade handoff not consumed"
+        );
+    }
     host.refresh_update_stop_reservation();
     let active_stop_id = host
         .stop
@@ -983,7 +1034,11 @@ async fn run_local_mode_inner(
         .and_then(|receipt| receipt["requestId"].as_str())
         .map(str::to_owned);
     prune_expired_operations(&host.home, active_stop_id.as_deref())?;
-    if host.rebuild_recovery().is_err() {
+    if host
+        .rebuild_recovery()
+        .and_then(|()| host.check_foreign_stops())
+        .is_err()
+    {
         crate::fault_events::record_and_log(
             "operationReceiptCorrupt",
             "host.startup",
@@ -1001,9 +1056,9 @@ async fn run_local_mode_inner(
     let idle = Box::pin(idle::run(host.clone()));
     let release = Box::pin(idle::release_unused(host.clone()));
     let read_models = Box::pin(shell_subscription::run(host.clone()));
-    let discovery = crate::service_run::until_discovery_lost(&host.home, &host.identity.generation);
+
     tokio::pin!(scheduler, connections, gateway);
-    tokio::pin!(subscriptions, power, discovery, idle, release, read_models);
+    tokio::pin!(subscriptions, power, idle, release, read_models);
     let mut last_accept_error: Option<std::time::Instant> = None;
     let mut log_rotation_tick = tokio::time::interval(Duration::from_secs(60));
     log_rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1015,14 +1070,13 @@ async fn run_local_mode_inner(
     };
     tokio::pin!(owner_closed);
     let mut owner_cleanup = Ok(());
-    let orphaned = loop {
+    loop {
         tokio::select! {
-            _=host.exit.notified()=>break false,
+            _=host.exit.notified()=>break,
             _=&mut owner_closed => {
                 owner_cleanup = tokio::time::timeout(Duration::from_secs(30), Box::pin(host.stop_after_owner_exit())).await.context("desktop owner cleanup timed out").and_then(|result| result);
-                break false;
+                break;
             },
-            _=&mut discovery=>break true,
             _=log_rotation_tick.tick()=> {
                 let log_path = active_log_path.clone();
                 tokio::task::spawn_blocking(move || {
@@ -1074,7 +1128,7 @@ async fn run_local_mode_inner(
                 }
             }
         }
-    };
+    }
     host.stop_admission.exiting.set(true);
     discovery_guard.disarm();
     drop(loopback);
@@ -1094,10 +1148,7 @@ async fn run_local_mode_inner(
     }
     // 系统凭据调用可能仍在等待用户；不能先释放 Host 锁而允许第二写者启动。
     host.registry.vault.close().await;
-    if orphaned {
-        let _ = discovery_guard.cleanup();
-        return Ok(HostExit::Stopped);
-    }
+
     discovery_guard.cleanup()?;
     owner_cleanup?;
     crate::service_run::ServiceRun::finish(
@@ -1110,6 +1161,7 @@ async fn run_local_mode_inner(
     if desktop.is_none() {
         host.exec_update(managed)?;
     }
+    host.stop_admission.fences.borrow_mut().clear();
     drop(lock);
     Ok(HostExit::Stopped)
 }
@@ -1136,7 +1188,11 @@ pub(super) fn prune_expired_operations(
         }
     }
     let stop_pointer = host_dir.join("stop.json");
-    if stop_pointer.exists() {
+    if areal_local_service::inventory::tracked(home)? {
+        if let Some(id) = areal_local_service::inventory::load(home)?.completed_stop() {
+            protected_host_ops.insert(id.to_owned());
+        }
+    } else if stop_pointer.exists() {
         match storage::read_optional::<Value>(&stop_pointer) {
             Ok(Some(stop_val)) if stop_val.is_object() => {
                 if let Some(id) = stop_val["requestId"].as_str() {
@@ -1431,6 +1487,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let nsh = hello.capabilities.iter().any(|v| v == "nativeNshDesktopV1");
     let native = hello.capabilities.iter().any(|v| v == "browserNativeV1");
     let (native_tx, mut native_rx) = tokio::sync::mpsc::channel::<Value>(8);
+    let lifecycle = hello.capabilities.iter().any(|v| v == "lifecycleV2");
     let stop_blockers = hello.capabilities.iter().any(|v| v == "stopBlockersV1");
     let diagnostics = stop_blockers && hello.capabilities.iter().any(|v| v == "stopDiagnosticsV1");
     let runtime = hello.capabilities.iter().any(|v| v == "browserRuntimeV1");
@@ -1459,6 +1516,9 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     }
     if let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("schedulesV2"));
+        if lifecycle {
+            caps.push(json!("lifecycleV2"));
+        }
     }
     if native && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("browserNativeV1"));
@@ -1667,6 +1727,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                     // 不把 ConnectionGuard 移入子任务，确保客户端断连时立即触发清理。
                     tokio::task::spawn_local(async move {
                         let result = Box::pin(owned.dispatch_concurrent_local(&method, params)).await;
+                        let result = if lifecycle { result.map(|r|owned.lifecycle_response(&method,r)) } else { result };
                         let response = match result {
                             Ok(value) => json!({"version": VERSION, "id": request_id, "result": value}),
                             Err(e) => json!({"version": VERSION, "id": request_id, "error": local_command_error(&e)}),
@@ -1689,6 +1750,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                         Ok(json!({"subscriptionId":id,"generation":host.identity.generation,"sequence":0,"state":state}))
                     }.await
                 } else {host.dispatch_connection(&request.method,request.params,&connection).await};
+                let result = if lifecycle {result.map(|v|host.lifecycle_response(&request.method,v))} else {result};
                 let result = activation_recovery::stop_projection(&request.method, stop_blockers, result);
                 let result = if diagnostics {result.and_then(|value|host.project_stop_diagnostic(&request.method,value))} else {result};
                 let response=match result {Ok(value)=>json!({"version":VERSION,"id":request.id,"result":value}),Err(e)=>json!({"version":VERSION,"id":request.id,"error":local_command_error(&e)})};
@@ -1964,6 +2026,7 @@ impl Host {
         if let Some(record) = &mut record
             && record.receipt["method"] == "host.stop"
             && !record.receipt["projects"].is_array()
+            && !areal_local_service::inventory::tracked(&self.home)?
         {
             record.receipt = crate::restore_host_stop(
                 record.receipt.clone(),
@@ -2597,6 +2660,15 @@ impl Host {
             Attachable
         };
         Ok(LocalHostStopStateResult {
+            live_phase: None,
+            operation_outcome: None,
+            blocks_lifecycle: None,
+            block_scope: None,
+            observation_generation: None,
+            outstanding_target: None,
+            lifecycle_action: None,
+            workspace_unavailable: None,
+            degraded_domains: None,
             host_id: self.identity.host_id.clone(),
             generation: self.identity.generation.clone(),
             state,
@@ -2796,7 +2868,14 @@ impl Host {
             .get(&r.project_id)
             .is_none_or(|slot| slot.registration != r)
         {
-            storage::write(&self.record_path(&r.project_id), &r)?;
+            if self.stop_admission.inventory_required {
+                areal_local_service::inventory::load(&self.home)?;
+            }
+            areal_local_service::inventory::change(
+                &self.home,
+                |inv| inv.add(&self.home, &json!(r), true, true),
+                || storage::write(&self.record_path(&r.project_id), &r),
+            )?;
             if let Some(slot) = slots.get_mut(&r.project_id) {
                 slot.registration = r.clone();
             } else {
@@ -3363,6 +3442,7 @@ impl Host {
         self.changed();
     }
     async fn ensure_inner(&self, input: &Ensure) -> Result<Value> {
+        self.inventory()?;
         if self.registry.unpublished_reserved(&input.project_id)? {
             return Err(error(
                 "migrationBlocked",
@@ -3745,7 +3825,7 @@ impl Host {
         let spec = &prepared.spec;
         // 目标和派发标记必须同一次落盘，且后续启动不能覆盖已经记录的迁移回执。
         let mark_dispatch = |restart: Option<(&Service, &str)>| -> Result<()> {
-            let mut target = json!({"serviceId":spec.service_id,"fingerprint":spec.fingerprint,"owner":self.owner(),"registration":registration,"previousService":previous,"components":spec.components});
+            let mut target = json!({"continuousLaunch":true,"serviceId":spec.service_id,"fingerprint":spec.fingerprint,"owner":self.owner(),"registration":registration,"previousService":previous,"components":spec.components});
             if let Some((service, request)) = restart {
                 ensure!(
                     previous.as_ref().is_some_and(
@@ -4136,6 +4216,11 @@ impl Host {
         intent: PendingIntent<'_>,
     ) -> Result<Option<Value>> {
         for (_, record) in self.pending_operations(project_id)? {
+            if matches!(intent, PendingIntent::HostStopLocked(..))
+                && (self.retired_global(&record) || self.retired(project_id, &record))
+            {
+                continue;
+            }
             if record.receipt["requestId"] != current
                 && let Some(targets) = record.receipt["projects"].as_array()
             {
@@ -4461,7 +4546,17 @@ impl Host {
             Err(e) => Err(e),
         };
         let receipt = match operation {
-            Ok(op) => stop_receipt(project_id, strategy, &op),
+            Ok(op)
+                if op.request_id == request_id
+                    && op.service_id == service.identity.service_id
+                    && op.generation == service.identity.generation
+                    && op.cancel == strategy.cancel() =>
+            {
+                stop_receipt(project_id, strategy, &op)
+            }
+            Ok(_) => {
+                json!({"version":VERSION,"requestId":request_id,"projectId":project_id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":strategy,"state":"admissionUnknown"})
+            }
             Err(err) if areal_local_service::is_stop_not_dispatched(&err) => {
                 json!({"version":VERSION,"requestId":request_id,"projectId":project_id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":strategy,"state":"blocked","message":format!("{err:#}")})
             }
@@ -4622,6 +4717,8 @@ impl Host {
     }
     async fn stop_host_new(&self, input: Stop) -> Result<Value> {
         self.verify_stop_coverage()?;
+        self.preflight_fences()?;
+        self.isolate_deleted()?;
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
             if let Some(blocker) = self
@@ -4741,6 +4838,9 @@ impl Host {
                 held.verify()?;
                 continue;
             }
+            if self.offline_project(&id).is_some() {
+                continue;
+            }
             let service = if path.try_exists()? {
                 Some(areal_local_service::status(&self.home, &instance).await?)
             } else {
@@ -4819,11 +4919,13 @@ impl Host {
                 },
             )?;
         }
+        self.verify_epoch()?;
         self.settle_local_relay(&mut receipt).await;
         for held in retirement_guards.locks.borrow().values() {
             held.verify()?;
         }
         receipt["state"] = json!(aggregate(&receipt));
+        drop(retirement_guards);
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         Ok(receipt)
     }
@@ -4865,7 +4967,22 @@ impl Host {
         self.write_operation(id, &operation)
     }
     fn save_host_stop(&self, id: &str, digest: &str, receipt: &Value) -> Result<()> {
-        self.save(id, digest, receipt)?;
+        self.verify_epoch()?;
+        if completed_stop(receipt) {
+            self.hold_exit()?;
+        }
+        if completed_stop(receipt) {
+            areal_local_service::inventory::change(
+                &self.home,
+                |inv| {
+                    inv.set_stop(receipt);
+                    Ok(())
+                },
+                || self.save(id, digest, receipt),
+            )?;
+        } else {
+            self.save(id, digest, receipt)?;
+        }
         self.publish_host_stop(receipt)
     }
     fn save_host_refusal(
@@ -4886,7 +5003,9 @@ impl Host {
         self.publish_host_stop(receipt)
     }
     fn publish_host_stop(&self, receipt: &Value) -> Result<()> {
-        storage::write(&self.home.join("host/stop.json"), receipt)?;
+        if !areal_local_service::inventory::tracked(&self.home)? {
+            storage::write(&self.home.join("host/stop.json"), receipt)?;
+        }
         *self.stop.borrow_mut() = (!settled_refusal(receipt)).then(|| receipt.clone());
         self.gateway.local_relay.quiesce(!settled_refusal(receipt));
         self.changed();
@@ -5063,7 +5182,12 @@ impl Host {
                             .context("missing stop request ID")?,
                     )
                     .await?;
-                    if let Some(operation) = operation.filter(|op| op.cancel == strategy.cancel()) {
+                    if let Some(operation) = operation.filter(|op| {
+                        op.cancel == strategy.cancel()
+                            && target["serviceId"] == op.service_id
+                            && target["serviceGeneration"] == op.generation
+                            && target["requestId"] == op.request_id
+                    }) {
                         target["receipt"] = stop_receipt(
                             target["projectId"]
                                 .as_str()
@@ -5116,7 +5240,15 @@ impl Host {
         ) && let Some(operation) =
             areal_local_service::operation(&self.home, instance, generation, id).await?
         {
-            let strategy = serde_json::from_value(record.receipt["strategy"].clone())?;
+            let strategy: StopStrategy =
+                serde_json::from_value(record.receipt["strategy"].clone())?;
+            ensure!(
+                operation.cancel == strategy.cancel()
+                    && operation.request_id == id
+                    && operation.service_id == instance
+                    && operation.generation == generation,
+                "stop operation tuple mismatch"
+            );
             record.receipt = stop_receipt(project, strategy, &operation);
             self.save(id, &record.digest, &record.receipt)?;
         }

@@ -71,8 +71,21 @@ pub(in crate::server::browser_service) fn configured_urls(
     )
 }
 
+pub(super) async fn desktop_network(
+    host: &crate::server::Host,
+) -> Result<crate::network::NetworkInput> {
+    let source = host.gateway.workbench.active_source();
+    let library =
+        crate::server::library_store::read_source(host, source.as_deref().unwrap_or("host"))?;
+    let environment = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    crate::network::desktop(&library["settings"], &environment).await
+}
+
 impl Install {
     pub(in crate::server) async fn from_input(
+        host: &crate::server::Host,
         params: Value,
         cancel: CancellationToken,
     ) -> Result<Self> {
@@ -83,10 +96,9 @@ impl Install {
             (raw, Media::Offline(file.into()))
         } else {
             let (url, archive) = configured_urls(params["mirror"].as_str())?;
-            let environment = std::env::vars_os()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-                .collect();
-            let network = crate::network::desktop(&serde_json::json!({}), &environment).await?;
+            let network = desktop_network(host)
+                .await
+                .inspect_err(|_| eprintln!("browser.runtime stage=network-settings"))?;
             let mut raw = Vec::new();
             let mut append = |chunk: &[u8]| {
                 ensure!(raw.len() + chunk.len() <= MAX_DESCRIPTOR, "blocked");
@@ -95,7 +107,7 @@ impl Install {
             };
             tokio::select! {
                 _=cancel.cancelled()=>anyhow::bail!("cancelled"),
-                result=download(&url,&network,&mut append,MAX_DESCRIPTOR as u64)=>result?,
+                result=download("descriptor",&url,&network,&mut append,MAX_DESCRIPTOR as u64)=>result?,
             }
             (raw, Media::Mirror(archive, network))
         };
@@ -159,7 +171,7 @@ impl Install {
                 tokio::runtime::Handle::current().block_on(async {
                     tokio::select! {
                         _=self.cancel.cancelled()=>anyhow::bail!("cancelled"),
-                        r=download(url,network,&mut append,max)=>r,
+                        r=download("archive",url,network,&mut append,max)=>r,
                     }
                 })?;
             }
@@ -173,7 +185,24 @@ impl Install {
         Ok(())
     }
 }
+fn redirected(current: &url::Url, location: &str, hops: usize) -> Result<url::Url> {
+    ensure!(hops < 5, "blocked");
+    let next = current
+        .join(location)
+        .map_err(|_| anyhow::anyhow!("blocked"))?;
+    ensure!(
+        next.scheme() == "https"
+            && next.username().is_empty()
+            && next.password().is_none()
+            && next.fragment().is_none(),
+        "blocked"
+    );
+    Ok(next)
+}
+
+// 只在已签名的浏览器介质下载路径处理跳转。绝不记录响应头、URL、错误原文或签名参数。
 async fn download(
+    stage: &'static str,
     url: &url::Url,
     network: &crate::network::NetworkInput,
     append: &mut impl FnMut(&[u8]) -> Result<()>,
@@ -182,29 +211,59 @@ async fn download(
     require_https(url)?;
     ensure!(!network.proxy_unavailable, "blocked");
     let client = crate::network::client(network).map_err(|_| anyhow::anyhow!("blocked"))?;
+    let mut hops = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(600);
     for attempt in 0..3 {
-        let mut response = match client
-            .get(url.clone())
-            .timeout(Duration::from_secs(600))
-            .send()
-            .await
-        {
-            Ok(r) if r.status() == reqwest::StatusCode::OK => r,
-            Ok(r) if !r.status().is_server_error() => anyhow::bail!("blocked"),
-            _ => {
-                tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
+        let mut next = url.clone();
+        let response = loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            ensure!(!remaining.is_zero(), "failed");
+            let Ok(r) = client.get(next.clone()).timeout(remaining).send().await else {
+                eprintln!("browser.runtime stage={stage} transport=failed attempt={attempt}");
+                break None;
+            };
+            let status = r.status();
+            if status == reqwest::StatusCode::OK {
+                break Some(r);
+            }
+            if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+                let mut values = r.headers().get_all(reqwest::header::LOCATION).iter();
+                next = values
+                    .next()
+                    .and_then(|h| h.to_str().ok())
+                    .filter(|_| values.next().is_none())
+                    .and_then(|location| redirected(&next, location, hops).ok())
+                    .context("blocked")
+                    .inspect_err(|_| {
+                        eprintln!(
+                            "browser.runtime stage={stage}-redirect status={} hops={hops}",
+                            status.as_u16()
+                        )
+                    })?;
+                hops += 1;
                 continue;
             }
+            eprintln!(
+                "browser.runtime stage={stage} status={} attempt={attempt}",
+                status.as_u16()
+            );
+            ensure!(status.is_server_error(), "blocked");
+            break None;
+        };
+        let Some(mut response) = response else {
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
+            }
+            continue;
         };
         ensure!(
             response.content_length().is_none_or(|n| n <= max),
             "blocked"
         );
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| anyhow::anyhow!("failed"))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|_| {
+            eprintln!("browser.runtime stage={stage}-body status=200");
+            anyhow::anyhow!("failed")
+        })? {
             append(&chunk)?;
         }
         return Ok(());
@@ -313,4 +372,21 @@ pub(super) fn extract(archive: &Path, dir: &Path, d: &Descriptor, fixture: bool)
     guard.detach()?;
     guard.0.clear();
     Ok(())
+}
+
+#[test]
+fn redirects_allow_signed_https_only_with_a_shared_five_hop_budget() {
+    let base = "https://example.org/asset".parse().unwrap();
+    for location in [
+        "http://other.invalid",
+        "https://a@other.invalid",
+        "//u:p@other.invalid",
+        "file:///tmp/a",
+        "/a#fragment",
+    ] {
+        assert!(redirected(&base, location, 0).is_err());
+    }
+    let location = "https://release-assets.githubusercontent.com/example?sig=fixture";
+    assert!(redirected(&base, location, 4).unwrap().query().is_some());
+    assert!(redirected(&base, location, 5).is_err());
 }

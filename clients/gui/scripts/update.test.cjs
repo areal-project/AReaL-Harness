@@ -869,3 +869,105 @@ for (const scenario of [
     assert.doesNotMatch(JSON.stringify(warnings), /private|deadbeef/);
   });
 }
+
+test("canonical bundle excludes a second profile across native submission and unknown outcome", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { spawnSync } = require("node:child_process");
+  const { installMarker } = require("../app/src/update/package-users.cjs");
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "install-race-"));
+  const bundle = path.join(root, "target.app");
+  const executable = path.join(bundle, "Contents/MacOS/product");
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  fs.writeFileSync(executable, "");
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(executable, alias);
+  const marker = installMarker(executable);
+  t.after(() => {
+    fs.rmSync(marker, { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const effects = path.join(root, "effects");
+  const second = () =>
+    spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `const {admitPackageLaunch}=require(process.argv[1]);
+     try { admitPackageLaunch(process.argv[2]); } catch { process.exit(75); }
+     require("node:fs").appendFileSync(process.argv[3], "writer\\n");`,
+        require.resolve("../app/src/update/package-users.cjs"),
+        alias,
+        effects,
+      ],
+      { env: { ...process.env, HOME: root, AREAL_GUI_USER_DATA: path.join(root, "profile2") } },
+    ).status;
+  assert.equal(second(), 0);
+  const options = {
+    bundleExecutable: executable,
+    prepareInstall: async () => ({
+      clientQuitPrepared: true,
+      packageUsersReleased: true,
+      hostStopped: false,
+      recheckPackage: async () => assert.equal(second(), 75),
+    }),
+    prepareNativeInstall: async () => assert.equal(second(), 75),
+  };
+  const { controller, updater } = fixture(options);
+  updater.quitAndInstall = () => {
+    assert.equal(second(), 75);
+    fs.appendFileSync(effects, "installer\n");
+    throw new Error("lost native response");
+  };
+  await controller.check();
+  await downloadAndRestart(controller);
+  await controller.install();
+  assert.equal(second(), 75);
+  const retry = fixture(options);
+  await retry.controller.check();
+  await downloadAndRestart(retry.controller);
+  assert.equal(retry.calls.includes("install"), false);
+  assert.deepEqual(
+    fs
+      .readFileSync(marker, "utf8")
+      .trim()
+      .split("\n")
+      .map((v) => JSON.parse(v).phase),
+    ["acquired", "submitted", "unknown"],
+  );
+  assert.equal(fs.readFileSync(effects, "utf8"), "writer\ninstaller\n");
+});
+
+test("post-fence opener aborts before native submission and releases the bundle", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { installMarker, admitPackageLaunch } = require("../app/src/update/package-users.cjs");
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "install-abort-"));
+  const executable = path.join(root, "target.app/Contents/MacOS/product");
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  fs.writeFileSync(executable, "");
+  const marker = installMarker(executable);
+  t.after(() => {
+    fs.rmSync(marker, { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const phases = [];
+  const { controller, calls } = fixture({
+    bundleExecutable: executable,
+    prepareInstall: async () => ({
+      clientQuitPrepared: true,
+      packageUsersReleased: true,
+      hostStopped: false,
+      recheckPackage: async () => {
+        phases.push(JSON.parse(fs.readFileSync(marker, "utf8").trim().split("\n").at(-1)).phase);
+        throw Object.assign(new Error("late opener"), { code: "LIFECYCLE_BLOCKED" });
+      },
+    }),
+  });
+  await controller.check();
+  await downloadAndRestart(controller);
+  assert.deepEqual(phases, ["acquired"]);
+  assert.deepEqual(calls.slice(1), ["download"]);
+  assert.equal(fs.existsSync(marker), false);
+  admitPackageLaunch(executable);
+});

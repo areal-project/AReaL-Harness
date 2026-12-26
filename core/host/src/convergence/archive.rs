@@ -42,15 +42,10 @@ fn cache(path: &Path, short: &Path) -> bool {
             && s.bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     };
+    if let Some(id) = areal_local_service::distribution::archived_runtime_digest(&parts) {
+        return digest(id);
+    }
     match parts.as_slice() {
-        ["runtime", "bundles", id, "AReaL Harness GUI.app"]
-        | [
-            "runtime",
-            "browser",
-            "darwin-arm64",
-            id,
-            "AReaL Browser Runtime.app",
-        ] => digest(id),
         ["browser", partition, "cache"]
         | [
             "browser",

@@ -24,8 +24,9 @@ use std::{
 const MIB: u64 = 1024 * 1024;
 const BUDGET: u64 = 1024 * MIB;
 const MAX_DESCRIPTOR: usize = 8 * 1024 * 1024;
-const APP: &str = "AReaL Browser Runtime.app";
-const BASE: &str = "Contents/Resources/areal-browser";
+use areal_local_service::distribution::{
+    self, BROWSER_ARCHIVE_ROOT as APP, BROWSER_ASSETS as BASE,
+};
 const DESCRIPTOR: &str = "areal-browser-runtime-v1.json";
 const RETENTION: Duration = Duration::from_secs(7 * 86400);
 
@@ -224,7 +225,10 @@ impl Store {
 
     pub fn install(&self, request: &Install, status: &Status) -> Result<()> {
         request.check()?;
-        let d = self.trust.verify(&request.descriptor, true)?;
+        let d = self
+            .trust
+            .verify(&request.descriptor, true)
+            .inspect_err(|_| eprintln!("browser.runtime stage=descriptor-verification"))?;
         status.send_modify(|s| {
             if s.phase == super::lifecycle::Phase::Draining {
                 return;
@@ -277,11 +281,14 @@ impl Store {
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(&self.root)?;
         let archive = temp.path().join(format!("runtime.{}", d.archive.format));
-        request.transfer(&archive, &d, status)?;
+        request
+            .transfer(&archive, &d, status)
+            .inspect_err(|_| eprintln!("browser.runtime stage=archive-transfer-or-digest"))?;
         let staged = temp.path().join("payload");
         create(&staged)?;
         request.check()?;
-        media::extract(&archive, &staged, &d, self.trust.testing())?;
+        media::extract(&archive, &staged, &d, self.trust.testing())
+            .inspect_err(|_| eprintln!("browser.runtime stage=archive-extraction"))?;
         let mut desc = File::options()
             .write(true)
             .create_new(true)
@@ -289,7 +296,8 @@ impl Store {
             .open(staged.join(DESCRIPTOR))?;
         desc.write_all(&request.descriptor)?;
         desc.sync_all()?;
-        self.verify(&staged)?;
+        self.verify(&staged)
+            .inspect_err(|_| eprintln!("browser.runtime stage=payload-verification"))?;
         sync(&staged)?;
         let _gate = self.gate()?;
         request.check()?;

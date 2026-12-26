@@ -18,7 +18,22 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 只有明确拒绝连接的 Unix 套接字才列入 `skippedDeadSockets`。清单的 `excludedCaches` 列出旧空间按摘要暂存的应用包和浏览器分区中可清除的缓存目录及字节数。仅在已排除的应用包内，逐段解析和最终目标都留在包内的相对符号链接按链接自身长度计数。归档数据中禁止符号链接。浏览器持久资料、运行包选择记录、未知目录和长路径空间中的文件仍逐个备份和校验。
 
-停机检查遇到同一 Host 较早代际的 `project.ensure` 派发时，仅当另一代 Host 发布的后继服务已停止，且其服务代际与派发前的 `previousService` 不同，才可按后继服务核验。须核实当前登记、启动锁、服务锁、Store 锁以及匹配的清理证明。`previousService` 缺失、损坏或仍是当前服务时，前代清理不能证明本次启动已清理。本次停止的退役审计记录 `supersededHostGeneration`，原请求保持未知。当前代未决派发仍阻断停机。
+## V2 契约变更与离线修复
+
+**已取代的跨代存活判据**。完成清单导入后，`host/stop.json`、`host/release.json`、`host/lifecycle.json`、`host/lifecycle/*`、`host/lifecycle.lock`、`host/retirements/*` 和配置目录的 `host-intents.json` 不再决定新一代准入。`cleanup.json`、`startup-cleanup.json` 和 `host/host.json` 不能证明旧代仍在执行。后者只用于发现。旧版离线封存仍执行上面的身份、复制和逐项校验。
+
+**保持的约束**。原操作只凭原回执结算，独占锁不能将未知改成成功。普通退出只清理本端。空闲回收还要在准入门内复查远期调度、Remote 和实时需求。取消工作必须有显式同意，受管停机门闩持续有效。安装包释放、本端退出和后台停止是三个独立事实。
+
+启动方持有过渡期的 `start.lock`，在派发前取得并核对 `service.lock`，将同一打开文件描述符传给项目服务和 Runtime。用户工具不继承该描述符。作者登记的 `claim.lock` 使用稳定文件上的独占锁，进程被杀后文件仍在，后续调用核对同一 inode 后再判断目录重叠和作者身份。
+
+协商 `lifecycleV2` 后，`livePhase` 与 `observationGeneration` 表示当前观察，`operationOutcome` 表示原操作结论，`blocksLifecycle` 只适用于 `blockScope` 指定的范围。旧 Remote 引用只阻止冲突的 Remote 变更。停机前逐目标持久化原项目、服务、代际、子请求编号、策略、派发阶段和已核实回执，分别保留准备和 Relay 证据。恢复只查原元组，不能重放。未决的历史结果仍为 `unknown_historical`。
+
+新停机持有并核对清单中的项目启动锁、服务锁、Store 锁和 Relay 写锁，同时排除活动凭据助手。缺失检出目录的项目列入 `workspaceUnavailable` 并暂停自动唤醒。当前代未决派发、无法确定归属的旧启动授权或仍持有租约的写者阻断相应操作。
+
+`host/inventory-manifest.json` 记录根目录、锁文件设备号和 inode、登记摘要及托管停机状态。发布时保留新旧版本和更严格的停机限制，核对独立的代际摘要。清单缺失、回退、身份变化或无法确认完整性时返回 `inventoryUnverifiable`，需要恢复可信目录和原锁，不能靠重建空锁放行。
+
+- `areal host status --offline [--request-id UUID]` 在不启动 Host 或打开 SQLite 连接的情况下读取原回执、锁和各域摘要。
+- `areal host repair --scope db|browser-grants|endpoint --expect SHA256 --confirm` 须独占原锁并重新核验摘要。修复会保存原件，数据库重置还保留 WAL、SHM 和回滚日志，暂停旧项目的自动调度。请先核查命令返回的备份目录，再决定如何恢复任务。
 
 ## 四项交付
 
@@ -33,8 +48,8 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 | 持久文件 | 写所有者 | 作用与核心不变量 |
 | --- | --- | --- |
-| `host/lifecycle.json`、`host/lifecycle/<requestId>.json` | Rust `core/host/src/lifecycle` | 独立的 `lifecycle.lock` 串行保护待办和已核查的请求引用，回执、SQLite 与 Vault 仍归 Host 所有。 |
-| `host/stop.json` | Host `server.rs` | Host 级停止回执指针。恢复按原请求 ID 查询持久回执并核对 Host 与代际。 |
+| `host/requests/<requestId>.json` | Rust 生命周期入口 | 仅按请求号查询原意图、目标和进程实例。首次占位排他，不能由引用推断活动或操作成功。 |
+| `host/operations/*`、`host/inventory-manifest.json` | Host | 原操作原子保存子回执或升级交接。清单引用已完成的停止编号，受管启动需核对同一编号的确认。 |
 | `host/service-run.json` | Host `service_run.rs` | `lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，更早一代的 `clean` 无法证明当前代退出。仅显式非托管启动可恢复损坏记录。Host 持有 `host.lock`，确认未安装系统服务且无未决停机或换代后，备份原始字节并记录 `exitProof:"unknown"`。 |
 
 - **跨语言对齐锚点**：
@@ -42,7 +57,7 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
   - 拒绝回执结算：`state === "blocked"` 且空项目列表时须具备 `hostBlocked === true` 或 `preparationInterrupted === true`（Rust `areal_host::settled_refusal`）。
   - 共享契约向量：[host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json) 由 Rust `core/host/tests/lifecycle_contract_vectors.rs` 与 GUI `clients/gui/scripts/desktop-owner.test.cjs` 共同校验。
 
-独立 Host 取得 `host.lock` 后，仅当同一 Host 旧代的停止指针与原操作回执一致时，才解除全局停止意图。原操作缺失或损坏时保留指针，继续阻止激活与新停止。解除后根据派发记录和匹配的服务回执结算原目标，不重放停止。未确认的项目仍受保护，直到取得结算证据，或确认同一 Host 管理的原服务已停止或换代。同代停止仍阻止新激活。
+独立 Host 取得 `host.lock` 后用当前代清单、执行锁和准入状态判断是否允许新工作。仅按原子请求元组查询历史结果。原回执缺失、损坏或无法核验时保留未知。同代停止仍阻止新激活。自动释放意图只在本代内存中有效。
 
 来源登记结束后，Main 只为 `desktop.core.subscribe` 保留一条已认证的 Unix 连接，接收 `host.notice` 和 `host.networkSettings`。订阅断开即撤销附件，并关闭其在途 RPC。每次原生请求都新建短连接，核对原 Host 身份与代际，携带原附件 ID，完成后关闭。丢失响应不自动重发。Renderer 通过自己的 Host WebSocket 读取工作台状态。
 
@@ -54,15 +69,17 @@ Main 只在启动、连接断开和明确的生命周期操作时异步调用以
 - `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
 - `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
 
-`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。无请求编号的 `host status` 先认证在线 Host，再在内存中读取旧意图，不取生命周期写锁。历史证据无法核实时，`warnings[].source` 标明异常来源。已认证的 `live:true` 可以与 `outcome:"UNKNOWN"`、`settled:false` 同时出现。指定请求编号或检查安装时仍须核对原意图，导入后在联系 Host 前释放 `lifecycle.lock`。
+桌面四秒探测使用 `prepare-install --check-only` 核对认证代际、活动、停止状态和暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少活动快照时仍须通过服务端 `ifIdle` 准入。交接时另加 `--verify-runtime`，在两次占用扫描前核验外部运行包。状态查询可同时返回 `live:true`、`outcome:"UNKNOWN"` 和 `settled:false`。
 
-用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。派发前先持久化 `apply` 阶段。若仍处于 `prepare` 且无应用回执，匹配的准备回执为已准备或已阻止时，按拒绝结算。缺少准备回执时，须确认原代可附着、已认证后继代或已取得离线独占锁，才可按拒绝结算。变更意图或策略须使用新的请求编号。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
+确认后复核规范 home、Host ID 和代际。派发前保留原请求编号、目标、意图、策略和进程实例。重启还绑定准备与应用编号、版本和摘要，派发前记录 `apply` 阶段。改变意图或策略须使用新编号。
 
 恢复只查询原请求回执。在线时由 Host 通过认证控制连接提供。离线读取须独占命名锁 `host.lock`，且只访问 Host 操作文件。缺少证据、断连或超时保持 `UNKNOWN`，不重放写入。项目和 Relay 均结算后，仍须核实原代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。Host 在放锁前将干净退出证明写入原停止操作，后继换代不会覆盖这份证据。
 
-仅完成准备或派发停机前已拒绝的更新不会预留停止权，下次启动清理指针。受控启动中断后，须复核原停机及其干净退出证明、匹配同一暂存目标并取得命名锁，才能结算原 apply。
+单独准备或派发前拒绝不预留停止权。工作清零且持有退出围栏后，Host 只为暂存运行包复核撤销状态并提交 `runtime-selector.json` 中按渠道选择的版本、摘要和单调递增的 `selection_revision`。独立 CLI 和 Homebrew 的升级不读写该选择器。原 apply 记录请求、home、Host、旧启动 UUID、渠道、适用的修订、目标及后继可执行文件摘要和一次性随机值。受控 `exec` 传递同一把锁和匿名管道，后继立即恢复关闭继承标志。只有原 PID 的新启动 UUID 和全部证据匹配时，才能原子消费交接并完成原请求。冷启动、回退或重放均不可补认。仅在交接消费成功后确认受管停机，执行失败保留受管门闩，缺包或撤销须提供符合版本策略的可信发行包。
 
-安装分别核对本端收尾 `clientQuitPrepared`、包占用 `packageUsersReleased` 和停机结果 `hostStopped`。仅当外部暂存包的清单、签名、摘要、运行路径和延迟加载资源通过核查且旧包无其他占用时，允许后台带工作继续运行。包内运行体需先安全停止，未知路径或其他配置占用则延期。原生交接超时后不重试安装。macOS 进程名无法确定来源时，Main 通过包内 CLI 查询内核可执行路径。已删除的程序还须核实对应的文本映射。
+独立发行目录的 `payload/` 包含 `areal-core/`、`browser/`（含签名 Node）、`areal-relay/`（含依赖）、`web/` 和 `host-build.json`。发行构建内嵌 `AREAL_HOST_RUNTIME_PUBLIC_KEY`（32 字节 Ed25519 公钥的 Base64）。完成平台签名后，用 `cargo run -p areal-host --example package-host-runtime -- <发行目录>` 从标准输入读取 PKCS#8 DER 签名密钥并生成清单和签名。从该包启动时按摘要发布到 `<home>/runtime/<channel>/<digest>/`。持久租约保护清理窗口，冷加载复查摘要与撤销状态。
+
+安装分别核对 `clientQuitPrepared`、`packageUsersReleased` 和 `hostStopped`。只有已核验的外部运行包和延迟加载资源可继续工作。桌面先核查进程占用和可执行文件来源，再按规范包的设备号和目录 inode 排他取得跨用户围栏。取得围栏后立即复查占用，通过后才开始原生准备，交接前再扫描一次。所有配置和随包 CLI 在启动前检查同一围栏。原生提交前可中止，提交后记录接管或超时未知。旧包保持封锁，不能自动重试或把退出视为安装成功。替换后的新包具有独立目录身份。
 
 二进制校验失败时，Main 在附着前进入修复模式，先应用本地网络策略再开放更新。重试会启动新进程。修复模式或只读探测确认通信不可达时，安装只解绑本端，不宣称后台已停机。原生准备之前和交接之前仍要各检查一次包占用。CLI 不可用时由 macOS 通过同一内核接口查询可执行路径。归属不明仍阻止安装。
 

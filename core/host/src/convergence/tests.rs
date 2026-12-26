@@ -382,7 +382,14 @@ async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -
                 "previousService":null,"fingerprint":"requested"}});
         storage::write(&path,&op)?;
         assert!(roots.retire().await.is_err());
-        let stop:Value = storage::read(&home.join("host/stop.json"))?;
+        assert!(!home.join("host/stop.json").exists());
+        let mut refusals=vec![];
+        for path in storage::json_records(&home.join("host/operations"),false)? {
+            let op:Value=storage::read(&path)?;
+            if op["receipt"]["blocker"]["blockerRequestId"]==request {refusals.push(op["receipt"].clone());}
+        }
+        assert_eq!(refusals.len(),1);
+        let stop=&refusals[0];
         assert_eq!(stop["state"],"blocked");
         assert_eq!(stop["blocker"]["blockerRequestId"],request);
         assert_eq!(stop["blocker"]["generation"],id.generation);

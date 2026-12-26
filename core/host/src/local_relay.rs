@@ -140,7 +140,7 @@ impl Bundle {
         .await
     }
 }
-/// 已签名 macOS 应用内的 Node 资源目录：校验签名与 bundle.json 清单后，用应用自带的 Electron 运行。
+/// 只允许从本代 Host 已核验的发行目录启动独立 Node。
 pub(crate) async fn discover_bundle(
     bin: &Path,
     name: &str,
@@ -156,49 +156,12 @@ pub(crate) async fn discover_bundle(
         let root = resources.join(name);
         let manifest = verified_manifest(&root, required).map_err(|e| fail(e.to_string()))?;
         return Ok(Bundle {
-            runtime: resources.join("areal-browser/node"),
+            runtime: resources.join("browser/node"),
             runner: root.join(runner),
             version: manifest.version,
         });
     }
-    if !cfg!(target_os = "macos") {
-        return Err(fail("local Relay requires macOS".into()));
-    }
-    let contents = bin
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .ok_or_else(|| fail("invalid app Contents path".into()))?;
-    if contents.file_name().is_none_or(|name| name != "Contents")
-        || bin != contents.join("Resources/areal-core/bin")
-    {
-        return Err(fail("Host binary is outside packaged macOS app".into()));
-    }
-    let app = contents
-        .parent()
-        .ok_or_else(|| fail("invalid app bundle path".into()))?;
-    let verified = tokio::time::timeout(
-        Duration::from_secs(30),
-        tokio::process::Command::new("/usr/bin/codesign")
-            .args(["--verify", "--deep", "--strict"])
-            .arg(app)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| fail("bundle signature verification timed out".into()))?
-    .map_err(|error| fail(format!("bundle signature check failed: {error}")))?;
-    if !verified.status.success() {
-        return Err(fail("bundle signature verification failed".into()));
-    }
-    let root = contents.join("Resources").join(name);
-    let manifest = verified_manifest(&root, required)
-        .map_err(|error| fail(format!("bundle verification failed: {error}")))?;
-    Ok(Bundle {
-        runtime: contents.join("MacOS/AReaL Harness GUI"),
-        runner: root.join(runner),
-        version: manifest.version,
-    })
+    Err(fail("standalone Host runtime unavailable".into()))
 }
 pub(crate) fn verify_runtime(root: &Path) -> Result<()> {
     verified_manifest(
@@ -673,20 +636,20 @@ async fn start_runners(
     let (reader, writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     tokio::task::spawn_blocking(|| -> Result<()> {
-        crate::staged_runtime::verify_group("areal-browser/node")?;
+        crate::staged_runtime::verify_group("browser/node")?;
         crate::staged_runtime::verify_group("areal-relay")?;
-        crate::staged_runtime::verify_group("areal-gui")
+        crate::staged_runtime::verify_group("web")
     })
     .await?
     .map_err(|e| crate::wire::error("localRelayUnavailable", e.to_string()))?;
     let mut command = TrustedCommand::supervised(&bundle.runtime, &[lease.as_raw_fd()])?;
     command
+        .arg("--no-global-search-paths")
         .arg(&bundle.runner)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)
         .env("TMPDIR", std::env::temp_dir())
-        .env("ELECTRON_RUN_AS_NODE", "1")
         .env("AREAL_LOCAL_RELAY_LEASE_FD", lease.as_raw_fd().to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::from(OwnedFd::from(writer)))

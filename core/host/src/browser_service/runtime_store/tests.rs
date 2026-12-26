@@ -408,13 +408,13 @@ async fn invalid_override_blocks_import_and_provider_loss_requires_restart() {
         .await;
 }
 #[test]
-fn sibling_is_specific_to_desktop_and_never_follows_symlinks() {
+fn sibling_is_specific_to_standalone_host_and_never_follows_symlinks() {
     let f = Fixture::new();
-    let resources = f.root.join("Contents/Resources");
+    let resources = f.root.join("payload");
     let exe = resources.join("areal-core/bin/areal");
     let sibling = super::super::bundled::sibling;
     assert!(sibling(&exe).unwrap().is_none());
-    let dir = resources.join("areal-browser");
+    let dir = resources.join("browser");
     fs::create_dir_all(&dir).unwrap();
     assert_eq!(sibling(&exe).unwrap(), Some(dir.clone()));
     assert!(sibling(&f.root.join("bin/areal")).unwrap().is_none());
@@ -552,7 +552,18 @@ async fn https_mirror_uses_verified_tls_and_retries_before_commit() {
     let tls = std::sync::Arc::new(tls);
     let archive = fs::read(&f.archive).unwrap();
     let server = std::thread::spawn(move || {
-        for status in ["503 Service Unavailable", "200 OK"] {
+        for (index, status) in [
+            "301 Moved",
+            "503 Service Unavailable",
+            "302 Found",
+            "303 See Other",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+            "200 OK",
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let (stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -560,7 +571,17 @@ async fn https_mirror_uses_verified_tls_and_retries_before_commit() {
             let mut stream = StreamOwned::new(ServerConnection::new(tls.clone()).unwrap(), stream);
             let mut request = [0; 4096];
             let n = stream.read(&mut request).unwrap();
-            assert!(request[..n].starts_with(b"GET /runtime HTTP/1.1"));
+            let expected = if index == 0 || index == 2 {
+                "GET /runtime HTTP/1.1".into()
+            } else {
+                format!("GET /asset/{}?sig=fixture HTTP/1.1", index - 1)
+            };
+            assert!(request[..n].starts_with(expected.as_bytes()));
+            if status.starts_with('3') {
+                write!(stream,"HTTP/1.1 {status}\r\nLocation: /asset/{index}?sig=fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                stream.flush().unwrap();
+                continue;
+            }
             write!(
                 stream,
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -968,11 +989,11 @@ async fn broken_sibling_blocks_valid_store_and_reprovision() {
             let store = f.store();
             store.install(&f.request(), &status()).unwrap();
             assert!(store.activate(&status()).unwrap().is_some());
-            let res = f.root.join("Contents/Resources");
+            let res = f.root.join("payload");
             let exe = res.join("areal-core/bin/areal");
             fs::create_dir_all(exe.parent().unwrap()).unwrap();
             fs::write(&exe, "").unwrap();
-            let bundle = res.join("areal-browser");
+            let bundle = res.join("browser");
             fs::create_dir(&bundle).unwrap();
             fs::write(bundle.join("manifest.json"), "{}").unwrap();
             let service = host.browsers();
@@ -1029,4 +1050,37 @@ fn provider_projection_separates_disk_and_active_mode() {
         );
         assert_eq!(router.effective(&host)["effectiveMode"], effective);
     }
+}
+
+#[tokio::test]
+async fn saved_network_and_silent_prefetch_failure_preserve_manual_install() {
+    tokio::task::LocalSet::new().run_until(async {
+        let f=Fixture::new();
+        let host=f.host();
+        let service=host.browsers();
+        let library=crate::server::library_store::source_home(&host,"host").unwrap();
+        areal_local_service::storage::private_dir(&library).unwrap();
+        let path=library.join("library.json");
+        let settings=json!({"settings":{"httpProxy":"http://127.0.0.1:3128","httpProxyNoProxy":"bypass.example"}});
+        areal_local_service::storage::write(&path,&settings).unwrap();
+        let net=media::desktop_network(&host).await.unwrap();
+        assert_eq!(net.proxies["HTTPS_PROXY"],"http://127.0.0.1:3128");
+        assert!(net.proxies["NO_PROXY"].contains("bypass.example"));
+        let mut bad=settings;
+        bad["settings"]["httpProxyCaCertPath"]=json!(f.root.join("missing.pem"));
+        areal_local_service::storage::write(&path,&bad).unwrap();
+        assert!(media::desktop_network(&host).await.is_err());
+        let (media,_)=service.isolated_download();
+        fs::write(media.path().join(DESCRIPTOR),b"{}").unwrap();
+        let id=super::super::uuid();
+        service.start_runtime(&host,id,json!({"trigger":"desktopPrefetch"}),"fixture".into()).unwrap();
+        service.wait_for_activation().await;
+        assert!(service.runtime_status().reason.is_none());
+        assert_eq!(service.runtime_status().phase,Phase::Missing);
+        let (_media,params)=service.isolated_runtime_media();
+        service.start_runtime(&host,super::super::uuid(),params,"manual".into()).unwrap();
+        service.wait_for_activation().await;
+        assert_eq!(service.runtime_status().phase,Phase::Ready);
+        service.stop_provider().unwrap();
+    }).await;
 }

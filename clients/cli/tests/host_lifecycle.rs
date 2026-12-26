@@ -526,7 +526,12 @@ fn convergence_stops_original_generation_seals_all_homes_and_verifies_both_roots
     assert!(!report.to_string().contains("fixture-sensitive-setting"));
     assert!(!active.exists());
     assert!(!old.join("host/host.json").exists());
-    let stop: Value = storage::read(&old.join("host/stop.json")).unwrap();
+    assert!(!old.join("host/stop.json").exists());
+    // 封存完成后锁文件已只读，不能用要求可写锁的在线清单读取入口。
+    let inv: Value = storage::read(&old.join("host/inventory-manifest.json")).unwrap();
+    let stop = areal_host::operation_offline(&old, inv["completed_stop"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
     assert_eq!(stop["generation"], first["generation"]);
     assert_eq!(stop["hostId"], first["hostId"]);
     assert!(areal_host::completed_stop(&stop));
@@ -691,6 +696,11 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
         ],
     );
     assert_eq!(clean["stopped"], true);
+    // 复原清单引入之前的旧版安装，不能把随后写入的旧注册混入当前代的已提交清单。
+    storage::open_private(&host.join("lifecycle.lock"), true)?;
+    fs::remove_file(host.join("inventory-manifest.json"))?;
+    fs::remove_file(home.join("inventory-head.json"))?;
+    storage::open_private(&home.join("host.lock"), false)?.set_len(0)?;
     let old = home.join("spaces/legacy");
     let catalog = old_catalog(&root);
     let data = home.join("state");

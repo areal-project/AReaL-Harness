@@ -97,6 +97,9 @@ pub(super) async fn process_instance(pid: u32) -> Result<String> {
 }
 
 pub(super) fn pending(home: &Path) -> Result<Vec<Anchor>> {
+    if areal_local_service::inventory::tracked(home)? {
+        return Ok(vec![]);
+    }
     let data: Vec<Anchor> =
         storage::read_optional(&home.join("host/lifecycle.json"))?.unwrap_or_default();
     for item in &data {
@@ -110,6 +113,19 @@ fn history(home: &Path, id: Uuid) -> PathBuf {
 }
 
 pub(super) fn previous(home: &Path, id: Uuid) -> Result<Option<Anchor>> {
+    if areal_local_service::inventory::tracked(home)? {
+        let refs = home.join("host/requests");
+        if !refs.try_exists()? {
+            return Ok(None);
+        }
+        storage::check_private_dir(&refs)?;
+        let item: Option<Anchor> = storage::read_optional(&refs.join(format!("{id}.json")))?;
+        if let Some(item) = &item {
+            item.validate(home)?;
+            ensure!(item.request_id == id);
+        }
+        return Ok(item);
+    }
     let dir = home.join("host/lifecycle");
     if !dir.try_exists()? {
         return Ok(None);
@@ -130,7 +146,7 @@ pub(super) fn last_stop(home: &Path) -> Result<Option<Anchor>> {
         Err(e) if would_block(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let Some(stop) = storage::read_optional::<Value>(&home.join("host/stop.json"))? else {
+    let Some(stop) = crate::service_run::last_stop(home)? else {
         return Ok(None);
     };
     let Some(id) = stop["requestId"]
@@ -147,17 +163,23 @@ pub(super) fn last_stop(home: &Path) -> Result<Option<Anchor>> {
 
 pub(super) struct Writer<'a> {
     home: &'a Path,
-    lock: File,
+    lock: Option<File>,
 }
 
 impl<'a> Writer<'a> {
     pub async fn acquire(home: &'a Path) -> Result<Self> {
         storage::private_dir(&home.join("host"))?;
+        if areal_local_service::inventory::tracked(home)? {
+            return Ok(Self { home, lock: None });
+        }
         let lock = storage::open_private(&home.join("host/lifecycle.lock"), true)?;
         loop {
             match lock.try_lock_exclusive() {
                 Ok(()) => {
-                    let writer = Self { home, lock };
+                    let writer = Self {
+                        home,
+                        lock: Some(lock),
+                    };
                     writer.check()?;
                     return Ok(writer);
                 }
@@ -170,10 +192,43 @@ impl<'a> Writer<'a> {
     }
 
     fn check(&self) -> Result<()> {
-        storage::check_lock_identity(&self.lock, &self.home.join("host/lifecycle.lock"))
+        storage::check_lock_identity(
+            self.lock.as_ref().context("missing lock")?,
+            &self.home.join("host/lifecycle.lock"),
+        )
+    }
+
+    // V2 只有显式 ID 查询会读此引用。原子占位防止并发提交同一请求，绝不枚举它推断存活。
+    fn reserve(&self, item: &Anchor) -> Result<()> {
+        item.validate(self.home)?;
+        let dir = self.home.join("host/requests");
+        storage::private_dir(&dir)?;
+        let path = dir.join(format!("{}.json", item.request_id));
+        if item.update.as_ref().is_some_and(|u| u.action == "apply") {
+            let mut old = item.clone();
+            old.update.as_mut().unwrap().action = "prepare".into();
+            ensure!(
+                previous(self.home, item.request_id)?.as_ref() == Some(&old),
+                "original preparation changed"
+            );
+            return storage::write(&path, item);
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        serde_json::to_writer(&mut tmp, item)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist_noclobber(path)?;
+        File::open(dir)?.sync_all()?;
+        Ok(())
     }
 
     pub fn save(&self, items: &[Anchor]) -> Result<()> {
+        if self.lock.is_none() {
+            return match items {
+                [] => Ok(()),
+                [item] => self.reserve(item),
+                _ => anyhow::bail!("unexpected request set"),
+            };
+        }
         self.check()?;
         for item in items {
             item.validate(self.home)?;
@@ -186,6 +241,9 @@ impl<'a> Writer<'a> {
     }
 
     pub fn remember(&self, item: &Anchor) -> Result<()> {
+        if self.lock.is_none() {
+            return self.reserve(item);
+        }
         self.check()?;
         item.validate(self.home)?;
         storage::private_dir(&self.home.join("host/lifecycle"))?;
@@ -193,6 +251,9 @@ impl<'a> Writer<'a> {
     }
 
     pub fn retire(&self, item: &Anchor) -> Result<()> {
+        if self.lock.is_none() {
+            return Ok(());
+        }
         let mut items = pending(self.home)?;
         if items.contains(item) {
             self.remember(item)?;

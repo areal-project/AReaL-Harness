@@ -746,32 +746,22 @@ fn overlapping(directory: &Path, root: &Path, schedules_only: bool) -> Result<()
     }
     Ok(())
 }
-struct ClaimLock {
-    path: PathBuf,
-    _file: File,
-}
-impl Drop for ClaimLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-async fn claim_lock(directory: &Path) -> Result<ClaimLock> {
+async fn claim_lock(directory: &Path) -> Result<File> {
     let path = directory.join("claim.lock");
+    let file = storage::open_private(&path, true)?;
     for _ in 0..100 {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
-            Ok(file) => return Ok(ClaimLock { path, _file: file }),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+        match fs2::FileExt::try_lock_exclusive(&file) {
+            Ok(()) => {
+                storage::check_lock_identity(&file, &path)?;
+                return Ok(file);
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 tokio::time::sleep(Duration::from_millis(10)).await
             }
             Err(error) => return Err(error.into()),
         }
     }
-    Err(reject("目录作者登记仍在处理中或中断后尚未核对"))
+    Err(reject("目录作者登记仍在处理中"))
 }
 async fn author_session<R: AdmissionRpc>(
     rpc: &R,
@@ -2401,12 +2391,10 @@ mod tests {
         let (project, rpc) = fixture(base.path());
         author(&project, "schedule:legacy-family");
         assert!(prepare(&project, &[], &params(), &rpc).await.is_err());
-        assert!(
-            !project
-                .metadata_home
-                .join("workspace-authors/claim.lock")
-                .exists()
-        );
+        let dir = project.metadata_home.join("workspace-authors");
+        let original = storage::open_private(&dir.join("claim.lock"), false).unwrap();
+        let _held = claim_lock(&dir).await.unwrap();
+        storage::check_lock_identity(&original, &dir.join("claim.lock")).unwrap();
     }
     #[tokio::test]
     async fn exclusive_schedule_checks_allocation_and_never_overwrites_author() {
@@ -2473,8 +2461,11 @@ mod tests {
         storage::write(&directory.join("old.json"), &json!({
             "version":1,"root":project.registration.workspace,"projectId":"legacy-owner","sessionId":"schedule:old-family"
         })).unwrap();
+        let author = directory.join("old.json");
+        let before = std::fs::read(&author).unwrap();
         assert!(prepare(&project, &[other], &params(), &rpc).await.is_err());
-        assert!(!directory.join("claim.lock").exists());
+        let _held = claim_lock(&directory).await.unwrap();
+        assert_eq!(std::fs::read(author).unwrap(), before);
     }
     #[tokio::test]
     async fn damaged_git_checkout_is_not_treated_as_an_untracked_directory() {

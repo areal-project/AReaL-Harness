@@ -1,5 +1,16 @@
 // @ts-check
 "use strict";
+const { acquireInstallFence, admitPackageLaunch } = require("./package-users.cjs");
+const desktop =
+  process.platform === "darwin" && process.type === "browser" ? require("electron") : undefined;
+const packagedExecutable = desktop?.app.isPackaged ? process.execPath : undefined;
+if (packagedExecutable) {
+  try {
+    admitPackageLaunch(packagedExecutable);
+  } catch {
+    process.exit(75);
+  }
+}
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 
@@ -7,9 +18,10 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string,diagnosticCode?:string}} UpdateState */
 /** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:(quitConfirmed?:boolean)=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
-/** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
+/** @param {UpdateLifecycle & {bundleExecutable?:string,updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
+  bundleExecutable = packagedExecutable,
   config,
   version,
   platform = process.platform,
@@ -33,6 +45,8 @@ function createUpdater({
   /** @type {number|undefined} */
   let lastCheckedAt;
   let checkFailed = false;
+  /** @type {ReturnType<typeof acquireInstallFence>|undefined} */
+  let fence;
   let nativeFailure = false;
   let hostStopped = false;
   let recoveryOpen = false;
@@ -141,6 +155,11 @@ function createUpdater({
   /** @param {Error} error */
   async function failNativeInstall(error) {
     if (installUnconfirmed) return;
+    try {
+      fence?.fail();
+    } catch {
+      log.warn("Install evidence unavailable");
+    }
     stopObservingExit();
     installing = false;
     installUnconfirmed = true;
@@ -226,6 +245,22 @@ function createUpdater({
       hostStopped = admission.hostStopped;
       prepared = true;
       set("validating");
+      if (bundleExecutable) {
+        fence = acquireInstallFence(bundleExecutable, downloaded.version);
+        if (!("recheckPackage" in admission) || typeof admission.recheckPackage !== "function")
+          throw new Error(nativeText("lifecycle.installCanceled"));
+        // 首次扫描到取得围栏之间可能已有新进程打开旧包，此时尚可安全撤销。
+        await admission.recheckPackage();
+        desktop?.autoUpdater.once("before-quit-for-update", () => {
+          try {
+            fence?.takeover();
+          } catch {
+            log.warn("Install evidence unavailable");
+          }
+        });
+        // Squirrel 准备阶段就可能安排退出安装，先持久化不可重试边界。
+        if (prepareNativeInstall) fence.submit();
+      }
       await prepareNativeInstall?.();
       // 原生校验期间其他配置可能重新打开旧包，交接前再查一次。
       if ("recheckPackage" in admission && typeof admission.recheckPackage === "function")
@@ -234,6 +269,8 @@ function createUpdater({
       exitTimer = setTimeout(() => {
         void failNativeInstall(new Error(nativeText("update.exitTimeout")));
       }, exitTimeoutMs).unref();
+      if (!prepareNativeInstall) fence?.submit();
+      fence?.check();
       updater.quitAndInstall();
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause));

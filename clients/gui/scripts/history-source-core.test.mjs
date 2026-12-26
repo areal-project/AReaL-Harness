@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import {
   mkdtemp,
   readFile,
+  readdir,
   rm,
   writeFile,
   mkdir,
@@ -30,11 +32,13 @@ const prepareHistorySource = new Function(
   "lstat",
   "cp",
   "randomUUID",
+  "execFileSync",
+  "readdir",
   source.slice(
     source.indexOf("async function prepareHistorySource("),
     source.indexOf("async function call("),
   ) + "return prepareHistorySource;",
-)(assert, rename, mkdir, writeFile, join, lstat, cp, randomUUID);
+)(assert, rename, mkdir, writeFile, join, lstat, cp, randomUUID, execFileSync, readdir);
 
 // 原迁移拒绝非空且无清理凭据的 Store；新夹具必须用全新 Host 登记来承载副本。
 test("history copy publishes a fresh Host source before installing idle bytes", async (t) => {
@@ -79,7 +83,18 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
   const matchBinding = (state) => state.projects.find((row) => row.projectId === project.id);
   const binding = matchBinding(await owner.client.listProjects());
   assert.equal(binding.workspace, project.root);
-  await assert.rejects(lstat(join(binding.dataDir, "service.lock")), { code: "ENOENT" });
+  const manifest = JSON.parse(await readFile(join(owner.home, "host/inventory-manifest.json")));
+  for (const name of ["owner.lock", "service.lock"]) {
+    const lock = await lstat(join(binding.dataDir, name));
+    assert.ok(lock.isFile());
+    assert.deepEqual(manifest.projects[binding.projectId].data.locks[name], {
+      dev: lock.dev,
+      ino: lock.ino,
+    });
+    await assert.rejects(lstat(join(coreHome + "-history-staging", project.id, "state", name)), {
+      code: "ENOENT",
+    });
+  }
   const observer = new HostClient({ nativeDesktop: true });
   try {
     await observer.connect(owner.home);

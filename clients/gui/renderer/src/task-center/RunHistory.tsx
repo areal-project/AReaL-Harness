@@ -1,11 +1,16 @@
 import { useContext, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { ScheduleContext } from "./scheduleClient.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Data } from "../services.js";
-import { formatRunStatus, formatRunTimestamp } from "./taskPresentation.js";
+import {
+  formatCompactTokens,
+  formatRunDuration,
+  formatRunStatus,
+  formatRunTimestamp,
+} from "./taskPresentation.js";
 import { scheduleTimeZone } from "../scheduleText.js";
 import type { TaskCenterProps } from "./types.js";
 
@@ -40,12 +45,12 @@ function InternalHistory({
       <div className="task-run-action">
         <Button
           size="xs"
-          variant="ghost"
+          variant="ghost-subtle"
           disabled={!connected || !api || loading}
           onClick={() => void read()}
         >
           {t("operations.schedules.viewConversation")}
-          <ArrowRight size={13} aria-hidden="true" />
+          <ArrowUpRight size={13} aria-hidden="true" />
         </Button>
       </div>
       {error && (
@@ -77,41 +82,55 @@ export function RunHistory({
       </section>
     );
   }
+  const isGlobal = task.scopeKind === "global_internal";
+  const hasThreadColumn = !isGlobal && runs.some((entry: Data) => Boolean(entry.threadId));
   return (
     <section className="task-resource-history" aria-label={t("operations.runHistory")}>
       {runs.map((run: Data) => {
         const status = formatRunStatus(run.status, t);
         const timestamp = formatRunTimestamp(run.scheduledAt, locale, zone);
-        const isGlobal = task.scopeKind === "global_internal";
+        const duration = formatRunDuration(run.scheduledAt, run.completedAt);
+        const tokens =
+          typeof run.tokensUsed === "number" && Number.isFinite(run.tokensUsed)
+            ? formatCompactTokens(run.tokensUsed)
+            : "";
+        const canOpenThread = Boolean(run.threadId && !isGlobal && connected);
+        const summary =
+          typeof run.summary === "string" && run.summary.trim() ? run.summary.trim() : status.label;
+
         return (
           <div
             key={run.runId ?? run.id}
             className="task-run-row"
             data-task-run-id={run.runId ?? run.id}
+            data-clickable={canOpenThread ? "true" : undefined}
           >
             <div className="task-run-row-main">
-              <div className="task-run-row-info">
-                <time className="task-run-time">{timestamp}</time>
-                <span className="task-status-pill" data-tone={status.tone} role="status">
-                  <span className="task-status-dot" aria-hidden="true" />
-                  <span>{status.label}</span>
-                </span>
-              </div>
-              {run.threadId && !isGlobal && (
+              <time className="task-run-time">{timestamp}</time>
+              <span className="task-run-outcome" role="status">
+                <span className="task-run-dot" data-tone={status.tone} aria-hidden="true" />
+                <span className="task-run-outcome-text">{summary}</span>
+              </span>
+              {duration && <span className="task-run-metric">{duration}</span>}
+              {tokens && <span className="task-run-metric">{tokens}</span>}
+              {hasThreadColumn && (
                 <div className="task-run-action">
-                  <Button
-                    size="xs"
-                    disabled={!connected}
-                    variant="ghost"
-                    onClick={() => onOpenThread(task.projectId, run.threadId)}
-                  >
-                    {t(
-                      run.status === "running"
-                        ? "operations.viewCurrentRun"
-                        : "operations.schedules.viewConversation",
-                    )}
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </Button>
+                  {run.threadId ? (
+                    <Button
+                      size="xs"
+                      disabled={!connected}
+                      variant="ghost-subtle"
+                      onClick={() => onOpenThread(task.projectId, run.threadId)}
+                    >
+                      {t(
+                        run.status === "running"
+                          ? "operations.viewCurrentRun"
+                          : "operations.schedules.viewConversation",
+                      )}
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                      <span className="task-run-row-hitarea" aria-hidden="true" />
+                    </Button>
+                  ) : null}
                 </div>
               )}
             </div>

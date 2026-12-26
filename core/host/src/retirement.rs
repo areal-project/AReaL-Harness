@@ -58,6 +58,7 @@ impl Guards {
                 error("readError", "retirement request changed")
             );
         }
+        ensure!(host.inventory()?.is_none(), "unexpected offline retirement");
         let dir = host.home.join("host/retirements");
         storage::private_dir(&dir)?;
         std::fs::File::open(host.home.join("host"))?.sync_all()?;

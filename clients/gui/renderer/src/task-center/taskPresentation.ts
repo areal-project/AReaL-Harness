@@ -202,3 +202,39 @@ export function taskFolderName(objective: string, requestId: string, now = new D
 
 export const projectLabel = (project: Data) =>
   project.name ?? project.root?.split(/[\\/]/).pop() ?? "项目";
+
+/** 将超长原始指令优雅收敛为可读的单行短标题，避免在列表或详情顶栏倾倒多行全文。 */
+export function displayTaskTitle(task: Data, maxChars = 56): string {
+  const raw = String(task.title || task.objectivePreview || task.objective || "").trim();
+  if (!raw) return "";
+  const firstLine = raw.split(/\r?\n/, 1)[0].trim();
+  if (firstLine.length <= maxChars) return firstLine;
+  const sentenceBreak = firstLine.search(/[。！？；;!?\n]|(?:\.\s)/);
+  if (sentenceBreak >= 6 && sentenceBreak <= maxChars) {
+    return firstLine.slice(0, sentenceBreak).trim();
+  }
+  return `${firstLine.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/** 根据运行起止时间戳计算紧凑耗时文本（如 2m 14s、42s）；未结算时返回空串。 */
+export function formatRunDuration(
+  scheduledAt: number | null | undefined,
+  completedAt: number | null | undefined,
+): string {
+  if (
+    typeof scheduledAt !== "number" ||
+    typeof completedAt !== "number" ||
+    !Number.isFinite(scheduledAt) ||
+    !Number.isFinite(completedAt) ||
+    completedAt < scheduledAt
+  ) {
+    return "";
+  }
+  const totalSeconds = Math.round(completedAt - scheduledAt);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}

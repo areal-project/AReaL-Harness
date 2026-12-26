@@ -26,7 +26,7 @@ fn ui_root_finds_the_source_renderer_with_a_symlinked_target() {
         find_ui_root(&bin, Some(&dist), None),
         Some(dist.canonicalize().unwrap())
     );
-    let packaged = bin.join("../../areal-gui");
+    let packaged = bin.join("../share/web");
     std::fs::create_dir_all(&packaged).unwrap();
     std::fs::write(packaged.join("index.html"), "packaged").unwrap();
     assert_eq!(
