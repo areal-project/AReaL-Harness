@@ -1174,6 +1174,8 @@ export function DraftComposer(props: DraftComposerProps) {
       inFlightCreate.current?.creationCommandId === activeCreation.requestId
         ? inFlightCreate.current
         : null;
+    // 截图迁移期间目标键已分配，但恢复记录和等待行仍可能在原键。
+    const targetKey = inFlight?.targetKeyRef.current;
     const hasDispatched = Boolean(
       inFlight && (inFlight.firstDispatched || inFlight.dispatchedFollowUpIds.size > 0),
     );
@@ -1183,6 +1185,10 @@ export function DraftComposer(props: DraftComposerProps) {
         inFlight.creationFailed = true;
       } else if (
         inFlight.firstSendRequestId &&
+        !(
+          targetKey &&
+          markPipelinedStop(targetKey, activeCreation.requestId, inFlight.firstSendRequestId)
+        ) &&
         !markPipelinedStop(key, activeCreation.requestId, inFlight.firstSendRequestId)
       ) {
         setDraftError(t("chat.composer.sendIdentityUnavailable"));
@@ -1190,9 +1196,11 @@ export function DraftComposer(props: DraftComposerProps) {
     }
     if (hasDispatched) {
       // 已有请求派发给 Host：保留在途/UNKNOWN 恢复状态，仅停止未派发的 waiting 行；若线程已就绪则立即暂停队列与中断轮次。
-      failDraftsForCreation(key, activeCreation.requestId, t("chat.turn.stopRequested"), {
-        waitingOnly: true,
-      });
+      for (const draftKey of targetKey ? [key, targetKey] : [key]) {
+        failDraftsForCreation(draftKey, activeCreation.requestId, t("chat.turn.stopRequested"), {
+          waitingOnly: true,
+        });
+      }
       if (inFlight?.threadId) {
         requestStopOnCreatedThread(inFlight.ownerId, inFlight.threadId, inFlight);
       }

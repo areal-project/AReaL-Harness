@@ -9,6 +9,7 @@ import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { getPendingMessage } from "../pendingMessage.js";
 import {
+  enqueueDraft,
   listPipelinedPendingDrafts,
   savePipelinedPendingDraft,
   readOutbox,
@@ -419,7 +420,7 @@ function deferredReceipt() {
   return { resolve, reject, promise };
 }
 
-function mountNewChat() {
+function mountNewChat(openGate?: Promise<object>) {
   const create = deferredReceipt();
   const first = deferredReceipt();
   const skill = { id: "s1", name: "S1", revision: "1", source: "test", description: "" };
@@ -431,7 +432,10 @@ function mountNewChat() {
   const view = mount(read as unknown as Action);
   const { root, projectId, action, render } = view;
   const newKey = "areal-gui:draft:" + projectId + ":new";
-  const onOpen = async () => render("A", "completed", [], false, { configured: true });
+  const onOpen = async () => {
+    if (openGate) await openGate;
+    render("A", "completed", [], false, { configured: true });
+  };
   const project = {
     id: projectId,
     root: "/workspace",
@@ -1635,6 +1639,55 @@ test("post-dispatch Stop during creation pauses queue, interrupts active turn, p
   expect(composerDraftStorage.getItem(newKey)).toBeNull();
   expect(host.querySelector(".lexical-chat-input")?.textContent ?? "").not.toContain(
     "first-dispatched",
+  );
+});
+
+test("Stop after transfer persists on the created thread while opening and first send are pending", async () => {
+  const opening = deferredReceipt();
+  const { projectId, action, input, newKey, open, create, first, read } = mountNewChat(
+    opening.promise,
+  );
+  const follow = deferredReceipt();
+  action.mockImplementationOnce(() => follow.promise);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("second{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  const [second] = readOutbox(newKey);
+  enqueueDraft(newKey, {
+    ...second,
+    id: "third",
+    text: "third",
+    requestId: undefined,
+    status: "waiting",
+  });
+  const threadId = "stop-after-transfer";
+  const targetKey = `areal-gui:draft:${projectId}:${threadId}`;
+  create.resolve({ threadId });
+  await vi.waitFor(() => expect(listPipelinedPendingDrafts(targetKey)).toHaveLength(2));
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([]);
+  expect(readOutbox(targetKey).find((row) => row.id === "third")?.status).toBe("waiting");
+
+  await userEvent.keyboard("{Escape}");
+  expect(action).toHaveBeenCalledWith(
+    "queueEdit",
+    expect.objectContaining({ threadId, operation: "pause" }),
+  );
+  expect(listPipelinedPendingDrafts(targetKey).map((row) => row.stopOnAcceptance)).toEqual([
+    true,
+    undefined,
+  ]);
+  expect(readOutbox(targetKey).find((row) => row.id === "third")?.status).toBe("failed");
+  first.resolve({ turnId: "first-turn" });
+  follow.resolve({ queued: true, queueItemId: "second-item" });
+  opening.resolve({});
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "stop",
+      expect.objectContaining({ threadId, turnId: "first-turn" }),
+    ),
   );
 });
 
