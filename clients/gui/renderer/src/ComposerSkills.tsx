@@ -2,11 +2,12 @@ import { UiMessageError } from "./i18n/uiMessage.js";
 import { DelayedVisible, Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { Box } from "lucide-react";
 import { CloseIcon } from "./interfaceIcons.js";
 import type { Action, Data } from "./services.js";
 import type { ComposerCatalogData, ComposerCatalogEntry } from "./prompt-editor/ComposerCatalog.js";
+import { invalidateAllHostReadCaches } from "./host-read-cache.js";
 
 export interface ComposerSkill {
   id: string;
@@ -214,9 +215,11 @@ export function useComposerSkills({
                 source: row.pluginId ? "插件 · " + row.pluginId : `任务配置 · ${row.id}`,
               })),
             );
-          show(rows);
-          setError("");
-          setLoading(false);
+          startTransition(() => {
+            show(rows);
+            setError("");
+            setLoading(false);
+          });
           trace("ready", rows.length);
           stage = "labels";
           startedAt = performance.now();
@@ -234,7 +237,6 @@ export function useComposerSkills({
             const projected =
               sources[0].status === "fulfilled" ? sources[0].value.defaultSelection : undefined;
             const available = useDefaultSelection ? defaultCatalog(rows, projected) : rows;
-            if (useDefaultSelection && projected) show(available);
             for (const row of available) {
               if ("pluginId" in row && row.pluginId) continue;
               const scope = sources.findIndex(
@@ -247,7 +249,10 @@ export function useComposerSkills({
               if (scope >= 0)
                 labels.set(identity(row), scope === 0 ? (project.name ?? "当前项目") : "个人");
             }
-            setSourceLabels(labels);
+            startTransition(() => {
+              if (useDefaultSelection && projected) show(available);
+              setSourceLabels(labels);
+            });
             const failures = sources.filter((value) => value.status === "rejected").length;
             trace(
               failures === sources.length ? "failed" : failures ? "partial" : "ready",
@@ -308,7 +313,10 @@ export function useComposerSkills({
       entries,
       loading,
       error,
-      refresh: () => setRevision((value) => value + 1),
+      refresh: () => {
+        invalidateAllHostReadCaches(["skills"]);
+        setRevision((value) => value + 1);
+      },
     } satisfies ComposerCatalogData,
     clear: () => {
       clearComposerSkills(draftKey);

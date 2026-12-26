@@ -12,22 +12,21 @@ export function useWorkspaceChanges(project: Data, thread: Data, action: Action)
   const [revision, refresh] = useState(0);
   const request = useRef(action);
   request.current = action;
-  const turn = thread.turns?.at(-1);
-  const turnItems = turn?.items;
-  const turnId = turn?.id;
-  const turnStatus = turn?.status;
+  const turns = thread.turns;
   const checkpoint = useMemo(() => {
-    const tools = processItems(turnItems ?? [], turnStatus).filter(
-      (item: Data) => item.type === "dynamicToolCall" && !item.processOwnerId,
-    );
-    return JSON.stringify([
-      turnId,
-      turnStatus,
-      tools
-        .filter((item: Data) => !toolPresentation(item).running && !item.processUnsettled)
-        .map((item: Data) => item.id),
-    ]);
-  }, [turnId, turnItems, turnStatus]);
+    const settledTools: string[] = [];
+    for (const turn of turns ?? []) {
+      const tools = processItems(turn?.items ?? [], turn?.status).filter(
+        (item: Data) => item.type === "dynamicToolCall" && !item.processOwnerId,
+      );
+      for (const item of tools) {
+        if (!toolPresentation(item).running && !item.processUnsettled) {
+          settledTools.push(`${turn.id}:${item.id}`);
+        }
+      }
+    }
+    return JSON.stringify(settledTools);
+  }, [turns]);
   const connected = thread.executionConnected ?? !!project.state?.connected;
   useEffect(() => {
     if (!connected) return;

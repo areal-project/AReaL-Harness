@@ -1,5 +1,5 @@
 import { TitleTooltip } from "@areal/ui-web";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { GitBranch, GitFork } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import {
@@ -51,7 +51,7 @@ export function ComposerWorkspaceContext({
       })
       .then(
         (info) => {
-          if (active) setResult({ targetOwner, info });
+          if (active) startTransition(() => setResult({ targetOwner, info }));
         },
         () => {
           // 分支与工作树只是补充信息，读不到时静默跳过，不打断输入。

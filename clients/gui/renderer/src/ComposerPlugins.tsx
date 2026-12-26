@@ -1,6 +1,6 @@
 import { recordItems } from "./data-shapes.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 import { Package } from "lucide-react";
 import type { Action, Data } from "./services.js";
 import type { ComposerSkill } from "./ComposerSkills.js";
@@ -8,6 +8,7 @@ import type { ComposerCatalogData } from "./prompt-editor/ComposerCatalog.js";
 import { buildPluginMentionMarkdown, parseMentionMarkdown } from "./mentions/mentionMarkdown.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
+import { invalidateAllHostReadCaches } from "./host-read-cache.js";
 
 type PluginOwner = {
   projectId: string;
@@ -243,15 +244,19 @@ export function useComposerPlugins({
     void pluginCatalog(action, context)
       .then((rows) => {
         if (active) {
-          setSnapshot({ owner: contextKey, rows });
-          setLoading(false);
+          startTransition(() => {
+            setSnapshot({ owner: contextKey, rows });
+            setLoading(false);
+          });
         }
       })
       .catch(() => {
         if (active) {
-          setSnapshot(null);
-          setError(t("chat.composer.pluginReferenceUnavailable"));
-          setLoading(false);
+          startTransition(() => {
+            setSnapshot(null);
+            setError(t("chat.composer.pluginReferenceUnavailable"));
+            setLoading(false);
+          });
         }
       });
     return () => {
@@ -298,7 +303,10 @@ export function useComposerPlugins({
       })),
       loading,
       error,
-      refresh: () => setRevision((value) => value + 1),
+      refresh: () => {
+        invalidateAllHostReadCaches(["plugins", "skills"]);
+        setRevision((value) => value + 1);
+      },
       searchLabel: t("chat.composer.searchPluginReferences"),
       label: t("chat.composer.pluginReferences"),
     } satisfies ComposerCatalogData,

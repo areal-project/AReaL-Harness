@@ -5,13 +5,18 @@ import { configurationIdentity, type ReadProject } from "./host-snapshot.js";
 type CacheEntry = {
   identity: string;
   scope?: string;
+  providerKey?: string;
   connectionId?: string;
   state?: string;
   failed?: boolean;
   unavailable?: boolean;
+  inFlight?: boolean;
   retries?: number;
   retryDue?: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
+  revisionDue?: boolean;
+  revisionTimer?: ReturnType<typeof setTimeout>;
+  pendingIdentity?: string;
   value?: Record<string, unknown>;
 };
 type Cache = Map<string, CacheEntry>;
@@ -27,6 +32,9 @@ const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 // 目录读取是后台补全，不把暂时未就绪的项目变成可见的五秒空白。
 const RETRY_MS = 1000;
+// 已有完整实时目录（含 features）时，对同代际内仅 modelCatalogRevision 连续推进（如发送消息记住最近模型）做短尾合并，
+// 避免单次会话发送期间叠加多次 project.models 与服务端 hydrate 级联。
+const REVISION_COALESCE_MS = 400;
 const inspectionFlights = new WeakMap<HostClient, { connectionId: string; count: number }>();
 const catalogFlights = new WeakMap<
   HostClient,
@@ -96,7 +104,10 @@ export function refreshModelCatalogs(
   const connection = client.snapshot();
   if (connection.connection !== "ready") {
     catalogFlights.delete(client);
-    for (const entry of catalogs.values()) clearTimeout(entry.retryTimer);
+    for (const entry of catalogs.values()) {
+      clearTimeout(entry.retryTimer);
+      clearTimeout(entry.revisionTimer);
+    }
     catalogs.clear();
     return;
   }
@@ -104,6 +115,7 @@ export function refreshModelCatalogs(
   for (const [id, entry] of catalogs) {
     if (!present.has(id)) {
       clearTimeout(entry.retryTimer);
+      clearTimeout(entry.revisionTimer);
       catalogs.delete(id);
     }
   }
@@ -157,6 +169,10 @@ export function refreshModelCatalogs(
       clearTimeout(previous.retryTimer);
       previous.retryTimer = undefined;
     }
+    if (previous.revisionTimer !== undefined) {
+      clearTimeout(previous.revisionTimer);
+      previous.revisionTimer = undefined;
+    }
     if (previous.connectionId === connection.identity.connectionId && previous.value) {
       catalogs.set(project.projectId, {
         identity: "",
@@ -185,7 +201,8 @@ export function refreshModelCatalogs(
       continue;
     const isActive = !!activeProjectId && project.projectId === activeProjectId;
     const scope = JSON.stringify([connection.identity.connectionId, project.serviceGeneration]);
-    const identity = `${scope}#${stale.epoch}#${String(project.modelCatalogRevision ?? "")}#${providerRevision ?? ""}`;
+    const providerKey = `${stale.epoch}#${providerRevision ?? ""}`;
+    const identity = `${scope}#${providerKey}#${String(project.modelCatalogRevision ?? "")}`;
     const previous = catalogs.get(project.projectId);
     const retryOnReady =
       previous?.identity === identity &&
@@ -193,8 +210,49 @@ export function refreshModelCatalogs(
       previous.state !== "ready" &&
       project.state === "ready";
     if (previous?.identity === identity && !retryOnReady && !previous.retryDue) {
+      if (previous.revisionTimer !== undefined) {
+        clearTimeout(previous.revisionTimer);
+        previous.revisionTimer = undefined;
+        previous.revisionDue = false;
+        previous.pendingIdentity = undefined;
+      }
       if (previous.failed || previous.unavailable) scheduleRetry(project, previous);
       continue;
+    }
+    // 同连接、同 Core 代际、同 provider 修订下若已有完整实时目录（含 features），
+    // 仅 modelCatalogRevision 抖动（例如 session.send 触发 remember_accepted_model / hydrate）走短尾合并，
+    // 不在发送热路径上连续叠加 project.models RPC；providerRevision / epoch / scope 变化仍立即重读。
+    const liveRevisionBurst =
+      previous !== undefined &&
+      previous.scope === scope &&
+      previous.providerKey === providerKey &&
+      previous.value !== undefined &&
+      previous.value.features !== undefined &&
+      !previous.failed &&
+      !previous.unavailable &&
+      !retryOnReady &&
+      !previous.retryDue;
+    if (liveRevisionBurst) {
+      if (previous.inFlight) {
+        previous.pendingIdentity = identity;
+        continue;
+      }
+      if (!previous.revisionDue || previous.pendingIdentity !== identity) {
+        previous.pendingIdentity = identity;
+        previous.revisionDue = false;
+        if (previous.revisionTimer !== undefined) clearTimeout(previous.revisionTimer);
+        previous.revisionTimer = setTimeout(() => {
+          previous.revisionTimer = undefined;
+          if (
+            catalogs.get(project.projectId) !== previous ||
+            catalogFlights.get(client) !== flights
+          )
+            return;
+          previous.revisionDue = true;
+          publish();
+        }, REVISION_COALESCE_MS);
+        continue;
+      }
     }
     // 后台目录最多占 2 个槽位；当前选中项目在后台已满时额外拥有最多 1 个有界优先槽位，
     // 快速扫过 16 个项目时排队等待最新选中项，不会并发打满 Host 查询容量。
@@ -207,6 +265,10 @@ export function refreshModelCatalogs(
     if (previous?.retryTimer !== undefined) {
       clearTimeout(previous.retryTimer);
       previous.retryTimer = undefined;
+    }
+    if (previous?.revisionTimer !== undefined) {
+      clearTimeout(previous.revisionTimer);
+      previous.revisionTimer = undefined;
     }
     if (usesPrioritySlot) flights.priorityActive = true;
     else flights.count++;
@@ -226,8 +288,10 @@ export function refreshModelCatalogs(
     const entry: CacheEntry = {
       identity,
       scope,
+      providerKey,
       connectionId: connection.identity.connectionId,
       state: project.state,
+      inFlight: true,
       retries: previous?.identity === identity && !retryOnReady ? (previous.retries ?? 0) + 1 : 0,
       ...(carriedValue ? { value: carriedValue } : {}),
     };
@@ -268,6 +332,7 @@ export function refreshModelCatalogs(
         if (current()) entry.failed = true;
       })
       .finally(() => {
+        entry.inFlight = false;
         if (usesPrioritySlot) flights.priorityActive = false;
         else flights.count--;
         // 退避从请求结束算起，等下次合并刷新再计时会额外延迟重试。

@@ -4,6 +4,9 @@ export type TaskDirectoryState = {
   tasks: Map<string, Record<string, unknown>>;
   reads: Map<string, string>;
   bindings?: ReadonlyMap<string, string>;
+  /** 单飞标记：任务目录读请求在途时合并后续修订/绑定变化，完成后至多补读一次。 */
+  inFlight?: boolean;
+  pendingRefresh?: boolean;
   /** 读失败后的退避截止时间；界面每次重绘都会走到这里，不能失败一次就立刻再读。 */
   retryAt?: number;
 };
@@ -65,9 +68,15 @@ export function refreshTaskDirectory(
         state.bindings?.get(project.projectId) !== ids.get(project.projectId)),
   );
   if (!changed.length && revisions.size === taskReads.size) return;
+  if (state.inFlight) {
+    state.pendingRefresh = true;
+    return;
+  }
   // Shell 的别名表会原地重建，旧请求不能按新来源映射、覆盖当前目录。
   const bindings = new Map(ids);
   state.bindings = bindings;
+  state.inFlight = true;
+  state.pendingRefresh = false;
   const previous = new Map(taskReads);
   taskReads.clear();
   for (const [projectId, revision] of revisions) taskReads.set(projectId, revision);
@@ -75,7 +84,10 @@ export function refreshTaskDirectory(
     state.bindings === bindings &&
     taskReads.size === revisions.size &&
     [...revisions].every(([projectId, revision]) => taskReads.get(projectId) === revision);
-  if (!revisions.size) return;
+  if (!revisions.size) {
+    state.inFlight = false;
+    return;
+  }
   const hostIds = new Map([...bindings].map(([hostId, alias]) => [alias, hostId]));
   void client
     .workbench("tasks.read", {
@@ -84,6 +96,7 @@ export function refreshTaskDirectory(
     } as Parameters<HostClient["workbench"]>[1])
     .then((value) => {
       if (!current() || !object(value) || !Array.isArray(value.data)) return;
+      // 若在途期间检测到新变化，先落定本次可用结果并让 finally 触发单次最新补读。
       const rows = new Map<string, unknown[]>();
       for (const row of value.data) {
         if (!object(row) || typeof row.projectId !== "string") continue;
@@ -131,5 +144,12 @@ export function refreshTaskDirectory(
       taskReads.clear();
       state.retryAt = Date.now() + RETRY_MS;
       setTimeout(publish, RETRY_MS);
+    })
+    .finally(() => {
+      state.inFlight = false;
+      if (state.pendingRefresh) {
+        state.pendingRefresh = false;
+        publish();
+      }
     });
 }

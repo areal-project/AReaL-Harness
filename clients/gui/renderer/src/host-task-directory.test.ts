@@ -134,3 +134,43 @@ it("rereads a sleeping import when the navigation binding changes during a cold 
   );
   expect(workbench).toHaveBeenCalledTimes(2);
 });
+
+it("coalesces multiple taskRevision updates while a tasks.read is in flight into a single follow-up", async () => {
+  const replies: Array<(value: unknown) => void> = [];
+  const workbench = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        replies.push(resolve);
+      }),
+  );
+  const state: TaskDirectoryState = { tasks: new Map(), reads: new Map() };
+  const ids = new Map([["p1", "p1"]]);
+  let revision = "c:1";
+  const refresh = () =>
+    refreshTaskDirectory(
+      { workbench } as unknown as HostClient,
+      [{ projectId: "p1", state: "ready", taskRevision: revision } as ShellProject],
+      ids,
+      state,
+      refresh,
+    );
+
+  refresh();
+  expect(workbench).toHaveBeenCalledTimes(1);
+
+  // 首个 tasks.read 尚未返回时连续推进 3 次修订，必须单飞合并，不能并发堆叠请求。
+  revision = "c:2";
+  refresh();
+  revision = "c:3";
+  refresh();
+  revision = "c:4";
+  refresh();
+  expect(workbench).toHaveBeenCalledTimes(1);
+
+  // 首个请求完成后仅触发 1 次补读以拿到最新修订。
+  replies[0]({ data: [{ id: "t1", projectId: "p1" }], errors: [] });
+  await vi.waitFor(() => expect(workbench).toHaveBeenCalledTimes(2));
+  replies[1]({ data: [{ id: "t2", projectId: "p1" }], errors: [] });
+  await vi.waitFor(() => expect(state.tasks.get("p1")?.t2).toMatchObject({ id: "t2" }));
+  expect(workbench).toHaveBeenCalledTimes(2);
+});

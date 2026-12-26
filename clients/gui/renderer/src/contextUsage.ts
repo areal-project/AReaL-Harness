@@ -121,7 +121,6 @@ export function useContextUsage(
     inFlight = useRef<{ generation: number; scope: string } | null>(null),
     pendingRefresh = useRef(false);
   const refreshKey = JSON.stringify([
-    thread?.updatedAt,
     last?.id,
     last?.status,
     last?.items?.length,

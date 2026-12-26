@@ -742,3 +742,62 @@ it.each(["first settings visit", "explicit recheck"])(
     expect(query).toHaveBeenLastCalledWith("project.models", "offline", {});
   },
 );
+
+it("coalesces rapid modelCatalogRevision bursts on an already-live catalog into 1 trailing RPC while keeping provider/generation changes immediate", async () => {
+  vi.useFakeTimers();
+  const query = vi.fn(async () => ({
+    models: [{ providerId: "fixture", modelId: "m1", available: true }],
+    features: { conversation: true },
+  }));
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "c1" } }),
+    query,
+  } as unknown as HostClient;
+  const catalogs = new Map();
+  let revision = "conn:0:1:1";
+  let providerRevision = "prov-1";
+  let serviceGeneration = "gen-1";
+  const refresh = () =>
+    refreshModelCatalogs(
+      client,
+      [
+        {
+          projectId: "demo",
+          state: "ready",
+          serviceGeneration,
+          modelCatalogRevision: revision,
+        },
+      ],
+      catalogs,
+      refresh,
+      providerRevision,
+      "demo",
+    );
+
+  // 首次加载立即发出 1 次 project.models。
+  refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // 模拟连续发送期间 modelCatalogRevision 快速抖动 4 次：不得立即打爆 project.models。
+  for (const nextRev of ["conn:1:1:1", "conn:1:2:1", "conn:2:2:1", "conn:2:3:1"]) {
+    revision = nextRev;
+    refresh();
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // 静默尾合并窗口结束后仅补发 1 次最新修订的 project.models。
+  await vi.advanceTimersByTimeAsync(400);
+  expect(query).toHaveBeenCalledTimes(2);
+
+  // providerRevision 或 serviceGeneration 变化仍必须立即重读（0ms 延迟）。
+  providerRevision = "prov-2";
+  refresh();
+  expect(query).toHaveBeenCalledTimes(3);
+
+  await vi.advanceTimersByTimeAsync(0);
+  serviceGeneration = "gen-2";
+  refresh();
+  expect(query).toHaveBeenCalledTimes(4);
+});

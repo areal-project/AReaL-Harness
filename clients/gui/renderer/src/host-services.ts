@@ -78,6 +78,7 @@ import {
   reviewToken,
   refreshModelCatalogs,
 } from "./host-auxiliary-reads.js";
+import { configureHostReadCache, disposeHostReadCache } from "./host-read-cache.js";
 import type {
   CommandParams,
   NativeServices,
@@ -147,6 +148,7 @@ export function createHostReadServices(
     browserChannel: desktopProvider?.channel,
     browserRuntime: runtime,
   });
+  configureHostReadCache(client, (projectId) => resolveRuntime(projectId)?.serviceGeneration);
   const hostBots = createHostBots(client);
   let desktopSnapshot: Snapshot | undefined;
   let verifiedDesktopHost: Snapshot["verifiedDesktopHost"];
@@ -1170,6 +1172,7 @@ export function createHostReadServices(
     auxRefreshTimer = undefined;
     windows.clear();
     hostBots.dispose();
+    disposeHostReadCache(client);
     options.browser?.connect();
     client.close();
   };

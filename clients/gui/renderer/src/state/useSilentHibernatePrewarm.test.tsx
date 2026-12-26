@@ -196,4 +196,80 @@ describe("useSilentHibernatePrewarm", () => {
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith("connect", { projectId: "p1" });
   });
+
+  it("prewarms immediately on hibernated draft entry without resumeScheduling (#307) and never auto-wakes after idle hibernation", () => {
+    const { spy, action } = createActionSpy();
+    const hibernatedPaused: Data = {
+      id: "p1",
+      root: "/tmp/demo",
+      scheduling: { suppressed: true },
+      state: { connected: false, hostState: "stopped" },
+    };
+
+    // 新建对话进入原本已休眠（含暂停调度）的项目时立即静默预热，绝不带 resumeScheduling。
+    runHook({
+      project: hibernatedPaused,
+      threadId: "new",
+      text: "",
+      action,
+      prewarmOnEntry: true,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith("connect", { projectId: "p1", threadId: "new" });
+    expect((spy.mock.calls[0]?.[1] as Record<string, unknown>)?.resumeScheduling).toBeUndefined();
+
+    // 恢复连接后若项目再次进入空闲休眠，停留在同一草稿视图上不得自动唤醒（保留空闲回收契约）。
+    const connected: Data = {
+      id: "p1",
+      root: "/tmp/demo",
+      state: { connected: true, hostState: "ready" },
+    };
+    runHook({ project: connected, threadId: "new", text: "", action, prewarmOnEntry: true });
+    runHook({ project: hibernatedPaused, threadId: "new", text: "", action, prewarmOnEntry: true });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    // 用户再次聚焦输入框时才触发静默预热，且后续打字单飞去重不重复 connect。
+    runHook({
+      project: hibernatedPaused,
+      threadId: "new",
+      text: "",
+      action,
+      prewarmOnEntry: true,
+      focusSignal: 1,
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    runHook({
+      project: hibernatedPaused,
+      threadId: "new",
+      text: "hello",
+      action,
+      prewarmOnEntry: true,
+      focusSignal: 1,
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("prewarms a hibernated thread on composer focus before any keystroke while staying inert on passive browse", () => {
+    const { spy, action } = createActionSpy();
+    const hibernated: Data = {
+      id: "p1",
+      root: "/tmp/demo",
+      state: { connected: false, hostState: "stopped" },
+    };
+
+    // 被动打开持久化历史（未聚焦输入框）不触发预热。
+    expect(runHook({ project: hibernated, threadId: "t1", text: "", action, focusSignal: 0 })).toBe(
+      false,
+    );
+    expect(spy).not.toHaveBeenCalled();
+
+    // 聚焦输入框立即静默预热（无需等到打字）。
+    runHook({ project: hibernated, threadId: "t1", text: "", action, focusSignal: 1 });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith("connect", { projectId: "p1", threadId: "t1" });
+
+    // 随后打字不会重复触发 connect。
+    runHook({ project: hibernated, threadId: "t1", text: "stale-1", action, focusSignal: 1 });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
 });
