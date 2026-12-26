@@ -326,6 +326,10 @@ impl Vault {
         Ok(())
     }
 
+    // 刷新后的回执核对与提交仍是同步事务。只在提交期间排空在途工作，不跨网络请求持锁。
+    pub(crate) async fn subscription_commit_guard(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.reset_gate.write().await
+    }
     pub(crate) fn idle(&self) -> Result<()> {
         if !self.worker
             && (self.closing.load(Ordering::Acquire) || !self.flight.lock().unwrap().is_empty())
@@ -1443,6 +1447,7 @@ impl Vault {
         };
         Ok((state.revision, value))
     }
+    #[cfg(test)]
     pub(crate) fn subscription_transport(
         &self,
         source: &str,

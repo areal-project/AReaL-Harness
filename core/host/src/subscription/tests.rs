@@ -318,6 +318,7 @@ fn storage_busy_is_classified_as_temporarily_unavailable_not_storage_locked() {
         "Host credential operation is still in progress",
     ));
     assert_eq!(busy.code, "storage_busy");
+    assert!(busy.message().contains("凭据存储正忙"));
     assert_eq!(busy.state(), "temporarily_unavailable");
     assert!(busy.is_storage_unavailable());
     assert!(!busy.message().contains("系统安全存储不可用"));

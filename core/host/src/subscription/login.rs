@@ -163,6 +163,7 @@ impl SourceSubscription {
         )
     }
     pub(crate) async fn probe(&self, model: &str) -> network::Result<Value> {
+        let epoch = self.account_epoch();
         let endpoint = self
             .listener
             .borrow()
@@ -172,8 +173,15 @@ impl SourceSubscription {
         let (_, transport) = self
             .registry
             .vault
-            .subscription_transport(&self.source, &self.registry)
+            .subscription_slot_async(
+                crate::vault::Slot::SubscriptionTransport {
+                    source_id: self.source.clone(),
+                },
+                &self.registry,
+            )
+            .await
             .map_err(Failure::storage)?;
+        self.check_epoch(epoch)?;
         let token = transport["token"]
             .as_str()
             .ok_or_else(|| Failure::new("credential_invalid", "transport"))?;
