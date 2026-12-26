@@ -132,7 +132,7 @@ export function WorktreeStarterPanel(props: {
             : rawBranches;
         const environments = options?.environments ?? [];
         const selectedRef = selection?.ref ?? "HEAD";
-        const selectedEnvId = selection?.environmentId;
+        const selectedEnvId = selection?.mode === "worktree" ? selection.environmentId : undefined;
         const phase = record ? worktreePhaseMeta(record.state) : null;
 
         return (
