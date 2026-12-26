@@ -293,3 +293,34 @@ for (const field of ["connecting", "initializing", "archiving", "lifecyclePendin
     await assert.rejects(scan, { code: "LIFECYCLE_BLOCKED" });
   });
 }
+
+test("native takeover keeps the old bundle fenced even if the updater exits", async (t) => {
+  const fs = require("node:fs");
+  const {
+    acquireInstallFence,
+    admitPackageLaunch,
+    installMarker,
+  } = require("../app/src/update/package-users.cjs");
+  const root = await mkdtemp(join(tmpdir(), "native-takeover-"));
+  const executable = join(root, "Product.app/Contents/MacOS/Product");
+  await mkdir(dirname(executable), { recursive: true });
+  await writeFile(executable, "");
+  const marker = installMarker(executable);
+  t.after(async () => {
+    await rm(marker, { force: true });
+    await rm(root, { recursive: true, force: true });
+  });
+  const fence = acquireInstallFence(executable, "0.1.40");
+  fence.submit();
+  fence.takeover();
+  assert.throws(() => admitPackageLaunch(executable), { code: "LIFECYCLE_BLOCKED" });
+  assert.throws(() => acquireInstallFence(executable, "0.1.40"), { code: "LIFECYCLE_BLOCKED" });
+  assert.equal(
+    JSON.parse(fs.readFileSync(marker, "utf8").trim().split("\n").at(-1)).phase,
+    "nativeTakeover",
+  );
+  fs.renameSync(join(root, "Product.app"), join(root, "old.app"));
+  await mkdir(dirname(executable), { recursive: true });
+  await writeFile(executable, "");
+  admitPackageLaunch(executable);
+});

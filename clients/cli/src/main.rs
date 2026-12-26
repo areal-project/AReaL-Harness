@@ -221,9 +221,36 @@ fn read_text(path: &std::path::Path) -> Result<String> {
     );
     Ok(std::fs::read_to_string(path)?)
 }
+// 与桌面更新器共用卷和目录身份；占用核查本身只读且必须能在围栏内运行。
+#[cfg(target_os = "macos")]
+fn check_bundle_install() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if let Some(bundle) = exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+    {
+        let m = bundle.metadata()?;
+        let marker = format!("/var/tmp/areal-install-{}-{}.fence", m.dev(), m.ino());
+        ensure!(
+            matches!(std::fs::symlink_metadata(marker),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+            "desktop installation pending"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let raw: Vec<_> = std::env::args_os().collect();
+    #[cfg(target_os = "macos")]
+    if !(raw.get(1).is_some_and(|a| a == "host")
+        && raw.get(2).is_some_and(|a| a == "executable-paths"))
+        && let Err(e) = check_bundle_install()
+    {
+        eprintln!("{e}");
+        std::process::exit(75);
+    }
     let subcommand = raw.get(1).is_some_and(|arg| is_subcommand(arg));
     // 先完整验证旧协议，避免把提示词中的 -p 误当成路由标记。
     if !subcommand && let Ok(legacy) = LegacyArgs::try_parse_from(&raw) {

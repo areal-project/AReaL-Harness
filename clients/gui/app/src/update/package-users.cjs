@@ -353,7 +353,94 @@ async function assertPackageUsersReleased(options = {}) {
         blockers.map((child) => child.pid).join("、"),
     );
 }
+// 所有用户共享同一内核目录身份，别名、配置目录和 HOME 均不参与键。
+// 原生替换产生新的目录身份。旧包的未知交接即使进程退出也不能自动重试。
+const fs = require("node:fs");
+/** @param {string} executable */
+function installMarker(executable) {
+  const actual = fs.realpathSync.native(executable);
+  const boundary = actual.lastIndexOf(".app/Contents/");
+  if (boundary < 0) throw blocked("无法核对安装包身份。");
+  const bundle = actual.slice(0, boundary + 4);
+  const { dev, ino } = fs.statSync(bundle, { bigint: true });
+  return join("/var/tmp", `areal-install-${dev}-${ino}.fence`);
+}
+/** @param {string} executable */
+function admitPackageLaunch(executable) {
+  if (fs.lstatSync(installMarker(executable), { throwIfNoEntry: false }))
+    throw blocked("安装交接尚未确认。请核查原生安装结果或重新安装。");
+}
+/** @param {string} executable @param {string} version */
+function acquireInstallFence(executable, version) {
+  const path = installMarker(executable);
+  let fd;
+  try {
+    fd = fs.openSync(path, "wx", 0o600);
+  } catch {
+    throw blocked("此安装包已有安装交接，无法重复安装。");
+  }
+  const identity = fs.fstatSync(fd, { bigint: true });
+  function check() {
+    const current = fs.lstatSync(path, { bigint: true });
+    if (
+      current.dev !== identity.dev ||
+      current.ino !== identity.ino ||
+      installMarker(executable) !== path
+    )
+      throw blocked("安装包或安装锁已变化。");
+  }
+  /** @param {string} phase */
+  function record(phase) {
+    check();
+    const time = Date.now();
+    fs.writeFileSync(
+      fd,
+      JSON.stringify({ phase, version, time, unknownAfter: time + 150000 }) + "\n",
+    );
+    fs.fsyncSync(fd);
+  }
+  try {
+    record("acquired");
+    const parent = fs.openSync(dirname(path), "r");
+    try {
+      fs.fsyncSync(parent);
+    } finally {
+      fs.closeSync(parent);
+    }
+  } catch (error) {
+    fs.closeSync(fd);
+    throw error;
+  }
+  let submitted = false;
+  let closed = false;
+  return {
+    check,
+    submit() {
+      record("submitted");
+      submitted = true;
+    },
+    takeover() {
+      if (!closed) record("nativeTakeover");
+    },
+    fail() {
+      if (closed) return;
+      closed = true;
+      try {
+        record(submitted ? "unknown" : "aborted");
+        if (!submitted) {
+          const audit = path + "." + require("node:crypto").randomUUID() + ".aborted";
+          fs.renameSync(path, audit);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    },
+  };
+}
 module.exports = {
+  acquireInstallFence,
+  admitPackageLaunch,
+  installMarker,
   kernelPaths,
   assertPackageUsersReleased,
   releasePackageForInstall,
