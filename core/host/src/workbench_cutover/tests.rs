@@ -954,3 +954,175 @@ fn native_cutover_accepts_only_unopened_catalog_stores() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn startup_selects_richest_without_touching_other_profile() -> Result<()> {
+    let f = Fixture::new()?;
+    let other = f.home.with_file_name("other");
+    let root = other.join("areal-core");
+    let file = root.join("library.json");
+    disk::save(&file, &json!({"untouched":true}))?;
+    let stamp = disk::stamp(&file)?;
+    let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    let done = execute(
+        &f.home,
+        &[(other, root.clone())],
+        None,
+        disk::Locks::startup(&f.home, &lock)?,
+    )?;
+    assert_eq!(done["source"]["root"], json!(f.root));
+    // 过渡：到 0.2.0 删。记录 V1 来源，保留未选目录。
+    assert_eq!(done["skippedLegacyProfiles"], json!([root]));
+    assert_eq!(disk::stamp(&file)?, stamp);
+    assert_eq!(disk::entries(&root)?, vec![file]);
+    startup(&f.home)?;
+    Ok(())
+}
+
+#[test]
+fn startup_ignores_three_dead_imports() -> Result<()> {
+    let f = Fixture::new()?;
+    let registry = crate::workbench_owner::WorkbenchOwner::new(&f.home)?;
+    let mut ids = vec![];
+    for i in 0..3 {
+        let profile = f.home.with_file_name(format!("dogfood-{i}"));
+        let root = profile.join("areal-core");
+        disk::mkdir(&root)?;
+        // 过渡：到 0.2.0 删。记录 V1 来源，保留未选目录。
+        let source=registry.register_source(serde_json::from_value(json!({"requestId":Uuid::new_v4(),"expectedGeneration":"test","source":{"profile":profile,"coreHome":root,"legacyServiceHome":profile.join("old")}}))?)?;
+        ids.push(source["sourceId"].clone());
+        fs::rename(&profile, profile.with_extension("gone"))?;
+    }
+    let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    activate(&f.home, &lock)?;
+    let done: Value = storage::read(&f.home.join(DONE))?;
+    assert_eq!(done["source"]["root"], json!(f.root));
+    let ghosts = done["skippedImportIds"].as_array().unwrap();
+    assert_eq!(ghosts.len(), 3);
+    assert!(ids.iter().all(|id| ghosts.contains(id)));
+    startup(&f.home)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_crashed_service_under_deleted_workspace() -> Result<()> {
+    let f = Fixture::new()?;
+    let r = &f.r;
+    let id = service(&r.data_dir);
+    let registry = storage::registry(&f.home, &id)?;
+    disk::mkdir(&registry)?;
+    let generation = Uuid::new_v4().to_string();
+    disk::mkdir(&registry.join(&generation))?;
+    let file = registry.join("service.json");
+    let dead = i32::MAX;
+    disk::save(
+        &file,
+        &json!({"protocolVersion":1,"serviceId":id,"generation":generation,"workspace":r.workspace,"dataDir":r.data_dir,"configFingerprint":"test","endpoint":"","webUrl":"","authFile":registry.join("auth.json"),"logFile":registry.join("log"),"hostPid":dead,"corePid":dead,"state":"ready"}),
+    )?;
+    let socket = storage::control_socket(&registry)?;
+    storage::private_dir(socket.parent().unwrap())?;
+    drop(std::os::unix::net::UnixListener::bind(&socket)?);
+    assert!(disk::Locks::host(&f.home)?.project(&f.home, r).is_err());
+    fs::remove_dir(&r.workspace)?;
+    let lease = storage::open_private(&r.data_dir.join("service.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lease)?;
+    assert!(disk::Locks::host(&f.home)?.project(&f.home, r).is_err());
+    drop(lease);
+    f.run()?;
+    startup(&f.home)?;
+    assert_eq!(storage::read::<Value>(&file)?["state"], "ready");
+    fs::remove_file(socket)?;
+    Ok(())
+}
+
+#[test]
+fn production_rank_beats_richer_source() -> Result<()> {
+    let f = Fixture::new()?;
+    let profile = f.home.with_file_name("production");
+    let root = profile.join("areal-core");
+    disk::save(&root.join("library.json"), &json!({}))?;
+    let sources = vec![
+        Source {
+            profile: f.profile,
+            root: f.root,
+            live: true,
+            pending: false,
+            id: None,
+            record: None,
+        },
+        Source {
+            profile: profile.clone(),
+            root: root.clone(),
+            live: true,
+            pending: false,
+            id: None,
+            record: None,
+        },
+    ];
+    assert_eq!(
+        inventory::primary(&sources, Some(&profile))?.unwrap().root,
+        root
+    );
+    Ok(())
+}
+
+#[test]
+fn startup_repairs_corrupt_schedules_before_first_cutover() -> Result<()> {
+    let f = Fixture::new()?;
+    let db = f.home.join("host/schedules.db");
+    disk::save(&db, &json!("bad"))?;
+    let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    let contender = storage::open_private(&f.home.join("host.lock"), false)?;
+    assert!(activate(&f.home, &contender).is_err());
+    assert_eq!(storage::read::<Value>(&db)?, json!("bad"));
+    let lease = storage::open_private(&f.r.data_dir.join("owner.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lease)?;
+    assert!(activate(&f.home, &lock).is_err());
+    assert_eq!(storage::read::<Value>(&db)?, json!("bad"));
+    drop(lease);
+    activate(&f.home, &lock)?;
+    let db = Connection::open(db)?;
+    let metadata: String = db.query_row(
+        "SELECT value FROM meta WHERE key='schedulesRecovery'",
+        [],
+        |row| row.get(0),
+    )?;
+    let saved: Value = serde_json::from_str(&metadata)?;
+    assert_eq!(
+        storage::read::<Value>(
+            &Path::new(saved["backupPath"].as_str().unwrap()).join("schedules.db")
+        )?,
+        json!("bad")
+    );
+    startup(&f.home)?;
+    Ok(())
+}
+
+#[test]
+fn startup_repairs_valid_header_corruption_before_planning() -> Result<()> {
+    let f = Fixture::new()?;
+    let db = f.home.join("host/schedules.db");
+    storage::open_private(&db, true)?;
+    Connection::open(&db)?.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")?;
+    let mut corrupt = fs::read(&db)?;
+    corrupt[100] = 0xff;
+    fs::write(&db, &corrupt)?;
+    let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    activate(&f.home, &lock)?;
+    let metadata: String = Connection::open(&db)?.query_row(
+        "SELECT value FROM meta WHERE key='schedulesRecovery'",
+        [],
+        |row| row.get(0),
+    )?;
+    let saved: Value = serde_json::from_str(&metadata)?;
+    assert_eq!(
+        fs::read(Path::new(saved["backupPath"].as_str().unwrap()).join("schedules.db"))?,
+        corrupt
+    );
+    startup(&f.home)?;
+    Ok(())
+}

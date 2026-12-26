@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { safeReadString, safeWritePreference } from "../resilience/safeStorage.js";
 import { Fragment, useLayoutEffect, useState, useRef, type ReactNode } from "react";
 import type { Data } from "../services.js";
 import type { TaskCenterProps } from "./types.js";
@@ -124,11 +125,18 @@ export function TaskCenterWorkspace({
     setPromptExpanded(false);
   }, [target, catalogRequest]);
 
-  const { rows, detail, warnings, failure, loaded, refresh } = useHostSchedules(
+  const dismissalKey = "areal-dismissed-schedules-recovery";
+  const [dismissed, setDismissed] = useState(() => safeReadString(dismissalKey));
+  const { rows, detail, warnings, recovery, failure, loaded, refresh } = useHostSchedules(
     schedules,
     connected,
     selected,
   );
+  const recoveryId = JSON.stringify([recovery?.backupPath, recovery?.recoveredAt]);
+  const dismissRecovery = () => {
+    setDismissed(recoveryId);
+    safeWritePreference(dismissalKey, recoveryId);
+  };
   const task = detail ? scheduleRow(detail, projects) : undefined;
   const listed = rows.map((row) => scheduleRow(row, projects));
   const selectedRow = listed.find((row) => row.id === selected);
@@ -218,6 +226,18 @@ export function TaskCenterWorkspace({
       aria-label={t("operations.schedules.center")}
     >
       <WorkspaceHeader>{navigation}</WorkspaceHeader>
+      {connected && recovery && dismissed !== recoveryId && (
+        <div className="task-warnings-notice" role="status">
+          <div className="task-warnings-item">
+            <span className="task-warnings-reason">
+              {t("operations.schedules.recovered", { path: recovery.backupPath })}
+            </span>
+            <Button variant="ghost" onClick={dismissRecovery}>
+              {t("operations.schedules.dismissRecovery")}
+            </Button>
+          </div>
+        </div>
+      )}
       <ScheduleFailure
         error={error || failure}
         retry={() => {

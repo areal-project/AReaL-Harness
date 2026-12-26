@@ -606,3 +606,27 @@ test("sandboxed preload exposes only the desktop preparation policy", () => {
     assert.equal(bridge.browserPrefetchAllowed, !disabled);
   }
 });
+
+test("recovery notices bypass task preferences and isolate OS failures", () => {
+  const {
+    nativeNotificationDelivery,
+    showCoreNotification,
+  } = require("@areal/workbench/node/native-notifications");
+  const notice = { id: "inventory-1", projectId: "local", kind: "recovery", body: "Recovered" };
+  class Notification {
+    static isSupported() {
+      return true;
+    }
+    on(event, callback) {
+      assert.equal(event, "failed");
+      callback(null, "unavailable");
+    }
+    show() {
+      throw new Error("display failed");
+    }
+  }
+  assert.doesNotThrow(() => showCoreNotification(Notification, null, notice, assert.fail));
+  const deliver = nativeNotificationDelivery();
+  assert.equal(deliver(notice, { taskNotifications: false }, true)?.id, notice.id);
+  assert.equal(deliver(notice, {}, false), undefined);
+});

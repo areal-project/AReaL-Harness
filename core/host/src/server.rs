@@ -701,9 +701,10 @@ async fn run_local_mode_inner(
             (lock, None)
         }
     };
-    lifecycle_v2::check_home(&home).context("inventoryUnverifiable")?;
+    lifecycle_v2::check_home(&home, &lock).context("inventoryUnverifiable")?;
     let lock = Arc::new(lock);
-    crate::workbench_cutover::activate(&home, &lock)?;
+    let mut healed_this_boot = lifecycle_v2::recovery::starting(&home)?;
+    healed_this_boot.schedules = crate::workbench_cutover::activate(&home, &lock)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = transition.is_some();
     if !controlled {
@@ -846,7 +847,14 @@ async fn run_local_mode_inner(
     };
     let (changes, _) = watch::channel(0);
     let host = Rc::new(Host {
-        schedules: schedules::Schedules::load(&home)?,
+        schedules: match schedules::Schedules::load(&home) {
+            Err(error) if crate::schedule_store::ScheduleStore::corrupt(&error) => {
+                lifecycle_v2::offline::recover_schedules(&home, &lock)?;
+                healed_this_boot.schedules = true;
+                schedules::Schedules::load(&home)?
+            }
+            result => result?,
+        },
         bots: bots::Bots::load(&home)?,
         home,
         bin: options.bin_dir.canonicalize()?,
@@ -1026,6 +1034,7 @@ async fn run_local_mode_inner(
             "upgrade handoff not consumed"
         );
     }
+    lifecycle_v2::recovery::healthy(&host.home, &healed_this_boot)?;
     host.refresh_update_stop_reservation();
     let active_stop_id = host
         .stop
@@ -1597,6 +1606,9 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                     Err(_)=>return Ok(()),
                 };
                 write_local_frame(&mut writer,&value,frame_limit).await?;
+                if native_desktop::delivered(&host.home, &value).is_err() {
+                    eprintln!("unable to persist recovery notice delivery");
+                }
             }
             Some(event)=native_rx.recv(), if native => {
                 if host.browsers().router.current_exec(&connection.id,&event) {
@@ -4927,6 +4939,18 @@ impl Host {
         receipt["state"] = json!(aggregate(&receipt));
         drop(retirement_guards);
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
+        // 仅在所有项目和 Relay 已退出，且本代持有全部独占锁时启动安装退出保护。
+        if matches!(input.strategy, StopStrategy::IfIdle)
+            && completed_stop(&receipt)
+            && !self.stop_admission.fences.borrow().is_empty()
+        {
+            crate::lifecycle::install::arm(
+                &self.home,
+                self.recovery.lease.clone(),
+                &input.request_id,
+                &self.identity,
+            );
+        }
         Ok(receipt)
     }
     async fn settle_local_relay(&self, receipt: &mut Value) {
@@ -4964,7 +4988,8 @@ impl Host {
         let mut operation = self.read_operation(id)?.context("missing stop receipt")?;
         ensure!(operation.receipt == *stop, "stop receipt changed");
         operation.evidence["cleanExit"] = json!({"hostId":self.identity.host_id,"generation":self.identity.generation,"requestId":id});
-        self.write_operation(id, &operation)
+        self.write_operation(id, &operation)?;
+        crate::lifecycle::install::clean_exit(&self.home, id, &self.identity)
     }
     fn save_host_stop(&self, id: &str, digest: &str, receipt: &Value) -> Result<()> {
         self.verify_epoch()?;

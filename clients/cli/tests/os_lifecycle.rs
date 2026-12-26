@@ -190,13 +190,41 @@ async fn offline_repair_is_digest_checked_and_preserves_the_database_family() ->
     let (mut p, c) = start(&home).await?;
     stop(&mut p, &c, StopStrategy::IfIdle).await?;
     let dir = home.join("host");
-    for name in ["schedules.db", "schedules.db-wal", "schedules.db-shm"] {
-        storage::write_bytes(&dir.join(name), name.as_bytes())?;
+    let family = ["schedules.db", "schedules.db-wal", "schedules.db-shm"];
+    let corrupt = || -> Result<()> {
+        for name in family {
+            storage::write_bytes(&dir.join(name), name.as_bytes())?;
+        }
+        Ok(())
+    };
+    // 首次损坏自动备份并继续服务。连续第二次损坏才进入离线人工修复路径。
+    corrupt()?;
+    let (mut recovered, client) = start(&home).await?;
+    stop(&mut recovered, &client, StopStrategy::IfIdle).await?;
+    let automatic = fs::read_dir(home.join("recovery"))?
+        .next()
+        .context("missing automatic backup")??
+        .path();
+    for name in family {
+        assert_eq!(fs::read(automatic.join(name))?, name.as_bytes());
     }
+    corrupt()?;
     let before = Instant::now();
-    let failed = cli(&home).arg("run").output()?;
-    assert!(!failed.status.success());
+    let mut failed = Process(cli(&home).arg("run").spawn()?);
+    loop {
+        if let Some(status) = failed.0.try_wait()? {
+            assert!(!status.success());
+            break;
+        }
+        ensure!(
+            before.elapsed() < Duration::from_secs(4),
+            "corrupt Host stayed running"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert!(before.elapsed() < Duration::from_secs(4));
+    let strikes: Value = storage::read(&dir.join("auto-heal-state.json"))?;
+    assert_eq!(strikes["schedules"], 2);
     let view = cli(&home).args(["status", "--offline"]).output()?;
     let v: Value = serde_json::from_slice(&view.stdout)?;
     let sha = v["scopes"]["db"]["sha256"]
@@ -219,7 +247,8 @@ async fn offline_repair_is_digest_checked_and_preserves_the_database_family() ->
     );
     let report: Value = serde_json::from_slice(&out.stdout)?;
     let backup = Path::new(report["backup"].as_str().unwrap());
-    for name in ["schedules.db", "schedules.db-wal", "schedules.db-shm"] {
+    assert_ne!(backup, automatic);
+    for name in family {
         assert_eq!(fs::read(backup.join(name))?, name.as_bytes());
     }
     let (mut p, c) = start(&home).await?;

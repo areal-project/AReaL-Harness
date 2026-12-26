@@ -135,8 +135,9 @@ impl Host {
         let id = &r.project_id;
         let binding = binding(r)?;
         let mut store = self.schedules.store.borrow_mut();
+        // 恢复后的空库无法证明历史运行已结算，绝不从项目旧快照重新导入。
         if store.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)",
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key IN (?, 'schedulesRecovery'))",
             [format!("import-complete:{binding}")],
             |row| row.get::<_, bool>(0),
         )? {

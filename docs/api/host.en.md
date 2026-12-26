@@ -240,6 +240,10 @@ Rust Host owns Cloud session bindings in the original source’s `cloud-sessions
 
 ## Scheduled project activation and preparation
 
+Startup prefers the valid, populated default desktop profile. Other profiles rank by combined project and thread count, then modification time. Unselected directories stay in place. The cutover receipt lists other live directories in `skippedLegacyProfiles` and missing source IDs in `skippedImportIds`. Before the first cutover, use `host cutover-workbench --list` and `--source <path> --confirm` to choose manually.
+
+With exclusive Host, project and Relay locks, startup can rebuild a damaged inventory from registrations or isolate a corrupt schedule database. Backups and audit records live in `recovery/` under the service home. A second corruption in the same domain before a healthy boot stops automatic repair. The optional `schedulesRecovery` field on `schedules.list` and `schedules.subscribe` includes `backupPath` and a millisecond timestamp `recoveredAt`. Prior work stays paused. Updates require confirmation to cancel active work. After a completed idle stop, a stalled process can signal itself with TERM after five seconds and KILL after another two seconds and an identity recheck. Installation still verifies exit and lock release.
+
 Host owns the schedule clock and persists definitions, watermarks, usage and receipts in `host/schedules.db`. Core admits each run under one gate shared with cancellation. An absent receipt alone cannot settle cancellation.
 
 A healthy provider keeps scheduled browser tools available after the desktop disconnects. Host preserves the original Core connection, Turn, call, plan digest and fence through prepare, approval and one execution. Provider loss settles the run and removes unavailable tools from subsequent runs. Scheduled read-only describe remains discovery. An explicit ask-preset describe follows the approval path.

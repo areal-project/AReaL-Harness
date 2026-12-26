@@ -60284,6 +60284,24 @@
             ],
             "additionalProperties": false
           }
+        },
+        "schedulesRecovery": {
+          "type": "object",
+          "properties": {
+            "backupPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "recoveredAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "backupPath",
+            "recoveredAt"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -60558,6 +60576,24 @@
             ],
             "additionalProperties": false
           }
+        },
+        "schedulesRecovery": {
+          "type": "object",
+          "properties": {
+            "backupPath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "recoveredAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "backupPath",
+            "recoveredAt"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -62640,7 +62676,8 @@
                   "enum": [
                     "completion",
                     "approval",
-                    "question"
+                    "question",
+                    "recovery"
                   ]
                 },
                 "body": {

@@ -240,6 +240,10 @@ Cloud 会话由 Rust Host 管理原来源的 `cloud-sessions.json` 绑定，并�
 
 ## 定时项目激活与准备
 
+启动时优先载入非空、有效的默认桌面资料，否则按项目数与对话数之和、最近修改时间选择。未选目录保留原位，切换回执的 `skippedLegacyProfiles` 与 `skippedImportIds` 分别列出其他有效目录和已失效的来源。首次切换前仍可使用 `host cutover-workbench --list` 及 `--source <path> --confirm` 指定来源。
+
+持有 Host、项目和 Relay 排他锁时，启动可从登记重建损坏的清单，或隔离损坏的调度库。备份和审计保存在服务目录的 `recovery/` 中。同一域在健康启动前再次损坏会停止自动修复。`schedules.list` 和 `schedules.subscribe` 的可选字段 `schedulesRecovery` 包含 `backupPath` 和毫秒时间戳 `recoveredAt`。原任务保持暂停。更新遇到活动工作须确认取消。空闲停机已完成但退出卡住时，原进程可在五秒后自行发送 TERM，两秒后复核身份再发送 KILL。安装仍须验证原代退出及锁释放。
+
 Host 负责调度时钟，在 `host/schedules.db` 保存定义、水位、用量与回执。Core 用同一准入门受理运行和取消。仅凭查无回执不能确认取消。
 
 桌面断开后，健康提供方继续支持定时浏览器工具。准备、审批及单次执行始终绑定原 Core 连接、Turn、调用、计划摘要和代次围栏。提供方失联后结算本次运行，后续运行不再发布不可用工具。定时只读 describe 仍按发现处理，显式询问预设下的 describe 走审批流程。

@@ -140,9 +140,19 @@ impl Host {
                         }
                     }
                 }
-                return Ok(
-                    json!({"tasks":tasks,"streamSeq":0,"viewEpoch":self.identity.generation,"subscriptionId":id,"warnings":warnings}),
-                );
+                let mut result = json!({"tasks":tasks,"streamSeq":0,"viewEpoch":self.identity.generation,"subscriptionId":id,"warnings":warnings});
+                if let Some(metadata) = store
+                    .db
+                    .query_row(
+                        "SELECT value FROM meta WHERE key='schedulesRecovery'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                {
+                    result["schedulesRecovery"] = serde_json::from_str(&metadata)?;
+                }
+                return Ok(result);
             }
             "unsubscribe" => {
                 let id = field(p, "subscriptionId")?;

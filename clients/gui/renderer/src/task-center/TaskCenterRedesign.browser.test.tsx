@@ -191,11 +191,15 @@ function makeSampleTasks() {
   ];
 }
 
-function createScheduleApi(tasks = makeSampleTasks()) {
+function createScheduleApi(
+  tasks = makeSampleTasks(),
+  schedulesRecovery?: { backupPath: string; recoveredAt: number },
+) {
   const state = structuredClone(tasks);
   const call = vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
     if (method === "subscribe") {
       return {
+        schedulesRecovery,
         subscriptionId: "sub-1",
         viewEpoch: 1,
         streamSeq: 1,
@@ -463,5 +467,47 @@ test("renders Codex Master-Detail split, calm inspector, ··· menu, over-budge
     window.removeEventListener("error", onError);
     console.error = origConsoleError;
     dispose();
+  }
+});
+
+test("dismisses only the matching schedules recovery across remounts", async () => {
+  const backupPath = "/backup/recovery";
+  const mount = (recoveredAt: number) => {
+    const { api } = createScheduleApi(makeSampleTasks(), { backupPath, recoveredAt });
+    return render(
+      <ScheduleContext.Provider value={api}>
+        <TaskCenterWorkspace
+          schedules={api}
+          projects={sampleProjects}
+          connected
+          action={vi.fn()}
+          navigation={null}
+          onOpenThread={vi.fn()}
+          onOpenModelSettings={vi.fn()}
+          renderConversation={() => null}
+          renderResources={() => null}
+        />
+      </ScheduleContext.Provider>,
+    );
+  };
+  let view = mount(1);
+  try {
+    const banner = () =>
+      view.host.querySelector<HTMLElement>('.task-warnings-notice[role="status"]');
+    await vi.waitFor(() => expect(banner()?.textContent).toContain(backupPath));
+    banner()!.querySelector("button")!.click();
+    await vi.waitFor(() => expect(banner()).toBeNull());
+    view.dispose();
+    view = mount(1);
+    await vi.waitFor(() =>
+      expect(view.host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
+    );
+    expect(banner()).toBeNull();
+    view.dispose();
+    view = mount(2);
+    await vi.waitFor(() => expect(banner()?.textContent).toContain(backupPath));
+  } finally {
+    view.dispose();
+    localStorage.removeItem("areal-dismissed-schedules-recovery");
   }
 });

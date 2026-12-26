@@ -210,7 +210,11 @@ class SharedCoreBackend {
       client,
       profile,
       onNotice: (notice) => {
-        if (this.nativeHostEpoch === epoch && this.status.connected) this.onNotification?.(notice);
+        if (
+          this.nativeHostEpoch === epoch &&
+          (this.status.connected || (record(notice) && notice.kind === "recovery"))
+        )
+          this.onNotification?.(notice);
       },
       onNetworkSettings: (settings) => {
         if (this.nativeHostEpoch !== epoch || this.disposed) return;
@@ -622,7 +626,7 @@ class SharedCoreBackend {
       throw new Error("后台已换代");
     return view.runtime;
   }
-  /** @returns {Promise<"ready"|"offline"|"blocked">} */
+  /** @returns {Promise<"ready"|"offline"|"blocked"|"busy">} */
   async installReadiness() {
     const changing = () =>
       this.connecting || this.initializing || this.hostStopInFlight || this.restarting;
@@ -646,7 +650,14 @@ class SharedCoreBackend {
         );
         if (result.readiness === "offline" && unchanged()) return "offline";
         if (result.readiness !== "ready") return "blocked";
-      } else if ((await installRead(this.serviceStatus())).canStop !== true) return "blocked";
+      } else {
+        const status = await installRead(this.serviceStatus());
+        if (status.canStop !== true) {
+          if (unchanged() && target && status.busy && !status.starting && !status.providerUpdating)
+            return "busy";
+          return "blocked";
+        }
+      }
       return unchanged() && this.nativeHostEpoch === epoch && this.status.connected
         ? "ready"
         : "blocked";

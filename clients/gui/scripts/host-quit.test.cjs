@@ -1130,3 +1130,33 @@ test("a rejected escape prompt is observed and a subsequent timeout can still de
   assert.deepEqual(f.exited, [0]);
   await pending;
 });
+
+test("busy install confirms CLI work and cancels only on explicit choice", async () => {
+  for (const response of [0, 1]) {
+    const stops = [];
+    const f = quitFixture({
+      immediateReady: true,
+      activity: active,
+      installReadiness: async () => "busy",
+      dialogResponses: [response],
+      stop: async (input) => {
+        stops.push(input);
+        return { stopped: true, operation };
+      },
+      releasePackageForInstall: async () => {},
+    });
+    const result = await f.context.requestQuit("install");
+    assert.equal(f.dialogs.length, 1);
+    assert.equal(f.dialogs[0].buttons.length, 2);
+    assert.match(f.dialogs[0].detail, /1/);
+    assert.doesNotMatch(f.dialogs[0].detail, /Host/);
+    if (response === 0) {
+      assert.deepEqual(result, { canceled: true });
+      assert.deepEqual(stops, []);
+    } else {
+      assert.equal(stops[0].strategy, "cancel");
+      assert.equal(stops[0].expectedTarget.generation, "gen");
+      assert.equal(result.hostStopped, true);
+    }
+  }
+});
