@@ -1,30 +1,72 @@
 import { TitleTooltip } from "@areal/ui-web";
+import { ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@areal/ui-web/cn";
 function Root({ className, ...props }: ComponentProps<"div">) {
   return <div {...props} className={cn("scheduled-workspace", className)} />;
 }
-function Group({ label, children }: { label: string; children: ReactNode }) {
+function Group({ label, count, children }: { label: string; count?: number; children: ReactNode }) {
   return (
     <section role="group" aria-label={label} className="scheduled-group">
-      <h2>{label}</h2>
-      {children}
+      <div className="scheduled-group-header">
+        <h2>{label}</h2>
+        {count !== undefined && <span className="scheduled-group-count">{count}</span>}
+      </div>
+      <div className="scheduled-group-card">{children}</div>
     </section>
   );
 }
 function Item({
   title,
   description,
+  meta,
+  actions,
+  chevron = false,
+  state,
   className,
   ...props
-}: Omit<ComponentProps<"button">, "title"> & { title: string; description: string }) {
-  return (
+}: Omit<ComponentProps<"button">, "title"> & {
+  title: string;
+  description: string;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  chevron?: boolean;
+  state?: TaskState;
+}) {
+  const button = (
     <TitleTooltip title={`${title} · ${description}`}>
-      <button type="button" {...props} className={cn("scheduled-item", className)}>
-        <span>{title}</span>
-        <small>{description}</small>
+      <button
+        type="button"
+        aria-description={meta ? description : undefined}
+        {...props}
+        className={cn("scheduled-item", className)}
+      >
+        <span className="scheduled-item-title">{title}</span>
+        {meta ? (
+          <span className="scheduled-item-meta" aria-hidden="true">
+            {meta}
+          </span>
+        ) : (
+          <small className="scheduled-item-description">{description}</small>
+        )}
       </button>
     </TitleTooltip>
+  );
+  if (!actions && !chevron && !meta && !state) return button;
+  return (
+    <div
+      className="scheduled-item-row"
+      data-state={state}
+      data-selected={props["aria-pressed"] ? "true" : undefined}
+    >
+      {button}
+      {actions && <div className="scheduled-item-actions">{actions}</div>}
+      {chevron && (
+        <span className="scheduled-item-chevron" aria-hidden="true">
+          <ChevronRight size={15} />
+        </span>
+      )}
+    </div>
   );
 }
 function Welcome({

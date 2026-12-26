@@ -133,168 +133,191 @@ export function ScheduledTaskDialog({
   ];
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent size="sm" data-scheduled-edit={task?.id ?? "new"}>
+      <DialogContent size="md" data-scheduled-edit={task?.id ?? "new"}>
         <div className="scheduled-edit grid gap-field">
           <DialogTitle>
             {t(editing ? "operations.schedules.editTitle" : "operations.schedules.newLabel")}
           </DialogTitle>
-          <Select
-            value={projectId}
-            disabled={editing || saving}
-            onValueChange={(value) => value && setProjectId(value)}
-          >
-            <SelectTrigger aria-label={t("operations.schedules.scope")}>
-              <SelectValue>
-                {(id: string) =>
-                  projects.find((p) => p.id === id)?.name ?? t("operations.schedules.global")
-                }
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="global_internal">{t("operations.schedules.global")}</SelectItem>
-              {projects.filter(scheduleTarget).map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name ?? p.root}
-                </SelectItem>
-              ))}
-            </SelectContent>{" "}
-          </Select>
-          <Textarea
-            id="scheduled-edit-objective"
-            aria-label={t("operations.schedules.objective")}
-            placeholder={t("operations.schedules.objectivePlaceholder")}
-            value={form.objective}
-            rows={5}
-            autoFocus={!editing}
-            onChange={(event) => set({ objective: event.target.value })}
-          />
-          <div className="scheduled-edit-group">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-              <span id="scheduled-edit-repeat">{t("operations.schedules.repeat")}</span>
-              <Select
-                value={form.repeat}
-                onValueChange={(value) => value && set({ repeat: value as Repeat })}
+          <div className="scheduled-edit-field">
+            <span id="scheduled-edit-scope-label" className="scheduled-edit-label">
+              {t("operations.schedules.scope")}
+            </span>
+            <Select
+              value={projectId}
+              disabled={editing || saving}
+              onValueChange={(value) => value && setProjectId(value)}
+            >
+              <SelectTrigger
+                aria-labelledby="scheduled-edit-scope-label"
+                aria-label={t("operations.schedules.scope")}
               >
-                <SelectTrigger aria-labelledby="scheduled-edit-repeat">
-                  <SelectValue>
-                    {(value: string) =>
-                      t(repeatOptions.find(([key]) => key === value)?.[1] ?? repeatOptions[0][1])
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {repeatOptions.map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {t(label)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {form.repeat === "interval" && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-                <span id="scheduled-edit-every">{t("operations.schedules.every")}</span>
-                <span className="flex flex-wrap items-center gap-1">
-                  <Input
-                    id="scheduled-edit-every-count"
-                    className="w-20"
-                    aria-labelledby="scheduled-edit-every"
-                    type="number"
-                    min={1}
-                    value={form.every}
-                    onChange={(event) => set({ every: Number(event.target.value) })}
-                  />
-                  <Select
-                    value={form.unit}
-                    onValueChange={(value) => value && set({ unit: value as Unit })}
-                  >
-                    <SelectTrigger aria-label={t("operations.schedules.every")}>
-                      <SelectValue>
-                        {(value: string) =>
-                          t(
-                            value === "hours"
-                              ? "operations.schedules.hoursUnit"
-                              : "operations.schedules.minutesUnit",
-                          )
-                        }
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="minutes">
-                        {t("operations.schedules.minutesUnit")}
-                      </SelectItem>
-                      <SelectItem value="hours">{t("operations.schedules.hoursUnit")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </span>
-              </div>
-            )}
-            {form.repeat === "weekly" && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 text-ui-sm"
-                role="group"
-                aria-label={t("operations.schedules.onDays")}
-              >
-                <span>{t("operations.schedules.onDays")}</span>
-                <span className="flex flex-wrap items-center gap-1">
-                  {weekdayIds.map((id, index) => {
-                    const day = index + 1;
-                    const on = form.weekdays.includes(day);
-                    return (
-                      <Button
-                        key={id}
-                        size="xs"
-                        variant={on ? "secondary" : "ghost"}
-                        aria-pressed={on}
-                        onClick={() =>
-                          set({
-                            weekdays: on
-                              ? form.weekdays.filter((value) => value !== day)
-                              : [...form.weekdays, day],
-                          })
-                        }
-                      >
-                        {t(id)}
-                      </Button>
-                    );
-                  })}
-                </span>
-              </div>
-            )}
-            {needsTime && (
-              <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-                <span>{t("operations.schedules.at")}</span>
-                <Input
-                  id="scheduled-edit-time"
-                  type="time"
-                  required
-                  aria-invalid={missingTime}
-                  aria-describedby={missingTime ? "scheduled-edit-time-error" : undefined}
-                  value={form.time}
-                  onChange={(event) => set({ time: event.target.value })}
-                />
-              </label>
-            )}
-            {missingTime && (
-              <p id="scheduled-edit-time-error" role="alert">
-                {t("operations.schedules.timeRequired")}
-              </p>
-            )}
-            {form.repeat === "once" && (
-              <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-                <span>{t("operations.schedules.date")}</span>
-                <Input
-                  id="scheduled-edit-at"
-                  type="datetime-local"
-                  value={form.at}
-                  onChange={(event) => set({ at: event.target.value })}
-                />
-              </label>
-            )}
+                <SelectValue>
+                  {(id: string) =>
+                    projects.find((p) => p.id === id)?.name ?? t("operations.schedules.global")
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="global_internal">{t("operations.schedules.global")}</SelectItem>
+                {projects.filter(scheduleTarget).map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name ?? p.root}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          {error && <p role="alert">{error}</p>}
+          <div className="scheduled-edit-field">
+            <label htmlFor="scheduled-edit-objective" className="scheduled-edit-label">
+              {t("operations.schedules.objective")}
+            </label>
+            <Textarea
+              id="scheduled-edit-objective"
+              aria-label={t("operations.schedules.objective")}
+              placeholder={t("operations.schedules.objectivePlaceholder")}
+              value={form.objective}
+              rows={5}
+              autoFocus={!editing}
+              onChange={(event) => set({ objective: event.target.value })}
+            />
+          </div>
+          <div className="scheduled-edit-field">
+            <span className="scheduled-edit-label">
+              {t("operations.schedules.scheduleSection")}
+            </span>
+            <div className="scheduled-edit-group">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                <span id="scheduled-edit-repeat">{t("operations.schedules.repeat")}</span>
+                <Select
+                  value={form.repeat}
+                  onValueChange={(value) => value && set({ repeat: value as Repeat })}
+                >
+                  <SelectTrigger aria-labelledby="scheduled-edit-repeat">
+                    <SelectValue>
+                      {(value: string) =>
+                        t(repeatOptions.find(([key]) => key === value)?.[1] ?? repeatOptions[0][1])
+                      }
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {repeatOptions.map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {t(label)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {form.repeat === "interval" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                  <span id="scheduled-edit-every">{t("operations.schedules.every")}</span>
+                  <span className="flex flex-wrap items-center gap-1">
+                    <Input
+                      id="scheduled-edit-every-count"
+                      className="w-20"
+                      aria-labelledby="scheduled-edit-every"
+                      type="number"
+                      min={1}
+                      value={form.every}
+                      onChange={(event) => set({ every: Number(event.target.value) })}
+                    />
+                    <Select
+                      value={form.unit}
+                      onValueChange={(value) => value && set({ unit: value as Unit })}
+                    >
+                      <SelectTrigger aria-label={t("operations.schedules.every")}>
+                        <SelectValue>
+                          {(value: string) =>
+                            t(
+                              value === "hours"
+                                ? "operations.schedules.hoursUnit"
+                                : "operations.schedules.minutesUnit",
+                            )
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="minutes">
+                          {t("operations.schedules.minutesUnit")}
+                        </SelectItem>
+                        <SelectItem value="hours">{t("operations.schedules.hoursUnit")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </span>
+                </div>
+              )}
+              {form.repeat === "weekly" && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 text-ui-sm"
+                  role="group"
+                  aria-label={t("operations.schedules.onDays")}
+                >
+                  <span>{t("operations.schedules.onDays")}</span>
+                  <span className="flex flex-wrap items-center gap-1">
+                    {weekdayIds.map((id, index) => {
+                      const day = index + 1;
+                      const on = form.weekdays.includes(day);
+                      return (
+                        <Button
+                          key={id}
+                          size="xs"
+                          variant={on ? "default" : "ghost"}
+                          shape="pill"
+                          aria-pressed={on}
+                          onClick={() =>
+                            set({
+                              weekdays: on
+                                ? form.weekdays.filter((value) => value !== day)
+                                : [...form.weekdays, day],
+                            })
+                          }
+                        >
+                          {t(id)}
+                        </Button>
+                      );
+                    })}
+                  </span>
+                </div>
+              )}
+              {needsTime && (
+                <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                  <span>{t("operations.schedules.at")}</span>
+                  <Input
+                    id="scheduled-edit-time"
+                    type="time"
+                    required
+                    aria-invalid={missingTime}
+                    aria-describedby={missingTime ? "scheduled-edit-time-error" : undefined}
+                    value={form.time}
+                    onChange={(event) => set({ time: event.target.value })}
+                  />
+                </label>
+              )}
+              {missingTime && (
+                <p id="scheduled-edit-time-error" role="alert" className="scheduled-edit-error">
+                  {t("operations.schedules.timeRequired")}
+                </p>
+              )}
+              {form.repeat === "once" && (
+                <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
+                  <span>{t("operations.schedules.date")}</span>
+                  <Input
+                    id="scheduled-edit-at"
+                    type="datetime-local"
+                    value={form.at}
+                    onChange={(event) => set({ at: event.target.value })}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+          {error && (
+            <p role="alert" className="scheduled-edit-error">
+              {error}
+            </p>
+          )}
           <DialogFooter>
-            <Button variant="secondary" shape="pill" disabled={saving} onClick={onClose}>
+            <Button variant="outline" shape="pill" disabled={saving} onClick={onClose}>
               {t("operations.schedules.cancelEdit")}
             </Button>
             <Button

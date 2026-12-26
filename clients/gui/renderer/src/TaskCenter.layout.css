@@ -10,22 +10,16 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
-  max-width: var(--reading-width);
+  width: 100%;
+  max-width: calc(var(--reading-width) + var(--spacing-8));
   margin-inline: auto;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-field);
-  padding: var(--spacing-field) var(--spacing-section) 0;
+  padding: var(--spacing-section) var(--spacing-section) 0;
 }
 .task-center-list[hidden] {
   display: none;
-}
-.task-list-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--spacing-inline);
 }
 .task-list-scroll {
   overflow-y: auto;
@@ -41,7 +35,7 @@
   min-height: 0;
   position: relative;
 }
-.task-conversation > header {
+.task-conversation > header:not(.task-detail-topbar) {
   display: flex;
   align-items: center;
   gap: calc(var(--spacing-inline) * 3 / 2);
@@ -60,9 +54,6 @@
 }
 .task-chat-pane .message-column {
   width: 100%;
-}
-.task-resource-history > div {
-  padding: var(--spacing-inline) var(--spacing-inline) 0;
 }
 .task-center.is-narrow .task-create-welcome {
   padding: calc(var(--spacing-field) * 3) var(--spacing-field) var(--spacing-section);

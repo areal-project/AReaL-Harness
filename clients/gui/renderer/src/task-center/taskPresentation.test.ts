@@ -1,6 +1,22 @@
-import { expect, it } from "vite-plus/test";
-import { finished, taskFolderName } from "./taskPresentation.js";
+import { createIntl } from "react-intl";
+import { describe, expect, it } from "vite-plus/test";
+import { catalogs } from "../i18n/messages.js";
+import type { Translate } from "../i18n/IntlProvider.js";
+import {
+  budgetUsageState,
+  finished,
+  formatCompactTokens,
+  formatExactTokens,
+  formatRunStatus,
+  formatRunTimestamp,
+  taskFolderName,
+} from "./taskPresentation.js";
 import { mergeRuns } from "./useRunHistory.js";
+
+const makeT = (locale: "zh-CN" | "en"): Translate => {
+  const intl = createIntl({ locale, messages: catalogs[locale] });
+  return (id, values) => intl.formatMessage({ id }, values);
+};
 
 it("keeps newer run details at the original position when pages overlap", () => {
   const earlier = [
@@ -31,4 +47,98 @@ it("builds a folder name from local date, safe first line and request identity",
     "2026-01-03-审阅-代码-1234abcd",
   );
   expect(taskFolderName("...", "1234-abcd-5678", now)).toBe("2026-01-03-1234abcd");
+});
+
+describe("Scheduled tasks presentation formatting", () => {
+  const allStatuses = [
+    "unknown_historical",
+    "unknown_live",
+    "failed",
+    "completed",
+    "running",
+    "queued",
+    "pending",
+    "dispatching",
+    "held",
+    "waitingForInput",
+    "waiting_for_input",
+    "waitingForAgents",
+    "waiting_for_agents",
+    "blocked",
+    "paused",
+    "cancelled",
+    "canceled",
+    "cancelling",
+    "skipped",
+    "skipped_overlap",
+    "missed",
+    "superseded",
+    "some_future_raw_enum",
+  ] as const;
+
+  it.each(["zh-CN", "en"] as const)(
+    "localizes every run status in %s without leaking raw enum strings",
+    (locale) => {
+      const t = makeT(locale);
+      for (const raw of allStatuses) {
+        const result = formatRunStatus(raw, t);
+        expect(result.label.trim().length).toBeGreaterThan(0);
+        expect(result.label).not.toContain("_");
+        expect(result.label).not.toBe(raw);
+      }
+      if (locale === "zh-CN") {
+        expect(formatRunStatus("unknown_historical", t)).toEqual({
+          label: "状态未知（历史）",
+          tone: "warning",
+        });
+        expect(formatRunStatus("failed", t)).toEqual({ label: "失败", tone: "danger" });
+        expect(formatRunStatus("completed", t)).toEqual({ label: "已完成", tone: "success" });
+        expect(formatRunStatus("running", t)).toEqual({ label: "运行中", tone: "running" });
+        expect(formatRunStatus("cancelled", t)).toEqual({ label: "已取消", tone: "neutral" });
+      } else {
+        expect(formatRunStatus("unknown_historical", t)).toEqual({
+          label: "Status unknown (historical)",
+          tone: "warning",
+        });
+        expect(formatRunStatus("failed", t)).toEqual({ label: "Failed", tone: "danger" });
+        expect(formatRunStatus("completed", t)).toEqual({ label: "Completed", tone: "success" });
+        expect(formatRunStatus("running", t)).toEqual({ label: "Running", tone: "running" });
+        expect(formatRunStatus("cancelled", t)).toEqual({ label: "Canceled", tone: "neutral" });
+      }
+    },
+  );
+
+  it("formats run timestamps cleanly by locale without raw US AM/PM in zh-CN", () => {
+    const ts = Math.floor(Date.UTC(2026, 11, 21, 1, 0, 0) / 1000);
+    expect(formatRunTimestamp(ts, "zh-CN", "Asia/Shanghai")).toBe("2026-12-21 09:00");
+    const en = formatRunTimestamp(ts, "en", "Asia/Shanghai");
+    expect(en).toContain("2026");
+    expect(en).toContain("09:00");
+    expect(en).not.toMatch(/AM|PM/);
+    expect(formatRunTimestamp(null, "zh-CN")).toBe("—");
+  });
+
+  it("formats compact and exact token budgets and flags over-budget cleanly", () => {
+    expect(formatCompactTokens(90442762)).toBe("90.4M");
+    expect(formatCompactTokens(200000)).toBe("200K");
+    expect(formatCompactTokens(12500)).toBe("12.5K");
+    expect(formatCompactTokens(842)).toBe("842");
+    expect(formatExactTokens(90442762, "en-US")).toBe("90,442,762");
+    expect(budgetUsageState(90442762, 200000)).toMatchObject({
+      percent: 100,
+      overBudget: true,
+      exhausted: true,
+      tone: "danger",
+    });
+    expect(budgetUsageState(180000, 200000)).toMatchObject({
+      percent: 90,
+      overBudget: false,
+      tone: "warning",
+    });
+    expect(budgetUsageState(50000, 200000)).toMatchObject({
+      percent: 25,
+      overBudget: false,
+      tone: "normal",
+    });
+  });
 });
