@@ -104,4 +104,38 @@ describe("pendingMessageProjected strict identity reconciliation", () => {
     expect(pendingMessageProjected(turns, pending({ messageId: "u-new" }))).toBe(true);
     expect(pendingMessageProjected(turns, pending({ messageId: "u-missing" }))).toBe(false);
   });
+
+  it("reconciles untagged snapshot-first turns while rejecting mismatched item identities", () => {
+    const untaggedTurn = [
+      {
+        id: "turn-1",
+        items: [{ id: "user-1", type: "userMessage" }],
+      },
+    ];
+    expect(
+      pendingMessageProjected(
+        untaggedTurn,
+        pending({ commandId: "req-local-1", accepted: false, previousUserIds: [] }),
+      ),
+    ).toBe(true);
+    expect(
+      pendingMessageProjected(
+        untaggedTurn,
+        pending({ commandId: "req-local-1", accepted: false, previousUserIds: ["user-1"] }),
+      ),
+    ).toBe(false);
+
+    const conflictingItemTurn = [
+      {
+        id: "turn-2",
+        items: [{ id: "user-2", type: "userMessage", requestId: "req-other" }],
+      },
+    ];
+    expect(
+      pendingMessageProjected(
+        conflictingItemTurn,
+        pending({ commandId: "req-local-2", accepted: false, previousUserIds: [] }),
+      ),
+    ).toBe(false);
+  });
 });

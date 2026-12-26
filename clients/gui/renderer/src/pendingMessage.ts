@@ -112,6 +112,19 @@ export function pendingMessageProjected(turns: Turns | undefined, message: Pendi
         }
         return hasNewUserMessage(byTurn);
       }
+
+      // 4. 快照先于回执到达（尚无 turnId）且轮次未携带 commandId/requestId 时，
+      // 仅在无身份冲突的未标记轮次出现无身份冲突的新用户消息时接管，避免双气泡跳动；
+      // 带失配 requestId/commandId 的轮次或用户消息项仍严格拒绝。
+      return list.some((turn) => {
+        const turnIdentity = turn.commandId ?? turn.requestId;
+        if (turnIdentity) return false;
+        return (turn.items ?? []).some((item) => {
+          if (!isUserMessageItem(item) || message.previousUserIds.includes(item.id)) return false;
+          const itemIdentity = item.commandId ?? item.requestId;
+          return !itemIdentity || matchesCommand(item);
+        });
+      });
     }
 
     return false;

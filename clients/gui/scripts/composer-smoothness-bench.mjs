@@ -194,6 +194,7 @@ const BENCH_PROBE_INIT_SCRIPT = () => {
     focusLossMs: 0,
     maxFrameGapMs: 0,
     lastRafAt: null,
+    seenFirstRaf: false,
     longTaskMaxMs: 0,
     blockingSpinnerCount: 0,
     wasBlockingSpinner: false,
@@ -282,7 +283,12 @@ const BENCH_PROBE_INIT_SCRIPT = () => {
 
   const tick = (now) => {
     if (!state.active) return;
-    if (state.lastRafAt !== null) {
+    if (!state.seenFirstRaf) {
+      state.seenFirstRaf = true;
+      // 首个 rAF 锚定到提交起点 t0（取 rAF 时间戳与实际执行时刻较大值），确保首帧前的同步阻塞绝不漏测。
+      const firstGap = Math.max(now, performance.now()) - state.t0;
+      if (firstGap > state.maxFrameGapMs) state.maxFrameGapMs = firstGap;
+    } else if (state.lastRafAt !== null) {
       const gap = now - state.lastRafAt;
       if (gap > state.maxFrameGapMs) state.maxFrameGapMs = gap;
     }
@@ -295,6 +301,7 @@ const BENCH_PROBE_INIT_SCRIPT = () => {
     start(t1Text) {
       this.stop();
       state.active = true;
+      state.seenFirstRaf = false;
       state.t0 = performance.now();
       state.initialEditor = editorNode();
       state.lastEditor = state.initialEditor;
@@ -302,7 +309,7 @@ const BENCH_PROBE_INIT_SCRIPT = () => {
       state.focusLostAt = null;
       state.focusLossMs = 0;
       state.maxFrameGapMs = 0;
-      state.lastRafAt = null;
+      state.lastRafAt = state.t0;
       state.longTaskMaxMs = 0;
       state.blockingSpinnerCount = 0;
       state.wasBlockingSpinner = isBlockingSpinnerNow();
@@ -340,6 +347,10 @@ const BENCH_PROBE_INIT_SCRIPT = () => {
     },
     snapshot() {
       const now = performance.now();
+      if (state.active && !state.seenFirstRaf) {
+        const firstGap = now - state.t0;
+        if (firstGap > state.maxFrameGapMs) state.maxFrameGapMs = firstGap;
+      }
       checkDom(now);
       let focusLoss = state.focusLossMs;
       if (state.focusLostAt !== null) {
@@ -1041,7 +1052,11 @@ function evaluateSlos(results) {
         failures.push(
           `${r.scenario}: blocking_spinner_count=${r.blocking_spinner_count} (expected 0)`,
         );
-      if (r.max_frame_gap_ms >= 32)
+      if (
+        r.max_frame_gap_ms === null ||
+        !Number.isFinite(r.max_frame_gap_ms) ||
+        r.max_frame_gap_ms >= 32
+      )
         failures.push(`${r.scenario}: max_frame_gap_ms=${r.max_frame_gap_ms} (expected <32)`);
       if (!r.both_replies_in_order)
         failures.push(`${r.scenario}: both_replies_in_order=false (expected true)`);
