@@ -7,6 +7,7 @@ import { TooltipProvider } from "@areal/ui-web";
 import { createRoot } from "react-dom/client";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
 import { ScheduleContext, type ScheduleApi } from "./scheduleClient.js";
 import { TaskCenterWorkspace } from "./TaskCenterWorkspace.js";
@@ -16,6 +17,7 @@ function render(node: ReactNode, locale: "zh-CN" | "en" = "zh-CN") {
   document.documentElement.lang = locale;
   const host = document.createElement("div");
   host.style.height = "100vh";
+  host.style.width = "100vw";
   host.style.display = "flex";
   document.body.style.margin = "0";
   document.body.append(host);
@@ -54,6 +56,9 @@ const sampleWarnings = [
   { projectId: "ws-4", reason: "attention" },
 ];
 
+const LONG_REVIEW_PROMPT =
+  "每天 review 当前项目工作区 /workspace/AReaL-Harness 的代码。范围为执行时当前分支过去 24 小时的提交，以及全部 staged、unstaged 和相关 untracked 源码改动。先读取适用的 AGENTS.override.md / AGENTS.md，检查当前分支和 git status；基于实际 diff 阅读实现与调用方，关注正确性、回归、边界条件、安全、状态与异步生命周期，以及缺失的关键测试。只进行审查并报告，不修改源码、不暂存、不提交、不切分支、不 push。";
+
 function makeSampleTasks() {
   return [
     {
@@ -70,6 +75,7 @@ function makeSampleTasks() {
       tokensUsed: 42500,
       tokenBudget: 200000,
       remainingBudget: 157500,
+      maxTurns: 12,
       schedule: {
         version: 1,
         rule: {
@@ -86,6 +92,7 @@ function makeSampleTasks() {
         {
           runId: "run-active-1",
           scheduledAt: Math.floor(Date.UTC(2026, 11, 25, 1, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 11, 25, 1, 1, 48) / 1000),
           status: "completed",
           threadId: "thread-active-1",
         },
@@ -96,15 +103,15 @@ function makeSampleTasks() {
       scopeKind: "project",
       projectId: "proj-areal",
       revision: 8,
-      title: "每天 review 当前项目工作区代码",
-      objective:
-        "每天 review 当前项目工作区 /workspace/AReaL-Harness 的代码。范围为执行时当前分支过去 24 小时的提交，以及全部 staged、unstaged 和相关 untracked 源码改动。先读取适用的 AGENTS.override.md / AGENTS.md，检查当前分支和 git status；基于实际 diff 阅读实现与调用方，关注正确性、回归、边界条件、安全、状态与异步生命周期，以及缺失的关键测试。只进行审查并报告，不修改源码、不暂存、不提交、不切分支、不 push。",
+      title: LONG_REVIEW_PROMPT,
+      objective: LONG_REVIEW_PROMPT,
       paused: true,
       cancelled: false,
       nextRunAt: Math.floor(Date.UTC(2026, 11, 27, 1, 0, 0) / 1000),
       tokensUsed: 90442762,
       tokenBudget: 200000,
       remainingBudget: 0,
+      maxTurns: 20,
       healthState: "unknown_quarantined",
       schedule: {
         version: 1,
@@ -122,60 +129,64 @@ function makeSampleTasks() {
         {
           runId: "run-5",
           scheduledAt: Math.floor(Date.UTC(2026, 11, 21, 1, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 11, 21, 1, 2, 14) / 1000),
           status: "unknown_historical",
         },
         {
           runId: "run-4",
           scheduledAt: Math.floor(Date.UTC(2026, 10, 6, 1, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 10, 6, 1, 0, 32) / 1000),
           status: "failed",
         },
         {
           runId: "run-3",
           scheduledAt: Math.floor(Date.UTC(2026, 10, 5, 1, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 10, 5, 1, 1, 5) / 1000),
           status: "failed",
         },
         {
           runId: "run-2",
           scheduledAt: Math.floor(Date.UTC(2026, 10, 4, 1, 0, 0) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 10, 4, 1, 3, 5) / 1000),
           status: "completed",
           threadId: "thread-2",
         },
         {
           runId: "run-1",
           scheduledAt: Math.floor(Date.UTC(2026, 10, 3, 2, 22, 32) / 1000),
+          completedAt: Math.floor(Date.UTC(2026, 10, 3, 2, 23, 14) / 1000),
           status: "cancelled",
           threadId: "thread-1",
         },
       ],
     },
     {
-      taskId: "task-finished",
-      scopeKind: "global_internal",
-      projectId: null,
-      revision: 2,
-      title: "向用户问好（一句简短的问候语）",
-      objective:
-        "向用户问好（一句简短的问候语，使用中文），例如：「早上好！现在是 10:20，祝你今天顺利。」仅输出问候，不要执行其他操作。",
+      taskId: "task-zero-runs",
+      scopeKind: "project",
+      projectId: "proj-areal",
+      revision: 1,
+      title: "每周发布说明草稿汇总",
+      objective: "每周五下午汇总本周合并进 main 的用户可见改动与已修复缺陷。",
       paused: false,
       cancelled: false,
-      nextRunAt: null,
-      tokensUsed: 1420,
-      tokenBudget: 50000,
-      remainingBudget: 48580,
+      nextRunAt: Math.floor(Date.UTC(2026, 11, 28, 9, 0, 0) / 1000),
+      tokensUsed: 0,
+      tokenBudget: 200000,
+      remainingBudget: 200000,
       schedule: {
         version: 1,
-        rule: { kind: "once", at: Math.floor(Date.UTC(2026, 10, 1, 2, 20, 0) / 1000) },
+        rule: {
+          kind: "calendar",
+          timeZone: "Asia/Shanghai",
+          frequency: "weekly",
+          interval: 1,
+          weekdays: [5],
+          localTime: "17:00",
+        },
         misfire: { kind: "skip", maxLatenessSeconds: 300 },
         overlap: "skip",
       },
-      runs: [
-        {
-          runId: "run-once-1",
-          scheduledAt: Math.floor(Date.UTC(2026, 10, 1, 2, 20, 0) / 1000),
-          status: "completed",
-          threadId: "thread-once-1",
-        },
-      ],
+      runs: [],
     },
   ];
 }
@@ -206,13 +217,58 @@ function createScheduleApi(tasks = makeSampleTasks()) {
       }
       return { status: "completed", taskId: params.taskId };
     }
+    if (method === "edit") {
+      const found = state.find((item) => item.taskId === params.taskId);
+      if (found) {
+        if (typeof params.title === "string") found.title = params.title;
+        if (typeof params.objective === "string") found.objective = params.objective;
+        found.revision += 1;
+      }
+      return { status: "completed", taskId: params.taskId };
+    }
     if (method === "runNow") return { status: "completed", taskId: params.taskId };
+    if (method === "delete") {
+      const index = state.findIndex((item) => item.taskId === params.taskId);
+      if (index >= 0) state.splice(index, 1);
+      return { status: "completed", taskId: params.taskId };
+    }
     return { status: "completed" };
   });
   return { api: { call, listen: () => vi.fn() } as ScheduleApi, call };
 }
 
-test("collapses project warnings, wires quick row controls, and renders localized detail view in light & dark themes without overflow", async () => {
+function assertNoButtonOverlap(container: Element) {
+  const buttons = Array.from(container.querySelectorAll<HTMLElement>("button")).filter((el) => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return (
+      style.visibility !== "hidden" && style.display !== "none" && rect.width > 0 && rect.height > 0
+    );
+  });
+  for (let i = 0; i < buttons.length; i++) {
+    const a = buttons[i].getBoundingClientRect();
+    for (let j = i + 1; j < buttons.length; j++) {
+      if (buttons[i].contains(buttons[j]) || buttons[j].contains(buttons[i])) continue;
+      const b = buttons[j].getBoundingClientRect();
+      const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      expect(overlapX > 2 && overlapY > 2).toBe(false);
+    }
+  }
+}
+
+test("renders Codex Master-Detail split, calm inspector, ··· menu, over-budget notice -> Edit Advanced, 40ic typography, and zero overflow across viewports & themes", async () => {
+  await page.viewport(1440, 900);
+  const consoleErrors: string[] = [];
+  const origConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    consoleErrors.push(args.map(String).join(" "));
+    origConsoleError(...args);
+  };
+  const pageErrors: string[] = [];
+  const onError = (e: ErrorEvent) => pageErrors.push(e.message);
+  window.addEventListener("error", onError);
+
   const { api, call } = createScheduleApi();
   const onOpenThread = vi.fn();
   const { host, dispose } = render(
@@ -233,93 +289,179 @@ test("collapses project warnings, wires quick row controls, and renders localize
   );
   try {
     await vi.waitFor(() =>
-      expect(host.querySelector('[data-testid="task-warnings-notice"]')).toBeTruthy(),
+      expect(host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
     );
 
-    // 1. Collapsed warning notice: single summary row, expanded reveals all 4 projects neatly.
+    // 1. Full-width 3-column borderless table + collapsed warnings notice.
+    const tableHead = host.querySelector<HTMLElement>(".task-table-head")!;
+    expect(tableHead.textContent).toContain("任务");
+    expect(tableHead.textContent).toContain("下次运行");
+    expect(tableHead.textContent).toContain("计划");
+    expect(host.querySelector(".task-inspector")).toBeNull();
+
     const notice = host.querySelector<HTMLElement>('[data-testid="task-warnings-notice"]')!;
     expect(notice.textContent).toContain("4 个项目配置需检查");
-    expect(notice.querySelector(".task-warnings-list")).toBeNull();
     notice.querySelector("button")!.click();
     await vi.waitFor(() => expect(notice.querySelectorAll(".task-warnings-item")).toHaveLength(4));
     notice.querySelector("button")!.click();
     await vi.waitFor(() => expect(notice.querySelector(".task-warnings-list")).toBeNull());
 
-    // 2. Quick row controls trigger Host RPCs without opening detail view.
-    const toggle = host.querySelector<HTMLButtonElement>(
-      '[data-testid="task-quick-toggle-task-active"]',
+    // Long raw prompt is gracefully shortened to single-line readable title in list.
+    const reviewRowTitle = host.querySelector<HTMLElement>(
+      'button[data-task-id="task-review"] .task-table-title',
     )!;
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    toggle.click();
-    await vi.waitFor(() =>
-      expect(
-        host
-          .querySelector<HTMLButtonElement>('[data-testid="task-quick-toggle-task-active"]')
-          ?.getAttribute("aria-checked"),
-      ).toBe("false"),
+    expect(reviewRowTitle.textContent).toBe(
+      "每天 review 当前项目工作区 /workspace/AReaL-Harness 的代码",
     );
-    expect(call).toHaveBeenCalledWith(
-      "pause",
-      expect.objectContaining({ taskId: "task-active", expectedRevision: 3 }),
-    );
-    expect(host.querySelector(".task-conversation")).toBeNull();
 
-    await vi.waitFor(() =>
-      expect(
-        host.querySelector<HTMLButtonElement>('[data-testid="task-quick-run-task-active"]')
-          ?.disabled,
-      ).toBe(false),
-    );
-    host.querySelector<HTMLButtonElement>('[data-testid="task-quick-run-task-active"]')!.click();
-    await vi.waitFor(() =>
-      expect(call).toHaveBeenCalledWith(
-        "runNow",
-        expect.objectContaining({ taskId: "task-active" }),
-      ),
-    );
-    expect(host.querySelector(".task-conversation")).toBeNull();
-
-    // 3. Light & Dark theme list layout has zero horizontal overflow.
+    // Light & Dark full-width list geometry: zero horizontal overflow & zero button overlap.
     for (const dark of [false, true]) {
       document.documentElement.classList.toggle("dark", dark);
       const list = host.querySelector<HTMLElement>('[data-testid="task-center-list"]')!;
       expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth + 1);
+      assertNoButtonOverlap(list);
     }
 
-    // 4. Clicking row opens Detail view with formatted budget and localized run history.
+    // 2. Clicking a task enters Master-Detail split (left 380px compact list + right inspector).
     host.querySelector<HTMLButtonElement>('button[data-task-id="task-review"]')!.click();
-    await vi.waitFor(() => expect(host.querySelector(".task-conversation")).toBeTruthy());
     await vi.waitFor(() =>
-      expect(host.querySelector('[data-testid="task-usage-card"]')?.textContent).toContain(
-        "90.4M / 200K",
-      ),
+      expect(host.querySelector('[data-testid="task-list-compact"]')).toBeTruthy(),
+    );
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-budget-notice"]')).toBeTruthy(),
     );
 
-    const detail = host.querySelector<HTMLElement>(".task-conversation")!;
+    const listPane = host.querySelector<HTMLElement>('[data-testid="task-center-list"]')!;
+    expect(Math.round(listPane.getBoundingClientRect().width)).toBe(380);
+    expect(host.textContent).not.toContain("返回任务列表");
+    assertNoButtonOverlap(host);
+
+    // 3. Calm over-budget notice bar (single restrained notice, no heavy progress card).
+    const budgetNotice = host.querySelector<HTMLElement>('[data-testid="task-budget-notice"]')!;
+    expect(budgetNotice.textContent).toContain("90.4M / 200K");
+    expect(getComputedStyle(budgetNotice).fontVariantNumeric).toContain("tabular-nums");
+    expect(host.querySelector('[data-testid="task-usage-card"]')).toBeNull();
+
+    // 4. Localized run history with tabular-nums + clickable row / open chat.
+    const detail = host.querySelector<HTMLElement>(".task-inspector")!;
     expect(detail.textContent).toContain("状态未知（历史）");
     expect(detail.textContent).toContain("失败");
     expect(detail.textContent).toContain("已完成");
     expect(detail.textContent).toContain("已取消");
     expect(detail.textContent).toContain("2026-12-21 09:00");
+    expect(detail.textContent).toContain("2m 14s");
     expect(detail.textContent).not.toContain("unknown_historical");
     expect(detail.textContent).not.toContain("90442762");
-    expect(detail.textContent).not.toContain("AM");
 
-    // 5. Light & Dark theme detail layout has zero horizontal overflow.
-    for (const dark of [false, true]) {
-      document.documentElement.classList.toggle("dark", dark);
-      const scroll = detail.querySelector<HTMLElement>(".task-detail-scroll")!;
-      expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth + 1);
-    }
+    const runTimeEl = detail.querySelector<HTMLElement>(".task-run-time")!;
+    expect(getComputedStyle(runTimeEl).fontVariantNumeric).toContain("tabular-nums");
 
-    // 6. Opening thread from run history calls onOpenThread with project + threadId.
-    const viewButtons = Array.from(detail.querySelectorAll<HTMLButtonElement>("button")).filter(
-      (btn) => btn.textContent?.includes("查看会话"),
-    );
-    expect(viewButtons.length).toBeGreaterThanOrEqual(1);
-    viewButtons[0].click();
+    host.querySelector<HTMLButtonElement>('[data-testid="task-open-latest-thread"]')!.click();
     expect(onOpenThread).toHaveBeenCalledWith("proj-areal", "thread-2");
+
+    // 5. On-demand instruction disclosure (collapsed by default, expands with 40ic measure).
+    expect(host.querySelector('[data-testid="task-instruction-prose"]')).toBeNull();
+    const togglePrompt = host.querySelector<HTMLButtonElement>(
+      '[data-testid="task-instruction-toggle"]',
+    )!;
+    expect(togglePrompt.getAttribute("aria-expanded")).toBe("false");
+    togglePrompt.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-instruction-prose"]')).toBeTruthy(),
+    );
+    expect(togglePrompt.getAttribute("aria-expanded")).toBe("true");
+    const prose = host.querySelector<HTMLElement>('[data-testid="task-instruction-prose"]')!;
+    const proseWidth = prose.getBoundingClientRect().width;
+    expect(proseWidth).toBeGreaterThan(400);
+    expect(proseWidth).toBeLessThanOrEqual(620);
+    expect(prose.querySelectorAll("code.task-inline-code").length).toBeGreaterThan(0);
+
+    // 6. Over-budget notice "调整预算" opens Edit dialog with Advanced already expanded.
+    host.querySelector<HTMLButtonElement>('[data-testid="task-budget-notice-action"]')!.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-testid="scheduled-edit-advanced-panel"]')).toBeTruthy(),
+    );
+    expect(
+      document.querySelector('[data-testid="scheduled-edit-budget-row"]')?.textContent,
+    ).toContain("90.4M / 200K");
+    const submitBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="scheduled-edit-submit"]',
+    )!;
+    expect(submitBtn.disabled).toBe(true);
+    const editDialog = document.querySelector<HTMLElement>('[data-scheduled-edit="task-review"]')!;
+    expect(editDialog.scrollWidth).toBeLessThanOrEqual(editDialog.clientWidth + 1);
+    assertNoButtonOverlap(editDialog);
+    const cancelBtn = Array.from(editDialog.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.trim() === "取消",
+    )!;
+    cancelBtn.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-scheduled-edit]")).toBeNull());
+
+    // 7. Switching to healthy active task hides budget notice; ··· menu triggers pause/runNow.
+    host.querySelector<HTMLButtonElement>('button[data-task-id="task-active"]')!.click();
+    await vi.waitFor(() =>
+      expect(detail.querySelector(".task-inspector-title")?.textContent).toBe(
+        "每日依赖与安全公告巡检",
+      ),
+    );
+    expect(host.querySelector('[data-testid="task-budget-notice"]')).toBeNull();
+
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="task-inspector-more"]')!;
+    moreBtn.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeTruthy());
+    const menuItems = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    const pauseItem = menuItems.find((item) => item.textContent?.includes("暂停任务"))!;
+    pauseItem.click();
+    await vi.waitFor(() =>
+      expect(call).toHaveBeenCalledWith(
+        "pause",
+        expect.objectContaining({ taskId: "task-active", expectedRevision: 3 }),
+      ),
+    );
+
+    // 8. Switching to 0-run task shows calm empty state.
+    host.querySelector<HTMLButtonElement>('button[data-task-id="task-zero-runs"]')!.click();
+    await vi.waitFor(() =>
+      expect(detail.querySelector(".task-runs-empty")?.textContent).toContain("尚无运行记录"),
+    );
+
+    // 9. Narrow 1024x800 viewport compresses left pane to 296px with zero horizontal overflow.
+    await page.viewport(1024, 800);
+    document.documentElement.classList.add("dark");
+    await vi.waitFor(() => expect(Math.round(listPane.getBoundingClientRect().width)).toBe(296));
+    expect(host.scrollWidth).toBeLessThanOrEqual(host.clientWidth + 1);
+    const detailScroll = detail.querySelector<HTMLElement>(".task-detail-scroll")!;
+    expect(detailScroll.scrollWidth).toBeLessThanOrEqual(detailScroll.clientWidth + 1);
+    assertNoButtonOverlap(host);
+
+    // 10. Clicking × closes split inspector back to full-width 3-column table.
+    host.querySelector<HTMLButtonElement>('[data-testid="task-inspector-close"]')!.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="task-list-table"]')).toBeTruthy(),
+    );
+    expect(host.querySelector(".task-inspector")).toBeNull();
+
+    // 11. Clicking "+ 新建" opens calm Create modal with collapsible Advanced.
+    host.querySelector<HTMLButtonElement>('[data-testid="task-list-new-button"]')!.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-scheduled-edit="new"]')).toBeTruthy(),
+    );
+    expect(document.querySelector('[data-testid="scheduled-edit-advanced-panel"]')).toBeNull();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="scheduled-edit-advanced-toggle"]')!
+      .click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-testid="scheduled-edit-advanced-panel"]')).toBeTruthy(),
+    );
+    const createDialog = document.querySelector<HTMLElement>('[data-scheduled-edit="new"]')!;
+    expect(createDialog.scrollWidth).toBeLessThanOrEqual(createDialog.clientWidth + 1);
+    assertNoButtonOverlap(createDialog);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
   } finally {
+    window.removeEventListener("error", onError);
+    console.error = origConsoleError;
     dispose();
   }
 });
