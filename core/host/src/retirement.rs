@@ -191,6 +191,78 @@ impl Host {
         Ok(true)
     }
 
+    // 已发布的后续服务完成清理后，旧派发不再是本次停止目标。原操作仍为 UNKNOWN。
+    pub(super) fn verify_superseded(
+        &self,
+        op: &Operation,
+        reg: &ProjectRegistration,
+        stop: &str,
+        guards: Option<&Guards>,
+    ) -> Result<Retirement> {
+        let project = &reg.project_id;
+        let r = &op.receipt;
+        let e = &op.evidence;
+        ensure!(
+            self.stop_admission.stopping.get()
+                && self.host_stop_gate.try_lock().is_err()
+                && self.gate(project)?.try_write().is_err()
+                && e["stage"] == "dispatchStarted"
+                && !self.schedules.has_request(project)
+                && !self.schedules.import_blocked(project)
+                && !self.registry.unpublished_reserved(project)?,
+            "unconfirmed superseded dispatch"
+        );
+        self.check_retirement_owner()?;
+        let instance = Self::service_id(reg);
+        let dir = storage::registry(&self.home, &instance)?;
+        let temporary = Guards::default();
+        let mut held = guards.unwrap_or(&temporary).locks.borrow_mut();
+        let locks = match held.entry(project.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(RetirementLocks::acquire_for_schedule(
+                    &dir,
+                    &reg.data_dir,
+                    &reg.workspace,
+                    &instance,
+                )?)
+            }
+        };
+        locks.verify()?;
+        let service: Service = storage::read(&dir.join("service.json"))?;
+        storage::validate_service_directory(&service, &instance)?;
+        let Some(Owner::Host {
+            host_id,
+            generation,
+        }) = &service.owner
+        else {
+            return Ok(Retirement::Blocked);
+        };
+        let proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json"))?;
+        ensure!(
+            host_id == &self.identity.host_id
+                && uuid::Uuid::parse_str(generation).is_ok()
+                && service.state == State::Stopped
+                && proof.version == VERSION
+                && proof.identity == service.identity
+                && proof.owner == service.owner
+                && proof.cleanup_confirmed,
+            "unconfirmed service cleanup"
+        );
+        if let Some(guards) = guards {
+            guards.audits.borrow_mut().push(json!({
+                "decision":"retiredForHostStop","stopId":stop,"hostId":self.identity.host_id,
+                "requestId":r["requestId"],"digest":op.digest,"operationDigest":storage::digest(&serde_json::to_vec(op)?),
+                "method":r["method"],"state":r["state"],"stage":e["stage"],"oldGeneration":r["generation"],
+                "generation":self.identity.generation,"registration":reg,"serviceId":instance,
+                "serviceGeneration":service.identity.generation,"serviceOwner":service.owner,"pins":locks.pins,
+                "locks":{"start":"exclusive","service":"exclusive","owner":"exclusive"},"proof":"cleanup.json",
+                "reason":"supersededHostGeneration","timestamp":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
+            }));
+        }
+        Ok(Retirement::Verified)
+    }
+
     pub(super) fn verify_missing(
         &self,
         op: &Operation,

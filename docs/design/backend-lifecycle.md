@@ -12,6 +12,12 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 一次性封存空间时，对已认证的 Host 请求 `ifIdle` 停机，核对原回执、同代干净退出和项目清理证明。复制和校验期间在原路径持有 Host 与项目命名锁。将 `~/Library/Application Support/AReaL Harness Spaces`（Linux 为 `~/.local/share/areal-spaces`）和 `~/.areal/spaces` 备份到 `~/.areal/spaces-backup-*`，用私有编号文件保存内容。按清单核对原件和备份后，将旧 Host 锁设为只读（0400），禁止向旧 Host 发布目录写入（0500），再把 `active.json` 原子改名归档。锁忙、托管服务或证据缺失均阻断切换。
 
+仅对旧空间，若同代 `host.json` 和活动的 `service-run.json` 指向已退出的 PID，`stop.json` 仍为 `admissionUnknown` 且原操作文件缺失，切换可在独占原锁后核验套接字、项目清理和更新状态。清单的 `abandonedHosts` 记录离线判定。归档核验后将旧描述改名为 `abandoned-host.json`，保留原始回执和未知状态。默认目录仍须有干净退出证明。
+
+只有明确拒绝连接的 Unix 套接字才列入 `skippedDeadSockets`。清单的 `excludedCaches` 列出旧空间按摘要暂存的应用包和浏览器分区中可清除的缓存目录及字节数。浏览器持久资料、运行包选择记录、未知目录和长路径空间中的文件仍逐个备份和校验。
+
+停机检查遇到同一 Host 较早代际的 `project.ensure` 派发时，若该项目已由另一代发布且已停止，须核实当前登记、启动锁、服务锁、Store 锁以及匹配的清理证明。本次停止的退役审计记录 `supersededHostGeneration`，原请求保持未知。当前代未决派发仍阻断停机。
+
 ## 四项交付
 
 1. Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。

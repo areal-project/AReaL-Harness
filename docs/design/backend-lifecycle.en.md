@@ -12,6 +12,12 @@ NSH Mode A uses a process-owned read-only loopback snapshot when the native pare
 
 For one-time space retirement, stop authenticated Hosts with `ifIdle`. Verify original receipts, generation-bound clean exit and project cleanup. Keep named Host and project locks in place through copy and verification. Archive `~/Library/Application Support/AReaL Harness Spaces` (Linux `~/.local/share/areal-spaces`) and `~/.areal/spaces` as private numbered files under `~/.areal/spaces-backup-*`. Verify both source and backup against the manifest, seal old Host locks (0400) and publication directories (0500), then atomically rename `active.json` for archival. A busy lock, managed service or missing proof blocks the cutover.
 
+Only for a previous space, cutover may handle an `admissionUnknown` stop with a missing operation file when the same generation’s descriptor and active run record identify a dead PID. It takes the original locks and checks the socket, project cleanup and update state. The manifest records the offline decision in `abandonedHosts`. After verifying the backup, cutover renames the descriptor to `abandoned-host.json` and preserves the raw receipts and unknown outcome. The default home still requires proof of clean exit.
+
+Only Unix sockets that explicitly refuse connections qualify for `skippedDeadSockets`. The `excludedCaches` list gives paths and byte counts for staged application bundles keyed by digest and disposable browser partition caches in previous spaces. Persistent browser data, runtime selection records, unknown directories and files under the long space root retain individual backup and integrity checks.
+
+If a previous generation of the same Host dispatched `project.ensure` and a different generation published a now-stopped service for that project, shutdown verifies the registration, startup, service and Store locks and matching cleanup proof. The retirement audit records `supersededHostGeneration` for this stop alone. The original request remains unknown. Pending dispatches from the current generation still block shutdown.
+
 ## Deliverables
 
 1. Electron calls `areal host ensure-running --json` to check service ownership and attaches to a compatible authenticated Host. Only confirmed absence permits a detached launch. Window close keeps the app available. Ordinary quit releases local resources and connections. Other clients, running turns, schedules and Remote can continue on the same generation.

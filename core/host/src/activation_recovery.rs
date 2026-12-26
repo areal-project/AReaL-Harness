@@ -563,15 +563,18 @@ impl Host {
         };
         match std::fs::symlink_metadata(directory.join("service.json")) {
             Ok(meta) if meta.is_file() => {
-                if self
-                    .retired_service(project)
-                    .await
-                    .is_some_and(|s| s.owner == Some(expected))
-                {
-                    Ok(Retirement::Verified)
-                } else {
-                    Ok(Retirement::Blocked)
+                // 同一项目的第二条旧派发不能重入本次停止已独占的 start.lock。
+                if !guards.is_some_and(|plan| plan.locks.borrow().contains_key(project)) {
+                    let Some(service) = self.retired_service(project).await else {
+                        return Ok(Retirement::Blocked);
+                    };
+                    if service.owner == Some(expected) {
+                        return Ok(Retirement::Verified);
+                    }
                 }
+                Ok(self
+                    .verify_superseded(op, &registration, stop, guards)
+                    .unwrap_or(Retirement::Blocked))
             }
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
                 self.verify_missing(op, &registration, stop, guards)

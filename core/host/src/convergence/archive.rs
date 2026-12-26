@@ -1,7 +1,10 @@
-//! 归档按序号保存文件内容，路径和链接目标只进私有清单，不能把备份当作第二个 home。
+//! 归档按序号保存文件内容，路径只进私有清单，不能把备份当作第二个 home。
 use super::*;
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    os::unix::fs::FileTypeExt,
+};
 
 fn copy_digest(mut source: File, mut target: impl Write) -> Result<String> {
     let mut hash = Sha256::new();
@@ -17,23 +20,121 @@ fn copy_digest(mut source: File, mut target: impl Write) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn collect(path: &Path, dest: &Path, files: &mut Vec<Value>, verify: bool) -> Result<()> {
+#[derive(Default)]
+struct Inventory {
+    entries: Vec<Value>,
+    sockets: Vec<PathBuf>,
+    caches: Vec<Value>,
+}
+
+// 浏览器的持久分区还保存 Cookie、站点数据和代际。只排除清缓存操作可删除的目录和按摘要暂存的发行包。
+fn cache(path: &Path, short: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(short) else {
+        return false;
+    };
+    let parts: Vec<_> = relative
+        .iter()
+        .skip(1)
+        .map(|s| s.to_str().unwrap_or(""))
+        .collect();
+    let digest = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    };
+    match parts.as_slice() {
+        ["runtime", "bundles", id, "AReaL Harness GUI.app"]
+        | [
+            "runtime",
+            "browser",
+            "darwin-arm64",
+            id,
+            "AReaL Browser Runtime.app",
+        ] => digest(id),
+        ["browser", partition, "cache"]
+        | [
+            "browser",
+            partition,
+            "data",
+            "Default",
+            "Cache" | "Code Cache" | "GPUCache",
+        ] => partition.strip_prefix("workspace-").is_some_and(digest),
+        _ => false,
+    }
+}
+
+// macOS 的应用快照含 Framework 自带的 Versions/Current 等相对别名。
+// 它们只在已排除的包内计数，不读取目标内容，也不能指向包外或混入用户归档。
+fn framework_alias(bundle: &Path, path: &Path) -> Result<bool> {
+    if bundle.extension().is_none_or(|ext| ext != "app") {
+        return Ok(false);
+    }
+    let Some(framework) = path
+        .ancestors()
+        .take_while(|p| *p != bundle)
+        .find(|p| p.extension().is_some_and(|ext| ext == "framework"))
+    else {
+        return Ok(false);
+    };
+    let target = fs::read_link(path)?;
+    Ok(target
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        && path.canonicalize()?.starts_with(framework))
+}
+
+fn cache_bytes(root: &Path, path: &Path) -> Result<u64> {
+    let mut bytes = 0u64;
+    for child in children(path)? {
+        let meta = child.symlink_metadata()?;
+        ensure!(
+            meta.uid() == unsafe { libc::geteuid() },
+            "foreign cache entry"
+        );
+        let size = if meta.is_dir() {
+            cache_bytes(root, &child)?
+        } else {
+            ensure!(
+                meta.is_file() || (meta.is_symlink() && framework_alias(root, &child)?),
+                "unsupported cache entry"
+            );
+            meta.len()
+        };
+        bytes = bytes.checked_add(size).context("cache size overflow")?;
+    }
+    Ok(bytes)
+}
+
+fn collect(
+    path: &Path,
+    short: &Path,
+    dest: &Path,
+    inventory: &mut Inventory,
+    verify: bool,
+) -> Result<()> {
     let meta = path.symlink_metadata()?;
     ensure!(
         meta.uid() == unsafe { libc::geteuid() },
         "foreign archive entry"
     );
     let mut entry = json!({"source":path.to_str().context("non UTF-8 archive path")?, "mode":meta.mode() & 0o777});
+    if meta.is_dir() && cache(path, short) {
+        inventory
+            .caches
+            .push(json!({"source":path,"bytes":cache_bytes(path,path)?}));
+        return Ok(());
+    }
     if meta.is_dir() {
         entry["type"] = json!("directory");
-        files.push(entry);
+        inventory.entries.push(entry);
         for child in children(path)? {
-            collect(&child, dest, files, verify)?;
+            collect(&child, short, dest, inventory, verify)?;
         }
         return Ok(());
-    } else if meta.is_symlink() {
-        entry["type"] = json!("symlink");
-        entry["target"] = serde_json::to_value(fs::read_link(path)?)?;
+    } else if meta.file_type().is_socket() {
+        offline::verify_dead_socket(path, &meta)?;
+        inventory.sockets.push(path.to_owned());
+        return Ok(());
     } else {
         ensure!(
             meta.is_file(),
@@ -48,7 +149,7 @@ fn collect(path: &Path, dest: &Path, files: &mut Vec<Value>, verify: bool) -> Re
             opened.is_file() && opened.dev() == meta.dev() && opened.ino() == meta.ino(),
             "archive source changed"
         );
-        let blob = format!("{:08}.blob", files.len());
+        let blob = format!("{:08}.blob", inventory.entries.len());
         let output = dest.join(&blob);
         let digest = if verify {
             let digest = copy_digest(source, std::io::sink())?;
@@ -72,25 +173,26 @@ fn collect(path: &Path, dest: &Path, files: &mut Vec<Value>, verify: bool) -> Re
         entry["sha256"] = json!(digest);
         entry["size"] = json!(meta.len());
     }
-    files.push(entry);
+    inventory.entries.push(entry);
     Ok(())
 }
 
-pub(super) fn backup(roots: &Roots) -> Result<(PathBuf, String)> {
+pub(super) fn backup(roots: &Roots, abandoned: &[offline::Abandoned]) -> Result<(PathBuf, String)> {
     let dest = tempfile::Builder::new()
         .prefix("spaces-backup-")
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in(&roots.default)?;
     let manifest = dest.path().join("manifest.json");
     let inventory = |verify| -> Result<Vec<u8>> {
-        let mut files = Vec::new();
+        let mut files = Inventory::default();
         for path in [&roots.long, &roots.short] {
             if exists(path)? {
-                collect(path, dest.path(), &mut files, verify)?;
+                collect(path, &roots.short, dest.path(), &mut files, verify)?;
             }
         }
         Ok(serde_json::to_vec(
-            &json!({"version":1,"long":roots.long,"short":roots.short,"entries":files}),
+            &json!({"version":1,"long":roots.long,"short":roots.short,"entries":files.entries,
+                "excludedCaches":files.caches,"skippedDeadSockets":files.sockets,"abandonedHosts":abandoned}),
         )?)
     };
     let bytes = inventory(false)?;

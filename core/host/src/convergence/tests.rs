@@ -162,3 +162,237 @@ async fn retirement_reuses_project_locks_across_cleanly_stopped_homes() -> Resul
     fs::set_permissions(old.join("host"), Permissions::from_mode(0o700))?;
     Ok(())
 }
+
+fn inventory(result: &Value) -> Result<(PathBuf, Value)> {
+    let backup = PathBuf::from(result["backup"].as_str().unwrap());
+    assert_eq!(backup.metadata()?.mode() & 0o777, 0o700);
+    let path = backup.join("manifest.json");
+    assert_eq!(path.metadata()?.mode() & 0o777, 0o600);
+    let bytes = fs::read(path)?;
+    assert_eq!(result["sha256"], storage::digest(&bytes));
+    let manifest: Value = serde_json::from_slice(&bytes)?;
+    for entry in manifest["entries"].as_array().unwrap() {
+        if let Some(blob) = entry["blob"].as_str() {
+            let path = backup.join(blob);
+            assert_eq!(path.metadata()?.mode() & 0o777, 0o600);
+            assert_eq!(entry["sha256"], storage::file_digest(&path)?);
+        }
+    }
+    Ok((backup, manifest))
+}
+
+fn archived(backup: &Path, manifest: &Value, path: &Path) -> Result<Vec<u8>> {
+    let row = manifest["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["source"] == json!(path))
+        .context("missing backup entry")?;
+    Ok(fs::read(backup.join(row["blob"].as_str().unwrap()))?)
+}
+
+#[tokio::test]
+async fn historical_dead_host_keeps_unknown_stop_and_raw_evidence() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    let dir = home.join("host");
+    storage::private_dir(&dir.join("operations"))?;
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    let host_id = Uuid::new_v4();
+    let generation = Uuid::new_v4();
+    let request = Uuid::new_v4();
+    let socket = storage::control_socket(&dir)?;
+    storage::write(&dir.join("identity.json"), &host_id)?;
+    storage::write(
+        &dir.join("stop.json"),
+        &json!({"version":1,"requestId":request,
+        "hostId":host_id,"generation":generation,"state":"admissionUnknown","strategy":"ifIdle","projects":[]}),
+    )?;
+    let publish = |pid: u32| -> Result<()> {
+        storage::write(
+            &dir.join("host.json"),
+            &json!({"version":1,"hostId":host_id,
+            "generation":generation,"socketPath":socket,"pid":pid,"authFile":dir.join("auth.json"),"executableVersion":"0.1.30"}),
+        )?;
+        storage::write(
+            &dir.join("service-run.json"),
+            &json!({"active":true,"managed":false,
+            "pid":pid,"crashes":[],"crashLoopStopped":false}),
+        )
+    };
+    publish(std::process::id())?;
+    assert!(roots.retire().await.is_err());
+    publish(i32::MAX as u32)?;
+    lock.try_lock_exclusive()?;
+    assert!(roots.retire().await.is_err());
+    drop(lock);
+    let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+    assert!(roots.retire().await.is_err());
+    drop(listener);
+    let lifecycle_lock = storage::open_private(&dir.join("lifecycle.lock"), false)?;
+    lifecycle_lock.try_lock_exclusive()?;
+    assert!(roots.retire().await.is_err());
+    drop(lifecycle_lock);
+    assert!(!roots.receipt().exists());
+    let mut pending = json!([{"home":home,"requestId":Uuid::new_v4(),"targetHostId":host_id,
+        "targetGeneration":generation,"pid":i32::MAX,"processInstance":format!("{}@fixture",i32::MAX),
+        "intent":"stop-host","strategy":"ifIdle"}]);
+    storage::write(&dir.join("lifecycle.json"), &pending)?;
+    assert!(roots.retire().await.is_err());
+    pending[0]["requestId"] = json!(request);
+    storage::write(&dir.join("lifecycle.json"), &pending)?;
+    let descriptor = fs::read(dir.join("host.json"))?;
+    let result = roots.retire().await?;
+    let (backup, manifest) = inventory(&result)?;
+    assert_eq!(manifest["abandonedHosts"][0]["requestId"], json!(request));
+    assert_eq!(manifest["skippedDeadSockets"], json!([socket]));
+    assert!(!dir.join("host.json").exists());
+    assert_eq!(fs::read(dir.join("abandoned-host.json"))?, descriptor);
+    assert_eq!(
+        archived(&backup, &manifest, &dir.join("host.json"))?,
+        descriptor
+    );
+    for name in ["stop.json", "service-run.json", "lifecycle.json"] {
+        assert_eq!(
+            archived(&backup, &manifest, &dir.join(name))?,
+            fs::read(dir.join(name))?
+        );
+    }
+    assert!(!crate::wire::operation_path(&home, &request.to_string()).exists());
+    assert!(!roots.pending()?);
+    assert_eq!(roots.retire().await?, json!({"status":"ready"}));
+    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn historical_socket_requires_refusal_and_never_follows_links() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    let socket = home.join("control.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+    assert!(roots.retire().await.is_err());
+    drop(listener);
+    let result = roots.retire().await?;
+    let (_, manifest) = inventory(&result)?;
+    assert_eq!(manifest["skippedDeadSockets"], json!([socket]));
+    assert!(socket.exists());
+    fs::set_permissions(home, Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn historical_nested_symlink_blocks_cutover() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    std::os::unix::fs::symlink(roots.long.join("active.json"), home.join("link"))?;
+    assert!(roots.retire().await.is_err());
+    assert!(!roots.receipt().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn historical_cache_exclusions_preserve_profiles_and_both_roots() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    let hash = "a".repeat(64);
+    let caches = [
+        home.join(format!("runtime/bundles/{hash}/AReaL Harness GUI.app")),
+        home.join(format!(
+            "runtime/browser/darwin-arm64/{hash}/AReaL Browser Runtime.app"
+        )),
+        home.join(format!("browser/workspace-{hash}/cache")),
+    ];
+    for cache in &caches {
+        storage::private_dir(cache)?;
+        fs::write(cache.join("binary"), b"cache")?;
+    }
+    let versions = caches[0].join("Contents/Frameworks/Test.framework/Versions");
+    storage::private_dir(&versions.join("A"))?;
+    std::os::unix::fs::symlink("A", versions.join("Current"))?;
+    let outside = caches[0].join("Contents/Frameworks/Test.framework/escape");
+    std::os::unix::fs::symlink(&roots.long, &outside)?;
+    assert!(roots.retire().await.is_err());
+    fs::remove_file(outside)?;
+    let user = [
+        home.join("core/threads.db"),
+        home.join("instances/instance.db"),
+        home.join("config.toml"),
+        home.join("runtime/bundles/latest.json"),
+        home.join("runtime/unknown.sqlite"),
+        home.join(format!("browser/workspace-{hash}/data/Default/Cookies")),
+        home.join("core/runtime/bundles/file"),
+        roots.long.join("old/browser/cache"),
+        roots.long.join("old/host/vault"),
+    ];
+    for file in &user {
+        storage::private_dir(file.parent().unwrap())?;
+        fs::write(file, b"user")?;
+    }
+    let result = roots.retire().await?;
+    let (backup, manifest) = inventory(&result)?;
+    for file in user {
+        assert_eq!(archived(&backup, &manifest, &file)?, b"user");
+    }
+    for (cache, size) in caches.into_iter().zip([6, 5, 5]) {
+        assert!(
+            manifest["excludedCaches"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"source":cache,"bytes":size}))
+        );
+        assert!(
+            !manifest["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["source"] == json!(cache.join("binary")))
+        );
+    }
+    fs::set_permissions(home, Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    let base = roots.default.parent().unwrap();
+    let workspace = base.join("workspace");
+    storage::private_dir(&workspace)?;
+    tokio::task::LocalSet::new().run_until(async {
+        let task = tokio::task::spawn_local(crate::server::run_local_mode(
+            crate::RunOptions { home: home.clone(), bin_dir: base.to_owned() }, false, false,
+        ));
+        let client = loop {
+            if let Ok(client) = Client::connect_at(home.clone()).await {
+                break client;
+            }
+            ensure!(!task.is_finished(), "fixture Host exited before registration");
+            tokio::task::yield_now().await;
+        };
+        let project = ProjectRegistration {
+            project_id: "busy".into(), workspace, data_dir: home.join("data"),
+            source: crate::ProjectSource::Cli, default_binding:false,
+        };
+        client.register(&Uuid::new_v4().to_string(),project.clone()).await?;
+        let request = Uuid::new_v4().to_string();
+        let id = client.identity();
+        let path = crate::wire::operation_path(&home,&request);
+        let mut op = json!({"digest":"fixture",
+            "receipt":{"version":1,"method":"project.ensure","projectId":"busy","state":"admissionUnknown",
+                "hostId":id.host_id,"generation":id.generation,"requestId":request},
+            "evidence":{"stage":"dispatchStarted","owner":{"kind":"host","hostId":id.host_id,"generation":id.generation},
+                "registration":project,"serviceId":&storage::digest(project.data_dir.as_os_str().as_encoded_bytes())[..24],
+                "previousService":null,"fingerprint":"requested"}});
+        storage::write(&path,&op)?;
+        assert!(roots.retire().await.is_err());
+        let stop:Value = storage::read(&home.join("host/stop.json"))?;
+        assert_eq!(stop["state"],"blocked");
+        assert_eq!(stop["blocker"]["blockerRequestId"],request);
+        assert_eq!(stop["blocker"]["generation"],id.generation);
+        assert!(!roots.receipt().exists());
+        assert_eq!(client.list().await?.len(),1);
+        op["receipt"]["state"] = json!("blocked");
+        storage::write(&path,&op)?;
+        let final_stop = client.stop(&Uuid::new_v4().to_string(),&id.generation,StopStrategy::IfIdle).await?;
+        assert_eq!(final_stop["state"],"completed");
+        assert!(matches!(task.await??,crate::HostExit::Stopped));
+        Ok(())
+    }).await
+}
