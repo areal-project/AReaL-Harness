@@ -9,6 +9,7 @@ import {
   enqueueDraft,
   failWaitingDrafts,
   forgetPendingDraft,
+  readOutbox,
   savePendingDraft,
   updateDraft,
   type OutgoingDraft,
@@ -198,8 +199,17 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           ? prior.turnId
           : undefined;
       const capturedTurnId = running?.id ?? acceptedTurn;
+      // 同一连发突发中，若尚无服务器轮次但本地已有未完成的起轮草稿，只绑定该起轮草稿 ID，绝不放开通配 steer。
+      const priorDraftTargetId = !capturedTurnId
+        ? readOutbox(key).find(
+            (item) => (item.status === "active" || item.status === "waiting") && !item.steer,
+          )?.id
+        : undefined;
       const wantSteer =
-        !session.compacting && !isSlashCommand && shouldSteer(session.prefs.followUp, invert);
+        Boolean(capturedTurnId || priorDraftTargetId) &&
+        !session.compacting &&
+        !isSlashCommand &&
+        shouldSteer(session.prefs.followUp, invert);
       // Lexical 与 React 都会延迟提交清空，先同步消费这一版输入（含纯附件和引用）。
       consumed.current = draft;
       enqueueDraft(key, {
@@ -209,6 +219,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         context: captured,
         steer: wantSteer,
         expectedTurnId: wantSteer ? capturedTurnId : undefined,
+        steerTargetDraftId: wantSteer && !capturedTurnId ? priorDraftTargetId : undefined,
         status: "waiting",
       });
       // 输入区立即移交给下一份草稿。上传、回执、重试均只使用点击时的副本。
@@ -273,8 +284,14 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     let submissionPrepared = false;
     let sendStarted = false;
     const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
-    // 若捕获 steer 意图时已锁定具体目标轮次，且等待期间轮次已切换，绝不误 steer 新轮次，而是降级为普通入队。
-    const pinnedTurnMatches = !job?.expectedTurnId || job.expectedTurnId === turnId;
+    // 仅当 steer 意图显式锁定了具体目标轮次（或同一连发中绑定了刚起轮的草稿所产出的 acceptedTurn）且当前活动轮未切换时允许引导；绝不以缺失 target 充当通配 steer。
+    const resolvedPinnedTurnId = job
+      ? (job.expectedTurnId ??
+        (job.steerTargetDraftId && prior?.draftId === job.steerTargetDraftId
+          ? acceptedTurn
+          : undefined))
+      : turnId;
+    const pinnedTurnMatches = Boolean(resolvedPinnedTurnId && resolvedPinnedTurnId === turnId);
     const steer =
       !session.taskManagement &&
       !!turnId &&
@@ -330,7 +347,12 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     try {
       if (sideCommand && onSide) {
         await onSide(sideCommand.text);
-        if (draft.api.current?.getMarkdown() === value) draft.clearText();
+        if (
+          (draft.ownsSharedEditor()
+            ? draft.api.current?.getMarkdown()
+            : composerDraftStorage.getItem(key)) === value
+        )
+          draft.clearText();
         return;
       }
       if (!job && draft.creatingGoal) {
@@ -370,7 +392,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         if (!persistedConfigure.ok) {
           setPendingMessage(key);
           cancelTurnStart(turnStart);
-          if (!enqueue && value) draft.api.current?.setText(value);
+          if (!enqueue && value && draft.ownsSharedEditor()) draft.api.current?.setText(value);
           draft.setAdmissionError(
             "本地存储已满或不可用，无法安全记录本次配置切换身份，已阻止发送。",
           );
@@ -437,7 +459,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         },
         uploadOwner: draft.uploadOwner,
         steer,
-        expectedTurnId: steer ? (job?.expectedTurnId ?? turnId) : turnId,
+        expectedTurnId: steer ? resolvedPinnedTurnId : turnId,
         enqueue,
         skillAction: readAction,
         pluginContext: session.pluginContext,
@@ -496,7 +518,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         !draft.creatingGoal &&
         !enqueue &&
         value &&
-        draftVersion() === submittedDraftVersion
+        draftVersion() === submittedDraftVersion &&
+        draft.ownsSharedEditor()
       )
         draft.api.current?.setText(value);
       const error = e as RecoveryFailure;
@@ -532,7 +555,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         attachmentDrafts.set(key, files);
         draft.setFiles(files);
         draft.setText(value);
-        draft.api.current?.setText(value);
+        if (draft.ownsSharedEditor()) draft.api.current?.setText(value);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
         if (unsupportedEffort) session.showDeliveryNotice(error);
         else if (preDispatchAbortOrBlock) {

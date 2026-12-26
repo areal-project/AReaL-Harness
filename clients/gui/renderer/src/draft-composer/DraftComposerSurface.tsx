@@ -73,6 +73,7 @@ export function renderDraftComposerSurface(
     recallOutboxDraft,
     deleteOutboxDraft,
     leaveCreationForInspection,
+    onDraftTextChange,
     submit,
     ...controls
   }: {
@@ -91,6 +92,7 @@ export function renderDraftComposerSurface(
     recallOutboxDraft(id?: string): boolean;
     deleteOutboxDraft(item: OutgoingDraft): void;
     leaveCreationForInspection(): void;
+    onDraftTextChange?: (value: string) => void;
     submit(value: string): Promise<void>;
     setPlanMode(enabled: boolean): void;
     changePermission(value: PermissionPreset): void;
@@ -536,6 +538,7 @@ export function renderDraftComposerSurface(
             onChange: (value) => {
               const pending = getPendingMessage(key);
               if (pending?.firstTurn) {
+                onDraftTextChange?.(value);
                 setText(value);
                 if (value !== (composerDraftStorage.getItem(pending.firstTurn.nextKey) ?? "")) {
                   composerDraftStorage.scheduleItem(pending.firstTurn.nextKey, value);
@@ -543,6 +546,7 @@ export function renderDraftComposerSurface(
                 return;
               }
               if (outgoing || pending || (activeCreation?.worktree && busy)) return;
+              onDraftTextChange?.(value);
               setText(value);
               if (value !== (composerDraftStorage.getItem(key) ?? "")) {
                 composerDraftStorage.scheduleItem(key, value);

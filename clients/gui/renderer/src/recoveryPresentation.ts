@@ -110,13 +110,29 @@ export function recoveredOutcome(
     outcome.operation.requestId === operation.requestId &&
     ((createsThread && target?.kind === "thread") ||
       (method === "areal/task/create" && !threadId && target?.kind === "task"));
+  // 建会管线化的首条/追发 session.send 在 UNKNOWN 时尚未获知 threadId，先以 project 目标持久化；
+  // 核对拿到已绑定当前 threadId 的 turn/start 回执时，按原 requestId 与精确 threadId 结算。
+  const bindsBoundTurnStart =
+    operation?.target.kind === "project" &&
+    (operation.method === "turn/start" || operation.method === "areal/turn/start") &&
+    !!threadId &&
+    outcome.operation?.requestId === operation.requestId &&
+    (outcome.operation?.method === operation.method ||
+      (outcome.operation?.method === "turn/start" && operation.method === "areal/turn/start") ||
+      (outcome.operation?.method === "areal/turn/start" && operation.method === "turn/start")) &&
+    target?.kind === "thread" &&
+    target.threadId === threadId;
   if (
     operation &&
     !bindsCreatedTarget &&
+    !bindsBoundTurnStart &&
     (!outcome.operation || !sameRecoveryOperation(operation, outcome.operation))
   )
     return;
-  if (bindsCreatedTarget) return outcome;
+  if (bindsCreatedTarget) {
+    if (!outcome.status && typeof outcome.accepted !== "boolean") return;
+    return outcome;
+  }
   if (
     threadId &&
     ((target?.kind === "thread" && target.threadId !== threadId) ||

@@ -45,6 +45,42 @@ describe("pendingMessageProjected strict identity reconciliation", () => {
     ).toBe(false);
   });
 
+  it("never matches steer preview against an unrelated new user item on the same turn", () => {
+    const turns = [
+      {
+        id: "t1",
+        requestId: "req-turn-1",
+        items: [
+          { id: "u-old", type: "userMessage" },
+          { id: "u-unrelated-b", type: "userMessage", requestId: "req-other-b" },
+          { id: "u-untagged-b", type: "userMessage" },
+        ],
+      },
+    ];
+    expect(
+      pendingMessageProjected(
+        turns,
+        pending({
+          commandId: "req-steer-a",
+          turnId: "t1",
+          steer: true,
+          previousUserIds: ["u-old"],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      pendingMessageProjected(
+        turns,
+        pending({
+          operationId: "op-steer-a",
+          turnId: "t1",
+          steer: true,
+          previousUserIds: ["u-old"],
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("matches only when exact commandId/turnId/messageId projects a new user message", () => {
     const turns = [
       {
@@ -52,7 +88,7 @@ describe("pendingMessageProjected strict identity reconciliation", () => {
         requestId: "req-1",
         items: [
           { id: "u-old", type: "userMessage" },
-          { id: "u-new", type: "userMessage" },
+          { id: "u-new", type: "userMessage", commandId: "req-steer" },
         ],
       },
     ];

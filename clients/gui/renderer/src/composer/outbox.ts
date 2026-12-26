@@ -12,6 +12,8 @@ export type OutgoingDraft = {
   steer: boolean;
   /** 捕获 steer 意图时锁定的目标轮次；等待期间轮次切换时不得误引导后续新轮次。 */
   expectedTurnId?: string;
+  /** 同一次连续输入中紧跟本地待起轮草稿的 steer 意图，仅允许绑定该首条草稿产出的轮次，绝不作为通配 steer。 */
+  steerTargetDraftId?: string;
   context: ReturnType<typeof captureMessageContext>;
   status: "waiting" | "active" | "queued" | "failed" | "unknown";
   requestId?: string;
@@ -140,19 +142,23 @@ export function retryDraft(key: string, id: string) {
 }
 
 // 建会失败/取消时，仅结算归属该次 creationCommandId 的依赖行，防止残留 waiting 串入下一次新建会话。
-export function failDraftsForCreation(key: string, creationCommandId: string, reason: string) {
+export function failDraftsForCreation(
+  key: string,
+  creationCommandId: string,
+  reason: string,
+  options?: { waitingOnly?: boolean },
+) {
   const items = read(key);
+  const matchesStatus = (status: OutgoingDraft["status"]) =>
+    options?.waitingOnly ? status === "waiting" : status === "waiting" || status === "active";
   const changed = items.some(
-    (item) =>
-      item.creationCommandId === creationCommandId &&
-      (item.status === "waiting" || item.status === "active"),
+    (item) => item.creationCommandId === creationCommandId && matchesStatus(item.status),
   );
   if (!changed) return;
   write(
     key,
     items.map((item) =>
-      item.creationCommandId === creationCommandId &&
-      (item.status === "waiting" || item.status === "active")
+      item.creationCommandId === creationCommandId && matchesStatus(item.status)
         ? { ...item, status: "failed", reason }
         : item,
     ),
@@ -195,6 +201,7 @@ type PersistedDraftRecord = {
   text: string;
   steer: boolean;
   expectedTurnId?: string;
+  steerTargetDraftId?: string;
   creationCommandId?: string;
   context: ReturnType<typeof captureMessageContext>;
 };
@@ -245,6 +252,7 @@ export function savePipelinedPendingDraft(key: string, requestId: string, job: O
     text: job.text,
     steer: job.steer,
     ...(job.expectedTurnId ? { expectedTurnId: job.expectedTurnId } : {}),
+    ...(job.steerTargetDraftId ? { steerTargetDraftId: job.steerTargetDraftId } : {}),
     ...(job.creationCommandId ? { creationCommandId: job.creationCommandId } : {}),
     context: job.context,
   };
@@ -307,7 +315,7 @@ export function nextUnknownDraftRequestId(key: string): string | null {
 // 提交身份与待核对的内容分开保存，新输入永不复用这个键。文件沿用草稿的重新附加规则。
 export function savePendingDraft(key: string, requestId: string, job: OutgoingDraft) {
   const storageKey = key + ":pending-outbox";
-  const { files, id, text, steer, expectedTurnId, context } = job;
+  const { files, id, text, steer, expectedTurnId, steerTargetDraftId, context } = job;
   if (
     !composerDraftStorage.setItem(
       storageKey,
@@ -317,6 +325,7 @@ export function savePendingDraft(key: string, requestId: string, job: OutgoingDr
         text,
         steer,
         ...(expectedTurnId ? { expectedTurnId } : {}),
+        ...(steerTargetDraftId ? { steerTargetDraftId } : {}),
         context,
       }),
     )

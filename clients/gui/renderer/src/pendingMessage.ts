@@ -95,21 +95,23 @@ export function pendingMessageProjected(turns: Turns | undefined, message: Pendi
       return true;
     }
 
-    // 2. 轮次本身带精确 commandId/requestId
-    const byCommand = list.find(matchesCommand);
-    if (byCommand) {
-      return hasNewUserMessage(byCommand);
-    }
-
-    // 3. 若已绑定 turnId，仅允许在对应轮次（且轮次身份不冲突，或为同轮 steer）出现新用户消息时成立
-    if (message.turnId) {
-      const byTurn = list.find((turn) => turn.id === message.turnId);
-      if (!byTurn) return false;
-      const turnIdentity = byTurn.commandId ?? byTurn.requestId;
-      if (turnIdentity && !matchesCommand(byTurn) && !message.steer) {
-        return false;
+    // 2. 轮次本身带精确 commandId/requestId（steer 与原轮次共享 turn，不按轮次 ID 兜底）
+    if (!message.steer) {
+      const byCommand = list.find(matchesCommand);
+      if (byCommand) {
+        return hasNewUserMessage(byCommand);
       }
-      return hasNewUserMessage(byTurn);
+
+      // 3. 若已绑定 turnId，仅允许在对应轮次且轮次身份不冲突时出现新用户消息成立
+      if (message.turnId) {
+        const byTurn = list.find((turn) => turn.id === message.turnId);
+        if (!byTurn) return false;
+        const turnIdentity = byTurn.commandId ?? byTurn.requestId;
+        if (turnIdentity && !matchesCommand(byTurn)) {
+          return false;
+        }
+        return hasNewUserMessage(byTurn);
+      }
     }
 
     return false;

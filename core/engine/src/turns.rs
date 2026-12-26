@@ -525,13 +525,15 @@ impl Engine {
     }
 
     // 通道容量、附件和历史上限在持有同一 Thread 锁时校验，供普通引导与队列转移共用。
+    // 自动 preflight/摘要压缩在活动轮内进行，允许 engine.steer 注入用户纠偏；
+    // 仅拒绝手动独占压缩（state.compacting）与会改写线程结构的斜杠命令。
     pub(crate) fn prepare_steer(
         &self,
         state: &State,
         turn_id: &str,
         input: Vec<Input>,
     ) -> Result<(Thread, Item, tokio::sync::mpsc::OwnedPermit<bool>)> {
-        if Self::is_compacting(state) || Self::is_thread_mutating_slash_command_input(&input) {
+        if state.compacting || Self::is_thread_mutating_slash_command_input(&input) {
             return Err(Error::Conflict);
         }
         let active = state

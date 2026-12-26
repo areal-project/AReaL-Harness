@@ -8,6 +8,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { getPendingMessage } from "../pendingMessage.js";
+import { listPipelinedPendingDrafts } from "./outbox.js";
+import { acceptSnapShot, pinSnapShot } from "../snapshots/drafts.js";
 import type { ComposerProps } from "./types.js";
 import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
 import { attachmentDrafts } from "../composerDraftAttachments.js";
@@ -1394,14 +1396,31 @@ test("creation-phase follow-ups enforce strict FIFO, isolate first-turn attachme
   // 给追发 2 附加自己的附件并入队，随后输入纯文本追发 3：必须严格维持 1, 2, 3（3 不得管线化超车）。
   attachmentDrafts.set(newKey, [{ kind: "pasted-text", text: "second-file" }]);
   window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: newKey }));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="composer-attachment"]')).toBeTruthy(),
+  );
   await userEvent.keyboard("2{Enter}");
   await userEvent.keyboard("3{Enter}");
   expect(action).not.toHaveBeenCalled();
   expect(
     [...host.querySelectorAll(".composer-queue-copy")].map((node) => node.textContent),
   ).toEqual(["2", "3"]);
-  // 建会阶段支持行内编辑/删除动作。
-  const delete3 = host.querySelector<HTMLButtonElement>('[aria-label="删除 3"]')!;
+  // 编辑等待中的排队行时，输入区里正在编写的新草稿必须被安全暂存，提交完编辑行后无损恢复。
+  await userEvent.keyboard("unsent-draft");
+  expect(input().textContent).toBe("unsent-draft");
+  const edit3 = host.querySelector<HTMLButtonElement>('[aria-label="编辑 3"]')!;
+  expect(edit3).toBeTruthy();
+  await userEvent.click(edit3);
+  await vi.waitFor(() => expect(input().textContent).toBe("3"));
+  await vi.waitFor(() => expect(document.activeElement).toBe(input()));
+  await userEvent.keyboard("{End}-edited{Enter}");
+  await vi.waitFor(() => expect(input().textContent).toBe("unsent-draft"));
+  expect(
+    [...host.querySelectorAll(".composer-queue-copy")].map((node) => node.textContent),
+  ).toEqual(["2", "3-edited"]);
+  // 清空临时草稿后删除 3-edited。
+  await userEvent.clear(input());
+  const delete3 = host.querySelector<HTMLButtonElement>('[aria-label="删除 3-edited"]')!;
   expect(delete3).toBeTruthy();
   await userEvent.click(delete3);
   expect(
@@ -1428,8 +1447,8 @@ test("creation-phase follow-ups enforce strict FIFO, isolate first-turn attachme
   first.resolve({ turnId: "unused" });
 });
 
-test("pipelined follow-up UNKNOWN reconciles via outcomes and unblocks subsequent queued items", async () => {
-  const { host, action, input, render, open, create, first, read } = mountNewChat();
+test("pipelined follow-up UNKNOWN reconciles via real saved operation and persists send-1 recovery identity", async () => {
+  const { host, action, input, newKey, render, open, create, first, read } = mountNewChat();
   const pipelinedFollow = deferredReceipt();
   action
     .mockReset()
@@ -1442,10 +1461,16 @@ test("pipelined follow-up UNKNOWN reconciles via outcomes and unblocks subsequen
   await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
   await userEvent.keyboard("2{Enter}");
   await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  const firstReqId = action.mock.calls[0][1].requestId as string;
   const followReqId = action.mock.calls[1][1].requestId as string;
+  // 派发管线请求后，send 1 与 send 2 两者都必须持久化恢复身份，防止刷新丢 send 1。
+  const persistedIds = listPipelinedPendingDrafts(newKey).map((item) => item.requestId);
+  expect(persistedIds).toContain(firstReqId);
+  expect(persistedIds).toContain(followReqId);
   create.resolve({ threadId: "thread" });
   first.resolve({ turnId: "A" });
-  // 2 仍在途时入队 3，随后 2 转为 UNKNOWN：3 必须被阻挡，直到 2 通过 outcomes 结算后自动出队。
+  // 2 仍在途时入队 3，随后 2 转为 UNKNOWN（带真实 project 目标的 turn/start operation）：
+  // 3 必须被阻挡，直到 2 通过 commandOutcome 形状的 thread 目标回执结算后自动出队。
   await vi.waitFor(() => expect(input()).toBeTruthy());
   await userEvent.click(input());
   await userEvent.keyboard("3{Enter}");
@@ -1454,6 +1479,14 @@ test("pipelined follow-up UNKNOWN reconciles via outcomes and unblocks subsequen
     Object.assign(new Error("network lost"), {
       submissionUnknown: true,
       requestId: followReqId,
+      outcome: {
+        kind: "unconfirmed",
+        operation: {
+          method: "turn/start",
+          requestId: followReqId,
+          target: { kind: "project" },
+        },
+      },
     }),
   );
   await vi.waitFor(() => expect(host.querySelector('[data-delivery="unknown"]')).toBeTruthy());
@@ -1462,17 +1495,89 @@ test("pipelined follow-up UNKNOWN reconciles via outcomes and unblocks subsequen
     configured: true,
     outcomes: {
       [followReqId]: {
+        admissionState: "accepted",
+        accepted: true,
+        status: "completed",
+        threadId: "thread",
+        turnId: "A",
         operation: {
           requestId: followReqId,
-          method: "areal/turn/start",
+          method: "turn/start",
           target: { kind: "thread", threadId: "thread" },
         },
-        accepted: true,
       },
     },
   });
   await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
   expect(action.mock.calls[2][1].text).toBe("3");
+});
+
+test("post-dispatch Stop during creation pauses queue, interrupts active turn, preserves recovery identity, and never restores dispatched text", async () => {
+  const { host, projectId, action, input, newKey, open, create, first, read } = mountNewChat();
+  const pipelinedFollow = deferredReceipt();
+  action.mockReset().mockImplementation(async (name: string) => {
+    if (name === "send") {
+      const sendCount = action.mock.calls.filter(([n]) => n === "send").length;
+      return sendCount === 1 ? first.promise : pipelinedFollow.promise;
+    }
+    return {};
+  });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first-dispatched{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("second-dispatched{Enter}");
+  await vi.waitFor(() => expect(action.mock.calls.filter(([n]) => n === "send")).toHaveLength(2));
+  const followReqId = action.mock.calls[1][1].requestId as string;
+
+  // 在 send 1/2 已派发给 Host 后按 Esc 触发 Stop：不得删除在途恢复身份。
+  await userEvent.keyboard("{Escape}");
+  expect(listPipelinedPendingDrafts(newKey).map((item) => item.requestId)).toContain(followReqId);
+
+  // 建会与首条发送落定后，必须触发真实队列暂停与轮次中断，且绝不把已派发文本回填进草稿输入区。
+  create.resolve({ threadId: "created-stop-thread" });
+  first.resolve({ turnId: "turn-dispatched-1" });
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "queueEdit",
+      expect.objectContaining({
+        projectId,
+        threadId: "created-stop-thread",
+        operation: "pause",
+      }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "stop",
+      expect.objectContaining({
+        projectId,
+        threadId: "created-stop-thread",
+        turnId: "turn-dispatched-1",
+      }),
+    ),
+  );
+  // 已派发的 followUp 若随后 UNKNOWN，其恢复身份保留在目标线程上而非被删。
+  const targetKey = `areal-gui:draft:${projectId}:created-stop-thread`;
+  pipelinedFollow.reject(
+    Object.assign(new Error("lost"), {
+      submissionUnknown: true,
+      requestId: followReqId,
+      outcome: {
+        kind: "unconfirmed",
+        operation: { method: "turn/start", requestId: followReqId, target: { kind: "project" } },
+      },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(listPipelinedPendingDrafts(targetKey).map((item) => item.requestId)).toContain(
+      followReqId,
+    ),
+  );
+  expect(composerDraftStorage.getItem(newKey)).toBeNull();
+  expect(host.querySelector(".lexical-chat-input")?.textContent ?? "").not.toContain(
+    "first-dispatched",
+  );
 });
 
 test("pinned expectedTurnId degrades steer to queue across T1->T2 and keeps local queued row until server projects queueItemId", async () => {
@@ -1644,4 +1749,246 @@ test("compacting keeps composer submittable and degrades cleanly to Queue even w
     "send",
     expect.objectContaining({ text: "during-compaction", enqueue: true }),
   );
+});
+
+test("late goalCreate completion on unmounted Thread A never clears active Thread B shared editor draft", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+  const projectId = crypto.randomUUID();
+  const threadAKey = `areal-gui:draft:${projectId}:thread-a`;
+  const threadBKey = `areal-gui:draft:${projectId}:thread-b`;
+  composerDraftStorage.setItem(`${threadAKey}:goal`, "true");
+  const goalDeferred = deferredReceipt();
+  const action = vi.fn(async (name: string) => {
+    if (name === "manage") return goalDeferred.promise;
+    return {};
+  });
+  const readAction = vi.fn(async () => ({ data: [] }));
+  const makeProject = (thread: Data) => ({
+    id: projectId,
+    root: "/workspace",
+    pending: [],
+    profiles: [],
+    models: [{ providerId: "test", modelId: "model", available: true, enabled: true }],
+    core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+    configurations: {},
+    state: { connected: true, threads: { [thread.id]: thread }, queues: {}, interactions: {} },
+  });
+  function Harness({ threadId }: { threadId: "thread-a" | "thread-b" }) {
+    const bridge = usePersistentEditorBridge();
+    bridge.beginParentRender();
+    const thread = {
+      id: threadId,
+      turns: [{ id: `t-${threadId}`, status: "completed", items: [] }],
+      goals: { revision: 0, goal: null },
+    };
+    return (
+      <ApplicationIntlProvider>
+        <div>
+          <Composer
+            key={`${projectId}:${threadId}`}
+            project={makeProject(thread)}
+            thread={thread}
+            action={action as unknown as Action}
+            readAction={readAction as unknown as Action}
+            onPanel={vi.fn()}
+            onNew={vi.fn()}
+            executionBlocked={false}
+            persistentEditor={bridge}
+          />
+          <PersistentChatPromptEditor bridge={bridge} />
+        </div>
+      </ApplicationIntlProvider>
+    );
+  }
+  const show = (threadId: "thread-a" | "thread-b") =>
+    flushSync(() => root.render(<Harness threadId={threadId} />));
+  const input = () => host.querySelector<HTMLElement>(".lexical-chat-input")!;
+
+  show("thread-a");
+  await userEvent.click(input());
+  await userEvent.keyboard("goal-a-objective{Enter}");
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "manage",
+      expect.objectContaining({ threadId: "thread-a", operation: "goalCreate" }),
+    ),
+  );
+  // 切到线程 B 并输入新草稿；随后线程 A 的 goalCreate 迟到成功，绝不能清空线程 B 的共享输入区。
+  show("thread-b");
+  await userEvent.click(input());
+  await userEvent.keyboard("keep-thread-b-draft");
+  expect(input().textContent).toBe("keep-thread-b-draft");
+  goalDeferred.resolve({ revision: 1, goal: { id: "g-1" } });
+  await vi.waitFor(() => expect(composerDraftStorage.getItem(threadAKey)).toBeNull());
+  expect(input().textContent).toBe("keep-thread-b-draft");
+  expect(composerDraftStorage.getItem(threadBKey)).toBe("keep-thread-b-draft");
+});
+
+test("IndexedDB snapshot move await preserves edits typed during await and never resurrects submitted follow-up text", async () => {
+  // 场景 A：await moveSnapShotDraft 期间继续输入，手打内容必须保留在目标线程草稿中，绝不被旧快照覆盖。
+  {
+    const { projectId, input, newKey, open, create, first, read } = mountNewChat();
+    const snapId = crypto.randomUUID();
+    await pinSnapShot(snapId, newKey);
+    open();
+    await userEvent.click(input());
+    await userEvent.keyboard("turn-1{Enter}");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+    await userEvent.keyboard("typed-before");
+
+    let releaseTx!: () => void;
+    const origTransaction = IDBDatabase.prototype.transaction;
+    const txSpy = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+      this: IDBDatabase,
+      ...args: Parameters<IDBDatabase["transaction"]>
+    ) {
+      const tx = origTransaction.apply(this, args);
+      const held = new Promise<void>((resolve) => {
+        releaseTx = resolve;
+      });
+      const origSetter = Object.getOwnPropertyDescriptor(
+        IDBTransaction.prototype,
+        "oncomplete",
+      )?.set;
+      Object.defineProperty(tx, "oncomplete", {
+        configurable: true,
+        set(fn: ((ev: Event) => unknown) | null) {
+          origSetter?.call(tx, (ev: Event) => {
+            void held.then(() => fn?.call(tx, ev));
+          });
+        },
+      });
+      return tx;
+    });
+    onTestFinished(() => txSpy.mockRestore());
+
+    create.resolve({ threadId: "idb-race-thread" });
+    await vi.waitFor(() => expect(releaseTx).toBeTypeOf("function"));
+    await userEvent.keyboard("-during-idb");
+    releaseTx();
+    first.resolve({ turnId: "T1" });
+    const targetKey = `areal-gui:draft:${projectId}:idb-race-thread`;
+    await vi.waitFor(() =>
+      expect(composerDraftStorage.getItem(targetKey)).toBe("typed-before-during-idb"),
+    );
+    txSpy.mockRestore();
+  }
+
+  // 场景 B：await moveSnapShotDraft 期间直接回车追发，已提交文本绝不能被复活回填为目标线程草稿。
+  {
+    const { projectId, input, newKey, open, create, first, read } = mountNewChat();
+    const snapId = crypto.randomUUID();
+    await pinSnapShot(snapId, newKey);
+    open();
+    await userEvent.click(input());
+    await userEvent.keyboard("turn-1{Enter}");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+    await userEvent.keyboard("follow-submitted-during-idb");
+
+    let releaseTx!: () => void;
+    const origTransaction = IDBDatabase.prototype.transaction;
+    const txSpy = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+      this: IDBDatabase,
+      ...args: Parameters<IDBDatabase["transaction"]>
+    ) {
+      const tx = origTransaction.apply(this, args);
+      const held = new Promise<void>((resolve) => {
+        releaseTx = resolve;
+      });
+      const origSetter = Object.getOwnPropertyDescriptor(
+        IDBTransaction.prototype,
+        "oncomplete",
+      )?.set;
+      Object.defineProperty(tx, "oncomplete", {
+        configurable: true,
+        set(fn: ((ev: Event) => unknown) | null) {
+          origSetter?.call(tx, (ev: Event) => {
+            void held.then(() => fn?.call(tx, ev));
+          });
+        },
+      });
+      return tx;
+    });
+    onTestFinished(() => txSpy.mockRestore());
+
+    create.resolve({ threadId: "idb-submit-race-thread" });
+    await vi.waitFor(() => expect(releaseTx).toBeTypeOf("function"));
+    await userEvent.keyboard("{Enter}");
+    releaseTx();
+    first.resolve({ turnId: "T1" });
+    const targetKey = `areal-gui:draft:${projectId}:idb-submit-race-thread`;
+    await vi.waitFor(() => expect(first.promise).resolves.toBeTruthy());
+    expect(composerDraftStorage.getItem(targetKey)).toBeNull();
+    txSpy.mockRestore();
+  }
+});
+
+test("submitted screenshot snapshot is consumed atomically and never reattaches to next draft on handoff", async () => {
+  const { projectId, host, action, input, newKey, open, create, first, read } = mountNewChat();
+  read.mockImplementation(async (name: string) => {
+    if (name === "create") return create.promise;
+    if (name === "open") return { projects: [{ id: projectId }] };
+    return { data: [] };
+  });
+  action.mockReset().mockImplementation(async (name: string) => {
+    if (name === "media") return { uri: "areal-media://shot-1", mimeType: "image/png" };
+    return first.promise;
+  });
+  const snapId = crypto.randomUUID();
+  await pinSnapShot(snapId, newKey);
+  await acceptSnapShot({
+    id: snapId,
+    name: "submitted-shot.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    dataUrl: "data:image/png;base64,AQID",
+    source: {
+      kind: "snap-shot",
+      capturedAt: new Date().toISOString(),
+      appName: "Editor",
+      windowTitle: "Doc",
+      accessibleText: "",
+    },
+  });
+  open();
+  await vi.waitFor(() => expect(host.querySelector('img[alt="submitted-shot.png"]')).toBeTruthy());
+  await userEvent.click(input());
+  await userEvent.keyboard("with-shot{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  create.resolve({ threadId: "shot-thread" });
+  const targetKey = `areal-gui:draft:${projectId}:shot-thread`;
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith("send", expect.anything()));
+  expect(attachmentDrafts.get(targetKey) ?? []).toHaveLength(0);
+  first.resolve({ turnId: "T1" });
+  await vi.waitFor(() => expect(host.querySelector('img[alt="submitted-shot.png"]')).toBeNull());
+  expect(attachmentDrafts.get(targetKey) ?? []).toHaveLength(0);
+});
+
+test("idle-captured draft without pinned expectedTurnId never wildcard-steers a newly started turn", async () => {
+  const { render, action, input } = mount();
+  // 空闲态下即使偏好为 steer，捕获发送意图时没有活动轮次（expectedTurnId 为空），
+  // 派发前若有新轮 T2 启动，绝不能以通配方式误 steer T2，而应降级为 send(enqueue=true)。
+  const firstGate = deferredReceipt();
+  action
+    .mockImplementationOnce(() => firstGate.promise)
+    .mockResolvedValueOnce({ queued: true, queueItemId: "q-no-wildcard" });
+  render("T0", "completed", [], false, { followUp: "steer" });
+  await userEvent.click(input());
+  await userEvent.keyboard("idle-first{Enter}idle-second{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(action.mock.calls[0][0]).toBe("send");
+  // 在 idle-second 等待出队期间，新轮次 T2 启动：idle-second 未锁定 T2，不得 wildcard steer T2。
+  render("T2", "inProgress", [], false, { followUp: "steer" });
+  firstGate.resolve({ turnId: "T1" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls[1]).toEqual([
+    "send",
+    expect.objectContaining({ text: "idle-second", enqueue: true }),
+  ]);
 });

@@ -75,7 +75,7 @@ export function useComposerSession({
     sendingMessage,
     outgoing,
     t,
-    persistentEditor?.apiRef,
+    persistentEditor,
   );
   const { api, input } = draft;
   const readUnknown = () => {

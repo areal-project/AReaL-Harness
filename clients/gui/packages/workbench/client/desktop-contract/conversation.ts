@@ -530,8 +530,9 @@ function response(name: Name, request: Record<string, unknown>, value: unknown) 
       isDesktopSnapshot(value) ||
       (modelRecord(value) &&
         typeof value.threadId === "string" &&
-        value.queued === true &&
-        (value.queueItemId === undefined || typeof value.queueItemId === "string") &&
+        ((value.queued === true &&
+          (value.queueItemId === undefined || typeof value.queueItemId === "string")) ||
+          (value.queued === undefined && typeof value.turnId === "string")) &&
         (value.operationId === undefined || typeof value.operationId === "string"))
     );
   if (name === "stop")

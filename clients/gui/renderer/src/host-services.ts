@@ -1621,16 +1621,25 @@ export function createHostReadServices(
               code: "RESYNC_REQUIRED",
             });
         }
+        const owner = client.snapshot();
+        if (owner.connection !== "ready") throw new Error("Host unavailable");
         const { projectId: _projectId, ...input } = params;
         const commandId =
           typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
-        const result = admitted(
+        const result = commands.admitTracked(
+          owner.identity.hostId,
+          project.hostProjectId,
           await client.command(
             "session.create",
             project.hostProjectId,
             jsonObject(input),
             commandId,
           ),
+          {
+            method: "areal/thread/start",
+            requestId: commandId,
+            target: { kind: "project" },
+          },
         );
         if (typeof result.threadId !== "string")
           throw Object.assign(new Error("创建结果尚未确认，草稿已保留。"), {
@@ -2087,7 +2096,13 @@ export function createHostReadServices(
             (name === "send" && typeof result.turnId !== "string") ||
             Boolean(queueItemId);
           if (name === "steer") {
-            if (!isQueued) return { routed: true };
+            const turnId =
+              typeof result.turnId === "string"
+                ? result.turnId
+                : object(result.receipt) && typeof result.receipt.turnId === "string"
+                  ? result.receipt.turnId
+                  : undefined;
+            if (!isQueued && !turnId) return { routed: true };
             return {
               routed: true,
               value: {
@@ -2095,8 +2110,8 @@ export function createHostReadServices(
                 ...(typeof result.operationId === "string"
                   ? { operationId: result.operationId }
                   : {}),
-                queued: true,
-                ...(queueItemId ? { queueItemId } : {}),
+                ...(turnId && !isQueued ? { turnId } : {}),
+                ...(isQueued ? { queued: true, ...(queueItemId ? { queueItemId } : {}) } : {}),
               },
             };
           }
