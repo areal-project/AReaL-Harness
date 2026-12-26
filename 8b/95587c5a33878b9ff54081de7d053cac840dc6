@@ -1,0 +1,29 @@
+Cargo.lock
+  s_421f6250c4fcb8::t_0a85f8d73cac63 151,182,211,221,238,283,337,359,390,415,425,448,462,476,496,506,516,534,566,586,609
+Cargo.toml
+  s_421f6250c4fcb8::t_fc7b855cdd9f63 7
+clients/gui/app/package.json
+  s_421f6250c4fcb8::t_5ea88b5177be9f 3
+clients/gui/package.json
+  s_421f6250c4fcb8::t_8c94e4cbc8eef9 3
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_421f6250c4fcb8::t_651a227b50d3a8 69,99
+clients/nsh/verification/Cargo.lock
+  s_421f6250c4fcb8::t_58f6f60282459b 128,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8b95587c5a33878b9ff54081de7d053cac840dc6",
+  "prompts": {},
+  "sessions": {
+    "s_421f6250c4fcb8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2b4-f35b-74f0-8a0b-df69442923b3",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

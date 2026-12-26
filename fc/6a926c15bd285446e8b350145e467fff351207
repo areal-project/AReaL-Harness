@@ -1,0 +1,30 @@
+clients/nsh/verification/local-host-e2e.mjs
+  s_847b8efd0b8027::t_db2eda938addec 459-470
+clients/nsh/verification/rollback.mjs
+  s_847b8efd0b8027::t_6af0af46afaab8 11-12,232-240,243-258
+  s_847b8efd0b8027::t_6244cd8d804650 241-242
+clients/nsh/verification/desktop-owner.mjs
+  s_847b8efd0b8027::t_db2eda938addec 10-11,15,76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "fc6a926c15bd285446e8b350145e467fff351207",
+  "prompts": {},
+  "sessions": {
+    "s_847b8efd0b8027": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab09-118e-7913-840c-f581d8c10598",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6244cd8d804650": 1,
+    "t_6af0af46afaab8": 1,
+    "t_ab8a0569992804": 1,
+    "t_db2eda938addec": 1
+  }
+}

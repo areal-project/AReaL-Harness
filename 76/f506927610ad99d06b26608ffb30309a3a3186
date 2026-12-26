@@ -1,0 +1,87 @@
+clients/gui/renderer/src/host-browser/profile.test.ts
+  s_cd99954d416433::t_59437dc9ab8fa8 3-15,17-33,37-39,41-77,80,82-163,165-173
+  s_cd99954d416433::t_8611501b078a9c 174
+clients/gui/packages/browser-automation/acceptance/mode-b-sidecar.test.cjs
+  s_cd99954d416433::t_b7dae16f88af09 473-477,503-531,620-627,691-697,712
+  s_cd99954d416433::t_59437dc9ab8fa8 493-501,534-566,570-608,614-619,628-690,698-711,713-719,721-722,725-735
+  s_cd99954d416433::t_c2b54ef88b9653 533,567-569,609-613,724,736
+  s_cd99954d416433::t_aa193266101d78 385,478,491-492,502,532,720,723
+clients/gui/renderer/src/host-browser/profile.ts
+  s_cd99954d416433::t_59437dc9ab8fa8 19-76,78-100,102-103,105-128,130-131
+  s_cd99954d416433::t_913e5e3468792f 1-2,6-18
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_cd99954d416433::t_b7dae16f88af09 448-465,467-472
+  s_cd99954d416433::t_59437dc9ab8fa8 136-143,349,355,364-371,376,378-387,400-401,404,411-430,440-447
+  s_cd99954d416433::t_bd40c381ae2f17 42-43,217,219,333-348,350-354,356-363,372-375,377,388-399,402-403,405-407,431,439,527-529,533,535-541,543,545
+  s_cd99954d416433::t_1682a43e95f769 4,23-25,210-216,218,408-410,432,466,473,546-550
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_cd99954d416433::t_c173d47eb4e3dc 1,3,12-14,56,59,70-72,111,113-114,145-147,170,176,188,217-218,234,268
+  s_cd99954d416433::t_a95cb0a32998af 50-53,55,95,115-116,150-151
+  s_cd99954d416433::t_b7dae16f88af09 73-84,89,199,277-279,282-283,295
+  s_cd99954d416433::t_6ebdf390a053ab 189-193,208,261-267,296-297
+  s_cd99954d416433::t_59437dc9ab8fa8 15,33-37,39-40,54,57,60-69,87-88,90-92,94,112,144,181-187,194-198,200-207,209-216,219-225,229,231-233,236-240,253-257,260,285-292
+  s_cd99954d416433::t_b1697d04eaa9dc 171-175,226-228,230,276,294
+clients/gui/packages/browser-automation/src/features/profile.ts
+  s_cd99954d416433::t_bd40c381ae2f17 2-3,6-14,16-21
+  s_cd99954d416433::t_59437dc9ab8fa8 15,22-31
+core/host/src/browser_service/provider.rs
+  s_cd99954d416433::t_6ba7cf5398fa84 121-130
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_cd99954d416433::t_54b0f9557b5e52 370-398
+  s_cd99954d416433::t_a95cb0a32998af 257,260,273,276,294,312-318,368
+  s_cd99954d416433::t_53936c1e9e368d 27-28,61-75,81-88,95,114-125,130,183-186,214,250-256,258-259,261-272,274-275,277-293,296-297,307,309-311,338-367,369
+clients/gui/packages/browser-automation/src/modeBControl.ts
+  s_cd99954d416433::t_bd40c381ae2f17 228,238-241
+core/host/src/browser_service/profile.rs
+  s_cd99954d416433::t_6ba7cf5398fa84 2,10,50-51,316-317
+  s_cd99954d416433::t_9927872d27f52a 147,170
+  s_cd99954d416433::t_6ebdf390a053ab 4-9,11-25,29-49,52-146,148-169,171-315
+  s_cd99954d416433::t_0f747d4b3fab79 26
+clients/gui/packages/browser-automation/acceptance/profile.test.cjs
+  s_cd99954d416433::t_59437dc9ab8fa8 9-14,16,19-55
+  s_2c0e0d03cdd200::t_4b43feab71eb2d 4-5
+clients/gui/packages/client/src/browser/profile.ts
+  s_cd99954d416433::t_59437dc9ab8fa8 9-22
+  s_cd99954d416433::t_d5af367ae6d3a7 6-8,23-24
+runtime/supervisor/src/browser_policy.rs
+  s_cd99954d416433::t_a429d1779aa1d5 360,407-569
+runtime/supervisor/tests/lifecycle.rs
+  s_cd99954d416433::t_579afac202cdef 3090-3163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "76f506927610ad99d06b26608ffb30309a3a3186",
+  "prompts": {},
+  "sessions": {
+    "s_2c0e0d03cdd200": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdd-af1c-7d32-ae03-0d2c1afb80bc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_cd99954d416433": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdc-07d0-74d2-ba56-bf8f4151c455",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_54b0f9557b5e52": 5,
+    "t_59437dc9ab8fa8": 4,
+    "t_6ba7cf5398fa84": 3,
+    "t_6ebdf390a053ab": 5,
+    "t_7c3ae7f407295b": 4,
+    "t_9927872d27f52a": 4,
+    "t_a95cb0a32998af": 5,
+    "t_b7dae16f88af09": 4,
+    "t_bd40c381ae2f17": 3,
+    "t_c173d47eb4e3dc": 3,
+    "t_c2b54ef88b9653": 3
+  }
+}

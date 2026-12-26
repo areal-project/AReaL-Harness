@@ -1,0 +1,64 @@
+clients/gui/renderer/src/prompt-editor/useSendClickGuard.ts
+  s_67272993940bad::t_f0633d43d7712e 27,35
+clients/gui/packages/client/src/websocket.ts
+  s_67272993940bad::t_74ff5b431a1092 206-207
+clients/gui/renderer/src/host-command-lifecycle.test.ts
+  s_67272993940bad::t_7069319dddd880 160-163,403-404,407-409
+  s_67272993940bad::t_539fb1ee07d112 172,251-254
+  s_67272993940bad::t_89221e485da987 173-177,183-186,241-242,245,255-262,333,338-340,345-355,361-363,365-372,391-402,405
+  s_67272993940bad::t_c0c101ce3c4024 187-192,194-197,199-218,220-239,341-344,356-360,373-374,376,378-389
+  s_67272993940bad::t_dfaaaf5c6b6f9b 390,406
+clients/gui/renderer/src/conversationStop.pbt.test.ts
+  s_67272993940bad::t_c0c101ce3c4024 237-251
+  s_67272993940bad::t_dd1930a64f78b0 252
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_67272993940bad::t_f0633d43d7712e 94-97,105
+  s_67272993940bad::t_7069319dddd880 99
+  s_67272993940bad::t_c0c101ce3c4024 108-110
+clients/gui/packages/client/src/index.ts
+  s_67272993940bad::t_b2dcf18075f21c 193-206,701,720-721,724-734
+  s_67272993940bad::t_c0c101ce3c4024 712-713
+  s_67272993940bad::t_74ff5b431a1092 722-723
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_67272993940bad::t_6b74308dfe0b18 2,25,33,83,93-99,116-123,127-136,143-144,152-164,226-241
+  s_67272993940bad::t_c0c101ce3c4024 19-24,124-126,137-142,145-151,242-272
+  s_67272993940bad::t_ccfa90f49d9fe5 273
+clients/gui/renderer/src/conversationStop.ts
+  s_67272993940bad::t_f0633d43d7712e 94
+clients/gui/renderer/src/host-services.ts
+  s_67272993940bad::t_68adf07f28c204 12,1183,1464-1485
+clients/gui/scripts/host-client.test.mjs
+  s_67272993940bad::t_dc623f11ee209f 1087,1099,1102
+  s_67272993940bad::t_c0c101ce3c4024 1103-1106
+  s_67272993940bad::t_eb5363d3faad84 1074-1086,1088-1098,1100-1101,1107-1115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "abdca9e2fc5af6c56c7c459755c396579b055a81",
+  "prompts": {},
+  "sessions": {
+    "s_67272993940bad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-79d2-8a27-08f5cfb27922",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_539fb1ee07d112": 2,
+    "t_68adf07f28c204": 2,
+    "t_6b74308dfe0b18": 2,
+    "t_7069319dddd880": 2,
+    "t_74ff5b431a1092": 2,
+    "t_89221e485da987": 2,
+    "t_b2dcf18075f21c": 2,
+    "t_c0c101ce3c4024": 2,
+    "t_dc623f11ee209f": 2,
+    "t_dd1930a64f78b0": 2,
+    "t_eb5363d3faad84": 2,
+    "t_f0633d43d7712e": 2
+  }
+}

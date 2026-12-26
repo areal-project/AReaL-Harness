@@ -1,0 +1,59 @@
+clients/nsh/components/settings-kit/SettingsKitGallery.tsx
+  s_31b45e3cea50a7::t_8cbf4f6eeb859b 47,51,58
+clients/nsh/features/settings/settingsController.ts
+  s_0f102612e4d4cf::t_cf1811a0788cbb 63,66-67,70-71,74-75,78-86,90-93,97-103
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_0f102612e4d4cf::t_d2646c8cb80a74 51,113,159-160,190,216,399,422,508,550-554,612,622,634
+clients/nsh/features/tasks/index.ts
+  s_0f102612e4d4cf::t_16357d3c8b43b5 20,26-27
+clients/nsh/features/tasks/tasksController.ts
+  s_0f102612e4d4cf::t_47c701e380399c 398-432,434-488,502-503,582-583
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_31b45e3cea50a7::t_455da0c0c5956f 19,22-270,679-697
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_31b45e3cea50a7::t_8afeeaa5846692 124-125,164-187,637-662
+clients/nsh/tests/ScopedTasksReadOnlyProbe.tsx
+  s_31b45e3cea50a7::t_d70e8e5b5cbf74 1-3
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_240804f925ecdc::t_4f4e3e5b082fe3 14-110,113-152,156-201,203-204,207-235,238-242,244-264,268-288,291-295,298-510,512,514-521,524,526-616,623-645,647,665-773,777,779-781,784-786,794,801-809,814-817,821-826,829,832-836,847,849
+clients/nsh/tests/visual/ProdSettingsKitGalleryApp.tsx
+  s_240804f925ecdc::t_21c7cf782b70a0 11
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_240804f925ecdc::t_6ec1381f4fac03 760,766,774-777
+clients/nsh/transports/localHostTransport.ts
+  s_31b45e3cea50a7::t_6edd83c06e20fb 97-172,2050-2090
+clients/nsh/verification/visual.mjs
+  s_240804f925ecdc::t_3ee6a60ff0ee65 45-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "68b54693c495ae2fd64cc90afc5bf89cc4911ce4",
+  "prompts": {},
+  "sessions": {
+    "s_0f102612e4d4cf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29792-fee7-7741-bb0f-1b50a08302e2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_240804f925ecdc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29799-9cfc-72e3-9fac-2c3ce9530ae7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_31b45e3cea50a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29777-853d-7080-a530-802bd9ceec65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

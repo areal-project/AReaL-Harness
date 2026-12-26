@@ -1,0 +1,24 @@
+scripts/desktop-schemas.py
+  s_8163fda98a4033::t_a08d2afc0fee6d 4-6,11-13,82-162,181-188,191-192
+scripts/tests/test_desktop_schemas.py
+  s_8163fda98a4033::t_c898b417270139 9,11,65,70-72,75-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "2c1c7433262594e8cea3921b1956eb174e83443f",
+  "prompts": {},
+  "sessions": {
+    "s_8163fda98a4033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a604-a5c8-7e10-b1bf-fbc96a3d5d60",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a08d2afc0fee6d": 1
+  }
+}

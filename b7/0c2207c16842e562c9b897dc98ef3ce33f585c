@@ -1,0 +1,37 @@
+docs/development/guardrails.md
+  s_483b8121fb85c4::t_ff6415b56348f6 27
+docs/development/testing.md
+  s_483b8121fb85c4::t_ff6415b56348f6 143-146
+docs/development/guardrails.en.md
+  s_483b8121fb85c4::t_ff6415b56348f6 27
+docs/development/testing.en.md
+  s_483b8121fb85c4::t_ff6415b56348f6 145-148
+core/host/src/loopback_tests.rs
+  s_483b8121fb85c4::t_825bb43f0825fe 776,2170
+core/host/src/plugins.rs
+  s_483b8121fb85c4::t_3aeaea95654931 12-16,110,281,290,497-509
+core/host/src/schedule_connection_recovery_tests.rs
+  s_483b8121fb85c4::t_99ad28c9cde8fa 384
+core/host/src/workbench_route_tests.rs
+  s_483b8121fb85c4::t_9130c8b20e4f8f 119,311-312,324,3479
+scripts/check-changed.py
+  s_483b8121fb85c4::t_a74bf17a1beb86 4,152-244,246-256,271-274,347-348,354-357,672-679,716
+scripts/tests/test_check_changed.py
+  s_483b8121fb85c4::t_4a597e13582ee7 917-1015
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "b70c2207c16842e562c9b897dc98ef3ce33f585c",
+  "prompts": {},
+  "sessions": {
+    "s_483b8121fb85c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a717-9ba1-72a1-8961-925b06ccb4d7",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

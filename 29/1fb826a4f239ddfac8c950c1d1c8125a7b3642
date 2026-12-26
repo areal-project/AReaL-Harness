@@ -1,0 +1,22 @@
+clients/gui/health-baseline.json
+  s_70929aaac1fb17::t_3c370821ab8f67 666
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "291fb826a4f239ddfac8c950c1d1c8125a7b3642",
+  "prompts": {},
+  "sessions": {
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3c370821ab8f67": 6
+  }
+}

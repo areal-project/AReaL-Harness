@@ -1,0 +1,50 @@
+docs/guides/configuration.md
+  s_4063e356dfec40::t_d19d099f50e9fd 456
+  s_4063e356dfec40::t_d3534ad9ea5f52 457
+core/engine/src/generation.rs
+  s_4063e356dfec40::t_3643ec16fc85ed 273
+docs/guides/configuration.en.md
+  s_4063e356dfec40::t_d19d099f50e9fd 456
+  s_4063e356dfec40::t_5d9b11a05fc703 457
+core/engine/src/model.rs
+  s_4063e356dfec40::t_59a9a61f6d7742 671,673-674
+  s_4063e356dfec40::t_6d24bccf09fa08 672
+core/engine/src/workgroup/native.rs
+  s_4063e356dfec40::t_6d24bccf09fa08 44-54,220-224
+  s_4063e356dfec40::t_59a9a61f6d7742 225
+core/engine/src/context.rs
+  s_4063e356dfec40::t_b3095ef435b74f 569-572,583,592-593,595-602
+  s_4063e356dfec40::t_6d24bccf09fa08 591,594
+  s_4063e356dfec40::t_59a9a61f6d7742 11-12,543,545-546,580
+  s_4063e356dfec40::t_3643ec16fc85ed 528
+  s_4063e356dfec40::t_b4995399aaa04c 544,547-568,573-579,581-582,587-590,603-605
+core/engine/src/tools/registry.rs
+  s_4063e356dfec40::t_59a9a61f6d7742 26-27,51
+core/engine/src/workgroup/service.rs
+  s_4063e356dfec40::t_6d24bccf09fa08 99,152-156,164-165,579
+  s_4063e356dfec40::t_59a9a61f6d7742 96,102-103,157,161,166,582-583
+  s_4063e356dfec40::t_b3095ef435b74f 97-98,100-101,158-160,162-163,577-578,580-581
+  s_4063e356dfec40::t_dfcee2ded895d9 584
+core/engine/src/workgroup/native/request_budget_tests.rs
+  s_4063e356dfec40::t_bc0a1cd787c655 180-194
+docs/api/core.en.md
+  s_4063e356dfec40::t_e5a3a4385eed0a 131-132
+docs/api/core.md
+  s_4063e356dfec40::t_b532fb0c1ce2bb 126-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "50eac4bacc33c91ac7faeb657ee68c79c82c337c",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

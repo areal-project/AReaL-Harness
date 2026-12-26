@@ -1,0 +1,177 @@
+clients/gui/scripts/conversation-continue-smoke.mjs
+  s_dd3c77f57d03e2::t_9d54bf4831ae90 559-561
+scripts/native-rust-smoke.py
+  s_dd3c77f57d03e2::t_d82dad307be35d 33-34
+  s_dd3c77f57d03e2::t_fc618bc49d817e 10,35-39
+clients/gui/scripts/gui-source-blockers.test.cjs
+  s_dd3c77f57d03e2::t_5c539fe2bf47d0 110
+  s_dd3c77f57d03e2::t_462f3053d0da77 85-97
+  s_dd3c77f57d03e2::t_bee8adc0eded48 4,59,83
+  s_dd3c77f57d03e2::t_08e5f68dadeb0a 46-57,61,63-82,84,98,101-109,111,113-114
+  s_dd3c77f57d03e2::t_ed5e0505781a41 62
+  s_dd3c77f57d03e2::t_449863e1a0615a 58,60
+  s_dd3c77f57d03e2::t_d82dad307be35d 99
+  s_dd3c77f57d03e2::t_01bb6f1c3b618e 100,112
+core/host/src/workbench_route_receipt_tests.rs
+  s_dd3c77f57d03e2::t_ff1697e06d8e75 448,464
+  s_dd3c77f57d03e2::t_6e2f76bf0725af 451
+  s_dd3c77f57d03e2::t_bd137aa46c172e 450,452-463
+  s_dd3c77f57d03e2::t_7b14f80753b1b4 442-443,446
+  s_dd3c77f57d03e2::t_698a9ca4ad1dee 447,449
+clients/gui/app/src/core/service-client.cjs
+  s_dd3c77f57d03e2::t_df99f3967292ed 1628-1630,1634-1641
+  s_dd3c77f57d03e2::t_5c539fe2bf47d0 259-263,270,276-277
+  s_dd3c77f57d03e2::t_79b63ddfdc6d4a 221-226,264,267,658,688
+  s_dd3c77f57d03e2::t_d82dad307be35d 660-663
+  s_dd3c77f57d03e2::t_ab53d4d15e5e23 664
+  s_dd3c77f57d03e2::t_b406b82e3eb562 30,125-126,227,265-266,268-269,271-275,278
+clients/gui/scripts/application-cleanup.mjs
+  s_dd3c77f57d03e2::t_5d1898a0879b62 289-296
+  s_dd3c77f57d03e2::t_5c539fe2bf47d0 268-272
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_dd3c77f57d03e2::t_48b1088f68d3e7 315
+  s_dd3c77f57d03e2::t_374f3cf46fd184 403-420
+  s_dd3c77f57d03e2::t_e0c4a5a77d478c 441
+  s_dd3c77f57d03e2::t_5c539fe2bf47d0 381-384,425-440
+  s_dd3c77f57d03e2::t_c7dd0f8b602bd3 979
+  s_dd3c77f57d03e2::t_3a1360fbc57bed 1036,1040,1042-1046,1061-1070
+  s_dd3c77f57d03e2::t_cd94d3894b9134 1080-1081
+  s_dd3c77f57d03e2::t_6039539509ac6d 1099
+  s_dd3c77f57d03e2::t_f82f9c246de431 970,1101
+  s_dd3c77f57d03e2::t_b3e6f87e0a609d 374-380,385-386,393,399-400
+  s_dd3c77f57d03e2::t_0ee7659c54ea01 392,444,449
+  s_dd3c77f57d03e2::t_460b426135208f 387-391
+clients/gui/scripts/desktop-settings-smoke.mjs
+  s_dd3c77f57d03e2::t_6938b4c59f3649 156-170
+clients/gui/packages/client/src/node/gui-source.ts
+  s_dd3c77f57d03e2::t_ae198e5ec636bd 518,521-522
+  s_dd3c77f57d03e2::t_7f6e02773a7ab2 519-520
+  s_dd3c77f57d03e2::t_d82dad307be35d 517
+core/host/src/workbench_route.rs
+  s_dd3c77f57d03e2::t_d82dad307be35d 1355
+  s_dd3c77f57d03e2::t_3223a03ff567d6 1318,1322,1342-1349,1356
+clients/gui/packages/client/src/node/host-client.ts
+  s_dd3c77f57d03e2::t_5c539fe2bf47d0 46-48,900-904
+  s_dd3c77f57d03e2::t_6603492a16d63c 11,726,872,886,905-913,1033
+  s_dd3c77f57d03e2::t_d82dad307be35d 869-870
+  s_dd3c77f57d03e2::t_7f224f4b290638 936
+  s_dd3c77f57d03e2::t_2d57fcac687cee 949,970
+  s_dd3c77f57d03e2::t_087a89f1a17649 725,857-868,914,1032
+  s_dd3c77f57d03e2::t_ce7f55ffdcb674 45,49-50
+  s_dd3c77f57d03e2::t_df33ecddf8b7a2 873-885
+  s_dd3c77f57d03e2::t_6062168692624b 871
+  s_dd3c77f57d03e2::t_2ade2490a0743f 887-899
+clients/gui/scripts/support/ui-geometry.mjs
+  s_dd3c77f57d03e2::t_d42adb6b88f398 5
+  s_dd3c77f57d03e2::t_cb72fbb30b90cb 6
+clients/gui/scripts/migration-smoke.mjs
+  s_dd3c77f57d03e2::t_5d1898a0879b62 586
+  s_dd3c77f57d03e2::t_5f6988bb09164b 585
+  s_dd3c77f57d03e2::t_6cd1c26a100773 1831
+  s_dd3c77f57d03e2::t_5033f050d41e60 1823,1832-1834,1875
+  s_dd3c77f57d03e2::t_5c539fe2bf47d0 1836-1844
+  s_dd3c77f57d03e2::t_b0b49a00718b37 1827-1828,1830
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_dd3c77f57d03e2::t_3258e2f1e85971 2098-2108
+  s_dd3c77f57d03e2::t_df99f3967292ed 1182,1200
+  s_dd3c77f57d03e2::t_b139e79b9558a4 1561-1569
+  s_eaaf748fbb9e7f::t_bb41b1f7a9ec7c 1236
+clients/gui/app/src/core/native-host-transport.ts
+  s_dd3c77f57d03e2::t_917b6305e37840 286,294,298,305-307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2568820bca99291153d1c7ce9ef01d3b24c36098",
+  "prompts": {},
+  "sessions": {
+    "s_dd3c77f57d03e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a08f-d212-7073-9b58-60368572ebab",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_eaaf748fbb9e7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0b8-f655-7653-b0fd-4e2892688d29",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01bb6f1c3b618e": 3,
+    "t_087a89f1a17649": 3,
+    "t_08e5f68dadeb0a": 3,
+    "t_0ee7659c54ea01": 3,
+    "t_1f1a706e1bb2c3": 3,
+    "t_24cf43df22e7fe": 3,
+    "t_2ade2490a0743f": 4,
+    "t_2d57fcac687cee": 4,
+    "t_3223a03ff567d6": 3,
+    "t_3258e2f1e85971": 3,
+    "t_363d9cf98e1905": 3,
+    "t_36f5f0c99c943e": 1,
+    "t_374f3cf46fd184": 3,
+    "t_3a1360fbc57bed": 3,
+    "t_449863e1a0615a": 3,
+    "t_460b426135208f": 3,
+    "t_462f3053d0da77": 3,
+    "t_4793213b9f6f2d": 3,
+    "t_48b1088f68d3e7": 3,
+    "t_4c4610bf62728c": 3,
+    "t_5033f050d41e60": 3,
+    "t_5c539fe2bf47d0": 4,
+    "t_5d1898a0879b62": 3,
+    "t_5f6988bb09164b": 3,
+    "t_6039539509ac6d": 3,
+    "t_6062168692624b": 3,
+    "t_6603492a16d63c": 3,
+    "t_6938b4c59f3649": 3,
+    "t_6cd1c26a100773": 3,
+    "t_6e2f76bf0725af": 3,
+    "t_757238958e10aa": 3,
+    "t_79b63ddfdc6d4a": 4,
+    "t_7b14f80753b1b4": 3,
+    "t_7bf6c8679cc1cd": 1,
+    "t_7f224f4b290638": 4,
+    "t_7f6e02773a7ab2": 3,
+    "t_8994aac60be80a": 3,
+    "t_8d2bbf7467417a": 3,
+    "t_917b6305e37840": 3,
+    "t_9b382b019d89cc": 3,
+    "t_9d54bf4831ae90": 3,
+    "t_aa5677c810973c": 3,
+    "t_ab53d4d15e5e23": 3,
+    "t_ac12294af81cef": 3,
+    "t_ae198e5ec636bd": 3,
+    "t_b0b49a00718b37": 3,
+    "t_b139e79b9558a4": 3,
+    "t_b3d2f0f5869d87": 3,
+    "t_b3e6f87e0a609d": 3,
+    "t_b406b82e3eb562": 3,
+    "t_b728620fa1200f": 3,
+    "t_bd137aa46c172e": 3,
+    "t_bee8adc0eded48": 3,
+    "t_c7dd0f8b602bd3": 3,
+    "t_cb72fbb30b90cb": 3,
+    "t_cd94d3894b9134": 3,
+    "t_ce7f55ffdcb674": 3,
+    "t_d42adb6b88f398": 4,
+    "t_d82dad307be35d": 4,
+    "t_df33ecddf8b7a2": 4,
+    "t_df99f3967292ed": 3,
+    "t_e0c4a5a77d478c": 3,
+    "t_e3f3660f2f20f6": 4,
+    "t_e64b64b9e730ad": 3,
+    "t_ed5e0505781a41": 3,
+    "t_f590b1706ebe24": 3,
+    "t_f82f9c246de431": 3,
+    "t_fc618bc49d817e": 4,
+    "t_ff1697e06d8e75": 3,
+    "t_ff9b197c63c13d": 3
+  }
+}

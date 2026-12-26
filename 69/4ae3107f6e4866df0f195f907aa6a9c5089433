@@ -1,0 +1,22 @@
+clients/gui/scripts/browser-preflight.mjs
+  s_0efb3c1b5a205c::t_4c00967ab638c5 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "694ae3107f6e4866df0f195f907aa6a9c5089433",
+  "prompts": {},
+  "sessions": {
+    "s_0efb3c1b5a205c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1ad-bf9a-7280-a094-0b5999fbd283",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4c00967ab638c5": 3
+  }
+}

@@ -1,0 +1,38 @@
+clients/nsh/features/tasks/TaskDraftPanel.tsx
+  h_6273be3493c652 25,124-125,127-133,191-200,271-276,298-299,301,303-304,388-391,417-420
+clients/nsh/features/tasks/conversation.ts
+  h_6273be3493c652 16-29,31-33,35,44,49-64,83-84,86,89-93,150-153,157-158,174
+clients/nsh/features/tasks/draft.ts
+  h_6273be3493c652 65,67-109,114-120,123-146,156-158,161,165,167-169,269-271,280,282-285,318-320,335-337
+clients/nsh/features/tasks/schedule.ts
+  h_6273be3493c652 342-343
+clients/nsh/features/tasks/submissions.ts
+  h_6273be3493c652 80,82-83,86,90-92
+clients/nsh/tests/TasksParityR1Fix.test.ts
+  h_6273be3493c652 10,26,147-150,300-303,345,350,355-399,414-415,422-427,447,457-472,475,576-650,763-798
+clients/nsh/tests/TasksParityR1UI.test.tsx
+  h_6273be3493c652 84-124
+clients/nsh/tests/TasksParityR1UIProbe.tsx
+  h_6273be3493c652 17,28-29,60-62,74-79,83-94,150-152,157-166,173-176,227-250
+clients/nsh/tests/TasksParityUI.test.tsx
+  h_6273be3493c652 85,88-89
+clients/nsh/tests/visual/ProdTasksR1DraftRemountApp.tsx
+  h_6273be3493c652 1-3
+clients/nsh/tests/visual/tasksParityFixtures.ts
+  h_6273be3493c652 667-695,722,915-918
+clients/nsh/transports/localHostTransport.ts
+  h_6273be3493c652 2339-2347
+clients/nsh/verification/tasks-parity-wire.mjs
+  h_6273be3493c652 487-518,559-571,576-581
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "1c9447326f72eac8715642e8e9e69c0062a3a7bc",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

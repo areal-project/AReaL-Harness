@@ -1,0 +1,29 @@
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  s_f03259dc1501c3::t_f0db54e978a593 9,16,76-80,361
+  s_f03259dc1501c3::t_6df9c7bb519e0e 202,208,366,377-390,392,395-396,398-402,404-436
+  s_f03259dc1501c3::t_7f81f0c5835957 133,289,344,365
+clients/gui/app/src/core/window-controller.ts
+  s_f03259dc1501c3::t_0a338264f20e95 288,353
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_f03259dc1501c3::t_bc330df755d32a 427,529-532,737
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0ffd79797da7ec3e565b2507e159e07e507b5bc9",
+  "prompts": {},
+  "sessions": {
+    "s_f03259dc1501c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2869f-132d-7a52-97dc-06967c340810",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6df9c7bb519e0e": 3,
+    "t_f0db54e978a593": 3
+  }
+}

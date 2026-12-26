@@ -1,0 +1,26 @@
+deliverables/.presentation-master.json
+  s_a666e476595f8c::t_510d8a8c05d690 3,6,8-9,71-81,83,88-107,109,114,116,121,123,128,130,135,137,142,144,149,151,156,158-175,178,180,185,187,192,194,199,201,206,208,213,215,220-227,229,234,236,247,249,251-255,257,259-271,288-333
+deliverables/AGENTS.md
+  s_a666e476595f8c::t_510d8a8c05d690 15
+deliverables/当前主文件.txt
+  s_a666e476595f8c::t_510d8a8c05d690 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dbfab47b19f0b052651a07b54a6b97e936ee559d",
+  "prompts": {},
+  "sessions": {
+    "s_a666e476595f8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259d9-cc14-7252-a228-47e3007358f5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_510d8a8c05d690": 12
+  }
+}

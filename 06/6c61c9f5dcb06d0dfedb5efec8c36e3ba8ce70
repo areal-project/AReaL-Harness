@@ -1,0 +1,122 @@
+docs/design/backend-lifecycle.en.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 11-12
+docs/adr/0017-one-protocol-one-ui.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 11-12
+clients/nsh/ext/areal-nsh-native/src/snapshot.rs
+  s_31b45e3cea50a7::t_23c3d9e582b5c5 1-3,5-6,8-9,15-21,24-30,42-43,45-46,48-57,59-60,62-67,69-78,80-87,89-96,98-99,101-102,104-115,117-122,124-129,132-146,148-150,152-161,163-168,170-175,177-190,192-196,198-201,235-236
+  s_31b45e3cea50a7::t_9e91ead918843e 4,7,10-14,22-23,31-41,44,47,58,61,68,79,88,97,100,103,116,123,130-131,147,151,162,169,176,191,197,202-234
+clients/gui/renderer/src/resilience/crashBreaker.ts
+  s_31b45e3cea50a7::t_fc920211d61df0 58-62
+docs/api/local-service.en.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 62-63
+clients/gui/packages/client/src/bootstrap.ts
+  s_31b45e3cea50a7::t_fc920211d61df0 11-12,44-45,47-50,52-63,65-74,77-80,84
+  s_31b45e3cea50a7::t_36ded82f99f41d 46
+  s_31b45e3cea50a7::t_b0527b4b1f2f94 51
+  s_31b45e3cea50a7::t_c5080f94ee39fa 64
+  s_31b45e3cea50a7::t_09d70356b32087 75-76
+  s_31b45e3cea50a7::t_b422c70b4e84a2 81-83
+docs/adr/0017-one-protocol-one-ui.en.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 11-12
+docs/api/local-service.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 62-63
+clients/gui/renderer/src/browser-host-bootstrap.ts
+  s_31b45e3cea50a7::t_fc920211d61df0 1,268,276,280-282,284-294
+  s_31b45e3cea50a7::t_337565fc00512a 283
+core/protocol/generated/host_protocol.rs
+  s_31b45e3cea50a7::t_749967a02179df 2,15924-15925,25778-25784,25853-25866,25874-25879
+  s_31b45e3cea50a7::t_3ceaeceb4b9d05 25880-25881
+clients/gui/renderer/src/main.tsx
+  s_31b45e3cea50a7::t_fc920211d61df0 99-102
+clients/gui/packages/client/src/index.ts
+  s_31b45e3cea50a7::t_fc920211d61df0 36,140
+  s_31b45e3cea50a7::t_25d9668d2ff991 494,502-506
+docs/api/host.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 102-105
+clients/gui/packages/client/src/websocket.ts
+  s_31b45e3cea50a7::t_fc920211d61df0 3-6,8,79,81-88,96,103,307,345-348
+  s_31b45e3cea50a7::t_57d452c91dbf8d 7
+  s_31b45e3cea50a7::t_432c01805db55e 89-91,93-95
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_31b45e3cea50a7::t_749967a02179df 2,447,673,676
+clients/nsh/ext/areal-nsh-native/src/assets.rs
+  s_31b45e3cea50a7::t_89f96ba8615714 1-5,9-47,49-67,86,88-102,104-114,116-126,128-130,202,204,206,224,232-233,272,293-294
+  s_31b45e3cea50a7::t_bcd378d5b9df7a 6-8,48,68-85,87,103,115,127,131-201,203,205,207-223,225-231,234-271,273-292
+docs/api/host.en.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 102-105
+docs/design/backend-lifecycle.md
+  s_31b45e3cea50a7::t_8be6d2642fece8 11-12
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_31b45e3cea50a7::t_8fb55e17c0248b 311-316
+clients/gui/renderer/src/scoped-bootstrap.test.ts
+  s_31b45e3cea50a7::t_05715645675e2b 1-2,9-19,60,102-106,111,115-122,150-160
+clients/nsh/app-shell/AppShell.tsx
+  s_31b45e3cea50a7::t_daf72afff5c5b9 1256-1257,1387-1388
+clients/nsh/ext/areal-nsh-native/mode-a/src/lib.rs
+  s_31b45e3cea50a7::t_dc6a6edd75c4d7 106-109
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_31b45e3cea50a7::t_e20ee1a8e656ea 10-16,19-27
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_31b45e3cea50a7::t_ba0fa9529f700e 196-198,200-232,234-236,240-242,310-323
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_31b45e3cea50a7::t_f525ff5bb4c970 13,17,337-341
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_31b45e3cea50a7::t_7f2efc10a53f8a 9,30-61,64
+clients/nsh/features/chat/types.ts
+  s_31b45e3cea50a7::t_0b40535f177856 16,159,180-181
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_31b45e3cea50a7::t_0b588d08dcc8a7 19,519-520,591,596-597,602-608,633-637,670-678,709-713,735,750-758,807-810,935-936,953,988-991,1045,1207-1217,1241,1357,1425-1430,1465,1513,1528-1530,1533,1574-1582,1698-1700,1713
+clients/nsh/features/surfaces/WorkspaceSlot.tsx
+  s_31b45e3cea50a7::t_3edbf1ec138625 341-343
+clients/nsh/nsh-toolchain.json
+  s_31b45e3cea50a7::t_85853ec304a426 17
+clients/nsh/patches/nsh-platform-macos-f82061a.patch
+  s_31b45e3cea50a7::t_e4d2b1ff23b85f 132,137,141-154
+clients/nsh/tests/ModeA.test.tsx
+  s_31b45e3cea50a7::t_f462140863c8f5 1,16,3143-3168
+clients/nsh/transports/localHostTransport.ts
+  s_31b45e3cea50a7::t_3d7ed51641100f 1137,1233-1236,1271
+core/host/src/loopback.rs
+  s_31b45e3cea50a7::t_530546a976604e 243,266-267,572-573,609,614,649-678,690-693,695-696,704,711-748,756-757,760-772,783,791-803,811,836-862,864-872,931-936,941,1075-1078
+core/host/src/scoped_surface.rs
+  s_31b45e3cea50a7::t_c2486a04743a37 29,51-66,88-125,129,140-146,192-213,244,263,300,315-319,332,587
+core/host/src/scoped_surface_tests.rs
+  s_31b45e3cea50a7::t_366bb9e05441b0 428-429,558-563,1531-1736
+core/host/src/web_http.rs
+  s_31b45e3cea50a7::t_4df036005f4476 4-75,263-264,266
+schemas/areal-host-protocol-v1.json
+  s_28fad53e2e8343::t_8b7162cc8342aa 14037,14187-14188,62251-62254,62381-62391,62405
+schemas/surface-v2-contract-vectors.json
+  s_31b45e3cea50a7::t_61a4ef1aa3397f 1-1330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "066c61c9f5dcb06d0dfedb5efec8c36e3ba8ce70",
+  "prompts": {},
+  "sessions": {
+    "s_28fad53e2e8343": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2976f-a958-7b10-870e-ae9a40d34eba",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_31b45e3cea50a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29777-853d-7080-a530-802bd9ceec65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_23c3d9e582b5c5": 1,
+    "t_749967a02179df": 1,
+    "t_89f96ba8615714": 1,
+    "t_8be6d2642fece8": 1,
+    "t_fc920211d61df0": 1
+  }
+}

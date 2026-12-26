@@ -1,0 +1,29 @@
+clients/gui/vite.ui-browser.config.mts
+  s_1e42e525e2d4ff::t_a6710b996b7585 5,21,27-29,37
+  s_1e42e525e2d4ff::t_ebbc51e0be6fef 22-24
+  s_1e42e525e2d4ff::t_602513aa861bed 1-2
+clients/gui/renderer/src/StandaloneSurface.browser.test.tsx
+  s_1e42e525e2d4ff::t_aa9280f99ca6c2 2,5,1982-1987
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0579eaf46d5c2f502f3587fc6a875e40b1484c75",
+  "prompts": {},
+  "sessions": {
+    "s_1e42e525e2d4ff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a626-a077-7be3-9d22-37164071d764",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_602513aa861bed": 1,
+    "t_a6710b996b7585": 1,
+    "t_aa9280f99ca6c2": 1,
+    "t_ebbc51e0be6fef": 1
+  }
+}

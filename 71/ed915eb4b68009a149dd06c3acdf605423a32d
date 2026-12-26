@@ -1,0 +1,27 @@
+clients/gui/renderer/src/DraftComposer.tsx
+  s_6777068d3973e6::t_81573060aaafcb 8,25-26,29-33,313,365-366,373-377,436-441,443-445,486
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_6777068d3973e6::t_56d5231903d38a 12-13,20,401-425,440-447,455-462,468,511-649
+clients/gui/renderer/src/composer/useComposerDraft.ts
+  s_6777068d3973e6::t_6af22d6bc69e66 55-59,61-62
+clients/gui/renderer/src/draft-composer/sendFirstDraftTurn.ts
+  s_6777068d3973e6::t_12447ebf4fbad2 110-118
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_6777068d3973e6::t_d6a62c1d41ce2d 1011
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "71ed915eb4b68009a149dd06c3acdf605423a32d",
+  "prompts": {},
+  "sessions": {
+    "s_6777068d3973e6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a794-af31-7b91-b0d4-24a90e76e492",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

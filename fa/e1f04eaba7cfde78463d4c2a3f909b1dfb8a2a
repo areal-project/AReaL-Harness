@@ -1,0 +1,44 @@
+clients/nsh/features/chat/CommandDetailsView.tsx
+  h_6273be3493c652 10-15,85,93
+clients/nsh/features/chat/DecisionCards.tsx
+  h_6273be3493c652 34,94-96,99,176-183,186-190,192,196,320-355,462,674,794-899,921-922,933,1117-1118
+clients/nsh/features/chat/ToolEventCard.tsx
+  h_6273be3493c652 35,86,89,91-101,120,123,239,336,393,443
+clients/nsh/features/chat/Transcript.tsx
+  h_6273be3493c652 26,40,43,96,123,189-201,388,1063-1249
+clients/nsh/features/chat/chatFormat.ts
+  h_6273be3493c652 191-219,226-228,235-253,256-261,263-265,268-277,280
+clients/nsh/features/chat/decisions.ts
+  h_6273be3493c652 18-48,75,154-162,170,177-187,195,197,232,239,244-245,247,264-276,279,291,306,311,317,329,332,338-340
+clients/nsh/features/chat/detailReads.ts
+  h_6273be3493c652 188,209-210,229,231-242,275
+clients/nsh/features/chat/projection.ts
+  h_6273be3493c652 62-65,106-108,121,123,128-129,132-153,206-217,394-398
+clients/nsh/features/chat/rows.ts
+  h_6273be3493c652 229-232,248-250,253
+clients/nsh/features/chat/types.ts
+  h_6273be3493c652 231
+clients/nsh/features/chat/workflows.ts
+  h_6273be3493c652 115-128
+clients/nsh/tests/ChatStream.test.tsx
+  h_6273be3493c652 1,7,512-831
+clients/nsh/tests/ChatStreamR1Probe.tsx
+  h_6273be3493c652 1-378
+clients/nsh/tests/ChatStreamUI.test.tsx
+  h_6273be3493c652 154,157,278-347
+clients/nsh/tests/visual/chatStreamFixtures.ts
+  h_6273be3493c652 4,7-9,63,280,308-348,350-351,366-370,372,429-431,476,484,486-488
+clients/nsh/verification/chat-stream-wire.mjs
+  h_6273be3493c652 10-56,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "fae1f04eaba7cfde78463d4c2a3f909b1dfb8a2a",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

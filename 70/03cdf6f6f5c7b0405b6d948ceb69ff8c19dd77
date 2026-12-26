@@ -1,0 +1,61 @@
+core/host/src/browser_service/agent_open.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 1-186
+clients/cli/src/host.rs
+  s_12be1930bdb4de::t_e0840207256be6 97-98,303-308,312,315
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_12be1930bdb4de::t_296f02c23df20a 2,59,61,107-108,159,391,394,778,780
+core/host/src/bots.rs
+  s_12be1930bdb4de::t_8af1b1ca67fb56 14,1093-1159,1165-1167
+core/host/src/browser_auth.rs
+  s_12be1930bdb4de::t_1e9044a841cc57 28-29,100-107,178-186,209,212-270,272-284,289,291,294-299,308-321,325-336,370-373
+core/host/src/browser_service/control.rs
+  s_12be1930bdb4de::t_f5f8b559745317 560,567-568,570-577
+core/host/src/browser_service/mod.rs
+  s_12be1930bdb4de::t_3f2eb86612bddf 2,54-55,406-407
+core/host/src/browser_service/runtime_store/tests.rs
+  s_12be1930bdb4de::t_6ec9c00b530d68 87-89
+core/host/src/client.rs
+  s_12be1930bdb4de::t_4ca53289ce64ea 333-345
+core/host/src/conversation_read.rs
+  s_12be1930bdb4de::t_5c64cfac7279b6 882-885,1360-1382
+core/host/src/gateway/browser.rs
+  s_12be1930bdb4de::t_52ab5702424be6 1020
+core/host/src/loopback.rs
+  s_12be1930bdb4de::t_6442e21f2ba186 408-416,1118-1121,1299,1333-1339,1363-1370
+core/host/src/loopback_tests.rs
+  s_12be1930bdb4de::t_5d5cd9ae8fd9f7 2996,4698-4799,5256-5302
+core/host/src/task_catalog.rs
+  s_12be1930bdb4de::t_faab507149c773 866-1026,1029-1031
+core/host/src/web_http.rs
+  s_12be1930bdb4de::t_db3aa41023814a 246-256
+core/host/src/workbench_route.rs
+  s_12be1930bdb4de::t_a21af367b0f7a4 1200-1202
+core/host/src/workbench_route_tests.rs
+  s_12be1930bdb4de::t_24c3322db8de2f 5915-6155
+core/protocol/generated/host_protocol.rs
+  s_12be1930bdb4de::t_b9e178430ce48b 2,359-365,368,370,395,404-420,438-449,2782-2812,5829-5869,14185-14191,14260-14266,31948,32758-32788,33069
+schemas/areal-host-protocol-v1.json
+  s_12be1930bdb4de::t_1307c359e2b4f7 16615-16618,17329-17332,24072-24102,25808-25810,52342-52368,52370-52391,52393,52501-52522,52534-52543,63918-64034,65339-65343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7003cdf6f6f5c7b0405b6d948ceb69ff8c19dd77",
+  "prompts": {},
+  "sessions": {
+    "s_12be1930bdb4de": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a781-b409-75c0-9031-be054a37c5e2",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_25fc0f9c785930": 1,
+    "t_686f4fc47b92e0": 1,
+    "t_92e1231cdde8f4": 1,
+    "t_99154cdf96992b": 1
+  }
+}

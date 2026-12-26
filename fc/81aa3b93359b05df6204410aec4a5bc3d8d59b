@@ -1,0 +1,22 @@
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_193ea0f78c82d7::t_91f33f66f7b18d 26,129,138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fc81aa3b93359b05df6204410aec4a5bc3d8d59b",
+  "prompts": {},
+  "sessions": {
+    "s_193ea0f78c82d7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b22b-0646-7972-be9c-6f607a270eb1",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_91f33f66f7b18d": 3
+  }
+}

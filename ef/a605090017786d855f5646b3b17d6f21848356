@@ -1,0 +1,42 @@
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 2972,2980-3002,3005,3016
+clients/nsh/features/chat/ChatFeature.tsx
+  h_6273be3493c652 51,372-378,1080,1439
+clients/nsh/features/chat/ComposerControls.tsx
+  h_6273be3493c652 54,325
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  h_6273be3493c652 18-22,230
+clients/nsh/features/chat/DraftComposerView.tsx
+  h_6273be3493c652 52,59,65,71,82,131,180-226,232,235-238,383,504-507,731-756,1265,1269-1273
+clients/nsh/features/chat/composer/catalog.ts
+  h_6273be3493c652 28,56,168,170
+clients/nsh/features/chat/composer/controller.ts
+  h_6273be3493c652 49-57,60,80,84,172-177,190-191,252,279,283,538-545,570-571,574-579,590,598-603,640-647,663,669,681-703,706,708
+clients/nsh/features/chat/composer/draft.ts
+  h_6273be3493c652 107-113,204,223,244-250,447-463,624,630,661-662,664-672,694-702
+clients/nsh/features/chat/composer/uiHelpers.ts
+  h_6273be3493c652 337-366,375-391,413-414,417-433,436-440,442-446,450,456,459
+clients/nsh/tests/Composer.test.ts
+  h_6273be3493c652 502,943-1278
+clients/nsh/tests/ComposerUI.test.tsx
+  h_6273be3493c652 7,10-12,53-57,59-61,80-81,177,180-183,186-189,214-226
+clients/nsh/tests/ComposerUIProbe.tsx
+  h_6273be3493c652 7-8,16,39-71,104-117,163-174,256,274-295
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  h_6273be3493c652 20-21
+clients/nsh/tests/visual/composerFixtures.ts
+  h_6273be3493c652 165-168
+clients/nsh/verification/composer-wire.mjs
+  h_6273be3493c652 92-114,132-138,159-164,216-226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "efa605090017786d855f5646b3b17d6f21848356",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

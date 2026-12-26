@@ -1,0 +1,22 @@
+clients/gui/scripts/desktop-settings-smoke.mjs
+  s_e13eb5587508d1::t_88e8f0f2c37f38 161-164,168,172,702-711
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "8ff0f78b621ebb6d9416d239c25826e099d41903",
+  "prompts": {},
+  "sessions": {
+    "s_e13eb5587508d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b7f-d540-7663-9368-b9f34228c317",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_88e8f0f2c37f38": 8
+  }
+}

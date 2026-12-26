@@ -1,0 +1,28 @@
+clients/gui/scripts/host-matrix.test.mjs
+  s_2255d2ac0c8249::t_2ae8efaf2b1cee 395-396,414,419,435,437-450,470-472
+  s_2255d2ac0c8249::t_61f0c1cf42544c 9,11,25,27,315-319,321,337-343,351,353,360-362,365,376,392-393
+  s_2255d2ac0c8249::t_a31aaf5925ad7a 17,173-191,193,278,320,322-336,344-350,352,354-359,394,397,405,436,451-469
+  s_2255d2ac0c8249::t_6e939059d9542d 192,401-403,421,423
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0f16048bb0b17caa88b40844e080d5c7d2f18fc0",
+  "prompts": {},
+  "sessions": {
+    "s_2255d2ac0c8249": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2a0-4872-7121-8a29-112cd8f69c63",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ae8efaf2b1cee": 5,
+    "t_61f0c1cf42544c": 5,
+    "t_6e939059d9542d": 5,
+    "t_a31aaf5925ad7a": 5
+  }
+}

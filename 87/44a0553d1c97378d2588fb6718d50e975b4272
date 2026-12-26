@@ -1,0 +1,185 @@
+core/engine/src/model.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 664-667,765,950,979-983,1124-1140
+docs/guides/programmatic-tools.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 59-60
+core/config/examples/config.toml
+  s_3c65d7e52c635a::t_8b28be38cf2687 107-120
+core/engine/src/tools/presentation.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1-78
+docs/guides/configuration.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 657-689
+core/engine/tests/provider_replay.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 171-175,200,212,246,250
+docs/api/core.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 45,270-273,286,473
+  s_3c65d7e52c635a::t_4c568dc4567381 474
+core/engine/src/model/tool_calls.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 5-6,149
+core/server/src/workgroup.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 171
+core/host/src/conversation_media.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 258-287,294,296,298-317,759-761,842-906
+  s_3c65d7e52c635a::t_f73132d1b0f0d5 907
+core/engine/src/goals/budget.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 558-560
+core/host/src/workbench_core.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1035
+core/engine/tests/delegation.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1074,1101,1107-1110,1166-1170,1214-1228
+core/engine/src/model/decoder.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 331
+core/engine/src/tools/program.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 209,232,239,241,247,325,335-336,340-349
+clients/cli/src/run_tests.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 13-32,56,58,60-61,63,112,206-305
+  s_3c65d7e52c635a::t_35744d1a10f142 12
+docs/development/testing.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 166-167
+core/config/src/file.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 23-62,191-218
+examples/desktop-api/run.mjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 557-559
+core/engine/src/desktop/interactions.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 308-319,322-325,445-452
+  s_3c65d7e52c635a::t_9eaed99d1efedf 307
+core/engine/src/workgroup/native.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 238-240,559-561,911
+docs/api/tasks.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 89-90
+core/engine/src/desktop/catalog.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 547
+core/config/tests/loading.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1821-1922
+core/server/src/reload.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 51
+examples/desktop-api/client.mjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 115-119
+core/engine/examples/desktop-schema.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 504-507,523-524,534-535,553-558
+clients/gui/app/src/core/preview-native/batches.cjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 44-45,48,53
+clients/gui/app/src/core/preview-native/model.ts
+  s_3c65d7e52c635a::t_8b28be38cf2687 40,97
+docs/api/desktop.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 282
+core/engine/src/task_mode/workers.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 73
+core/engine/tests/operation_composition.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 732-849
+core/engine/tests/task_modes.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 108-125,228-290,523-544
+core/engine/tests/tool_call_stream.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 257-260,265,1176-1341
+clients/gui/scripts/support/journey-fixture.mjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 271-286
+core/host/src/schedule_connection.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1506-1509,1512
+core/protocol/src/blob.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1-30
+core/protocol/generated/host_protocol.rs
+  s_3c65d7e52c635a::t_d63bad15164515 2
+core/engine/src/permissions/reviewer.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 21-67,75,98,102,217-254
+clients/cli/src/run.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 22-35,187-190,275,282-299,315-341,382-422,424,426,428,458-464
+core/engine/src/sessions.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 676
+clients/gui/app/src/core/native-browser-tools.ts
+  s_3c65d7e52c635a::t_8b28be38cf2687 15-16,58-59,77,191-200,270-279,387-393,400
+docs/api/browser.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 217,275
+core/config/src/tool_presentation.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1-133
+docs/development/testing.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 164-165
+core/engine/src/desktop/skill_loading.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 25
+core/server/src/lib.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 289-292,294,296-304,734
+scripts/permission-presets-smoke.mjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 42-43,123,354-357,360-363,365-401,409-412,433-455,551,570-591
+core/server/src/tool_extensions.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 2,6,8-11,24,26-43,47-92
+  s_3c65d7e52c635a::t_0faeb866ae26bd 93
+core/config/src/resolve.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 60-64,1093-1097,1099
+core/host/src/workbench_frontend.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 621-622
+docs/api/claude-cli.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 39-40
+core/config/src/lib.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 8,236,388,501-503
+core/app-server/tests/dynamic_tools.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 80-82,91-102,181-231
+  s_3c65d7e52c635a::t_7df3d841fdd3b1 232
+clients/gui/scripts/browser-read-contract.test.mjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 403-473,550-595
+  s_3c65d7e52c635a::t_068e189ec1e948 596
+docs/api/claude-cli.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 39-40
+core/config/src/models.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 286-297
+docs/guides/programmatic-tools.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 59-60
+core/engine/src/generation.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 256,386-392,395-400
+core/app-server/src/dynamic_tools.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 7,21,47,54-56,164,168-174
+core/engine/src/tools/registry.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 134-136,324-335,342
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_3c65d7e52c635a::t_d63bad15164515 2
+core/engine/src/tools/extensions.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 243,299,303-304,601-605,952
+schemas/areal-host-protocol-v1.json
+  s_3c65d7e52c635a::t_8b28be38cf2687 47692-47756
+core/engine/src/desktop/state.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1137-1179,1244,1345,1360-1367,1369,1384
+docs/api/core.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 40,265-268,281,482
+  s_3c65d7e52c635a::t_08bb1cf344964a 483
+docs/api/tasks.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 135-136
+docs/api/desktop.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 284
+docs/guides/configuration.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 657-689
+docs/api/browser.en.md
+  s_3c65d7e52c635a::t_8b28be38cf2687 189,235
+core/engine/src/agents.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1574,1621-1624
+core/engine/src/desktop/mcp_tools.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 117,119,152-155,206-212
+scripts/tests/test_host_protocol_schema.py
+  s_3c65d7e52c635a::t_8b28be38cf2687 226-237
+core/engine/src/task_mode/channel.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 4-18,51-53,136-140,364-365,437-438
+core/app-server/src/lib.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 109-110,123-125,170-191,512-516,1096
+core/protocol/src/lib.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 1
+core/engine/src/tools.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 371,373-374
+core/engine/src/desktop/media.rs
+  s_3c65d7e52c635a::t_8b28be38cf2687 250,255-260,262-304,306-307,309-310
+clients/gui/scripts/connection-recovery-smoke.mjs
+  s_3c65d7e52c635a::t_8b28be38cf2687 12,66,384-385,783,867-903,1370-1373,1450-1486,1500
+schemas/areal-core-v1.json
+  s_3c65d7e52c635a::t_77189afb4dff22 3-14,135653-135655,158463-158467,158579-158583
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "8744a0553d1c97378d2588fb6718d50e975b4272",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

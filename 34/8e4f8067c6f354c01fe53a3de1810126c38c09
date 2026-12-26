@@ -1,0 +1,32 @@
+core/engine/src/sessions.rs
+  s_11de061b433735::t_ff48338d1e13bf 663,666,744,747
+core/engine/src/store/lazy/tests.rs
+  s_11de061b433735::t_343f12286e173c 1145-1233
+core/engine/src/store.rs
+  s_11de061b433735::t_7417024716a756 1906
+  s_11de061b433735::t_a7c6a8a3be77eb 863-865,872-876,880-881
+  s_11de061b433735::t_72fefcd1376cde 1904-1905,1907-1968
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "348e4f8067c6f354c01fe53a3de1810126c38c09",
+  "prompts": {},
+  "sessions": {
+    "s_11de061b433735": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "079a7add-a25b-441f-bcd2-938ad8698bed",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_343f12286e173c": 1,
+    "t_72fefcd1376cde": 1,
+    "t_7417024716a756": 1,
+    "t_a7c6a8a3be77eb": 1,
+    "t_ff48338d1e13bf": 1
+  }
+}

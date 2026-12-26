@@ -1,0 +1,43 @@
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_240804f925ecdc::t_a34a98e5e561b1 43,45,49,53,56,98-100,117-119,123,281,288,296,298,307-311,426-437,477,499,504,661
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_240804f925ecdc::t_83f0eec897556b 118,144-146
+clients/nsh/features/tasks/copy.ts
+  s_240804f925ecdc::t_1897c3f46e9e54 40,112-113,191-192
+clients/nsh/features/tasks/index.ts
+  s_240804f925ecdc::t_7f97cb34ecaa3c 10,12,17,23-24,27-29
+clients/nsh/features/tasks/tasksController.ts
+  s_240804f925ecdc::t_234b52a2d3d446 417,423-424,427-509,601,658-662,672-676,686-749
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_240804f925ecdc::t_0c59e9924243a1 14,16,18,22,25,352-354,378,380-383,405-406,409-447,449-450,452-454,457,886-939
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_240804f925ecdc::t_fcd478c9bac4a1 1,8-12,703-770
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_31b45e3cea50a7::t_0a0a667227a002 311-319,322-325,811,815-819,861,864,887,895,897,905,918-919,927-930,937-941,943,949-971,974,988-995,1001-1009,1045-1046,1055-1064,1066-1067,1073
+clients/nsh/tests/TasksPendingLockProbe.tsx
+  s_240804f925ecdc::t_1e0412fc1af5bd 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "fbacf10b575d6037294222628142e9cc82e3e30b",
+  "prompts": {},
+  "sessions": {
+    "s_240804f925ecdc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29799-9cfc-72e3-9fac-2c3ce9530ae7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_31b45e3cea50a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29777-853d-7080-a530-802bd9ceec65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

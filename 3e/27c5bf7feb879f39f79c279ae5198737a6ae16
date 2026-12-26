@@ -1,0 +1,25 @@
+docs/guides/configuration.md
+  s_4063e356dfec40::t_f344991e1b228e 693
+  s_4063e356dfec40::t_1ed23842fc1ac1 692
+docs/guides/configuration.en.md
+  s_4063e356dfec40::t_f344991e1b228e 693
+  s_4063e356dfec40::t_1ed23842fc1ac1 692
+examples/tool-profiles/history-direct-trial.toml
+  s_4063e356dfec40::t_f344991e1b228e 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "3e27c5bf7feb879f39f79c279ae5198737a6ae16",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

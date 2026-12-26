@@ -1,0 +1,29 @@
+scripts/ci-rust-tools.py
+  s_43e45f14e4e5a8::t_f8df0450bdcb7e 642-644
+  s_43e45f14e4e5a8::t_a3d962facf24fd 27-29,645-646,648,650,653-657,680,748
+scripts/tests/test_ci_rust_tools.py
+  s_43e45f14e4e5a8::t_97e5953ff93b22 407-409,412,417,434,436-437,439-440
+  s_43e45f14e4e5a8::t_f8df0450bdcb7e 410-411,413-416,418-433,435,438
+  s_43e45f14e4e5a8::t_a3d962facf24fd 347-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ceeeebdc87a81e5e16d7a2c0755ad71fad9f8911",
+  "prompts": {},
+  "sessions": {
+    "s_43e45f14e4e5a8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2885c-3bb2-7570-9d39-e28444a23d71",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_97e5953ff93b22": 1,
+    "t_a3d962facf24fd": 1,
+    "t_f8df0450bdcb7e": 1
+  }
+}

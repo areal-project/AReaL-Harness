@@ -1,0 +1,64 @@
+docs/api/host.md
+  s_e5bdadd772c55d::t_2f2b913915d43a 276,294-295,549
+core/host/src/activity.rs
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 36-50
+core/host/src/lifecycle_v2/mod.rs
+  s_e5bdadd772c55d::t_928ab40400a65f 204,242
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 190,194,200-203,205-210,227-232,234-240,247-284,286-288
+  s_e5bdadd772c55d::t_faafc240f14c3e 71-82,189,191-193,195-199,211-226,233,241,243-246,285
+core/host/src/activation_recovery.rs
+  s_e5bdadd772c55d::t_928ab40400a65f 573
+core/host/src/activation_recovery_tests.rs
+  s_e5bdadd772c55d::t_cb1279aa5e88ef 2010
+  s_e5bdadd772c55d::t_faafc240f14c3e 1952,1956,1965-1966,1968,1975-1976,1993-2000,2003-2005,2011-2069
+  s_e5bdadd772c55d::t_fd7dfc20216b59 1913-1951,1953-1955,1957-1964,1967,1969-1974,1977-1992,2001-2002,2006-2009
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_e5bdadd772c55d::t_b9ee85d214224c 2892-2943
+core/host/src/lifecycle/mod.rs
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 90-97
+core/host/src/client.rs
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 183-189
+core/host/src/server.rs
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 317-318,395,4266-4267,4449-4453,4455-4457,4464-4468
+  s_e5bdadd772c55d::t_928ab40400a65f 4438-4446,4458-4463
+  s_e5bdadd772c55d::t_faafc240f14c3e 4265,4454
+  s_e5bdadd772c55d::t_9bf01a44161b7d 4437
+core/host/src/schedule_cutover.rs
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 25-34,190,253
+docs/api/host.en.md
+  s_e5bdadd772c55d::t_2f2b913915d43a 276,294-295,549
+core/local-service/src/retirement.rs
+  s_e5bdadd772c55d::t_da5e5e8eb1a610 178,196-197
+clients/gui/packages/client/src/node/host-client.ts
+  s_e5bdadd772c55d::t_f73f79f700023a 757-770
+core/host/src/lifecycle/tests.rs
+  s_e5bdadd772c55d::t_4da7102e58debf 508-533
+core/host/src/schedule_runtime.rs
+  s_e5bdadd772c55d::t_a114b2b1a8ab04 933-976
+core/host/src/workbench_cutover/tests.rs
+  s_e5bdadd772c55d::t_7d4d54ff9cfca2 1129-1173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4c056c51171ae9f4fd82318b6f122aded6b6a8c5",
+  "prompts": {},
+  "sessions": {
+    "s_e5bdadd772c55d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b26c-4e3f-7bf3-9fbe-c9be72308560",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f2b913915d43a": 1,
+    "t_928ab40400a65f": 1,
+    "t_b9ee85d214224c": 1,
+    "t_cb1279aa5e88ef": 1,
+    "t_da5e5e8eb1a610": 1,
+    "t_faafc240f14c3e": 1
+  }
+}

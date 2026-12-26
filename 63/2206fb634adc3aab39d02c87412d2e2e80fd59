@@ -1,0 +1,57 @@
+core/host/src/browser_service/mod.rs
+  s_2c0e0d03cdd200::t_a193eaf052b8a9 6-8,12,52,186
+core/host/src/browser_service/profile.rs
+  s_2c0e0d03cdd200::t_a193eaf052b8a9 5,8-19,23-26
+  s_2c0e0d03cdd200::t_4b139b490b2707 20-22
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_2c0e0d03cdd200::t_34dda20b4ab2c1 2,93
+core/protocol/generated/host_protocol.rs
+  s_2c0e0d03cdd200::t_34dda20b4ab2c1 2,2164-2170
+core/host/src/browser_service/transfer.rs
+  s_2c0e0d03cdd200::t_a193eaf052b8a9 5,8-10,17-19
+  s_2c0e0d03cdd200::t_4b139b490b2707 11-16
+schemas/areal-host-protocol-v1.json
+  s_2c0e0d03cdd200::t_34dda20b4ab2c1 59603-59606
+clients/gui/packages/browser-automation/src/features/context.ts
+  s_2c0e0d03cdd200::t_fa82789bba7b84 4-5
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_2c0e0d03cdd200::t_fa82789bba7b84 5,51,57-58,71,76-95,99-138,140-160,162-166,168,170-184,194-195,197-210,215-252,255-261,263-265,269-275,280-294,296-299,302-305,324-325,333,336,338-339,341,347,371,413,417,423-441,444,449-450,459-461,463-464,472,477-478,483-486,488,496-497,499,507-509,514,549-550,556,613
+  s_2c0e0d03cdd200::t_a7a35058619910 96,98,186,190,211-214,253-254,276-279,321-323,418-422,442-443,445-448,453,462,465-471,479,481-482,489-494,516-519,530,532-536,561-565,567-569
+  s_2c0e0d03cdd200::t_8ad1e57aedd0f5 97,139,161,167,169,185,187-189,191-193,196,262,266-268,295,300-301,337,340,406,473-476,480,487,495,557-560,566
+core/host/src/browser_service/annotation.rs
+  s_2c0e0d03cdd200::t_a193eaf052b8a9 5
+core/host/src/gateway/browser.rs
+  s_2c0e0d03cdd200::t_4b139b490b2707 213-243,245-270,279-313,315-370,679-681,769,787-791,834,862,891,945,949-952
+  s_2c0e0d03cdd200::t_69ae869f69d3b4 244,271-278,314,1048-1095
+  s_2c0e0d03cdd200::t_2292e37ad80748 1096
+core/host/src/browser_service/control.rs
+  s_2c0e0d03cdd200::t_4b139b490b2707 4-10,34,52-59,67-71,90-91,309,311-312,314-319,337-338
+  s_2c0e0d03cdd200::t_a193eaf052b8a9 3,11,23,32,48-51,60-66,72-89,307-308,313,320-322,324-325,378-379
+  s_2c0e0d03cdd200::t_91b5adc889aa60 310,323,345-348
+scripts/shared-host-schedule-smoke.mjs
+  s_2c0e0d03cdd200::t_45a477792a9063 7,17,143-184,344,512-518,540,552,559-560,582,702-735,1121-1123,1125-1127,1129-1162,1164-1165,1167-1186,1188,1191-1192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "632206fb634adc3aab39d02c87412d2e2e80fd59",
+  "prompts": {},
+  "sessions": {
+    "s_2c0e0d03cdd200": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdd-af1c-7d32-ae03-0d2c1afb80bc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_34dda20b4ab2c1": 4,
+    "t_4b139b490b2707": 4,
+    "t_69ae869f69d3b4": 6,
+    "t_a193eaf052b8a9": 4,
+    "t_a7a35058619910": 4,
+    "t_fa82789bba7b84": 4
+  }
+}

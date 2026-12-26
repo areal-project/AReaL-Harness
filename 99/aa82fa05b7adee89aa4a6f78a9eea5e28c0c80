@@ -1,0 +1,53 @@
+clients/gui/oxlint-plugin-areal/rules/no-raw-chromium-launch.ts
+  s_e4e8ae2a920199::t_eaddaba6ccb38a 68-69,85-96,102-105,110-115
+  s_e4e8ae2a920199::t_8915efa0e34d4f 116
+clients/gui/scripts/support/test-browser-launch.test.mjs
+  s_e4e8ae2a920199::t_e554423d6c4d37 66-73
+  s_e4e8ae2a920199::t_3285c37ec39fff 64-65,74-75
+clients/gui/scripts/support/layout-physics.mjs
+  s_e4e8ae2a920199::t_7d993b35cb7dbd 97,110,136-147,167-169,172-173,194-205,222,226-230,235,257,329,332-333,351
+  s_e4e8ae2a920199::t_e554423d6c4d37 223-224,345-347,354
+clients/gui/scripts/support/test-browser-launch.mjs
+  s_e4e8ae2a920199::t_5a17bb7f3a2905 41
+  s_e4e8ae2a920199::t_e554423d6c4d37 28-34
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_e4e8ae2a920199::t_5a17bb7f3a2905 1159
+  s_e4e8ae2a920199::t_e554423d6c4d37 1167-1168
+  s_e4e8ae2a920199::t_ea05dd4a2e920b 1160-1166,1169-1172
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_e4e8ae2a920199::t_e554423d6c4d37 819-823
+  s_e4e8ae2a920199::t_81fc889abdafa2 797-804,806,818,824-827
+clients/gui/scripts/check-test-module-boundary.mts
+  s_e4e8ae2a920199::t_eaddaba6ccb38a 35,76-81,88
+clients/gui/scripts/support/layout-physics.test.mjs
+  s_e4e8ae2a920199::t_5a17bb7f3a2905 103,314-317
+  s_e4e8ae2a920199::t_e554423d6c4d37 23-24,227-313,320-365
+  s_e4e8ae2a920199::t_7f8064acbebf9a 3-4,22,31,62-66,209,226,318-319,366-367
+clients/gui/scripts/support/dirty-env-fixtures.mjs
+  s_e4e8ae2a920199::t_e554423d6c4d37 24-27
+  s_e4e8ae2a920199::t_5a17bb7f3a2905 14-23,28-31
+clients/gui/scripts/check-test-module-boundary.test.mjs
+  s_e4e8ae2a920199::t_9aa2f705cfc5f9 24,49,55-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "99aa82fa05b7adee89aa4a6f78a9eea5e28c0c80",
+  "prompts": {},
+  "sessions": {
+    "s_e4e8ae2a920199": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28262-c4c5-7ab1-8d7c-d268cffa1f46",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5a17bb7f3a2905": 2,
+    "t_7d993b35cb7dbd": 2,
+    "t_e554423d6c4d37": 2,
+    "t_eaddaba6ccb38a": 2
+  }
+}

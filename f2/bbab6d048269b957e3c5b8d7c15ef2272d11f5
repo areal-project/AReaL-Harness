@@ -1,0 +1,26 @@
+runtime/exec-native/src/tests.rs
+  s_21d5827bfce77f::t_9a815ce2364d64 427-436
+clients/gui/scripts/application-cleanup.mjs
+  s_21d5827bfce77f::t_9a815ce2364d64 6,69-77,79-80
+clients/gui/scripts/application-cleanup.test.mjs
+  s_21d5827bfce77f::t_9a815ce2364d64 36-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "f2bbab6d048269b957e3c5b8d7c15ef2272d11f5",
+  "prompts": {},
+  "sessions": {
+    "s_21d5827bfce77f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0a4-7a26-7501-a22c-9c9a7d089c7a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9a815ce2364d64": 1
+  }
+}

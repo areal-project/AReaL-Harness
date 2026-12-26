@@ -1,0 +1,66 @@
+clients/gui/scripts/history.test.mjs
+  s_af8b52cd0d945a::t_5876f6f6d68c63 59,104,201-240,245-268,271,286-288,291-347,350,354-375,423,486
+  s_af8b52cd0d945a::t_a4aa99f70f9b9d 3,5-34,38-58,60-103,105-171,187-193,196-197,376-395,399-404,412-422,424,426-428,431-448,450-469,473-485,487-490,492-495,499-501,503-526,529-536,540-541
+clients/gui/renderer/src/conversationEvents.test.ts
+  s_af8b52cd0d945a::t_ff35c51c4b258d 4
+  s_af8b52cd0d945a::t_5876f6f6d68c63 84-87
+  s_af8b52cd0d945a::t_8beb15aa8dd383 81-83
+  s_af8b52cd0d945a::t_771a6e1020fd8c 88-90
+clients/gui/health-baseline.json
+  s_0f615e96521092::t_d87e5a2a36e0fc 411
+clients/gui/packages/client/src/index.ts
+  s_513d2d33b7974e::t_999d4a2f2e4376 40
+clients/gui/renderer/test-fixtures/message-derivation.tsx
+  s_0f615e96521092::t_67a26a3bfdb746 3,83-99,101-121,124,141-147,151-158,162-173,175,182-187
+clients/gui/scripts/message-derivation-ui-smoke.mjs
+  s_0f615e96521092::t_af2af1c55cfc33 80
+docs/development/t3code-quality-design.en.md
+  s_0f615e96521092::t_3508dceff32dbb 181
+docs/development/t3code-quality-design.md
+  s_bd30da917a292a::t_5f077dcaaa0079 181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8e82ecb41f72a477c3ee3b42388a6f4039c376a0",
+  "prompts": {},
+  "sessions": {
+    "s_0f615e96521092": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac11-ab40-7862-a6b7-16d6396acf66",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_513d2d33b7974e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "6f825ca2-7f00-4021-8759-86ac33bee2d4",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_af8b52cd0d945a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "50964b8d-84cd-474b-afd3-de4693269878",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_bd30da917a292a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abe5-10c8-7f91-bb35-f0b86b91d7e0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5876f6f6d68c63": 1,
+    "t_b2eb72f16b998c": 1,
+    "t_ff35c51c4b258d": 1
+  }
+}

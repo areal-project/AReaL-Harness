@@ -1,0 +1,149 @@
+docs/development/testing.en.md
+  s_ea9c74f68089bd::t_62ebee63fb8f91 147
+clients/gui/scripts/reading-checkpoint-ui-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 226-227,255-256
+  s_ea9c74f68089bd::t_3ca03db6939546 1,195,207,284
+clients/gui/scripts/reading-layout.test.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 654-655
+  s_ea9c74f68089bd::t_387ee70a56fd25 1,48,223,295,422,436,477,482,679,754,759
+clients/gui/scripts/design-system-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 142
+  s_ea9c74f68089bd::t_29f4c1137c0fea 1,685
+clients/gui/scripts/design-system-library.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 548-549
+  s_ea9c74f68089bd::t_0b3d92a27ebc82 1
+clients/gui/scripts/support/test-browser-launch.test.mjs
+  s_ea9c74f68089bd::t_a92942234c869d 77,79-86,91
+  s_bb72bc6fea89be::t_fa4115d41ce945 3,78,87-90
+clients/gui/scripts/support/workspace-frames.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 152
+  s_ea9c74f68089bd::t_a0085e346412d1 1,179,189,198,205,212
+scripts/check-changed.py
+  s_ea9c74f68089bd::t_62ebee63fb8f91 373-378
+clients/gui/scripts/schedule-reliability-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 497-498
+  s_ea9c74f68089bd::t_837962eb6cf869 1
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 48-57
+  s_ea9c74f68089bd::t_b10535f6d62fdd 1,1062
+clients/gui/scripts/design-system-product-candidate.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 16
+  s_ea9c74f68089bd::t_a3abe6858063a5 1
+clients/gui/scripts/composer-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 714
+  s_ea9c74f68089bd::t_dd5ff2ce957f1a 1
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 221-245,497,637,737-739,764-766
+  s_ea9c74f68089bd::t_e0ee40cdf67d13 1
+clients/gui/scripts/plugin-resource-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 35
+  s_ea9c74f68089bd::t_2632c33a3cbbae 1
+.github/workflows/gui.yml
+  s_ea9c74f68089bd::t_014a9bf805d936 472-478,480-497,500-503
+docs/development/testing.md
+  s_ea9c74f68089bd::t_62ebee63fb8f91 145
+clients/gui/scripts/conversation-derivation-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 251-278
+  s_ea9c74f68089bd::t_a9b4530310042c 1,361
+scripts/tests/test_check_changed.py
+  s_ea9c74f68089bd::t_390a2e34c1d5cc 1060-1061,1066-1067,1079-1094,1133-1134,1160
+  s_ea9c74f68089bd::t_db43e839270d80 1068-1070
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 38-44
+  s_ea9c74f68089bd::t_30a112853d8a94 1,31,550,649,803
+core/engine/tests/tool_call_stream.rs
+  s_ea9c74f68089bd::t_43f4602a823de6 1068-1080,1123,1129-1130
+clients/gui/scripts/support/frame-wait.mjs
+  s_ea9c74f68089bd::t_a92942234c869d 9-24
+  s_bb72bc6fea89be::t_fa4115d41ce945 2-7
+  s_bb72bc6fea89be::t_6d58b063d7d7e1 1,8,25
+clients/gui/scripts/reading-long-active-turn-replay.test.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 486-493
+  s_ea9c74f68089bd::t_77a23f06aaf4cb 1
+clients/gui/scripts/reading-stream-p0.test.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 39-46
+  s_ea9c74f68089bd::t_c1a604cc833df8 1
+clients/gui/scripts/resource-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 179
+  s_ea9c74f68089bd::t_3eb5f0f5577be6 1
+clients/gui/scripts/side-chat-parity-smoke.mjs
+  s_ea9c74f68089bd::t_6688b3c70ad640 623-624
+  s_ea9c74f68089bd::t_e48825e1d9a58b 1
+clients/gui/scripts/bounded-history-ui-smoke.mjs
+  s_ea9c74f68089bd::t_e09e9f9a71227a 1,50
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_ea9c74f68089bd::t_c87950aa11a792 1,921
+clients/gui/scripts/composer-files-acceptance.mjs
+  s_ea9c74f68089bd::t_22af574f20318c 1,1277
+clients/gui/scripts/conversation-continue-smoke.mjs
+  s_ea9c74f68089bd::t_f2072854cc94aa 1,373
+clients/gui/scripts/conversation-host.mjs
+  s_ea9c74f68089bd::t_6cfc33c39858e2 1,115
+clients/gui/scripts/conversation-journey.mjs
+  s_ea9c74f68089bd::t_3e211de38c83ca 1,238,837
+clients/gui/scripts/conversation-reading-ui-smoke.mjs
+  s_ea9c74f68089bd::t_ca76ca67171be2 1,73
+clients/gui/scripts/design-system-accessibility.mjs
+  s_ea9c74f68089bd::t_97732d320cdf5f 1,269
+clients/gui/scripts/design-system-popup-anchors.mjs
+  s_ea9c74f68089bd::t_07ee76e0064aa8 1,26-35
+clients/gui/scripts/design-system-shared-workspace.mjs
+  s_ea9c74f68089bd::t_58ceaa74cd2997 1,12
+clients/gui/scripts/migration-smoke.mjs
+  s_ea9c74f68089bd::t_cfe6a9dbddaffc 1,521
+clients/gui/scripts/reading-rich-render-p3.test.mjs
+  s_ea9c74f68089bd::t_58940d9f593949 1,861,1042
+clients/gui/scripts/remote-network-settings.test.mjs
+  s_ea9c74f68089bd::t_e57252fa1198bd 1,323,338
+clients/gui/scripts/resize-observer-smoke.mjs
+  s_ea9c74f68089bd::t_4a54b2c3cb7f8f 1,84-85
+clients/gui/scripts/send-continuity-ui-smoke.mjs
+  s_ea9c74f68089bd::t_681e52add717f0 1,36
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_ea9c74f68089bd::t_9cc011118b8535 1,665
+clients/gui/scripts/settings-i18n.mjs
+  s_ea9c74f68089bd::t_3d330fc3b95e41 1,15
+clients/gui/scripts/settings-stage1.mjs
+  s_ea9c74f68089bd::t_43f4c9b35236ad 1,17
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_ea9c74f68089bd::t_a001649df1614b 1,684,777,813
+clients/gui/scripts/support/composer-pointer.mjs
+  s_ea9c74f68089bd::t_4c394b86aa5ee2 1,316
+clients/gui/scripts/support/composer-transitions.mjs
+  s_ea9c74f68089bd::t_87cac4e17430e0 1,65,465,499,525,573,618,794,945
+clients/gui/scripts/support/reading-frame-probe.mjs
+  s_ea9c74f68089bd::t_ef39dae6c1c6ee 1,72,897
+clients/gui/scripts/test-manifest.json
+  s_ea9c74f68089bd::t_68effe34a5404a 861
+clients/gui/scripts/thread-restoration-ui-smoke.mjs
+  s_ea9c74f68089bd::t_153d1b51aaf8fc 1,524,587,690,771
+clients/gui/scripts/web-journeys.mjs
+  s_ea9c74f68089bd::t_2e8493801b05a8 1,732
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2421227e45fd49bf2fba33b318220b71ac96fd2b",
+  "prompts": {},
+  "sessions": {
+    "s_bb72bc6fea89be": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ace8-5401-77a3-b4fd-eefc330fb7b4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_ea9c74f68089bd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac97-4fdd-7fe2-a8a6-98e70a096e3d",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_fa4115d41ce945": 2
+  }
+}

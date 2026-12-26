@@ -1,0 +1,33 @@
+core/engine/src/task_mode/export.rs
+  s_2ce58ba0ea791d::t_f37c87f27fd78d 170-171,269-298
+  s_2ce58ba0ea791d::t_53ed1b1bf3bc09 1-146,156-157,164-165,187,189,223,230,238,244,247,260,300-303
+  s_2ce58ba0ea791d::t_d167d0447b0249 147-155,158-163,166-169,172-186,188,190-222,224-229,231-237,239-243,245-246,248-259,261-268,299
+core/engine/src/task_mode/catalog.rs
+  s_2ce58ba0ea791d::t_53ed1b1bf3bc09 96
+core/engine/src/task_mode/ledger.rs
+  s_2ce58ba0ea791d::t_53ed1b1bf3bc09 1850-1902
+core/engine/src/task_mode/mod.rs
+  s_2ce58ba0ea791d::t_53ed1b1bf3bc09 7
+core/engine/src/lib.rs
+  s_2ce58ba0ea791d::t_7462174bf0ab8c 40
+docs/design/architecture.en.md
+  s_2ce58ba0ea791d::t_7e873ee4b07505 139-140
+docs/design/architecture.md
+  s_2ce58ba0ea791d::t_19949d5b879874 138-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "cdb0adc4799e1bd58bd5216edbd3c7e9b96a3708",
+  "prompts": {},
+  "sessions": {
+    "s_2ce58ba0ea791d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab7f-7187-7690-a367-d5b0bb6d06d6",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

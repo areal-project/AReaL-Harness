@@ -1,0 +1,22 @@
+clients/nsh/features/chat/RichComposer.tsx
+  s_da478fa6db4f68::t_2e9ec2a140bcd0 64-65,68-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fa5d51434e15229f92d3d6545fac669af1525110",
+  "prompts": {},
+  "sessions": {
+    "s_da478fa6db4f68": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26ce7-0e16-7853-8e69-d6f61b9cc17b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2e9ec2a140bcd0": 5
+  }
+}

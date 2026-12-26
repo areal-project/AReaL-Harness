@@ -1,0 +1,200 @@
+clients/gui/app/src/core/quit-coordinator.ts
+  s_747b9e737ac517::t_40bf77f4a01a63 506
+  s_747b9e737ac517::t_8a96ecb97195cd 21-28,73,384-391,393-405,412,419,427,438-446,467-468,478
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_747b9e737ac517::t_40bf77f4a01a63 21-24,54-57,92-103
+docs/adr/0017-one-protocol-one-ui.en.md
+  s_747b9e737ac517::t_f168df9043565d 24-25
+core/host/src/server.rs
+  s_747b9e737ac517::t_297ea07ba46f19 5060
+  s_747b9e737ac517::t_5a1c1fab0011c5 324,784,5058-5059,5061-5074
+clients/gui/app/src/core/main.cjs
+  s_747b9e737ac517::t_f990e165b08cdb 261-265,267,549-550,584,611-616,620,687-688,691-698,701-705
+  s_747b9e737ac517::t_40bf77f4a01a63 266,268-271,689,699-700
+  s_747b9e737ac517::t_3cf015f042a967 44,272,548,690
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_747b9e737ac517::t_40bf77f4a01a63 171,197-200,202-205
+clients/gui/README.en.md
+  s_747b9e737ac517::t_348b40d5498d9b 242,244
+  s_747b9e737ac517::t_f168df9043565d 234,236-238,354,386,503
+core/AGENTS.md
+  s_747b9e737ac517::t_f168df9043565d 3
+clients/gui/packages/client/src/node/gui-source.ts
+  s_747b9e737ac517::t_f990e165b08cdb 494,540-542
+  s_747b9e737ac517::t_b889d7ab5b70a9 543-544
+clients/gui/scripts/test-manifest.json
+  s_747b9e737ac517::t_59132bb133ab5b 277,285,1201
+clients/gui/app/src/core/host-lifecycle.cjs
+  s_747b9e737ac517::t_9d60b6fe39fcc1 5,171,189-190,203
+  s_747b9e737ac517::t_f990e165b08cdb 29,89,109-113,172-178,185-188,191-202,205-206,211
+  s_747b9e737ac517::t_66404497459e49 114,179-184
+docs/adr/0017-one-protocol-one-ui.md
+  s_747b9e737ac517::t_f168df9043565d 24-25
+clients/gui/scripts/package-users.test.cjs
+  s_747b9e737ac517::t_f990e165b08cdb 38-43,45-62,73-82,120-122,158-172
+  s_747b9e737ac517::t_d939b9233a9ff4 173
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_747b9e737ac517::t_f990e165b08cdb 256-260
+docs/development/guardrails.en.md
+  s_747b9e737ac517::t_f168df9043565d 41
+docs/api/host.md
+  s_747b9e737ac517::t_3124d78bea1c76 47
+  s_747b9e737ac517::t_f168df9043565d 61,514,516-522
+  s_747b9e737ac517::t_348b40d5498d9b 278,282
+REVIEW.md
+  s_747b9e737ac517::t_3124d78bea1c76 25
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_747b9e737ac517::t_f990e165b08cdb 67-70,82-84,120-122,576-583,1531,1558-1561,1627-1633,1636-1645,1649,2020-2032,2034-2046,2048-2064,2224-2234,2237-2259,2261-2284,2292-2304,2307-2312,2318-2319,2321,2323-2325,2336,2356,2365,2371-2372
+  s_747b9e737ac517::t_59132bb133ab5b 2235-2236,2305-2306,2313
+  s_747b9e737ac517::t_42e0f14029e5a7 2285-2291
+  s_747b9e737ac517::t_91aa538d392810 2314-2317,2320,2322,2326-2335,2337-2355,2357-2364,2366-2370,2373
+clients/gui/app/src/core/native-host-transport.ts
+  s_747b9e737ac517::t_f990e165b08cdb 153
+  s_747b9e737ac517::t_9d60b6fe39fcc1 1
+docs/adr/0016-shared-host.en.md
+  s_747b9e737ac517::t_f168df9043565d 5,7-9
+clients/cli/src/acp/backend.rs
+  s_747b9e737ac517::t_297ea07ba46f19 1812-1813
+  s_747b9e737ac517::t_07bc30a4493569 1814,1851
+clients/gui/scripts/host-client.test.mjs
+  s_747b9e737ac517::t_f990e165b08cdb 2751-2765,2769-2770,2836,2870-2878,2901,2906-2914,2917,2919,2926-2927,2929
+  s_747b9e737ac517::t_cc92f92a6f32f8 2771,2785-2786,2879,2882,2900
+clients/gui/scripts/lifecycle-smoke.mjs
+  s_747b9e737ac517::t_b9c18ad0122409 150-165,304,325-328
+clients/gui/packages/client/src/node/host-client.ts
+  s_747b9e737ac517::t_f990e165b08cdb 16,216,252-257,723-734,737-747,758,760-762,765-770,775-790,801,803,805-806,808-825,835,837-838,840-842,844-850,853-854,856-864,867-874,876,878-880,882,885-889,892-896,898,900-901,906-912,915-929,931-934,936,938-947,950
+  s_747b9e737ac517::t_be471dcd32b5c4 258-259,278,310,312,503-505,686,696,710-722,735-736,748-756,763,771-774,791,794,796,851-852,855,877,891,899,904,914,948,1060-1062
+  s_747b9e737ac517::t_947cb186dbd893 757,883-884,890,905,913
+clients/gui/scripts/gui-host-quit-smoke.mjs
+  s_747b9e737ac517::t_f990e165b08cdb 158,163,290-294,298,300-301,319,337,348-349,409-420
+  s_747b9e737ac517::t_40bf77f4a01a63 159
+  s_747b9e737ac517::t_0b8739249d9f0f 156-157,421,478-479,552,554,557,570,572
+clients/gui/README.md
+  s_747b9e737ac517::t_348b40d5498d9b 242,244
+  s_747b9e737ac517::t_f168df9043565d 234,236-238,330,384,502
+docs/design/architecture.en.md
+  s_747b9e737ac517::t_348b40d5498d9b 217
+  s_747b9e737ac517::t_f168df9043565d 7,213
+clients/gui/scripts/host-quit.test.cjs
+  s_747b9e737ac517::t_f990e165b08cdb 4,17,154-155,157-159,220,222,225-226,229-230,233,236,246-247,267-286,289-296,337,364,413,486,517,654,692,720,741,817,829,847-848,850-854,856-859,876-880,882-883,885-908,915,930-932
+docs/design/architecture.md
+  s_747b9e737ac517::t_f168df9043565d 7,208
+  s_747b9e737ac517::t_348b40d5498d9b 212
+docs/design/backend-lifecycle.en.md
+  s_747b9e737ac517::t_f168df9043565d 15,17,36,38-40
+core/host/src/staged_runtime/update.rs
+  s_747b9e737ac517::t_00b4feed433e2f 1-85,87-108,110-169
+  s_747b9e737ac517::t_c64865dbdd57d3 86,109
+core/host/src/updates.rs
+  s_747b9e737ac517::t_00b4feed433e2f 46-56,58-59,61-62,64-65,67-68,70-90,98-104,128,131-132,135,575,586-588,887-903,905-909,1406-1407
+  s_747b9e737ac517::t_297ea07ba46f19 91-97,147-165,271,275-284,1265,1330,1372,1393
+  s_747b9e737ac517::t_680ad99d13d569 57,60,63,66,69,105-127,129-130,133-134,136-146,904,910-912,1261,1321-1329,1331-1333,1349-1354,1369-1371,1373-1392,1394-1405,1408
+docs/design/backend-lifecycle.md
+  s_747b9e737ac517::t_f168df9043565d 15,17,36,38-40
+docs/api/local-service.md
+  s_747b9e737ac517::t_f168df9043565d 7,112,173-175
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_747b9e737ac517::t_3124d78bea1c76 89-93,338
+  s_747b9e737ac517::t_784e850d32e204 4,94
+clients/gui/scripts/desktop-owner.test.cjs
+  s_747b9e737ac517::t_f990e165b08cdb 59,61-64,66-78,80-82,84,88-90,96-97,99-114,116-128,212-220,222-231,233-245,247-248,251-281,303-308
+  s_747b9e737ac517::t_40bf77f4a01a63 5
+  s_747b9e737ac517::t_c481425baa8663 309-310
+AGENTS.md
+  s_747b9e737ac517::t_f168df9043565d 20
+docs/adr/0016-shared-host.md
+  s_747b9e737ac517::t_f168df9043565d 5,7-9
+docs/api/local-service.en.md
+  s_747b9e737ac517::t_f168df9043565d 7,112,173-175
+clients/gui/app/src/update/controller.cjs
+  s_747b9e737ac517::t_40bf77f4a01a63 36,126-132,179-193
+  s_747b9e737ac517::t_8cf7b2a5a8803b 6,197-199
+clients/gui/packages/client/src/node/desktop-intent.ts
+  s_747b9e737ac517::t_9d60b6fe39fcc1 1-19,27-28,52-55,66,68,84-85,89,109,114-115
+  s_747b9e737ac517::t_f990e165b08cdb 20-26,29-49,51,56-65,67,69-83,86-88,90-108,110-113
+  s_747b9e737ac517::t_4a0a63e1f04d63 50
+clients/gui/AGENTS.md
+  s_747b9e737ac517::t_f168df9043565d 7
+docs/api/host.en.md
+  s_747b9e737ac517::t_348b40d5498d9b 278,282
+  s_747b9e737ac517::t_f168df9043565d 47,61,514,516-522
+clients/cli/src/host.rs
+  s_747b9e737ac517::t_be471dcd32b5c4 74-75
+  s_747b9e737ac517::t_00b4feed433e2f 76-79,90-91,95-101,182,184
+  s_747b9e737ac517::t_722289114b35a0 183,185-188,232-252
+clients/gui/scripts/update.test.cjs
+  s_747b9e737ac517::t_40bf77f4a01a63 573-574
+  s_747b9e737ac517::t_3761160534b8a0 44-47,122,540-572,575-576
+clients/gui/app/src/core/service-client.cjs
+  s_747b9e737ac517::t_40bf77f4a01a63 186,913,998,1001-1003,1062,1071-1079,1086-1089,1264,1338
+  s_747b9e737ac517::t_f990e165b08cdb 9-17,20,24,66-67,76,160-167,556-559,625,630,634-641,656-657,882-906,909-912,914-918,920-926,928-930,932-939,943,945-956,958-976,978-995,997,999-1000,1004-1013,1016-1017,1019-1021,1023-1030,1034-1056,1058-1061,1064-1067,1091-1094,1096-1109,1117,1122,1131-1134,1136,1138-1144,1162-1185,1187-1188,1258-1263,1265-1272,1312,1328,1368-1371,1387-1390,1414,1422-1423,1426-1429,1457,1557-1569,1574-1580
+  s_747b9e737ac517::t_42e0f14029e5a7 1080-1085,1115,1135,1145-1160
+  s_747b9e737ac517::t_6852366d707a68 1383
+  s_747b9e737ac517::t_88aaca08a3eff7 8,505,513,543,545,996,1014-1015,1018,1022,1031-1033,1063,1070,1090,1110-1114,1116,1118-1121,1123-1130,1137,1161,1186,1349,1365,1602
+core/host/src/staged_runtime/mod.rs
+  s_747b9e737ac517::t_00b4feed433e2f 4,18-19,324-325
+  s_747b9e737ac517::t_4489f25985c39f 326-330
+docs/development/guardrails.md
+  s_747b9e737ac517::t_f168df9043565d 41
+clients/gui/app/src/core/host-quit.cjs
+  s_747b9e737ac517::t_fb68644dd78b0f 28-29,31-33,37,44,61
+clients/gui/app/src/update/package-users.cjs
+  s_747b9e737ac517::t_d978103ee7e665 18-27,127,146,153-164,166,168-187
+clients/gui/packages/client/scripts/build.mts
+  s_747b9e737ac517::t_a9fe461b4f2da9 9-10
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_747b9e737ac517::t_464bc17bc6ec10 1203-1204
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_747b9e737ac517::t_f4f65ae855e44d 107,144-151,216-220
+clients/gui/scripts/quit-progress-smoke.mjs
+  s_747b9e737ac517::t_1509ec3067835a 200,542
+core/host/src/activity.rs
+  s_747b9e737ac517::t_c99e6c120955cd 139-152
+core/host/src/idle.rs
+  s_747b9e737ac517::t_9e6ff9cb758bd0 117-119,122,125,133-142,146-149,169-209,367-392,490-491,504-559,588-589
+core/host/src/lib.rs
+  s_747b9e737ac517::t_53cdf033ef6af1 50-51,63-66,68,290-297
+core/host/src/schedules.rs
+  s_747b9e737ac517::t_1c1863710dbe5f 209-216,480-482,584-594
+core/host/src/service_run.rs
+  s_747b9e737ac517::t_a0a8a562b64bf7 12,14-22,31-33,36,43-54,67-74,82-85,280-298
+core/host/src/staged_runtime/tests.rs
+  s_747b9e737ac517::t_53d37efe2b4f78 16
+core/host/tests/lifecycle_contract_vectors.rs
+  s_747b9e737ac517::t_9e20bbc2fde236 16,42-50
+schemas/host-lifecycle-contract-vectors.json
+  s_747b9e737ac517::t_c2b66ac2317d2d 2-11
+scripts/host-lifetime-smoke.py
+  s_747b9e737ac517::t_5ea11cf4caa36a 368-373,407,498-509
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "12db74b469a172f5a296e05035e0917409f8f3ed",
+  "prompts": {},
+  "sessions": {
+    "s_747b9e737ac517": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29dd1-e6d4-7d60-af4b-b35caa7aaf65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00b4feed433e2f": 1,
+    "t_297ea07ba46f19": 1,
+    "t_3124d78bea1c76": 1,
+    "t_348b40d5498d9b": 1,
+    "t_40bf77f4a01a63": 1,
+    "t_42e0f14029e5a7": 1,
+    "t_59132bb133ab5b": 1,
+    "t_6852366d707a68": 1,
+    "t_9d60b6fe39fcc1": 1,
+    "t_b9c18ad0122409": 1,
+    "t_be471dcd32b5c4": 1,
+    "t_f168df9043565d": 1,
+    "t_f990e165b08cdb": 1
+  }
+}

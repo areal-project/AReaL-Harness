@@ -1,0 +1,61 @@
+core/host/src/browser_service/capture.rs
+  s_cc53683b324915::t_75fc16cd31ab1f 191-194,196,219,221,224-229
+  s_cc53683b324915::t_78b96ba4309e12 195
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_cc53683b324915::t_454a65b322b86b 600-604
+clients/nsh/ext/areal-nsh-native/src/auth/local_control_tests.rs
+  s_cc53683b324915::t_454a65b322b86b 52-60,104-174,176-183,185-187
+  s_cc53683b324915::t_f719447b500bef 102-103,175,184,188-189
+core/host/src/loopback_tests.rs
+  s_cc53683b324915::t_75fc16cd31ab1f 4061
+  s_cc53683b324915::t_857dde4c6fb29d 3350-3418
+clients/nsh/ext/areal-nsh-native/src/browser.rs
+  s_cc53683b324915::t_44dce6f7b12f12 11-12,16-18,168,174-182,203-204,209,227-235
+  s_cc53683b324915::t_bca84da193b0d4 3-4,6,13,15,212-216
+  s_cc53683b324915::t_454a65b322b86b 5,10,14,19-21,27,169-173,183-202,211,340-345
+  s_cc53683b324915::t_b59044dc7b309e 323-339,346-347
+core/host/src/loopback.rs
+  s_cc53683b324915::t_9da2c2b6608440 610-612
+  s_cc53683b324915::t_75fc16cd31ab1f 42,202,242-254,260,290-292,608-609,613,636-646,822-826,829,1094,1097-1102,1250,1269,1368,1370,1379,1530-1531
+  s_cc53683b324915::t_c0b9f52931ee93 1543,1547
+  s_cc53683b324915::t_c8f1c17a87bd05 516,1079-1082,1110,1115,1123,1133,1149,1177,1193,1212,1470,1485,1499,1512,1527,1536
+  s_cc53683b324915::t_bca84da193b0d4 1084
+  s_cc53683b324915::t_dbcd49a6e13b3f 261-262,827-828,1239-1244
+core/host/src/browser_service/runtime_store/tests.rs
+  s_cc53683b324915::t_a2c415238ed2c5 90-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d13ca8e5d28f4ed957f3c0a10dcf2cbdaf801b0f",
+  "prompts": {},
+  "sessions": {
+    "s_cc53683b324915": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2952d-593b-7bf2-92e2-26fcafdd085a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_44dce6f7b12f12": 2,
+    "t_454a65b322b86b": 2,
+    "t_47ea5bdab66ae4": 2,
+    "t_4e05d3f71ea2bb": 2,
+    "t_75fc16cd31ab1f": 2,
+    "t_9a200e2513f1f3": 2,
+    "t_9da2c2b6608440": 2,
+    "t_a01cb27967c62f": 2,
+    "t_a180ff566cd014": 2,
+    "t_a212e5090c7ab5": 2,
+    "t_b59044dc7b309e": 2,
+    "t_bca84da193b0d4": 2,
+    "t_c0b9f52931ee93": 2,
+    "t_c8f1c17a87bd05": 2,
+    "t_e1b9f53a8e14b4": 2,
+    "t_ebce6f01c2a807": 2,
+    "t_f719447b500bef": 2
+  }
+}

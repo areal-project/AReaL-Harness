@@ -1,0 +1,19 @@
+clients/gui/renderer/src/settings/ScopedSettingsWorkspace.tsx
+  s_97b51bd74188a1::t_6c6ded83bd977c 1390
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "14a7ed67231deb43985f9326f5a35018797ad502",
+  "prompts": {},
+  "sessions": {
+    "s_97b51bd74188a1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c4a-efe3-77a0-a5a5-37307003f9c0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

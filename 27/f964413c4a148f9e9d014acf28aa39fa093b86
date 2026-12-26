@@ -1,0 +1,44 @@
+clients/gui/packages/browser-automation/src/modeBControl.ts
+  s_41123335529d4c::t_0a274c61b429cb 13,18,35,64,66-77,80-81,99,117,136,185-186,194,218-225,228-240,292,294-295,298-301,303-311,315-323
+  s_41123335529d4c::t_28c8bafd4d7e22 65
+  s_41123335529d4c::t_c51bc03150bd2f 302
+clients/gui/packages/browser-automation/src/modeBCapture.ts
+  s_41123335529d4c::t_68564b051c561f 1-18,20-32,34-62,64-96,98-111
+  s_41123335529d4c::t_5300d22005fb50 19,33,63,97,112-113
+clients/gui/renderer/src/browserModeBControl.test.ts
+  s_41123335529d4c::t_0a274c61b429cb 12-15,22,26-28,54-60,90
+clients/gui/packages/browser-automation/acceptance/mode-b-sidecar.test.cjs
+  s_41123335529d4c::t_e00a4b55bc8a87 106-107,109,132-136,141,169-354
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_41123335529d4c::t_3bc22f3adcea6b 2-3,8,29-34,43-44,46-82,90-110,112,114,116,127-129,138-170,206-234,242-261,265-266,269-306,310-311,318-332,343-346,350-352,354,363,366-379,381,384-386
+runtime/exec-native/src/tests.rs
+  s_41123335529d4c::t_596064b1e31d4a 902-904
+runtime/exec-native/src/tests/browser_supervision.rs
+  s_41123335529d4c::t_d75f0479024917 1-199
+runtime/supervisor/src/browser_policy.rs
+  s_41123335529d4c::t_c1330c5da72511 1-402
+runtime/supervisor/src/lib.rs
+  s_41123335529d4c::t_d7bde42881f615 3-4
+runtime/supervisor/tests/browser_supervision.rs
+  s_41123335529d4c::t_bac9509a9c1194 1-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "27f964413c4a148f9e9d014acf28aa39fa093b86",
+  "prompts": {},
+  "sessions": {
+    "s_41123335529d4c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a7f-4aa9-75e0-8f82-f934570010de",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a274c61b429cb": 1,
+    "t_68564b051c561f": 1
+  }
+}

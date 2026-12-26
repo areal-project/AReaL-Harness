@@ -1,0 +1,61 @@
+clients/nsh/verification/ModeAProbe.tsx
+  s_3a0b04dd27a88e::t_74c49c3372cbb5 240,242,245,248,254
+  s_3a0b04dd27a88e::t_b0174c3e29c37c 237-239,241,243-244,246-247,269
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_3a0b04dd27a88e::t_0146b24e12ef5b 126-141,143-144,146-147,158,197,277,279,281,289
+  s_3a0b04dd27a88e::t_66b657e8495835 125,142,145
+clients/nsh/ext/areal-nsh-native/mode-a/src/lib.rs
+  s_3a0b04dd27a88e::t_fa88e39d4e9b30 101-105
+clients/gui/renderer/src/StandaloneSurface.browser.test.tsx
+  s_3a0b04dd27a88e::t_0146b24e12ef5b 8-15,34-38,53,64,80
+  s_3a0b04dd27a88e::t_6ed30d127bdfcc 1-7,16-33,39-52,54-63,65-67,69-75,78-79,81-93,95-100
+  s_3a0b04dd27a88e::t_60ae402ff3f5df 68,76-77,94
+clients/nsh/verification/NavigationProbe.tsx
+  s_3a0b04dd27a88e::t_a00aabbf4aa498 74-76
+clients/nsh/verification/navigation.py
+  s_3a0b04dd27a88e::t_fa88e39d4e9b30 61,110,112-115
+core/host/src/scoped_surface.rs
+  s_3a0b04dd27a88e::t_fa88e39d4e9b30 119,463-471,488-494
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_3a0b04dd27a88e::t_2f4b7dfb6e07a1 58,116-120
+core/host/src/scoped_surface_tests.rs
+  s_3a0b04dd27a88e::t_2f4b7dfb6e07a1 186-190,203-210,261,264,536-597
+clients/gui/renderer/src/browser-host-bootstrap.ts
+  s_3a0b04dd27a88e::t_0146b24e12ef5b 258-263
+clients/gui/vite.ui-browser.config.mts
+  s_3a0b04dd27a88e::t_6ed30d127bdfcc 12
+docs/api/host.en.md
+  s_3a0b04dd27a88e::t_a52de34c635381 92
+  s_3a0b04dd27a88e::t_55a1fabc28671e 94
+docs/api/host.md
+  s_3a0b04dd27a88e::t_a52de34c635381 92,94
+core/host/src/manage_service.rs
+  s_3a0b04dd27a88e::t_fa88e39d4e9b30 308-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "986ce184aec56ee1329a36c10951258a6e6e3527",
+  "prompts": {},
+  "sessions": {
+    "s_3a0b04dd27a88e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28e1d-1ae0-70c1-a727-c9ea67006877",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0146b24e12ef5b": 1,
+    "t_2f4b7dfb6e07a1": 1,
+    "t_55a1fabc28671e": 1,
+    "t_6ed30d127bdfcc": 1,
+    "t_74c49c3372cbb5": 1,
+    "t_a00aabbf4aa498": 1,
+    "t_a52de34c635381": 1,
+    "t_b0174c3e29c37c": 1,
+    "t_fa88e39d4e9b30": 1
+  }
+}

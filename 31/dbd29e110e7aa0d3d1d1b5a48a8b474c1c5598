@@ -1,0 +1,28 @@
+clients/gui/app/package.json
+  s_e5f35e87f9ef54::t_326925c3b4afcd 3
+Cargo.toml
+  s_e5f35e87f9ef54::t_326925c3b4afcd 7
+clients/gui/package.json
+  s_e5f35e87f9ef54::t_326925c3b4afcd 3
+Cargo.lock
+  s_e5f35e87f9ef54::t_50184f79445a4a 151,182,211,221,238,283,337,359,390,415,425,448,462,476,496,506,516,534,566,586,609
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "31dbd29e110e7aa0d3d1d1b5a48a8b474c1c5598",
+  "prompts": {},
+  "sessions": {
+    "s_e5f35e87f9ef54": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e7e-bd19-7f53-b083-0c51d6f63871",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_326925c3b4afcd": 1
+  }
+}

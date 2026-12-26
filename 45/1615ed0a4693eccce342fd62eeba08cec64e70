@@ -1,0 +1,83 @@
+clients/gui/app/src/core/main.cjs
+  s_fd7309cc3b639a::t_a6b0c4b127f078 491
+clients/gui/app/src/core/quit-coordinator.ts
+  s_fd7309cc3b639a::t_2a8abe880ea8ee 129-130,132-137,145-146,151-152,192,194-203,215,315,317-320,368,596
+  s_fd7309cc3b639a::t_61849b3907cb85 43,138-144,147-150,204-206,209-211,226,255,316,431
+clients/gui/app/src/core/quit-deadline.ts
+  s_fd7309cc3b639a::t_2a8abe880ea8ee 9,11-13,15-18,24,29-31,36-55,61,63,83
+clients/gui/renderer/src/services.ts
+  s_fd7309cc3b639a::t_69402e17bd1c3d 311
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_fd7309cc3b639a::t_61849b3907cb85 67-70
+  s_fd7309cc3b639a::t_2a8abe880ea8ee 59-66,71-74
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_fd7309cc3b639a::t_61849b3907cb85 636
+docs/design/backend-lifecycle.en.md
+  s_fd7309cc3b639a::t_69402e17bd1c3d 44
+clients/gui/scripts/update.test.cjs
+  s_fd7309cc3b639a::t_61849b3907cb85 639-644,778-793,795-802,804-806,809-831,833,835,837-838,842,845,847-849,851,855-862,864-867
+  s_fd7309cc3b639a::t_928fac3de03833 777,794,803,807-808,832,834,836,839-841,843-844,846,850,852-854,863,868-869
+clients/gui/app/src/core/preload.cjs
+  s_fd7309cc3b639a::t_69402e17bd1c3d 15,35-37,63-65,71-73,91-94
+  s_fd7309cc3b639a::t_61849b3907cb85 66-70
+clients/gui/renderer/src/settings/UnsavedChanges.tsx
+  s_fd7309cc3b639a::t_61849b3907cb85 26-30,66-78,202-205
+  s_fd7309cc3b639a::t_69402e17bd1c3d 34,79-82,85,94
+  s_fd7309cc3b639a::t_7d0f180349b1fc 109
+clients/gui/health-baseline.json
+  s_fd7309cc3b639a::t_a6b0c4b127f078 130,189
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_fd7309cc3b639a::t_61849b3907cb85 754-772,774-795
+  s_fd7309cc3b639a::t_6dc72d1113fb4c 18,752-753,773,796-799
+clients/gui/app/src/core/service-client.cjs
+  s_fd7309cc3b639a::t_a6b0c4b127f078 1049-1050,1057,1081-1082,1102
+  s_fd7309cc3b639a::t_61849b3907cb85 1051-1056
+clients/gui/app/src/core/repair-mode.ts
+  s_fd7309cc3b639a::t_61849b3907cb85 32-39,101-105,202
+  s_fd7309cc3b639a::t_a6b0c4b127f078 2,29-31,40,58-60,79,84-89,92-100,106-116,120,159-160,195-201
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_fd7309cc3b639a::t_15d2d397590a30 2679-2680,2694,2697-2698,2711
+  s_fd7309cc3b639a::t_61849b3907cb85 2681-2693,2695-2696,2699-2710
+clients/gui/scripts/package-users.test.cjs
+  s_fd7309cc3b639a::t_15d2d397590a30 188,190,276,286-289,291-292,294-295
+  s_fd7309cc3b639a::t_61849b3907cb85 277-285,290,293
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_fd7309cc3b639a::t_61849b3907cb85 140-142
+clients/gui/app/src/update/controller.cjs
+  s_fd7309cc3b639a::t_a6b0c4b127f078 9,159,172-178
+docs/design/backend-lifecycle.md
+  s_fd7309cc3b639a::t_69402e17bd1c3d 44
+clients/gui/app/src/update/package-users.cjs
+  s_fd7309cc3b639a::t_a6b0c4b127f078 30-32,358
+clients/gui/scripts/host-quit.test.cjs
+  s_fd7309cc3b639a::t_61849b3907cb85 163,1082-1085,1090,1093-1100,1103,1105-1106,1108,1110-1128,1131-1132,1136-1144,1146,1150-1153,1158,1160,1164,1166-1167,1169-1171,1173-1187,1190-1191,1194,1196,1199-1202,1204-1212,1214-1219,1225,1228-1293
+  s_fd7309cc3b639a::t_15d2d397590a30 97-100,1080-1081,1086-1089,1091-1092,1101-1102,1104,1107,1109,1129-1130,1133-1135,1145,1147-1149,1154-1157,1159,1161-1163,1165,1168,1172,1188-1189,1192-1193,1195,1197-1198,1203,1213,1220-1224,1226-1227
+docs/development/guardrails.en.md
+  s_fd7309cc3b639a::t_4bcf70c8879ea0 44
+docs/development/guardrails.md
+  s_fd7309cc3b639a::t_4e81a97ecc17d9 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "451615ed0a4693eccce342fd62eeba08cec64e70",
+  "prompts": {},
+  "sessions": {
+    "s_fd7309cc3b639a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a32c-8518-7773-9d3c-1f9316adad7a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_15d2d397590a30": 2,
+    "t_2a8abe880ea8ee": 2,
+    "t_61849b3907cb85": 2,
+    "t_69402e17bd1c3d": 2,
+    "t_928fac3de03833": 2,
+    "t_a6b0c4b127f078": 2
+  }
+}

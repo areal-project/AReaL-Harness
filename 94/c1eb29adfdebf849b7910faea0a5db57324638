@@ -1,0 +1,51 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_b29d297f2a5d6d::t_3b69f11f3a7a94 84,123,128-129,708-710,733-739,743,750-751,753-769,796,1593,1602,2949-2991,3010,3014-3028,3172,3332-3333
+clients/nsh/features/chat/ChatFeature.tsx
+  s_b29d297f2a5d6d::t_ea8e16f084d4d2 2-52,57,60-61,69,99,108-115,212-251,260-440,507-510,517,569-572,741-1041,1048-1049,1054-1128,1130-1158,1208-1232,1234-1237,1239-1248,1315,1533,1688-1728,1737-1761,1784-1872,1890-1913,1918,1926,1939-1943,1970-2043,2054,2062-2069,2071-2215,2220-2281,2283-2288,2296,2299,2301
+clients/nsh/features/chat/ComposerControls.tsx
+  s_b29d297f2a5d6d::t_bbf6fc312a4baa 1-1229
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_b29d297f2a5d6d::t_e4fa6ad4a23b85 1-315
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_b29d297f2a5d6d::t_d523683bbf5d69 1-568
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_b29d297f2a5d6d::t_e0d1e07b114fa1 1-1078
+clients/nsh/features/chat/SessionControls.tsx
+  s_b29d297f2a5d6d::t_ac1b944af24348 13-24
+clients/nsh/features/chat/WorktreeStarterPopover.tsx
+  s_b29d297f2a5d6d::t_dd4b521fd16dcd 1-503
+clients/nsh/features/chat/composer/uiHelpers.ts
+  s_b29d297f2a5d6d::t_643029d0b091e0 1-313
+clients/nsh/features/chat/types.ts
+  s_b29d297f2a5d6d::t_f8224d685c2e32 8,308-309,562-569,582-593
+clients/nsh/features/chat/workflows.ts
+  s_b29d297f2a5d6d::t_7e9470f1a6f1d8 163-167
+clients/nsh/scripts/logic-tests.txt
+  s_b29d297f2a5d6d::t_bd106530e99a68 7
+clients/nsh/tests/ComposerUI.test.tsx
+  s_b29d297f2a5d6d::t_dc552f86fc51df 1-221
+clients/nsh/tests/ComposerUIProbe.tsx
+  s_b29d297f2a5d6d::t_3ef39ad18481ef 1-253
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_b29d297f2a5d6d::t_44b5cf1f37de8d 1-84
+clients/nsh/tests/visual/ProdComposerBusyApp.tsx
+  s_b29d297f2a5d6d::t_874ebe94900d99 1-55
+clients/nsh/tests/visual/ProdComposerDraftApp.tsx
+  s_b29d297f2a5d6d::t_51c83a91538048 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "94c1eb29adfdebf849b7910faea0a5db57324638",
+  "prompts": {},
+  "sessions": {
+    "s_b29d297f2a5d6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2991f-fabf-7263-ab75-5cd3a28f8f21",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

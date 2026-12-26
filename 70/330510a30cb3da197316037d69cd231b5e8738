@@ -1,0 +1,42 @@
+clients/gui/renderer/src/DraftComposer.tsx
+  s_574832929d4f5f::t_ece5ce60c361dd 8,1011,1184-1188
+  s_574832929d4f5f::t_690df5d9490e6b 244-265,267,273,281,285-286,296,299-300,333,413,823-838,842-845,853-856,1010,1012
+  s_574832929d4f5f::t_db6bd349075b85 1013
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_574832929d4f5f::t_db6bd349075b85 11-16,1046-1047,1927-1930,1947,1952-1954,2053-2055,2068-2071
+  s_574832929d4f5f::t_0364fef1291a83 1037-1045,1048-1056,1921-1926,1931-1946,1948-1951,1955-1962,2039-2052,2056-2067,2072-2108
+  s_574832929d4f5f::t_28db05b1b52826 2109
+clients/gui/renderer/src/pendingMessage.ts
+  s_574832929d4f5f::t_690df5d9490e6b 105
+clients/gui/renderer/src/Composer.tsx
+  s_574832929d4f5f::t_690df5d9490e6b 509-510
+clients/gui/renderer/src/composer/outbox.test.ts
+  s_574832929d4f5f::t_ece5ce60c361dd 6-7,110-143
+  s_574832929d4f5f::t_d8865cff73d47b 144-145
+clients/gui/renderer/src/composer/outbox.ts
+  s_574832929d4f5f::t_db6bd349075b85 253-256
+  s_574832929d4f5f::t_ece5ce60c361dd 249-252,258-264,275-281,341,343
+  s_574832929d4f5f::t_690df5d9490e6b 208,221,269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "70330510a30cb3da197316037d69cd231b5e8738",
+  "prompts": {},
+  "sessions": {
+    "s_574832929d4f5f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b2f2-0d1a-7f00-8a50-925180b8d09e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0364fef1291a83": 1,
+    "t_690df5d9490e6b": 1,
+    "t_db6bd349075b85": 1,
+    "t_ece5ce60c361dd": 1
+  }
+}

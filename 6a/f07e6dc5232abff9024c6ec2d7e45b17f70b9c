@@ -1,0 +1,71 @@
+.github/workflows/gui.yml
+  s_94763dc893b027::t_9d51cf6b5f176e 8-11,138,1006,1163,1504
+scripts/ci-gate.py
+  s_94763dc893b027::t_9d51cf6b5f176e 202,229-230,257-260,291,331,401
+scripts/ci-timing.py
+  s_94763dc893b027::t_9d51cf6b5f176e 153
+clients/nsh/README.md
+  s_94763dc893b027::t_3b1e607d7414df 24
+.github/workflows/ci.yml
+  s_94763dc893b027::t_9d51cf6b5f176e 11-15,113,904,1247
+docs/development/testing.md
+  s_94763dc893b027::t_3b1e607d7414df 99,105-114,121,135
+  s_94763dc893b027::t_1782c9b9dacf47 115
+docs/development/testing.en.md
+  s_94763dc893b027::t_3b1e607d7414df 101,107-116,123,137
+  s_94763dc893b027::t_1782c9b9dacf47 117
+docs/development/guardrails.en.md
+  s_94763dc893b027::t_3b1e607d7414df 11
+.github/workflows/gui-daily-soak.yml
+  s_94763dc893b027::t_9d51cf6b5f176e 19,46
+scripts/release-macos-checks.py
+  s_94763dc893b027::t_1782c9b9dacf47 80-96
+  s_94763dc893b027::t_a6692287d7ad51 36-79,97-180
+  s_94763dc893b027::t_7d69941c968b82 1-35,181
+.github/workflows/nsh.yml
+  s_94763dc893b027::t_a6692287d7ad51 104
+  s_94763dc893b027::t_1128c35dad24bf 108-109
+scripts/tests/test_ci_contracts.py
+  s_94763dc893b027::t_49a028d38e2db5 67,70,97-100,107,110-111,155,186,190,201-202,207,212-214,217,248-249,301,304,307-308,339,478-486,488-489,498,517,521-522
+  s_94763dc893b027::t_f5193fe728c5eb 235,309-311,316,329
+  s_94763dc893b027::t_1782c9b9dacf47 231-234,312-315,317-328,330-338
+  s_94763dc893b027::t_7455c19d024493 282
+  s_94763dc893b027::t_a6692287d7ad51 92-96,101-102,113-114,119,191-196,203-206,208-211,215-216,218-230,236-247,250,260,262,275,284-300,302-303,305-306,487,490-497,515-516,518-520,4382
+  s_94763dc893b027::t_a55d86c69fdcf1 79,112,115-118,251-259,261,263-274,276-281,283
+scripts/ci-scope.py
+  s_94763dc893b027::t_9d51cf6b5f176e 1000,1132,1138,1140,1162,1170,1185-1199,2169-2170,2254,2270
+docs/development/guardrails.md
+  s_94763dc893b027::t_3b1e607d7414df 11
+Makefile
+  s_94763dc893b027::t_998d9de432e1f7 25,206-208
+scripts/check-nsh-macos.sh
+  s_94763dc893b027::t_3a55ef3b5e29ec 1-29
+scripts/ci-preflight.py
+  s_94763dc893b027::t_3cd9dd3c389176 1122-1136,1258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "6af07e6dc5232abff9024c6ec2d7e45b17f70b9c",
+  "prompts": {},
+  "sessions": {
+    "s_94763dc893b027": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2ea-e45d-7df2-af52-5addeb4dde43",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1782c9b9dacf47": 2,
+    "t_3b1e607d7414df": 1,
+    "t_49a028d38e2db5": 1,
+    "t_7455c19d024493": 1,
+    "t_904fd885561a2b": 1,
+    "t_9d51cf6b5f176e": 1,
+    "t_a6692287d7ad51": 1,
+    "t_f5193fe728c5eb": 2
+  }
+}

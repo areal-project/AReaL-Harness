@@ -1,0 +1,111 @@
+clients/gui/app/src/core/main.cjs
+  s_f043c70bb37acc::t_a34a34cd021d10 519,532
+clients/gui/app/src/core/preload.cjs
+  s_f043c70bb37acc::t_cbb68ddc7ec6bd 179
+clients/gui/renderer/src/desktop-services.ts
+  s_f043c70bb37acc::t_cbb68ddc7ec6bd 332
+  s_f043c70bb37acc::t_80ee163cdc97d5 8
+clients/gui/scripts/gui-terminal-connection-smoke.mjs
+  s_f043c70bb37acc::t_3f70fa4f17e782 172
+  s_f043c70bb37acc::t_b7a945f7049d3f 116-117,132-136,144-158,161,164-165,170-171,173,185,275,292,311,346,358-360,362-373,384,397-398,400-401,403-404,407,409
+  s_f043c70bb37acc::t_ccaa5fdb17b498 361,402,405-406,408
+docs/api/host.en.md
+  s_f043c70bb37acc::t_432ebdd4cbfd1f 213-215
+core/host/src/loopback_tests.rs
+  s_f043c70bb37acc::t_15c392b74d650a 2211-2212,5194-5196
+core/host/src/gateway/upload_settlement_tests.rs
+  s_f043c70bb37acc::t_a33cb8d1573c3b 117
+clients/gui/renderer/src/host-workbench.ts
+  s_f043c70bb37acc::t_cbb68ddc7ec6bd 56,616-618,779
+core/host/src/window_terminal_tests.rs
+  s_f043c70bb37acc::t_15c392b74d650a 1-38,44-48,51-206
+  s_f043c70bb37acc::t_0b25ec48c49910 39-43,49-50
+clients/gui/app/src/core/service-client.cjs
+  s_f043c70bb37acc::t_a6fcad8fba9894 84,91,130,253-255,295,1003-1006,1048,1125,1135,1138
+  s_f043c70bb37acc::t_1d77c2e37a00d5 17,162
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_f043c70bb37acc::t_078d83c0b0be7b 1239,1244,1253,2732-2800
+  s_f043c70bb37acc::t_c64cd0c1a8a6d2 520,557-558,959,996,1234-1238,1240-1243,1245-1252,1255,2381,2731,2801
+core/host/src/window_terminals.rs
+  s_f043c70bb37acc::t_3f70fa4f17e782 216-253,270-273,379-391,413-416,421-424
+  s_f043c70bb37acc::t_1b7023c107443d 146-156,166-173,311-325
+  s_f043c70bb37acc::t_1370946d658972 1-8,10-22,24-46,48-61,63-69,71,73-82,84-85,87-88,90-122,124-127,129-132,136-145,157-165,174-177,179-189,191-213,215,254-260,262-264,266-267,269,275-280,282-310,326-339,349-350,352-378,392-398,400-412,417-420,425-431
+  s_f043c70bb37acc::t_b30208240dab05 9,23,47,62,70,72,83,86,89,123,128,133-135,178,190,214,261,265,268,274,281,340-348,351,399
+docs/api/host.md
+  s_f043c70bb37acc::t_432ebdd4cbfd1f 213-215
+core/host/src/server.rs
+  s_f043c70bb37acc::t_1b7023c107443d 4796-4798
+  s_f043c70bb37acc::t_3f8f12d40dbe32 85-86,2468-2470,2472-2473,2475-2476
+clients/gui/app/src/ipc/host-ticket.ts
+  s_f043c70bb37acc::t_a34a34cd021d10 1,19-32,34-46,48-52,54,56,59-61,73-81,83-88,94-95,100-105,112-120
+  s_f043c70bb37acc::t_114664407fcbd1 33,47,53,55,57-58,82
+clients/gui/renderer/test-fixtures/history-navigation.ts
+  s_f043c70bb37acc::t_cbb68ddc7ec6bd 104
+core/host/src/workbench_route_tests.rs
+  s_f043c70bb37acc::t_1b43a026557d01 3135,3142-3145,3210-3212,3224,3226,3228,3230
+  s_f043c70bb37acc::t_1b7023c107443d 3156,3162-3168,3209,3233
+clients/gui/health-baseline.json
+  s_f043c70bb37acc::t_a6fcad8fba9894 142
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_f043c70bb37acc::t_e3d9e4a7b2a572 2,202,212-214,398,759,775,777,1031
+clients/gui/packages/workbench/client/shell-ipc.ts
+  s_f043c70bb37acc::t_257e516157a326 13
+clients/gui/renderer/src/host-workbench.test.ts
+  s_f043c70bb37acc::t_911c5189252724 432-433,437-446,449,451-456
+clients/gui/scripts/check-desktop-ipc-freeze.cjs
+  s_f043c70bb37acc::t_442e338df331ac 95-99
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_f043c70bb37acc::t_f20d416cf257c4 91
+clients/gui/scripts/shell-capabilities.test.cjs
+  s_f043c70bb37acc::t_1fb05f5b6268c3 49-51
+core/host/src/gateway/interaction_tests.rs
+  s_f043c70bb37acc::t_c193154d634773 3154-3155
+core/host/src/gateway/session.rs
+  s_f043c70bb37acc::t_3317b4d3be3a95 1587,1591-1595
+core/host/src/loopback.rs
+  s_f043c70bb37acc::t_95d4ca506e6c83 179,287-288,332-342,353,920-924,1021-1036
+core/host/src/manage_service.rs
+  s_f043c70bb37acc::t_ed6781fd151bb1 3338
+core/host/src/scoped_surface.rs
+  s_f043c70bb37acc::t_f59c70612ee874 370-375
+core/host/src/server_tests.rs
+  s_f043c70bb37acc::t_3b654d8318b566 3205
+core/host/src/web_http.rs
+  s_f043c70bb37acc::t_e4833287b013c5 256-257
+core/host/src/workbench_route.rs
+  s_f043c70bb37acc::t_04296673457fcd 79,481,559-566,638-643,774-775,1105,1113,1203-1207,1221-1243
+core/protocol/generated/host_protocol.rs
+  s_f043c70bb37acc::t_14f3815df9296a 2,8646,8651,8663,8674,8693-8709,9041-9047,9052,9058,9060,9064-9065,9071-9079,14209-14222,30470-30476,30539-30552,30617-30623,30736-30742,30776-30782,30816-30822,31762,31867-31873,31900-31906,31935-31941,31989-31995,32539-32571,32851-32865
+schemas/areal-host-protocol-v1.json
+  s_f043c70bb37acc::t_d3fda125483834 13825-13833,23408-23410,23440-23442,23478-23480,23532-23534,24017-24050,25280-25285,25325-25327,25374-25376,25414-25416,25452-25454,25741-25755,48553,48556,48558-48567,48571-48573,48577,48580-48589,48591-48594,48598-48601,48606-48609,48613,48627,48630,48644,48646-48648,64071-64073,65154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "38d2663a739262700692da708fcf39ab28c251e8",
+  "prompts": {},
+  "sessions": {
+    "s_f043c70bb37acc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a4fd-546b-7f10-ab45-403d7cbeb8e1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_078d83c0b0be7b": 2,
+    "t_1370946d658972": 2,
+    "t_15c392b74d650a": 2,
+    "t_1b43a026557d01": 2,
+    "t_1b7023c107443d": 2,
+    "t_3f70fa4f17e782": 2,
+    "t_432ebdd4cbfd1f": 2,
+    "t_a33cb8d1573c3b": 2,
+    "t_a34a34cd021d10": 2,
+    "t_a6fcad8fba9894": 2,
+    "t_b7a945f7049d3f": 2,
+    "t_cbb68ddc7ec6bd": 2
+  }
+}

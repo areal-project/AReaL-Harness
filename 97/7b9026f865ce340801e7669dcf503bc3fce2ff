@@ -1,0 +1,19 @@
+scripts/ci-gate.py
+  s_d36152641b9ba6::t_204d42451cf51c 202-203,230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "977b9026f865ce340801e7669dcf503bc3fce2ff",
+  "prompts": {},
+  "sessions": {
+    "s_d36152641b9ba6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d9e-bc5e-70a1-a56a-b79aef7b2228",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,51 @@
+clients/cli/src/main.rs
+  s_1d9a4f797d547f::t_38f46eb454bafe 224-242,246-253
+clients/gui/app/src/update/controller.cjs
+  s_273fddb1d9a7f3::t_31fafa730f8402 3-13,21,24,48-49,158-162,248-261,270-271
+clients/gui/app/src/update/package-users.cjs
+  s_273fddb1d9a7f3::t_1598d738eca85b 356-439,441-443
+clients/gui/scripts/package-users.test.cjs
+  s_7fec820506599b::t_7eaa5c2a591c7a 296-326
+clients/gui/scripts/update.test.cjs
+  s_273fddb1d9a7f3::t_61d995fefc32df 869-936
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6df0849468ed5bec3af376467349a3fac5889778",
+  "prompts": {},
+  "sessions": {
+    "s_1d9a4f797d547f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b12a-a35b-77c3-8f2a-ca647d547b7a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_273fddb1d9a7f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b13f-d086-7ae1-9eaf-a289f27dafc2",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_7fec820506599b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b11f-84a5-71d3-a6b5-0e58a6d723a1",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0bd1f50a363fc5": 2,
+    "t_116d7bf02a2e42": 2,
+    "t_4c42bacd1cda54": 2,
+    "t_9cfdca8228d724": 2,
+    "t_b244b42df5d562": 2,
+    "t_d9a8808b5def40": 2
+  }
+}

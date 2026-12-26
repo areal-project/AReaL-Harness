@@ -1,0 +1,28 @@
+clients/nsh/features/chat/TurnNavigationRail.tsx
+  s_847b8efd0b8027::t_7423839ef46f84 59-61
+clients/nsh/features/chat/Transcript.tsx
+  s_847b8efd0b8027::t_7423839ef46f84 485,856-858,881-883,901,1109,1799,1808-1810
+clients/nsh/features/chat/advancedController.ts
+  s_847b8efd0b8027::t_7423839ef46f84 567-569
+clients/nsh/features/chat/readingAnchor.ts
+  s_847b8efd0b8027::t_7423839ef46f84 572-575,590
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "82382da566711418dd9298030a765391ada87bb9",
+  "prompts": {},
+  "sessions": {
+    "s_847b8efd0b8027": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab09-118e-7913-840c-f581d8c10598",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7423839ef46f84": 1
+  }
+}

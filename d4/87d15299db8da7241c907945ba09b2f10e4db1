@@ -1,0 +1,24 @@
+clients/gui/renderer/src/host-workbench.ts
+  s_67272993940bad::t_86bca2cd792229 131-135,147,938
+clients/gui/renderer/src/host-services.ts
+  s_67272993940bad::t_86bca2cd792229 1933-1950,2010
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d487d15299db8da7241c907945ba09b2f10e4db1",
+  "prompts": {},
+  "sessions": {
+    "s_67272993940bad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-79d2-8a27-08f5cfb27922",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_86bca2cd792229": 2
+  }
+}

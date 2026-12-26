@@ -1,0 +1,26 @@
+core/engine/src/desktop/mcp_tools.rs
+  s_4063e356dfec40::t_ff49eb5848e83a 71
+  s_4063e356dfec40::t_a7b2e53037d632 57-70,72-78
+  s_4063e356dfec40::t_b19d7532f6b164 364-431
+  s_4063e356dfec40::t_2ec1ded616ac06 432-433
+docs/api/core.en.md
+  s_4063e356dfec40::t_4d7c3bf02b4521 608-609
+docs/api/core.md
+  s_4063e356dfec40::t_4d7c3bf02b4521 617-618
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "797bde94777f718ea0ac0f33e15375806cda09b2",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

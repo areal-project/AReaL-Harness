@@ -1,0 +1,19 @@
+clients/gui/scripts/design-system-popup-anchors.mjs
+  s_70929aaac1fb17::t_6a27b6afca5036 19-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "879ef37add47b4428ce5f6029388deeb655301a7",
+  "prompts": {},
+  "sessions": {
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

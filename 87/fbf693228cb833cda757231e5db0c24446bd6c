@@ -1,0 +1,64 @@
+clients/nsh/shared/i18n.ts
+  s_351ce601077be9::t_6c9b9f32d633f8 1311-1322
+clients/nsh/scripts/logic-tests.txt
+  s_351ce601077be9::t_d9d393441ba0ee 36
+clients/nsh/app-shell/repairMode.ts
+  s_351ce601077be9::t_28ee71c699bf17 1-181
+clients/nsh/app-shell/RepairModeView.tsx
+  s_351ce601077be9::t_d0e03ad7a4aac8 4-10,47,49,57-58,68,77-78,80-81,91,93,101-102,111-112,114-115,123-124,132-133,144,150,156
+  s_351ce601077be9::t_95ef770564a73a 1-3,11-46,48,50-56,59-67,69-76,79,82-90,92,94-100,103-110,113,116-122,125-131,134-143,145-149,151-155,157-164
+clients/nsh/ext/areal-nsh-native/src/updater.rs
+  s_351ce601077be9::t_48fcfe434b3b98 1-175
+clients/nsh/App.tsx
+  s_351ce601077be9::t_1c866ec6cdd192 1,6-8,13-29,41-47
+clients/nsh/app-shell/quitCoordinator.ts
+  s_351ce601077be9::t_87a2f5d7afafa9 1-224
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_351ce601077be9::t_98d1a8b2a0a607 150,306
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_351ce601077be9::t_56508021de7e2d 18,374-382
+  s_351ce601077be9::t_3f925f7847f4f6 383
+clients/nsh/features/terminal/windowChannel.ts
+  s_351ce601077be9::t_9ed840e246b033 2,16,18-19,29-34,38-39
+clients/nsh/tests/Stage4Standalone.test.tsx
+  s_351ce601077be9::t_68dbb20bf0d6c1 1-319
+clients/nsh/scripts/check-nsh-ux-hygiene.mjs
+  s_351ce601077be9::t_82ed9e73fe2966 119
+clients/nsh/app-shell/updater.ts
+  s_351ce601077be9::t_3f2055380cfaf2 1-483
+clients/nsh/tests/Stage4RepairModeProbe.tsx
+  s_351ce601077be9::t_fb8db6ced33173 1-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "87fbf693228cb833cda757231e5db0c24446bd6c",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c866ec6cdd192": 7,
+    "t_28ee71c699bf17": 7,
+    "t_3f2055380cfaf2": 7,
+    "t_48fcfe434b3b98": 7,
+    "t_56508021de7e2d": 7,
+    "t_68dbb20bf0d6c1": 7,
+    "t_6c9b9f32d633f8": 7,
+    "t_82ed9e73fe2966": 7,
+    "t_87a2f5d7afafa9": 7,
+    "t_95ef770564a73a": 7,
+    "t_98d1a8b2a0a607": 7,
+    "t_9ed840e246b033": 7,
+    "t_d0e03ad7a4aac8": 7,
+    "t_d9d393441ba0ee": 7,
+    "t_fb8db6ced33173": 7
+  }
+}

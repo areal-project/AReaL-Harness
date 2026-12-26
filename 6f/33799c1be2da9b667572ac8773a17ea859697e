@@ -1,0 +1,21 @@
+clients/nsh/features/tasks/TaskDetailComponents.tsx
+  s_c06bc963b13ff4::t_c6c0bc287762b2 44,284-289,293,498-512,537,539,551,553,560-561,578
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_c06bc963b13ff4::t_0ec776b9abdee7 44,100,103-117,120,122-124,128-139,146-159,175-177,198-199,202,253-255,280-310,313-316,322-338,343,347-349,351,360-371,373-382,387-390,394-399,411,421,440-441,443-456,458-463,465-470,475,525,527,530-538,543-557,562-566,573,585,590-591,608,619-620,654-656,663,669,674-675,677,680-682,687,695-696,781,1272,1287,1321,1330-1336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6f33799c1be2da9b667572ac8773a17ea859697e",
+  "prompts": {},
+  "sessions": {
+    "s_c06bc963b13ff4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29936-ffdb-7fa2-9b07-1540359dc5e2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

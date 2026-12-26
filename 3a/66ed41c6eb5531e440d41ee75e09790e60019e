@@ -1,0 +1,141 @@
+docs/api/host.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 528-536
+core/host/src/server.rs
+  s_e7dc5158deeb7a::t_9d02a9cbc30a5c 1102-1105
+docs/development/guardrails.en.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 43
+docs/design/backend-lifecycle.en.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 15,26,32,37-45,59
+clients/gui/scripts/application-cleanup.mjs
+  s_e7dc5158deeb7a::t_9c190936674b24 93-94
+  s_e7dc5158deeb7a::t_06c9bc808b416f 62,95-96
+docs/design/backend-lifecycle.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 26,32,37-45,59
+core/host/src/staged_runtime/update.rs
+  s_e7dc5158deeb7a::t_9d02a9cbc30a5c 107-109
+  s_e7dc5158deeb7a::t_884e060c411904 60-62
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_e7dc5158deeb7a::t_9c190936674b24 94-95
+  s_e7dc5158deeb7a::t_371c68cc26c8d5 96-97
+docs/api/host.en.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 528-536
+core/host/src/lifecycle/receipt.rs
+  s_e7dc5158deeb7a::t_9d02a9cbc30a5c 1-333
+docs/api/local-service.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 175-177
+clients/cli/tests/host_lifecycle.rs
+  s_e7dc5158deeb7a::t_9d02a9cbc30a5c 1-216
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_e7dc5158deeb7a::t_9c190936674b24 14-15,18-20,22-28,31,38,40-63,65-66,70-72,75,87,112,119,152-153,155-156,159-164,183-187,189-193,195,221-236,240-241,247-248,259,349,398,401,423,472-479,481-482,485-488,500,524,542-543,550-560,564-565,568,571,577,583,602,605-606,613,618,626,648,651-652,654,660-661,669,675,690-693,698,701-702,707-708,711,714-715,722-723,725-726,730,733-734,750,781-783,785,793-794,801,1605,1619,1703,1706-1708,1712,1714-1715,1813-1820,1866,1868,1920,1946-1948,2058,2060,2069-2073,2075,2082-2084,2086-2088,2305,2323-2327,2329-2332,2334-2336,2338,2342,2344-2350,2352,2354-2356,2386,2398-2399,2410,2421,2425-2429,2431-2437,2442-2447,2449-2451,2457-2460,2462,2468,2473,2481,2500-2502,2529-2531,2565,2569,2582-2583,2586,2608-2609,2612,2637,2720,2725,2727,2729,2733,2739
+  s_e7dc5158deeb7a::t_b441256f3e6b57 11,16-17,21,29-30,64,73-74,154,188,194,237-239,483,561-562,653,1705,1811,1822,1867,2074,2085,2333,2430,2448,2455,2461,2584-2585,2610-2611,2687-2719,2721-2724,2726,2728,2730-2732,2734-2738,2740-2750
+clients/gui/scripts/gui-stop-reopen-smoke.mjs
+  s_e7dc5158deeb7a::t_9c190936674b24 222-224,226-230,233,235,237,239
+  s_e7dc5158deeb7a::t_f05b63322dcdd6 19,225,234
+clients/gui/scripts/journey-manifest.json
+  s_e7dc5158deeb7a::t_9c190936674b24 396
+  s_e7dc5158deeb7a::t_a211250c7ac8e5 395
+core/host/src/lifecycle/admission.rs
+  s_e7dc5158deeb7a::t_d00fafd4874822 1-245
+clients/gui/scripts/desktop-owner.test.cjs
+  s_e7dc5158deeb7a::t_9c190936674b24 119,122,125-132,134-144,146-158,161-163,179,181-185,188-189,191-194,199,203-204,206-208,210-211,213,310-324,326-329
+  s_e7dc5158deeb7a::t_013f032c43483c 121,145,159-160,190
+clients/gui/health-baseline.json
+  s_e7dc5158deeb7a::t_9c190936674b24 130,143
+docs/api/local-service.en.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 175-177
+core/host/src/lifecycle/mod.rs
+  s_e7dc5158deeb7a::t_9d02a9cbc30a5c 95-100,226-245,263-267,269,296,302-304,327-330,350,584-604
+  s_e7dc5158deeb7a::t_d00fafd4874822 1-94,101-225,246-262,268,270-295,297-301,305-326,331-346,348,351-583,605
+  s_e7dc5158deeb7a::t_1784412ccbffcd 347,349,606-608
+scripts/check-architecture.py
+  s_e7dc5158deeb7a::t_d1a9e5fe528479 191,213-218,232-234
+  s_e7dc5158deeb7a::t_f81e548c646c0f 177-188,190,192-201,205-212,219-222,230-231,235-242,249-259,265,268-270,276,350
+  s_e7dc5158deeb7a::t_9c190936674b24 202,224-228,243-248,260-264
+  s_e7dc5158deeb7a::t_017c317668d3af 189,203-204,223,229,266-267
+scripts/tests/test_check_architecture.py
+  s_e7dc5158deeb7a::t_f81e548c646c0f 27-30,35,43-45,48-49,54
+  s_e7dc5158deeb7a::t_9c190936674b24 31-34,36-42,46-47,50-53
+  s_e7dc5158deeb7a::t_d1a9e5fe528479 55-74
+core/host/src/client.rs
+  s_e7dc5158deeb7a::t_d00fafd4874822 78-83,103,108,120-123,143,173-180,188-191,193-196,209-211,645-646
+  s_e7dc5158deeb7a::t_70edee1c4a150f 192
+core/host/src/lifecycle/anchor.rs
+  s_e7dc5158deeb7a::t_9d02a9cbc30a5c 1-240
+docs/development/guardrails.md
+  s_e7dc5158deeb7a::t_66f5f599caae35 43
+.agents/skills/verify-areal-harness/scripts/long-task-soak.mjs
+  s_e7dc5158deeb7a::t_4360fca8894eca 1005
+clients/cli/src/host.rs
+  s_e7dc5158deeb7a::t_ae01fb2b7dee08 2,5-59,183-191,193-194,196-217,473-539
+clients/gui/app/src/core/native-host-transport.ts
+  s_e7dc5158deeb7a::t_2c457ad4e0c638 1
+clients/gui/app/src/core/quit-coordinator.ts
+  s_e7dc5158deeb7a::t_d0652588a1b6c9 468-474,616
+clients/gui/app/src/core/service-client.cjs
+  s_e7dc5158deeb7a::t_cfbeab049ad5d4 13,90-93,171-172,188-190,437-440,455-457,467-469,499,545,552-554,558-559,563-568,578,648-652,881-883,904-905,907-909,912-932,938,940,945-959,972,975-979,982-989,991,996,1005,1050,1069-1084,1086-1090,1092-1094,1096-1097,1099,1102-1103,1118,1165-1167,1169-1171,1173-1192,1195,1200-1203,1206,1208-1209,1216-1246,1248,1251-1256,1267,1270,1308,1325,1327-1330,1339
+clients/gui/app/src/update/package-users.cjs
+  s_e7dc5158deeb7a::t_4cbc14858ca70a 35
+clients/gui/packages/client/src/node/host-client.ts
+  s_e7dc5158deeb7a::t_55d51b354bcf8c 13,340-341,700,705-731,733-758,761-774,801,803,820-824,879-884,886-902,904,1004,1016-1018
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_e7dc5158deeb7a::t_1bb0766819aa16 24
+clients/gui/scripts/gui-source-blockers.test.cjs
+  s_e7dc5158deeb7a::t_6f007e4e125355 60,71-74
+clients/gui/scripts/host-client.test.mjs
+  s_e7dc5158deeb7a::t_82f7d02e3fabcf 2826,2836,2838,2840-2853,2855,2859-2860,2864-2873,2877-2881,2883-2884,2886-2888,2890-2896,2899-2906,2908-2917
+clients/gui/scripts/host-matrix.test.mjs
+  s_e7dc5158deeb7a::t_912b96b0aec5ab 24,157,160-166,225,274,277
+clients/gui/scripts/host-quit.test.cjs
+  s_e7dc5158deeb7a::t_03d79b1209e0b3 164,847-848,855
+clients/gui/scripts/lifecycle-smoke.mjs
+  s_e7dc5158deeb7a::t_f1cfa0df508ef7 24
+clients/gui/scripts/migration-smoke.mjs
+  s_e7dc5158deeb7a::t_ad6a5fc3525441 480
+clients/gui/scripts/package-users.test.cjs
+  s_e7dc5158deeb7a::t_a1688625de521e 287,290
+clients/gui/scripts/packaged-upgrade-smoke.mjs
+  s_e7dc5158deeb7a::t_c66cc57e7ba1b8 630
+clients/gui/scripts/provider-hot-apply-smoke.mjs
+  s_e7dc5158deeb7a::t_68712f925e8631 27-39
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_e7dc5158deeb7a::t_0176558c8f346b 29
+clients/gui/scripts/schedule-desktop-smoke.mjs
+  s_e7dc5158deeb7a::t_483185af646507 668
+clients/gui/scripts/schedule-reliability-lifecycle-smoke.mjs
+  s_e7dc5158deeb7a::t_a631cf16af901d 29
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_e7dc5158deeb7a::t_059ba6203c67d2 38
+clients/gui/scripts/shared-host-source-handoff.mjs
+  s_e7dc5158deeb7a::t_f857d716d76df1 23
+clients/gui/scripts/support/host-cleanup.cjs
+  s_e7dc5158deeb7a::t_47a20802933719 93-238
+core/host/src/lib.rs
+  s_e7dc5158deeb7a::t_5ea00c1b997601 30
+core/host/src/lifecycle/tests.rs
+  s_e7dc5158deeb7a::t_e480dbc3977799 1-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "3a66ed41c6eb5531e440d41ee75e09790e60019e",
+  "prompts": {},
+  "sessions": {
+    "s_e7dc5158deeb7a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a35f-04a9-7362-ba27-89ec538b4ef4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_017c317668d3af": 2,
+    "t_66f5f599caae35": 2,
+    "t_9c190936674b24": 2,
+    "t_9d02a9cbc30a5c": 2,
+    "t_d00fafd4874822": 2,
+    "t_d1a9e5fe528479": 2,
+    "t_f81e548c646c0f": 2
+  }
+}

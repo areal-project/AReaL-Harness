@@ -1,0 +1,31 @@
+clients/nsh/scripts/check-thin-shell-ratchets.mjs
+  s_3b042404987585::t_bbc5b30941b0ee 1-182
+clients/nsh/health-baseline.json
+  s_3b042404987585::t_5710685426cbd6 1-41
+clients/nsh/scripts/smoke.sh
+  s_3b042404987585::t_60528678ce1429 55-56
+clients/nsh/AGENTS.md
+  s_3b042404987585::t_1abcb483f7dd09 1,3-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "b6556deb966df76e01cb6858727bf80edb47548d",
+  "prompts": {},
+  "sessions": {
+    "s_3b042404987585": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c6d45a3a-c089-4d63-b7b8-b82c64ced268",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1abcb483f7dd09": 1,
+    "t_5710685426cbd6": 1,
+    "t_60528678ce1429": 1,
+    "t_bbc5b30941b0ee": 1
+  }
+}

@@ -1,0 +1,106 @@
+core/host/src/staged_runtime/mod.rs
+  s_34784ef01680f9::t_9be90245c85678 360
+core/host/src/schedule_store.rs
+  s_34784ef01680f9::t_f278a603ef2a7f 83-85,88-91,93-101,118-123,133
+  s_34784ef01680f9::t_f9c20c0a901171 86-87
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_34784ef01680f9::t_5fc01b616e1162 13,37-39,41,91
+  s_34784ef01680f9::t_378b3cfc6ebc32 40
+core/protocol/generated/host_protocol.rs
+  s_34784ef01680f9::t_5fc01b616e1162 2,17028-17029,26844-26859,27127-27142
+clients/gui/app/src/core/service-client.cjs
+  s_34784ef01680f9::t_5fc01b616e1162 629,653-660
+  s_34784ef01680f9::t_48ccafdece5685 213-217
+clients/gui/app/src/update/controller.cjs
+  s_34784ef01680f9::t_5fc01b616e1162 282-285
+core/host/src/workbench_cutover/inventory.rs
+  s_34784ef01680f9::t_c1a8dfa22c4920 80-86,88-91,158-194,199-204,206-208,210-229,252-254,257-268,363-364,403
+  s_34784ef01680f9::t_6c65dd59fe4e9e 195-196,198,209
+  s_34784ef01680f9::t_11c70192495474 87
+  s_34784ef01680f9::t_b7c0d2332ad8d5 197
+  s_34784ef01680f9::t_46244e06fe6f90 205
+core/host/src/workbench_cutover/mod.rs
+  s_34784ef01680f9::t_c1a8dfa22c4920 81-84,145,151-159,252-259
+  s_34784ef01680f9::t_f278a603ef2a7f 315-321
+core/host/src/lifecycle/mod.rs
+  s_34784ef01680f9::t_9be90245c85678 199-206
+core/host/src/lifecycle_v2/mod.rs
+  s_34784ef01680f9::t_9be90245c85678 44-55,460-503,518
+  s_34784ef01680f9::t_ec903c0462b283 504-506,515-517
+  s_34784ef01680f9::t_f94d1aef7e7e57 519
+clients/gui/app/src/core/main.cjs
+  s_34784ef01680f9::t_5fc01b616e1162 615-616,618
+  s_34784ef01680f9::t_d7b8bd8be98256 617
+core/host/src/lifecycle_v2/offline.rs
+  s_34784ef01680f9::t_f278a603ef2a7f 139-152,154-156,174-178,211-215,217-218,228
+  s_34784ef01680f9::t_66f66c18a6d7b2 153
+  s_34784ef01680f9::t_55fede19a3f41a 216
+core/host/src/schedule_rpc.rs
+  s_34784ef01680f9::t_f278a603ef2a7f 143-148,150-155
+  s_34784ef01680f9::t_f8783b9fbe6604 149
+core/host/src/lifecycle_v2/recovery.rs
+  s_34784ef01680f9::t_9be90245c85678 1-10,13-14,16-20,23-56,58-65,67-83,85-86
+  s_34784ef01680f9::t_b7e04cac56cb75 11-12
+  s_34784ef01680f9::t_e9f953199a782f 15
+  s_34784ef01680f9::t_14e468cf3ab6ea 21-22
+  s_34784ef01680f9::t_7a9168b6e63980 57
+  s_34784ef01680f9::t_51ad9d7a6a74fc 66
+  s_34784ef01680f9::t_e46a6f51da2651 84
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_34784ef01680f9::t_5fc01b616e1162 40-41,43-45
+  s_34784ef01680f9::t_172b83985cc6ad 42
+schemas/areal-host-protocol-v1.json
+  s_34784ef01680f9::t_5fc01b616e1162 60275-60292,60567-60584,62667-62668
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_34784ef01680f9::t_5fc01b616e1162 127-128,223-232
+  s_34784ef01680f9::t_dde02c2c8de81a 222,233
+clients/gui/app/src/core/quit-coordinator.ts
+  s_34784ef01680f9::t_5fc01b616e1162 428,437-444,446-447,449-458,460-463,487-488,490,502,504
+  s_34784ef01680f9::t_e3fdc84f479f76 445,448,459,489
+core/local-service/src/inventory.rs
+  s_34784ef01680f9::t_9be90245c85678 449-453,455-496,498-527
+  s_34784ef01680f9::t_5d9ff999aa3650 454
+  s_34784ef01680f9::t_d69ba64365e209 497
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_34784ef01680f9::t_5fc01b616e1162 709-713
+core/host/src/server.rs
+  s_34784ef01680f9::t_9be90245c85678 704,1035
+  s_34784ef01680f9::t_f278a603ef2a7f 849-855
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_34784ef01680f9::t_5fc01b616e1162 2,449,711,727
+clients/gui/packages/workbench/node/native-notifications.cjs
+  s_34784ef01680f9::t_478b3cb3778727 4,12,17-25,71-74
+clients/gui/scripts/host-quit.test.cjs
+  s_34784ef01680f9::t_d4e64198449e95 1133-1162
+core/host/src/native_desktop.rs
+  s_34784ef01680f9::t_d96c23b10782e0 117-149
+core/host/src/workbench_cutover/tests.rs
+  s_34784ef01680f9::t_15934b158a64df 957-1067
+docs/api/host.en.md
+  s_34784ef01680f9::t_eb2520e316c7df 241-244
+docs/api/host.md
+  s_34784ef01680f9::t_ddb5036dd8cbf0 241-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "29fef0d7bcb217c95e5dbeecbffbd8f9fc981573",
+  "prompts": {},
+  "sessions": {
+    "s_34784ef01680f9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b203-1437-76a0-bd3b-b1a9e23227d2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5fc01b616e1162": 3,
+    "t_6c65dd59fe4e9e": 3,
+    "t_9be90245c85678": 1,
+    "t_c1a8dfa22c4920": 3,
+    "t_f278a603ef2a7f": 2
+  }
+}

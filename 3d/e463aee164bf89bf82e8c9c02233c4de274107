@@ -1,0 +1,136 @@
+docs/api/host.en.md
+  s_49b8d4e2436c46::t_69cc936865d7ee 162-165
+clients/gui/scripts/gui-terminal-connection-smoke.mjs
+  s_49b8d4e2436c46::t_54afd3d51d3832 456-458
+  s_49b8d4e2436c46::t_9fbaf84e841a06 119-132,208-209,449-455,459-463
+clients/nsh/tests/SideChat.test.tsx
+  s_49b8d4e2436c46::t_c2a75cd3caa759 3682-3719
+  s_49b8d4e2436c46::t_8523e124ae7f77 3646-3681
+core/host/src/manage_service.rs
+  s_49b8d4e2436c46::t_295c3ef12b823e 1105-1108,1111-1122,1127-1139,1180-1182,3256-3262,3472-3481,3496,3498,3502
+  s_49b8d4e2436c46::t_52760fca55abc3 3482-3495,3497,3499-3501
+clients/nsh/app-shell/AppShell.tsx
+  s_49b8d4e2436c46::t_98315952439519 384-385
+  s_49b8d4e2436c46::t_087cdd37ca3c45 373,378-383,386-391,1451,1454-1456,1462-1465,1467-1478
+  s_49b8d4e2436c46::t_1599f6a3ffdbcf 1926-1931,1989
+  s_49b8d4e2436c46::t_8523e124ae7f77 1002-1009,1050
+  s_49b8d4e2436c46::t_3edfbc48a8043c 1466,1988,1990
+scripts/tests/test_host_protocol_schema.py
+  s_49b8d4e2436c46::t_13fec4b230a6b3 216-218
+core/host/src/gateway/browser.rs
+  s_49b8d4e2436c46::t_095221aae7c8b8 819,965
+clients/nsh/tests/Terminal.test.tsx
+  s_49b8d4e2436c46::t_c8ab51dd2ecabb 339-386,389-391,547,555,561-562
+  s_49b8d4e2436c46::t_c2a75cd3caa759 556
+  s_49b8d4e2436c46::t_672d7b3e2acdf9 387-388
+  s_49b8d4e2436c46::t_d1bd403f2fe252 536-546,548-554,557-560,563-572
+clients/nsh/features/terminal/session.ts
+  s_49b8d4e2436c46::t_98315952439519 182,204-224,234-236,257-258,314-321
+  s_49b8d4e2436c46::t_8523e124ae7f77 187-189,324-325
+  s_49b8d4e2436c46::t_c2a75cd3caa759 225-233,237-256
+docs/api/host.md
+  s_49b8d4e2436c46::t_69cc936865d7ee 162-165
+clients/nsh/verification/verify.sh
+  s_49b8d4e2436c46::t_2703ae9c6d6173 18-41,160
+clients/nsh/features/chat/types.ts
+  s_49b8d4e2436c46::t_6bf0200da2ff6b 20-21
+  s_49b8d4e2436c46::t_8523e124ae7f77 313
+  s_49b8d4e2436c46::t_98315952439519 312
+  s_49b8d4e2436c46::t_f28002a432a413 22
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_49b8d4e2436c46::t_16af6f985d70cb 71-73,84-86,104-105,113-118,124-128,142-145,147-151,159-162,167,234-238,240-257,259-267,278,280-281,286,288-292,297-304,306-308,310-311,314-333,335-350,352,354,356-359,369-386,389,391-393,398-408,410,415-431,433-438,444,448-467,493,511,546,554,573,609,613,632,637,639
+  s_49b8d4e2436c46::t_13fec4b230a6b3 65-70,74-83,87-103,106-112,129-139,141,146,152-158,166,214-217,334,351,366,394-397,411-414,472-481,525,531,534,638
+  s_49b8d4e2436c46::t_9cd521102ae4d9 140,268-273,276-277,279,282,284,287,293-296,305,309,360-365,367-368,388,390,432,468-471,482-492,494-510,512-524,526-530,532-533,535-545,547-553,555-572,574-608,610-612,614-631,633-636
+clients/nsh/transports/localHostTransport.ts
+  s_49b8d4e2436c46::t_b6cda8626c337d 999,1051,1826
+  s_49b8d4e2436c46::t_c3b2c792d2c441 441
+  s_49b8d4e2436c46::t_98315952439519 439,934,941-945,953,1000,1006-1008,1010,1012-1016,1047,1049
+  s_49b8d4e2436c46::t_8523e124ae7f77 460-464,469-470,987,1009,1011,1050,1822-1824
+  s_49b8d4e2436c46::t_13fec4b230a6b3 440,936
+  s_49b8d4e2436c46::t_0f0cf15de7bb72 1001-1002,1048,1825
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_49b8d4e2436c46::t_ba2760a2728de6 340,351-352
+  s_49b8d4e2436c46::t_16af6f985d70cb 341-343,345-350
+  s_49b8d4e2436c46::t_5e11b1a7f2b622 344
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_49b8d4e2436c46::t_13fec4b230a6b3 236
+  s_49b8d4e2436c46::t_16af6f985d70cb 59,67-70,117-119,132,142,150-171,176-177,220,234-235
+  s_49b8d4e2436c46::t_12bd90467cbc26 561
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_49b8d4e2436c46::t_d227314d80c496 55-56,82-83,116-117,223,225,227,288-293
+  s_49b8d4e2436c46::t_98315952439519 70-76
+  s_49b8d4e2436c46::t_4b27de6639cee6 294-295
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_49b8d4e2436c46::t_31e363bfb46afe 1162-1163,1199-1222
+core/host/src/local_terminal.rs
+  s_49b8d4e2436c46::t_295c3ef12b823e 222,489,494-496,595-598,637-643,645-658
+  s_49b8d4e2436c46::t_f49a8e06890cb9 207-212
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_49b8d4e2436c46::t_14ecfa374ad2d6 2,235
+clients/nsh/ext/areal-nsh-native/src/terminal.rs
+  s_49b8d4e2436c46::t_0bd3f1f9f37296 31-34,82,87-107,283,320,470-472,480-528
+clients/nsh/features/browser/BrowserPane.tsx
+  s_49b8d4e2436c46::t_df1bb22b6ffc67 68,108,201-203,206,615
+core/engine/src/desktop/processes/tests.rs
+  s_49b8d4e2436c46::t_0c3fd3c6e91d66 21,68-69,107-110,196,819-854
+core/host/src/bots.rs
+  s_49b8d4e2436c46::t_d435a25d7aef78 232-236,931,1051-1055
+core/host/src/browser_service/mod.rs
+  s_49b8d4e2436c46::t_4de32ba2b2ebf8 139,206-213,215-230,317-335,337,515-591
+core/host/src/server.rs
+  s_49b8d4e2436c46::t_f0ba3bc18c5dbc 1616-1619,1621-1624,4465,4474-4476
+core/host/src/server_tests.rs
+  s_49b8d4e2436c46::t_4a465f36fa593e 3625-3654
+core/host/src/workbench_submissions.rs
+  s_49b8d4e2436c46::t_1f8ec31e63f09e 720-721
+core/protocol/generated/host_protocol.rs
+  s_49b8d4e2436c46::t_d049fac544674f 2,10187-10200,10205-10220
+schemas/areal-host-protocol-v1.json
+  s_49b8d4e2436c46::t_c3cc7a3f647672 65-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3de463aee164bf89bf82e8c9c02233c4de274107",
+  "prompts": {},
+  "sessions": {
+    "s_49b8d4e2436c46": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2930d-8795-74d0-9a95-8151f5e72736",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_087cdd37ca3c45": 2,
+    "t_095221aae7c8b8": 2,
+    "t_12bd90467cbc26": 2,
+    "t_13fec4b230a6b3": 2,
+    "t_149ec024449027": 2,
+    "t_1599f6a3ffdbcf": 2,
+    "t_16af6f985d70cb": 2,
+    "t_2703ae9c6d6173": 2,
+    "t_295c3ef12b823e": 2,
+    "t_31e363bfb46afe": 2,
+    "t_3c5ff5634b15be": 2,
+    "t_459a5c9277c2a8": 2,
+    "t_54afd3d51d3832": 2,
+    "t_672d7b3e2acdf9": 2,
+    "t_69cc936865d7ee": 2,
+    "t_6bf0200da2ff6b": 2,
+    "t_707a77b7a347f6": 2,
+    "t_8523e124ae7f77": 2,
+    "t_88f53c217d1f05": 2,
+    "t_977c9edf7c28e7": 2,
+    "t_98315952439519": 2,
+    "t_ae3af83830d76f": 2,
+    "t_b6cda8626c337d": 2,
+    "t_ba2760a2728de6": 2,
+    "t_c2a75cd3caa759": 2,
+    "t_c3b2c792d2c441": 2,
+    "t_c8ab51dd2ecabb": 2,
+    "t_d227314d80c496": 2
+  }
+}

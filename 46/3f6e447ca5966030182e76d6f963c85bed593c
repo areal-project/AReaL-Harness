@@ -1,0 +1,72 @@
+clients/gui/oxlint-plugin-areal/index.ts
+  h_6273be3493c652 12,33
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  h_6273be3493c652 672-728
+clients/gui/oxlint-plugin-areal/rules/no-direct-vite-smoke-server.ts
+  h_6273be3493c652 1-143
+clients/gui/package.json
+  h_6273be3493c652 188
+clients/gui/renderer/src/messages/useReadingLayout.interleaving.test.ts
+  h_6273be3493c652 1-661
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  h_6273be3493c652 479,521,585,676
+clients/gui/renderer/src/messages/useReadingPosition.ts
+  h_6273be3493c652 675-688
+clients/gui/scripts/backend-status.test.mjs
+  h_6273be3493c652 5,12,15,34-35
+clients/gui/scripts/conversation-reading-fixture.mjs
+  h_6273be3493c652 82,222-223,369-379
+clients/gui/scripts/execution-artifact-ui-smoke.mjs
+  h_6273be3493c652 1-8,10-16,18-26,29,50-54,57-64,67-78,80-81,84-86,90-105,108-118,120-123,125-134,136-139,141-150,152,154-163,165-174,176-183,185-188,191,193,195-205,207-220,225,230-253
+clients/gui/scripts/execution-trace-ui-smoke.mjs
+  h_6273be3493c652 7,46
+clients/gui/scripts/provider-startup-recovery.mjs
+  h_6273be3493c652 5-6,44-45
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 3,13-18,24-42,104,150,217,290
+clients/gui/scripts/reading-long-active-turn-replay.test.mjs
+  h_6273be3493c652 1-795
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  h_6273be3493c652 3,18-30,202-203,205,346,352-355,508-512,633,639-642
+clients/gui/scripts/reading-rich-render-p3.test.mjs
+  h_6273be3493c652 3-4,10-12,49-67,72,115,179,595,759,870,1000
+clients/gui/scripts/reading-stream-p0.test.mjs
+  h_6273be3493c652 3,24-36,56-60,63,67,135,163,190,250
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  h_6273be3493c652 3,31-48,51,110,227,358,429,539,592,658,773,985,1066
+clients/gui/scripts/remote-network-settings.test.mjs
+  h_6273be3493c652 5,12,15,34-35,182-183,369-370
+clients/gui/scripts/resize-observer-smoke.mjs
+  h_6273be3493c652 4,51,53,55-57
+clients/gui/scripts/scheduled-workspace-ui-smoke.mjs
+  h_6273be3493c652 7,12-13
+clients/gui/scripts/support/vite-smoke-server.mjs
+  h_6273be3493c652 87-88,98,111-113,117,129
+clients/gui/scripts/test-manifest.json
+  h_6273be3493c652 511,520,523-536,543
+clients/gui/vite.config.mts
+  h_6273be3493c652 40-45
+docs/development/guardrails.en.md
+  h_6273be3493c652 18,26
+docs/development/guardrails.md
+  h_6273be3493c652 18,26
+scripts/ci-scope.py
+  h_6273be3493c652 197,208-216
+scripts/pre-review.py
+  h_6273be3493c652 8,68-78,121-125,195-219,270,278-283,285
+scripts/tests/test_ci_contracts.py
+  h_6273be3493c652 978-981,1001-1014
+scripts/tests/test_pre_review.py
+  h_6273be3493c652 3,5,37-39,97-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "463f6e447ca5966030182e76d6f963c85bed593c",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

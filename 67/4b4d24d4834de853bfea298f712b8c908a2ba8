@@ -1,0 +1,81 @@
+clients/nsh/patches/nsh-platform-macos-f82061a.patch
+  s_5cf6feb540fe68::t_b408bb3bc5a332 23-24
+  s_5cf6feb540fe68::t_7231a99c13f551 1-4,7-9,13-20,25-37
+  s_5cf6feb540fe68::t_b1bb77e79ec023 5,11,21
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_5cf6feb540fe68::t_2ff5b9642a707f 295
+  s_5cf6feb540fe68::t_3f138b72245a98 20-25,278
+clients/nsh/nsh-toolchain.json
+  s_5cf6feb540fe68::t_8e374dd072cd40 1-16,18-19
+  s_5cf6feb540fe68::t_8e2912d5227082 17
+docs/development/guardrails.md
+  s_5cf6feb540fe68::t_855d326bf7c7f0 9
+clients/nsh/README.md
+  s_5cf6feb540fe68::t_855d326bf7c7f0 3,7,11-12,24,62
+clients/nsh/scripts/test_nsh_toolchain.py
+  s_5cf6feb540fe68::t_6069fff9cdad53 3,55-56,61
+  s_5cf6feb540fe68::t_855d326bf7c7f0 2,20-54,57-58
+  s_5cf6feb540fe68::t_27bc04fee69f30 1,4-19,59-60,62-71
+.github/workflows/nsh.yml
+  s_5cf6feb540fe68::t_855d326bf7c7f0 30
+  s_5cf6feb540fe68::t_0a5a8d56181242 44-45,72,74,89,107,113-114,117
+docs/development/guardrails.en.md
+  s_5cf6feb540fe68::t_855d326bf7c7f0 9
+clients/nsh/scripts/verify_graph.py
+  s_5cf6feb540fe68::t_855d326bf7c7f0 2-129
+  s_5cf6feb540fe68::t_56fbf6c92210d0 1,130-138
+clients/nsh/verification/cold-start.py
+  s_5cf6feb540fe68::t_6069fff9cdad53 20,75
+  s_5cf6feb540fe68::t_8f209454178045 1
+clients/nsh/scripts/nsh_toolchain.py
+  s_5cf6feb540fe68::t_0a5a8d56181242 145-146
+  s_5cf6feb540fe68::t_6069fff9cdad53 35-39
+  s_5cf6feb540fe68::t_855d326bf7c7f0 2-23,55-141,147-180
+  s_5cf6feb540fe68::t_2a56f248fb8da2 1,24-34,40-54,142-144,181-182
+clients/nsh/scripts/smoke.sh
+  s_5cf6feb540fe68::t_0a5a8d56181242 2,57-59,62,65
+clients/nsh/verification/verify.sh
+  s_5cf6feb540fe68::t_0a5a8d56181242 12-13,25,37
+clients/nsh/nsh.json
+  s_5cf6feb540fe68::t_0a5a8d56181242 10-11
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_5cf6feb540fe68::t_c27fbd842d9a48 1244,1271,1300,2084,2086
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_5cf6feb540fe68::t_62ebaf97b6aa99 12,15
+clients/nsh/nsh.lock
+  s_5cf6feb540fe68::t_a5f1a2defea269 37
+clients/nsh/scripts/nsh-cargo
+  s_5cf6feb540fe68::t_0822b046b89cee 29-31
+clients/nsh/scripts/nsh.sh
+  s_5cf6feb540fe68::t_154a73e94c4665 4
+clients/nsh/verification/Cargo.lock
+  s_5cf6feb540fe68::t_468b8428837e3e 2246,2273,2312,2349,2373,2411,2424,2438,2452,2965,2967,2975,2977,2988,2990,3003,3005,3062,3064,4048,4050
+clients/nsh/verification/Cargo.toml
+  s_5cf6feb540fe68::t_44e148007cc6b4 11-13,19-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "674b4d24d4834de853bfea298f712b8c908a2ba8",
+  "prompts": {},
+  "sessions": {
+    "s_5cf6feb540fe68": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28ce7-fecd-71d0-8955-fae0b9417031",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a5a8d56181242": 3,
+    "t_2ff5b9642a707f": 3,
+    "t_6069fff9cdad53": 3,
+    "t_7231a99c13f551": 1,
+    "t_855d326bf7c7f0": 3,
+    "t_8e374dd072cd40": 3,
+    "t_90781f0b40a44d": 2,
+    "t_b408bb3bc5a332": 3
+  }
+}

@@ -1,0 +1,39 @@
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.css
+  s_9f0a92131f8d20::t_a13794d489bda3 107-110
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.css
+  s_9f0a92131f8d20::t_2e4f5f352fbf4a 3
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_b8a8b38e36b234::t_481a54312eca46 3,143,145,162
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_9f0a92131f8d20::t_081e7d898cfb67 234
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_9f0a92131f8d20::t_460926fb6c9e86 5,90-91,103-104,113-124,126-150,152-157,339,361-377
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_9f0a92131f8d20::t_b0f191f10e1f5e 79,92,96-116,118-119,121,125-126,199,202-207,380-393,405
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_9f0a92131f8d20::t_041c56ee2daed1 157-159,175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "555cb48ac181146eb3018a8fa6601b1b6dcb128c",
+  "prompts": {},
+  "sessions": {
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "arena/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

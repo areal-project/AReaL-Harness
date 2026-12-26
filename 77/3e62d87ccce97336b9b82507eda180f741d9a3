@@ -1,0 +1,107 @@
+clients/gui/renderer/src/settings/plugin-center/PluginResourceLists.tsx
+  s_e13eb5587508d1::t_60b3d959965e30 83-87
+  s_e13eb5587508d1::t_863b93e4cbbc77 1,24,35-36,77-82,88-92,111,125-136
+  s_e13eb5587508d1::t_2ce8b08efc438c 124,137
+docs/guides/plugins.md
+  s_e13eb5587508d1::t_a7e566c343a6e9 41
+clients/gui/packages/workbench/client/desktop-contract/plugin-store.ts
+  s_e13eb5587508d1::t_84c2ca054eca9e 79-81
+  s_e13eb5587508d1::t_c54f4f96069ab1 82
+  s_e13eb5587508d1::t_8cacf10aa6a477 75,83-90
+  s_e13eb5587508d1::t_90ce3523e8e0e8 76-78
+clients/gui/renderer/src/desktop-services.ts
+  s_e13eb5587508d1::t_c54f4f96069ab1 97
+clients/gui/scripts/interaction-smoke.mjs
+  s_e13eb5587508d1::t_af9e6f86257ccb 866-870,874,877-878,886,1151
+  s_e13eb5587508d1::t_4627559e33db51 142-146,1154-1155
+  s_e13eb5587508d1::t_1aa368eebea2a6 1153,1156-1159
+  s_e13eb5587508d1::t_d82968298c0a99 631,639-653,660
+  s_e13eb5587508d1::t_2ed426163880cd 917-918
+  s_e13eb5587508d1::t_c3d6da70cf4c7c 873,875-876,901-902,904-916,919-922,934,1005-1007,1012,1165
+  s_e13eb5587508d1::t_b8095551661345 6,1150
+  s_e13eb5587508d1::t_9d5eb61975e0ea 619-623,625-630,659,959,964,969,1097,1107
+  s_e13eb5587508d1::t_d9fb2ad3c6e9f9 735,1122-1128,1130-1143,1266
+  s_e13eb5587508d1::t_c518a01cc25909 849,872,1110,1144-1149,1161
+  s_e13eb5587508d1::t_a854a0c8db5bac 624,632-638,871,947,974,1045,1108-1109,1129,1152,1162-1164,1166-1167,1172-1173
+clients/gui/renderer/src/settings/plugin-center/PluginSourceDialogs.tsx
+  s_e13eb5587508d1::t_863b93e4cbbc77 38,177-181
+clients/gui/renderer/src/settings/plugin-center/PluginCatalogList.tsx
+  s_e13eb5587508d1::t_863b93e4cbbc77 52,214
+clients/gui/renderer/src/settings/plugin-center/usePluginSession.ts
+  s_e13eb5587508d1::t_863b93e4cbbc77 179-182,260
+clients/gui/packages/workbench/client/desktop-contract/transport.ts
+  s_e13eb5587508d1::t_8cacf10aa6a477 84
+clients/gui/renderer/src/i18n/messages/plugins.ts
+  s_e13eb5587508d1::t_863b93e4cbbc77 542-545
+clients/gui/scripts/plugin-store-reader.test.cjs
+  s_e13eb5587508d1::t_78da6b7852c3ea 37-59
+clients/gui/renderer/src/services.ts
+  s_e13eb5587508d1::t_c54f4f96069ab1 59
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_e13eb5587508d1::t_8cacf10aa6a477 293,295-297
+  s_e13eb5587508d1::t_c54f4f96069ab1 8,294
+docs/guides/plugins.en.md
+  s_e13eb5587508d1::t_a7e566c343a6e9 41
+clients/gui/renderer/src/settings/usePluginSubmission.ts
+  s_e13eb5587508d1::t_8cacf10aa6a477 3,5-7
+  s_e13eb5587508d1::t_a65a20cfc9a10e 85-94,106
+  s_e13eb5587508d1::t_c54f4f96069ab1 4,84
+  s_e13eb5587508d1::t_863b93e4cbbc77 56,82,133
+clients/gui/renderer/src/settings/plugin-center/usePluginOperations.tsx
+  s_e13eb5587508d1::t_863b93e4cbbc77 46,74,104-110
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_e13eb5587508d1::t_863b93e4cbbc77 102,105,130,144,155,353
+clients/gui/renderer/src/settings/plugin-center/usePluginCatalog.ts
+  s_e13eb5587508d1::t_a7e566c343a6e9 11,23,88,91,93,101-102,105-106,108,116,118
+clients/gui/scripts/plugin-detail-ui-smoke.mjs
+  s_e13eb5587508d1::t_92441e684a382e 123-127,132-135,137-138,143,158-160,198-199
+  s_e13eb5587508d1::t_e5c09db58d1593 93,189,197,346-348
+  s_e13eb5587508d1::t_d6a753b5b97eef 40-44,122,128-131,136,144-157,161-169,171-172,174,176-177,180-182,184-186,352
+  s_e13eb5587508d1::t_656ee9894734a5 139-142,170,173,175,178-179,183
+clients/gui/renderer/src/settings/pluginTypes.ts
+  s_e13eb5587508d1::t_863b93e4cbbc77 23-25
+clients/gui/scripts/test-manifest.json
+  s_e13eb5587508d1::t_a6b4f0eaee04be 317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "773e62d87ccce97336b9b82507eda180f741d9a3",
+  "prompts": {},
+  "sessions": {
+    "s_e13eb5587508d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b7f-d540-7663-9368-b9f34228c317",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f88d71758191a": 11,
+    "t_1aa368eebea2a6": 11,
+    "t_2ed426163880cd": 11,
+    "t_4627559e33db51": 11,
+    "t_60b3d959965e30": 11,
+    "t_78da6b7852c3ea": 11,
+    "t_84c2ca054eca9e": 11,
+    "t_863b93e4cbbc77": 11,
+    "t_8cacf10aa6a477": 11,
+    "t_92441e684a382e": 11,
+    "t_9acf7d946167f1": 11,
+    "t_9d5eb61975e0ea": 11,
+    "t_a65a20cfc9a10e": 11,
+    "t_a7e566c343a6e9": 11,
+    "t_af9e6f86257ccb": 11,
+    "t_b8095551661345": 11,
+    "t_c3d6da70cf4c7c": 11,
+    "t_c518a01cc25909": 11,
+    "t_c54f4f96069ab1": 11,
+    "t_d6a753b5b97eef": 11,
+    "t_d82968298c0a99": 11,
+    "t_d9fb2ad3c6e9f9": 11,
+    "t_e5c09db58d1593": 11,
+    "t_ead4a2305d8ef0": 11
+  }
+}

@@ -1,0 +1,118 @@
+clients/nsh/features/surfaces/WorkspaceSlot.tsx
+  s_75dd9190aad136::t_316b2eec996abe 1,388
+clients/nsh/tests/DefaultIdleProbe.tsx
+  s_75dd9190aad136::t_75456a3de5b2a6 21
+  s_75dd9190aad136::t_073c990abba2d4 1-2,22-23
+clients/nsh/ui-kit/Workbench.tsx
+  s_75dd9190aad136::t_eb73bd57525819 2,9,56-57,59-69,71-72,74-75,80-81,93-94
+  s_75dd9190aad136::t_6d09b6f0451de0 70,73
+clients/nsh/transports/localHostTransport.ts
+  s_75dd9190aad136::t_316b2eec996abe 1397
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_75dd9190aad136::t_316b2eec996abe 517,563
+clients/nsh/ext/areal-nsh-native/src/auth/workbench.rs
+  s_75dd9190aad136::t_d6756e65c0bf14 107-118,120-140,142-144
+  s_75dd9190aad136::t_b35231075ada14 1-106,119,141,145-146
+clients/nsh/tests/ModeA.test.tsx
+  s_75dd9190aad136::t_073c990abba2d4 1,3425-3455
+  s_75dd9190aad136::t_4daa0a93cffa55 3456-3457
+clients/nsh/app-shell/AppShell.tsx
+  s_b29d297f2a5d6d::t_3b69f11f3a7a94 2997
+  s_75dd9190aad136::t_316b2eec996abe 412,427,639,643,759-761,764-765,839-843,980,1399,1401,1433,1466,1475,1617,1644,1694,1696,1725,1766,1832,2315,2373,3254
+  s_75dd9190aad136::t_8fe6a10dec06e2 762-763,767-790,3045
+  s_75dd9190aad136::t_26dbc5c100131e 17
+  s_75dd9190aad136::t_f5a4a95470a4e5 2996
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_75dd9190aad136::t_b35231075ada14 3,256,268-280
+clients/nsh/tests/Chat.test.tsx
+  s_75dd9190aad136::t_1cdb1711b85d4b 739-740
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_75dd9190aad136::t_1cdb1711b85d4b 1-42
+clients/nsh/features/browser/BrowserPane.tsx
+  s_75dd9190aad136::t_316b2eec996abe 1,1027
+clients/nsh/tests/ChatStreamUI.test.tsx
+  s_75dd9190aad136::t_1cdb1711b85d4b 167,170-171,181-182,261,274,277-278,367-368
+clients/nsh/features/chat/AttachmentPreview.tsx
+  s_75dd9190aad136::t_316b2eec996abe 163
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_75dd9190aad136::t_316b2eec996abe 1,1220
+clients/nsh/features/chat/ChatFeature.tsx
+  s_75dd9190aad136::t_1cdb1711b85d4b 808,810-811
+  s_75dd9190aad136::t_316b2eec996abe 390,395,413
+clients/nsh/features/chat/TurnFileSummaryCard.tsx
+  s_75dd9190aad136::t_316b2eec996abe 99
+clients/nsh/features/settings/pages/DiagnosticsAndSnapshotsPages.tsx
+  s_75dd9190aad136::t_8fe6a10dec06e2 213
+clients/nsh/tests/ComposerLifecycleProbe.tsx
+  s_75dd9190aad136::t_073c990abba2d4 60-63
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_75dd9190aad136::t_b35231075ada14 155-162
+clients/nsh/verification/dual_app_lifecycle.py
+  s_75dd9190aad136::t_b77e24439b8cc9 905-908,910-913,935
+  s_75dd9190aad136::t_8fe6a10dec06e2 875-904,909,914-934,936-947,956,969-971,978,1799-1802
+clients/nsh/features/chat/ComposerControls.tsx
+  s_75dd9190aad136::t_316b2eec996abe 469,501,1559
+clients/nsh/features/diff/Review.tsx
+  s_75dd9190aad136::t_316b2eec996abe 1,362
+clients/nsh/tests/Standalone.test.tsx
+  s_75dd9190aad136::t_3aadc00df405f1 31,34
+  s_75dd9190aad136::t_1cdb1711b85d4b 56-64,67-69,76-77
+  s_75dd9190aad136::t_073c990abba2d4 1-30,32-33,35-55
+  s_75dd9190aad136::t_778386fc523c66 65-66,70-75
+clients/nsh/scripts/logic-tests.txt
+  s_75dd9190aad136::t_073c990abba2d4 32
+clients/nsh/features/chat/CommandDetailsView.tsx
+  s_75dd9190aad136::t_316b2eec996abe 321
+clients/nsh/shared/i18n.ts
+  s_75dd9190aad136::t_8fe6a10dec06e2 7
+  s_75dd9190aad136::t_eb73bd57525819 1321-1324
+  s_75dd9190aad136::t_1cdb1711b85d4b 8-10,270-272,1312-1314
+  s_75dd9190aad136::t_316b2eec996abe 11-32,1295-1311,1315-1319,1325-1332
+clients/nsh/features/settings/pages/slice5aSupport.tsx
+  s_75dd9190aad136::t_eb73bd57525819 1,216
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_75dd9190aad136::t_316b2eec996abe 1,163,565
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_75dd9190aad136::t_8fe6a10dec06e2 925,933-938,2162
+  s_75dd9190aad136::t_316b2eec996abe 1,921-924,926-932,939-940,1627,2064
+clients/nsh/features/chat/TurnActivityLine.tsx
+  s_75dd9190aad136::t_316b2eec996abe 205
+  s_75dd9190aad136::t_1cdb1711b85d4b 209,224
+clients/nsh/features/chat/Transcript.tsx
+  s_75dd9190aad136::t_316b2eec996abe 1335
+clients/nsh/features/chat/DecisionCards.tsx
+  s_75dd9190aad136::t_316b2eec996abe 348,415
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6fbbe19544d1876e8930577515dbc5fde80324bd",
+  "prompts": {},
+  "sessions": {
+    "s_75dd9190aad136": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ba3-552b-7a73-bcb5-ba042676863a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b29d297f2a5d6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2991f-fabf-7263-ab75-5cd3a28f8f21",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_073c990abba2d4": 4,
+    "t_1cdb1711b85d4b": 4,
+    "t_316b2eec996abe": 4,
+    "t_8fe6a10dec06e2": 4,
+    "t_b35231075ada14": 4,
+    "t_b77e24439b8cc9": 4,
+    "t_eb73bd57525819": 4
+  }
+}

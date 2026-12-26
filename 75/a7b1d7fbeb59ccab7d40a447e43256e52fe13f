@@ -1,0 +1,123 @@
+clients/gui/renderer/src/AttachmentResources.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,30,95-96
+  s_d587fa1f3dacd0::t_b80e0e6ff165b8 76-89,91-94,97
+clients/gui/renderer/src/ComposerAttachments.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,4,180
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 3,880,882-883,885
+clients/gui/packages/ui/src/components/copy-button/copy-button.tsx
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-7,9-11,13-19,21,23,25-26,28-34
+  s_d587fa1f3dacd0::t_14d89e3297beaf 8,12,20,22,24,27
+clients/gui/packages/ui/src/components/file-trigger/file-trigger.tsx
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-12,14,16-23,25-28
+  s_d587fa1f3dacd0::t_fe7d4f8a95ed75 13,15,24
+clients/gui/packages/ui/src/components/slider/slider.tsx
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-14,16-24,26-28,30-39
+  s_d587fa1f3dacd0::t_e48b4d05807291 15,25,29
+clients/gui/renderer/src/WorkgroupsPane.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 4-5,71,698,700-701,705,707
+clients/gui/packages/ui/src/components/radio-group/radio-group.tsx
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-9,15-19,21-22,28,30-32,34-36
+  s_d587fa1f3dacd0::t_436fbf7108e35a 10-14,20,23-27,29,33
+clients/gui/renderer/src/BrowserKeyboardElementPicker.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1-2,19,21,79,81-82,88,90,93,95-96,101,103
+clients/gui/renderer/src/settings/ModelEditor.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1
+  s_d587fa1f3dacd0::t_70c01864a9cded 257-270
+clients/gui/renderer/src/settings/RemoteGrantReview.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 2,68,71-72,83,87,89,107-145,151,155
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 4,389,392,394
+clients/gui/packages/ui/src/components/checkbox/checkbox.tsx
+  s_d587fa1f3dacd0::t_70c01864a9cded 6,8-10,18-22,24-34
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-5,7,12-17,23,35-37
+  s_d587fa1f3dacd0::t_2a3eb85242a2f0 11
+clients/gui/packages/ui/src/components/checkbox/checkbox.md
+  s_d587fa1f3dacd0::t_70c01864a9cded 22
+  s_d587fa1f3dacd0::t_ef437c1b171813 1-21,23-28
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,1021,1027,1029
+clients/gui/packages/ui/src/lib/delayed-visibility.ts
+  s_d587fa1f3dacd0::t_c80542791cfd68 52-61
+clients/gui/renderer/src/settings/MobileAdvancedNetwork.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,210,212,422,424,558,560,566,568,639,641,647,649,701,703
+clients/gui/renderer/src/RelatedSideChats.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,3,23,137-139,141
+clients/gui/renderer/src/AgentsPane.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,628,630,632
+clients/gui/packages/ui/src/components/progress/progress.tsx
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-6,8,10-16
+  s_d587fa1f3dacd0::t_9480058c51be71 7,9
+clients/gui/renderer/src/composer/ComposerDock.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,64
+clients/gui/renderer/src/BrowserRegionAnnotation.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,386,390-391
+clients/gui/renderer/src/WorkgroupPlanEditor.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,389,392-394,399,401-402,411,415,417,434,436-437
+clients/gui/renderer/src/settings/PluginHookSettings.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,337,340-342,349,352-353
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,168
+clients/gui/renderer/src/settings/RelayServicePanel.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 2,114,116
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,145,252,255,258-261,264,266-268,273,276,280-282,285,288,588,591,611-612,620-622,624-625,628-629,631
+  s_d587fa1f3dacd0::t_3d8d52c1b3609d 262-263,265,271-272,274-275,277,623,630,632
+clients/gui/packages/ui/src/components/number-input/number-input.tsx
+  s_d587fa1f3dacd0::t_c80542791cfd68 1-6,8-30,32-42
+  s_d587fa1f3dacd0::t_bbc274a31a4d0c 7,31
+clients/gui/renderer/src/UnknownToolInspection.tsx
+  s_d587fa1f3dacd0::t_433c522fe4a87b 1,192,194
+clients/gui/design-system/document-inventory.json
+  s_d587fa1f3dacd0::t_02963623f90d38 227-231,252-256,282-286,307-311,317-326,342-346
+clients/gui/design-system/inventory.md
+  s_d587fa1f3dacd0::t_51b153f3259130 13-19
+clients/gui/design-system/registry.json
+  s_d587fa1f3dacd0::t_4d5a8d98030609 79-121
+clients/gui/design-system/verified-components.json
+  s_d587fa1f3dacd0::t_01084498a18cb8 5-53
+clients/gui/packages/ui/src/components/copy-button/copy-button.md
+  s_d587fa1f3dacd0::t_62cc6c3f671892 1-28
+clients/gui/packages/ui/src/components/file-trigger/file-trigger.md
+  s_d587fa1f3dacd0::t_2695f7865a5e41 1-28
+clients/gui/packages/ui/src/components/number-input/number-input.md
+  s_d587fa1f3dacd0::t_3c278b9ff4a3c8 1-28
+clients/gui/packages/ui/src/components/progress/progress.md
+  s_d587fa1f3dacd0::t_10837c4b289e7a 1-28
+clients/gui/packages/ui/src/components/radio-group/radio-group.md
+  s_d587fa1f3dacd0::t_827639654a1f17 1-28
+clients/gui/packages/ui/src/components/slider/slider.md
+  s_d587fa1f3dacd0::t_476fac3b3a05b1 1-28
+clients/gui/packages/ui/src/index.ts
+  s_d587fa1f3dacd0::t_418b5965e0e649 1-7
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_d587fa1f3dacd0::t_a617bb3ed76c24 159-166,242,250-277
+clients/gui/renderer/src/prompt-editor/ComposerSurface.css
+  s_d587fa1f3dacd0::t_65120bffa7258a 74
+clients/gui/scripts/design-system-library.mjs
+  s_d587fa1f3dacd0::t_dba2e04191ff0e 1-2,12-18,24,267
+clients/gui/scripts/model-selection-smoke.mjs
+  s_d587fa1f3dacd0::t_04f1d299e6285a 111,127,248-249,363-368,792-795,797-803,810,812-818,2871-2877
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "75a7b1d7fbeb59ccab7d40a447e43256e52fe13f",
+  "prompts": {},
+  "sessions": {
+    "s_d587fa1f3dacd0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283fc-eb10-7d63-9955-0673beebf936",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_433c522fe4a87b": 1,
+    "t_70c01864a9cded": 1,
+    "t_9f045b93915497": 1,
+    "t_c80542791cfd68": 1
+  }
+}

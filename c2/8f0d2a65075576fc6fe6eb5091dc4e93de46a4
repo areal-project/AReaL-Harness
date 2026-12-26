@@ -1,0 +1,122 @@
+core/protocol/generated/host_protocol.rs
+  s_d771354d971135::t_77ccbcd569af2b 2,12325-12326,12421-12601
+core/host/src/server_tests.rs
+  s_d771354d971135::t_552044c66eba4d 3725-3726,3732-3735,3737-3750,3752-3847
+  s_d771354d971135::t_3e0ef446770a23 3701-3724,3727-3731,3736,3751,3848-3867
+clients/gui/scripts/test-manifest.json
+  s_d771354d971135::t_9c6d07cccf89fa 1285
+core/host/src/migration/setup.rs
+  s_d771354d971135::t_552044c66eba4d 393-398,404-410,416-420
+  s_d771354d971135::t_9557b5fbe7ab91 1-76,78-80,82-91,93-151,153,155-159,161-171,173-185,187-209,211-227,229-247,249-261,264,267-278,288-304,306-329,331-337,340,342-346,348-367,369-392,399-401,403,412,424-433,435-438,440-441,443-444,446-447,449-459
+  s_d771354d971135::t_172821c7c0987f 421,423,460-473,475-478,481-489,491,497-499,501-507,509-516,518-538,540-543,545-548,550-551,553,555-557,559,561,563,565-568,570-573
+  s_d771354d971135::t_5779e3a7a30104 77,81,92,152,154,160,172,186,210,228,248,262-263,265-266,279-287,305,330,338-339,341,347,368,402,411,413-415,422,434,439,442,445,448,474,479-480,490,492-496,500,508,517,539,544,549,552,554,558,560,562,564,569,574-576
+core/host/src/migration/bindings.rs
+  s_d771354d971135::t_172821c7c0987f 13,31,46,52-53,87-92,94,110-113,115,119-120
+  s_d771354d971135::t_88d86662ac009e 93,114,116-118
+core/config/src/models.rs
+  s_d771354d971135::t_d1828763984f6d 582-598,676-680,682-691,693-696,698,700-714
+  s_d771354d971135::t_393ef966e82c7d 681,692,697,699
+core/host/src/workbench_route_tests.rs
+  s_d771354d971135::t_728b3b67faa8f9 1595-1603
+core/host/src/migration.rs
+  s_d771354d971135::t_ff7eaf6914ce54 23-24
+  s_d771354d971135::t_d518c5b2e7dde3 2017-2028
+core/host/src/vault.rs
+  s_d771354d971135::t_ff7eaf6914ce54 249-251,253-258,261-262,264-267,289-294,296
+  s_d771354d971135::t_2f8ee4b8541ce2 248,268-288,295,297-301
+  s_d771354d971135::t_ee89a345f15cbb 252,259-260,263
+clients/cli/src/acp/setup.rs
+  s_d771354d971135::t_552044c66eba4d 57,63-67,69-71,73-77
+  s_d771354d971135::t_e3ff32a5338601 1,3,15-46,87-97,99-100,102-104,106-107,109-113,117-123,125-169
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_d771354d971135::t_77ccbcd569af2b 2,357,359-365,1077-1078
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_d771354d971135::t_9c6d07cccf89fa 14-15,22,29,31-32,106-112,116-124,138,185-187,189-192,244,272
+  s_d771354d971135::t_76f5bace56c406 113-115,188
+core/host/src/credential_io.rs
+  s_d771354d971135::t_ff7eaf6914ce54 854,895-899
+clients/gui/scripts/support/provider-setup.mjs
+  s_d771354d971135::t_9c6d07cccf89fa 1-28,30-36,39-63,66-67,73-80,82-103,105,107-115,117-119,121-137,139-143,145-149,152-159,165-167,169,171-183,186-207
+  s_d771354d971135::t_a392bc02c9efb2 29,37-38,64-65,68-72,81,104,106,116,120,138,144,150-151,160-164,168,170,184-185
+docs/adr/0018-detached-host-and-unified-vault.en.md
+  s_d771354d971135::t_1c04ff025012ac 1-39
+schemas/areal-host-protocol-v1.json
+  s_d771354d971135::t_fefb884803adf5 1589,12811-12816,13001-13006,63340,63456-63695,64188-64197
+core/host/src/lib.rs
+  s_d771354d971135::t_ff7eaf6914ce54 32
+core/host/src/server.rs
+  s_d771354d971135::t_ff7eaf6914ce54 738,740-745,747-748
+  s_d771354d971135::t_172821c7c0987f 3677,3679-3686,3692-3701,3704-3707,3709-3711,3713,3759-3769,3771,3773,3962
+  s_d771354d971135::t_77ccbcd569af2b 490-492,1470-1493
+  s_d771354d971135::t_a1f2e257b99ee0 732-737,746,3678,3702-3703,3708,3712,3772
+core/host/src/vault_reset.rs
+  s_d771354d971135::t_ff7eaf6914ce54 29,203
+core/host/src/model_application.rs
+  s_d771354d971135::t_552044c66eba4d 157-161
+  s_d771354d971135::t_9c983c48dd5ed6 130,145,147,150,154,156,162-166,184,186,290-297
+docs/adr/0018-detached-host-and-unified-vault.md
+  s_d771354d971135::t_1c04ff025012ac 1-39
+AGENTS.md
+  s_d771354d971135::t_c0d22a98212be1 23
+clients/cli/src/acp/mod.rs
+  s_d771354d971135::t_2f4698fad095a5 45-48,50-51
+clients/cli/src/main.rs
+  s_d771354d971135::t_33dccbcf5bdd88 45,252
+clients/cli/tests/acp_conformance.rs
+  s_d771354d971135::t_ee41383136f124 229-240
+core/AGENTS.md
+  s_d771354d971135::t_e3cac83425d925 4
+core/host/src/client.rs
+  s_d771354d971135::t_3661ad03b97d73 179-184,204-215,227-276
+core/host/src/gateway/models.rs
+  s_d771354d971135::t_6bbdad71a55922 248-254,712-713
+core/host/src/manage_service.rs
+  s_d771354d971135::t_f3858f6aadf303 727-729
+core/host/src/migration/setup/tests.rs
+  s_d771354d971135::t_b5b16c154e0ba4 1-316
+core/host/src/provider_catalog.rs
+  s_d771354d971135::t_e32273885bcd5b 51,86-90,441-445
+core/host/src/provider_config.rs
+  s_d771354d971135::t_18f615be8c1a78 295-307
+core/host/src/provider_probe.rs
+  s_d771354d971135::t_94be38dd168225 115-138,233-237
+core/host/src/workbench_utility.rs
+  s_d771354d971135::t_37d0d2c9e1463d 57-58,139-147,152,157-166
+docs/api/host.en.md
+  s_d771354d971135::t_a9572c63bf53b5 443-450
+docs/api/host.md
+  s_d771354d971135::t_5b988c19a1c9b1 443-450
+docs/guides/cli-tui.en.md
+  s_d771354d971135::t_43544a023dab83 245-260
+docs/guides/cli-tui.md
+  s_d771354d971135::t_9910d3b6ee7138 245-260
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "c28f0d2a65075576fc6fe6eb5091dc4e93de46a4",
+  "prompts": {},
+  "sessions": {
+    "s_d771354d971135": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e31-233e-7520-86b8-71ceb0a735aa",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_172821c7c0987f": 1,
+    "t_1c04ff025012ac": 1,
+    "t_2f8ee4b8541ce2": 1,
+    "t_552044c66eba4d": 1,
+    "t_728b3b67faa8f9": 1,
+    "t_77ccbcd569af2b": 1,
+    "t_9557b5fbe7ab91": 1,
+    "t_9c6d07cccf89fa": 1,
+    "t_d1828763984f6d": 1,
+    "t_fefb884803adf5": 1,
+    "t_ff7eaf6914ce54": 1
+  }
+}

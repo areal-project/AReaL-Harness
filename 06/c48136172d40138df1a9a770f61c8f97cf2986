@@ -1,0 +1,93 @@
+core/host/src/lifecycle/admission.rs
+  s_e7dc5158deeb7a::t_da3d146b917dcd 94-101,108-127,130-131,149,155,157-160,165,167-168,171-184
+  s_e7dc5158deeb7a::t_588da80095cc94 166,169-170
+core/host/src/lifecycle/anchor.rs
+  s_e7dc5158deeb7a::t_da3d146b917dcd 4-5,125-130,158-162,181,206,210,235-241,243-260,262-266,268-271,274-280,282-285
+  s_e7dc5158deeb7a::t_c28d2490410130 242,261,267,272-273,281
+scripts/tests/test_check_architecture.py
+  s_e7dc5158deeb7a::t_90836525e93d9c 84,90
+  s_7b1de669483f64::t_f3fcf2adac1a01 78,81-82,105,115
+  s_e7dc5158deeb7a::t_adecaebfd330a8 75-77,79-80,83,85-89,91-104,106-114,116-118
+clients/cli/tests/host_lifecycle.rs
+  s_7b1de669483f64::t_c32d2d4fac24f9 17-32,40-44,52-53,218,229-230,234-240,247-255,257
+  s_7b1de669483f64::t_d1a52a0a94ec23 45,241-246
+  s_7b1de669483f64::t_5022a484e1798d 256
+docs/api/local-service.en.md
+  s_7b1de669483f64::t_d1a52a0a94ec23 175
+docs/api/local-service.md
+  s_7b1de669483f64::t_d1a52a0a94ec23 175
+scripts/check-architecture.py
+  s_e7dc5158deeb7a::t_90836525e93d9c 241-253,279-280,286,319,344-349
+  s_7b1de669483f64::t_b1010332d5cafc 182,208-227,229-235,289,293-297
+  s_e7dc5158deeb7a::t_3f1226b0a8f99c 237-240,254-278,281-285,287-288,290-292,298,304,307,311,315,318,320-343,350,356,365-369
+  s_e7dc5158deeb7a::t_e65213d952be83 300-301,303
+  s_7b1de669483f64::t_92c78932770211 236,299,302,305-306
+clients/cli/src/host.rs
+  s_e7dc5158deeb7a::t_da3d146b917dcd 218-220,511,537
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_7b1de669483f64::t_acbb012d26af68 2759,2893-2920
+  s_e7dc5158deeb7a::t_da7e496a3cffc4 2827,2836,2842,2858,2860,2889-2890,2923,2930-2995
+  s_7b1de669483f64::t_d5fd8a07ae7efc 2751-2758,2760-2826,2828-2835,2837-2841,2843-2857,2859,2861-2888,2891-2892,2921-2922,2924-2929
+core/local-service/src/storage.rs
+  s_e7dc5158deeb7a::t_da3d146b917dcd 243-245
+  s_e7dc5158deeb7a::t_b15516b366791a 242,246-247
+clients/gui/app/src/core/service-client.cjs
+  s_e7dc5158deeb7a::t_de1950711f2123 556-559,913,951,1188-1189,1224-1241,1243,1250,1374
+clients/gui/packages/client/src/node/host-client.ts
+  s_e7dc5158deeb7a::t_d37b0e88df13c3 707-708
+core/host/src/lifecycle/mod.rs
+  s_e7dc5158deeb7a::t_1e0dfdfe7d09b5 11,39,130,136-137,157-170,172-179,181,186-188,254,301-307,391,397,401-405,407-421,427-442,449-452,519-521,528-529,540-541,545,553-570,582,585-587,599-634,652-656,666-670
+core/host/src/lifecycle/receipt.rs
+  s_e7dc5158deeb7a::t_09978360abbe10 15,183,188-197,216-228
+core/host/src/lifecycle/tests.rs
+  s_e7dc5158deeb7a::t_4dfb454c77c30b 89-90,98,107-123,145-325
+docs/api/host.en.md
+  s_e7dc5158deeb7a::t_bd8198000fb312 534-536
+docs/api/host.md
+  s_e7dc5158deeb7a::t_f33d88d995761c 534-536
+docs/design/backend-lifecycle.en.md
+  s_e7dc5158deeb7a::t_664ac54334b035 43-45
+docs/design/backend-lifecycle.md
+  s_e7dc5158deeb7a::t_36f9529260eaa2 43-45
+docs/development/guardrails.en.md
+  s_e7dc5158deeb7a::t_d447e5fbc74151 43
+docs/development/guardrails.md
+  s_e7dc5158deeb7a::t_96ac62aaff45b2 43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "06c48136172d40138df1a9a770f61c8f97cf2986",
+  "prompts": {},
+  "sessions": {
+    "s_7b1de669483f64": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a4b2-4d39-7083-91d8-6ad097ad34f6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_e7dc5158deeb7a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a35f-04a9-7362-ba27-89ec538b4ef4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3f1226b0a8f99c": 3,
+    "t_90836525e93d9c": 3,
+    "t_acbb012d26af68": 2,
+    "t_adecaebfd330a8": 3,
+    "t_b1010332d5cafc": 2,
+    "t_c32d2d4fac24f9": 2,
+    "t_d1a52a0a94ec23": 2,
+    "t_da3d146b917dcd": 3,
+    "t_da7e496a3cffc4": 3,
+    "t_e65213d952be83": 3,
+    "t_f3fcf2adac1a01": 2
+  }
+}

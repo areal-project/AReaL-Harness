@@ -1,0 +1,24 @@
+runtime/daemon/tests/transport.rs
+  s_541368026f25aa::t_5388bd4a82bf5d 8
+runtime/daemon/tests/cleanup_fd.rs
+  s_541368026f25aa::t_5388bd4a82bf5d 1-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "73186e141be96cda0551e276f4952bf007f8809d",
+  "prompts": {},
+  "sessions": {
+    "s_541368026f25aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a322-9ee4-7dc0-a67b-fcb2a7661edc",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5388bd4a82bf5d": 3
+  }
+}

@@ -1,0 +1,25 @@
+clients/cli/tests/config.rs
+  s_df3846b25548fd::t_cbbb55d9fad498 581-590
+scripts/credential-diagnostics-smoke.mjs
+  s_df3846b25548fd::t_7e2336090132ec 95-100,111-112,114,121-125,130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "a5f4bf02f08888259941356ae9b31b4e739c0a63",
+  "prompts": {},
+  "sessions": {
+    "s_df3846b25548fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d28-1e1b-76b1-8d5d-ec366a3fe438",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7e2336090132ec": 1,
+    "t_cbbb55d9fad498": 1
+  }
+}

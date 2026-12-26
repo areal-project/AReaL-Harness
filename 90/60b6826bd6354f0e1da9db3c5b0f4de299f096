@@ -1,0 +1,104 @@
+clients/gui/scripts/update.test.cjs
+  s_fd7309cc3b639a::t_87d8874a25448f 612,640,646-649,651,654,656,667,670-671,682-683,698,710,713-714,727-771
+  s_fd7309cc3b639a::t_778fa6e2396f14 610-611,613-639,641-645,650,652-653,655,657-666,668-669,672-681,684-697,699-709,711-712,715-726
+clients/gui/app/src/core/window-controller.ts
+  s_fd7309cc3b639a::t_9369448b7887a0 299,303
+clients/gui/app/src/core/service-config.cjs
+  s_fd7309cc3b639a::t_8e094538b9eeb9 27-44,46-48,53,65,99
+  s_fd7309cc3b639a::t_abba0db1746798 45
+clients/gui/scripts/space-bootstrap.test.cjs
+  s_fd7309cc3b639a::t_1e18de4ca1d848 209-215,217-219
+  s_fd7309cc3b639a::t_2803792a727ec6 216,220-277
+clients/gui/app/src/core/native-host-transport.ts
+  s_fd7309cc3b639a::t_55774e74530ba3 327,329
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_fd7309cc3b639a::t_55774e74530ba3 2654,2664-2678
+  s_fd7309cc3b639a::t_1e18de4ca1d848 2617-2651,2655-2656,2659-2660,2663
+  s_fd7309cc3b639a::t_65cd5806aa283a 2652-2653,2657-2658,2661-2662
+clients/gui/app/src/core/quit-coordinator.ts
+  s_fd7309cc3b639a::t_9369448b7887a0 68
+  s_fd7309cc3b639a::t_fc2a2393f7f07b 1,64-65,95-96,178-184,186-187,219,344-352,359-362,364-372,384-388,406,439,489-490,493,517-519,534,583-584,587-588,598-600
+  s_fd7309cc3b639a::t_d8c3f6a453f90c 74,353-358,417,421-423,425-433,436,449-454,468-471,481,494
+  s_fd7309cc3b639a::t_58e2ef5ffaa6a9 363,373-374,424,440,491-492,585-586,616
+clients/gui/app/src/core/space-bootstrap.cjs
+  s_fd7309cc3b639a::t_8e094538b9eeb9 40,53,85-89,91-98,144-150,162-163,215
+clients/gui/scripts/host-quit.test.cjs
+  s_fd7309cc3b639a::t_32c6603e1f0b30 81,99,113,939-962,964-1007,1009-1024,1055-1056,1064,1066-1067,1073
+  s_fd7309cc3b639a::t_d8c3f6a453f90c 160,174-175,1025-1052,1075
+  s_fd7309cc3b639a::t_606bf62783c9cd 152,963,1008,1053-1054,1057-1063,1065,1068-1072,1074
+clients/gui/app/src/core/quit-deadline.ts
+  s_fd7309cc3b639a::t_fc2a2393f7f07b 1-59,61-72
+  s_fd7309cc3b639a::t_b617dd94289398 60
+clients/gui/app/src/ipc/window-close.ts
+  s_fd7309cc3b639a::t_9369448b7887a0 8,23-29,46,58
+clients/gui/app/src/core/service-client.cjs
+  s_fd7309cc3b639a::t_55774e74530ba3 1789
+  s_fd7309cc3b639a::t_d8c3f6a453f90c 5,40-42,44,47-48,50-57,1047-1054,1057,1059-1062,1067-1089,1091-1093,1095-1104,1107-1109,1779,1785-1786
+  s_fd7309cc3b639a::t_9346a436c1fb80 43,45-46,49,1056,1058,1063-1066,1090,1094
+clients/gui/app/src/update/package-users.cjs
+  s_fd7309cc3b639a::t_20aedd3857bd83 16-23,25-35,38,81-96,99-104,106-114,116,157,166,222,233,248-255,258,287
+  s_fd7309cc3b639a::t_13f6724668f546 105,115,256-257
+clients/gui/app/src/core/repair-mode.ts
+  s_fd7309cc3b639a::t_8e094538b9eeb9 2-42,44-45,47-49,51-71,73-76,79,91,93-94,102-103,113,118,125,131,133-138,140-152,154,156-157
+  s_fd7309cc3b639a::t_87d8874a25448f 1,77-78,80-90,92,95-101,105-108,153,155
+  s_fd7309cc3b639a::t_8d1ff12b4bdd01 43,46,50,72,104,109-112,114-117,119-124,126-130,132,139
+clients/gui/scripts/build-snapshots.mjs
+  s_fd7309cc3b639a::t_8e094538b9eeb9 67
+docs/development/browser-testing.en.md
+  s_fd7309cc3b639a::t_1788dcd1f84c3c 32
+clients/gui/app/src/core/main.cjs
+  s_fd7309cc3b639a::t_8e094538b9eeb9 103,478-490,522,535
+  s_fd7309cc3b639a::t_d8c3f6a453f90c 578,585,606,621
+  s_fd7309cc3b639a::t_9369448b7887a0 207
+docs/development/browser-testing.md
+  s_fd7309cc3b639a::t_1788dcd1f84c3c 32
+clients/gui/scripts/package-users.test.cjs
+  s_fd7309cc3b639a::t_20aedd3857bd83 87-88,97-105,107,119-123,128,137-138,147-154,156,166,177,188-194,196-197,257-274
+  s_fd7309cc3b639a::t_027e72c7b773e0 106,155,195
+clients/gui/README.en.md
+  s_fd7309cc3b639a::t_358c902aa2b22c 72
+clients/gui/README.md
+  s_fd7309cc3b639a::t_c09271297e3b6e 70
+clients/gui/app/src/update/controller.cjs
+  s_fd7309cc3b639a::t_120d8c1eb87e08 9,19,166-168,170-171,212-214
+clients/gui/app/src/update/electron.cjs
+  s_fd7309cc3b639a::t_fb35fc7c35605f 54
+clients/gui/scripts/system-proxy.test.mjs
+  s_fd7309cc3b639a::t_a6626de2454293 244,289,297-299,308,332
+docs/design/backend-lifecycle.en.md
+  s_fd7309cc3b639a::t_efa8e3ed41408c 42-45
+docs/design/backend-lifecycle.md
+  s_fd7309cc3b639a::t_ee096805ba3ad9 42-45
+docs/development/guardrails.en.md
+  s_fd7309cc3b639a::t_765495399b406b 44
+docs/development/guardrails.md
+  s_fd7309cc3b639a::t_650a3d38bbcde9 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "9060b6826bd6354f0e1da9db3c5b0f4de299f096",
+  "prompts": {},
+  "sessions": {
+    "s_fd7309cc3b639a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a32c-8518-7773-9d3c-1f9316adad7a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1788dcd1f84c3c": 1,
+    "t_1e18de4ca1d848": 1,
+    "t_20aedd3857bd83": 1,
+    "t_32c6603e1f0b30": 1,
+    "t_55774e74530ba3": 1,
+    "t_87d8874a25448f": 1,
+    "t_8e094538b9eeb9": 1,
+    "t_9369448b7887a0": 1,
+    "t_d8c3f6a453f90c": 1,
+    "t_fc2a2393f7f07b": 1
+  }
+}

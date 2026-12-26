@@ -1,0 +1,34 @@
+Makefile
+  s_70929aaac1fb17::t_5a99d90b6962b0 374
+docs/development/testing.md
+  s_70929aaac1fb17::t_16594d075c3f99 58,526
+scripts/tests/test_ci_contracts.py
+  s_70929aaac1fb17::t_972bb14d3848df 5473
+docs/development/testing.en.md
+  s_70929aaac1fb17::t_64d7942c27f083 60,509
+scripts/suites/packaged-workgroup.suite.mjs
+  s_70929aaac1fb17::t_7f0cfffc70b884 7-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b38cef5aeb9a0e919020f0d1f9068b8f527103a6",
+  "prompts": {},
+  "sessions": {
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16594d075c3f99": 5,
+    "t_5a99d90b6962b0": 5,
+    "t_64d7942c27f083": 5,
+    "t_7f0cfffc70b884": 5,
+    "t_972bb14d3848df": 5
+  }
+}

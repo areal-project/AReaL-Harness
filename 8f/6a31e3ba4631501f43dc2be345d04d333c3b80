@@ -1,0 +1,945 @@
+clients/gui/packages/ui-web/src/components/input/input.md
+  s_12962af839d372::t_d75cc962154295 1-38
+clients/gui/packages/harness-ui/src/settings/settings-dialog/settings-dialog.tsx
+  s_12962af839d372::t_d75cc962154295 1-3,5-99
+  s_12962af839d372::t_3a9e32b3eb0f73 4
+clients/gui/packages/ui-web/src/components/radio-group/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-15
+clients/gui/packages/ui-web/src/components/switch/switch.tsx
+  s_12962af839d372::t_eab73686fcab36 28
+  s_12962af839d372::t_a0807624036e01 24
+  s_12962af839d372::t_ef4aabaab4509c 17-19
+  s_12962af839d372::t_d75cc962154295 1-16,20,22-23,25-27,29-35
+  s_12962af839d372::t_a78b6fe5993d4f 21
+clients/gui/packages/harness-ui/src/settings/settings-section/settings-section.md
+  s_12962af839d372::t_d75cc962154295 1-31
+clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.tsx
+  s_12962af839d372::t_d75cc962154295 1-87
+clients/gui/packages/ui-web/src/components/empty-state/empty-state.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-36
+clients/gui/packages/ui-web/src/components/tooltip/tooltip.test.ts
+  s_12962af839d372::t_d75cc962154295 1-98
+clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.tsx
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/ui-web/src/components/dialog/variants.css
+  s_12962af839d372::t_a0807624036e01 7,13,22,25,31
+  s_12962af839d372::t_eab73686fcab36 1-6,8-12,14-21,23-24,26-30,32-45
+clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-135
+clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/ui-web/src/components/badge/badge.tsx
+  s_12962af839d372::t_d75cc962154295 1-36
+clients/gui/packages/ui-web/src/lib/keyboard-shortcuts.ts
+  s_12962af839d372::t_d75cc962154295 1-2,4,6-8,10-13,15
+  s_12962af839d372::t_a4054b1f00a5ed 3
+  s_12962af839d372::t_5c79dce2d3c06e 5
+  s_12962af839d372::t_228967e34711d1 9
+  s_12962af839d372::t_276002527343d8 14
+clients/gui/packages/ui-web/src/components/spinner/spinner.md
+  s_12962af839d372::t_d75cc962154295 1-38
+clients/gui/packages/harness-ui/src/lib/conversation-content.ts
+  s_12962af839d372::t_d75cc962154295 1-235
+clients/gui/packages/harness-ui/scripts/build-css.mjs
+  s_12962af839d372::t_d75cc962154295 1-3,5
+  s_12962af839d372::t_79197ffac8dd17 4
+clients/gui/packages/ui-web/src/index.ts
+  s_12962af839d372::t_d75cc962154295 1-135,137-138
+  s_12962af839d372::t_31367511ed326e 136
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.md
+  s_12962af839d372::t_d75cc962154295 1-54
+clients/gui/packages/ui-web/src/components/control-hint-tooltip/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-30
+clients/gui/packages/harness-ui/src/conversation/task-context/task-context.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-44
+clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.css
+  s_12962af839d372::t_d75cc962154295 1-240
+clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md
+  s_12962af839d372::t_d75cc962154295 1-52
+clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.css
+  s_12962af839d372::t_d75cc962154295 1-159
+clients/gui/packages/harness-ui/src/index.ts
+  s_12962af839d372::t_d75cc962154295 1-17
+clients/gui/packages/ui-web/src/components/progress/progress.tsx
+  s_12962af839d372::t_eab73686fcab36 11-12
+  s_12962af839d372::t_d75cc962154295 1-10,13-16
+clients/gui/packages/ui-web/src/components/kbd/kbd.css
+  s_12962af839d372::t_d75cc962154295 1-36
+clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.tsx
+  s_12962af839d372::t_d75cc962154295 1-33,35-54
+  s_12962af839d372::t_eab73686fcab36 34
+clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md
+  s_12962af839d372::t_d75cc962154295 1-41
+clients/gui/packages/ui-web/src/components/tooltip/tooltip.md
+  s_12962af839d372::t_d75cc962154295 1-44
+clients/gui/packages/harness-ui/src/conversation/markdown-surface/markdown-surface.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/workbench.css
+  s_12962af839d372::t_d75cc962154295 1-8
+  s_12962af839d372::t_58faffbc85dc36 9-20
+clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.css
+  s_12962af839d372::t_d75cc962154295 1-127
+clients/gui/packages/ui-web/src/components/dialog/dialog.tsx
+  s_12962af839d372::t_d75cc962154295 1-13,15,17-19,21-26,28-46,48-84,86,88,91,96-109,111-115,117-128,130-148,150-169,171-185,187-206
+  s_12962af839d372::t_eab73686fcab36 47,90,92-93,110,129,149,170
+  s_12962af839d372::t_a0807624036e01 85,87,94-95,116
+  s_12962af839d372::t_029a0ff3a8213e 14
+  s_12962af839d372::t_c7bc5ed33f59f1 16
+  s_12962af839d372::t_49e3719794a1e2 20
+  s_12962af839d372::t_4cecb6403608ae 27
+  s_12962af839d372::t_de1f9bd93425a3 89
+  s_12962af839d372::t_ab49f570557e50 186
+clients/gui/packages/ui-web/src/components/dropdown-menu/dropdown-menu.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.md
+  s_12962af839d372::t_d75cc962154295 1-30
+clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.tsx
+  s_12962af839d372::t_d75cc962154295 1-91
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.css
+  s_12962af839d372::t_d75cc962154295 1-69
+clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.tsx
+  s_12962af839d372::t_d75cc962154295 1-116
+clients/gui/packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-35
+clients/gui/packages/ui-web/src/components/button/button.tsx
+  s_12962af839d372::t_a0807624036e01 54-57,59-60
+  s_12962af839d372::t_ef4aabaab4509c 11,97-99
+  s_12962af839d372::t_eab73686fcab36 14-28,33-36,46-47,49-52
+  s_12962af839d372::t_d75cc962154295 1-10,12-13,29,43-45,48,53,58,61-63,73,75-96,100-126
+  s_12962af839d372::t_82e860ac608f68 30-32
+  s_12962af839d372::t_a3294b11c7565f 37-42
+  s_12962af839d372::t_b9597f3a668a06 64-66,70-72
+  s_12962af839d372::t_6c474747147907 74
+clients/gui/packages/ui-web/src/components/checkbox/checkbox.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.css
+  s_12962af839d372::t_d75cc962154295 1-18
+clients/gui/packages/ui-web/src/components/kbd/kbd.tsx
+  s_12962af839d372::t_d75cc962154295 1-21
+clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-22
+clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md
+  s_12962af839d372::t_d75cc962154295 1-39
+clients/gui/packages/ui-web/src/components/action-button/action-button.tsx
+  s_12962af839d372::t_d75cc962154295 1-30,32-37,39-40,42-46
+  s_12962af839d372::t_eab73686fcab36 31,38,41
+clients/gui/packages/ui-web/src/lib/observe-resize.test.ts
+  s_12962af839d372::t_d75cc962154295 1-93
+clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.css
+  s_12962af839d372::t_d75cc962154295 1-98
+clients/gui/packages/ui-web/src/components/file-trigger/file-trigger.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md
+  s_12962af839d372::t_d75cc962154295 1-60
+clients/gui/packages/ui-web/src/components/notification-toast/notification-toast.css
+  s_12962af839d372::t_d75cc962154295 1-95
+clients/gui/packages/ui-web/src/icons.tsx
+  s_12962af839d372::t_d75cc962154295 1-4,6-20,22-26,28-33,35-39,41-46,48-52,54-55,57,59-64,66-69,71-76,78-81,83-103,105-109,111-118,120-123,125-136,138-141,143-148,150
+  s_12962af839d372::t_fcc3002f46db5f 5
+  s_12962af839d372::t_5c36789b98b32d 21
+  s_12962af839d372::t_d8ccd2156fa618 27
+  s_12962af839d372::t_cbe405136e7025 34
+  s_12962af839d372::t_8505b89f96b1ab 40
+  s_12962af839d372::t_a6527149a87a21 47
+  s_12962af839d372::t_5bd2a7bdaca0fc 53
+  s_12962af839d372::t_37495d7472702e 56
+  s_12962af839d372::t_9ecb266c225265 58
+  s_12962af839d372::t_ea0094a1d40743 65
+  s_12962af839d372::t_045921bab4a6c8 70
+  s_12962af839d372::t_65946a2fb36a6a 77
+  s_12962af839d372::t_51ec94d5c475c6 82
+  s_12962af839d372::t_da2aadc57b7898 104
+  s_12962af839d372::t_90aa278518429d 110
+  s_12962af839d372::t_8a17466de4a482 119
+  s_12962af839d372::t_fc16514f9e75e4 124
+  s_12962af839d372::t_dfb7179e7bd3d7 137
+  s_12962af839d372::t_a939e7be7cf019 142
+  s_12962af839d372::t_7525a6d91de1e5 149
+clients/gui/packages/ui-web/src/lib/delayed-visibility.ts
+  s_12962af839d372::t_d75cc962154295 1-12,14-41
+  s_12962af839d372::t_215943648a491a 13
+clients/gui/packages/ui-web/src/materials.css
+  s_12962af839d372::t_d75cc962154295 1-14
+clients/gui/packages/ui-web/src/reset.css
+  s_12962af839d372::t_eab73686fcab36 1-13
+clients/gui/packages/harness-ui/src/conversation/task-context/task-context.css
+  s_12962af839d372::t_d75cc962154295 1-187
+clients/gui/packages/harness-ui/src/settings/settings-select/settings-select.css
+  s_12962af839d372::t_d75cc962154295 1-17
+clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.tsx
+  s_12962af839d372::t_d75cc962154295 1-43
+clients/gui/packages/ui-web/src/lib/utils.ts
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.css
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.tsx
+  s_12962af839d372::t_d75cc962154295 1-56
+clients/gui/packages/harness-ui/src/conversation/thinking-status/thinking-status.tsx
+  s_12962af839d372::t_d75cc962154295 1-52
+clients/gui/packages/harness-ui/src/compositions.ts
+  s_12962af839d372::t_d75cc962154295 1-135
+clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.tsx
+  s_12962af839d372::t_d75cc962154295 1-37
+clients/gui/packages/ui-web/src/components/disclosure/disclosure.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-21
+clients/gui/packages/ui-web/src/components/disclosure/disclosure.css
+  s_12962af839d372::t_d75cc962154295 1-70
+clients/gui/packages/ui-web/src/components/radio-group/radio-group.tsx
+  s_12962af839d372::t_d75cc962154295 1-21,24-27,34-39
+  s_12962af839d372::t_eab73686fcab36 22-23,28-33
+clients/gui/packages/harness-ui/src/lib/math-text.ts
+  s_12962af839d372::t_d75cc962154295 1-286
+clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.css
+  s_12962af839d372::t_d75cc962154295 1-24
+clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-31
+clients/gui/packages/ui-web/src/components/callout/callout.css
+  s_12962af839d372::t_d75cc962154295 1-57
+clients/gui/packages/ui-web/src/components/spinner/spinner.tsx
+  s_12962af839d372::t_eab73686fcab36 13
+  s_12962af839d372::t_d75cc962154295 1-12,14-19
+clients/gui/packages/ui-web/src/components/input-group/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-42
+clients/gui/packages/ui-web/src/components/notification-toast/notification-toast.tsx
+  s_12962af839d372::t_d75cc962154295 1-78
+clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.tsx
+  s_12962af839d372::t_d75cc962154295 1-21
+clients/gui/packages/ui-web/src/components/checkbox/checkbox.tsx
+  s_12962af839d372::t_d75cc962154295 1-18,20-21,24,26,28-34
+  s_12962af839d372::t_eab73686fcab36 19,22-23,25,27
+clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.css
+  s_12962af839d372::t_d75cc962154295 1-272
+clients/gui/packages/ui-web/src/components/progress/progress.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.tsx
+  s_12962af839d372::t_eab73686fcab36 56,58,60,68-70,72,77,83,94,99
+  s_12962af839d372::t_d75cc962154295 1-55,57,59,61-67,71,73-76,78-82,84-93,95-98,100-246,249,251,253-255
+  s_12962af839d372::t_9d0b964bb94bb5 247-248
+  s_12962af839d372::t_b5153cd7309e3e 250
+  s_12962af839d372::t_4209db3ac797ca 252
+clients/gui/packages/harness-ui/src/activity-icons.tsx
+  s_12962af839d372::t_d75cc962154295 1-176
+clients/gui/packages/harness-ui/src/workbench/bots-workspace/bots-workspace.css
+  s_12962af839d372::t_d75cc962154295 1-3103
+clients/gui/packages/harness-ui/src/conversation/native-content/native-content.tsx
+  s_12962af839d372::t_d75cc962154295 1-4,6-14,16-20,22-26,28,30-44,46-51,53-55,58-64,67,69-72,74,77-80,82-84,86-88,90,92,94,96-98,101,103-106,108,110,112-113,115-117,119-124,126-130,132,134
+  s_12962af839d372::t_cf2d1793586fdc 5
+  s_12962af839d372::t_8c393e1a5f8fc5 15
+  s_12962af839d372::t_2a5f6efb0df2e5 21
+  s_12962af839d372::t_72e2e6d0a5c2a5 27
+  s_12962af839d372::t_597995eb0d1999 29
+  s_12962af839d372::t_25d3f8596e231f 45
+  s_12962af839d372::t_0d68f3105753d4 52
+  s_12962af839d372::t_91f7adddf4f92c 56-57
+  s_12962af839d372::t_71cf99a996776b 65-66
+  s_12962af839d372::t_deea9a52772919 68
+  s_12962af839d372::t_bd8ae467dac94b 73
+  s_12962af839d372::t_9c5d1ca836f5ad 75-76
+  s_12962af839d372::t_0add0624416382 81
+  s_12962af839d372::t_040886d2ee2da8 85
+  s_12962af839d372::t_f6858e4f2f92f7 89
+  s_12962af839d372::t_a02d759174ad90 91
+  s_12962af839d372::t_f5212d4bf9cd2b 93
+  s_12962af839d372::t_ca77b52992452f 95
+  s_12962af839d372::t_63a0ef1aa55260 99-100
+  s_12962af839d372::t_d73dc9f93ca3a7 102
+  s_12962af839d372::t_b58a446149dca6 107
+  s_12962af839d372::t_4cf23096ecaaba 109
+  s_12962af839d372::t_82aab6fd64afbd 111
+  s_12962af839d372::t_be46462bf5aa99 114
+  s_12962af839d372::t_7447b919cd6451 118
+  s_12962af839d372::t_59f95560af63e3 125
+  s_12962af839d372::t_6a2e1d40f2f0df 131
+  s_12962af839d372::t_3cedf9910e230c 133
+clients/gui/packages/ui-web/src/components/slider/slider.tsx
+  s_12962af839d372::t_d75cc962154295 1-18,20-23,25-26,29-42,44-48
+  s_12962af839d372::t_eab73686fcab36 24,27-28,43
+  s_12962af839d372::t_1858be740f9979 19
+clients/gui/packages/ui-web/src/components/tooltip/tooltip.tsx
+  s_12962af839d372::t_d75cc962154295 2,4-130,132-136,138-163,166-170
+  s_12962af839d372::t_eab73686fcab36 131,137,164-165
+  s_12962af839d372::t_a9e9e6b1e4ba81 1,3
+clients/gui/packages/ui-web/src/components/action-button/action-button.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/settings.css
+  s_12962af839d372::t_d75cc962154295 1-5
+clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.test.ts
+  s_12962af839d372::t_d75cc962154295 1-68
+clients/gui/packages/ui-web/src/components/callout/callout.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-20
+clients/gui/packages/ui-web/src/components/context-menu/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-18
+clients/gui/packages/harness-ui/src/settings/settings-dialog/settings-dialog.css
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/slider/slider.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/harness-ui/src/settings/settings-search-input/settings-search-input.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/conversation/question-card/question-card.tsx
+  s_12962af839d372::t_d75cc962154295 1-117
+clients/gui/packages/harness-ui/src/lib/conversation-utils.ts
+  s_12962af839d372::t_d75cc962154295 1-15
+clients/gui/packages/harness-ui/src/workbench/side-pane-launcher/side-pane-launcher.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/lib/code-preview-preferences.ts
+  s_12962af839d372::t_d75cc962154295 1-48
+clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md
+  s_12962af839d372::t_d75cc962154295 1-34
+clients/gui/packages/ui-web/src/components/input/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-33
+clients/gui/packages/ui-web/src/components/sheet/sheet.tsx
+  s_12962af839d372::t_eab73686fcab36 78
+  s_12962af839d372::t_d75cc962154295 1-12,14,16-77,79-127,129-134,136-159
+  s_12962af839d372::t_180ece8523051e 13
+  s_12962af839d372::t_b8b322e1365e6b 15
+  s_12962af839d372::t_dbc3871322e71b 128
+  s_12962af839d372::t_ff8b2200ede8a5 135
+clients/gui/packages/ui-web/src/theme.ts
+  s_12962af839d372::t_d75cc962154295 1-10
+clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.tsx
+  s_12962af839d372::t_d75cc962154295 1-43
+clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.tsx
+  s_12962af839d372::t_d75cc962154295 1-104
+clients/gui/packages/ui-web/src/components/sheet/sheet.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-45
+clients/gui/packages/ui-web/src/components/tabs/tabs.tsx
+  s_12962af839d372::t_d75cc962154295 1-17,21,23-27,29-30,34-36,38,40-49,53-65,71-82,84-89
+  s_12962af839d372::t_ef4aabaab4509c 18-20,22,50-52
+  s_12962af839d372::t_67a98570eef382 28
+  s_12962af839d372::t_eab73686fcab36 31-32,66-70,83
+  s_12962af839d372::t_f7f5010c77505d 33
+  s_12962af839d372::t_4d63fb32e2f472 37
+  s_12962af839d372::t_97101603fb915c 39
+clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-29
+clients/gui/oxlint-plugin-areal/layout-roles.ts
+  s_12962af839d372::t_a9e9e6b1e4ba81 21
+  s_12962af839d372::t_e3bf39423f3621 22-25
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/browser.css
+  s_12962af839d372::t_d75cc962154295 1-269
+clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.tsx
+  s_12962af839d372::t_d75cc962154295 1-9,11-20,22-25,27-29,31,33-35,37,39
+  s_12962af839d372::t_76220a69aadee5 10
+  s_12962af839d372::t_b4ee4c4ab1326c 21
+  s_12962af839d372::t_4319b83972b5c4 26
+  s_12962af839d372::t_31b8e87e881fb7 30
+  s_12962af839d372::t_662b5b14c8db2e 32
+  s_12962af839d372::t_c9c8761c9ab8d3 36
+  s_12962af839d372::t_36259f4d57855e 38
+clients/gui/packages/ui-web/src/components/action-button/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-6
+clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.tsx
+  s_12962af839d372::t_d75cc962154295 1-14,16-30,32-37,39-42,45-55,57,59,61,63,65,67-68,70,72-75,77-79,81,83-84,86
+  s_12962af839d372::t_6ef314379b4814 15
+  s_12962af839d372::t_e19e35e9a99c51 31
+  s_12962af839d372::t_c7fa1a0a4e001b 38
+  s_12962af839d372::t_71bcfbb8f403b2 43-44
+  s_12962af839d372::t_e399fce3b3a79f 56
+  s_12962af839d372::t_30f21083f17686 58
+  s_12962af839d372::t_d4b26a98db04fd 60
+  s_12962af839d372::t_f8515891784864 62
+  s_12962af839d372::t_68dbb3cad6d625 64
+  s_12962af839d372::t_59b331f7b410d0 66
+  s_12962af839d372::t_5bb1db2f0460b6 69
+  s_12962af839d372::t_f791f00fba77a9 71
+  s_12962af839d372::t_7703638ba6d9f2 76
+  s_12962af839d372::t_f0a5d700588620 80
+  s_12962af839d372::t_da191e4a2f0593 82
+  s_12962af839d372::t_f9829029804562 85
+clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.tsx
+  s_12962af839d372::t_d75cc962154295 1-84
+clients/gui/packages/ui-web/src/components/feedback-notice/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-30
+clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.css
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/command/command.tsx
+  s_12962af839d372::t_ef4aabaab4509c 13,163-165,170
+  s_12962af839d372::t_d75cc962154295 1-12,14-28,30-51,54-70,77-79,81-83,85-95,97-112,114-129,131-144,146-162,166-169,171,173,177-181,183-191,193-208
+  s_12962af839d372::t_eab73686fcab36 52-53,71-75,84,145,172,174-176,182
+  s_12962af839d372::t_c73b12de86dac6 29
+  s_12962af839d372::t_625cac59e25d66 76
+  s_12962af839d372::t_1e730f64da4446 80
+  s_12962af839d372::t_aec861c6ffffff 96
+  s_12962af839d372::t_623575625b9a0a 113
+  s_12962af839d372::t_46182d0c9707e3 130
+  s_12962af839d372::t_e23c415c62d98e 192
+clients/gui/packages/harness-ui/src/conversation.css
+  s_12962af839d372::t_d75cc962154295 1-18
+clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.css
+  s_12962af839d372::t_d75cc962154295 1-106
+clients/gui/packages/ui-web/package.json
+  s_12962af839d372::t_d75cc962154295 1-72
+clients/gui/packages/ui-web/src/components/disclosure/disclosure.md
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.tsx
+  s_12962af839d372::t_d75cc962154295 1-74
+clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md
+  s_12962af839d372::t_d75cc962154295 1-48
+clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx
+  s_12962af839d372::t_d75cc962154295 1-20,22-1449
+  s_12962af839d372::t_716ebbdf211ad4 21
+clients/gui/packages/ui-web/src/components/skeleton/skeleton.tsx
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/harness-ui/src/conversation/message-attachments/message-attachments.tsx
+  s_12962af839d372::t_d75cc962154295 1-528
+clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/harness-ui/src/workbench/settings-navigation/settings-navigation.tsx
+  s_12962af839d372::t_d75cc962154295 1-198
+clients/gui/packages/ui-web/src/components/radio-group/radio-group.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-23
+clients/gui/packages/harness-ui/tsconfig.json
+  s_12962af839d372::t_d75cc962154295 1-16
+clients/gui/packages/harness-ui/src/lib/code-preview-settings.ts
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/ui-web/src/components/input/input.tsx
+  s_12962af839d372::t_eab73686fcab36 6,10-12,15-19,27-28
+  s_12962af839d372::t_d75cc962154295 1-5,7-9,13-14,20,24-26,29-32,34-40,42-83
+  s_12962af839d372::t_ce4a2039c0c9ba 21-23
+  s_12962af839d372::t_974d5dbed88d0a 33
+  s_12962af839d372::t_8822689b5ef4da 41
+clients/gui/packages/ui-web/src/components/dropdown-menu/dropdown-menu.tsx
+  s_12962af839d372::t_d75cc962154295 1-15,17-21,23-25,27-32,34-36,38-42,44-68,70-73,75-89,91-106,110-111,113-131,133-137,139-142,144-158,160-181,184-188,190-193,195-218,221,223,226-241,243-252,254-259,261-265,267-278,282,284-286,288-321
+  s_12962af839d372::t_eab73686fcab36 69,90,138,143,159,182-183,189,194,219-220,222,224-225,287
+  s_12962af839d372::t_ef4aabaab4509c 107-109,279-281
+  s_12962af839d372::t_8a0ce8cd387490 16
+  s_12962af839d372::t_ff9a381efbff4b 22
+  s_12962af839d372::t_4e86a0003b4faf 26
+  s_12962af839d372::t_e4b8f6042bc786 33
+  s_12962af839d372::t_c2a348ced1b4d2 37
+  s_12962af839d372::t_df3cf093c812d9 43
+  s_12962af839d372::t_abbb82e2090766 74
+  s_12962af839d372::t_e174b193064ebb 112
+  s_12962af839d372::t_adf40dc7452a1e 132
+  s_12962af839d372::t_027d50009355b9 242
+  s_12962af839d372::t_6b737502f61dfe 253
+  s_12962af839d372::t_947bdfd484a100 260
+  s_12962af839d372::t_6d10da1b9232ca 266
+  s_12962af839d372::t_211646fb6b1c2c 283
+clients/gui/packages/ui-web/src/components/textarea/textarea.tsx
+  s_12962af839d372::t_eab73686fcab36 22-23
+  s_12962af839d372::t_d75cc962154295 1-21,24-33
+clients/gui/packages/ui-web/src/components/context-menu/context-menu.tsx
+  s_12962af839d372::t_d75cc962154295 1-12,14,16-18,20-24,26-50,52-55,57-74,78-79,81-94,96-101,103-107,109-120,124,126-128,130-156
+  s_12962af839d372::t_eab73686fcab36 51,129
+  s_12962af839d372::t_ef4aabaab4509c 75-77,121-123
+  s_12962af839d372::t_5050f145271036 13
+  s_12962af839d372::t_bd9804e5a44497 15
+  s_12962af839d372::t_3161dd6b1c884f 19
+  s_12962af839d372::t_8d55d57153317d 25
+  s_12962af839d372::t_fa3612d3b20208 56
+  s_12962af839d372::t_48b0027288a5bb 80
+  s_12962af839d372::t_d7a71f182f1ce3 95
+  s_12962af839d372::t_e84f8badb2fd8b 102
+  s_12962af839d372::t_742c551cf68672 108
+  s_12962af839d372::t_5dbef142e42e41 125
+clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-23
+clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md
+  s_12962af839d372::t_d75cc962154295 1-54
+clients/gui/packages/ui-web/src/components/tabs/tabs.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/ui-web/src/components/select/select.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/card/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-21
+clients/gui/packages/ui-web/src/components/badge/badge.css
+  s_12962af839d372::t_d75cc962154295 1-49
+clients/gui/packages/ui-web/src/components/progress/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-6
+clients/gui/packages/ui-web/src/components/copy-button/copy-button.tsx
+  s_12962af839d372::t_d75cc962154295 1-37
+clients/gui/packages/harness-ui/src/conversation/command-details/command-details.css
+  s_12962af839d372::t_d75cc962154295 1-147
+clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-60
+clients/gui/packages/ui-web/src/components/popover/popover.tsx
+  s_12962af839d372::t_d75cc962154295 2,4-38,40-44,46,48,50,53-65,67-75,77-90,92-98
+  s_12962af839d372::t_eab73686fcab36 39,45,47,49,51-52,66,76,91
+  s_12962af839d372::t_a9e9e6b1e4ba81 1,3
+clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-52
+clients/gui/packages/harness-ui/src/components/diff-viewer/diff-viewer.tsx
+  s_12962af839d372::t_d75cc962154295 1-243
+clients/gui/packages/ui-web/src/components/file-trigger/file-trigger.tsx
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md
+  s_12962af839d372::t_d75cc962154295 1-53
+clients/gui/packages/ui-web/src/components/switch/variants.css
+  s_12962af839d372::t_a0807624036e01 4
+  s_12962af839d372::t_eab73686fcab36 1-3,5-9
+clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.tsx
+  s_12962af839d372::t_d75cc962154295 1-81
+clients/gui/packages/ui-web/src/notifications.css
+  s_12962af839d372::t_d75cc962154295 1
+clients/gui/packages/ui-web/src/components/dialog/dialog.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-22,24-25,27-33,35-36,39-40
+  s_12962af839d372::t_eab73686fcab36 34,37-38
+  s_12962af839d372::t_2536845b33b2c8 23
+  s_12962af839d372::t_a6273e5eee08ff 26
+clients/gui/packages/ui-web/src/command.ts
+  s_12962af839d372::t_d75cc962154295 1-11
+clients/gui/packages/harness-ui/src/conversation/command-details/command-details.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-34
+clients/gui/packages/harness-ui/src/conversation/question-card/question-card.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-49
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-50
+clients/gui/packages/ui-web/src/components/command/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-63
+clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/ui-web/src/components/kbd/kbd.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-16
+clients/gui/packages/harness-ui/src/components/code-viewer/code-viewer.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/conversation/markdown-surface/markdown-surface.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-107
+clients/gui/packages/ui-web/src/components/skeleton/skeleton.md
+  s_12962af839d372::t_d75cc962154295 1-38
+clients/gui/packages/harness-ui/src/conversation/markdown-blockquote/markdown-blockquote.tsx
+  s_12962af839d372::t_d75cc962154295 1-22
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/panel-motion.ts
+  s_12962af839d372::t_d75cc962154295 1-145
+clients/gui/packages/ui-web/src/components/badge/badge.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-16
+clients/gui/packages/harness-ui/src/conversation/markdown-blockquote/markdown-blockquote.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/ui-web/src/components/skeleton/skeleton.css
+  s_12962af839d372::t_d75cc962154295 1-27
+clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-27
+clients/gui/packages/ui-web/src/components/empty-state/empty-state.md
+  s_12962af839d372::t_d75cc962154295 1-30
+clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.tsx
+  s_12962af839d372::t_d75cc962154295 1-227
+clients/gui/packages/harness-ui/src/conversation/markdown-surface/markdown-surface.tsx
+  s_12962af839d372::t_d75cc962154295 1-104
+clients/gui/packages/ui-web/src/components/copy-button/copy-button.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/ui-web/src/provider.tsx
+  s_12962af839d372::t_d75cc962154295 1-15,17-20,22-26,28-29,31-36
+  s_12962af839d372::t_c6b8f1e1282bb1 16
+  s_12962af839d372::t_592e8a7aeca83a 21
+  s_12962af839d372::t_f0293febd28c44 27
+  s_12962af839d372::t_b975c1e6ff1d77 30
+clients/gui/packages/harness-ui/src/settings/settings-section/settings-section.tsx
+  s_12962af839d372::t_d75cc962154295 1-31
+clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-22
+clients/gui/packages/ui-web/src/components/card/card.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-50
+clients/gui/packages/ui-web/tsconfig.json
+  s_12962af839d372::t_d75cc962154295 1-16
+clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.tsx
+  s_12962af839d372::t_d75cc962154295 1-73
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-425
+clients/gui/packages/ui-web/src/components/control-hint-tooltip/control-hint-tooltip.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/ui-web/src/components/switch/switch.md
+  s_12962af839d372::t_d75cc962154295 1-38
+clients/gui/packages/ui-web/scripts/build-css.mjs
+  s_12962af839d372::t_eab73686fcab36 1-12,15-17,33-36
+  s_12962af839d372::t_67a98570eef382 20-22,24-30,32
+  s_12962af839d372::t_636106ca01c721 13-14
+  s_12962af839d372::t_bbc8f40d17d206 18-19
+  s_12962af839d372::t_c3d73f4859efdd 23
+  s_12962af839d372::t_298525504271c7 31
+clients/gui/packages/harness-ui/src/conversation/question-card/question-card.css
+  s_12962af839d372::t_d75cc962154295 1-190
+clients/gui/packages/harness-ui/src/settings/settings-select/settings-select.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/conversation/native-content/native-content.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-50
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.css
+  s_12962af839d372::t_d75cc962154295 1-257
+clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.tsx
+  s_12962af839d372::t_d75cc962154295 1-21,23-25,27-30,32,35,37-39,41-47,49-56,58-71,73-79,81-87,89-94,97-100,102-103,105-118,120-125,127-134,136-137,139-140
+  s_12962af839d372::t_1cf08408e12b54 22
+  s_12962af839d372::t_cc181064711eac 26
+  s_12962af839d372::t_f3ab5286f20861 31
+  s_12962af839d372::t_accf93937865af 33-34
+  s_12962af839d372::t_cdbdb2722c2f28 36
+  s_12962af839d372::t_c3bc7176e9a313 40
+  s_12962af839d372::t_0c560d0d3d9200 48
+  s_12962af839d372::t_1f873fbb04f732 57
+  s_12962af839d372::t_24997a976e5a0c 72
+  s_12962af839d372::t_f7f72769691c0f 80
+  s_12962af839d372::t_c9c29025899fa7 88
+  s_12962af839d372::t_672b90b51bfa01 95-96
+  s_12962af839d372::t_eea7e655f56c59 101
+  s_12962af839d372::t_6f29146adff26a 104
+  s_12962af839d372::t_77268bb2158e79 119
+  s_12962af839d372::t_580774c1aca90d 126
+  s_12962af839d372::t_a0160230e9f32a 135
+  s_12962af839d372::t_168ad4dc89abdb 138
+clients/gui/package.json
+  s_12962af839d372::t_67a98570eef382 238-240
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.css
+  s_12962af839d372::t_d75cc962154295 1-51
+clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-53
+clients/gui/packages/ui-web/src/components/notification-toast/notification-toast.md
+  s_12962af839d372::t_d75cc962154295 1-35
+clients/gui/packages/harness-ui/src/settings/settings-dialog/settings-dialog.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-contracts/src/delayed-visibility.test.ts
+  s_12962af839d372::t_d75cc962154295 1-57
+clients/gui/packages/ui-web/src/components/empty-state/empty-state.tsx
+  s_12962af839d372::t_d75cc962154295 1-55
+clients/gui/packages/ui-web/src/lib/observe-resize.ts
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.tsx
+  s_12962af839d372::t_d75cc962154295 1-161
+clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.md
+  s_12962af839d372::t_d75cc962154295 1-31
+clients/gui/packages/ui-web/src/components/sheet/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-3
+clients/gui/packages/ui-web/src/components/slider/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-21
+clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.css
+  s_12962af839d372::t_d75cc962154295 1-15
+clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/ui-web/src/components/callout/callout.md
+  s_12962af839d372::t_d75cc962154295 1-30
+clients/gui/packages/harness-ui/src/conversation/markdown-list/markdown-list.tsx
+  s_12962af839d372::t_d75cc962154295 1-64
+clients/gui/packages/harness-ui/src/conversation/command-details/command-details.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.css
+  s_12962af839d372::t_d75cc962154295 1-97
+clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/ui-web/src/components/empty-state/empty-state.css
+  s_12962af839d372::t_d75cc962154295 1-64
+clients/gui/packages/ui-web/src/components/checkbox/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-15
+clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.md
+  s_12962af839d372::t_d75cc962154295 1-33
+clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.css
+  s_12962af839d372::t_d75cc962154295 1-312
+clients/gui/packages/harness-ui/src/components/code-viewer/code-viewer.tsx
+  s_12962af839d372::t_eab73686fcab36 22-23
+  s_12962af839d372::t_d75cc962154295 1-21,24-835
+clients/gui/packages/ui-web/src/components/dropdown-menu/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-60
+clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.tsx
+  s_12962af839d372::t_d75cc962154295 1-40
+clients/gui/packages/harness-ui/src/conversation/native-content/native-content.css
+  s_12962af839d372::t_d75cc962154295 1-113
+clients/gui/packages/harness-ui/src/conversation/task-context/task-context.tsx
+  s_12962af839d372::t_d75cc962154295 1-197
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.css
+  s_12962af839d372::t_d75cc962154295 1-36
+clients/gui/packages/harness-ui/src/workbench/settings-navigation/settings-navigation.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.tsx
+  s_12962af839d372::t_d75cc962154295 1-84
+clients/gui/packages/harness-ui/src/conversation/command-details/command-details.tsx
+  s_12962af839d372::t_d75cc962154295 1-141
+clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.tsx
+  s_12962af839d372::t_d75cc962154295 1-8,10-16,18-27,29-40,42-66,68-70,73-74,76-79,81,83,85-86
+  s_12962af839d372::t_48b1b7a948f35c 9
+  s_12962af839d372::t_83836e915d614f 17
+  s_12962af839d372::t_00a2fa9dc1ee31 28
+  s_12962af839d372::t_e2fce0731ebf05 41
+  s_12962af839d372::t_81f8a52a9babab 67
+  s_12962af839d372::t_3e80fe0353a289 71-72
+  s_12962af839d372::t_0f9bddd6bbb187 75
+  s_12962af839d372::t_f143a396b969b7 80
+  s_12962af839d372::t_c2a75da7ac8eb1 82
+  s_12962af839d372::t_21ba880da9406e 84
+clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.tsx
+  s_12962af839d372::t_d75cc962154295 1-72
+clients/gui/packages/ui-web/src/components/textarea/textarea.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.tsx
+  s_12962af839d372::t_d75cc962154295 1-207
+clients/gui/packages/harness-ui/src/components/diff-viewer/diff-viewer.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.md
+  s_12962af839d372::t_d75cc962154295 1-6,8-46
+  s_12962af839d372::t_67a98570eef382 7
+clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-244,247-272,274-749
+  s_12962af839d372::t_9b4f93ec7c7d60 245-246
+  s_12962af839d372::t_c4eb22a95e2b96 273
+clients/gui/packages/ui-web/src/components/action-button/action-button.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-24
+clients/gui/packages/ui-web/src/components/popover/popup.css
+  s_12962af839d372::t_d75cc962154295 1-18
+clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.css
+  s_12962af839d372::t_d75cc962154295 1-64
+clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.css
+  s_12962af839d372::t_d75cc962154295 1-139
+clients/gui/packages/ui-web/src/components/button/variants.css
+  s_12962af839d372::t_a0807624036e01 49,94,97,100
+  s_12962af839d372::t_eab73686fcab36 1-48,50-93,95-96,98-99,101-102
+clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-51
+clients/gui/packages/ui-web/src/components/context-menu/context-menu.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/worktree.css
+  s_12962af839d372::t_d75cc962154295 1-5
+clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.css
+  s_12962af839d372::t_d75cc962154295 1-51
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.tsx
+  s_12962af839d372::t_d75cc962154295 1-358
+clients/gui/packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.css
+  s_12962af839d372::t_d75cc962154295 1
+clients/gui/packages/ui-web/src/components/segmented-control/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-3
+clients/gui/packages/harness-ui/src/lib/code-comment-types.ts
+  s_12962af839d372::t_d75cc962154295 1-12
+clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.css
+  s_12962af839d372::t_d75cc962154295 1-86
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.tsx
+  s_12962af839d372::t_d75cc962154295 1-165
+clients/gui/packages/ui-web/src/components/select/select.tsx
+  s_12962af839d372::t_eab73686fcab36 18,21-26,48,59,87,113,118,121,133,150,153-154,156,173
+  s_12962af839d372::t_d75cc962154295 2,4-17,19-20,27,33-34,40-47,49-58,60-86,88-112,114-117,119-120,122-132,134-149,151-152,155,157-172,174-189
+  s_12962af839d372::t_a9e9e6b1e4ba81 1,3
+  s_12962af839d372::t_d43652fcaff69f 28-32,35-39
+clients/gui/packages/ui-web/src/experimental.ts
+  s_12962af839d372::t_d75cc962154295 1
+clients/gui/packages/ui-web/src/styles.css
+  s_12962af839d372::t_d75cc962154295 5,9,12,19,49-86,90-98,103-124
+  s_12962af839d372::t_a9e9e6b1e4ba81 125-128
+  s_12962af839d372::t_eab73686fcab36 1-4,6-8,10-11,13-18,20-48,87-89,99-102
+clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.css
+  s_12962af839d372::t_d75cc962154295 1-216
+clients/gui/packages/ui-web/src/components/button/button.md
+  s_12962af839d372::t_d75cc962154295 1-25
+clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.css
+  s_12962af839d372::t_d75cc962154295 1-93
+clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.tsx
+  s_12962af839d372::t_d75cc962154295 1-172
+clients/gui/packages/ui-web/src/components/popover/popover.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/tabs/variants.css
+  s_12962af839d372::t_67a98570eef382 4
+  s_12962af839d372::t_eab73686fcab36 1-3,5-33
+clients/gui/packages/ui-web/src/components/sheet/sheet.css
+  s_12962af839d372::t_d75cc962154295 1-124
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css
+  s_12962af839d372::t_d75cc962154295 1-854
+clients/gui/packages/ui-web/src/components/badge/badge.md
+  s_12962af839d372::t_d75cc962154295 1-30
+clients/gui/packages/ui-web/src/components/command/command.md
+  s_12962af839d372::t_a0807624036e01 6
+  s_12962af839d372::t_d75cc962154295 1-5,7-42
+clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.css
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/lib/visible-animation.ts
+  s_12962af839d372::t_d75cc962154295 1-52
+clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/ui-web/src/components/control-hint-tooltip/control-hint-tooltip.tsx
+  s_12962af839d372::t_d75cc962154295 1-34,36-52,56-73,75-76,78-90,92-95,97-101,107-115,117,119-122,128-140
+  s_12962af839d372::t_eab73686fcab36 35,53-55,74,77,91,96,102-104,106,116,123-125,127
+  s_12962af839d372::t_f5c289670e1e3c 105
+  s_12962af839d372::t_d869509655506a 118
+  s_12962af839d372::t_c173b8c071abdc 126
+clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.md
+  s_12962af839d372::t_d75cc962154295 1-29
+clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/harness-ui/src/conversation/thinking-status/thinking-status.css
+  s_12962af839d372::t_d75cc962154295 1-109
+clients/gui/packages/harness-ui/src/conversation/markdown-table/table-dock-observer.ts
+  s_12962af839d372::t_d75cc962154295 1-292
+clients/gui/packages/harness-ui/src/conversation/message-attachments/message-attachments.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-23
+clients/gui/packages/harness-ui/src/conversation/markdown-list/markdown-list.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.tsx
+  s_12962af839d372::t_d75cc962154295 1-55,57,59-67
+  s_12962af839d372::t_f5538d158508dd 56
+  s_12962af839d372::t_09d59b37bd0752 58
+clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.tsx
+  s_12962af839d372::t_d75cc962154295 1-205
+clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-16
+clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.tsx
+  s_12962af839d372::t_d75cc962154295 1-41
+clients/gui/packages/harness-ui/src/settings/settings-search-input/settings-search-input.tsx
+  s_12962af839d372::t_d75cc962154295 1-54
+clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md
+  s_12962af839d372::t_d75cc962154295 1-34
+clients/gui/packages/ui-web/src/components/number-input/number-input.tsx
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/scripts/verify-standalone-css.mjs
+  s_12962af839d372::t_eab73686fcab36 1-4,15-16,18,20-22,25-26,28,30,32-34,36,39-42
+  s_12962af839d372::t_a0807624036e01 5-11,13
+  s_12962af839d372::t_c069205d76b3b8 12
+  s_12962af839d372::t_5b2d75c791a1dc 14
+  s_12962af839d372::t_d65318ca5d1fb8 17
+  s_12962af839d372::t_1ba10d5ae5c25b 19
+  s_12962af839d372::t_3dbf1d79564696 23-24
+  s_12962af839d372::t_8738d92f23f24c 27
+  s_12962af839d372::t_bfb46e63d05fc3 29
+  s_12962af839d372::t_da0b81ecb26617 31
+  s_12962af839d372::t_8d27ba5ab2cf9a 35
+  s_12962af839d372::t_2f68ce4a8d61dc 37-38
+clients/gui/packages/harness-ui/src/conversation/markdown-table/table-layout.ts
+  s_12962af839d372::t_d75cc962154295 1-362
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.css
+  s_12962af839d372::t_d75cc962154295 1-246
+clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.tsx
+  s_12962af839d372::t_d75cc962154295 1-158
+clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-32
+clients/gui/packages/ui-web/src/components/input-group/input-group.tsx
+  s_12962af839d372::t_d75cc962154295 1-13,17,19-23,25-26,31-33,35,37-66,68-69,74-76,78,80-100,102-108,110-119,121-133
+  s_12962af839d372::t_ef4aabaab4509c 14-16
+  s_12962af839d372::t_eab73686fcab36 24,27-29,67,70-72
+  s_12962af839d372::t_49651d4160d2d3 18
+  s_12962af839d372::t_b0a5662b86e453 30
+  s_12962af839d372::t_3cdcac3bd142c2 34
+  s_12962af839d372::t_047b109ef3f0b0 36
+  s_12962af839d372::t_65b85f91af5528 73
+  s_12962af839d372::t_3fe5176e8b4112 77
+  s_12962af839d372::t_59f9ca6180899e 79
+  s_12962af839d372::t_3ea948b893cec9 101
+  s_12962af839d372::t_a0b4f552c1fb30 109
+  s_12962af839d372::t_738f40974bc767 120
+clients/gui/packages/harness-ui/src/conversation/question-card/question-card.md
+  s_12962af839d372::t_d75cc962154295 1-34
+clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-53
+clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.css
+  s_12962af839d372::t_d75cc962154295 1-49
+clients/gui/packages/harness-ui/src/settings/settings-select/settings-select.tsx
+  s_12962af839d372::t_d75cc962154295 1,4-124,126-155
+  s_12962af839d372::t_eab73686fcab36 3,125
+  s_12962af839d372::t_556c2f9392d136 2
+clients/gui/packages/ui-web/src/components/dialog/dialog.md
+  s_12962af839d372::t_d75cc962154295 1-44
+clients/gui/packages/ui-web/src/components/input-group/input-group.md
+  s_12962af839d372::t_d75cc962154295 1-42
+clients/gui/packages/ui-web/src/components/number-input/number-input.md
+  s_12962af839d372::t_d75cc962154295 1-28
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md
+  s_12962af839d372::t_d75cc962154295 1-35
+clients/gui/packages/ui-web/src/components/card/card.tsx
+  s_12962af839d372::t_ef4aabaab4509c 12-14,25-27
+  s_12962af839d372::t_d75cc962154295 1-11,15,17-24,29-35,42-49,51-60,62-71,73-82,84-89
+  s_12962af839d372::t_eab73686fcab36 36-41,50,61,72
+  s_12962af839d372::t_dfe860a9d58047 16
+  s_12962af839d372::t_4226fb03c14d6e 28
+  s_12962af839d372::t_4a2be841594c73 83
+clients/gui/packages/ui-web/src/components/callout/callout.tsx
+  s_12962af839d372::t_d75cc962154295 1-49
+clients/gui/packages/harness-ui/package.json
+  s_12962af839d372::t_d75cc962154295 1-74
+clients/gui/packages/ui-web/src/components/select/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-69
+clients/gui/packages/ui-web/src/components/spinner/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-3
+clients/gui/packages/ui-web/src/components/disclosure/disclosure.tsx
+  s_12962af839d372::t_d75cc962154295 1-87,89-90,92-93,95-112,114-118,120-127,130-133,135
+  s_12962af839d372::t_a9e9e6b1e4ba81 94
+  s_12962af839d372::t_5908c37f9f3660 88,91,113,119,128-129,134
+clients/gui/packages/ui-web/src/components/tooltip/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-12
+clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md
+  s_12962af839d372::t_d75cc962154295 1-49
+clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md
+  s_12962af839d372::t_d75cc962154295 1-59
+clients/gui/packages/harness-ui/src/conversation/thinking-status/thinking-status.md
+  s_12962af839d372::t_d75cc962154295 1-25
+clients/gui/packages/harness-ui/src/workbench/settings-navigation/settings-navigation.css
+  s_12962af839d372::t_d75cc962154295 1-306
+clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md
+  s_12962af839d372::t_d75cc962154295 1-43
+clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md
+  s_12962af839d372::t_d75cc962154295 1-26
+clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.tsx
+  s_12962af839d372::t_d75cc962154295 1-147
+clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md
+  s_12962af839d372::t_d75cc962154295 1-34
+clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.md
+  s_12962af839d372::t_d75cc962154295 1-46
+clients/gui/packages/ui-web/src/components/popover/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-30
+clients/gui/packages/ui-web/src/components/sheet/sheet.md
+  s_12962af839d372::t_d75cc962154295 1-30
+clients/gui/packages/ui-web/src/components/textarea/variants.css
+  s_12962af839d372::t_eab73686fcab36 1-9
+clients/gui/packages/ui-web/src/components/kbd/kbd.md
+  s_12962af839d372::t_d75cc962154295 1-30
+clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.css
+  s_12962af839d372::t_d75cc962154295 1-140
+clients/gui/packages/harness-ui/src/lib/diffs-highlighter-engine.ts
+  s_12962af839d372::t_d75cc962154295 1-144
+clients/gui/packages/harness-ui/src/workbench/side-pane-launcher/side-pane-launcher.tsx
+  s_12962af839d372::t_d75cc962154295 1-37
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.tsx
+  s_12962af839d372::t_d75cc962154295 1-39
+clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx
+  s_12962af839d372::t_d75cc962154295 1-21
+clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md
+  s_12962af839d372::t_d75cc962154295 1-66
+clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.css
+  s_12962af839d372::t_d75cc962154295 1-177
+clients/gui/packages/ui-web/src/components/disclosure/text-action.css
+  s_12962af839d372::t_d75cc962154295 1-39
+clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.md
+  s_12962af839d372::t_d75cc962154295 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8f6a31e3ba4631501f43dc2be345d04d333c3b80",
+  "prompts": {},
+  "sessions": {
+    "s_12962af839d372": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2844a-18e4-7fe0-b071-16c0fe89fc19",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_58faffbc85dc36": 1,
+    "t_67a98570eef382": 1,
+    "t_a0807624036e01": 1,
+    "t_a9e9e6b1e4ba81": 1,
+    "t_d75cc962154295": 1,
+    "t_e735306cb43668": 1,
+    "t_eab73686fcab36": 1,
+    "t_ef4aabaab4509c": 1
+  }
+}

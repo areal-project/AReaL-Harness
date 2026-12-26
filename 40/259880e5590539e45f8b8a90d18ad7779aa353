@@ -1,0 +1,76 @@
+core/host/src/task_catalog.rs
+  s_2193bb879f9c51::t_ae018fb3e09ec0 823-827,835,840-846,864,868,877,888-890,897-899,907,912-914,934,943-944
+  s_2193bb879f9c51::t_550e968460b95e 828-834,836-839,847-863,865-867,869-876,878-887,891-896,900-901,903-906,908-911,915-933,935-942,945,947,949,951-956,958-963,965-966,968-972
+core/host/src/workbench_route_tests.rs
+  s_2193bb879f9c51::t_448874c9c7afed 5160-5161,5167-5172,5325
+  s_2193bb879f9c51::t_620a5f5216e857 5162-5166,5284
+  s_2193bb879f9c51::t_550e968460b95e 5129-5159,5173-5283,5285-5324,5326-5369
+clients/nsh/ext/areal-nsh-native/mode-a/src/lib.rs
+  s_2193bb879f9c51::t_f16ad8d4ed3e00 37-45,47,72-76,85-89,97,178-244
+core/host/src/scoped_surface_tests.rs
+  s_2193bb879f9c51::t_448874c9c7afed 790-793,999,1046-1059
+  s_2193bb879f9c51::t_550e968460b95e 589-603,996-998
+core/protocol/generated/host_protocol.rs
+  s_2193bb879f9c51::t_ee5366fa5b8cbc 2,440-441,445,32531-32537
+core/host/src/browser_service/lifecycle.rs
+  s_2193bb879f9c51::t_1828b098183084 109,115,120-121,249,253-255,465,483,488,492
+  s_2193bb879f9c51::t_550e968460b95e 104-106,250,252,466-469
+core/host/src/gateway/session.rs
+  s_2193bb879f9c51::t_1828b098183084 1617,1623-1624
+  s_2193bb879f9c51::t_550e968460b95e 1618-1622
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_2193bb879f9c51::t_f16ad8d4ed3e00 52-69,76-83
+core/host/src/bots.rs
+  s_2193bb879f9c51::t_550e968460b95e 14,1096-1102,1105-1107,1111-1113,1121-1129,1131-1134,1139-1156,1165-1166
+  s_2193bb879f9c51::t_ae018fb3e09ec0 35,1093-1095,1103-1104,1108-1110,1114-1120,1130,1135-1138,1157-1159,1167
+core/host/src/scoped_surface.rs
+  s_2193bb879f9c51::t_1828b098183084 322
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_2193bb879f9c51::t_ee5366fa5b8cbc 2,61,781
+clients/nsh/ext/areal-nsh-native/mode-a/Cargo.toml
+  s_2193bb879f9c51::t_f16ad8d4ed3e00 11-13
+core/host/src/workbench_route.rs
+  s_2193bb879f9c51::t_550e968460b95e 1168-1170
+schemas/areal-host-protocol-v1.json
+  s_2193bb879f9c51::t_ee5366fa5b8cbc 23954-23957,52349-52352,52382-52391
+docs/api/host.md
+  s_2193bb879f9c51::t_27a1ad3e360728 586-588
+docs/api/host.en.md
+  s_2193bb879f9c51::t_27a1ad3e360728 586-588
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_2193bb879f9c51::t_f16ad8d4ed3e00 3-6
+core/host/src/worktree_catalog.rs
+  s_2193bb879f9c51::t_0a9ffbcf9779bf 2454-2457
+  s_2193bb879f9c51::t_1828b098183084 1099-1100,1104,2459-2463,2466-2467,2475,2483-2488,2499
+  s_2193bb879f9c51::t_38296f00a4e87c 2448
+  s_2193bb879f9c51::t_550e968460b95e 1101-1103,2464-2465,2468-2474,2476-2482,2489-2498
+  s_2193bb879f9c51::t_0d0702fab38b47 2458
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "40259880e5590539e45f8b8a90d18ad7779aa353",
+  "prompts": {},
+  "sessions": {
+    "s_2193bb879f9c51": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29426-55f5-7da1-82fd-38b298b25c41",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a9ffbcf9779bf": 2,
+    "t_1828b098183084": 3,
+    "t_27a1ad3e360728": 3,
+    "t_38296f00a4e87c": 2,
+    "t_448874c9c7afed": 3,
+    "t_550e968460b95e": 3,
+    "t_620a5f5216e857": 3,
+    "t_ae018fb3e09ec0": 3,
+    "t_ee5366fa5b8cbc": 3,
+    "t_f16ad8d4ed3e00": 3
+  }
+}

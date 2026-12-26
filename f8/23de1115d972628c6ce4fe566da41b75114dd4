@@ -1,0 +1,44 @@
+core/host/src/convergence/tests.rs
+  s_86743836cd03fe::t_0e0a4092a7b5c6 84
+  s_86743836cd03fe::t_845573589e0fc5 107-164
+core/host/src/convergence.rs
+  s_86743836cd03fe::t_0e0a4092a7b5c6 51-52,59,63,226-239,246-256,262-263,355-356,359-364
+  s_86743836cd03fe::t_170d0651913ef1 357-358
+docs/api/local-service.md
+  s_86743836cd03fe::t_0e0a4092a7b5c6 115
+docs/api/host.md
+  s_86743836cd03fe::t_0e0a4092a7b5c6 89
+clients/cli/src/host.rs
+  s_86743836cd03fe::t_0e0a4092a7b5c6 300
+docs/api/local-service.en.md
+  s_86743836cd03fe::t_0e0a4092a7b5c6 115
+core/host/src/client.rs
+  s_86743836cd03fe::t_0e0a4092a7b5c6 118
+clients/gui/app/src/core/repair-mode.ts
+  s_86743836cd03fe::t_0e0a4092a7b5c6 53
+core/local-service/src/lib.rs
+  s_86743836cd03fe::t_0e0a4092a7b5c6 30,38
+docs/api/host.en.md
+  s_86743836cd03fe::t_0e0a4092a7b5c6 89
+clients/cli/tests/host_lifecycle.rs
+  s_86743836cd03fe::t_7a690b069dba80 569-647
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f823de1115d972628c6ce4fe566da41b75114dd4",
+  "prompts": {},
+  "sessions": {
+    "s_86743836cd03fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad76-f0d9-7581-a324-e5fb758c3ee4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0e0a4092a7b5c6": 2
+  }
+}

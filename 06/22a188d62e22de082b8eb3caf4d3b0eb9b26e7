@@ -1,0 +1,102 @@
+clients/gui/app/src/core/quit-coordinator.ts
+  s_1ca58cded40c54::t_83177b24d4a45d 428,437-463,487-490,502,504
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 40-45
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 609-632
+core/protocol/generated/host_protocol.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 17180-17181,27022-27037,27305-27320
+  s_1ca58cded40c54::t_56d233f46aebae 2
+clients/gui/app/src/core/service-client.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 213-217,629,653-660
+core/host/src/server.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 704,706-707,850-857,1037,1609-1611,4942-4953,4991-4992
+core/host/src/lifecycle/mod.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 4,199-206
+schemas/areal-host-protocol-v1.json
+  s_1ca58cded40c54::t_83177b24d4a45d 60301-60318,60593-60610,62693-62694
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_1ca58cded40c54::t_56d233f46aebae 2
+  s_1ca58cded40c54::t_83177b24d4a45d 450,712,728
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_1ca58cded40c54::t_83177b24d4a45d 709-713
+core/host/src/native_desktop.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 3,15-37,140-183
+clients/gui/scripts/host-quit.test.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 1133-1162
+core/host/src/lifecycle_v2/offline.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 139-156,159-193,209-213,221,231-232,246-252,258,261
+core/host/src/lifecycle_v2/mod.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 44-55,460-537
+  s_1ca58cded40c54::t_7014aa3e6c6473 538
+core/host/tests/native_desktop.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 21-33,69,71-72,84-90,464-584
+core/host/src/lifecycle/tests.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 467-507
+docs/api/host.md
+  s_1ca58cded40c54::t_83177b24d4a45d 243-246
+core/host/src/schedule_store.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 83-91,93-101,118-123,133,140-152,155
+  s_1ca58cded40c54::t_be3aa263b708ff 153-154,156
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_1ca58cded40c54::t_83177b24d4a45d 26,128-130,135-139,229-240
+clients/gui/app/src/core/main.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 615-618
+clients/gui/app/src/update/controller.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 282-285
+docs/api/host.en.md
+  s_1ca58cded40c54::t_83177b24d4a45d 243-246
+core/host/src/workbench_cutover/mod.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 81-84,145,151-159,252-259,306-307,314-327,330-338
+core/host/src/lifecycle/install.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 1-144
+clients/gui/renderer/src/task-center/TaskCenterRedesign.browser.test.tsx
+  s_1ca58cded40c54::t_83177b24d4a45d 194-197,202,472-511
+  s_1ca58cded40c54::t_34861c48685d36 512-513
+core/host/src/schedule_rpc.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 143-155
+core/host/src/workbench_cutover/disk.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 270-271,273-275
+clients/gui/packages/workbench/node/native-notifications.cjs
+  s_1ca58cded40c54::t_83177b24d4a45d 4,10,12,17,29,31,35,37-46,60-63,91
+core/host/src/workbench_cutover/inventory.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 2,80-91,147-184,196-267,290-297,300-311,406-407,446
+core/local-service/src/retirement.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 170-190,194-203,205,241-243
+core/host/src/staged_runtime/mod.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 360
+clients/cli/tests/os_lifecycle.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 193-209,211,213-224,226-227,250-251
+core/host/src/lifecycle_v2/recovery.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 1-137
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_1ca58cded40c54::t_83177b24d4a45d 13,37-42,92
+core/host/src/workbench_cutover/tests.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 957-1128
+core/host/src/lifecycle/receipt.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 306-307
+core/local-service/src/inventory.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 378,393-401,423,438-445,460-557,675-687
+core/host/src/schedule_cutover.rs
+  s_1ca58cded40c54::t_83177b24d4a45d 138,140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0622a188d62e22de082b8eb3caf4d3b0eb9b26e7",
+  "prompts": {},
+  "sessions": {
+    "s_1ca58cded40c54": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b220-0754-7d20-ad5e-e2d6967d5dcb",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_56d233f46aebae": 4,
+    "t_83177b24d4a45d": 4
+  }
+}

@@ -1,0 +1,24 @@
+core/engine/src/store/archive.rs
+  s_7ff136632e9890::t_dba7fd86ac3b55 1620,1632,1638-1640,1642-1643,1645,1647,1652-1654,1668
+  s_7ff136632e9890::t_050bbba5c1eeea 1621-1626,1648-1651
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "31bd407b27f6f4d7076a604bf860a4e853089162",
+  "prompts": {},
+  "sessions": {
+    "s_7ff136632e9890": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ca2-5995-7ca0-a121-c8397836c6a2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_050bbba5c1eeea": 12,
+    "t_dba7fd86ac3b55": 12
+  }
+}

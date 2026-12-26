@@ -1,0 +1,22 @@
+clients/cli/src/models.rs
+  s_df3846b25548fd::t_f2ab4ca7034f10 262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6e76c7b15b8c3fb1b14c9de5319b223a0e50fc52",
+  "prompts": {},
+  "sessions": {
+    "s_df3846b25548fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d28-1e1b-76b1-8d5d-ec366a3fe438",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f2ab4ca7034f10": 4
+  }
+}

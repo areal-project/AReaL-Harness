@@ -1,0 +1,90 @@
+clients/gui/packages/client/src/node/gui-source.ts
+  s_dd3c77f57d03e2::t_266d82a9940728 549
+  s_dd3c77f57d03e2::t_2c0eebd66e264d 489,518,522-523
+core/host/src/workbench_route_receipt_tests.rs
+  s_dd3c77f57d03e2::t_fe733f7a415157 522-523
+  s_dd3c77f57d03e2::t_4dd4421e75a395 500-501,521,540-543
+  s_dd3c77f57d03e2::t_14f9513c468ffe 502-520,524-539
+clients/gui/packages/client/src/node/host-client.ts
+  s_dd3c77f57d03e2::t_359241186ae59b 825,832,846-856
+  s_dd3c77f57d03e2::t_728f354e8b4d44 833-845
+  s_dd3c77f57d03e2::t_266d82a9940728 1074
+  s_dd3c77f57d03e2::t_ce49422806e25a 946-949
+  s_dd3c77f57d03e2::t_8d53a6d1ee2783 51-70
+  s_dd3c77f57d03e2::t_e335dc3ce89a47 909
+  s_dd3c77f57d03e2::t_2d51e7e9a26d28 941,950
+clients/gui/scripts/desktop-owner.test.cjs
+  s_dd3c77f57d03e2::t_9557b2e6c8f7b3 5,85-116
+  s_eaaf748fbb9e7f::t_fd67e331da83e8 117-118
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_dd3c77f57d03e2::t_317db334c04773 2,138
+core/host/src/workbench_route.rs
+  s_dd3c77f57d03e2::t_0d82efb57e182d 1415-1422
+clients/gui/app/src/core/native-host-transport.ts
+  s_dd3c77f57d03e2::t_cde4d34e201835 263
+clients/gui/app/src/core/service-client.cjs
+  s_dd3c77f57d03e2::t_266d82a9940728 64-65,76
+  s_dd3c77f57d03e2::t_cde4d34e201835 62-63,67,74-75,77-82,286-289,674,717
+  s_dd3c77f57d03e2::t_03cadec7eeec94 681
+  s_dd3c77f57d03e2::t_43a6a2f2e8d53e 248,285
+  s_dd3c77f57d03e2::t_62e587925bebd6 66,68-73
+clients/gui/scripts/gui-source-blockers.test.cjs
+  s_dd3c77f57d03e2::t_6c4b4ba00dc0a3 115-154
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_dd3c77f57d03e2::t_f9d60d31419e87 381,423,431-432,434-435,437,440
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_dd3c77f57d03e2::t_b6d78776817e8e 934-946,948-959,965-977
+  s_dd3c77f57d03e2::t_ce49422806e25a 947,960-964
+core/protocol/generated/host_protocol.rs
+  s_dd3c77f57d03e2::t_317db334c04773 2,4332-4338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "a192017e234863cdadbb14e6b1ba354e82a2703b",
+  "prompts": {},
+  "sessions": {
+    "s_dd3c77f57d03e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a08f-d212-7073-9b58-60368572ebab",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_eaaf748fbb9e7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0b8-f655-7653-b0fd-4e2892688d29",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03cadec7eeec94": 5,
+    "t_0d82efb57e182d": 5,
+    "t_13299520a1f202": 5,
+    "t_14f9513c468ffe": 5,
+    "t_266d82a9940728": 5,
+    "t_2c0eebd66e264d": 5,
+    "t_2d51e7e9a26d28": 5,
+    "t_317db334c04773": 5,
+    "t_359241186ae59b": 5,
+    "t_43a6a2f2e8d53e": 5,
+    "t_4dd4421e75a395": 5,
+    "t_62e587925bebd6": 5,
+    "t_6c4b4ba00dc0a3": 5,
+    "t_728f354e8b4d44": 5,
+    "t_8d53a6d1ee2783": 5,
+    "t_9557b2e6c8f7b3": 5,
+    "t_b6d78776817e8e": 5,
+    "t_cde4d34e201835": 5,
+    "t_ce49422806e25a": 11,
+    "t_d08579b3b6c526": 5,
+    "t_e335dc3ce89a47": 5,
+    "t_e50147eead2369": 5,
+    "t_f9d60d31419e87": 5,
+    "t_fe733f7a415157": 5
+  }
+}

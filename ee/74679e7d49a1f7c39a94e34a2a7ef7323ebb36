@@ -1,0 +1,21 @@
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_416ba7f4be75e9::t_6b9ac81edc265a 1228-1230
+clients/nsh/tests/ModeA.test.tsx
+  s_416ba7f4be75e9::t_b9154c06857efe 3154-3210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "ee74679e7d49a1f7c39a94e34a2a7ef7323ebb36",
+  "prompts": {},
+  "sessions": {
+    "s_416ba7f4be75e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a297d2-caaf-7a50-8e80-5a085c95fd16",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

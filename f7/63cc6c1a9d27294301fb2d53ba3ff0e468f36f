@@ -1,0 +1,74 @@
+docs/development/codex-plugins-p1-p3-acceptance.en.md
+  s_1f133861cd9be1::t_016236cbf644da 84-86,90
+docs/development/codex-plugins-p2-acceptance.en.md
+  s_1f133861cd9be1::t_b72a3d5e73ab03 40-42
+clients/gui/renderer/src/UserFeedback.test.tsx
+  s_1f133861cd9be1::t_0d8d57e83d9a6e 1,14-23,25-117,153-161,258-422
+  s_70929aaac1fb17::t_7fe1a78a64773f 423
+docs/development/conversation-reading-acceptance.en.md
+  s_1f133861cd9be1::t_d2d39a6555f9f1 136,181,184-187,190,192
+docs/development/codex-plugins-p2-acceptance.md
+  s_1f133861cd9be1::t_210b2773518503 40-42
+docs/development/conversation-reading-acceptance.md
+  s_1f133861cd9be1::t_8e387d5d59375e 136,181,184-187,190,192
+docs/development/guardrails.en.md
+  s_1f133861cd9be1::t_eb7125c85a26b3 43
+docs/guides/user-feedback.en.md
+  s_1f133861cd9be1::t_797a195ee09c28 39,42
+docs/development/codex-plugins-p1-p3-acceptance.md
+  s_1f133861cd9be1::t_82c967412b294a 84-86,90
+scripts/check-references-baseline.json
+  s_1f133861cd9be1::t_15e7cb04c85f5c 12-132
+Makefile
+  s_1f133861cd9be1::t_215f36ca4584a6 27
+scripts/tests/test_check_references.py
+  s_1f133861cd9be1::t_236b4a81b81ce6 106-197
+docs/guides/user-feedback.md
+  s_1f133861cd9be1::t_3c241477857b98 39,42
+docs/development/guardrails.md
+  s_1f133861cd9be1::t_2dd98e67cfa4f0 43
+scripts/check-references.py
+  s_1f133861cd9be1::t_02a09f693d5bd3 7-8,10-13,16,30-34,67-73,105-134,136-137,151,154,224-225,240-263,268,271-276,278,280-282,293,296-299
+  s_1f133861cd9be1::t_15e7cb04c85f5c 66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f763cc6c1a9d27294301fb2d53ba3ff0e468f36f",
+  "prompts": {},
+  "sessions": {
+    "s_1f133861cd9be1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b380ff0f-8ebe-4d89-93cd-1aef8b463954",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_016236cbf644da": 2,
+    "t_02a09f693d5bd3": 2,
+    "t_0d8d57e83d9a6e": 2,
+    "t_15e7cb04c85f5c": 2,
+    "t_210b2773518503": 2,
+    "t_215f36ca4584a6": 2,
+    "t_236b4a81b81ce6": 2,
+    "t_2dd98e67cfa4f0": 2,
+    "t_3c241477857b98": 2,
+    "t_797a195ee09c28": 2,
+    "t_82c967412b294a": 2,
+    "t_8e387d5d59375e": 2,
+    "t_b72a3d5e73ab03": 2,
+    "t_d2d39a6555f9f1": 2,
+    "t_eb7125c85a26b3": 2
+  }
+}

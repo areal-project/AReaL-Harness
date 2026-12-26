@@ -1,0 +1,29 @@
+clients/gui/scripts/support/cockpit/test-fixtures/shell-side-pane.mts
+  s_bb72bc6fea89be::t_d4ea852b49d1a5 1,44,50,119,187
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_bb72bc6fea89be::t_d4ea852b49d1a5 1,62,88,114,157
+clients/gui/scripts/support/frame-wait.mjs
+  s_bb72bc6fea89be::t_d4ea852b49d1a5 2-7,12,25-26
+  s_bb72bc6fea89be::t_774a1638079483 27-28
+.github/workflows/gui.yml
+  s_bb72bc6fea89be::t_d4ea852b49d1a5 476,481-491,509-514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bd34083641bc2c45af3e4edcbb346b40f4522a67",
+  "prompts": {},
+  "sessions": {
+    "s_bb72bc6fea89be": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ace8-5401-77a3-b4fd-eefc330fb7b4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d4ea852b49d1a5": 3
+  }
+}

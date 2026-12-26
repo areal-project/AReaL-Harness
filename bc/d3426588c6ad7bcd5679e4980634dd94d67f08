@@ -1,0 +1,22 @@
+core/app-server/tests/bounded_history.rs
+  s_eaaf748fbb9e7f::t_0442f829506396 1697,1716-1720
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "bcd3426588c6ad7bcd5679e4980634dd94d67f08",
+  "prompts": {},
+  "sessions": {
+    "s_eaaf748fbb9e7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0b8-f655-7653-b0fd-4e2892688d29",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0442f829506396": 9
+  }
+}

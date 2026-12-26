@@ -1,0 +1,81 @@
+core/protocol/generated/host_protocol.rs
+  s_2193bb879f9c51::t_d1ce8a086f0d46 2
+  s_2193bb879f9c51::t_fa54a2957710a0 358-364,367,369,394,403-419,437-448,5757-5797,31766,32515-32538,32818
+core/host/src/task_catalog.rs
+  s_2193bb879f9c51::t_6aa7e6a6c6a114 824-830,833-834,836-841,844-851,853-858,862-864,866-873,875-885
+  s_2193bb879f9c51::t_9aee4f4b757865 822-823,831-832,835,842-843,852,859,861,865,874,886-887,890-892
+  s_2193bb879f9c51::t_9054ad17f552e0 860
+schemas/areal-host-protocol-v1.json
+  s_2193bb879f9c51::t_d1ce8a086f0d46 52366
+  s_2193bb879f9c51::t_0dc906af73d02d 23935-23961,25635-25637,52186-52210,52214-52235,52237,52345-52364,64296-64344,64346
+  s_2193bb879f9c51::t_ea67f3eddcd169 52211-52212
+  s_2193bb879f9c51::t_ea493ed61507d1 52365,64345
+core/host/src/scoped_surface_settings.rs
+  s_2193bb879f9c51::t_9aee4f4b757865 311-312
+core/host/src/browser_service/lifecycle.rs
+  s_2193bb879f9c51::t_2bb496b5e31d23 104-109,460-461,465
+  s_2193bb879f9c51::t_9aee4f4b757865 247
+  s_2193bb879f9c51::t_6aa7e6a6c6a114 250-252,462-464
+  s_2193bb879f9c51::t_853c928e5d1121 466
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_2193bb879f9c51::t_b5527e7e4832bc 47-61
+core/host/src/worktree_catalog.rs
+  s_2193bb879f9c51::t_9aee4f4b757865 1099-1101,1103
+  s_2193bb879f9c51::t_6aa7e6a6c6a114 2448-2452
+  s_2193bb879f9c51::t_d29c846dc6851b 1102
+  s_2193bb879f9c51::t_2bb496b5e31d23 2446-2447,2453-2456
+  s_2193bb879f9c51::t_1f31614f412694 2445
+clients/nsh/ext/areal-nsh-native/mode-a/src/lib.rs
+  s_2193bb879f9c51::t_88d52d48f22c23 17-18,23-30,55,59,62
+clients/nsh/patches/nsh-platform-macos-f82061a.patch
+  s_2193bb879f9c51::t_b5527e7e4832bc 162
+  s_2193bb879f9c51::t_bb5c0a8895050b 158
+core/host/src/bots.rs
+  s_2193bb879f9c51::t_6aa7e6a6c6a114 1196-1204,1208-1211,1213-1215,1218-1220,1222-1224
+  s_2193bb879f9c51::t_9054ad17f552e0 35,50,1193-1195,1206-1207,1212,1216-1217,1221,1225-1226
+  s_2193bb879f9c51::t_e9d3f0a75e9834 1205
+docs/api/host.md
+  s_2193bb879f9c51::t_c81a10fab13d1f 581-586
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_2193bb879f9c51::t_d1ce8a086f0d46 2
+  s_2193bb879f9c51::t_fa54a2957710a0 59,61,159,781,783
+docs/api/host.en.md
+  s_2193bb879f9c51::t_c81a10fab13d1f 581-586
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_2193bb879f9c51::t_88d52d48f22c23 3
+clients/nsh/nsh-toolchain.json
+  s_2193bb879f9c51::t_93229ba88db28b 17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0c706659f7d3c034de735ba84cad847759b0b177",
+  "prompts": {},
+  "sessions": {
+    "s_2193bb879f9c51": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29426-55f5-7da1-82fd-38b298b25c41",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0dc906af73d02d": 1,
+    "t_208dcd5936318e": 1,
+    "t_2bb496b5e31d23": 1,
+    "t_2e789d88afe6c2": 1,
+    "t_6aa7e6a6c6a114": 1,
+    "t_88d52d48f22c23": 1,
+    "t_9054ad17f552e0": 1,
+    "t_9aee4f4b757865": 1,
+    "t_b5527e7e4832bc": 1,
+    "t_b9970d63703f60": 1,
+    "t_c81a10fab13d1f": 1,
+    "t_d1ce8a086f0d46": 1,
+    "t_d29c846dc6851b": 1,
+    "t_ea67f3eddcd169": 1,
+    "t_fa54a2957710a0": 1
+  }
+}

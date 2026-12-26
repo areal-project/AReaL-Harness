@@ -1,0 +1,21 @@
+clients/gui/bundle-budget.json
+  s_e13eb5587508d1::t_86999c0e884519 278-279
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_e13eb5587508d1::t_b7959b17c8ae9e 15-16,45-50,416-433
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "1fcdda7e175c044d867a700e0da524afbf8b1d80",
+  "prompts": {},
+  "sessions": {
+    "s_e13eb5587508d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b7f-d540-7663-9368-b9f34228c317",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

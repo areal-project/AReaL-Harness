@@ -1,0 +1,28 @@
+clients/nsh/README.md
+  s_31b45e3cea50a7::t_78142ee4f4c029 54
+core/host/src/loopback.rs
+  s_31b45e3cea50a7::t_78142ee4f4c029 673-682,711-714,881-884
+clients/nsh/verification/verify.sh
+  s_31b45e3cea50a7::t_78142ee4f4c029 43
+clients/nsh/verification/dual_app_lifecycle.py
+  s_31b45e3cea50a7::t_78142ee4f4c029 235-238,986-1054,1072-1083,1649-1654
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "8fdaf4742fcb13ecb7db4147d348aa9a233b57f0",
+  "prompts": {},
+  "sessions": {
+    "s_31b45e3cea50a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29777-853d-7080-a530-802bd9ceec65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_78142ee4f4c029": 3
+  }
+}

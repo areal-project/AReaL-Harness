@@ -1,0 +1,68 @@
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 265-266
+clients/gui/renderer/src/conversationPresentation.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 1583-1591,1593,1595,1597,1599,1601-1604,1606,1609,1619
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 1596,1607-1608,1611-1615,1618
+clients/gui/scripts/design-system-smoke.mjs
+  s_52543ea7f9fcf2::t_02de6b8380f2a5 1024-1040
+clients/gui/renderer/src/design-system/ConversationTimelinePreview.tsx
+  s_52543ea7f9fcf2::t_ba7cce96b569ce 289-295
+  s_52543ea7f9fcf2::t_8056c81571fa05 286,453
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 54-93,111-112,115,123-124,131-132,135-136
+clients/gui/renderer/src/i18n/messages/userStates.ts
+  s_52543ea7f9fcf2::t_1f8ac11068f82a 10
+clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
+  s_52543ea7f9fcf2::t_ba7cce96b569ce 40,92,253-258,306-307,311
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 13-14,25,137-150,284-302,303-348,350-356,361,363,365-367,371-379
+clients/gui/renderer/src/MessagesRender.test.tsx
+  s_52543ea7f9fcf2::t_27838b0dbd6ef7 166-244
+  s_52543ea7f9fcf2::t_b05eda24466155 139-141,165,245
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_52543ea7f9fcf2::t_ba7cce96b569ce 7,29,619-625
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_52543ea7f9fcf2::t_9940c23c02009d 254
+  s_b8a8b38e36b234::t_662d6067acf0bb 261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5c3b4fa481f636ea724600b5cd40aca37e12192b",
+  "prompts": {},
+  "sessions": {
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b8a8b38e36b234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2737e-a356-7be1-b888-b2ded6235248",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02de6b8380f2a5": 1,
+    "t_1f8ac11068f82a": 1,
+    "t_27838b0dbd6ef7": 1,
+    "t_2e1fc1587d0544": 1,
+    "t_36b20e79fbb953": 1,
+    "t_4763221f63b1ad": 1,
+    "t_4b15f0d4e0c260": 1,
+    "t_75e481162890ed": 1,
+    "t_8600ddb5c09e42": 1,
+    "t_ba7cce96b569ce": 1,
+    "t_be315bbb488a1b": 1,
+    "t_c93d179441fd42": 1,
+    "t_cebc6d6b1bf01a": 1,
+    "t_d2b8e732f4e10b": 1,
+    "t_dde20a43c6f700": 1
+  }
+}

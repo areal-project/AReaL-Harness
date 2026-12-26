@@ -1,0 +1,60 @@
+clients/gui/scripts/support/layout-physics.mjs
+  s_d62b1f7e87510b::t_d8a617b7c653e1 104-110,335-340
+clients/gui/oxlint-plugin-areal/rules/valid-layout-role.ts
+  s_d62b1f7e87510b::t_f150ea5c56814c 5-10,21-22,32,39-42,46-51,54,56-59
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_d62b1f7e87510b::t_d8a617b7c653e1 117,120,122-124
+clients/gui/scripts/gui-health.test.mjs
+  s_d62b1f7e87510b::t_2e796438442aef 1,685-695
+  s_d62b1f7e87510b::t_f150ea5c56814c 696-708
+  s_d62b1f7e87510b::t_703d566d5c3411 709
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx
+  s_d62b1f7e87510b::t_f150ea5c56814c 28-30
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.tsx
+  s_d62b1f7e87510b::t_d8a617b7c653e1 279
+clients/gui/packages/ui/src/components/hover-actions/hover-actions.md
+  s_d62b1f7e87510b::t_4fe552aba266ab 22
+clients/gui/packages/ui/src/components/hover-actions/hover-actions.tsx
+  s_d62b1f7e87510b::t_f150ea5c56814c 5-9
+  s_d62b1f7e87510b::t_d8a617b7c653e1 12
+clients/gui/scripts/support/contact-sheet.test.mjs
+  s_d62b1f7e87510b::t_2e796438442aef 55-57,65,71
+  s_d62b1f7e87510b::t_f150ea5c56814c 58-64,66-70,72-75
+clients/gui/renderer/src/bots/botsWorkspace.test.tsx
+  s_d62b1f7e87510b::t_2e796438442aef 955
+clients/gui/scripts/support/contact-sheet.mjs
+  s_d62b1f7e87510b::t_d8a617b7c653e1 61-63,69-71,80
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_d62b1f7e87510b::t_2e796438442aef 852-857,864-866
+clients/gui/scripts/design-system-rules.mjs
+  s_d62b1f7e87510b::t_f150ea5c56814c 239,241-247,264-269,271-273,275
+clients/gui/renderer/src/views/SidebarCustomSection.tsx
+  s_d62b1f7e87510b::t_f150ea5c56814c 162
+.github/workflows/gui.yml
+  s_d62b1f7e87510b::t_d8a617b7c653e1 452-462
+clients/gui/scripts/support/layout-physics.test.mjs
+  s_d62b1f7e87510b::t_2e796438442aef 62,72-74,232-234,238-252
+  s_d62b1f7e87510b::t_71920c72217f55 253-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9ef55e24811e9d580cf4a4ede7076e99bb99f92d",
+  "prompts": {},
+  "sessions": {
+    "s_d62b1f7e87510b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282c2-f94a-72b3-9133-45e5dcf1627e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2e796438442aef": 2,
+    "t_4fe552aba266ab": 2,
+    "t_d8a617b7c653e1": 2,
+    "t_f150ea5c56814c": 2
+  }
+}

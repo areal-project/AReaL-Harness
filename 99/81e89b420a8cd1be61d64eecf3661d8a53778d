@@ -1,0 +1,109 @@
+clients/gui/app/package.json
+  s_fd37073c5571eb::t_89ab4af721c1e3 19,27-29
+  s_fd37073c5571eb::t_275fec6ec62306 15
+clients/gui/package.json
+  s_fd37073c5571eb::t_b055567bb986e8 39
+  s_fd37073c5571eb::t_98cec3447ea03b 34
+clients/gui/packages/browser-automation/package.json
+  s_fd37073c5571eb::t_958b902afae781 20-31
+clients/gui/pnpm-lock.yaml
+  s_fd37073c5571eb::t_d0b11535baa581 120-125
+  s_fd37073c5571eb::t_753755a8685e1a 86-88
+clients/gui/scripts/browser-jit.plist
+  s_fd37073c5571eb::t_ef872e2c95f09f 1-5
+clients/gui/scripts/browser-runtime.mts
+  s_fd37073c5571eb::t_40c4ed051f9dc4 1-26,55-61,63-68,72,76,78-82,84,86-101,103-109,111-115,117-172,174-185,187-194,196-199,201,204,206-230,232-240,242-253,255-257,259-270,276-287,289-331,333,335-358,360-362,366-369,371,373-376,378-382,384-388,391-392,394-425,427-466,478-489,491-542
+  s_fd37073c5571eb::t_e1db9f788dbdc9 27-54,62,69-71,73-75,77,83,85,102,110,116,173,186,195,200,202-203,205,231,241,254,258,271-275,288,332,334,359,363-365,370,372,377,383,389-390,393,426,467-477,490
+clients/gui/scripts/browser-runtime.test.mjs
+  s_fd37073c5571eb::t_159f4bbef0ee9b 1-21,23-217
+  s_fd37073c5571eb::t_ff59aaf3da54f4 22
+clients/gui/scripts/bundle.test.mjs
+  s_fd37073c5571eb::t_672c1a928f8326 70-105
+clients/gui/scripts/macos-dmg.mjs
+  s_fd37073c5571eb::t_faef9a151ba09e 22-26,115-121,123-129,157,162,179-181,184
+  s_fd37073c5571eb::t_9ee9f0f8af3459 27
+clients/gui/scripts/macos-signing-paths.mjs
+  s_fd37073c5571eb::t_863bb4aee04c94 118-156
+clients/gui/scripts/macos-signing-paths.test.mjs
+  s_fd37073c5571eb::t_3c14bcebfc8e0b 346-349,379,396-401,407-411,422-423,436-441,474-484
+  s_fd37073c5571eb::t_d51c1197573d54 395
+clients/gui/scripts/notarize-macos.mjs
+  s_fd37073c5571eb::t_a885d7032d5910 5-13,157,250-261,267-271,273-282,284,364-365,369-370,378-403,405-440,442-448,450-456,582,599-605,644-645,695-702,719-722
+  s_fd37073c5571eb::t_2d42798a3d2d2e 14
+clients/gui/scripts/package-build.mjs
+  s_fd37073c5571eb::t_1ddf18e407b837 1-4,266-305
+clients/gui/scripts/package.mjs
+  s_fd37073c5571eb::t_f3735f20311b40 2,14,18-23,25,39,58,110-114,351-364,366,369,382-383,403-411,434,436-440,492-494
+  s_fd37073c5571eb::t_54fdb86d3357bd 24
+clients/gui/scripts/release-assets.mjs
+  s_fd37073c5571eb::t_d02eaa55fe577d 7,20-41,43-168,194-213
+  s_fd37073c5571eb::t_df616df371acfd 8
+clients/gui/scripts/release-channels.mjs
+  s_fd37073c5571eb::t_7b35918e66960a 4-8,48-74,86,98-116
+  s_fd37073c5571eb::t_44e132e8754d17 9
+clients/gui/scripts/stage-app.mjs
+  s_fd37073c5571eb::t_12ccdc3db34f6c 13,88,94,117,134-141,188-189,222-226,237-254
+  s_fd37073c5571eb::t_a9f26107aa07d5 218
+docs/development/releasing.md
+  s_fd37073c5571eb::t_b31dc1948e68f6 79-85
+schemas/areal-browser-runtime-v1.json
+  s_fd37073c5571eb::t_a2135d3e62902c 1-316
+core/host/src/browser_service/runtime_store.rs
+  s_c35afa7afe7ffe::t_f9783788d995ea 1-2,4-7,10-16,18-38,40-53,55-87,89-118,120-122,124-127,129-156,158-161,163-173,175-176,178,180-185,187-190,192,194-198,200-212,214-225,229-233,235,237-247,249-268,270-294,299-305,307-311,313-315,317-318,320-321,323-324,326-330,332-333,335-336,338-345,347-365,367-368
+  s_c35afa7afe7ffe::t_8475e161ae0a57 3,8-9,17,39,54,88,119,123,128,157,162,174,177,179,186,191,193,199,213,226-228,234,236,248,269,295-298,306,312,316,319,322,325,331,334,337,346,366
+core/host/src/browser_service/runtime_store/media.rs
+  s_c35afa7afe7ffe::t_b2258ee939ea9c 1-8,11-45,47-60,62-67,69-71,73-89,91-99,102-104,107-126,128-152,154,156-167,169,179-180,182-192,194-206,208-233
+  s_c35afa7afe7ffe::t_20d1e2deac28c7 9-10,46,61,68,72,90,100-101,105-106,127,153,155,168,170-178,181,193,207
+core/host/src/browser_service/runtime_store/descriptor.rs
+  s_c35afa7afe7ffe::t_5ddf2823e662e6 1-12,14-18,20-35,37-52,54-76,78-88,90-116,118-145,147-152,154-162,164-264,266-310
+  s_c35afa7afe7ffe::t_7312687be9fcb2 13,19,36,53,77,89,117,146,153,163,265
+scripts/package.py
+  s_c35afa7afe7ffe::t_67a30ceb3be61f 169-188,196-200
+  s_c35afa7afe7ffe::t_e00af528591890 5,8,150-168,208-214,233-237,292
+scripts/tests/test_release.py
+  s_c35afa7afe7ffe::t_67a30ceb3be61f 43-67
+  s_c35afa7afe7ffe::t_6812ca3b0b5db4 3,40-42,68-72
+core/host/src/browser_service/runtime_store/tree.rs
+  s_c35afa7afe7ffe::t_b2258ee939ea9c 1-4,6-20,22-28,30-128,130-146
+  s_c35afa7afe7ffe::t_ecb08418512970 5,21,29,129
+core/host/src/browser_service/bundled.rs
+  s_c35afa7afe7ffe::t_08bdc47793eb32 1,10-27,29,36-40,42-48,57,60-64,95-107,115-117,132-136,141,151-153,180-182
+core/host/src/browser_service/lifecycle.rs
+  s_c35afa7afe7ffe::t_5de966e1e7d7a7 1-276
+core/host/src/browser_service/mod.rs
+  s_c35afa7afe7ffe::t_da08618a6b6705 26,28,114,181-188,191-197
+core/host/src/browser_service/provider.rs
+  s_c35afa7afe7ffe::t_414f85381c0d5f 54,59,62-73,95-106,109-124,133,161,235,368-393,397,407
+core/host/src/browser_service/runtime_store/tests.rs
+  s_c35afa7afe7ffe::t_eed3dca60895dd 1-488
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_c35afa7afe7ffe::t_35a7b79a610bc6 112,128-146,257-258
+runtime/supervisor/src/browser_policy.rs
+  s_c35afa7afe7ffe::t_9583f24bf1f19e 88-94,97-101,106
+runtime/supervisor/tests/browser_supervision.rs
+  s_c35afa7afe7ffe::t_403647005aae2e 155-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9981e89b420a8cd1be61d64eecf3661d8a53778d",
+  "prompts": {},
+  "sessions": {
+    "s_c35afa7afe7ffe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272d1-45f4-7e63-b4ec-a8d7a7119f5a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_fd37073c5571eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272aa-68fb-7082-9500-ac6910f2c90f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+core/engine/src/task_mode/dispatch.rs
+  s_2ce58ba0ea791d::t_20c133430ceb11 291-306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4f571a6009039f5ac3a80094d76de72442423da2",
+  "prompts": {},
+  "sessions": {
+    "s_2ce58ba0ea791d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab7f-7187-7690-a367-d5b0bb6d06d6",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_519cbc3d385ecb": 2
+  }
+}
