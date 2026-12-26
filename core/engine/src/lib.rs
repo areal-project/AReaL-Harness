@@ -7,6 +7,7 @@ mod context;
 mod context_usage;
 mod default_model;
 pub mod delegation;
+mod deployment_mcp;
 pub mod desktop;
 pub mod diagnostics;
 mod dormant;
@@ -476,7 +477,7 @@ pub struct Engine {
     tasks: TaskTracker,
     runtime: Option<tools::RuntimeConfig>,
     tool_permits: Semaphore,
-    registry: tools::Registry,
+    registry: deployment_mcp::DeploymentRegistry,
     extensions: tools::ToolExtensions,
     agent_model_requests: AtomicUsize,
     agent_tool_calls: AtomicUsize,
@@ -905,7 +906,7 @@ impl Engine {
             tasks: TaskTracker::new(),
             runtime,
             tool_permits: Semaphore::new(4),
-            registry,
+            registry: registry.into(),
             extensions,
             agent_model_requests: AtomicUsize::new(0),
             agent_tool_calls: AtomicUsize::new(0),

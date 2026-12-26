@@ -24,6 +24,24 @@ pub use spec::{
     effective_runtime_output_bytes, parse_agent_profile,
 };
 
+/// 冷启动的多层发布各自验证身份。首秒缩短发现延迟，慢启动仍按原频率轮询。
+pub fn startup_poll_delay(elapsed: std::time::Duration) -> std::time::Duration {
+    std::time::Duration::from_millis(match elapsed.as_millis() {
+        0..=10 => 5,
+        11..=50 => 10,
+        51..=1000 => 20,
+        _ => 50,
+    })
+}
+
+/// 共享 Host 的启动事件格式，只记录阶段、进程与耗时。
+pub fn startup_timing(scope: &'static str, elapsed: std::time::Duration) -> serde_json::Value {
+    serde_json::json!({
+        "event": "startup", "scope": scope, "kind": "finish", "outcome": "ok",
+        "pid": std::process::id(), "elapsedMs": elapsed.as_secs_f64() * 1000.0,
+    })
+}
+
 pub fn raw_home() -> anyhow::Result<std::path::PathBuf> {
     Ok(raw_home_with_source()?.0)
 }

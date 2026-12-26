@@ -196,6 +196,7 @@ impl Engine {
         Ok(())
     }
     pub async fn plugin_wire_list(&self, cwds: Option<Vec<PathBuf>>) -> Result<Value> {
+        self.wait_for_deployment_mcp().await?;
         let store = self.plugin_store()?;
         let cwds = cwds.unwrap_or_default();
         tokio::task::spawn_blocking(move || {
@@ -758,6 +759,7 @@ impl Engine {
         expected_digest: String,
         connect: bool,
     ) -> Result<Value> {
+        self.wait_for_deployment_mcp().await?;
         let _operation = self.desktop.plugin_mcp.operation.lock().await;
         self.plugin_connection_locked(id, expected_digest, ConnectionIntent::Explicit { connect })
             .await?;

@@ -184,6 +184,10 @@ impl Engine {
         request: Start,
         cancel: CancellationToken,
     ) -> anyhow::Result<Value> {
+        tokio::select! {
+            _ = cancel.cancelled() => return Err(super::service::WorkgroupNotStarted(anyhow::anyhow!("Workgroup creation cancelled")).into()),
+            ready = self.wait_for_deployment_mcp() => ready.map_err(|error| super::service::WorkgroupNotStarted(error.into()))?,
+        }
         let engine = self.clone();
         tokio::spawn(async move {
             let workspace = engine.workspace_snapshot_guard(&cancel).await?;

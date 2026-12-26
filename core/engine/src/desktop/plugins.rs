@@ -90,7 +90,7 @@ fn snapshot(
 }
 
 impl Engine {
-    pub(super) fn plugin_profile_ref(
+    pub(crate) fn plugin_profile_ref(
         identity: &areal_plugins::ComponentIdentity,
     ) -> Result<VersionRef> {
         Ok(VersionRef {
@@ -102,7 +102,7 @@ impl Engine {
         })
     }
     fn register_plugin_profile(
-        &self,
+        registry: &crate::tools::Registry,
         catalog: &mut catalog::Catalog,
         agent: &areal_plugins::InstalledAgent,
     ) -> Result<()> {
@@ -138,7 +138,7 @@ impl Engine {
         }
         if let Some(names) = &agent.tool_allowlist {
             for name in names {
-                self.registry
+                registry
                     .get(name)
                     .map_err(|_| invalid(format!("plugin Agent tool is unavailable: {name}")))?;
             }
@@ -275,9 +275,26 @@ impl Engine {
         self: &Arc<Self>,
         store: Arc<areal_plugins::Store>,
     ) -> anyhow::Result<()> {
+        self.install_startup_plugin_store(store, false)
+    }
+
+    pub fn install_startup_plugin_store(
+        self: &Arc<Self>,
+        store: Arc<areal_plugins::Store>,
+        defer_mcp: bool,
+    ) -> anyhow::Result<()> {
         self.initialize_plugin_wire(&store)?;
         let snapshot = snapshot(&store, self.plugin_hooks.source_config.get().cloned())?;
-        let (catalog, diagnostics, changed) = self.plugin_snapshot_catalog(&snapshot)?;
+        // 工具白名单必须用完整目录验证。暂时保留上次落盘的 Profile，握手后再按最新插件快照发布。
+        let (catalog, diagnostics, changed) = if defer_mcp {
+            (
+                self.desktop.catalog.read().unwrap().clone(),
+                BTreeMap::new(),
+                false,
+            )
+        } else {
+            self.plugin_snapshot_catalog(&snapshot, &self.registry)?
+        };
         if changed {
             self.store.save_metadata_sync("catalog", &catalog)?;
         }
@@ -289,6 +306,7 @@ impl Engine {
     fn plugin_snapshot_catalog(
         &self,
         snapshot: &Snapshot,
+        registry: &crate::tools::Registry,
     ) -> Result<(catalog::Catalog, BTreeMap<String, Vec<String>>, bool)> {
         let mut catalog = self.desktop.catalog.read().unwrap().clone();
         let before = serde_json::to_vec(&catalog).map_err(invalid)?;
@@ -308,7 +326,7 @@ impl Engine {
             .retain(|key, _| current.contains(key));
         let mut diagnostics: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for agent in &snapshot.agents {
-            if let Err(error) = self.register_plugin_profile(&mut catalog, agent) {
+            if let Err(error) = Self::register_plugin_profile(registry, &mut catalog, agent) {
                 diagnostics
                     .entry(agent.identity.plugin_id.clone())
                     .or_default()
@@ -350,6 +368,13 @@ impl Engine {
             .ok_or_else(|| invalid("plugin store unavailable"))
     }
     pub(crate) async fn refresh_plugins(&self) -> Result<()> {
+        self.wait_for_deployment_mcp().await?;
+        self.refresh_plugins_with_registry(&self.registry).await
+    }
+    pub(crate) async fn refresh_plugins_with_registry(
+        &self,
+        registry: &crate::tools::Registry,
+    ) -> Result<()> {
         let Some(store) = self.desktop.plugins.read().unwrap().store.clone() else {
             return Ok(());
         };
@@ -361,7 +386,8 @@ impl Engine {
             .map_err(store_error)?;
         {
             let _catalog = self.desktop.catalog_write.lock().await;
-            let (catalog, diagnostics, changed) = self.plugin_snapshot_catalog(&snapshot)?;
+            let (catalog, diagnostics, changed) =
+                self.plugin_snapshot_catalog(&snapshot, registry)?;
             if changed {
                 self.store
                     .save_metadata("catalog", &catalog)
@@ -493,6 +519,7 @@ impl Engine {
     where
         F: FnOnce(&areal_plugins::Store) -> anyhow::Result<Value> + Send + 'static,
     {
+        self.wait_for_deployment_mcp().await?;
         let store = self.plugin_store()?;
         self.mutate(move |engine| async move {
             // Store owns the short cross-process CAS. Fetch/preparation must not
@@ -721,6 +748,7 @@ impl Engine {
         expected: u64,
         expected_digest: String,
     ) -> Result<Value> {
+        self.wait_for_deployment_mcp().await?;
         let store = self.plugin_store()?;
         self.mutate(move |engine| async move {
             let changes_mcp = matches!(

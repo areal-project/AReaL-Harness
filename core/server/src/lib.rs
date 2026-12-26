@@ -224,6 +224,7 @@ async fn run_configured(
     diagnostic: Option<ConfigCommand>,
     check: Option<BindingCheck>,
 ) -> Result<()> {
+    let started = std::time::Instant::now();
     let cli = std::mem::take(&mut args.config);
     let management = cli.management;
     let no_deployment_mcp = cli.no_deployment_mcp;
@@ -316,10 +317,42 @@ async fn run_configured(
         )
     };
     // 模型与凭据由具体执行配置准入；单模型和托管目录都保留历史、配置控制器与修复入口。
-    let mut extensions = match tool_extensions::load(
-        resolved.tool_extensions_file.as_deref(),
-        &resolved.tool_presentation,
-    ) {
+    let config_ms = started.elapsed().as_secs_f64() * 1000.;
+    // 托管启动中，扩展 schema 编译与模型 HTTP 客户端构造都只读已解析配置，互不依赖。
+    let build_model = |config: &ResolvedCoreConfig| {
+        let start = std::time::Instant::now();
+        let result = reload::model(
+            &config.model,
+            &inputs,
+            &config.data_dir,
+            management || args.service_info.is_some(),
+        );
+        (result, start.elapsed().as_secs_f64() * 1000.)
+    };
+    let load_extensions = || {
+        tool_extensions::load(
+            resolved.tool_extensions_file.as_deref(),
+            &resolved.tool_presentation,
+        )
+    };
+    let (loaded, prepared_model) = if args.service_info.is_some()
+        && execution_error.is_none()
+        && resolved.tool_extensions_file.is_some()
+    {
+        std::thread::scope(|scope| {
+            let loading = std::thread::Builder::new().spawn_scoped(scope, load_extensions)?;
+            let model = build_model(&resolved);
+            Ok::<_, anyhow::Error>((
+                loading
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("tool configuration task failed"))?,
+                Some(model),
+            ))
+        })?
+    } else {
+        (load_extensions(), None)
+    };
+    let mut extensions = match loaded {
         Ok(extensions) => extensions,
         Err(cause) if args.service_info.is_some() => {
             resolved = areal_config::load_read_config(&inputs)?;
@@ -388,16 +421,14 @@ async fn run_configured(
             "Core executable must be outside command scratch"
         );
     }
+    let mut model_ms = 0.;
     let model = if execution_error.is_some() {
         Arc::new(areal_engine::model::UnconfiguredModel) as Arc<dyn areal_engine::model::Model>
     } else {
         // 缺少所选模型或凭据仍需初始化目录和配置入口；执行准入由具体模型拒绝。
-        match reload::model(
-            &config.model,
-            &inputs,
-            &config.data_dir,
-            management || args.service_info.is_some(),
-        ) {
+        let (model, elapsed) = prepared_model.unwrap_or_else(|| build_model(&config));
+        model_ms = elapsed;
+        match model {
             Ok(model) => model,
             Err(_) if args.service_info.is_some() => {
                 execution_error =
@@ -409,6 +440,12 @@ async fn run_configured(
     };
     let telemetry =
         telemetry::TelemetryGuard::init(telemetry_config, &config.log_filter, &config.trajectory)?;
+    tracing::debug!(
+        config_ms,
+        model_ms,
+        elapsed_ms = started.elapsed().as_secs_f64() * 1000.,
+        "Core startup configuration"
+    );
     let stopping = tokio_util::sync::CancellationToken::new();
     #[cfg(unix)]
     let supervisor_task = if let Some(fd) = args.supervisor_fd {
@@ -527,8 +564,10 @@ async fn serve(
         model_document,
         mut execution_error,
     } = execution;
+    let started = std::time::Instant::now();
     let mcp_env = inputs.env.clone();
     let homedir = inputs.homedir.clone();
+    let startup_model = model.clone();
     let model: Arc<dyn areal_engine::model::Model> =
         areal_engine::workgroup::native::SharedModel::pool(model, config.model_concurrency)?;
     let mut limits = engine_limits(&config);
@@ -574,7 +613,9 @@ async fn serve(
     } else {
         None
     };
+    let runtime_ms = started.elapsed().as_secs_f64() * 1000.;
     let mut mcp = None;
+    let mut prewarm = None;
     let mut plugins = Vec::new();
     if execution_error.is_some() {
         extensions = Default::default();
@@ -586,20 +627,26 @@ async fn serve(
             .and_then(|p| p.parent())
             .map(std::path::Path::to_owned)
             .unwrap_or(std::env::current_dir()?);
-        let connected = areal_mcp::Connections::connect(
-            &extensions.mcp_servers, &mcp_env, &base, stopping.clone(),
-        ).await;
-        mcp = Some(match connected {
-            Ok(connected) => connected,
-            Err(_) if args.service_info.is_some() => {
-                execution_error = Some("MCP configuration is unavailable; history remains readable".into());
-                areal_mcp::Connections::connect(&Default::default(), &mcp_env, &base, stopping.clone()).await?
+        // 显式部署的 profile 白名单和插件隔离探针依赖完整工具集。独立 CLI 保留启动失败契约。
+        let defer_mcp = args.service_info.is_some() && !extensions.mcp_servers.is_empty()
+            && extensions.plugins.is_empty() && args.desktop_config.is_none();
+        if !defer_mcp && !extensions.mcp_servers.is_empty() {
+            let mcp_started = std::time::Instant::now();
+            match areal_mcp::Connections::connect(
+                &extensions.mcp_servers, &mcp_env, &base, stopping.clone(),
+            ).await {
+                Ok(connected) => mcp = Some(connected),
+                Err(_) if args.service_info.is_some() => {
+                    execution_error = Some("MCP configuration is unavailable; history remains readable".into());
+                }
+                Err(cause) => return Err(cause),
             }
-            Err(cause) => return Err(cause),
-        });
+            tracing::debug!(mcp_ms = mcp_started.elapsed().as_secs_f64() * 1000., "Core startup MCP");
+        }
+        let plugin_started = std::time::Instant::now();
         let mut quarantined_plugins = false;
-        if execution_error.is_none() {
-            let mcp_tools = mcp.as_ref().unwrap().tools();
+        if execution_error.is_none() && !extensions.plugins.is_empty() {
+            let mcp_tools = mcp.as_ref().map(|c| c.tools()).unwrap_or_default();
             quarantined_plugins = launch_deployment_plugins(
                 &mut extensions,
                 runtime.is_some(),
@@ -631,6 +678,8 @@ async fn serve(
                 limits: areal_runtime_protocol::LimitRequest { wall_time_ms: Some(timeout), ..Default::default() },
             }).await?)
         } else { None };
+        let plugins_ms = plugin_started.elapsed().as_secs_f64() * 1000.;
+        let engine_started = std::time::Instant::now();
         let opened = Engine::open_with_plugins(
             &config.data_dir,
             model.clone(),
@@ -645,10 +694,12 @@ async fn serve(
                     command_scratch: args.command_scratch.clone(),
                 }),
             extensions,
-            mcp.as_ref().unwrap().tools(),
+            mcp.as_ref().map(|c| c.tools()).unwrap_or_default(),
             plugins.iter().flat_map(|host| host.tools()).collect(),
         );
         let engine = opened?;
+        let engine_ms = engine_started.elapsed().as_secs_f64() * 1000.;
+        let mut skills_ms = 0.;
         let workspace = PathBuf::from(engine.default_cwd());
         engine.set_permissions(config.permissions.clone(), config.sources.get("permissions.mode").cloned())?;
         let mut reload = None;
@@ -656,13 +707,19 @@ async fn serve(
         let preparation: Result<()> = async {
         if execution_error.is_none() {
         preparation_phase = "reload";
-        if args.service_info.is_some() { reload = Some(reload::Reload::open(inputs.clone(), &config, &engine)?); }
+        if args.service_info.is_some() {
+            let start = std::time::Instant::now();
+            reload = Some(reload::Reload::open_with_model(inputs.clone(), &config, &engine, startup_model)?);
+            tracing::debug!(reload_ms = start.elapsed().as_secs_f64() * 1000., "Core startup model archive");
+        }
         preparation_phase = "deployment";
         if let Some(path) = &args.desktop_config {
             engine.install_deployment_with_quarantined_plugins(path, quarantined_plugins)?;
         }
         preparation_phase = "skill_sources";
+        let skill_started = std::time::Instant::now();
         engine.install_discovered_skill_sources(workspace.clone(), homedir.clone())?;
+        skills_ms = skill_started.elapsed().as_secs_f64() * 1000.;
         // Trusted launcher paths determine plugin discovery and shared installation state.
         preparation_phase = "hooks";
         engine.install_hook_configuration(config.home.clone(), config.config_file.clone())?;
@@ -682,9 +739,9 @@ async fn serve(
         preparation_phase = "model_catalog";
         engine.install_configured_models(configured)?;
         preparation_phase = "plugin_store";
-        engine.install_plugin_store(Arc::new(areal_plugins::Store::open(
+        engine.install_startup_plugin_store(Arc::new(areal_plugins::Store::open(
             config.home.join("plugins"), args.workspace.clone().unwrap_or(workspace.clone()).canonicalize()?, homedir.clone(),
-        )?))?;
+        )?), defer_mcp)?;
         preparation_phase = "recover_default_models";
         engine.recover_desktop_default_models().await?;
         }
@@ -827,6 +884,7 @@ async fn serve(
             std::fs::rename(pending, path)?;
         }
         eprintln!("AReaL Core listening on ws://{address}");
+        tracing::debug!(runtime_ms, plugins_ms, engine_ms, skills_ms, elapsed_ms = started.elapsed().as_secs_f64() * 1000., "Core startup ready");
         tracing::info!(%address, "Core listener ready");
         let stop = tokio_util::sync::CancellationToken::new();
         let identity = if let Some(path) = &args.service_info {
@@ -840,6 +898,9 @@ async fn serve(
             (Some(reload), Some(identity), Some(document)) => Some(model_configuration::Controller::new(reload, engine.clone(), identity.clone(), document).await),
             _ => None,
         };
+        if defer_mcp && execution_error.is_none() {
+            prewarm = Some(engine.prewarm_deployment_mcp(mcp_env, base)?);
+        }
         let configuration = controller.as_ref().map(|controller| controller.clone() as Arc<dyn areal_app_server::configuration::ModelConfigurationControl>);
         let server = areal_app_server::serve_service_with_configuration(listener, engine.clone(), stop.clone(), Some(authentication), identity, configuration);
         tokio::pin!(server);
@@ -874,11 +935,16 @@ async fn serve(
             plugin_cleanup = Err(error);
         }
     }
-    let mcp_cleanup = if let Some(mut mcp) = mcp {
-        mcp.shutdown().await
-    } else {
+    let mcp_cleanup: Result<()> = async {
+        if let Some(prewarm) = prewarm {
+            mcp = prewarm.await.context("MCP initialization task failed")??;
+        }
+        if let Some(mut mcp) = mcp {
+            mcp.shutdown().await?;
+        }
         Ok(())
-    };
+    }
+    .await;
     if let Some((client, _)) = runtime
         && let Err(cleanup) = client.shutdown().await
     {
@@ -1440,3 +1506,6 @@ mod experiment_tests {
         engine.shutdown().await;
     }
 }
+
+#[cfg(test)]
+mod startup_tests;

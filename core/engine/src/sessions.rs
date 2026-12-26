@@ -403,6 +403,9 @@ impl Engine {
         if !self.accepting_work() {
             return Err(Error::Closed);
         }
+        if !dynamic_tools.is_empty() || initial.is_some() {
+            self.wait_for_deployment_mcp().await?;
+        }
         let depth = parent.map_or(0, |p| p.parent.depth + 1);
         let research = parent.is_some_and(|p| p.research);
         if !Path::new(&cwd).is_absolute() {

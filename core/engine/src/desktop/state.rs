@@ -169,6 +169,9 @@ impl Engine {
                 .unwrap_or_default();
             // 显式 target 是全新的普通配置选择；空对象表示当前部署默认模型。
             let config = if let Some(target) = &request.target {
+                if target.agent_profile.is_some() {
+                    engine.wait_for_deployment_mcp().await?;
+                }
                 let mut config = engine.resolve_config(
                     target.agent_profile.clone(),
                     target.model.clone(),
@@ -533,6 +536,7 @@ impl Engine {
                 if original.id != request.thread_id { return Err(Error::Conflict); }
                 return Ok(result);
             }
+            engine.wait_for_deployment_mcp().await?;
             let cell = engine.cell(&request.thread_id).await?;
             let mut state = cell.state.lock().await;
             if state.thread.is_read_only_side() { return Err(invalid("SIDE_POLICY_VIOLATION")); }
@@ -567,7 +571,6 @@ impl Engine {
                 return Err(invalid("existing client tools require their original live host; browser attachment unavailable"));
             }
             let mut candidate = state.thread.clone();
-            let mut registry = bindings.registry.clone();
             if detach {
                 // 仅允许已授权桌面通道在原工具宿主离线、线程空闲且版本一致时撤下单独的内建工具。
                 if identity!="desktop-owner" || present.is_none() || candidate.dynamic_tools.len()!=1
@@ -575,13 +578,12 @@ impl Engine {
                     || bindings.host.as_ref().is_some_and(|h| !h.is_closed()) {return Err(Error::Conflict);}
                 candidate.dynamic_tools.clear();
                 candidate.toolset_revision=candidate.toolset_revision.checked_add(1).ok_or(Error::Conflict)?;
-                registry=engine.managed_registry(&candidate,cell.research).map_err(invalid)?;
             } else if present.is_none() {
-                registry = registry.with_dynamic(std::slice::from_ref(&tool)).map_err(invalid)?;
                 candidate.dynamic_tools.push(tool);
                 candidate.toolset_revision = candidate.toolset_revision.checked_add(1)
                     .ok_or(Error::Conflict)?;
             }
+            let registry = engine.managed_registry(&candidate,cell.research).map_err(invalid)?;
             let result = json!({"threadId": candidate.id, "toolsetRevision":candidate.toolset_revision,
                 "bundleId":request.bundle_id});
             remember(&mut data, &identity, &request.request_id, method, hash.clone(), result.clone());
@@ -650,14 +652,17 @@ impl Engine {
             if !engine.accepting_work() {
                 return Err(rejected(Error::Closed));
             }
+            let profile = request.agent_profile.clone()
+                .or_else(|| engine.desktop.default_profile.read().unwrap().clone());
+            // 已有回执优先。新请求依赖工具目录时，先等部署完成，再解析 Profile、预占名额和写受理日志。
+            if request.first_input.is_some() || !request.dynamic_tools.is_empty() || profile.is_some() {
+                engine.wait_for_deployment_mcp().await.map_err(rejected)?;
+            }
             let allow_plugin_skills = request.agent_profile.is_none();
             let mut data = DesktopState {
                 configuration: engine
                     .resolve_config(
-                        request
-                            .agent_profile
-                            .clone()
-                            .or_else(|| engine.desktop.default_profile.read().unwrap().clone()),
+                        profile,
                         request.model.clone(),
                         request.parameters.clone(),
                         1,
@@ -1524,6 +1529,24 @@ impl Engine {
     pub async fn inspect(&self, thread_id: &str) -> Result<Value> {
         let cell = self.cell(thread_id).await?;
         let state = cell.state.lock().await;
+        // 休眠恢复、空白创建和分支可能早于部署发布。仅补齐空闲绑定，运行中的回合保留冻结目录。
+        if state.active.is_none()
+            && self.registry.deferred_tools_published()
+            && !cell.research
+            && !state.thread.is_read_only_side()
+            && cell
+                .bindings
+                .read()
+                .await
+                .registry
+                .mcp_generations()
+                .is_empty()
+        {
+            let registry = self
+                .managed_registry(&state.thread, cell.research)
+                .map_err(invalid)?;
+            cell.bindings.write().await.registry = registry;
+        }
         let config = state
             .thread
             .turns

@@ -23,6 +23,10 @@ impl Engine {
         &'a self,
         cell: &'b Cell,
     ) -> (tokio::sync::MutexGuard<'a, ()>, dormant::Guard<'b>) {
+        // 目标和任务调度也会冻结工具表。等待时不占会话锁和生命周期门；失败由下游准入复核。
+        if self.wait_for_deployment_mcp().await.is_err() {
+            self.disable_execution();
+        }
         loop {
             let state = cell.state.lock().await;
             if let Ok(gate) = self.desktop.lifecycle.gate.try_lock() {
@@ -918,6 +922,7 @@ impl Engine {
         let mut parent_cancelled = false;
         let mut result = {
             let generation = std::panic::AssertUnwindSafe(async {
+                self.wait_for_deployment_mcp().await?;
                 if !pending.is_empty() {
                     let turn_id = cell.state.lock().await.active.as_ref().unwrap().id.clone();
                     self.prepare_turn_plugins(cell.clone(), turn_id, pending).await?;

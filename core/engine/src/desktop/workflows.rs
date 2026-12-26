@@ -51,6 +51,7 @@ impl Engine {
         if !self.accepting_work() {
             return Err(Error::Closed);
         }
+        self.wait_for_deployment_mcp().await?;
         let workflow = self.workflow(&reference)?;
         self.start_workgroup(
             format!("client:{identity}"),

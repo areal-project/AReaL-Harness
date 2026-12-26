@@ -212,6 +212,12 @@ impl Controller {
                 "Core generation changed; inspect the new service before applying",
             ));
         }
+        self.engine.wait_for_deployment_mcp().await.map_err(|_| {
+            rejected(
+                "MODEL_CONFIGURATION_APPLY_FAILED",
+                "MCP configuration is unavailable",
+            )
+        })?;
         let mut reload = self.reload.lock().await;
         if self.engine.model_configuration_status()["applied"] != json!(request.expected_applied) {
             return Err(rejected(
@@ -347,6 +353,9 @@ impl Controller {
     }
 
     pub(super) async fn run(self: Arc<Self>) {
+        if self.engine.wait_for_deployment_mcp().await.is_err() {
+            return;
+        }
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut pending = None;
@@ -385,7 +394,7 @@ impl Controller {
                         && !config.model_catalog_managed
                         && current["restartRequired"] == false
                     {
-                        match reload.apply(&config.model, &self.engine, false) {
+                        match reload.apply(&config.model, &self.engine, None) {
                             Ok(()) => {
                                 let sequence = current["applied"]["sequence"].as_u64().unwrap_or(0)
                                     + u64::from(
