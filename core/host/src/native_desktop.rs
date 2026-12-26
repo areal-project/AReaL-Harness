@@ -1,6 +1,6 @@
 //! 原生控制面的授权来自当前 Unix 连接。浏览器、远端和配对设备均不进入该分发器。
 use super::*;
-use std::cell::Cell;
+use std::{cell::Cell, path::Path};
 use tokio::sync::broadcast;
 
 #[derive(Default)]
@@ -12,6 +12,29 @@ pub(super) struct Desktop {
     revision: Cell<u64>,
     snapshot: RefCell<Option<Value>>,
 }
+
+// 只有成功写入原生连接后才消费事件。通知记账失败不应中断连接。
+pub(super) fn delivered(home: &Path, event: &Value) -> Result<()> {
+    let notice = &event["params"]["notice"];
+    if event["method"] != "host.notice" || notice["kind"] != "recovery" {
+        return Ok(());
+    }
+    let Some(id) = notice["id"].as_str() else {
+        return Ok(());
+    };
+    if id.starts_with("profiles-") {
+        storage::write(&home.join("host/profiles-notified.json"), &id)?;
+    } else if id.starts_with("inventory-") {
+        let path = home.join("host/inventory-recovered.json");
+        if let Some(record) = storage::read_optional::<Value>(&path)?
+            && id == format!("inventory-{}", record["at"])
+        {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
 struct Overlay {
     owner: String,
     source: String,
@@ -137,8 +160,19 @@ impl Desktop {
                 else {
                     continue;
                 };
+                let Some(job) = record["job"].as_str() else {
+                    continue;
+                };
+                let id = format!("profiles-{job}");
+                if storage::read::<String>(&host.home.join("host/profiles-notified.json"))
+                    .ok()
+                    .as_ref()
+                    == Some(&id)
+                {
+                    continue;
+                }
                 (
-                    format!("profiles-{}", record["job"]),
+                    id,
                     format!(
                         "已自动载入主工作区，另有 {} 份历史目录保留原位未删除",
                         paths.len()

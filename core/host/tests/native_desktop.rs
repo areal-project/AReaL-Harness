@@ -18,15 +18,19 @@ async fn native_v2_host_process() {
     };
     let root = PathBuf::from(root);
     assert!(root.join("isolated-fixture").is_file());
-    assert!(matches!(
-        areal_host::run(RunOptions {
-            home: root.join("home"),
-            bin_dir: root
-        })
-        .await
-        .unwrap(),
-        HostExit::Stopped
-    ));
+    let result = areal_host::run(RunOptions {
+        home: root.join("home"),
+        bin_dir: root,
+    })
+    .await;
+    if std::env::var_os("AREAL_TEST_EXPECT_CIRCUIT_OPEN").is_some() {
+        assert!(
+            result
+                .is_err_and(|error| format!("{error:#}").contains("automatic repair circuit open"))
+        );
+    } else {
+        assert!(matches!(result.unwrap(), HostExit::Stopped));
+    }
 }
 async fn call(socket: &mut BufReader<UnixStream>, method: &str, params: Value) -> Value {
     let request = json!({"version":1,"id":"native","method":method,"params":params});
@@ -62,9 +66,10 @@ async fn connect(client: &Client) -> BufReader<UnixStream> {
     assert!(hello["ownerNonce"].is_string());
     socket
 }
-async fn start_host(root: &Path) -> (tokio::process::Child, Client) {
+fn host_command(root: &Path) -> tokio::process::Command {
     let home = root.join("home");
-    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "native_v2_host_process", "--nocapture"])
         .env_remove("FIXTURE_MODEL_API_KEY")
         .env_remove("FIXTURE_FEEDBACK_HEADERS")
@@ -76,9 +81,13 @@ async fn start_host(root: &Path) -> (tokio::process::Child, Client) {
         .env("AREAL_CORE_HOME", root.join("core"))
         .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
         .env("AREAL_GUI_USER_DATA", root.join("gui"))
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+        .kill_on_drop(true);
+    command
+}
+
+async fn start_host(root: &Path) -> (tokio::process::Child, Client) {
+    let home = root.join("home");
+    let mut child = host_command(root).spawn().unwrap();
     let client = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             assert!(child.try_wait().unwrap().is_none());
@@ -492,7 +501,22 @@ async fn recovered_desktop_serves_projects_and_schedule_backup() {
             let reply = call(&mut socket, "schedules.list", json!({})).await;
             let notice = &reply["schedulesRecovery"];
             let backup = PathBuf::from(notice["backupPath"].as_str().unwrap());
-            assert!(notice["recoveredAt"].is_i64());
+            assert!(notice["recoveredAt"].is_u64());
+            let strikes: Value = storage::read(&home.join("host/auto-heal-state.json")).unwrap();
+            assert_eq!(strikes["schedules"], 1);
+            assert_eq!(strikes["inventory"], 1);
+            let params = json!({"expectedGeneration":client.identity().generation});
+            call(&mut socket, "host.shellSettings.read", params.clone()).await;
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(10), socket.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let event: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(event["params"]["notice"]["kind"], "recovery");
+            call(&mut socket, "host.shellSettings.read", params).await;
+            assert!(!home.join("host/inventory-recovered.json").exists());
+            call(&mut socket, "schedules.list", json!({})).await;
             assert_eq!(
                 std::fs::read(backup.join("schedules.db")).unwrap(),
                 b"broken database"
@@ -514,5 +538,47 @@ async fn recovered_desktop_serves_projects_and_schedule_backup() {
                 .unwrap()
                 .success()
         );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn inventory_circuit_requires_an_intervening_clean_boot() {
+    for clean_boot in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("isolated-fixture"), []).unwrap();
+        let manifest = root.join("home/host/inventory-manifest.json");
+        let (child, client) = start_host(&root).await;
+        stop_host(child, client).await;
+        std::fs::write(&manifest, b"{").unwrap();
+        let (child, client) = start_host(&root).await;
+        stop_host(child, client).await;
+        let strikes =
+            || storage::read::<Value>(&root.join("home/host/auto-heal-state.json")).unwrap();
+        assert_eq!(strikes()["inventory"], 1);
+        if clean_boot {
+            let (child, client) = start_host(&root).await;
+            stop_host(child, client).await;
+            assert_eq!(strikes()["inventory"], 0);
+        }
+        std::fs::write(&manifest, b"{").unwrap();
+        if clean_boot {
+            let (child, client) = start_host(&root).await;
+            stop_host(child, client).await;
+            assert_eq!(strikes()["inventory"], 1);
+        } else {
+            let output = tokio::time::timeout(
+                Duration::from_secs(15),
+                host_command(&root)
+                    .env("AREAL_TEST_EXPECT_CIRCUIT_OPEN", "1")
+                    .output(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(strikes()["inventory"], 2);
+            assert_eq!(std::fs::read(&manifest).unwrap(), b"{");
+        }
     }
 }

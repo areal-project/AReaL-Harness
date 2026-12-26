@@ -124,12 +124,28 @@ export function TaskCenterWorkspace({
     setPromptExpanded(false);
   }, [target, catalogRequest]);
 
-  const [dismissed, setDismissed] = useState("");
-  const { rows, detail, warnings, recoveryPath, failure, loaded, refresh } = useHostSchedules(
+  const dismissalKey = "areal-dismissed-schedules-recovery";
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(dismissalKey);
+    } catch {
+      return null;
+    }
+  });
+  const { rows, detail, warnings, recovery, failure, loaded, refresh } = useHostSchedules(
     schedules,
     connected,
     selected,
   );
+  const recoveryId = JSON.stringify([recovery?.backupPath, recovery?.recoveredAt]);
+  const dismissRecovery = () => {
+    setDismissed(recoveryId);
+    try {
+      localStorage.setItem(dismissalKey, recoveryId);
+    } catch {
+      // 浏览器禁止持久存储时仍允许关闭本次提示。
+    }
+  };
   const task = detail ? scheduleRow(detail, projects) : undefined;
   const listed = rows.map((row) => scheduleRow(row, projects));
   const selectedRow = listed.find((row) => row.id === selected);
@@ -219,13 +235,13 @@ export function TaskCenterWorkspace({
       aria-label={t("operations.schedules.center")}
     >
       <WorkspaceHeader>{navigation}</WorkspaceHeader>
-      {connected && recoveryPath && dismissed !== recoveryPath && (
+      {connected && recovery && dismissed !== recoveryId && (
         <div className="task-warnings-notice" role="status">
           <div className="task-warnings-item">
             <span className="task-warnings-reason">
-              {t("operations.schedules.recovered", { path: recoveryPath })}
+              {t("operations.schedules.recovered", { path: recovery.backupPath })}
             </span>
-            <Button variant="ghost" onClick={() => setDismissed(recoveryPath)}>
+            <Button variant="ghost" onClick={dismissRecovery}>
               {t("operations.schedules.dismissRecovery")}
             </Button>
           </div>

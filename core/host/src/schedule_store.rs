@@ -137,6 +137,23 @@ impl ScheduleStore {
         Ok(())
     }
 
+    // 在计划固定文件证据前检查页结构。只读打开，不创建数据库或执行迁移。
+    pub(crate) fn check_before_cutover(host_dir: &Path) -> Result<()> {
+        Self::check_files(host_dir)?;
+        Self::check_headers(host_dir)?;
+        let path = host_dir.join("schedules.db");
+        if path.try_exists()? {
+            let db = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )?;
+            db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+            let result: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+            ensure!(result == "ok", InvalidHeader);
+        }
+        Ok(())
+    }
+
     fn check_files(host_dir: &Path) -> Result<()> {
         for suffix in ["", "-wal", "-shm", "-journal"] {
             match host_dir

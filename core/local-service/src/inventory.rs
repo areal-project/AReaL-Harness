@@ -375,13 +375,12 @@ pub fn load(home: &Path) -> Result<Inventory> {
     .context("inventoryUnverifiable")
 }
 
-fn verified_pending(home: &Path) -> Result<Option<(Pending, String)>> {
+fn pending_plan(home: &Path) -> Result<Option<Pending>> {
     let Some(p) = storage::read_optional::<Pending>(&home.join(PENDING))? else {
         return Ok(None);
     };
     p.old.verify(home)?;
     p.new.verify(home)?;
-    let head: String = storage::read(&home.join(HEAD))?;
     ensure!(
         p.new.inventory.publication_generation
             == p.old
@@ -389,9 +388,17 @@ fn verified_pending(home: &Path) -> Result<Option<(Pending, String)>> {
                 .publication_generation
                 .checked_add(1)
                 .context("generation exhausted")?
-            && (head == p.old.checksum || head == p.new.checksum)
             && p.managed_stop == (p.old.inventory.latched() || p.new.inventory.latched())
     );
+    Ok(Some(p))
+}
+
+fn verified_pending(home: &Path) -> Result<Option<(Pending, String)>> {
+    let Some(p) = pending_plan(home)? else {
+        return Ok(None);
+    };
+    let head: String = storage::read(&home.join(HEAD))?;
+    ensure!(head == p.old.checksum || head == p.new.checksum);
     Ok(Some((p, head)))
 }
 
@@ -413,10 +420,7 @@ pub fn pending_matches(
     Ok(true)
 }
 
-pub fn recover(home: &Path) -> Result<()> {
-    let Some((p, head)) = verified_pending(home)? else {
-        return Ok(());
-    };
+fn stop_committed(home: &Path, p: &Pending) -> Result<bool> {
     let committed = if let Some(id) = p.new.inventory.completed_stop()
         && p.old.inventory.completed_stop() != Some(id)
     {
@@ -431,7 +435,14 @@ pub fn recover(home: &Path) -> Result<()> {
     } else {
         true
     };
-    let chosen = if committed && p.new.inventory.matches_disk(home).is_ok() {
+    Ok(committed)
+}
+
+pub fn recover(home: &Path) -> Result<()> {
+    let Some((p, head)) = verified_pending(home)? else {
+        return Ok(());
+    };
+    let chosen = if stop_committed(home, &p)? && p.new.inventory.matches_disk(home).is_ok() {
         &p.new
     } else {
         ensure!(head == p.old.checksum);
@@ -471,6 +482,27 @@ pub fn rebuild(
     let mut held = v.hold_relay()?;
     for id in v.project_ids() {
         held.extend(v.hold_project(id)?);
+    }
+    // 独立代际标记损坏时仍须验证两份清单，不能从旧清单覆盖已提交的停止回执。
+    let pending = pending_plan(home).context("inventoryUnverifiable")?;
+    if let Some(plan) = pending {
+        ensure!(
+            plan.old.inventory.projects == v.projects && plan.new.inventory.projects == v.projects,
+            "inventory registration drift"
+        );
+        let chosen = if stop_committed(home, &plan)? {
+            plan.new
+        } else {
+            plan.old
+        };
+        chosen.inventory.matches_disk(home)?;
+        backup()?;
+        storage::check_lock_identity(owner, &home.join("host.lock"))?;
+        chosen.inventory.matches_disk(home)?;
+        chosen.publish(home)?;
+        clear_pending(home)?;
+        load(home)?;
+        return Ok(());
     }
     let old = storage::read_optional::<Value>(&home.join(MANIFEST))
         .ok()
@@ -518,9 +550,7 @@ pub fn rebuild(
     storage::check_lock_identity(owner, &home.join("host.lock"))?;
     v.matches_disk(home)?;
     Manifest::new(v)?.publish(home)?;
-    if home.join(PENDING).try_exists()? {
-        clear_pending(home)?;
-    }
+
     load(home)?;
     Ok(())
 }
@@ -642,6 +672,19 @@ mod tests {
         storage::write(&home.join(PENDING), &pending)?;
         recover(&home)?;
         assert!(load(&home)?.latched());
+        storage::write(&home.join(MANIFEST), &pending.old)?;
+        storage::write(&home.join(PENDING), &pending)?;
+        storage::write(&home.join(HEAD), &json!(null))?;
+        assert!(recover(&home).is_err());
+        rebuild(&home, &lease, &[], || Ok(()))?;
+        let repaired = load(&home)?;
+        assert_eq!(repaired.completed_stop(), Some("prior"));
+        assert!(repaired.latched());
+        assert!(repaired.publication_generation >= new.publication_generation);
+        storage::write(&home.join(PENDING), &json!({}))?;
+        assert!(rebuild(&home, &lease, &[], || Ok(())).is_err());
+        assert!(home.join(PENDING).exists());
+        clear_pending(&home)?;
         std::fs::remove_file(home.join(HEAD))?;
         std::fs::remove_file(home.join(MANIFEST))?;
         assert!(tracked(&home)?);

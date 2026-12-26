@@ -288,7 +288,12 @@ pub(super) fn plan(
         }
         None => {
             let default = std::env::home_dir()
-                .map(|p| p.join("Library/Application Support/AReaL Harness GUI"));
+                .map(|p| {
+                    storage::canonical_pending(
+                        &p.join("Library/Application Support/AReaL Harness GUI"),
+                    )
+                })
+                .transpose()?;
             primary(&inv.sources, default.as_deref())?
         }
     };

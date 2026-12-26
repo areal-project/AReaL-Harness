@@ -7,27 +7,14 @@ const { modelRecord } = require("@areal/workbench/core-model-contract");
 // by the shared service, whose click handler opens the existing GUI entrypoint.
 /** @param {typeof import('electron').Notification} Notification @param {import('electron').BrowserWindow|null} window @param {unknown} notice @param {(target:import('@areal/workbench/desktop-contract').NotificationTarget)=>void} open */
 function showCoreNotification(Notification, window, notice, open) {
-  if (window?.isDestroyed() || !Notification.isSupported()) return;
+  if (!isNotificationContent(notice)) return;
   const titles = {
     recovery: "AReaL Harness",
     completion: "任务已完成",
     approval: "任务需要授权",
     question: "任务需要你的回答",
   };
-  if (isNotificationContent(notice) && notice.kind === "recovery") {
-    const notification = new Notification({
-      title: titles.recovery,
-      body: notice.body,
-      silent: true,
-    });
-    notification.show();
-    return notification;
-  }
-  if (
-    !isNotificationContent(notice) ||
-    (typeof notice.threadId !== "string" && typeof notice.taskId !== "string")
-  )
-    return;
+  const recovery = notice.kind === "recovery";
   const target =
     typeof notice.taskId === "string"
       ? {
@@ -39,22 +26,24 @@ function showCoreNotification(Notification, window, notice, open) {
       : typeof notice.threadId === "string"
         ? { projectId: notice.projectId, threadId: notice.threadId }
         : undefined;
-  if (!target) return;
+  if (!recovery && !target) return;
   try {
+    if (window?.isDestroyed() || !Notification.isSupported()) return;
     const notification = new Notification({
       title: titles[notice.kind],
       body: notice.body,
-      silent: notice.silent,
+      silent: recovery || notice.silent,
     });
-    notification.on("click", () => {
-      if (window?.isDestroyed()) return;
-      if (window) {
-        if (window.isMinimized()) window.restore();
-        window.show();
-        window.focus();
-      }
-      open(target);
-    });
+    if (target && !recovery)
+      notification.on("click", () => {
+        if (window?.isDestroyed()) return;
+        if (window) {
+          if (window.isMinimized()) window.restore();
+          window.show();
+          window.focus();
+        }
+        open(target);
+      });
     notification.on("failed", (_event, error) => console.warn("系统通知未送达：", error));
     notification.show();
     return notification;
@@ -99,7 +88,7 @@ function nativeNotificationDelivery() {
       const oldest = seen.values().next().value;
       if (oldest !== undefined) seen.delete(oldest);
     }
-    if (settings.taskNotifications === false) return;
+    if (notice.kind !== "recovery" && settings.taskNotifications === false) return;
     if (notice.kind === "completion") {
       const policy = settings.turnNotifications;
       if (policy === "never" || (policy === "unfocused" && focused)) return;

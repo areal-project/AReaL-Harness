@@ -492,6 +492,25 @@ mod recovery_tests {
         Ok(())
     }
     #[test]
+    fn staged_inventory_and_install_strikes_have_independent_resets() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = &storage::prepare_host_home(tmp.path())?;
+        storage::private_dir(&home.join("host"))?;
+        recovery::begin(home, "install")?;
+        recovery::begin(home, "inventory")?;
+        let state = || storage::read::<Value>(&home.join("host/auto-heal-state.json"));
+        let first = recovery::starting(home)?;
+        recovery::healthy(home, &first)?;
+        assert_eq!(state()?["inventory"], 1);
+        recovery::healthy(home, &recovery::starting(home)?)?;
+        assert_eq!(state()?["inventory"], 0);
+        assert_eq!(state()?["install"], 1);
+        assert!(recovery::begin(home, "install").is_err());
+        recovery::clean_install(home)?;
+        assert_eq!(state()?["install"], 0);
+        Ok(())
+    }
+    #[test]
     fn schedule_corruption_recovers_after_cutover() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let home = &storage::prepare_host_home(tmp.path())?;

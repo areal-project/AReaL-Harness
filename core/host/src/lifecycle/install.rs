@@ -48,6 +48,18 @@ fn escalate(
     Ok(())
 }
 
+pub(crate) fn clean_exit(home: &Path, id: &str, identity: &crate::HostIdentity) -> Result<()> {
+    if let Ok(request) = Uuid::parse_str(id)
+        && let Some(item) = anchor::previous(home, request)?
+        && matches(&item, identity)
+        && storage::read_optional::<Anchor>(&home.join("host/install-exit.json"))?.as_ref()
+            != Some(&item)
+    {
+        crate::server::lifecycle_v2::recovery::clean_install(home)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn arm(home: &Path, lease: Weak<File>, id: &str, identity: &crate::HostIdentity) {
     let Ok(request) = Uuid::parse_str(id) else {
         return;

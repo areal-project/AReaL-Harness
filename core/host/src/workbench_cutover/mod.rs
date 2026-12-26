@@ -303,7 +303,8 @@ pub fn profile_roots(home: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     Ok(roots)
 }
 
-pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
+pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<bool> {
+    let mut healed_schedules = false;
     if !home.join(DONE).try_exists()? {
         let roots = if home.join(PLAN).try_exists()? {
             Vec::new()
@@ -312,7 +313,7 @@ pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
         };
         if !home.join(PLAN).try_exists()?
             && let Err(error) =
-                crate::schedule_store::ScheduleStore::check_headers(&home.join("host"))
+                crate::schedule_store::ScheduleStore::check_before_cutover(&home.join("host"))
         {
             if !crate::schedule_store::ScheduleStore::corrupt(&error) {
                 return Err(error);
@@ -322,6 +323,7 @@ pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
             } else {
                 inventory::recover_schedules(home, &roots, lock)?;
             }
+            healed_schedules = true;
         }
         execute(home, &roots, None, disk::Locks::startup(home, lock)?)?;
     }
@@ -330,9 +332,10 @@ pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<()> {
             return Err(error);
         }
         crate::server::lifecycle_v2::offline::recover_schedules(home, lock)?;
+        healed_schedules = true;
         startup(home)?;
     }
-    Ok(())
+    Ok(healed_schedules)
 }
 
 fn execute(

@@ -244,8 +244,7 @@ fn repair_files(
         }
         crate::workbench_cutover::record_repaired_schedule(home, &mut new.db)?;
         if automatic {
-            let metadata =
-                json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis()});
+            let metadata = json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis().max(0) as u64});
             new.db.execute(
                 "INSERT INTO meta VALUES('schedulesRecovery',?)",
                 [metadata.to_string()],

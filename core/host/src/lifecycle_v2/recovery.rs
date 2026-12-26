@@ -1,6 +1,9 @@
 //! 只在持有本代独占锁、对外发布之前恢复。每个域独立计数，修复中断不能重置次数。
 use super::*;
-use std::path::PathBuf;
+use std::{
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::PathBuf,
+};
 
 const STATE: &str = "host/auto-heal-state.json";
 
@@ -10,6 +13,36 @@ struct Strikes {
     inventory: u8,
     schedules: u8,
     install: u8,
+    // 注册暂存运行包与启动 Host 可能跨进程，修复标记必须随计数一起落盘。
+    #[serde(default)]
+    inventory_pending_boot: bool,
+}
+
+pub(in crate::server) struct Healed {
+    inventory: bool,
+    pub(in crate::server) schedules: bool,
+}
+
+pub(in crate::server) fn starting(home: &Path) -> Result<Healed> {
+    let state = home.join(STATE);
+    let mut strikes = storage::read_optional::<Strikes>(&state)?.unwrap_or_default();
+    let inventory = std::mem::take(&mut strikes.inventory_pending_boot);
+    if inventory {
+        storage::write(&state, &strikes)?;
+    }
+    Ok(Healed {
+        inventory,
+        schedules: false,
+    })
+}
+
+fn sync_directory(path: &Path) -> Result<()> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(path)?
+        .sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn begin(home: &Path, domain: &str) -> Result<PathBuf> {
@@ -23,6 +56,9 @@ pub(crate) fn begin(home: &Path, domain: &str) -> Result<PathBuf> {
     };
     *count = count.saturating_add(1);
     let strike = *count;
+    if domain == "inventory" && strike == 1 {
+        strikes.inventory_pending_boot = true;
+    }
     storage::write(&state, &strikes)?;
     let at = chrono::Utc::now().timestamp_millis();
     let event =
@@ -32,18 +68,33 @@ pub(crate) fn begin(home: &Path, domain: &str) -> Result<PathBuf> {
     let root = home.join("recovery");
     storage::private_dir(&root)?;
     let path = root.join(format!("{at}-{domain}"));
-    std::fs::create_dir(&path)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
     storage::write(&path.join("audit.json"), &event)?;
-    File::open(&root)?.sync_all()?;
+    sync_directory(&root)?;
     Ok(path)
 }
 
-pub(in crate::server) fn healthy(home: &Path) -> Result<()> {
+pub(in crate::server) fn healthy(home: &Path, healed: &Healed) -> Result<()> {
     let state = home.join(STATE);
-    if state.try_exists()? {
-        storage::write(&state, &Strikes::default())?;
+    if let Some(mut strikes) = storage::read_optional::<Strikes>(&state)? {
+        if !healed.inventory {
+            strikes.inventory = 0;
+        }
+        if !healed.schedules {
+            strikes.schedules = 0;
+        }
+        storage::write(&state, &strikes)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn clean_install(home: &Path) -> Result<()> {
+    let state = home.join(STATE);
+    if let Some(mut strikes) = storage::read_optional::<Strikes>(&state)?
+        && strikes.install != 0
+    {
+        strikes.install = 0;
+        storage::write(&state, &strikes)?;
     }
     Ok(())
 }
@@ -76,7 +127,7 @@ pub(super) fn rebuild(home: &Path, owner: &File) -> Result<()> {
             copy.sync_all()?;
             storage::check_lock_identity(&raw, &path)?;
         }
-        File::open(&dest)?.sync_all()?;
+        sync_directory(&dest)?;
         Ok(())
     })?;
     storage::write(

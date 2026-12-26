@@ -1010,7 +1010,6 @@ fn startup_ignores_three_dead_imports() -> Result<()> {
 async fn stale_crashed_service_under_deleted_workspace() -> Result<()> {
     let f = Fixture::new()?;
     let r = &f.r;
-    fs::remove_dir(&r.workspace)?;
     let id = service(&r.data_dir);
     let registry = storage::registry(&f.home, &id)?;
     disk::mkdir(&registry)?;
@@ -1025,6 +1024,8 @@ async fn stale_crashed_service_under_deleted_workspace() -> Result<()> {
     let socket = storage::control_socket(&registry)?;
     storage::private_dir(socket.parent().unwrap())?;
     drop(std::os::unix::net::UnixListener::bind(&socket)?);
+    assert!(disk::Locks::host(&f.home)?.project(&f.home, r).is_err());
+    fs::remove_dir(&r.workspace)?;
     let lease = storage::open_private(&r.data_dir.join("service.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lease)?;
     assert!(disk::Locks::host(&f.home)?.project(&f.home, r).is_err());
@@ -1095,6 +1096,32 @@ fn startup_repairs_corrupt_schedules_before_first_cutover() -> Result<()> {
             &Path::new(saved["backupPath"].as_str().unwrap()).join("schedules.db")
         )?,
         json!("bad")
+    );
+    startup(&f.home)?;
+    Ok(())
+}
+
+#[test]
+fn startup_repairs_valid_header_corruption_before_planning() -> Result<()> {
+    let f = Fixture::new()?;
+    let db = f.home.join("host/schedules.db");
+    storage::open_private(&db, true)?;
+    Connection::open(&db)?.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")?;
+    let mut corrupt = fs::read(&db)?;
+    corrupt[100] = 0xff;
+    fs::write(&db, &corrupt)?;
+    let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    activate(&f.home, &lock)?;
+    let metadata: String = Connection::open(&db)?.query_row(
+        "SELECT value FROM meta WHERE key='schedulesRecovery'",
+        [],
+        |row| row.get(0),
+    )?;
+    let saved: Value = serde_json::from_str(&metadata)?;
+    assert_eq!(
+        fs::read(Path::new(saved["backupPath"].as_str().unwrap()).join("schedules.db"))?,
+        corrupt
     );
     startup(&f.home)?;
     Ok(())

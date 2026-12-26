@@ -195,9 +195,9 @@ fn verify_registry_inner(
                 && service.state == areal_protocol::service::State::Ready
                 && gone(service.host_pid)
                 && gone(service.core_pid)
-                && (data.is_dir()
-                    || (matches!(data.symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound)
-                        && matches!(workspace.symlink_metadata(),Err(e) if e.kind()==ErrorKind::NotFound)))
+                && matches!(workspace.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
+                && (data.symlink_metadata().is_ok_and(|m| m.is_dir())
+                    || matches!(data.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound))
             {
                 retired = Some(service.identity.generation.clone());
             }
