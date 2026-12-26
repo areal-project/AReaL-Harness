@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,7 +13,14 @@ export type PersistentChatPromptEditorProps = ComponentProps<typeof ChatPromptEd
 
 export interface PersistentEditorBridge {
   readonly apiRef: RefObject<LexicalChatInputHandle | null>;
-  publish: (props: PersistentChatPromptEditorProps | null) => void;
+  publish: (
+    props: PersistentChatPromptEditorProps | null,
+    ownerKey?: string | null,
+    token?: symbol | null,
+  ) => void;
+  clearIfToken: (token: symbol) => void;
+  isOwnedBy: (ownerKey: string) => boolean;
+  getOwnerKey: () => string | null;
   notifyIfDirty: () => void;
   beginParentRender: () => void;
   endParentRender: () => void;
@@ -31,6 +37,8 @@ export function usePersistentEditorBridge(): PersistentEditorBridge {
   const apiRef = useRef<LexicalChatInputHandle | null>(null);
   return useMemo(() => {
     let currentProps: PersistentChatPromptEditorProps | null = null;
+    let currentOwnerKey: string | null = null;
+    let currentToken: symbol | null = null;
     let version = 0;
     let dirty = false;
     let inParentRender = false;
@@ -42,11 +50,26 @@ export function usePersistentEditorBridge(): PersistentEditorBridge {
     };
     return {
       apiRef,
-      publish(props) {
+      publish(props, ownerKey = null, token = null) {
         currentProps = props;
+        currentOwnerKey = props ? ownerKey : null;
+        currentToken = props ? token : null;
         if (!inParentRender) {
           dirty = true;
         }
+      },
+      clearIfToken(token) {
+        if (currentToken !== token) return;
+        currentProps = null;
+        currentOwnerKey = null;
+        currentToken = null;
+        emit();
+      },
+      isOwnedBy(ownerKey) {
+        return currentProps !== null && currentOwnerKey === ownerKey;
+      },
+      getOwnerKey() {
+        return currentProps !== null ? currentOwnerKey : null;
       },
       notifyIfDirty() {
         if (dirty) emit();
@@ -88,22 +111,25 @@ export function PersistentChatPromptEditor({ bridge }: { bridge: PersistentEdito
 /**
  * 在控制器内部使用：把本次渲染的 ChatPromptEditor props 同步写入常驻槽，
  * 并在独立重渲染（父组件未重渲染）时于绘制前通过 useLayoutEffect 触发常驻槽同步更新。
+ * 卸载时若无新控制器接管，立即清空常驻槽，防止旧会话表单/onSubmit 泄漏到非输入分支。
  */
 export function usePublishPersistentEditor(
   bridge: PersistentEditorBridge | undefined,
   props: PersistentChatPromptEditorProps | null,
+  ownerKey?: string | null,
 ) {
+  const tokenRef = useRef<symbol | null>(null);
+  if (!tokenRef.current) tokenRef.current = Symbol("persistent-editor-owner");
   if (bridge) {
-    bridge.publish(props);
+    bridge.publish(props, ownerKey ?? null, tokenRef.current);
   }
   useLayoutEffect(() => {
     bridge?.notifyIfDirty();
   });
-  useEffect(
-    () => () => {
-      // 卸载控制器时不清空 bridge，由同一次提交中挂载的新控制器立即接管；
-      // 仅当整个父级卸载时 PersistentChatPromptEditor 才会随父级卸载。
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    const token = tokenRef.current!;
+    return () => {
+      bridge?.clearIfToken(token);
+    };
+  }, [bridge]);
 }

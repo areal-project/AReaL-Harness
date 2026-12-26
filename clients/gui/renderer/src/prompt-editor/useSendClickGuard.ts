@@ -19,15 +19,23 @@ export function isRepeatedSendClick(send: Click, stop: Click) {
 export function isPostStopGuardedClick(stop: Click, next: Click) {
   const elapsed = next.timeStamp - stop.timeStamp;
   return (
+    stop.detail > 0 &&
+    next.detail > 0 &&
     elapsed >= 0 &&
     elapsed <= STOP_LANDED_CLICK_GUARD_MS &&
     Math.hypot(next.clientX - stop.clientX, next.clientY - stop.clientY) <= 12
   );
 }
 
-export function useSendClickGuard(): MouseEventHandler<HTMLDivElement> {
+export function useSendClickGuard(): {
+  onClickCapture: MouseEventHandler<HTMLDivElement>;
+  reset: () => void;
+} {
   const last = useRef<(Click & { mode: string }) | null>(null);
-  return (event) => {
+  const reset = () => {
+    last.current = null;
+  };
+  const onClickCapture: MouseEventHandler<HTMLDivElement> = (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     const previous = last.current;
     last.current = null;
@@ -60,4 +68,5 @@ export function useSendClickGuard(): MouseEventHandler<HTMLDivElement> {
       last.current = { mode, clientX, clientY, timeStamp, detail };
     }
   };
+  return { onClickCapture, reset };
 }

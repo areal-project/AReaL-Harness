@@ -9,6 +9,7 @@ export type PendingMessage = {
   starting?: boolean;
   firstTurn?: import("./draft-composer/firstTurn.js").FirstTurn;
   accepted?: boolean;
+  steer?: boolean;
   commandId?: string;
   operationId?: string;
   turnId?: string;
@@ -38,42 +39,87 @@ type Turns = readonly {
   id?: string;
   requestId?: string;
   commandId?: string;
-  items?: readonly { id: string; type?: string; originalType?: string }[];
+  items?: readonly {
+    id: string;
+    type?: string;
+    originalType?: string;
+    requestId?: string;
+    commandId?: string;
+  }[];
 }[];
+function isUserMessageItem(item: NonNullable<Turns[number]["items"]>[number]) {
+  return (
+    item.type === "userMessage" ||
+    (item.type === "historyDeferred" && item.originalType === "userMessage")
+  );
+}
 // 历史页里体积大的用户消息以 historyDeferred 占位，originalType 保留原类型。
 function turnUserMessageIds(turn: Turns[number]): string[] {
-  return (turn.items ?? [])
-    .filter(
-      (item) =>
-        item.type === "userMessage" ||
-        (item.type === "historyDeferred" && item.originalType === "userMessage"),
-    )
-    .map((item) => item.id);
+  return (turn.items ?? []).filter(isUserMessageItem).map((item) => item.id);
 }
 export function userMessageIds(turns: Turns | undefined) {
   return (turns ?? []).flatMap(turnUserMessageIds);
 }
-/** 优先按 commandId -> operationId -> turnId -> messageId 严格对账，避免任意新用户项误接管。 */
+/** 优先按 messageId -> commandId/operationId -> turnId 严格对账，绝不把旧用户消息或失配 requestId 误判为已投影。 */
 export function pendingMessageProjected(turns: Turns | undefined, message: PendingMessage) {
   if (message.cancel) return false;
   const list = turns ?? [];
+  const hasNewUserMessage = (turn: Turns[number]) =>
+    turnUserMessageIds(turn).some((id) => !message.previousUserIds.includes(id));
+
   if (message.messageId) {
     return list.some((turn) => turnUserMessageIds(turn).includes(message.messageId!));
   }
-  if (message.turnId) {
-    const matched = list.find((turn) => turn.id === message.turnId);
-    if (matched) return turnUserMessageIds(matched).length > 0;
-  }
-  if (message.operationId || message.commandId) {
-    const matched = list.find(
-      (turn) =>
-        (message.operationId && turn.requestId === message.operationId) ||
+
+  const hasCommandIdentity = Boolean(message.operationId || message.commandId);
+  if (hasCommandIdentity) {
+    const matchesCommand = (record: { requestId?: string; commandId?: string }) =>
+      Boolean(
+        (message.operationId &&
+          (record.requestId === message.operationId || record.commandId === message.operationId)) ||
         (message.commandId &&
-          (turn.commandId === message.commandId || turn.requestId === message.commandId)),
-    );
-    if (matched) return turnUserMessageIds(matched).length > 0;
+          (record.commandId === message.commandId || record.requestId === message.commandId)),
+      );
+
+    // 1. 用户消息项本身带精确 commandId/requestId
+    if (
+      list.some((turn) =>
+        (turn.items ?? []).some(
+          (item) =>
+            isUserMessageItem(item) &&
+            !message.previousUserIds.includes(item.id) &&
+            matchesCommand(item),
+        ),
+      )
+    ) {
+      return true;
+    }
+
+    // 2. 轮次本身带精确 commandId/requestId
+    const byCommand = list.find(matchesCommand);
+    if (byCommand) {
+      return hasNewUserMessage(byCommand);
+    }
+
+    // 3. 若已绑定 turnId，仅允许在对应轮次（且轮次身份不冲突，或为同轮 steer）出现新用户消息时成立
+    if (message.turnId) {
+      const byTurn = list.find((turn) => turn.id === message.turnId);
+      if (!byTurn) return false;
+      const turnIdentity = byTurn.commandId ?? byTurn.requestId;
+      if (turnIdentity && !matchesCommand(byTurn) && !message.steer) {
+        return false;
+      }
+      return hasNewUserMessage(byTurn);
+    }
+
+    return false;
   }
-  if (message.turnId) return false;
+
+  if (message.turnId) {
+    const byTurn = list.find((turn) => turn.id === message.turnId);
+    return byTurn ? hasNewUserMessage(byTurn) : false;
+  }
+
   return userMessageIds(list).some((id) => !message.previousUserIds.includes(id));
 }
 export type PendingMessageReceipt = {

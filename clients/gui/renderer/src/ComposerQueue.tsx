@@ -252,7 +252,12 @@ export function ComposerQueue({
   );
   const draftKey = "areal-gui:draft:" + project.id + ":" + thread.id;
   const previewId = getPendingMessage(draftKey)?.draftId;
-  const local = outbox.filter((item) => item.id !== previewId);
+  const serverIds = new Set(items.map((item) => item.id));
+  const local = outbox.filter(
+    (item) =>
+      item.id !== previewId &&
+      !(item.status === "queued" && item.queueItemId && serverIds.has(item.queueItemId)),
+  );
   if (!items.length && !local.length && !error && !unresolved && !unknown && !corruptOperation)
     return null;
   if (!items.length && !local.length)
@@ -267,7 +272,7 @@ export function ComposerQueue({
       </div>
     );
   return (
-    <section className="composer-queue" aria-label="待发送消息">
+    <section className="composer-queue" aria-label={t("chat.queue.region")}>
       {corruptNotice}
       {checkOriginal}
       {error && (

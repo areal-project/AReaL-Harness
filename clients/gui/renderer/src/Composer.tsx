@@ -80,6 +80,13 @@ export function Composer(props: ComposerProps) {
   const commands = useComposerCommands(context, session);
   const catalogs = useComposerCatalog(context, session, commands);
   const worker = useWorkerRunFooter(context, session.t);
+  if (worker && context.persistentEditor) {
+    // 切到 nativeTaskAgent+goalOwner 等非输入分支时立即清空常驻编辑器槽，防止旧会话表单和提交句柄继续响应按键。
+    context.persistentEditor.publish(null, null, null);
+  }
+  useLayoutEffect(() => {
+    if (worker) context.persistentEditor?.notifyIfDirty();
+  });
   if (worker) return worker;
   const editor = renderComposerEditor({
     context,
@@ -150,13 +157,17 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       return;
     if (
       approvePlan &&
-      (!session.planReady ||
+      (session.compacting ||
+        !session.planReady ||
         draft.input.text.trim() ||
         draft.input.files.length ||
         draft.comments.length)
     )
       return;
-    if (draft.creatingGoal && (running || thread.parentThreadId || !submittedInput.text.trim()))
+    if (
+      draft.creatingGoal &&
+      (running || session.compacting || thread.parentThreadId || !submittedInput.text.trim())
+    )
       return;
     if (!running && session.inspection.request()) return;
     const sideCommand = parseSideSlashCommand(
@@ -179,6 +190,16 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         return;
       }
       const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
+      const prior = getPendingMessage(key);
+      const acceptedTurn =
+        prior?.accepted &&
+        prior.turnId &&
+        !thread.turns?.some((turn: Data) => turn.id === prior.turnId)
+          ? prior.turnId
+          : undefined;
+      const capturedTurnId = running?.id ?? acceptedTurn;
+      const wantSteer =
+        !session.compacting && !isSlashCommand && shouldSteer(session.prefs.followUp, invert);
       // Lexical 与 React 都会延迟提交清空，先同步消费这一版输入（含纯附件和引用）。
       consumed.current = draft;
       enqueueDraft(key, {
@@ -186,11 +207,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         text: value,
         files: [...draft.files],
         context: captured,
-        steer:
-          !!running &&
-          !session.compacting &&
-          !isSlashCommand &&
-          shouldSteer(session.prefs.followUp, invert),
+        steer: wantSteer,
+        expectedTurnId: wantSteer ? capturedTurnId : undefined,
         status: "waiting",
       });
       // 输入区立即移交给下一份草稿。上传、回执、重试均只使用点击时的副本。
@@ -255,13 +273,16 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     let submissionPrepared = false;
     let sendStarted = false;
     const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
+    // 若捕获 steer 意图时已锁定具体目标轮次，且等待期间轮次已切换，绝不误 steer 新轮次，而是降级为普通入队。
+    const pinnedTurnMatches = !job?.expectedTurnId || job.expectedTurnId === turnId;
     const steer =
       !session.taskManagement &&
       !!turnId &&
       !session.compacting &&
       !isSlashCommand &&
+      pinnedTurnMatches &&
       (job?.steer ?? shouldSteer(session.prefs.followUp, invert));
-    const enqueue = !session.taskManagement && !!turnId && !steer;
+    const enqueue = !session.taskManagement && (!!turnId || session.compacting) && !steer;
     const turnStart =
       !sideCommand && (job || !draft.creatingGoal) && !steer && !enqueue
         ? requestTurnStart(project.id, thread.id, thread.turns?.at(-1)?.id)
@@ -285,6 +306,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     if (ownsPreview) {
       setPendingMessage(key, {
         draftId: job?.id,
+        steer,
         text: submittedInput.text,
         files: submittedInput.files,
         previousUserIds: userMessageIds(thread.turns),
@@ -415,7 +437,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         },
         uploadOwner: draft.uploadOwner,
         steer,
-        expectedTurnId: turnId,
+        expectedTurnId: steer ? (job?.expectedTurnId ?? turnId) : turnId,
         enqueue,
         skillAction: readAction,
         pluginContext: session.pluginContext,
@@ -443,8 +465,17 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       safeRemoveItem(`${key}:pending-draft-version`);
       preDispatchPendingId = undefined;
       if (job) {
-        forgetPendingDraft(key);
-        updateDraft(key, job.id);
+        forgetPendingDraft(key, sendRequestId);
+        if (sent?.queued && sent.queueItemId) {
+          // 保留本地排队占位行直至服务端队列或历史投影反映同一 queueItemId，避免回执到投影之间闪烁消失。
+          updateDraft(key, job.id, {
+            status: "queued",
+            queueItemId: sent.queueItemId,
+            requestId: sent.commandId ?? sendRequestId,
+          });
+        } else {
+          updateDraft(key, job.id);
+        }
       } else if (draftVersion() === submittedDraftVersion) session.clear();
       if (sent?.queued) {
         if (ownsPreview) setPendingMessage(key);
@@ -460,6 +491,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       if (ownsPreview) setPendingMessage(key);
       if (
         !job &&
+        isCurrent() &&
         !sideCommand &&
         !draft.creatingGoal &&
         !enqueue &&
@@ -473,7 +505,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       const resolvedRequestId = preDispatchPendingId
         ? (error.requestId ?? preDispatchPendingId)
         : undefined;
-      if (job && !(isUnknown && resolvedRequestId)) forgetPendingDraft(key);
+      if (job && !(isUnknown && resolvedRequestId)) forgetPendingDraft(key, preDispatchPendingId);
       if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       const unsupportedEffort =

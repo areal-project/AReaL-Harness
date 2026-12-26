@@ -77,6 +77,7 @@ export function useDraftEditor(
     prefs.defaultPermissionPreset,
     !!project.state?.connected,
     restorationBanner,
+    persistentEditor,
   );
   const openSettings = useOpenSettings();
   const [checkingCredentials, setCheckingCredentials] = useState(false);
@@ -209,7 +210,13 @@ export function useDraftEditor(
     skills.clear();
     plugins.clear();
     changeGoalMode(false, !keepEditor);
-    if (!keepEditor) api.current?.clear();
+    if (
+      !keepEditor &&
+      draft.mounted.current &&
+      (!persistentEditor || persistentEditor.isOwnedBy(key))
+    ) {
+      api.current?.clear();
+    }
     setText("");
     setFiles([]);
   };

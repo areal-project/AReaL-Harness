@@ -10,6 +10,9 @@ import { composerLeadingActions, composerSubmitControl } from "./ComposerToolbar
 import { ComposerDraftContent } from "./ComposerDraftContent.js";
 import { composerPromptHistory } from "./promptHistory.js";
 import { popLastWaitingDraft } from "./outbox.js";
+import { composerDraftStorage } from "../composerDraftStorage.js";
+import { attachmentDrafts } from "../composerDraftAttachments.js";
+import { restoreMessageContextForKey } from "../ComposerSubmission.js";
 import type { Data } from "../services.js";
 
 export function renderComposerEditor({
@@ -91,6 +94,7 @@ export function renderComposerEditor({
       resolveWorkspaceDirectory={workspaceFiles?.directory}
       onFileDrop={draft.addFiles}
       onWorkspaceReferencePendingChange={draft.setWorkspaceReferencePending}
+      editorOwnerKey={session.key}
       taskId={thread.id}
       initialValue={session.outgoing && !session.outgoing.firstTurn ? "" : draft.text}
       guardPendingSubmit={!!session.unknown}
@@ -188,19 +192,29 @@ export function renderComposerEditor({
       promptHistory={composerPromptHistory(thread.turns ?? [])}
       onRecallQueued={() => {
         if (session.readOnly || session.disabled || queueEditor.edit) return false;
+        // 优先召回最新的本地待发送行，并完整恢复文本、附件、Skill、插件、评审评论与引用快照；
+        // 仅当本地无 waiting 行时才回退到更早的服务端排队消息。
+        const localWaiting = popLastWaitingDraft(session.key);
+        if (localWaiting) {
+          composerDraftStorage.setItem(session.key, localWaiting.text);
+          if (localWaiting.files.length) {
+            attachmentDrafts.set(session.key, localWaiting.files);
+            draft.setFiles(localWaiting.files);
+          }
+          restoreMessageContextForKey(session.key, project.id, thread.id, localWaiting.context, {
+            merge: true,
+          });
+          draft.api.current?.setText(localWaiting.text);
+          draft.onTextChange(localWaiting.text);
+          window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: session.key }));
+          return true;
+        }
         const pendingItems: Data[] = (project.state?.queues?.[thread.id]?.items ?? []).filter(
           (item: Data) => item.status === "pending",
         );
         const lastServer = pendingItems.at(-1);
         if (lastServer) {
           void queueEditor.begin(lastServer);
-          return true;
-        }
-        const localWaiting = popLastWaitingDraft(session.key);
-        if (localWaiting) {
-          draft.api.current?.setText(localWaiting.text);
-          draft.onTextChange(localWaiting.text);
-          if (localWaiting.files.length) draft.setFiles(localWaiting.files);
           return true;
         }
         return false;

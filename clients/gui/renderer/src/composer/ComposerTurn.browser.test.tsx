@@ -15,6 +15,11 @@ import { DraftComposer } from "../DraftComposer.js";
 import { Composer } from "../Composer.js";
 import { releaseSettledStops } from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
+import {
+  PersistentChatPromptEditor,
+  usePersistentEditorBridge,
+} from "../prompt-editor/PersistentEditorBridge.js";
+import { composerDraftStorage } from "../composerDraftStorage.js";
 import type { Action, Data } from "../services.js";
 
 function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Action) {
@@ -452,7 +457,7 @@ test.each(["accepted", "rejected", "blurred", "create rejected", "create unknown
     await userEvent.click(input());
     await userEvent.keyboard("1{Enter}");
     await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
-    await userEvent.keyboard("2{Enter}");
+    await userEvent.keyboard("2");
     expect(input().textContent).toBe("2");
     expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
     expect(action).not.toHaveBeenCalled();
@@ -477,7 +482,7 @@ test.each(["accepted", "rejected", "blurred", "create rejected", "create unknown
     await vi.waitFor(() => expect(input().textContent).toBe("2"));
     expect(document.activeElement).toBe(mode === "blurred" ? other : input());
     if (mode !== "blurred") {
-      await userEvent.keyboard("3{Enter}");
+      await userEvent.keyboard("3");
       expect(input().textContent).toBe("23");
     }
     expect(action.mock.calls.map(([, params]) => params.text)).toEqual(["1"]);
@@ -664,7 +669,7 @@ test("rapid sends keep focus, a stable dock and one action while receipts serial
   for (const text of ["1", "2", "3"]) {
     await userEvent.keyboard(text);
     await vi.waitFor(() => expect(send()?.disabled).toBe(false));
-    expect(stop()).toBeNull();
+    expect(host.querySelector('[data-testid="chat-adjacent-stop-button"]')).toBeTruthy();
     if (text === "2") await userEvent.click(send());
     else await userEvent.keyboard("{Enter}");
     expect(input().textContent).toBe("");
@@ -675,6 +680,7 @@ test("rapid sends keep focus, a stable dock and one action while receipts serial
     expect(
       dock.offsetHeight - host.querySelector<HTMLElement>(".composer-queue")!.offsetHeight,
     ).toBe(dockHeight);
+    expect(send()).toBeNull();
     expect(stop()).toBeTruthy();
   }
   expect(action).toHaveBeenCalledOnce();
@@ -1258,4 +1264,384 @@ test("right-cluster model/effort pair hugs content tightly with crisp grouping a
     .querySelector<HTMLElement>("[data-composer-leading-content]")!
     .getBoundingClientRect();
   expect(leadingBox.right).toBeLessThan(trailing.getBoundingClientRect().left);
+});
+
+test("persistent editor syncs owner initialValue on thread->newDraft switch, never overwrites another thread on late create rejection, and clears on worker footer", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+  const projectId = crypto.randomUUID();
+  const newKey = `areal-gui:draft:${projectId}:new`;
+  const threadAKey = `areal-gui:draft:${projectId}:thread-a`;
+  localStorage.setItem(newKey + ":model", "test/model");
+  const create = deferredReceipt();
+  const action = vi.fn(async () => ({}));
+  const read = vi.fn(async (name: string) => {
+    if (name === "create") return create.promise;
+    return { data: [] };
+  });
+  const makeProject = (thread: Data) => ({
+    id: projectId,
+    root: "/workspace",
+    pending: [],
+    profiles: [],
+    models: [{ providerId: "test", modelId: "model", available: true, enabled: true }],
+    core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+    configurations: {},
+    state: { connected: true, threads: { [thread.id]: thread }, queues: {}, interactions: {} },
+  });
+  type Mode = "draft" | "thread-a" | "thread-b" | "worker";
+  function Harness({ mode }: { mode: Mode }) {
+    const bridge = usePersistentEditorBridge();
+    bridge.beginParentRender();
+    const threadA = { id: "thread-a", turns: [{ id: "tA", status: "completed", items: [] }] };
+    const threadB = { id: "thread-b", turns: [{ id: "tB", status: "completed", items: [] }] };
+    const workerThread = {
+      id: "worker-1",
+      source: "nativeTaskAgent",
+      goalOwner: { threadId: "owner-1" },
+      turns: [],
+    };
+    const activeThread = mode === "thread-b" ? threadB : mode === "worker" ? workerThread : threadA;
+    const project = makeProject(activeThread);
+    return (
+      <ApplicationIntlProvider>
+        <div>
+          {mode === "draft" ? (
+            <DraftComposer
+              key={projectId}
+              project={project}
+              backendReady
+              action={action as unknown as Action}
+              readAction={read as unknown as Action}
+              onOpen={vi.fn()}
+              onPanel={vi.fn()}
+              persistentEditor={bridge}
+            />
+          ) : (
+            <Composer
+              key={`${projectId}:${activeThread.id}`}
+              project={project}
+              thread={activeThread}
+              action={action as unknown as Action}
+              readAction={read as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+              persistentEditor={bridge}
+            />
+          )}
+          <PersistentChatPromptEditor bridge={bridge} />
+        </div>
+      </ApplicationIntlProvider>
+    );
+  }
+  const show = (mode: Mode) => flushSync(() => root.render(<Harness mode={mode} />));
+  const input = () => host.querySelector<HTMLElement>(".lexical-chat-input");
+
+  // 1. Thread A -> New Draft syncs New Draft's stored draft into the reused Lexical node.
+  composerDraftStorage.setItem(newKey, "fresh-draft");
+  show("thread-a");
+  await userEvent.click(input()!);
+  await userEvent.keyboard("thread-a-text");
+  expect(input()!.textContent).toBe("thread-a-text");
+  show("draft");
+  await vi.waitFor(() => expect(input()!.textContent).toBe("fresh-draft"));
+
+  // 2. Late create rejection while user switched to Thread B must NOT overwrite Thread B.
+  await userEvent.click(input()!);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  show("thread-b");
+  await userEvent.click(input()!);
+  await userEvent.keyboard("keep-thread-b");
+  expect(input()!.textContent).toBe("keep-thread-b");
+  create.reject(new Error("create-failed"));
+  await vi.waitFor(() => expect(composerDraftStorage.getItem(newKey)).toBe("fresh-draft"));
+  expect(input()!.textContent).toBe("keep-thread-b");
+  expect(composerDraftStorage.getItem(threadAKey)).toBe("thread-a-text");
+
+  // 3. Switching to nativeTaskAgent+goalOwner clears PersistentEditorBridge immediately.
+  show("worker");
+  expect(host.querySelector(".lexical-chat-input")).toBeNull();
+  expect(host.querySelector("form")).toBeNull();
+  expect(host.textContent).toContain("返回原运行");
+});
+
+test("creation-phase follow-ups enforce strict FIFO, isolate first-turn attachments, settle on create rejection, and support queue controls + Esc stop", async () => {
+  const { host, action, input, newKey, open, create, first, read, skill } = mountNewChat();
+  const secondCreate = deferredReceipt();
+  read.mockImplementation(async (name: string, params: Data) => {
+    if (name === "create") {
+      return read.mock.calls.filter(([n]) => n === "create").length === 1
+        ? create.promise
+        : secondCreate.promise;
+    }
+    if (params.operation === "skill") return { dataBase64: btoa("instructions"), eof: true };
+    return { data: [], defaultSelection: [skill] };
+  });
+  attachmentDrafts.set(newKey, [{ kind: "pasted-text", text: "first-file" }]);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  // 首发附件已立即清空，追发 2 不会误复制首发附件。
+  expect(host.querySelector('[data-testid="composer-attachment"]')).toBeNull();
+  // 给追发 2 附加自己的附件并入队，随后输入纯文本追发 3：必须严格维持 1, 2, 3（3 不得管线化超车）。
+  attachmentDrafts.set(newKey, [{ kind: "pasted-text", text: "second-file" }]);
+  window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: newKey }));
+  await userEvent.keyboard("2{Enter}");
+  await userEvent.keyboard("3{Enter}");
+  expect(action).not.toHaveBeenCalled();
+  expect(
+    [...host.querySelectorAll(".composer-queue-copy")].map((node) => node.textContent),
+  ).toEqual(["2", "3"]);
+  // 建会阶段支持行内编辑/删除动作。
+  const delete3 = host.querySelector<HTMLButtonElement>('[aria-label="删除 3"]')!;
+  expect(delete3).toBeTruthy();
+  await userEvent.click(delete3);
+  expect(
+    [...host.querySelectorAll(".composer-queue-copy")].map((node) => node.textContent),
+  ).toEqual(["2"]);
+
+  // 建会拒绝时，依赖该次建会的 waiting 追发被结算为 failed，绝不泄漏进下一次新建会话。
+  create.reject(new Error("create-rejected"));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-delivery="failed"] .composer-queue-copy')?.textContent).toBe(
+      "2",
+    ),
+  );
+  // 删除旧失败行后，发起新一次建会并按 Esc 取消，不应打开或派发首轮。
+  await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-label="删除 2"]')!);
+  await userEvent.click(input());
+  await userEvent.keyboard("retry-create{Enter}");
+  await vi.waitFor(() =>
+    expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(2),
+  );
+  await userEvent.keyboard("{Escape}");
+  secondCreate.resolve({ threadId: "aborted-thread" });
+  await vi.waitFor(() => expect(action).not.toHaveBeenCalled());
+  first.resolve({ turnId: "unused" });
+});
+
+test("pipelined follow-up UNKNOWN reconciles via outcomes and unblocks subsequent queued items", async () => {
+  const { host, action, input, render, open, create, first, read } = mountNewChat();
+  const pipelinedFollow = deferredReceipt();
+  action
+    .mockReset()
+    .mockImplementationOnce(() => first.promise)
+    .mockImplementationOnce(() => pipelinedFollow.promise)
+    .mockResolvedValueOnce({ queued: true });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("2{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  const followReqId = action.mock.calls[1][1].requestId as string;
+  create.resolve({ threadId: "thread" });
+  first.resolve({ turnId: "A" });
+  // 2 仍在途时入队 3，随后 2 转为 UNKNOWN：3 必须被阻挡，直到 2 通过 outcomes 结算后自动出队。
+  await vi.waitFor(() => expect(input()).toBeTruthy());
+  await userEvent.click(input());
+  await userEvent.keyboard("3{Enter}");
+  expect(action).toHaveBeenCalledTimes(2);
+  pipelinedFollow.reject(
+    Object.assign(new Error("network lost"), {
+      submissionUnknown: true,
+      requestId: followReqId,
+    }),
+  );
+  await vi.waitFor(() => expect(host.querySelector('[data-delivery="unknown"]')).toBeTruthy());
+  expect(action).toHaveBeenCalledTimes(2);
+  render("A", "completed", [], false, {
+    configured: true,
+    outcomes: {
+      [followReqId]: {
+        operation: {
+          requestId: followReqId,
+          method: "areal/turn/start",
+          target: { kind: "thread", threadId: "thread" },
+        },
+        accepted: true,
+      },
+    },
+  });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls[2][1].text).toBe("3");
+});
+
+test("pinned expectedTurnId degrades steer to queue across T1->T2 and keeps local queued row until server projects queueItemId", async () => {
+  const { host, render, action, input } = mount();
+  render("T1", "inProgress", [], false, { followUp: "steer" });
+  const firstGate = deferredReceipt();
+  action
+    .mockImplementationOnce(() => firstGate.promise)
+    .mockResolvedValueOnce({ queued: true, queueItemId: "q-server-2" });
+  await userEvent.click(input());
+  await userEvent.keyboard("m1{Enter}m2{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(action.mock.calls[0]).toEqual([
+    "steer",
+    expect.objectContaining({ text: "m1", expectedTurnId: "T1" }),
+  ]);
+  // 在 m2 等待期间轮次由 T1 切换为 T2：m2 锁定了 T1，不得误 steer T2，应降级为 send(enqueue=true)。
+  render("T2", "inProgress", [], false, { followUp: "steer" });
+  firstGate.resolve({ turnId: "T1" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls[1]).toEqual([
+    "send",
+    expect.objectContaining({ text: "m2", enqueue: true }),
+  ]);
+  // 服务端尚未投影 q-server-2 时，本地排队行必须保持可见。
+  expect(host.querySelector('[data-delivery="queued"] .composer-queue-copy')?.textContent).toBe(
+    "m2",
+  );
+  render("T2", "inProgress", [], false, {
+    followUp: "steer",
+    queue: {
+      revision: 2,
+      paused: false,
+      items: [{ id: "q-server-2", status: "pending", input: [{ type: "text", text: "m2" }] }],
+    },
+  });
+  await vi.waitFor(() => expect(host.querySelector('[data-delivery="queued"]')).toBeNull());
+  expect(host.querySelector('[data-queue-id="q-server-2"] .composer-queue-copy')?.textContent).toBe(
+    "m2",
+  );
+});
+
+test("ArrowUp prefers newest local waiting outbox item over older server queue and restores full snapshot", async () => {
+  const { host, projectId, draftKey, render, action, input } = mount();
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  render("A", "inProgress", [], false, {
+    queue: {
+      revision: 3,
+      paused: false,
+      items: [{ id: "srv-1", status: "pending", input: [{ type: "text", text: "older-server" }] }],
+    },
+  });
+  await userEvent.click(input());
+  await userEvent.keyboard("in-flight{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  // 为第二条本地 waiting 消息附上附件、Skill 与评论，再送入本地 outbox。
+  const skill = {
+    id: "sk-recall",
+    name: "RecallSkill",
+    revision: "1",
+    source: "test",
+    description: "",
+  };
+  const comment = {
+    id: "cm-recall",
+    path: "a.ts",
+    root: "/workspace",
+    scope: "task",
+    ref: "",
+    token: "v1",
+    head: "h",
+    base: "b",
+    side: "additions" as const,
+    start: 1,
+    end: 1,
+    snippet: "x",
+    body: "recall comment",
+  };
+  localStorage.setItem(draftKey + ":skills", JSON.stringify([skill]));
+  writeReviewComments(reviewCommentKey(projectId, "thread"), {
+    comments: [comment],
+    attachedIds: [comment.id],
+  });
+  window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: draftKey }));
+  const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(fileInput, new File(["hello"], "recalled.txt", { type: "text/plain" }));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="composer-attachment"]')?.textContent).toContain(
+      "recalled.txt",
+    ),
+  );
+  await userEvent.click(input());
+  await userEvent.keyboard("newer-local{Enter}");
+  expect(input().textContent).toBe("");
+  // 空编辑器按 ArrowUp：必须先召回较新的本地 waiting 行，而非较早的服务端队列行，并恢复完整快照。
+  await userEvent.keyboard("{ArrowUp}");
+  await vi.waitFor(() => expect(input().textContent).toBe("newer-local"));
+  expect(host.querySelector(".composer-skill-tag")?.textContent).toContain("RecallSkill");
+  expect(host.querySelector('[data-testid="composer-attachment"]')?.textContent).toContain(
+    "recalled.txt",
+  );
+  expect(readReviewComments(reviewCommentKey(projectId, "thread")).attachedIds).toEqual([
+    "cm-recall",
+  ]);
+  gate.resolve({ queued: true });
+});
+
+test("compacting keeps composer submittable and degrades cleanly to Queue even when steer is preferred", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  const projectId = crypto.randomUUID();
+  const action = vi.fn(async () => ({ queued: true }));
+  const readAction = vi.fn(async () => ({ data: [] }));
+  const thread = {
+    id: "thread",
+    turns: [
+      {
+        id: "compact-turn",
+        status: "inProgress",
+        trace: { activities: [{ kind: "compaction", status: "running" }] },
+        items: [],
+      },
+    ],
+  };
+  const project = {
+    id: projectId,
+    models: [],
+    pending: [],
+    configurations: {},
+    core: { features: { ordinaryTurnSubmit: true, permissionPresets: true } },
+    state: {
+      connected: true,
+      queues: {},
+      threads: { thread },
+      interactions: { thread: { data: [] } },
+    },
+  };
+  flushSync(() =>
+    root.render(
+      <ApplicationIntlProvider>
+        <FollowUpContext.Provider value="steer">
+          <Composer
+            project={project}
+            thread={thread}
+            action={action as unknown as Action}
+            readAction={readAction as unknown as Action}
+            onPanel={vi.fn()}
+            onNew={vi.fn()}
+            executionBlocked={false}
+          />
+        </FollowUpContext.Provider>
+      </ApplicationIntlProvider>,
+    ),
+  );
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+  const input = host.querySelector<HTMLElement>(".lexical-chat-input")!;
+  await userEvent.click(input);
+  await userEvent.keyboard("during-compaction");
+  const send = host.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')!;
+  await vi.waitFor(() => expect(send.disabled).toBe(false));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(action).toHaveBeenCalledWith(
+    "send",
+    expect.objectContaining({ text: "during-compaction", enqueue: true }),
+  );
 });

@@ -1,12 +1,18 @@
 import {
   failWaitingDrafts,
   forgetPendingDraft,
+  nextUnknownDraftRequestId,
   recoverPendingDraft,
   updateDraft,
 } from "./outbox.js";
 import { cancelTurnStart, readingViews } from "../readingViews.js";
 import { composerDraftStorage } from "../composerDraftStorage.js";
-import { safeReadString, safeRemoveItem, safeWritePreference } from "../resilience/safeStorage.js";
+import {
+  safeReadString,
+  safeRemoveItem,
+  safeWritePreference,
+  writeSubmissionIdentity,
+} from "../resilience/safeStorage.js";
 import { presentError } from "../errors/errorCopy.js";
 import { useAutoReconcile } from "../errors/autoReconcile.js";
 import { wasReported } from "../errors/reported.js";
@@ -70,7 +76,7 @@ export function useComposerRecovery(
     safeRemoveItem(`${key}:pending-configure`);
 
     if (queued) {
-      forgetPendingDraft(key);
+      forgetPendingDraft(key, unknown);
       updateDraft(
         key,
         queued.id,
@@ -78,6 +84,13 @@ export function useComposerRecovery(
           ? { status: "failed", reason: t("chat.queue.rejected") }
           : undefined,
       );
+    } else {
+      forgetPendingDraft(key, unknown);
+    }
+    const nextUnknown = nextUnknownDraftRequestId(key);
+    if (nextUnknown && nextUnknown !== unknown) {
+      writeSubmissionIdentity(`${key}:pending`, nextUnknown);
+      session.setUnknown(nextUnknown);
     }
     if (wasConfigure && (outcome.status === "failed" || outcome.accepted === false))
       failWaitingDrafts(key, t("chat.queue.configureFailed"));

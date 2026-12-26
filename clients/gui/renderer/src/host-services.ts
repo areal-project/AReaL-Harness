@@ -1704,6 +1704,12 @@ export function createHostReadServices(
               : { kind: "project" },
           },
         );
+        const queueItemId =
+          typeof result.queueItemId === "string"
+            ? result.queueItemId
+            : object(result.receipt) && typeof result.receipt.queueItemId === "string"
+              ? result.receipt.queueItemId
+              : undefined;
         return {
           routed: true,
           value: {
@@ -1712,9 +1718,7 @@ export function createHostReadServices(
               ? { turnId: result.turnId }
               : {
                   queued: true,
-                  ...(object(result.receipt) && typeof result.receipt.queueItemId === "string"
-                    ? { queueItemId: result.receipt.queueItemId }
-                    : {}),
+                  ...(queueItemId ? { queueItemId } : {}),
                 }),
             commandId,
             ...(typeof result.operationId === "string" ? { operationId: result.operationId } : {}),
@@ -2071,12 +2075,40 @@ export function createHostReadServices(
               target: { kind: "thread", threadId: target.threadId },
             },
           );
-          if (name === "steer") return { routed: true };
+          const queueItemId =
+            typeof result.queueItemId === "string"
+              ? result.queueItemId
+              : object(result.receipt) && typeof result.receipt.queueItemId === "string"
+                ? result.receipt.queueItemId
+                : undefined;
+          const isQueued =
+            result.queued === true ||
+            (object(result.receipt) && result.receipt.queued === true) ||
+            (name === "send" && typeof result.turnId !== "string") ||
+            Boolean(queueItemId);
+          if (name === "steer") {
+            if (!isQueued) return { routed: true };
+            return {
+              routed: true,
+              value: {
+                threadId: target.threadId,
+                ...(typeof result.operationId === "string"
+                  ? { operationId: result.operationId }
+                  : {}),
+                queued: true,
+                ...(queueItemId ? { queueItemId } : {}),
+              },
+            };
+          }
           return {
             routed: true,
             value: {
               threadId: target.threadId,
-              ...(typeof result.turnId === "string" ? { turnId: result.turnId } : { queued: true }),
+              ...(typeof result.operationId === "string"
+                ? { operationId: result.operationId }
+                : {}),
+              ...(typeof result.turnId === "string" && !isQueued ? { turnId: result.turnId } : {}),
+              ...(isQueued ? { queued: true, ...(queueItemId ? { queueItemId } : {}) } : {}),
             },
           };
         }

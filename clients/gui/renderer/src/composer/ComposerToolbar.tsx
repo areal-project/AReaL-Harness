@@ -155,17 +155,19 @@ export function composerSubmitControl(
       </ComposerActionButton>
     </ControlHintTooltip>
   );
-  const followUpIsSteer = session.prefs?.followUp === "steer";
+  const followUpIsSteer = !session.compacting && session.prefs?.followUp === "steer";
   const runningSubmitTitle = desktopUnsupported
     ? t("backend.updateRequired")
     : followUpIsSteer
-      ? "立即引导"
-      : "排队发送";
+      ? t("chat.composer.steerNow")
+      : t("chat.composer.queueSend");
   const runningSubmitShortcut =
     (session.prefs?.sendShortcut ?? "enter") === "enter"
-      ? followUpIsSteer
-        ? "Enter · ⌘/Ctrl+Enter 排队"
-        : "Enter · ⌘/Ctrl+Enter 引导"
+      ? session.compacting
+        ? "Enter"
+        : followUpIsSteer
+          ? t("chat.composer.enterSteerShortcut")
+          : t("chat.composer.enterQueueShortcut")
       : "⌘/Ctrl+Enter";
   return queueEditor.edit ? (
     <ComposerActionButton

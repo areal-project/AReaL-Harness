@@ -3,6 +3,7 @@ import { useEffect, useState, useRef, type RefObject } from "react";
 import { composerDraftStorage, flushComposerDrafts } from "./composerDraftStorage.js";
 import { sending, attachmentDrafts } from "./Composer.js";
 import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
+import type { PersistentEditorBridge } from "./prompt-editor/PersistentEditorBridge.js";
 import type { ComposerDraftAttachment } from "./ComposerAttachments.js";
 import {
   safeReadPreferenceJson,
@@ -36,6 +37,7 @@ export function useDraftComposerState(
   defaultPermission: PermissionPreset,
   connected = false,
   restorationBanner?: string,
+  persistentEditor?: PersistentEditorBridge,
 ) {
   const [profileSelection, setProfileSelection] = useState(
     () => safeReadString(`${key}:profile`) ?? "",
@@ -55,14 +57,16 @@ export function useDraftComposerState(
       if ((event as CustomEvent<string>).detail !== key || sending.has(key)) return;
       const draft = composerDraftStorage.getItem(key) ?? "";
       setProfileSelection(safeReadString(`${key}:profile`) ?? "");
-      api.current?.setText(draft);
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
-      api.current?.focus();
+      if (mounted.current && (!persistentEditor || persistentEditor.isOwnedBy(key))) {
+        api.current?.setText(draft);
+        api.current?.focus();
+      }
     };
     window.addEventListener("areal-draft-change", refreshDraft);
     return () => window.removeEventListener("areal-draft-change", refreshDraft);
-  }, [key]);
+  }, [key, persistentEditor]);
   const [files, setFiles] = useState<ComposerDraftAttachment[]>(
     () => attachmentDrafts.get(key) ?? [],
   );

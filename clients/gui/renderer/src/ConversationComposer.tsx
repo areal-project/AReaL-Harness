@@ -163,7 +163,11 @@ export function ConversationComposer({
       </>
     ),
   };
-  usePublishPersistentEditor(persistentEditor, persistentEditor ? resolvedProps : null);
+  usePublishPersistentEditor(
+    persistentEditor,
+    persistentEditor ? resolvedProps : null,
+    editor.editorOwnerKey ?? null,
+  );
   if (persistentEditor) return null;
   return <ChatPromptEditor {...resolvedProps} />;
 }

@@ -1,24 +1,44 @@
 import { nextDraftKey, releaseDraftFocus } from "./draft-composer/firstTurn.js";
 import {
   enqueueDraft,
+  failDraftsForCreation,
   forgetPendingDraft,
+  forgetPipelinedPendingDraft,
+  listPipelinedPendingDrafts,
+  popLastWaitingDraft,
+  popWaitingDraftById,
+  readOutbox,
   savePendingDraft,
+  savePipelinedPendingDraft,
   transferOutbox,
+  transferPipelinedPendingDrafts,
   updateDraft,
+  upsertDraft,
   useOutbox,
   type OutgoingDraft,
 } from "./composer/outbox.js";
-import { captureMessageContext, restoreMessageContext } from "./ComposerSubmission.js";
+import {
+  captureMessageContextForKey,
+  restoreMessageContext,
+  restoreMessageContextForKey,
+} from "./ComposerSubmission.js";
+import {
+  addConversationSelection,
+  consumeConversationSelections,
+  conversationSelectionScope,
+  readConversationSelections,
+} from "./conversationSelectionReference.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   readSubmissionIdentityJson,
+  safeReadString,
   safeRemoveItem,
   safeWritePreference,
   writeSubmissionIdentity,
 } from "./resilience/safeStorage.js";
-import { moveSnapShotDraft } from "./snapshots/drafts.js";
+import { consumeSnapShotFiles, moveSnapShotDraft } from "./snapshots/drafts.js";
 import { requestTurnStart, cancelTurnStart, type TurnStartRequest } from "./readingViews.js";
 import type { DraftComposerProps } from "./draftComposerTypes.js";
 import {
@@ -29,16 +49,17 @@ import {
 } from "./pendingMessage.js";
 import { setApplicationPreferences } from "./settings/applicationPreferences.js";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { composerInput, hasMissingComposerFiles } from "./ComposerAttachments.js";
-import { clearComposerPlugins, transferComposerPlugins } from "./ComposerPlugins.js";
-import { clearComposerSkills, transferComposerSkills } from "./ComposerSkills.js";
+import {
+  composerInput,
+  hasMissingComposerFiles,
+  isComposerFile,
+  type ComposerDraftAttachment,
+} from "./ComposerAttachments.js";
+import { transferComposerPlugins } from "./ComposerPlugins.js";
+import { transferComposerSkills } from "./ComposerSkills.js";
 import type { Data } from "./services.js";
 import { recoveredOutcome, recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
-import {
-  detachReviewComments,
-  reviewCommentKey,
-  transferNewReviewComments,
-} from "./reviewComments.js";
+import { detachReviewComments, transferNewReviewComments } from "./reviewComments.js";
 import {
   attachmentDrafts,
   attachmentErrors,
@@ -98,6 +119,8 @@ export function DraftComposer(props: DraftComposerProps) {
     ownerId: string;
     firstText: string;
     canPipeline: boolean;
+    pipelineBlocked: boolean;
+    creationFailed: boolean;
     firstDispatched: boolean;
     firstSendRequestId?: string;
     firstPromise?: Promise<Data>;
@@ -129,6 +152,15 @@ export function DraftComposer(props: DraftComposerProps) {
     annotationBlocked,
     skills,
   } = editor;
+  const ownsSharedEditor = () =>
+    mounted.current && (!props.persistentEditor || props.persistentEditor.isOwnedBy(key));
+  const forgetCreationPipelined = (creationCommandId: string) => {
+    for (const saved of listPipelinedPendingDrafts(key)) {
+      if (saved.creationCommandId === creationCommandId) {
+        forgetPipelinedPendingDraft(key, saved.requestId);
+      }
+    }
+  };
   const focusTarget = useRef<string | undefined>(undefined);
   useLayoutEffect(
     () => () => {
@@ -138,18 +170,24 @@ export function DraftComposer(props: DraftComposerProps) {
   );
   const finishRecoveredCreation = async (id: string) => {
     if (acceptedRecovery.current === unknown) return;
+    const recoveredRequestId = unknown;
     transferNewReviewComments(project.id, id);
     acceptedRecovery.current = unknown;
+    const targetKey = `areal-gui:draft:${project.id}:${id}`;
     stageThreadDraft(
       project.id,
       id,
       composerDraftStorage.getItem(key) ?? "",
       attachmentDrafts.get(key) ?? [],
     );
-    await moveSnapShotDraft(key, `areal-gui:draft:${project.id}:${id}`);
-    transferComposerSkills(key, `areal-gui:draft:${project.id}:${id}`);
-    transferComposerPlugins(key, `areal-gui:draft:${project.id}:${id}`);
-    if (goalMode) localStorage.setItem(`areal-gui:draft:${project.id}:${id}:goal`, "true");
+    await moveSnapShotDraft(key, targetKey);
+    transferComposerSkills(key, targetKey);
+    transferComposerPlugins(key, targetKey);
+    if (recoveredRequestId) {
+      transferOutbox(key, targetKey, recoveredRequestId);
+      transferPipelinedPendingDrafts(key, targetKey, recoveredRequestId);
+    }
+    if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
     localStorage.removeItem(`${key}:pending-create`);
     localStorage.removeItem(`${key}:pending-create-request`);
     onWorktreeCreated?.();
@@ -181,14 +219,16 @@ export function DraftComposer(props: DraftComposerProps) {
           ? outcome
           : undefined;
       if (creationOutcome?.status === "failed" || creationOutcome?.accepted === false) {
+        const failureReason =
+          creationOutcome.admissionState === "notAdmitted"
+            ? t("recovery.creationNotAdmitted")
+            : creationOutcome.message || "创建对话未完成，草稿已保留，请检查后重试。";
+        failDraftsForCreation(key, requestId, failureReason);
+        forgetCreationPipelined(requestId);
         safeRemoveItem(`${key}:pending-create`);
         safeRemoveItem(`${key}:pending-create-request`);
         setUnknown(null);
-        setDraftError(
-          creationOutcome.admissionState === "notAdmitted"
-            ? t("recovery.creationNotAdmitted")
-            : creationOutcome.message || "创建对话未完成，草稿已保留，请检查后重试。",
-        );
+        setDraftError(failureReason);
         return;
       }
       const worktreeRecord = await readAction("workspace", {
@@ -268,14 +308,16 @@ export function DraftComposer(props: DraftComposerProps) {
     if (!outcome || (outcome.operation && outcome.operation.method !== "areal/thread/start"))
       return;
     if (outcome.status === "failed" || outcome.accepted === false) {
+      const failureReason =
+        outcome.admissionState === "notAdmitted"
+          ? t("recovery.creationNotAdmitted")
+          : outcome.message || "创建对话未完成，草稿已保留，请检查后重试。";
+      failDraftsForCreation(key, unknown, failureReason);
+      forgetCreationPipelined(unknown);
       localStorage.removeItem(`${key}:pending-create`);
       localStorage.removeItem(`${key}:pending-create-request`);
       setUnknown(null);
-      setDraftError(
-        outcome.admissionState === "notAdmitted"
-          ? t("recovery.creationNotAdmitted")
-          : outcome.message || "创建对话未完成，草稿已保留，请检查后重试。",
-      );
+      setDraftError(failureReason);
       return;
     }
     if (!outcome.threadId || outcome.accepted !== true) return;
@@ -302,6 +344,7 @@ export function DraftComposer(props: DraftComposerProps) {
       if (
         desktopUnsupported ||
         activeCreation?.worktree ||
+        cancellingCreation ||
         goalMode ||
         unknown ||
         corruptPendingCreate ||
@@ -313,14 +356,28 @@ export function DraftComposer(props: DraftComposerProps) {
       )
         return;
       const inFlight = inFlightCreate.current;
+      if (
+        !inFlight ||
+        inFlight.creationFailed ||
+        stoppedCreation.current.has(inFlight.creationCommandId)
+      )
+        return;
+      let capturedFollowUp: ReturnType<typeof captureMessageContextForKey>;
+      try {
+        capturedFollowUp = captureMessageContextForKey(key, project.id, "new");
+      } catch (cause) {
+        setDraftError(currentErrorText(cause));
+        return;
+      }
+      const followFiles = [...files];
       const followUp: OutgoingDraft = {
         id: crypto.randomUUID(),
         text: value,
-        files: [...files],
+        files: followFiles,
         steer: false,
         status: "waiting",
-        creationCommandId: inFlight?.creationCommandId,
-        context: { skills: [], plugins: [], references: [], comments: [] },
+        creationCommandId: inFlight.creationCommandId,
+        context: capturedFollowUp,
       };
       const pending = getPendingMessage(key);
       if (pending?.firstTurn) {
@@ -330,8 +387,32 @@ export function DraftComposer(props: DraftComposerProps) {
       api.current?.focus();
       editor.setText("");
       editor.setFiles([]);
+      attachmentDrafts.delete(key);
+      editor.skills.clear();
+      editor.plugins.clear();
+      if (capturedFollowUp.comments.length) detachReviewComments(editor.reviewKey);
+      if (capturedFollowUp.references.length)
+        consumeConversationSelections(
+          conversationSelectionScope(project.id, "new"),
+          capturedFollowUp.references,
+        );
+      // 严格 FIFO：一旦之前存在非纯文本/等待/未决追发项，后续纯文本追发也必须排队在其之后，禁止超车。
+      const hasBlockingPrior = readOutbox(key).some(
+        (item) =>
+          item.creationCommandId === inFlight.creationCommandId &&
+          (item.status === "waiting" || item.status === "unknown" || item.status === "failed"),
+      );
+      const isPureTextFollowUp =
+        !followFiles.length &&
+        !capturedFollowUp.skills.length &&
+        !capturedFollowUp.plugins.length &&
+        !capturedFollowUp.comments.length &&
+        !capturedFollowUp.references.length;
       enqueueDraft(key, followUp);
-      if (inFlight && inFlight.canPipeline && !followUp.files.length) {
+      if (!isPureTextFollowUp || hasBlockingPrior) {
+        inFlight.pipelineBlocked = true;
+      }
+      if (inFlight.canPipeline && !inFlight.pipelineBlocked && isPureTextFollowUp) {
         if (!inFlight.firstDispatched) {
           inFlight.firstDispatched = true;
           const firstReqId = crypto.randomUUID();
@@ -352,6 +433,16 @@ export function DraftComposer(props: DraftComposerProps) {
           inFlight.firstPromise = firstPromise;
         }
         const followReqId = crypto.randomUUID();
+        // 派发管线追发前持久化请求身份，确保 UNKNOWN 或刷新后仍可进入 useComposerRecovery 对账恢复。
+        const persistedFollow = savePipelinedPendingDraft(key, followReqId, {
+          ...followUp,
+          requestId: followReqId,
+          status: "unknown",
+        });
+        if (!persistedFollow) {
+          inFlight.pipelineBlocked = true;
+          return;
+        }
         updateDraft(key, followUp.id, { status: "active", requestId: followReqId });
         void props
           .action("send", {
@@ -361,18 +452,78 @@ export function DraftComposer(props: DraftComposerProps) {
             text: value,
           })
           .then(
-            () => {
+            (sent) => {
               const target = inFlight.targetKeyRef.current;
-              updateDraft(key, followUp.id);
-              if (target) updateDraft(target, followUp.id);
+              forgetPipelinedPendingDraft(key, followReqId);
+              if (target) forgetPipelinedPendingDraft(target, followReqId);
+              const receipt = sent as Data | undefined;
+              const queueItemId =
+                receipt && typeof receipt === "object" && typeof receipt.queueItemId === "string"
+                  ? receipt.queueItemId
+                  : undefined;
+              const queued = Boolean(
+                receipt && typeof receipt === "object" && (receipt.queued === true || queueItemId),
+              );
+              if (queued && queueItemId) {
+                const patch = {
+                  status: "queued" as const,
+                  queueItemId,
+                  requestId:
+                    receipt && typeof receipt === "object" && typeof receipt.commandId === "string"
+                      ? receipt.commandId
+                      : followReqId,
+                };
+                updateDraft(key, followUp.id, patch);
+                if (target) updateDraft(target, followUp.id, patch);
+              } else {
+                updateDraft(key, followUp.id);
+                if (target) updateDraft(target, followUp.id);
+              }
             },
             (cause) => {
               const target = inFlight.targetKeyRef.current;
               const err = cause as RecoveryFailure;
-              const patch =
-                err.submissionUnknown && (err.requestId ?? followReqId)
-                  ? { status: "unknown" as const, requestId: err.requestId ?? followReqId }
-                  : { status: "failed" as const, reason: recoveryMessage(err) };
+              if (
+                inFlight.creationFailed ||
+                stoppedCreation.current.has(inFlight.creationCommandId)
+              ) {
+                forgetPipelinedPendingDraft(key, followReqId);
+                if (target) forgetPipelinedPendingDraft(target, followReqId);
+                return;
+              }
+              const unknownReqId = err.submissionUnknown
+                ? (err.requestId ?? followReqId)
+                : undefined;
+              if (unknownReqId) {
+                const dest = target ?? key;
+                const unknownRow: OutgoingDraft = {
+                  ...followUp,
+                  status: "unknown",
+                  requestId: unknownReqId,
+                };
+                savePipelinedPendingDraft(dest, unknownReqId, unknownRow);
+                if (unknownReqId !== followReqId) {
+                  forgetPipelinedPendingDraft(key, followReqId);
+                  if (target) forgetPipelinedPendingDraft(target, followReqId);
+                }
+                if (target && !safeReadString(`${target}:pending`)) {
+                  writeSubmissionIdentity(`${target}:pending`, unknownReqId);
+                  savePendingDraft(target, unknownReqId, unknownRow);
+                  if (err.outcome && "operation" in err.outcome) {
+                    safeWritePreference(
+                      `${target}:pending-operation`,
+                      JSON.stringify(err.outcome.operation),
+                    );
+                  }
+                }
+                const patch = { status: "unknown" as const, requestId: unknownReqId };
+                updateDraft(key, followUp.id, patch);
+                if (target) updateDraft(target, followUp.id, patch);
+                return;
+              }
+              forgetPipelinedPendingDraft(key, followReqId);
+              if (target) forgetPipelinedPendingDraft(target, followReqId);
+              const patch = { status: "failed" as const, reason: recoveryMessage(err) };
               updateDraft(key, followUp.id, patch);
               if (target) updateDraft(target, followUp.id, patch);
             },
@@ -393,11 +544,24 @@ export function DraftComposer(props: DraftComposerProps) {
     )
       return;
     const creationRequestId = crypto.randomUUID();
+    const firstFiles: ComposerDraftAttachment[] = [...files];
+    let firstContext: ReturnType<typeof captureMessageContextForKey> | undefined;
+    const isRegularFirstTurn = !goalMode && selection?.mode !== "worktree";
+    if (isRegularFirstTurn) {
+      try {
+        firstContext = captureMessageContextForKey(key, project.id, "new");
+      } catch (cause) {
+        setDraftError(currentErrorText(cause));
+        return;
+      }
+    }
     const creationTracker = {
       creationCommandId: creationRequestId,
       ownerId: project.id,
       firstText: value,
       canPipeline: false,
+      pipelineBlocked: false,
+      creationFailed: false,
       firstDispatched: false,
       firstSendRequestId: undefined as string | undefined,
       firstPromise: undefined as Promise<Data> | undefined,
@@ -407,7 +571,7 @@ export function DraftComposer(props: DraftComposerProps) {
     setHandoff(submittedChoices(creationRequestId, editor));
     markSending(key, true);
     let preview: PendingMessage | undefined;
-    if (!goalMode && selection?.mode !== "worktree") {
+    if (isRegularFirstTurn && firstContext) {
       preview = {
         text: submittedInput.text,
         files: submittedInput.files,
@@ -416,9 +580,19 @@ export function DraftComposer(props: DraftComposerProps) {
         firstTurn: { requestId: creationRequestId, nextKey: nextDraftKey(key, creationRequestId) },
       };
       setPendingMessage(key, preview);
-      // 就地清空输入内容，不再通过切换 ChatPromptEditor key 强制卸载重挂载编辑器。
+      // 首发提交立即捕获并清空正文、附件、Skill、插件、评论与引用，避免追发 2 误复制首发附件或覆盖下一草稿。
       api.current?.clear();
       editor.setText("");
+      editor.setFiles([]);
+      attachmentDrafts.delete(key);
+      editor.skills.clear();
+      editor.plugins.clear();
+      if (firstContext.comments.length) detachReviewComments(editor.reviewKey);
+      if (firstContext.references.length)
+        consumeConversationSelections(
+          conversationSelectionScope(project.id, "new"),
+          firstContext.references,
+        );
     }
     setDraftError("");
     let turnStart: TurnStartRequest | undefined;
@@ -443,6 +617,7 @@ export function DraftComposer(props: DraftComposerProps) {
         profileSelection,
         selection,
         t,
+        firstContext ? { skills: firstContext.skills, plugins: firstContext.plugins } : undefined,
       );
       const creationRequest = makeCreationRequest(owner, selection, creationRequestId, editor);
       // 派发创建请求前必须持久落盘同一权威记录；存储满时阻断发送，避免刷新后丢失请求身份并重复建会。
@@ -461,54 +636,84 @@ export function DraftComposer(props: DraftComposerProps) {
       });
       creationTracker.ownerId = owner.id;
       creationTracker.canPipeline =
-        !goalMode &&
-        selection?.mode !== "worktree" &&
-        !files.length &&
-        !comments.length &&
-        !skills.selected.length;
+        isRegularFirstTurn &&
+        !firstFiles.length &&
+        !firstContext?.comments.length &&
+        !firstContext?.skills.length &&
+        !firstContext?.plugins.length &&
+        !firstContext?.references.length;
       inFlightRequestId = creationRequestId;
       const result = await readAction("create", creationRequest);
       inFlightRequestId = undefined;
-      if (stoppedCreation.current.has(creationRequestId)) return;
+      if (stoppedCreation.current.has(creationRequestId)) {
+        safeRemoveItem(`${key}:pending-create`);
+        safeRemoveItem(`${key}:pending-create-request`);
+        return;
+      }
       safeRemoveItem(`${key}:pending-create`);
       safeRemoveItem(`${key}:pending-create-request`);
       onWorktreeCreated?.();
-      targetKey = stageThreadDraft(owner.id, result.threadId, value, files);
-      creationTracker.targetKeyRef.current = targetKey;
-      await moveSnapShotDraft(key, targetKey);
-      transferNewReviewComments(owner.id, result.threadId);
-      transferComposerSkills(key, targetKey);
-      transferComposerPlugins(key, targetKey);
-      if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
-      if (preview?.firstTurn) {
+      if (preview?.firstTurn && firstContext) {
         const handoff = preview.firstTurn;
+        const nextText = composerDraftStorage.getItem(handoff.nextKey) ?? "";
+        const nextFiles = attachmentDrafts.get(key) ?? [];
+        targetKey = stageThreadDraft(owner.id, result.threadId, nextText, nextFiles);
+        if (!nextText) composerDraftStorage.removeItem(targetKey);
+        if (!nextFiles.length) attachmentDrafts.delete(targetKey);
+        composerDraftStorage.removeItem(handoff.nextKey);
+        creationTracker.targetKeyRef.current = targetKey;
+        await moveSnapShotDraft(key, targetKey);
+        // transferNewReviewComments 同时搬运首发已解绑的评论记录与下一草稿新挂载的评论。
+        transferNewReviewComments(owner.id, result.threadId);
+        transferComposerSkills(key, targetKey);
+        transferComposerPlugins(key, targetKey);
+        const nextReferences = readConversationSelections(
+          conversationSelectionScope(owner.id, "new"),
+        );
+        for (const reference of nextReferences) {
+          addConversationSelection(
+            conversationSelectionScope(owner.id, result.threadId),
+            reference,
+          );
+        }
+        if (nextReferences.length) {
+          consumeConversationSelections(
+            conversationSelectionScope(owner.id, "new"),
+            nextReferences,
+          );
+        }
         first = {
           id: handoff.requestId,
           projectId: owner.id,
           threadId: result.threadId,
           text: value,
-          files,
+          files: firstFiles,
           steer: false,
           status: "active",
-          context: captureMessageContext(owner.id, result.threadId),
+          context: firstContext,
         };
-        // 首发只使用已捕获的副本，挂载会话前就把输入区交给下一条消息。
-        clearComposerSkills(targetKey);
-        clearComposerPlugins(targetKey);
-        attachmentDrafts.delete(targetKey);
-        detachReviewComments(reviewCommentKey(owner.id, result.threadId));
-        const next = composerDraftStorage.getItem(handoff.nextKey) ?? "";
-        if (next) composerDraftStorage.setItem(targetKey, next);
-        else composerDraftStorage.removeItem(targetKey);
-        composerDraftStorage.removeItem(handoff.nextKey);
         handoff.nextKey = targetKey;
         focusTarget.current = targetKey;
-        // 将首发也纳入 targetKey 的活动 outbox，防止 Composer 切入时看到 sending.has(key) && !activeDraft 而锁死后续输入。
-        if (!creationTracker.firstDispatched) {
-          enqueueDraft(targetKey, first);
-        }
+        // 将首发纳入 targetKey 的活动 outbox（原子 upsert），防止 Composer 切入时锁死后续输入。
+        upsertDraft(targetKey, first);
+      } else {
+        targetKey = stageThreadDraft(owner.id, result.threadId, value, firstFiles);
+        creationTracker.targetKeyRef.current = targetKey;
+        await moveSnapShotDraft(key, targetKey);
+        transferNewReviewComments(owner.id, result.threadId);
+        transferComposerSkills(key, targetKey);
+        transferComposerPlugins(key, targetKey);
+        if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
       }
-      transferOutbox(key, targetKey);
+      transferOutbox(key, targetKey, creationRequestId);
+      transferPipelinedPendingDrafts(key, targetKey, creationRequestId);
+      const transferredUnknown = readOutbox(targetKey).find(
+        (item) => item.status === "unknown" && item.requestId && item.id !== first?.id,
+      );
+      if (transferredUnknown?.requestId && !safeReadString(`${targetKey}:pending`)) {
+        writeSubmissionIdentity(`${targetKey}:pending`, transferredUnknown.requestId);
+        savePendingDraft(targetKey, transferredUnknown.requestId, transferredUnknown);
+      }
       markSending(targetKey, true);
       if (!goalMode) {
         turnStart = requestTurnStart(owner.id, result.threadId);
@@ -545,7 +750,7 @@ export function DraftComposer(props: DraftComposerProps) {
           owner,
           threadId: result.threadId,
           value,
-          files,
+          files: firstFiles,
           submittedInput,
           targetKey,
           t,
@@ -583,11 +788,14 @@ export function DraftComposer(props: DraftComposerProps) {
           !attachmentDrafts.get(targetKey)?.length &&
           restoreMessageContext(first.projectId, first.threadId, first.context)
         ) {
+          // 明确拒绝并回填草稿前，原子移除 outbox 中对应的 active 首发行，避免残留幽灵 active 卡死队列。
+          updateDraft(targetKey, first.id);
           composerDraftStorage.setItem(targetKey, value);
-          attachmentDrafts.set(targetKey, files);
+          attachmentDrafts.set(targetKey, firstFiles);
           window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
         } else {
-          enqueueDraft(targetKey, {
+          // 原子替换 active 首发行（而非 enqueue 重复 ID），确保 takeDraft 和重试永不卡死。
+          upsertDraft(targetKey, {
             ...first,
             requestId,
             status: requestId ? "unknown" : "failed",
@@ -604,7 +812,12 @@ export function DraftComposer(props: DraftComposerProps) {
             if (goalMode) safeRemoveItem(`${targetKey}:pending-goal`);
           }
           attachmentErrors.set(targetKey, currentErrorText(failure));
-        } else setDraftError(recoveryMessage(failure));
+        } else {
+          creationTracker.creationFailed = true;
+          failDraftsForCreation(key, creationRequestId, recoveryMessage(failure));
+          forgetCreationPipelined(creationRequestId);
+          setDraftError(recoveryMessage(failure));
+        }
       }
       if (turnStart && sendStarted && requestId) turnStart.requestId = requestId;
       if (requestId) {
@@ -630,15 +843,32 @@ export function DraftComposer(props: DraftComposerProps) {
         const restored = next ? [value, next].join("\n\n") : value;
         composerDraftStorage.setItem(key, restored);
         composerDraftStorage.removeItem(preview.firstTurn.nextKey);
-        api.current?.setText(restored, !api.current.isFocused());
-        editor.setText(restored);
+        const existingFiles = attachmentDrafts.get(key) ?? [];
+        const restoredFiles = [
+          ...firstFiles,
+          ...existingFiles.filter((file) => !firstFiles.includes(file)),
+        ];
+        if (restoredFiles.length) attachmentDrafts.set(key, restoredFiles);
+        if (firstContext) {
+          restoreMessageContextForKey(key, project.id, "new", firstContext, { merge: true });
+        }
+        // 仅当常驻编辑器仍由当前草稿页持有时才写入编辑器，绝不覆盖已切往其他线程的共享输入区。
+        if (ownsSharedEditor()) {
+          api.current?.setText(restored, !api.current.isFocused());
+          editor.setText(restored);
+          if (restoredFiles.length) editor.setFiles(restoredFiles);
+          window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+        }
       }
       if (!opening) settle();
       if (targetKey) {
         markSending(targetKey, false);
       }
       markSending(key, false);
-      if (targetKey)
+      if (stoppedCreation.current.has(creationRequestId)) {
+        setCancellingCreation(false);
+      }
+      if (targetKey || stoppedCreation.current.has(creationRequestId))
         setActiveCreation((previous) =>
           previous?.requestId === creationRequestId ? undefined : previous,
         );
@@ -681,6 +911,50 @@ export function DraftComposer(props: DraftComposerProps) {
       setCancellingCreation(false);
     }
   };
+  const stopCreation = () => {
+    if (!activeCreation || cancellingCreation) return;
+    if (activeCreation.worktree) {
+      void cancelCreation(false);
+      return;
+    }
+    stoppedCreation.current.add(activeCreation.requestId);
+    setCancellingCreation(true);
+    if (inFlightCreate.current?.creationCommandId === activeCreation.requestId) {
+      inFlightCreate.current.creationFailed = true;
+    }
+    failDraftsForCreation(key, activeCreation.requestId, t("chat.turn.stopRequested"));
+    forgetCreationPipelined(activeCreation.requestId);
+  };
+  const restoreOutboxItemToEditor = (item: OutgoingDraft) => {
+    const pending = getPendingMessage(key);
+    if (pending?.firstTurn) {
+      composerDraftStorage.setItem(pending.firstTurn.nextKey, item.text);
+    } else {
+      composerDraftStorage.setItem(key, item.text);
+    }
+    if (item.files.length) {
+      attachmentDrafts.set(key, item.files);
+      editor.setFiles(item.files);
+    }
+    restoreMessageContextForKey(key, project.id, "new", item.context, { merge: true });
+    if (ownsSharedEditor()) {
+      api.current?.setText(item.text);
+      api.current?.focus();
+    }
+    editor.setText(item.text);
+    window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+  };
+  const recallOutboxDraft = (id?: string) => {
+    const target = id ? popWaitingDraftById(key, id) : popLastWaitingDraft(key);
+    if (!target) return false;
+    restoreOutboxItemToEditor(target);
+    return true;
+  };
+  const deleteOutboxDraft = (item: OutgoingDraft) => {
+    if (item.requestId) forgetPipelinedPendingDraft(key, item.requestId);
+    void consumeSnapShotFiles(item.files.filter(isComposerFile));
+    updateDraft(key, item.id);
+  };
   useEffect(() => {
     if (sourceRetry === undefined || busy || cancellingCreation) return;
     const value = sourceRetry;
@@ -712,6 +986,9 @@ export function DraftComposer(props: DraftComposerProps) {
     creationChecked,
     checkCreation,
     cancelCreation,
+    stopCreation,
+    recallOutboxDraft,
+    deleteOutboxDraft,
     leaveCreationForInspection,
     submit,
     setPlanMode(enabled) {

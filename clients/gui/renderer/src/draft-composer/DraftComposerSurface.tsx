@@ -1,5 +1,9 @@
 import { visibleDraftError } from "../draftComposerState.js";
-import { ComposerDock, UserMessageBubble } from "@areal/harness-ui/compositions";
+import {
+  ComposerActionButton,
+  ComposerDock,
+  UserMessageBubble,
+} from "@areal/harness-ui/compositions";
 import {
   FileTrigger,
   DropdownMenu,
@@ -7,7 +11,11 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   Button,
+  Spinner,
+  TitleTooltip,
 } from "@areal/ui-web";
+import { ControlHintTooltip } from "../ControlHintTooltip.js";
+import { SendMessageIcon, StopIcon } from "../interfaceIcons.js";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { snapShotCommandEntries } from "../snapshots/shortcut.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
@@ -23,10 +31,10 @@ import {
   usePublishPersistentEditor,
   type PersistentChatPromptEditorProps,
 } from "../prompt-editor/PersistentEditorBridge.js";
-import { popLastWaitingDraft, type OutgoingDraft } from "../composer/outbox.js";
+import type { OutgoingDraft } from "../composer/outbox.js";
 import { ComposerFileList, composerPaste } from "../ComposerAttachments.js";
 import { composerFeatureEntries } from "../composerFeatures.js";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, Pencil, Trash2 } from "lucide-react";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import type { Data } from "../services.js";
 import { isTechnicalErrorMessage } from "../recoveryPresentation.js";
@@ -61,6 +69,9 @@ export function renderDraftComposerSurface(
     creationChecked,
     checkCreation,
     cancelCreation,
+    stopCreation,
+    recallOutboxDraft,
+    deleteOutboxDraft,
     leaveCreationForInspection,
     submit,
     ...controls
@@ -76,6 +87,9 @@ export function renderDraftComposerSurface(
     creationChecked: boolean;
     checkCreation(): Promise<void>;
     cancelCreation(useSource: boolean): Promise<void>;
+    stopCreation(): void;
+    recallOutboxDraft(id?: string): boolean;
+    deleteOutboxDraft(item: OutgoingDraft): void;
     leaveCreationForInspection(): void;
     submit(value: string): Promise<void>;
     setPlanMode(enabled: boolean): void;
@@ -260,24 +274,148 @@ export function renderDraftComposerSurface(
       <div className="composer-input-stack">
         <div ref={setMenuAnchor} className="composer-menu-anchor" />
         {outbox.length > 0 && (
-          <section className="composer-queue" aria-label="待发送消息">
+          <section className="composer-queue" aria-label={t("chat.queue.region")}>
             <div className="composer-queue-rows">
-              {outbox.map((item) => (
-                <div key={item.id} className="composer-queue-row" data-delivery={item.status}>
-                  <span className="composer-queue-handle" aria-hidden="true">
-                    {item.status === "failed" ? "!" : item.status === "unknown" ? "?" : "…"}
-                  </span>
-                  <span className="composer-queue-copy">
-                    {item.text || t("chat.queue.message")}
-                  </span>
-                  {item.status === "failed" && <small>{t("chat.queue.failed")}</small>}
-                </div>
-              ))}
+              {outbox.map((item) => {
+                const file = item.files[0];
+                const label =
+                  item.text ||
+                  (file && ("name" in file ? file.name : file.text)) ||
+                  t("chat.queue.message");
+                return (
+                  <div key={item.id} className="composer-queue-row" data-delivery={item.status}>
+                    <span className="composer-queue-handle" aria-hidden="true">
+                      {item.status === "failed" ? "!" : item.status === "unknown" ? "?" : "…"}
+                    </span>
+                    <TitleTooltip title={label}>
+                      <span className="composer-queue-copy">{label}</span>
+                    </TitleTooltip>
+                    {item.status === "unknown" && <small>{t("chat.queue.unknown")}</small>}
+                    {item.status === "failed" && (
+                      <TitleTooltip title={item.reason ?? t("chat.queue.failed")}>
+                        <small aria-label={item.reason}>{t("chat.queue.failed")}</small>
+                      </TitleTooltip>
+                    )}
+                    {(item.status === "waiting" || item.status === "failed") && (
+                      <span className="composer-queue-actions">
+                        {item.status === "waiting" && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t("chat.queue.editItem", { item: label })}
+                            title={t("chat.queue.edit")}
+                            onClick={() => void recallOutboxDraft(item.id)}
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={t("chat.queue.deleteItem", { item: label })}
+                          title={t("chat.queue.delete")}
+                          onClick={() => deleteOutboxDraft(item)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
         {(() => {
           const canQueueFollowUp = busy && !activeCreation?.worktree && !goalMode && !unknown;
+          const hasFollowUpDraft = Boolean(
+            input.text.trim() || input.files.length || comments.length || skills.selected.length,
+          );
+          const stopLabel = cancellingCreation
+            ? t("chat.turn.stopRequested")
+            : t("chat.composer.stop");
+          const canStopCreation = Boolean(busy && activeCreation && !unknown);
+          const submitIsDisabled =
+            workspaceReferencePending ||
+            submitDisabled ||
+            cancellingCreation ||
+            annotationBlocked ||
+            desktopUnsupported ||
+            (readOnly && goalMode) ||
+            (goalMode ? !input.text.trim() : !hasFollowUpDraft);
+          const creationSubmitControl =
+            canQueueFollowUp && canStopCreation ? (
+              !hasFollowUpDraft ? (
+                <ControlHintTooltip title={stopLabel} shortcut="Esc">
+                  <ComposerActionButton
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    mode="stop"
+                    aria-label={stopLabel}
+                    aria-busy={cancellingCreation || undefined}
+                    disabled={cancellingCreation}
+                    onClick={() => {
+                      stopCreation();
+                      api.current?.focus();
+                    }}
+                  >
+                    {cancellingCreation ? (
+                      <Spinner className="size-4" />
+                    ) : (
+                      <StopIcon className="size-4" />
+                    )}
+                  </ComposerActionButton>
+                </ControlHintTooltip>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <ControlHintTooltip title={stopLabel} shortcut="Esc">
+                    <ComposerActionButton
+                      type="button"
+                      variant="secondary"
+                      size="icon"
+                      mode="stop"
+                      emphasis="secondary"
+                      data-testid="chat-adjacent-stop-button"
+                      aria-label={stopLabel}
+                      aria-busy={cancellingCreation || undefined}
+                      disabled={cancellingCreation}
+                      onClick={() => {
+                        stopCreation();
+                        api.current?.focus();
+                      }}
+                    >
+                      {cancellingCreation ? (
+                        <Spinner className="size-4" />
+                      ) : (
+                        <StopIcon className="size-3.5" />
+                      )}
+                    </ComposerActionButton>
+                  </ControlHintTooltip>
+                  <ControlHintTooltip
+                    title={
+                      desktopUnsupported
+                        ? t("backend.updateRequired")
+                        : t("chat.composer.queueSend")
+                    }
+                    shortcut={prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
+                  >
+                    <ComposerActionButton
+                      type="submit"
+                      size="icon"
+                      mode="send"
+                      data-testid="chat-send-button"
+                      aria-label={t("chat.composer.queueSend")}
+                      disabled={submitIsDisabled}
+                    >
+                      <SendMessageIcon className="size-5" />
+                    </ComposerActionButton>
+                  </ControlHintTooltip>
+                </span>
+              )
+            ) : undefined;
           const editorProps: PersistentChatPromptEditorProps = {
             surfaceLayout,
             surfacePlacement: "home",
@@ -290,6 +428,7 @@ export function renderDraftComposerSurface(
             resolveWorkspaceDirectory: workspaceFiles?.directory,
             onFileDrop: (dropped) => setFiles((current) => [...current, ...dropped]),
             onWorkspaceReferencePendingChange: setWorkspaceReferencePending,
+            editorOwnerKey: key,
             taskId: null,
             initialValue: nextDraft
               ? (composerDraftStorage.getItem(nextDraft.nextKey) ?? "")
@@ -300,7 +439,8 @@ export function renderDraftComposerSurface(
             inputTestId: "chat-input",
             submitTestId: "chat-send-button",
             hasDraftContent:
-              !outgoing && (!!files.length || !!comments.length || !!skills.selected.length),
+              (!outgoing || canQueueFollowUp) &&
+              (!!files.length || !!comments.length || !!skills.selected.length),
             placeholder:
               activeCreation?.worktree && busy
                 ? t("worktree.waitSetup")
@@ -313,18 +453,7 @@ export function renderDraftComposerSurface(
                       : t("chat.composer.placeholder"),
             disabled: editLocked && !nextDraft,
             guardPendingSubmit: !!unknown,
-            submitDisabled:
-              workspaceReferencePending ||
-              submitDisabled ||
-              annotationBlocked ||
-              desktopUnsupported ||
-              (readOnly && goalMode) ||
-              (goalMode
-                ? !input.text.trim()
-                : !input.text.trim() &&
-                  !input.files.length &&
-                  !comments.length &&
-                  !skills.selected.length),
+            submitDisabled: submitIsDisabled,
             blockedSubmitMessage:
               modelReady &&
               project.modelCatalogReady &&
@@ -335,7 +464,13 @@ export function renderDraftComposerSurface(
             submitDisabledReason:
               desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined,
             submitting: false,
-            submitLabel: canQueueFollowUp ? "排队发送" : goalMode ? "开始目标" : "发送",
+            submitLabel: canQueueFollowUp
+              ? t("chat.composer.queueSend")
+              : goalMode
+                ? "开始目标"
+                : "发送",
+            submitControl: creationSubmitControl,
+            onCancel: canStopCreation && !cancellingCreation ? stopCreation : undefined,
             enterSubmits: prefs.sendShortcut === "enter",
             enableMentionPanel: false,
             workspaceFiles,
@@ -402,21 +537,18 @@ export function renderDraftComposerSurface(
               const pending = getPendingMessage(key);
               if (pending?.firstTurn) {
                 setText(value);
-                composerDraftStorage.scheduleItem(pending.firstTurn.nextKey, value);
+                if (value !== (composerDraftStorage.getItem(pending.firstTurn.nextKey) ?? "")) {
+                  composerDraftStorage.scheduleItem(pending.firstTurn.nextKey, value);
+                }
                 return;
               }
               if (outgoing || pending || (activeCreation?.worktree && busy)) return;
               setText(value);
-              composerDraftStorage.scheduleItem(key, value);
+              if (value !== (composerDraftStorage.getItem(key) ?? "")) {
+                composerDraftStorage.scheduleItem(key, value);
+              }
             },
-            onRecallQueued: () => {
-              const localWaiting = popLastWaitingDraft(key);
-              if (!localWaiting) return false;
-              api.current?.setText(localWaiting.text);
-              setText(localWaiting.text);
-              if (localWaiting.files.length) setFiles(localWaiting.files);
-              return true;
-            },
+            onRecallQueued: () => recallOutboxDraft(),
             onSubmit: (value) => {
               void submit(value);
               return false;
@@ -530,7 +662,7 @@ export function renderDraftComposerSurface(
               </>
             ),
           };
-          usePublishPersistentEditor(persistentEditor, persistentEditor ? editorProps : null);
+          usePublishPersistentEditor(persistentEditor, persistentEditor ? editorProps : null, key);
           return persistentEditor ? null : <ChatPromptEditor {...editorProps} />;
         })()}
       </div>

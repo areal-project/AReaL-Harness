@@ -212,7 +212,7 @@ export function useComposerDraftRestoration(
     setGoalMode(composerDraftStorage.getItem(`${key}:goal`) === "true");
     if (!sendingMessage) {
       const draft = composerDraftStorage.getItem(key) ?? "";
-      if (api.current && api.current.getMarkdown() !== draft) api.current.setText(draft);
+      if (api.current && api.current.getMarkdown() !== draft) api.current.syncText(draft);
       setText(draft);
       setFiles(attachmentDrafts.get(key) ?? []);
       setAdmissionError(attachmentErrors.get(key) ?? "");

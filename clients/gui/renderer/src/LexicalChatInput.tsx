@@ -2,7 +2,11 @@ import { isImeEvent } from "./shortcuts/bindings.js";
 import { useImeEnterGuard } from "./prompt-editor/useImeEnterGuard.js";
 import { useComposerFocus } from "./prompt-editor/useComposerFocus.js";
 import type { ComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
-import { HISTORY_NAVIGATION_UPDATE_TAG, PROGRAMMATIC_UPDATE_TAG } from "./lib/editorUpdateTags.js";
+import {
+  HISTORY_NAVIGATION_UPDATE_TAG,
+  PROGRAMMATIC_UPDATE_TAG,
+  SILENT_SYNC_UPDATE_TAG,
+} from "./lib/editorUpdateTags.js";
 import {
   shouldSubmitLexicalEnter,
   shouldSubmitLexicalModifiedEnter,
@@ -112,6 +116,8 @@ export interface LexicalChatInputHandle {
   setMention: (mention: ComposerMentionPrefill, trailingText?: string) => void;
   insertMention: (mention: ComposerMentionPrefill, selectionState?: EditorState) => void;
   setText: (text: string, preserveFocus?: boolean) => void;
+  /** 静默同步常驻编辑器内容到新所有者草稿，不触发跨会话 onChange。 */
+  syncText: (text: string) => void;
   setTextWithPluginMentions: (text: string) => void;
   setEditorStateJson: (editorStateJson: string) => void;
   setSkillMention: (skillName: string, markdown?: string, trailingText?: string) => void;
@@ -144,7 +150,12 @@ function replaceEditorText(editor: LexicalEditor, text: string) {
   editor.update(() => replacePlainTextRoot(text), { tag: PROGRAMMATIC_UPDATE_TAG });
 }
 
-function replaceEditorTextWithMentions(editor: LexicalEditor, text: string, preserveFocus = false) {
+function replaceEditorTextWithMentions(
+  editor: LexicalEditor,
+  text: string,
+  preserveFocus = false,
+  silent = false,
+) {
   editor.update(
     () => {
       const paragraph = $createPromptParagraph(text);
@@ -152,9 +163,12 @@ function replaceEditorTextWithMentions(editor: LexicalEditor, text: string, pres
       paragraph.selectEnd();
     },
     {
-      tag: preserveFocus
-        ? [PROGRAMMATIC_UPDATE_TAG, SKIP_DOM_SELECTION_TAG]
-        : PROGRAMMATIC_UPDATE_TAG,
+      ...(silent ? { discrete: true as const } : {}),
+      tag: silent
+        ? [PROGRAMMATIC_UPDATE_TAG, SKIP_DOM_SELECTION_TAG, SILENT_SYNC_UPDATE_TAG]
+        : preserveFocus
+          ? [PROGRAMMATIC_UPDATE_TAG, SKIP_DOM_SELECTION_TAG]
+          : PROGRAMMATIC_UPDATE_TAG,
     },
   );
 }
@@ -819,7 +833,7 @@ function TextContentPlugin({
       ({ dirtyElements, dirtyLeaves, editorState, prevEditorState, tags }) => {
         reader.invalidate(prevEditorState, dirtyElements.keys());
         reader.invalidate(editorState, dirtyElements.keys());
-        if (touchInput && tags.has(SKIP_DOM_SELECTION_TAG)) {
+        if (tags.has(SILENT_SYNC_UPDATE_TAG) || (touchInput && tags.has(SKIP_DOM_SELECTION_TAG))) {
           previousText = reader.read(editorState);
           return;
         }
@@ -1269,6 +1283,7 @@ function EditorApiPlugin({
         replaceEditorWithMention(editor, mention, trailingText),
       setText: (text, preserveFocus) =>
         replaceEditorTextWithMentions(editor, text, touchInput || preserveFocus),
+      syncText: (text) => replaceEditorTextWithMentions(editor, text, true, true),
       setTextWithPluginMentions: (text: string) => replaceEditorTextWithMentions(editor, text),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),

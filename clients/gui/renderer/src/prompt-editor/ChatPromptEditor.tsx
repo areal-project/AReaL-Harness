@@ -14,7 +14,7 @@ import type {
   MutableRefObject,
   ReactNode,
 } from "react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ComposerSurface, ComposerToolbar } from "./ComposerSurface.js";
 const TID_CHAT_SEND_BUTTON = "chat-send-button";
 import { AskPermissionIcon as Hand } from "../permissionIcons.js";
@@ -57,6 +57,7 @@ export function ChatPromptEditor({
   workspacePath,
   workspaceIdentity,
   referenceScope = "",
+  editorOwnerKey,
   taskId,
   skillCatalogSessionId,
   initialValue,
@@ -126,6 +127,8 @@ export function ChatPromptEditor({
   workspacePath: string;
   workspaceIdentity?: string;
   referenceScope?: string;
+  /** 常驻编辑器复用场景下用于区分当前所有者（如草稿键 / 会话键），切换时重新同步 initialValue。 */
+  editorOwnerKey?: string;
   taskId: string | null;
   /** 仅供 Composer Skill catalog；可为草稿的 prewarm Session。 */
   skillCatalogSessionId?: string | null;
@@ -213,7 +216,7 @@ export function ChatPromptEditor({
     ? (submitDisabledReason ?? (blockedAttempt ? blockedSubmitMessage : undefined))
     : undefined;
   const toolbarRef = useComposerToolbarFit();
-  const guardSendClick = useSendClickGuard();
+  const sendClickGuard = useSendClickGuard();
   const internalInputApiRef = useRef<LexicalChatInputHandle | null>(null);
   const resolvedInputApiRef = inputApiRef ?? internalInputApiRef;
   const catalogSelection = useRef<ReturnType<LexicalChatInputHandle["getEditorState"]> | undefined>(
@@ -227,7 +230,7 @@ export function ChatPromptEditor({
   const [dropError, setDropError] = useState("");
   const [pendingReferences, setPendingReferences] = useState(0);
   const pendingReferencesRef = useRef(0);
-  const inputScope = `${workspaceFiles?.owner ?? ""}\n${workspacePath}\n${workspaceIdentity ?? ""}\n${taskId ?? ""}\n${referenceScope}`;
+  const inputScope = `${editorOwnerKey ?? ""}\n${workspaceFiles?.owner ?? ""}\n${workspacePath}\n${workspaceIdentity ?? ""}\n${taskId ?? ""}\n${referenceScope}`;
   const scopeRef = useRef({ key: inputScope });
   if (scopeRef.current.key !== inputScope) {
     pendingReferencesRef.current = 0;
@@ -248,7 +251,7 @@ export function ChatPromptEditor({
     [],
   );
 
-  const hasSyncedInitialValueRef = useRef(false);
+  const syncedScopeRef = useRef<string | null>(null);
   const userEditedSinceMount = useRef(false);
   const {
     externalFileDragging,
@@ -270,6 +273,22 @@ export function ChatPromptEditor({
   const hasActionMenu =
     Boolean(attachmentAction) || !!menuActions?.length || showMentionButton || showSlashButton;
 
+  // 常驻编辑器切换会话/回到新草稿时同步新所有者的 initialValue，防止残留上一会话的 Lexical 文本。
+  useLayoutEffect(() => {
+    if (!syncInitialValueOnMount || initialValue === undefined) {
+      return;
+    }
+    if (syncedScopeRef.current === null || syncedScopeRef.current === inputScope) {
+      return;
+    }
+    syncedScopeRef.current = inputScope;
+    userEditedSinceMount.current = false;
+    latestTextRef.current = initialValue;
+    if (resolvedInputApiRef.current && resolvedInputApiRef.current.getMarkdown() !== initialValue) {
+      resolvedInputApiRef.current.syncText(initialValue);
+    }
+  }, [inputScope, initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
+
   useEffect(() => {
     if (!syncInitialValueOnMount) {
       return;
@@ -277,10 +296,11 @@ export function ChatPromptEditor({
     if (initialValue === undefined) {
       return;
     }
-    if (hasSyncedInitialValueRef.current) {
+    if (syncedScopeRef.current === inputScope) {
       return;
     }
-    hasSyncedInitialValueRef.current = true;
+    syncedScopeRef.current = inputScope;
+    userEditedSinceMount.current = false;
 
     latestTextRef.current = initialValue;
     let disposed = false;
@@ -291,12 +311,12 @@ export function ChatPromptEditor({
       if (resolvedInputApiRef.current?.getMarkdown() === initialValue) {
         return;
       }
-      resolvedInputApiRef.current?.setText(initialValue);
+      resolvedInputApiRef.current?.setText(initialValue, !resolvedInputApiRef.current.isFocused());
     });
     return () => {
       disposed = true;
     };
-  }, [initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
+  }, [inputScope, initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
 
   const handleTextChange = useCallback(
     (value: string) => {
@@ -570,6 +590,7 @@ export function ChatPromptEditor({
       ref={formRef}
       onInputCapture={() => {
         userEditedSinceMount.current = true;
+        sendClickGuard.reset();
       }}
       onSubmit={handleSubmit}
       onKeyDown={handleKeyDown}
@@ -682,7 +703,7 @@ export function ChatPromptEditor({
                 event.preventDefault();
               }
             }}
-            onClickCapture={guardSendClick}
+            onClickCapture={sendClickGuard.onClickCapture}
             leading={
               <>
                 {composerCatalog ? (
