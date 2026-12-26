@@ -1,10 +1,44 @@
+import { restartMessage } from "../../shared/stopDiagnostic";
+import { tr, statusText } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, signal } from "nsh";
+import { Button as BaseButton, TitleBar } from "nsh/base";
+import { windowState } from "nsh/desktop";
+import { Icon } from "nsh-icon";
+import {
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  ListFilter,
+  ListTodo,
+  PanelLeft,
+  Pin,
+  Plus,
+  Search,
+  SquarePen,
+} from "nsh-icon-lucide";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  Tooltip,
+} from "nsh-longbridge";
 
-import { Search, Plus } from "nsh-icon-lucide";
-
-import { ActionButton } from "../../ui-kit/SurfacePrimitives";
+import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { Palette, RowMenu } from "../../ui-kit/Workbench";
-import { surfacePalette, tokens } from "../../ui-kit/tokens";
+import {
+  EDGE_FADE,
+  TITLE_BAR_HEIGHT,
+  iconClassFor,
+  navSelectedFill,
+  statusDotColors,
+} from "../../ui-kit/design";
+import { materialPalette } from "../../ui-kit/material";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { move, ordered, page, search, type Target, type Group, type Row, type Sort } from "./index";
 
 export type Mutation = {
@@ -18,32 +52,41 @@ export function Sidebar(props: {
   groups: Group[];
   active: Target | null;
   select: (target: Target) => void;
+  newConversation?: () => void;
+  onAddProject?: () => void;
+  canAddProject?: boolean;
   actions: { label: string; shortcut: string; onSelect: () => void }[];
   open: boolean;
   close: () => void;
   manage: boolean;
   change: (input: Mutation) => void;
   busy: string;
+  demo?: boolean;
+  onCollapseSidebar?: () => void;
+  botsEnabled?: () => boolean;
+  onOpenSurface?: (kind: "tasks" | "bots") => void;
+  activeSurface?: "chat" | "tasks" | "bots" | "trajectory";
+  managementUnavailable?: boolean;
+  tasksUnavailable?: boolean;
 }) {
   const archived = signal(false);
   const sort = signal<Sort | null>(null);
   const query = signal("");
-  const collapsed = signal(new Set<string>());
+  const collapsed = signal(new Map<string, boolean>());
   const limits = signal(new Map<string, number>());
   function expand(project: string, count: number) {
     limits.set(new Map(limits()).set(project, count));
   }
   function collapse(id: string, value: boolean) {
-    const next = new Set(collapsed());
-    if (value) next.add(id);
-    else next.delete(id);
+    const next = new Map(collapsed());
+    next.set(id, value);
     collapsed.set(next);
   }
   function menu(row: Row, rows: Row[], limit: number, manual: boolean) {
     const item = (direction: "up" | "down") => {
       const adjacent = rows[rows.indexOf(row) + (direction === "up" ? -1 : 1)];
       return {
-        label: "Move " + direction,
+        label: direction === "up" ? tr("Move up") : tr("Move down"),
         disabled: !manual || adjacent?.pinned !== row.pinned,
         onSelect: () => {
           const target = move(rows, row, limit, direction);
@@ -55,18 +98,18 @@ export function Sidebar(props: {
     };
     return [
       {
-        label: row.pinned ? "Unpin" : "Pin",
+        label: row.pinned ? tr("Unpin") : tr("Pin"),
         onSelect: () => props.change({ row, operation: "pinThread" }),
       },
       {
-        label: row.archived ? "Unarchive" : "Archive",
+        label: row.archived ? tr("Unarchive") : tr("Archive"),
         onSelect: () => props.change({ row, operation: row.archived ? "unarchive" : "archive" }),
       },
       item("up"),
       item("down"),
     ];
   }
-  function group(g: Group) {
+  function demoGroup(g: Group) {
     const id = g.project.projectId;
     const limit = limits().get(id) ?? batch;
     const mode = sort() ?? g.sort;
@@ -77,7 +120,7 @@ export function Sidebar(props: {
         r.target.projectId === props.active?.projectId && r.summary.id === props.active.threadId,
     );
     if (selectedRow && !visible.includes(selectedRow)) visible.push(selectedRow);
-    const closed = collapsed().has(id);
+    const closed = collapsed().get(id) ?? (g.temporary && !selectedRow);
     return (
       <View
         role="group"
@@ -87,7 +130,7 @@ export function Sidebar(props: {
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") collapse(id, e.key === "ArrowLeft");
         }}
       >
-        <ActionButton
+        <SurfaceButton
           variant="ghost"
           label={(closed ? "▸ " : "▾ ") + g.name}
           onPress={() => collapse(id, !closed)}
@@ -97,16 +140,16 @@ export function Sidebar(props: {
             const selected =
               props.active?.projectId === id && props.active.threadId === row.summary.id;
             const prefix = row.attention
-              ? "Needs you · "
+              ? tr("Needs you · ")
               : row.running
-                ? "Running · "
+                ? tr("Running") + " · "
                 : row.failed
-                  ? "Failed · "
+                  ? tr("Failed") + " · "
                   : row.pinned
-                    ? "Pinned · "
+                    ? tr("Pinned") + " · "
                     : "";
             const trigger = (
-              <ActionButton
+              <SurfaceButton
                 variant="ghost"
                 active={selected}
                 testID={
@@ -126,7 +169,137 @@ export function Sidebar(props: {
             );
           })}
         {!closed && rows.length > visible.length && (
-          <ActionButton label="Show more" onPress={() => expand(id, limit + batch)} />
+          <SurfaceButton label={tr("Show more")} onPress={() => expand(id, limit + batch)} />
+        )}
+      </View>
+    );
+  }
+  function prodGroup(g: Group) {
+    const scheme = colorScheme();
+    const palette = materialPalette(scheme, windowState()?.focused ?? true);
+    const dots = statusDotColors(scheme);
+    const id = g.project.projectId;
+    const limit = limits().get(id) ?? 5;
+    const mode = sort() ?? g.sort;
+    const rows = ordered(g.rows, archived(), mode);
+    const visible = page(rows, limit);
+    const selectedRow = rows.find(
+      (r) =>
+        r.target.projectId === props.active?.projectId && r.summary.id === props.active.threadId,
+    );
+    if (selectedRow && !visible.includes(selectedRow)) visible.push(selectedRow);
+    const closed = collapsed().get(id) ?? (g.temporary && !selectedRow);
+    return (
+      <View
+        role="group"
+        accessibilityLabel={g.name}
+        testID={"sidebar.project/" + encodeURIComponent(id)}
+        style={{ gap: 2 }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") collapse(id, e.key === "ArrowLeft");
+        }}
+      >
+        <BaseButton
+          accessibilityLabel={g.name}
+          onPress={() => collapse(id, !closed)}
+          class="flex-row items-center gap-1.5 rounded-md px-2 hover:bg-black/5 dark:hover:bg-white/10"
+          style={{ height: 28 }}
+        >
+          <Icon icon={Folder} size={14} class={iconClassFor(scheme, "muted")} />
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 12.5,
+              fontWeight: "500",
+              color: palette.muted,
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+          >
+            {g.name}
+          </Text>
+          <Icon
+            icon={closed ? ChevronRight : ChevronDown}
+            size={13}
+            class={iconClassFor(scheme, "muted")}
+          />
+        </BaseButton>
+        {!closed &&
+          visible.map((row) => {
+            const selected =
+              (!props.activeSurface || props.activeSurface === "chat") &&
+              props.active?.projectId === id &&
+              props.active.threadId === row.summary.id;
+            const dotColor = row.attention
+              ? dots.attention
+              : row.running
+                ? dots.running
+                : row.failed
+                  ? dots.failed
+                  : null;
+            const trigger = (
+              <BaseButton
+                testID={
+                  "sidebar.thread/" +
+                  encodeURIComponent(id) +
+                  "/" +
+                  encodeURIComponent(row.summary.id)
+                }
+                accessibilityLabel={row.title.replace(/\s+/g, " ")}
+                onPress={() => props.select(row.target)}
+                class="flex-row items-center gap-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                style={{
+                  height: 30,
+                  marginLeft: 10,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  borderRadius: tokens.radius.sm,
+                  borderCurve: "continuous",
+                  backgroundColor: selected ? navSelectedFill(scheme) : "transparent",
+                }}
+              >
+                {dotColor ? (
+                  <View
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 4,
+                      backgroundColor: dotColor,
+                    }}
+                  />
+                ) : row.pinned ? (
+                  <Icon icon={Pin} size={11} class={iconClassFor(scheme, "muted")} />
+                ) : null}
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: 13,
+                    fontWeight: selected ? "500" : "400",
+                    color: palette.text,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {row.title.replace(/\s+/g, " ")}
+                </Text>
+              </BaseButton>
+            );
+            return props.manage && !props.busy ? (
+              <RowMenu trigger={trigger} items={menu(row, rows, limit, mode === "manual")} />
+            ) : (
+              trigger
+            );
+          })}
+        {!closed && rows.length > visible.length && (
+          <BaseButton
+            testID={"sidebar.more/" + encodeURIComponent(id)}
+            accessibilityLabel={tr("Show more")}
+            onPress={() => expand(id, limit + batch)}
+            class="flex-row items-center rounded-md px-2 hover:bg-black/5 dark:hover:bg-white/10"
+            style={{ height: 26, marginLeft: 12 }}
+          >
+            <Text style={{ fontSize: 12, color: palette.muted }}>{tr("Show more")}</Text>
+          </BaseButton>
         )}
       </View>
     );
@@ -143,7 +316,7 @@ export function Sidebar(props: {
           id: row.id,
           label: row.title,
           group:
-            (flag ? "Archived · " : "") +
+            (flag ? tr("Archived") + " · " : "") +
             (props.groups.find((g) => g.project.projectId === row.target.projectId)?.name ?? ""),
         })),
       ),
@@ -153,59 +326,407 @@ export function Sidebar(props: {
     query.set("");
     props.close();
   }
-  return (
-    <View style={{ flex: 1, gap: tokens.spacing.xs }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
-        <ActionButton
-          label="Search"
-          icon={Search}
-          testID="shell.palette"
-          onPress={props.actions[0].onSelect}
-        />
-        <ActionButton
-          label="New"
-          icon={Plus}
-          onPress={props.actions[1].onSelect}
-          disabled={!!props.busy}
-        />
-        <ActionButton
-          label={archived() ? "Active" : "Archived"}
-          variant="ghost"
-          onPress={() => archived.set(!archived())}
-        />
-        <ActionButton
-          variant="ghost"
-          label={
-            sort() === "updated_at"
-              ? "Recent"
-              : sort() === "priority"
-                ? "Priority"
-                : sort() === "manual"
-                  ? "Manual"
-                  : "Sort"
-          }
-          onPress={() =>
-            sort.set(
-              sort() === "manual" ? "priority" : sort() === "priority" ? "updated_at" : "manual",
-            )
-          }
+
+  if (props.demo) {
+    return (
+      <View style={{ flex: 1, gap: tokens.spacing.xs }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
+          <SurfaceButton
+            label={tr("Search")}
+            icon={Search}
+            testID="shell.palette"
+            onPress={props.actions[0].onSelect}
+          />
+          <SurfaceButton
+            label={tr("New")}
+            icon={Plus}
+            onPress={props.newConversation ?? props.actions[1].onSelect}
+            disabled={!!props.busy}
+          />
+          <SurfaceButton
+            label={archived() ? tr("Active") : tr("Archived")}
+            variant="ghost"
+            onPress={() => archived.set(!archived())}
+          />
+          <SurfaceButton
+            variant="ghost"
+            label={
+              sort() === "updated_at"
+                ? tr("Recent")
+                : sort() === "priority"
+                  ? tr("Priority")
+                  : sort() === "manual"
+                    ? tr("Manual")
+                    : tr("Sort")
+            }
+            onPress={() =>
+              sort.set(
+                sort() === "manual" ? "priority" : sort() === "priority" ? "updated_at" : "manual",
+              )
+            }
+          />
+        </View>
+        {() =>
+          props.busy ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{ color: surfacePalette(colorScheme()).muted }}
+            >
+              {statusText(props.busy)}
+            </Text>
+          ) : null
+        }
+        <Scroll fadingEdgeLength={EDGE_FADE} style={{ flex: 1 }}>
+          <View style={{ gap: tokens.spacing.sm }}>
+            {() => props.groups.filter((g) => !g.hidden).map(demoGroup)}
+          </View>
+        </Scroll>
+        <Palette
+          open={props.open}
+          items={props.open ? items() : []}
+          query={query()}
+          filter={(q) => query.set(q)}
+          close={close}
+          select={(id) => {
+            close();
+            const action = props.actions[Number(id)];
+            if (action) return action.onSelect();
+            const row = props.groups.flatMap((g) => g.rows).find((r) => r.id === id);
+            if (row) {
+              archived.set(row.archived);
+              collapse(row.target.projectId, false);
+              props.select(row.target);
+            }
+          }}
         />
       </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+      {/* 46pt 无边框窗口顶栏：左侧由 TitleBar 自动避让交通灯，右侧放置收起侧栏按钮 */}
+      <TitleBar
+        testID="sidebar.titlebar"
+        style={{
+          height: TITLE_BAR_HEIGHT,
+          paddingRight: 10,
+          alignItems: "center",
+          justifyContent: "flex-end",
+        }}
+      >
+        {props.onCollapseSidebar ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            testID="sidebar.collapse"
+            accessibilityLabel={tr("Hide sidebar")}
+            tooltip={<Tooltip>{tr("Hide sidebar")}</Tooltip>}
+            onPress={props.onCollapseSidebar}
+          >
+            <Icon icon={PanelLeft} size={15} class={iconClassFor(colorScheme(), "muted")} />
+          </Button>
+        ) : null}
+      </TitleBar>
+
+      {/* 品牌行与紧凑图标工具（Filter/Sort + Search） */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 12,
+          paddingRight: 10,
+          paddingTop: 2,
+          paddingBottom: 6,
+          gap: 2,
+        }}
+      >
+        <Text
+          style={{
+            flex: 1,
+            fontSize: 15,
+            fontWeight: "600",
+            color: surfacePalette(colorScheme()).text,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          AReaL Harness
+        </Text>
+        <DropdownMenu
+          placement="bottom"
+          align="end"
+          contentStyle={{
+            backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
+            borderColor: surfacePalette(colorScheme()).borderStrong,
+            borderWidth: 1,
+          }}
+          trigger={
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              testID="sidebar.organize"
+              accessibilityLabel={tr("Filter and sort conversations")}
+              tooltip={<Tooltip>{tr("Filter & sort")}</Tooltip>}
+            >
+              <Icon icon={ListFilter} size={15} class={iconClassFor(colorScheme(), "muted")} />
+            </Button>
+          }
+        >
+          <DropdownMenuLabel>{tr("Sort by")}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={sort() ?? "updated_at"}
+            onChange={(e) => sort.set(e.value as Sort)}
+          >
+            <DropdownMenuRadioItem
+              value="updated_at"
+              labelStyle={{ color: surfacePalette(colorScheme()).text }}
+            >
+              {tr("Recent")}
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem
+              value="priority"
+              labelStyle={{ color: surfacePalette(colorScheme()).text }}
+            >
+              {tr("Priority")}
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem
+              value="manual"
+              labelStyle={{ color: surfacePalette(colorScheme()).text }}
+            >
+              {tr("Manual")}
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuCheckboxItem
+            checked={archived()}
+            onChange={(e) => archived.set(e.checked)}
+            labelStyle={{ color: surfacePalette(colorScheme()).text }}
+          >
+            {tr("Show archived")}
+          </DropdownMenuCheckboxItem>
+        </DropdownMenu>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          testID="shell.palette"
+          accessibilityLabel={tr("Search conversations")}
+          tooltip={<Tooltip>{tr("Search (⌘K)")}</Tooltip>}
+          onPress={props.actions[0].onSelect}
+        >
+          <Icon icon={Search} size={15} class={iconClassFor(colorScheme(), "muted")} />
+        </Button>
+      </View>
+
+      {/* 主操作与顶部应用级入口（New conversation / Tasks / Bots） */}
+      <View
+        style={{
+          paddingLeft: 8,
+          paddingRight: 8,
+          paddingBottom: 8,
+          gap: 2,
+        }}
+      >
+        <BaseButton
+          testID="sidebar.newConversation"
+          accessibilityLabel={tr("New conversation")}
+          disabled={!!props.busy}
+          onPress={props.newConversation ?? props.actions[1].onSelect}
+          class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+          style={{
+            height: 32,
+            borderRadius: 8,
+            opacity: props.busy ? 0.5 : 1,
+          }}
+        >
+          <Icon icon={SquarePen} size={15} class={iconClassFor(colorScheme(), "muted")} />
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 13.5,
+              fontWeight: "500",
+              color: surfacePalette(colorScheme()).text,
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+          >
+            {tr("New conversation")}
+          </Text>
+        </BaseButton>
+        {props.onOpenSurface ? (
+          <BaseButton
+            testID="surface.tasks"
+            accessibilityLabel={tr("Tasks")}
+            onPress={() => props.onOpenSurface?.("tasks")}
+            class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+            style={{
+              height: 30,
+              borderRadius: 8,
+              opacity: props.tasksUnavailable ? 0.65 : 1,
+              backgroundColor:
+                props.activeSurface === "tasks" ? navSelectedFill(colorScheme()) : "transparent",
+            }}
+          >
+            <Icon
+              icon={ListTodo}
+              size={15}
+              class={iconClassFor(
+                colorScheme(),
+                props.activeSurface === "tasks" ? "default" : "muted",
+              )}
+            />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 13,
+                fontWeight: props.activeSurface === "tasks" ? "500" : "400",
+                color: surfacePalette(colorScheme()).text,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {tr("Tasks")}
+            </Text>
+          </BaseButton>
+        ) : null}
+        {() => props.onOpenSurface && props.botsEnabled?.() !== false ? (
+          <BaseButton
+            testID="surface.bots"
+            accessibilityLabel="Bots"
+            onPress={() => props.onOpenSurface?.("bots")}
+            class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+            style={{
+              height: 30,
+              borderRadius: 8,
+              opacity: props.managementUnavailable ? 0.65 : 1,
+              backgroundColor:
+                props.activeSurface === "bots" ? navSelectedFill(colorScheme()) : "transparent",
+            }}
+          >
+            <Icon
+              icon={Bot}
+              size={15}
+              class={iconClassFor(
+                colorScheme(),
+                props.activeSurface === "bots" ? "default" : "muted",
+              )}
+            />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 13,
+                fontWeight: props.activeSurface === "bots" ? "500" : "400",
+                color: surfacePalette(colorScheme()).text,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              Bots
+            </Text>
+          </BaseButton>
+        ) : null}
+      </View>
+
       {() =>
         props.busy ? (
           <Text
             accessibilityLiveRegion="polite"
-            style={{ color: surfacePalette(colorScheme()).muted }}
+            style={{
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingBottom: 6,
+              fontSize: tokens.typography.meta,
+              color: surfacePalette(colorScheme()).muted,
+            }}
           >
-            {props.busy}
+            {statusText(props.busy)}
           </Text>
         ) : null
       }
-      <Scroll style={{ flex: 1 }}>
-        <View style={{ gap: tokens.spacing.sm }}>
-          {() => props.groups.filter((g) => !g.hidden).map(group)}
+
+      {/* 项目分区标题与打开项目入口（1:1 对齐 Electron 侧栏） */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 12,
+          paddingRight: 8,
+          paddingTop: 2,
+          paddingBottom: 4,
+        }}
+      >
+        <Text
+          style={{
+            flex: 1,
+            fontSize: 11.5,
+            fontWeight: "600",
+            color: surfacePalette(colorScheme()).muted,
+          }}
+        >
+          {tr("Projects")}
+        </Text>
+        {props.onAddProject ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            testID="sidebar.addProject"
+            disabled={props.canAddProject === false || !!props.busy}
+            accessibilityLabel={tr("Open project")}
+            tooltip={<Tooltip>{tr("Open project")}</Tooltip>}
+            onPress={props.onAddProject}
+          >
+            <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          </Button>
+        ) : null}
+      </View>
+
+      {/* 可滚动项目 / 会话树 */}
+      <Scroll
+        testID="sidebar.projects"
+        style={{ flex: 1, minHeight: 0, overflow: "hidden", paddingLeft: 8, paddingRight: 8,
+          marginBottom: tokens.spacing.xs, borderBottomWidth: 1, borderColor: surfacePalette(colorScheme()).border }}
+      >
+        <View style={{ gap: tokens.spacing.sm, paddingBottom: tokens.spacing.sm }}>
+          {() => {
+            const visibleGroups = props.groups.filter((g) => !g.hidden);
+            if (visibleGroups.length === 0 && props.onAddProject) {
+              return (
+                <BaseButton
+                  testID="sidebar.emptyAddProject"
+                  accessibilityLabel={tr("Open project")}
+                  disabled={props.canAddProject === false || !!props.busy}
+                  onPress={props.onAddProject}
+                  class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+                  style={{
+                    height: 30,
+                    borderRadius: 8,
+                    opacity: props.canAddProject === false || props.busy ? 0.5 : 1,
+                  }}
+                >
+                  <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 13,
+                      color: surfacePalette(colorScheme()).muted,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {tr("Open project")}
+                  </Text>
+                </BaseButton>
+              );
+            }
+            return visibleGroups.map(prodGroup);
+          }}
         </View>
       </Scroll>
+
       <Palette
         open={props.open}
         items={props.open ? items() : []}
@@ -224,6 +745,48 @@ export function Sidebar(props: {
           }
         }}
       />
+    </View>
+  );
+}
+
+export function RestartNotice(props: {
+  demo: boolean;
+  message: string;
+  projectName?: string;
+  detail?: import("../../shared/stopDiagnostic").StopDiagnostic;
+  busy: boolean;
+  retry?: () => void;
+}) {
+  const detail = props.detail;
+  const hint = props.projectName || detail?.projectLabel?.trim();
+  const project = hint && !/[a-f0-9]{8}|[\r\n/\\]/i.test(hint) ? hint.slice(0, 24) : "";
+  const message = () => detail ? restartMessage(detail) : statusText(props.message);
+  const dismissed = signal(false);
+  return () => dismissed() ? null : (
+    <View testID="host.upgrade" style={{
+      flexDirection: "column", borderTopWidth: 1, borderColor: surfacePalette(colorScheme()).border,
+      paddingTop: 10, flexShrink: 0, gap: tokens.spacing.sm,
+      paddingLeft: props.demo ? 0 : 12, paddingRight: props.demo ? 0 : 12, paddingBottom: props.demo ? 0 : 8,
+    }}>
+      <Text testID="host.upgrade.message" style={{ width: "100%", numberOfLines: 4, textOverflow: "ellipsis", fontSize: 12, color: surfacePalette(colorScheme()).muted }}>
+        {message()}{project ? "\n" + project : ""}
+      </Text>
+      <BaseButton testID="host.upgrade.dismiss" onPress={() => dismissed.set(true)}>
+        <Text style={{ fontSize: 12, color: surfacePalette(colorScheme()).muted }}>{tr("Dismiss")}</Text>
+      </BaseButton>
+      {props.retry ? (
+        <BaseButton
+          testID="host.upgrade.restart-when-idle"
+          style={{ height: 30, width: "100%", justifyContent: "center", backgroundColor: surfacePalette(colorScheme()).border }}
+          disabled={props.busy}
+          onPress={props.retry}
+          class="rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+        >
+          <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).text }}>
+            {props.busy ? tr("Checking…") : detail?.category === "globalStopPending" ? tr("Check stop status") : detail ? tr("Retry if idle") : tr("Restart Host if idle")}
+          </Text>
+        </BaseButton>
+      ) : null}
     </View>
   );
 }

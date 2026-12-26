@@ -1,15 +1,19 @@
-import { Text, View, colorScheme } from "nsh";
+import { statusText, tr } from "../shared/i18n";
+import { Text, View, colorScheme, effect, signal } from "nsh";
 import {
   Command,
   CommandDialog,
   ContextMenu,
   DropdownMenuItem,
   ThemeScope,
+  setTranslator,
   Toaster,
   toast,
   type CommandItem,
 } from "nsh-longbridge";
-import { surfacePalette, tokens } from "./tokens";
+import { useLayerEntry } from "./layerStack";
+import { floatingMaterialStyle } from "./material";
+import { hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
 
 export function Palette(props: {
   open: boolean;
@@ -18,20 +22,35 @@ export function Palette(props: {
   filter: (q: string) => void;
   select: (id: string) => void;
   close: () => void;
+  restoreFocus?: () => void;
 }) {
+  useLayerEntry({
+    id: "workbench.palette",
+    kind: "palette",
+    open: () => props.open,
+    onDismiss: () => props.close(),
+    restoreFocus: props.restoreFocus,
+  });
+
   return (
     <CommandDialog
       open={props.open}
       onOpenChange={(e) => {
         if (!e.open) props.close();
       }}
-      accessibilityLabel="Search conversations and commands"
-      style={{ width: 480, backgroundColor: surfacePalette(colorScheme()).surface }}
+      accessibilityLabel={tr("Search conversations and commands")}
+      style={{
+        width: 480,
+        backgroundColor: surfacePalette(colorScheme()).modalBg,
+        borderWidth: hairlineTokens(colorScheme()).width,
+        borderColor: hairlineTokens(colorScheme()).strong,
+        boxShadow: [...surfaceShadows(colorScheme()).modal],
+      }}
     >
       <Command
         testID="shell.search"
-        placeholder="Search conversations and commands"
-        accessibilityLabel="Search conversations"
+        placeholder={tr("Search conversations and commands")}
+        accessibilityLabel={tr("Search conversations")}
         filterable={false}
         items={props.items}
         query={props.query}
@@ -43,7 +62,7 @@ export function Palette(props: {
         empty={
           <View style={{ padding: tokens.spacing.md }}>
             <Text style={{ color: surfacePalette(colorScheme()).muted }}>
-              No conversations match
+              {tr("No conversations match")}
             </Text>
           </View>
         }
@@ -51,19 +70,46 @@ export function Palette(props: {
     </CommandDialog>
   );
 }
-export function Notices() {
+const notice = signal<{ message: string | (() => string) } | null>(null);
+
+export function Notices(props?: { topOffset?: number }) {
+  const clear = ({ id }: { id: string }) => {
+    if (id === "workbench") notice.set(null);
+  };
+  effect(() => {
+    const close = tr("Close");
+    setTranslator((key) => (key === "close" ? close : null));
+  });
+  effect(() => {
+    const current = notice();
+    if (!current) return;
+    const text =
+      typeof current.message === "string" ? statusText(current.message) : current.message();
+    // 同一 id 原位更新，关闭或超时后切换语言不会重放旧消息。
+    void toast(text, {
+      id: "workbench",
+      testID: "shell.notice",
+      accessibilityLabel: text,
+      closeTestID: "shell.notice.close",
+    });
+  });
   return (
-    // 上游主题枚举中 3 表示左下角，1 表示始终显示关闭按钮。
-    <ThemeScope tokens={{ "toast-placement": 3, "toast-close-button-visible": 1 }}>
+    <ThemeScope tokens={{ "toast-placement": 1, "toast-close-button-visible": 2 }}>
       <Toaster
         visibleToasts={1}
-        toastStyle={{ backgroundColor: surfacePalette(colorScheme()).surfaceElevated }}
+        onDismiss={clear}
+        onAutoClose={clear}
+        offset={{ top: props?.topOffset ?? 12 }}
+        toastStyle={{
+          ...floatingMaterialStyle(colorScheme()),
+          borderRadius: tokens.radius.sm,
+        }}
       />
     </ThemeScope>
   );
 }
-export function notify(message: string) {
-  void toast(message, { id: "workbench", testID: "shell.notice", accessibilityLabel: message });
+export function notify(message: string | (() => string)) {
+  notice.set({ message });
 }
 
 type RowAction = { label: string; disabled?: boolean; onSelect: () => void };
@@ -71,7 +117,7 @@ export function RowMenu(props: { trigger: ReturnType<typeof View>; items: RowAct
   return (
     <ContextMenu
       trigger={props.trigger}
-      contentStyle={{ backgroundColor: surfacePalette(colorScheme()).surfaceElevated }}
+      contentStyle={floatingMaterialStyle(colorScheme())}
     >
       {() =>
         props.items.map((item) => (

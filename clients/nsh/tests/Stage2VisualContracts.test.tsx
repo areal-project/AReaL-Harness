@@ -1,0 +1,393 @@
+import { expect, open, test } from "nsh/test";
+import {
+  computeContextRingArcs,
+  drawContextRing,
+  type ContextRingDrawContext,
+  type UsageViewState,
+} from "../features/chat/ComposerControls";
+import {
+  NATIVE_SETTINGS_PAGE_IDS,
+  NATIVE_SETTINGS_WINDOW_ID,
+  NATIVE_SETTINGS_WINDOW_MIN_SIZE,
+  NATIVE_SETTINGS_WINDOW_TITLE_BAR,
+  SETTINGS_PAGE_ICONS,
+  SETTINGS_TITLEBAR_SAFE_HEIGHT,
+} from "../features/settings";
+
+const desktop = { platform: "macos" as const, width: 1280, height: 900 };
+
+const ANCHOR_ICON_NAMES = new Set([
+  "Settings",
+  "Sun",
+  "Gauge",
+  "Plug",
+  "Camera",
+  "AppWindow",
+  "GitFork",
+  "Anchor",
+  "Cpu",
+  "Terminal",
+  "Server",
+  "Database",
+  "Smartphone",
+  "Beaker",
+  "Activity",
+]);
+
+test("all 15 settings pages have unique, valid ANCHORS-aligned navigation icons", () => {
+  expect(NATIVE_SETTINGS_PAGE_IDS.length).toBe(15);
+  const names = NATIVE_SETTINGS_PAGE_IDS.map((id) => SETTINGS_PAGE_ICONS[id].name);
+  const icons = NATIVE_SETTINGS_PAGE_IDS.map((id) => SETTINGS_PAGE_ICONS[id].icon);
+
+  expect(new Set(names).size).toBe(15);
+  expect(new Set(icons).size).toBe(15);
+  for (const id of NATIVE_SETTINGS_PAGE_IDS) {
+    const entry = SETTINGS_PAGE_ICONS[id];
+    expect(ANCHOR_ICON_NAMES.has(entry.name)).toBe(true);
+    expect(entry.icon.startsWith("data:image/svg+xml,")).toBe(true);
+  }
+});
+
+test("settings header, scroll viewport, and sidebar search strictly clear the macOS titlebar safe height", async () => {
+  const app = await open("./visual/ProdSettingsModelsApp.tsx", desktop);
+  await app.waitFor("id:settings.shell.header");
+  await app.waitFor("id:settings.shell.body.titlebar");
+  await app.waitFor("id:settings.shell.nav.titlebar");
+  await app.waitFor("id:settings.nav.search");
+  await app.waitFor("id:settings.shell.body.scroll");
+
+  const navBar = app.layout("id:settings.shell.nav.titlebar")!;
+  const bodyBar = app.layout("id:settings.shell.body.titlebar")!;
+  const header = app.layout("id:settings.shell.header")!;
+  const search = app.layout("id:settings.nav.search")!;
+  const scroll = app.layout("id:settings.shell.body.scroll")!;
+
+  expect(navBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+  expect(bodyBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+  expect(header.y).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+  expect(search.y).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+  expect(scroll.y).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+});
+
+test("compact anchored model & effort popovers float without shifting transcript and Context uses a circular ring", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+  });
+
+  await app.waitFor("id:composer.modelMenu");
+  await app.waitFor("id:composer.effortMenu");
+  await app.waitFor("id:composer.contextRing");
+  await app.waitFor("id:chat.list");
+  await app.waitFor("id:composer.card");
+
+  const listBefore = app.layout("id:chat.list")!;
+  const cardBefore = app.layout("id:composer.card")!;
+  const modelBtn = app.layout("id:composer.modelMenu")!;
+  const effortBtn = app.layout("id:composer.effortMenu")!;
+  const ring = app.layout("id:composer.contextRing")!;
+
+  // Context 圆形进度环保持正方形几何尺寸，且清晰可见
+  expect(ring.width).toBeGreaterThanOrEqual(16);
+  expect(ring.width).toBe(ring.height);
+
+  // 独立推理强度触发器位于模型触发器右侧
+  expect(effortBtn.x).toBeGreaterThanOrEqual(modelBtn.x + modelBtn.width - 1);
+
+  // 打开模型弹层：紧凑宽度、锚定在上方、不挤压聊天流或输入框、清晰显示选中勾选态
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelPopover");
+  await app.waitFor("id:composer.modelSelected.openai.gpt-5.4");
+
+  const popover = app.layout("id:composer.modelPopover")!;
+  const listAfterModel = app.layout("id:chat.list")!;
+  const cardAfterModel = app.layout("id:composer.card")!;
+
+  expect(popover.width).toBeGreaterThanOrEqual(300);
+  expect(popover.width).toBeLessThanOrEqual(380);
+  expect(popover.width).toBeLessThan(cardBefore.width);
+  expect(popover.y + popover.height).toBeLessThanOrEqual(modelBtn.y + 4);
+  expect(listAfterModel.y).toBe(listBefore.y);
+  expect(listAfterModel.height).toBe(listBefore.height);
+  expect(cardAfterModel.y).toBe(cardBefore.y);
+  expect(app.count("id:composer.sendShortcutGroup")).toBe(0);
+
+  await app.press("id:composer.modelPopover.close");
+  await app.waitUntil(() => app.count("id:composer.modelPopover") === 0);
+
+  // 点击独立推理强度选择器 -> 浮层一键切换为 High，且同样不挤压聊天流
+  await app.press("id:composer.effortMenu");
+  await app.waitFor("id:composer.effortPopover");
+  const listAfterEffort = app.layout("id:chat.list")!;
+  expect(listAfterEffort.height).toBe(listBefore.height);
+
+  await app.press("id:composer.effortOption.high");
+  await app.waitUntil(() => app.count("id:composer.effortPopover") === 0);
+  await app.waitUntil(() => app.accessibility("id:composer.effortMenu")?.name.includes("High") === true);
+});
+
+test("Models settings separates utility, primary, and isolated Danger Zone actions with consistent Disabled state", async () => {
+  const app = await open("./visual/ProdSettingsModelsApp.tsx", desktop);
+  await app.waitFor("id:settings.models.editorActions");
+  await app.waitFor("id:settings.models.dangerZone");
+  await app.waitFor("id:settings.models.deleteProvider");
+
+  const probe = app.layout("id:settings.models.probe")!;
+  const discover = app.layout("id:settings.models.discover")!;
+  const save = app.layout("id:settings.models.saveProvider")!;
+  const saveApply = app.layout("id:settings.models.saveApplyProvider")!;
+  const actions = app.layout("id:settings.models.editorActions")!;
+  const dangerZone = app.layout("id:settings.models.dangerZone")!;
+  const delBtn = app.layout("id:settings.models.deleteProvider")!;
+
+  // 工具按钮在左、保存按钮在右；破坏性删除隔离至独立危险区（位于操作行下方）
+  expect(probe.x).toBeLessThan(save.x);
+  expect(discover.x).toBeLessThan(saveApply.x);
+  expect(dangerZone.y).toBeGreaterThan(actions.y + actions.height);
+  expect(delBtn.y).toBeGreaterThan(actions.y + actions.height);
+
+  // 切换到 Disabled 供应商：表单输入、连接测试、发现模型与未修改的 Save & Apply 均保持一致禁用态，
+  // 启用开关与独立删除按钮仍可操作
+  await app.press("id:settings.models.provider.local-ollama");
+  await app.waitFor("id:settings.models.disabledNotice");
+  await app.waitFor("id:settings.models.disabledBadge");
+
+  expect(app.accessibility("id:settings.models.editor.name")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.editor.baseUrl")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.probe")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.discover")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.saveApplyProvider")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.editor.enabled")?.disabled).toBe(false);
+  expect(app.accessibility("id:settings.models.deleteProvider")?.disabled).toBe(false);
+});
+
+test("editable user message exposes discoverable action bar and multi-turn rail stays interactive", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+  });
+  // 退出只读 Plan 模式后，普通单轮可编辑用户消息立即可见且非 0 透明
+  await app.waitFor("id:composer.planApprove.exit");
+  await app.press("id:composer.planApprove.exit");
+  await app.waitFor("id:chat.user.actions.u-c-1");
+  await app.waitFor("id:chat.edit.trigger.u-c-1");
+  const actionRow = app.layout("id:chat.user.actions.u-c-1")!;
+  const actionStyle = app.viewStyle("id:chat.user.actions.u-c-1");
+  expect(actionRow.width).toBeGreaterThan(0);
+  expect(actionRow.height).toBeGreaterThan(0);
+  expect((actionStyle?.effectiveOpacity ?? 0) > 0).toBe(true);
+  // 单轮会话保持极简，不显示轮次导轨
+  expect(app.count("id:chat.rail")).toBe(0);
+
+  // 多轮会话自动展现可交互的右侧轮次导轨
+  await app.press("id:probe.mode.busy");
+  await app.waitFor("id:chat.rail");
+  await app.waitFor("id:chat.rail.item.turn-c-running");
+  const railRect = app.layout("id:chat.rail")!;
+  expect(railRect.width).toBeGreaterThan(100);
+  expect(railRect.height).toBeGreaterThan(200);
+});
+
+test("computeContextRingArcs draws honest proportional arcs with zero fabricated placeholders or overlap", () => {
+  const start = -Math.PI / 2;
+  const full = Math.PI * 2;
+  const readyState = (used: number, reserve: number, win: number): UsageViewState => ({
+    kind: "ready",
+    value: { kind: "ready", used, reserve, window: win, parts: [] },
+  });
+
+  // idle / loading / error / unavailable / unlimited / 0% 均只绘制底环轨道，绝无虚构弧
+  expect(computeContextRingArcs({ kind: "idle" })).toEqual({ primary: null, reserve: null });
+  expect(computeContextRingArcs({ kind: "loading" })).toEqual({ primary: null, reserve: null });
+  expect(computeContextRingArcs({ kind: "error", error: new Error("boom") })).toEqual({
+    primary: null,
+    reserve: null,
+  });
+  expect(
+    computeContextRingArcs({
+      kind: "ready",
+      value: {
+        kind: "unavailable",
+        reason: "awaitingRequest",
+        basis: {
+          provider: "openai",
+          model: "gpt-5.4",
+          configurationRevision: 1,
+          defaultModelRevision: null,
+          turnId: "t1",
+        },
+        budget: null,
+      },
+    }),
+  ).toEqual({ primary: null, reserve: null });
+  expect(computeContextRingArcs(readyState(12_000, 4_000, 0))).toEqual({
+    primary: null,
+    reserve: null,
+  });
+  expect(computeContextRingArcs(readyState(0, 10_000, 100_000))).toEqual({
+    primary: null,
+    reserve: null,
+  });
+
+  // 3% + 10% reserved：无 8% 人为下限，预留弧严格接在主弧实际终点后、零重叠
+  const low = computeContextRingArcs(readyState(3_000, 10_000, 100_000));
+  expect(low.primary).not.toBeNull();
+  expect(low.reserve).not.toBeNull();
+  expect(low.primary!.fraction).toBeCloseTo(0.03, 6);
+  expect(low.primary!.startAngle).toBeCloseTo(start, 6);
+  expect(low.primary!.endAngle).toBeCloseTo(start + 0.03 * full, 6);
+  expect(low.primary!.warning).toBe(false);
+  expect(low.reserve!.fraction).toBeCloseTo(0.1, 6);
+  expect(low.reserve!.startAngle).toBeCloseTo(low.primary!.endAngle, 6);
+  expect(low.reserve!.endAngle).toBeCloseTo(low.primary!.endAngle + 0.1 * full, 6);
+
+  // 50% + 15% reserved
+  const mid = computeContextRingArcs(readyState(50_000, 15_000, 100_000));
+  expect(mid.primary!.fraction).toBeCloseTo(0.5, 6);
+  expect(mid.primary!.warning).toBe(false);
+  expect(mid.reserve!.fraction).toBeCloseTo(0.15, 6);
+  expect(mid.reserve!.startAngle).toBeCloseTo(mid.primary!.endAngle, 6);
+
+  // 90% + 25% reserved：总弧夹紧至 1.0，触发 warning
+  const clamped = computeContextRingArcs(readyState(90_000, 25_000, 100_000));
+  expect(clamped.primary!.fraction).toBeCloseTo(0.9, 6);
+  expect(clamped.primary!.warning).toBe(true);
+  expect(clamped.reserve!.fraction).toBeCloseTo(0.1, 6);
+  expect(clamped.reserve!.startAngle).toBeCloseTo(clamped.primary!.endAngle, 6);
+  expect(clamped.reserve!.endAngle).toBeCloseTo(start + full, 6);
+
+  // >100% 夹紧至 1.0，不溢画预留弧
+  const over = computeContextRingArcs(readyState(125_000, 20_000, 100_000));
+  expect(over.primary!.fraction).toBe(1);
+  expect(over.primary!.warning).toBe(true);
+  expect(over.reserve).toBeNull();
+
+  // 98% + 2% reserved 实际描边：所有弧段均使用 lineCap = "butt"，端帽零溢出覆盖预留弧
+  const strokes: Array<{ lineCap: string; startAngle: number; endAngle: number }> = [];
+  let lastArc: { startAngle: number; endAngle: number } | null = null;
+  const mockCx: ContextRingDrawContext = {
+    lineWidth: 1,
+    lineCap: "round",
+    globalAlpha: 1,
+    strokeStyle: "",
+    clearRect() {},
+    save() {},
+    restore() {},
+    beginPath() {
+      lastArc = null;
+    },
+    arc(_x, _y, _r, startAngle, endAngle) {
+      lastArc = { startAngle: Number(startAngle), endAngle: Number(endAngle) };
+    },
+    stroke() {
+      if (lastArc) {
+        strokes.push({
+          lineCap: mockCx.lineCap,
+          startAngle: lastArc.startAngle,
+          endAngle: lastArc.endAngle,
+        });
+      }
+    },
+  };
+  drawContextRing(mockCx, { width: 18, height: 18 }, "light", readyState(98_000, 2_000, 100_000));
+  expect(strokes.length).toBe(3);
+  for (const s of strokes) {
+    expect(s.lineCap).toBe("butt");
+  }
+  expect(strokes[1].startAngle).toBeCloseTo(strokes[2].endAngle, 6);
+});
+
+test("mode menu floats without shifting transcript, dismisses on Escape and outside click, and stays mutually exclusive across Chat and Draft", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+  });
+
+  // 退出初始 Plan 模式进入普通空闲态
+  await app.waitFor("id:composer.mode.planExit");
+  await app.press("id:composer.mode.planExit");
+  await app.waitUntil(() => app.count("id:composer.mode.planExit") === 0);
+
+  const listBefore = app.layout("id:chat.list")!;
+  await app.press("id:composer.modeMenu");
+  await app.waitFor("id:composer.modePopover");
+  const listAfter = app.layout("id:chat.list")!;
+  expect(listAfter.y).toBe(listBefore.y);
+  expect(listAfter.height).toBe(listBefore.height);
+
+  // Escape 关闭模式菜单
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("id:composer.modePopover") === 0);
+
+  // 点击外部正文区域关闭模式菜单
+  await app.press("id:composer.modeMenu");
+  await app.waitFor("id:composer.modePopover");
+  await app.press("id:chat.feedback.retryAvailability.a-c-1");
+  await app.waitUntil(() => app.count("id:composer.modePopover") === 0);
+
+  // 与模型弹层互斥
+  await app.press("id:composer.modeMenu");
+  await app.waitFor("id:composer.modePopover");
+  await app.press("id:composer.modelMenu");
+  await app.waitFor("id:composer.modelPopover");
+  expect(app.count("id:composer.modePopover")).toBe(0);
+  await app.press("id:composer.modelPopover.close");
+
+  // DraftComposerView 同样支持模式菜单激活、Escape 关闭与外点关闭
+  await app.press("id:probe.mode.draftUnknown");
+  await app.waitFor("id:draft.composer.view");
+  await app.press("id:composer.modeMenu");
+  await app.waitFor("id:composer.modePopover");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("id:composer.modePopover") === 0);
+
+  await app.press("id:composer.modeMenu");
+  await app.waitFor("id:composer.modePopover");
+  await app.press("id:composer.mode.goalToggle");
+  await app.waitUntil(() => app.count("id:composer.modePopover") === 0);
+  await app.waitFor("id:composer.mode.goalExit");
+  await app.press("id:composer.mode.goalExit");
+  await app.waitUntil(() => app.count("id:composer.mode.goalExit") === 0);
+});
+
+test("production NativeSettingsWindow enforces hidden titleBar safe-area props and layout across page switches", async () => {
+  expect(NATIVE_SETTINGS_WINDOW_TITLE_BAR).toEqual({
+    style: "hidden",
+    height: 46,
+    controlsOffset: { x: 14, y: 15 },
+  });
+  expect(NATIVE_SETTINGS_WINDOW_TITLE_BAR.height).toBe(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+  expect(NATIVE_SETTINGS_WINDOW_MIN_SIZE).toEqual({ width: 780, height: 560 });
+
+  const app = await open("./visual/ProdNativeTasksApp.tsx", desktop);
+  await app.waitFor("id:surface.settings");
+  await app.press("id:surface.settings");
+  await app.waitUntil(() => app.windowIds().includes(NATIVE_SETTINGS_WINDOW_ID));
+
+  const winState = app.window(NATIVE_SETTINGS_WINDOW_ID).state();
+  expect(winState).not.toBeNull();
+  expect(winState!.contentBounds.size.width).toBeGreaterThanOrEqual(
+    NATIVE_SETTINGS_WINDOW_MIN_SIZE.width,
+  );
+  expect(winState!.contentBounds.size.height).toBeGreaterThanOrEqual(
+    NATIVE_SETTINGS_WINDOW_MIN_SIZE.height,
+  );
+
+  for (const pageId of ["general", "models", "plugins"] as const) {
+    await app.press(`id:settings.nav.${pageId}`);
+    await app.waitFor(`id:settings.page.${pageId}`);
+    const navBar = app.layout("id:settings.shell.nav.titlebar")!;
+    const bodyBar = app.layout("id:settings.shell.body.titlebar")!;
+    const header = app.layout("id:settings.shell.header")!;
+    const search = app.layout("id:settings.nav.search")!;
+    const scroll = app.layout("id:settings.shell.body.scroll")!;
+    expect(navBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+    expect(bodyBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+    expect(header.y).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+    expect(search.y).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+    expect(scroll.y).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
+  }
+});

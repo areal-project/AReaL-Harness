@@ -1,0 +1,931 @@
+{
+  "General": {
+    "values": {
+      "preferences": {
+        "pinSummary": "⌘+⇧+S",
+        "threadFind": "⌘+F",
+        "nextPromptSuggestions": true,
+        "sendShortcut": "enter",
+        "terminalLocation": "right",
+        "showBottomPanelControl": true
+      },
+      "settings": {
+        "fileOpenTarget": "finder",
+        "hardwareAcceleration": true,
+        "betaUpdates": false
+      },
+      "networkPolicy": {
+        "state": "ready"
+      },
+      "power": {},
+      "directSupported": false,
+      "updates": {
+        "restartPending": false,
+        "targetVersion": "example",
+        "prepareRequestId": "example",
+        "operation": {
+          "requestId": "example",
+          "method": "example",
+          "state": "example"
+        }
+      },
+      "update": {
+        "requestId": "3e0af7a1-bd05-4557-8bbf-301dc1e1d642",
+        "method": "host.update",
+        "hostId": "fixture",
+        "generation": "host",
+        "action": "prepare",
+        "targetVersion": "1.0.0",
+        "state": "prepared"
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Appearance": {
+    "values": {
+      "preferences": {
+        "light": {
+          "variant": "light",
+          "palette": {
+            "background": "#ffffff",
+            "foreground": "#1a1c1f",
+            "accent": "#3a83f7",
+            "contrast": 45,
+            "translucentSidebar": true
+          },
+          "fonts": {
+            "uiFont": "system",
+            "contentFont": "inherit",
+            "codeFont": "system"
+          },
+          "codeTheme": "areal-light"
+        },
+        "dark": {
+          "variant": "dark",
+          "palette": {
+            "background": "#181818",
+            "foreground": "#ffffff",
+            "accent": "#3a83f7",
+            "contrast": 60,
+            "translucentSidebar": true
+          },
+          "fonts": {
+            "uiFont": "system",
+            "contentFont": "inherit",
+            "codeFont": "system"
+          },
+          "codeTheme": "areal-dark"
+        },
+        "contentSize": 14,
+        "fontSizePx": 12,
+        "showLineNumbers": true,
+        "wrapLongLines": false,
+        "reducedMotion": "system",
+        "pointerCursor": false,
+        "fontSmoothing": true,
+        "diffMarkers": "color"
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Worktree": {
+    "values": {
+      "dirty": false,
+      "listing": {
+        "settings": {
+          "branchPrefix": "topic",
+          "worktreeRoot": "",
+          "keepCount": 10,
+          "autoCleanup": true,
+          "fetchBeforeCreate": true
+        },
+        "revision": 1,
+        "defaultRoot": "/workspace",
+        "worktrees": [],
+        "projects": [
+          {
+            "id": "project",
+            "name": "Example",
+            "environments": [
+              {
+                "id": "dev",
+                "name": "Development",
+                "setup": {
+                  "default": "pnpm install",
+                  "macos": "pnpm install --offline",
+                  "linux": "pnpm install --frozen-lockfile"
+                },
+                "cleanup": {
+                  "default": ""
+                },
+                "actions": [
+                  {
+                    "id": "test",
+                    "name": "Test",
+                    "script": {
+                      "default": "pnpm test"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "groups": [],
+      "defaults": {
+        "branchPrefix": "topic",
+        "worktreeRoot": "",
+        "keepCount": 10,
+        "autoCleanup": true,
+        "fetchBeforeCreate": true
+      },
+      "revision": 1,
+      "deletion": {
+        "kind": "checkout",
+        "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+        "projectId": "project",
+        "parameters": {},
+        "state": "ready",
+        "deleted": true
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Browser": {
+    "values": {
+      "runtime": {
+        "phase": "installing",
+        "bytes": 1000,
+        "received": 420,
+        "expandedBytes": 0,
+        "restartRequired": false,
+        "canManage": true,
+        "schedulePreflight": false,
+        "installedVersions": [],
+        "operationId": "01234567-89ab-cdef-0123-456789abcdef"
+      },
+      "progress": 0.42,
+      "profile": null,
+      "cleared": {
+        "commandId": "0b6e7002-cdc4-40d5-b517-ea54b4b1654a",
+        "method": "browser.profile.command",
+        "op": "clearAll",
+        "admissionState": "accepted",
+        "submissionUnknown": false,
+        "target": {
+          "projectId": "project",
+          "serviceGeneration": "service",
+          "workspaceId": "workspace",
+          "providerGeneration": "01234567-89ab-cdef-0123-456789abcdef",
+          "profileId": "01234567-89ab-cdef-0123-456789abcdef"
+        },
+        "previousProfileGeneration": 1,
+        "profileGeneration": 2,
+        "completed": true
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Session": {
+    "values": {
+      "dirty": false,
+      "conflict": false,
+      "latest": {
+        "baseRevision": 4,
+        "model": {
+          "providerId": "local",
+          "modelId": "default"
+        },
+        "options": {
+          "permissionPreset": "ask",
+          "readOnly": false,
+          "maxModelRounds": 64,
+          "appendInstructions": "Run the focused tests first."
+        },
+        "skillMode": "custom",
+        "selectedSkills": [
+          {
+            "id": "review",
+            "revision": "1"
+          }
+        ],
+        "parameters": {
+          "temperature": 0.7,
+          "maxOutputTokens": 4096
+        },
+        "revision": 4
+      },
+      "running": false,
+      "profileSkills": [],
+      "draft": {
+        "baseRevision": 4,
+        "model": {
+          "providerId": "local",
+          "modelId": "default"
+        },
+        "options": {
+          "permissionPreset": "ask",
+          "readOnly": false,
+          "maxModelRounds": 64,
+          "appendInstructions": "Run the focused tests first."
+        },
+        "parameters": {
+          "temperature": 0.7,
+          "maxOutputTokens": 4096
+        },
+        "skillMode": "custom",
+        "selectedSkills": [
+          {
+            "id": "review",
+            "revision": "1"
+          }
+        ]
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Usage": {
+    "values": {
+      "summary": {
+        "since": 0,
+        "today": "2026-01-02",
+        "yesterday": "2026-01-01",
+        "days": {
+          "2026-01-02": {
+            "activeMs": 5400000,
+            "tokens": 24800,
+            "skillCalls": 4
+          }
+        },
+        "activeMs": 5400000,
+        "activeDays": 1,
+        "streak": 0,
+        "longestStreak": 0,
+        "tokens": 24800,
+        "undatedTokens": 0,
+        "reportedTurns": 0,
+        "skillCalls": 0,
+        "undatedSkills": 0,
+        "skills": [
+          {
+            "name": "Review",
+            "calls": 4
+          }
+        ],
+        "syncing": false,
+        "error": null
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Hooks": {
+    "values": {
+      "dirty": false,
+      "status": {
+        "hooks": [
+          {
+            "name": "Format files",
+            "event": "PostToolUse",
+            "matcher": "Write",
+            "argv": [
+              "formatter",
+              "--check"
+            ],
+            "timeoutMs": 10000
+          }
+        ],
+        "revision": "fixture",
+        "path": "/workspace/hooks.json",
+        "external": false,
+        "projects": [
+          {
+            "projectId": "project",
+            "root": "/workspace",
+            "connected": true,
+            "applied": true
+          }
+        ]
+      },
+      "expectedRevision": "fixture",
+      "draft": [
+        {
+          "name": "Format files",
+          "event": "PostToolUse",
+          "matcher": "Write",
+          "argv": [
+            "formatter",
+            "--check"
+          ],
+          "timeoutMs": 10000
+        }
+      ],
+      "conflict": false
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Cloud": {
+    "values": {
+      "baseURL": "wss://example.invalid",
+      "tokenConfigured": true,
+      "tokenPlaceholder": "••••••••"
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Trajectory": {
+    "values": {
+      "page": 1,
+      "pageSize": 15,
+      "status": {
+        "enabled": false,
+        "state": "disabled",
+        "endpoint": "fixture",
+        "configPath": "fixture",
+        "spool_dir": "fixture",
+        "worker_running": false,
+        "queue": {
+          "pending": 0,
+          "uploading": 0,
+          "failed": 0,
+          "uploaded": 0,
+          "evicted": 0,
+          "bytes": 0,
+          "max_bytes": 0,
+          "dropped_memory": 0,
+          "dropped_oversize": 0
+        },
+        "last_error": "fixture",
+        "last_success_at": 0,
+        "records": [
+          {
+            "id": "entry-0",
+            "status": "uploaded",
+            "created_at": 1000,
+            "uploaded_at": 1300,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-1",
+            "status": "uploaded",
+            "created_at": 1001,
+            "uploaded_at": 1301,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-2",
+            "status": "uploaded",
+            "created_at": 1002,
+            "uploaded_at": 1302,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-3",
+            "status": "uploaded",
+            "created_at": 1003,
+            "uploaded_at": 1303,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-4",
+            "status": "uploaded",
+            "created_at": 1004,
+            "uploaded_at": 1304,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-5",
+            "status": "uploaded",
+            "created_at": 1005,
+            "uploaded_at": 1305,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-6",
+            "status": "uploaded",
+            "created_at": 1006,
+            "uploaded_at": 1306,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-7",
+            "status": "uploaded",
+            "created_at": 1007,
+            "uploaded_at": 1307,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-8",
+            "status": "uploaded",
+            "created_at": 1008,
+            "uploaded_at": 1308,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-9",
+            "status": "uploaded",
+            "created_at": 1009,
+            "uploaded_at": 1309,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-10",
+            "status": "uploaded",
+            "created_at": 1010,
+            "uploaded_at": 1310,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-11",
+            "status": "uploaded",
+            "created_at": 1011,
+            "uploaded_at": 1311,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-12",
+            "status": "uploaded",
+            "created_at": 1012,
+            "uploaded_at": 1312,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-13",
+            "status": "uploaded",
+            "created_at": 1013,
+            "uploaded_at": 1313,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-14",
+            "status": "uploaded",
+            "created_at": 1014,
+            "uploaded_at": 1314,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          },
+          {
+            "id": "entry-15",
+            "status": "uploaded",
+            "created_at": 1015,
+            "uploaded_at": 1315,
+            "attempts": 1,
+            "next_attempt_at": null,
+            "bytes": 2048,
+            "error": null
+          }
+        ],
+        "limits": {
+          "max_retries": 0,
+          "upload_interval_ms": 0,
+          "max_memory_bytes": 0
+        },
+        "config_revision": "missing"
+      },
+      "pages": 2,
+      "rows": [
+        {
+          "id": "entry-0",
+          "status": "uploaded",
+          "created_at": 1000,
+          "uploaded_at": 1300,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-1",
+          "status": "uploaded",
+          "created_at": 1001,
+          "uploaded_at": 1301,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-2",
+          "status": "uploaded",
+          "created_at": 1002,
+          "uploaded_at": 1302,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-3",
+          "status": "uploaded",
+          "created_at": 1003,
+          "uploaded_at": 1303,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-4",
+          "status": "uploaded",
+          "created_at": 1004,
+          "uploaded_at": 1304,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-5",
+          "status": "uploaded",
+          "created_at": 1005,
+          "uploaded_at": 1305,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-6",
+          "status": "uploaded",
+          "created_at": 1006,
+          "uploaded_at": 1306,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-7",
+          "status": "uploaded",
+          "created_at": 1007,
+          "uploaded_at": 1307,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-8",
+          "status": "uploaded",
+          "created_at": 1008,
+          "uploaded_at": 1308,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-9",
+          "status": "uploaded",
+          "created_at": 1009,
+          "uploaded_at": 1309,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-10",
+          "status": "uploaded",
+          "created_at": 1010,
+          "uploaded_at": 1310,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-11",
+          "status": "uploaded",
+          "created_at": 1011,
+          "uploaded_at": 1311,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-12",
+          "status": "uploaded",
+          "created_at": 1012,
+          "uploaded_at": 1312,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-13",
+          "status": "uploaded",
+          "created_at": 1013,
+          "uploaded_at": 1313,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        },
+        {
+          "id": "entry-14",
+          "status": "uploaded",
+          "created_at": 1014,
+          "uploaded_at": 1314,
+          "attempts": 1,
+          "next_attempt_at": null,
+          "bytes": 2048,
+          "error": null
+        }
+      ],
+      "feedback": {
+        "enabled": false,
+        "connected": false,
+        "installation": "fixture",
+        "account": "fixture",
+        "destination": "fixture",
+        "opted_in": false
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Mobile": {
+    "values": {
+      "gateway": {
+        "enabled": false,
+        "connected": false,
+        "directEnabled": false,
+        "pushSupported": false,
+        "deviceGrants": [],
+        "devices": [],
+        "pending": [],
+        "network": {
+          "kind": "example",
+          "scope": "example",
+          "reconciliation": null,
+          "publicOrigin": "example",
+          "diagnostic": "example",
+          "policy": "example",
+          "phoneAccess": "example",
+          "inspection": null
+        },
+        "relayService": {
+          "local": {},
+          "deployment": null,
+          "job": null,
+          "profiles": []
+        }
+      },
+      "remote": {
+        "revision": 0,
+        "sourceId": "example",
+        "config": {}
+      },
+      "gatewayStatus": {},
+      "subscription": {
+        "subscriptionId": "example",
+        "generation": "example",
+        "sequence": 0,
+        "state": {
+          "enabled": false,
+          "connected": false,
+          "directEnabled": false,
+          "pushSupported": false,
+          "deviceGrants": [],
+          "devices": [],
+          "pending": [],
+          "network": {
+            "kind": "example",
+            "scope": "example",
+            "reconciliation": null,
+            "publicOrigin": "example",
+            "diagnostic": "example",
+            "policy": "example",
+            "phoneAccess": "example",
+            "inspection": null
+          },
+          "relayService": {
+            "local": {},
+            "deployment": null,
+            "job": null,
+            "profiles": []
+          }
+        }
+      },
+      "devices": [
+        {
+          "deviceId": "01234567-89ab-cdef-0123-456789abcdef",
+          "scopes": [
+            "observe"
+          ],
+          "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "endpoint": {
+        "version": 1,
+        "hostId": "01234567-89ab-cdef-0123-456789abcdef",
+        "generation": "host-generation",
+        "origin": "http://127.0.0.1:54321",
+        "websocketUrl": "ws://127.0.0.1:54321/host/socket"
+      },
+      "bots": {
+        "gatewayUrl": "",
+        "gatewayUrlSource": "unconfigured",
+        "signedIn": false,
+        "user": null,
+        "streamState": {
+          "phase": "disconnected",
+          "error": ""
+        }
+      },
+      "mutation": {
+        "requestId": "d8c67f40-7764-4200-8b45-5bc1637f4546",
+        "method": "remote.gateway.handoff",
+        "sourceId": "example",
+        "previousRevision": 0,
+        "revision": 0,
+        "hostId": "fixture",
+        "generation": "host",
+        "state": "completed"
+      },
+      "acquired": true,
+      "approved": {
+        "deviceId": "01234567-89ab-cdef-0123-456789abcdef",
+        "scopes": [
+          "observe"
+        ]
+      },
+      "revoked": "01234567-89ab-cdef-0123-456789abcdef",
+      "botResult": {
+        "gatewayUrl": "",
+        "gatewayUrlSource": "unconfigured",
+        "signedIn": false,
+        "user": null,
+        "streamState": {
+          "phase": "disconnected",
+          "error": ""
+        }
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Labs": {
+    "values": {
+      "preferences": {
+        "bots": true
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "Diagnostics": {
+    "values": {
+      "service": {
+        "projects": [],
+        "busy": false,
+        "providerUpdating": false,
+        "starting": 0,
+        "canStop": true,
+        "connected": true
+      },
+      "health": {
+        "schemaVersion": 1,
+        "scope": "local",
+        "degraded": false,
+        "shouldPromptRecall": false,
+        "recentPanicCount": 0,
+        "recentCrashCount": 0,
+        "crashLoopStopped": false,
+        "quarantinedCount": 0,
+        "updateUnknown": false,
+        "stopUnknown": false,
+        "affectedProjectCount": 0,
+        "authorizedDegradedProjects": [],
+        "degradedReasons": []
+      },
+      "recovery": {
+        "kind": "none"
+      },
+      "history": {
+        "projectId": "project",
+        "threadId": "thread",
+        "snapshotId": "snapshot",
+        "serviceGeneration": "core-generation",
+        "capturedAt": 0,
+        "readOnly": true,
+        "attachments": "unavailable",
+        "page": {}
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  },
+  "SnapShots": {
+    "values": {
+      "settings": {
+        "snapShot": {
+          "snapShotEnabled": false,
+          "snapShotIncludeAccessibility": false,
+          "snapShotShortcut": {
+            "kind": "both-shift-keys"
+          },
+          "snapShotPlaySound": true,
+          "snapShotSound": "soft-pop",
+          "snapShotFlash": true,
+          "snapShotAnimations": true
+        }
+      }
+    },
+    "loading": [],
+    "errors": {},
+    "operation": null,
+    "localAvailable": true,
+    "native": []
+  }
+}

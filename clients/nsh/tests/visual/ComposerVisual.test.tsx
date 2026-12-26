@@ -1,0 +1,85 @@
+import { expect, open, test } from "nsh/test";
+
+const OUT = ".nsh/visual/item204-s2-capture";
+
+for (const theme of ["light", "dark"] as const) {
+  test(`offscreen composer active controls & context (${theme})`, async () => {
+    const app = await open("./ProdComposerActiveApp.tsx", {
+      width: 1120,
+      height: 860,
+      colorScheme: theme,
+    });
+
+    // 场景 (a1)：活跃会话 Composer — 模型分组弹层（Provider 分组 + 不可用原因 + 推理强度 ToggleGroup + Fast Switch）+ Plan 批准条 + 权限触发器 + ContextMeter
+    await app.waitFor("id:composer.modelPopover");
+    await app.waitFor("id:composer.planApproveBar");
+    await app.waitFor("id:composer.effortGroup");
+    await app.waitFor("id:composer.fastSwitch");
+    await app.waitFor("id:composer.permissionMenu");
+    await app.waitFor("id:composer.contextMeter");
+    expect(app.texts().some((t) => t === "OpenAI")).toBe(true);
+    expect(app.texts().some((t) => t === "Anthropic")).toBe(true);
+    expect(app.texts().some((t) => t.includes("Quota exceeded"))).toBe(true);
+    expect(app.texts().some((t) => t.includes("quota_exceeded"))).toBe(false);
+    await app.screenshot(`${OUT}/composer-active-controls-${theme}.png`);
+
+    // 场景 (a2)：展开 ContextMeter 弹层展示分段进度条、已用/窗口/输出预留与分类 Token 占比
+    await app.press("id:composer.contextMeter");
+    await app.waitFor("id:composer.contextPopover");
+    await app.waitFor("id:composer.context.ready");
+    expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
+    await app.screenshot(`${OUT}/composer-context-perm-${theme}.png`);
+
+    // 场景 (a3)：展开独立权限菜单展示三项双行说明与 fullAccess 不可用降级提示
+    await app.press("id:composer.permissionMenu");
+    await app.waitFor("id:composer.permissionPopover");
+    await app.waitFor("id:composer.permissionNotice");
+    await app.screenshot(`${OUT}/composer-permission-menu-${theme}.png`);
+  });
+
+  test(`offscreen composer busy queue, triggers & pasted chip (${theme})`, async () => {
+    const app = await open("./ProdComposerBusyApp.tsx", {
+      width: 1120,
+      height: 860,
+      colorScheme: theme,
+    });
+
+    // 场景 (b)：运行中双按钮（Stop + Send 同时存在）+ ComposerQueueBar + 长文本粘贴折叠芯片 + `@` 触发候选面板
+    await app.waitFor("id:composer.queueBar");
+    await app.waitFor("id:composer.interrupt");
+    await app.waitFor("id:composer.send");
+    await app.waitFor("id:composer.busyMode");
+
+    // 长文本粘贴折叠芯片已就绪
+    await app.waitFor("id:composer.pastedChip.0");
+
+    // 输入 `@Chat` 弹出文件/插件/会话候选面板（含 Truncated 提示与插件加载错误提示）
+    await app.type("id:composer.input", "@Chat");
+    await app.waitFor("id:composer.candidateMenu");
+    await app.waitFor("id:composer.candidateMenu.truncated");
+    await app.waitFor("id:composer.candidateMenu.errors");
+
+    await app.screenshot(`${OUT}/composer-queue-trigger-${theme}.png`);
+  });
+
+  test(`offscreen draft composer & worktree starter (${theme})`, async () => {
+    const app = await open("./ProdComposerDraftApp.tsx", {
+      width: 1120,
+      height: 860,
+      colorScheme: theme,
+    });
+
+    // 场景 (c)：DraftComposer 新对话草稿页 + WorktreeStarter 弹层（真实 creating 态禁用发送 + 分支搜索 + Environment 选中态 + 实时 Setting up 进度与取消操作）
+    await app.waitFor("id:draft.composer.view");
+    await app.waitFor("id:draft.worktreePopover");
+    await app.waitFor("id:draft.worktreeStatus");
+    await app.waitFor("id:draft.worktreeCancel");
+    await app.waitFor("id:draft.phase.busy");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("Worktree · feat/nsh-v1-replacement")),
+    );
+    expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
+
+    await app.screenshot(`${OUT}/composer-draft-worktree-${theme}.png`);
+  });
+}

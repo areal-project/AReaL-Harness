@@ -1,15 +1,18 @@
 import { SessionBridge } from "areal-nsh-native";
 import type {
   BrowserAck,
-  BrowserRuntimeStatus,
-  BrowserState,
-  BrowserTarget,
+  BrowserDesktopInput,
   BrowserFrameHeader,
+  BrowserInvalidated,
+  BrowserNavigation,
   BrowserPage,
   BrowserRect,
+  BrowserRuntimeStatus,
   BrowserSessionSubscribeResult as Subscription,
+  BrowserState,
+  BrowserTarget,
   BrowserUpdated,
-  BrowserInvalidated,
+  BrowserViewport,
   RemoteAttachmentReadResult,
 } from "../../../gui/packages/client/generated/host-protocol";
 
@@ -24,23 +27,86 @@ type Ack = BrowserAck & {
   mime?: string;
   width?: number;
   height?: number;
+  viewport?: BrowserViewport;
   rect?: BrowserRect;
 };
-type Size = { width: number; height: number };
+export type Size = { width: number; height: number };
+
+export const JPEG_MAX_FPS = 10;
+export const JPEG_DEFAULT_FPS = 5;
+export const JPEG_MAX_PAYLOAD_BYTES = 524288;
+export const JPEG_MAX_PACKET_BYTES = 526340;
+export const JPEG_MAX_WIDTH = 1920;
+export const JPEG_MAX_HEIGHT = 1080;
+
+export const HYBRID_MAX_FPS = 60;
+export const HYBRID_MAX_PAYLOAD_BYTES = 8388608;
+export const HYBRID_MAX_PACKET_BYTES = 8390660;
+export const HYBRID_MAX_WIDTH = 3840;
+export const HYBRID_MAX_HEIGHT = 2160;
+export const HYBRID_CSS_MAX_WIDTH = 1920;
+export const HYBRID_CSS_MAX_HEIGHT = 1080;
+
 export const viewport = { width: 800, height: 600, scale: 1 };
+
 export function fit(box: Size, frame: Size) {
+  if (
+    !Number.isFinite(box.width) ||
+    !Number.isFinite(box.height) ||
+    !Number.isFinite(frame.width) ||
+    !Number.isFinite(frame.height) ||
+    box.width <= 0 ||
+    box.height <= 0 ||
+    frame.width <= 0 ||
+    frame.height <= 0
+  ) {
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
   const scale = Math.min(box.width / frame.width, box.height / frame.height);
-  const width = frame.width * scale,
-    height = frame.height * scale;
+  const width = frame.width * scale;
+  const height = frame.height * scale;
   return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height };
 }
-export function point(box: Size, frame: Size, x: number, y: number) {
+
+/**
+ * 将容器内点击坐标扣除 letterbox 留白后换算为帧头声明的 CSS viewport 坐标。
+ * 严禁直接把原始屏幕像素或 2x Retina 像素发给 Host。
+ */
+export function point(box: Size, frame: Size, x: number, y: number, cssViewport?: Size) {
+  const targetViewport = cssViewport ?? viewport;
+  if (
+    ![
+      box.width,
+      box.height,
+      frame.width,
+      frame.height,
+      targetViewport.width,
+      targetViewport.height,
+      x,
+      y,
+    ].every((n) => Number.isFinite(n)) ||
+    box.width <= 0 ||
+    box.height <= 0 ||
+    frame.width <= 0 ||
+    frame.height <= 0 ||
+    targetViewport.width <= 0 ||
+    targetViewport.height <= 0
+  ) {
+    return undefined;
+  }
   const b = fit(box, frame);
-  const u = (x - b.left) / b.width,
-    v = (y - b.top) / b.height;
-  if (u >= 0 && v >= 0 && u < 1 && v < 1)
-    return { x: Math.floor(u * viewport.width), y: Math.floor(v * viewport.height) };
+  if (b.width <= 0 || b.height <= 0) return undefined;
+  const u = (x - b.left) / b.width;
+  const v = (y - b.top) / b.height;
+  if (u >= 0 && v >= 0 && u < 1 && v < 1) {
+    return {
+      x: Math.floor(u * targetViewport.width),
+      y: Math.floor(v * targetViewport.height),
+    };
+  }
+  return undefined;
 }
+
 function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
@@ -49,13 +115,174 @@ function equal(a: unknown, b: unknown): boolean {
     Object.entries(a).every(([k, v]) => Object.hasOwn(b, k) && equal(v, (b as Fields)[k]))
   );
 }
-export type Picture = Size & { src: string; captureId?: string; rect?: BrowserRect };
+
+function sameSession(a: BrowserPage | undefined, b: BrowserPage | undefined): boolean {
+  if (!a || !b) return false;
+  return (
+    a.sessionId === b.sessionId &&
+    a.providerGeneration === b.providerGeneration &&
+    equal(a.target, b.target)
+  );
+}
+
+function validCssViewport(value: unknown): value is BrowserViewport {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Partial<BrowserViewport>;
+  return (
+    Number.isInteger(v.width) &&
+    Number(v.width) >= 1 &&
+    Number(v.width) <= HYBRID_CSS_MAX_WIDTH &&
+    Number.isInteger(v.height) &&
+    Number(v.height) >= 1 &&
+    Number(v.height) <= HYBRID_CSS_MAX_HEIGHT &&
+    (v.scale === 1 || v.scale === 2)
+  );
+}
+
+function isReleaseInput(event: BrowserDesktopInput): boolean {
+  return (
+    (event.kind === "mouse" && event.action === "mouseReleased") ||
+    (event.kind === "key" && event.action === "keyUp")
+  );
+}
+
+function releaseInputKey(event: BrowserDesktopInput): string | undefined {
+  if (event.kind === "mouse" && event.action === "mouseReleased") {
+    return `mouse:${event.button}`;
+  }
+  if (event.kind === "key" && event.action === "keyUp") {
+    return `key:${event.code || event.key}`;
+  }
+  return undefined;
+}
+
+function isDefinitePreDispatchOrRejectedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    const msg = String(error);
+    return (
+      msg.includes("Permission required") ||
+      msg.includes("Interactive browser input unavailable") ||
+      msg.includes("Previous browser command outcome unknown")
+    );
+  }
+  const rec = error as Record<string, unknown>;
+  if (rec.submissionUnknown === false) return true;
+  if (rec.rpcError === true && rec.submissionUnknown !== true) {
+    const code = typeof rec.code === "string" ? rec.code : "";
+    if (
+      code &&
+      code !== "SUBMISSION_UNKNOWN" &&
+      code !== "CORE_UNAVAILABLE" &&
+      code !== "HOST_TIMEOUT"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isRuntimeLossError(error: unknown): boolean {
+  const msg = String(error);
+  return (
+    msg.includes("PROVIDER_LOST") ||
+    msg.includes("BROWSER_DEPENDENCY_MISSING") ||
+    msg.includes("STALE_GENERATION")
+  );
+}
+
+/** 明确区分 Native 工具结构化 outcome_unknown 与 Host Chromium 未知提交（均严禁自动重放）。 */
+export type BrowserUnknownClassification =
+  | { kind: "nativeStructuredOutcomeUnknown"; replayAllowed: false }
+  | { kind: "chromiumSubmissionUnknown"; commandId?: string; replayAllowed: false }
+  | { kind: "definite"; replayAllowed: false };
+
+export function classifyBrowserUnknown(payload: unknown): BrowserUnknownClassification {
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const rec = payload as Record<string, unknown>;
+    const sc =
+      rec.structuredContent &&
+      typeof rec.structuredContent === "object" &&
+      !Array.isArray(rec.structuredContent)
+        ? (rec.structuredContent as Record<string, unknown>)
+        : undefined;
+    if (sc?.code === "outcome_unknown") {
+      return { kind: "nativeStructuredOutcomeUnknown", replayAllowed: false };
+    }
+    if (
+      rec.submissionUnknown === true ||
+      rec.admissionState === "unknown" ||
+      rec.admissionState === "pending"
+    ) {
+      return {
+        kind: "chromiumSubmissionUnknown",
+        commandId: typeof rec.commandId === "string" ? rec.commandId : undefined,
+        replayAllowed: false,
+      };
+    }
+  }
+  return { kind: "definite", replayAllowed: false };
+}
+
+export type BrowserViewportIdentity = {
+  principal?: string;
+  gatewayGeneration?: string;
+};
+
+export type PendingBrowserCommand = {
+  commandId: string;
+  method: string;
+  op?: string;
+  kind: "chromiumSubmissionUnknown";
+  /** `inFlight` 表示已持久化身份且正在途；断连/超时/pending/核对失败即晋升为未决 `unknown`。 */
+  state?: "inFlight" | "unknown";
+  principal?: string;
+  gatewayGeneration?: string;
+  target: BrowserTarget;
+  expectedFence?: BrowserState["fence"];
+  wasTabChange?: boolean;
+  wasControlChange?: boolean;
+  expectedOwner?: BrowserState["owner"];
+  expectedPageIdArg?: string;
+};
+
+function isUnsettledUnknown(cmd: PendingBrowserCommand | undefined): cmd is PendingBrowserCommand {
+  return Boolean(cmd && cmd.state !== "inFlight");
+}
+
+export type Picture = Size & {
+  src: string;
+  captureId?: string;
+  rect?: BrowserRect;
+  viewport?: BrowserViewport;
+  codec?: "jpeg" | "png";
+  seq?: number;
+  ptsMs?: number;
+};
+
 export type Preview = {
   state?: BrowserState;
   pages: BrowserPage[];
   picture?: Picture;
+  navigation?: BrowserNavigation;
+  pendingCommand?: PendingBrowserCommand;
   error?: string;
 };
+
+type QueuedInput = {
+  generation: number;
+  fence: BrowserState["fence"];
+  event: BrowserDesktopInput;
+  onSettled?: (acked: boolean) => void;
+};
+
+type WriteExpectation = {
+  expectedFence?: BrowserState["fence"];
+  wasTabChange?: boolean;
+  wasControlChange?: boolean;
+  expectedOwner?: BrowserState["owner"];
+  expectedPageIdArg?: string;
+};
+
 export class Viewport {
   private sub?: Subscription;
   private revision = 0;
@@ -63,19 +290,52 @@ export class Viewport {
   private decoding = false;
   private queued?: Uint8Array;
   private changing = false;
+  private flushingControl = false;
   private switchingTab = false;
   private visible = false;
   private snapshot: Preview;
+  private lastCssViewport?: BrowserViewport;
+  private inputGeneration = 0;
+  private readonly inputQueue: QueuedInput[] = [];
+  private drainingInput = false;
+  private uncertainRelease?: { commandId: string; input: QueuedInput };
+  private inputFailures = 0;
+  private inFlightInputPromise?: Promise<void>;
+  private lastDroppedInputs = 0;
   onChange?: (view: Preview) => void;
+  onRuntimeRefreshNeeded?: () => void;
+
   constructor(
     readonly target: BrowserTarget,
     private request: Request,
     private decode = SessionBridge.browserFrame,
-    resume?: Pick<Preview, "state" | "pages">,
+    resume?: Pick<Preview, "state" | "pages"> & { pendingCommand?: PendingBrowserCommand },
     readonly runtimeAvailable = false,
+    readonly interactive = false,
+    readonly identity?: BrowserViewportIdentity,
+    readonly supportsRecoveryAction = false,
   ) {
-    this.snapshot = resume ?? { pages: [] };
+    this.snapshot = {
+      ...(resume ?? { pages: [] }),
+      pages: resume?.pages ? [...resume.pages] : [],
+      ...(resume?.pendingCommand
+        ? { pendingCommand: { ...resume.pendingCommand, state: "unknown" } }
+        : {}),
+    };
   }
+
+  get hasActiveSubscription(): boolean {
+    return Boolean(this.sub);
+  }
+
+  get queuedInputCount(): number {
+    return this.inputQueue.length;
+  }
+
+  get droppedInputCount(): number {
+    return this.lastDroppedInputs;
+  }
+
   async runtime(action: "status" | "install" | "import" | "cancel" | "prune", params: Fields = {}) {
     if (!this.runtimeAvailable) throw Error("Runtime management unavailable");
     const status = await this.request<BrowserRuntimeStatus>(
@@ -93,37 +353,159 @@ export class Viewport {
       throw Error("Invalid runtime status");
     return status;
   }
+
   get view() {
     return this.snapshot;
   }
+
   private set(patch: Partial<Preview>) {
     const old = this.view.picture;
     this.snapshot = { ...this.view, ...patch };
     if (old && old.src !== this.view.picture?.src) URL.revokeObjectURL(old.src);
     this.onChange?.(this.snapshot);
   }
+
   private clear() {
     this.queued = undefined;
     this.set({ picture: undefined });
   }
+
+  /** 硬清队列并递增代际：仅用于 fence 变更、控制权变更、切页、关闭或断连，绝不跨页释放。 */
+  clearInputQueue(): number {
+    const dropped = this.inputQueue.length;
+    this.inputGeneration++;
+    this.uncertainRelease = undefined;
+    const removed = this.inputQueue.splice(0, this.inputQueue.length);
+    for (const item of removed) item.onSettled?.(false);
+    this.lastDroppedInputs += dropped;
+    return dropped;
+  }
+
+  /**
+   * 失焦软清队列：丢弃尚未派发的普通移动/按下/滚轮/文本输入，
+   * 但完整保留同控制代际下已排队的 `mouseReleased` / `keyUp` 释放事件，确保重复失焦幂等且 Chromium 不卡键。
+   */
+  clearNonReleaseInputs(): number {
+    let dropped = 0;
+    const kept: QueuedInput[] = [];
+    for (const item of this.inputQueue) {
+      if (isReleaseInput(item.event)) {
+        kept.push(item);
+      } else {
+        dropped += 1;
+        item.onSettled?.(false);
+      }
+    }
+    this.inputQueue.length = 0;
+    this.inputQueue.push(...kept);
+    this.lastDroppedInputs += dropped;
+    return dropped;
+  }
+
+  /**
+   * 控制权交接或关闭前：同步丢弃非释放输入，保留并排空旧 fence 上已排队的 `mouseReleased`/`keyUp` 直到 Host ACK（有界超时），
+   * 防止控制权切换前误清释放事件导致远端 Chromium 长期卡键。
+   */
+  async flushReleasesBeforeControlChange(timeoutMs = 300): Promise<{ drained: boolean }> {
+    const gen = this.inputGeneration;
+    const rev = this.revision;
+    const failures = this.inputFailures;
+    this.clearNonReleaseInputs();
+    if (!this.visible || isUnsettledUnknown(this.view.pendingCommand)) return { drained: false };
+    if (this.inputQueue.length) void this.drainInput();
+    const pending = this.inFlightInputPromise;
+    if (pending) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const finished = await Promise.race([
+          pending.then(() => true),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), timeoutMs);
+          }),
+        ]);
+        if (!finished) return { drained: false };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return {
+      drained: this.visible && gen === this.inputGeneration && rev === this.revision &&
+        failures === this.inputFailures && !this.drainingInput && !this.inputQueue.length &&
+        !this.view.pendingCommand,
+    };
+  }
+
+  /** 断连时仅清运行时订阅与画布，绝不丢弃未决 UNKNOWN 原 commandId 以便重连后核对。 */
   disconnect() {
     this.visible = false;
     this.revision++;
+    // 断连时保留释放事件和它们的回调，供恢复后的旧 fence 对账，避免控制权切换前丢失 keyUp/mouseReleased。
+    this.clearNonReleaseInputs();
     this.sub = undefined;
+    this.lastCssViewport = undefined;
     this.clear();
-    this.set({ state: undefined, pages: [], error: "Browser disconnected" });
+    const pending = this.snapshot.pendingCommand
+      ? { ...this.snapshot.pendingCommand, state: "unknown" as const }
+      : undefined;
+    this.set({
+      state: undefined,
+      pages: [],
+      navigation: undefined,
+      ...(pending ? { pendingCommand: pending } : {}),
+      error: "Browser disconnected",
+    });
   }
-  private publish(state: BrowserState) {
+
+  /** Host 要求重启（recoveryAction=restartHost）时同时清画面、订阅与陈旧页面态，保留未决 UNKNOWN。 */
+  async clearForHostRestart() {
+    this.visible = false;
+    this.revision++;
+    this.clearInputQueue();
+    const old = this.sub;
+    this.sub = undefined;
+    this.lastCssViewport = undefined;
+    this.clear();
+    this.set({
+      state: undefined,
+      pages: [],
+      navigation: undefined,
+    });
+    if (old) await this.unsubscribe(old.subscriptionId).catch(() => {});
+  }
+
+  private publish(state: BrowserState, navigation?: BrowserNavigation, pages?: BrowserPage[]) {
     const prev = this.view.state;
-    if (prev && state.revision < prev.revision) return;
+    if (prev && sameSession(prev.fence.page, state.fence.page) && state.revision < prev.revision) {
+      return;
+    }
+    const fenceChanged = !equal(prev?.fence, state.fence);
+    const ownerChanged = prev?.owner !== state.owner;
+    if (fenceChanged || ownerChanged || state.phase !== "ready") {
+      this.clearInputQueue();
+    }
     const frozen = this.view.picture?.captureId && state.phase === "draining";
-    if ((!frozen && state.phase !== "ready") || !equal(prev?.fence, state.fence)) this.clear();
+    if ((!frozen && state.phase !== "ready") || fenceChanged) this.clear();
     if (this.sub) this.sub.state = state;
     if (state.cleanupConfirmed) {
       this.sub = undefined;
-      this.set({ state: undefined, pages: [] });
-    } else this.set({ state });
+      this.lastCssViewport = undefined;
+      this.set({ state: undefined, pages: [], navigation: undefined });
+    } else {
+      this.set({
+        state,
+        ...(pages ? { pages } : {}),
+        ...(navigation
+          ? { navigation }
+          : fenceChanged
+            ? { navigation: undefined }
+            : {}),
+      });
+    }
+    if (state.phase === "failed" || (!frozen && state.phase === "draining")) {
+      this.onRuntimeRefreshNeeded?.();
+    }
   }
+
   event(e: BrowserUpdated | BrowserInvalidated) {
     const s = this.sub;
     if (!s || e.subscriptionId !== s.subscriptionId) return;
@@ -133,54 +515,78 @@ export class Viewport {
       e.event === "browser.updated" &&
       !equal(e.state.fence.page, s.state.fence.page)
     ) {
+      this.clearInputQueue();
       this.clear();
       return;
     }
+    if (e.event === "browser.invalidated") {
+      this.clearInputQueue();
+      this.onRuntimeRefreshNeeded?.();
+      this.restart();
+      return;
+    }
     if (
-      e.event === "browser.invalidated" ||
       e.sequence !== s.sequence + 1 ||
       !equal(e.state.fence.page, s.state.fence.page)
     ) {
+      this.clearInputQueue();
       this.restart();
       return;
     }
     s.sequence = e.sequence;
-    this.publish(e.state);
+    this.publish(e.state, e.navigation, e.pages);
   }
+
   private restart() {
-    void this.show().catch(() => this.set({ error: "Preview unavailable" }));
+    void this.show().catch((err) => {
+      this.set({ error: "Preview unavailable" });
+      if (isRuntimeLossError(err) || this.runtimeAvailable) {
+        this.onRuntimeRefreshNeeded?.();
+      }
+    });
   }
+
   private unsubscribe(id: string) {
     return this.request("subscription.close", { subscriptionId: id });
   }
+
   async hide() {
     this.visible = false;
     this.revision++;
+    this.clearInputQueue();
     const old = this.sub;
     this.sub = undefined;
     this.clear();
     if (old) await this.unsubscribe(old.subscriptionId);
   }
-  async show(maxFps = 5) {
-    if (!Number.isInteger(maxFps) || maxFps < 1 || maxFps > 10) throw Error("Invalid frame rate");
+
+  async show(maxFps?: number) {
+    const hybrid = this.interactive;
+    const requestedFps = maxFps ?? (hybrid ? HYBRID_MAX_FPS : JPEG_DEFAULT_FPS);
+    const maxAllowedFps = hybrid ? HYBRID_MAX_FPS : JPEG_MAX_FPS;
+    if (!Number.isInteger(requestedFps) || requestedFps < 1 || requestedFps > maxAllowedFps) {
+      throw Error("Invalid frame rate");
+    }
     const rev = this.revision + 1;
     await this.hide();
     if (rev !== this.revision) return;
     this.visible = true;
     const page = this.view.state?.fence.page;
     if (!page) return;
+    const expectedCodec = hybrid ? "hybrid" : "jpeg";
+    const expectedMaxBytes = hybrid ? HYBRID_MAX_PAYLOAD_BYTES : JPEG_MAX_PAYLOAD_BYTES;
     const s = await this.request<Subscription>("browser.session.subscribe", {
       page,
       frames: true,
-      maxFps,
-      codec: "jpeg",
+      maxFps: requestedFps,
+      codec: expectedCodec,
     });
     if (
       rev !== this.revision ||
       !s.stream?.streamId ||
-      s.stream.codec !== "jpeg" ||
-      s.stream.maxBytes !== 524288 ||
-      s.stream.maxFps !== maxFps ||
+      s.stream.codec !== expectedCodec ||
+      s.stream.maxBytes !== expectedMaxBytes ||
+      s.stream.maxFps !== requestedFps ||
       !s.subscriptionId ||
       !Number.isSafeInteger(s.sequence) ||
       !equal(s.state?.fence.page, page) ||
@@ -193,16 +599,20 @@ export class Viewport {
     this.sub = s;
     this.seq = 0;
     this.set({ error: undefined });
-    this.publish(s.state);
+    this.publish(s.state, undefined, s.pages);
   }
+
   // 读循环只替换最后一帧。解码完成后重验当前订阅，禁止旧结果覆盖冻结画面。
   frame(bytes: Uint8Array) {
-    if (!this.sub || this.changing || this.view.picture?.captureId || bytes.length > 526340) return;
+    const sub = this.sub;
+    if (!sub || this.changing || this.view.picture?.captureId) return;
+    const hybrid = sub.stream?.codec === "hybrid";
+    const maxPacketBytes = hybrid ? HYBRID_MAX_PACKET_BYTES : JPEG_MAX_PACKET_BYTES;
+    if (bytes.length > maxPacketBytes) return;
     if (this.decoding) {
       this.queued = bytes;
       return;
     }
-    const sub = this.sub;
     this.decoding = true;
     void this.decode(bytes, JSON.stringify(sub), this.seq)
       .then((raw) => {
@@ -219,24 +629,56 @@ export class Viewport {
           return;
         }
         const h: BrowserFrameHeader = JSON.parse(raw);
+        const maxWidth = hybrid ? HYBRID_MAX_WIDTH : JPEG_MAX_WIDTH;
+        const maxHeight = hybrid ? HYBRID_MAX_HEIGHT : JPEG_MAX_HEIGHT;
+        const maxPayload = hybrid ? HYBRID_MAX_PAYLOAD_BYTES : JPEG_MAX_PAYLOAD_BYTES;
+        const validCodec = hybrid ? h.codec === "jpeg" || h.codec === "png" : h.codec === "jpeg";
+        const validViewport = hybrid ? validCssViewport(h.viewport) : h.viewport === undefined;
         if (
+          (h.v !== undefined && h.v !== 1) ||
+          !validCodec ||
+          !validViewport ||
           h.streamId !== sub.stream?.streamId ||
           h.subscriptionId !== sub.subscriptionId ||
           !equal(h.fence, sub.state.fence) ||
+          !Number.isSafeInteger(h.seq) ||
           h.seq <= this.seq ||
+          !Number.isInteger(h.width) ||
           h.width < 1 ||
-          h.width > 1920 ||
+          h.width > maxWidth ||
+          !Number.isInteger(h.height) ||
           h.height < 1 ||
-          h.height > 1080
+          h.height > maxHeight ||
+          !Number.isInteger(h.payloadBytes) ||
+          h.payloadBytes < 1 ||
+          h.payloadBytes > maxPayload ||
+          h.payloadBytes > bytes.length
         )
           return;
         this.seq = h.seq;
+        if (h.viewport) {
+          this.lastCssViewport = h.viewport;
+        }
+        const mime = h.codec === "png" ? "image/png" : "image/jpeg";
         const src = URL.createObjectURL(
-          new Blob([bytes.slice(-h.payloadBytes)], { type: "image/jpeg" }),
+          new Blob([bytes.slice(-h.payloadBytes)], { type: mime }),
         );
-        this.set({ picture: { src, width: h.width, height: h.height } });
+        this.set({
+          picture: {
+            src,
+            width: h.width,
+            height: h.height,
+            viewport: h.viewport,
+            codec: h.codec,
+            seq: h.seq,
+            ptsMs: h.ptsMs,
+          },
+        });
       })
-      .catch(() => this.clear())
+      .catch(() => {
+        this.clear();
+        this.onRuntimeRefreshNeeded?.();
+      })
       .finally(() => {
         this.decoding = false;
         const next = this.queued;
@@ -244,22 +686,202 @@ export class Viewport {
         if (next) this.frame(next);
       });
   }
-  private async write(method: string, params: Fields) {
+
+  private matchesPendingIdentity(pending: PendingBrowserCommand, ack: Ack): boolean {
+    if (!ack.state?.fence?.page) return false;
+    const state = ack.state;
+    const page = state.fence.page;
+    if (!equal(page.target, pending.target) || !equal(pending.target, this.target)) return false;
+    if (pending.principal && this.identity?.principal && pending.principal !== this.identity.principal) {
+      return false;
+    }
+    if (
+      pending.gatewayGeneration &&
+      this.identity?.gatewayGeneration &&
+      pending.gatewayGeneration !== this.identity.gatewayGeneration
+    ) {
+      return false;
+    }
+    if (pending.method.endsWith(".command")) {
+      if (ack.method && ack.method !== pending.method) return false;
+      if (pending.op && ack.op && ack.op !== pending.op) return false;
+    }
+    if (pending.method === "browser.session.open") {
+      if (
+        this.view.state &&
+        (!sameSession(this.view.state.fence.page, page) ||
+          state.revision < this.view.state.revision)
+      ) {
+        return false;
+      }
+      return true;
+    }
+    const expectedFence = pending.expectedFence;
+    if (expectedFence) {
+      if (!sameSession(expectedFence.page, page)) return false;
+      if (!pending.wasTabChange && !equal(page, expectedFence.page)) return false;
+      if (pending.wasTabChange) {
+        if (!ack.pages?.every((p) => sameSession(expectedFence.page, p))) return false;
+        if (!state.cleanupConfirmed && !ack.pages.some((p) => equal(p, page))) return false;
+        if (pending.op === "selectPage" && pending.expectedPageIdArg && page.pageId !== pending.expectedPageIdArg) {
+          return false;
+        }
+      }
+      if (pending.wasControlChange) {
+        if (state.fence.controlEpoch <= expectedFence.controlEpoch) return false;
+        if (pending.expectedOwner && state.owner !== pending.expectedOwner) return false;
+      }
+    }
+    if (this.view.state) {
+      if (!sameSession(this.view.state.fence.page, page)) return false;
+      if (state.revision < this.view.state.revision) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 仅按原 `commandId` 经 `command.read` 核对未决 UNKNOWN 回执，绝不重放原写请求。
+   * 核对前校验仍是同一 pending/session/page/control 代际；任何迟到或跨会话结果绝不覆盖当前页面。
+   */
+  async checkPendingCommand(): Promise<Ack | null> {
+    const pending = this.view.pendingCommand;
+    if (!isUnsettledUnknown(pending)) return null;
+    const checkRev = this.revision;
+    let r: { commandId: string; method: string; browserResult?: Ack };
+    try {
+      r = await this.request<{ commandId: string; method: string; browserResult?: Ack }>(
+        "command.read",
+        { commandId: pending.commandId },
+      );
+    } catch (error) {
+      // 查询失败（断连/超时）必须保留原 pendingCommand 与原 commandId，供下次核对。
+      throw error;
+    }
+    if (this.view.pendingCommand?.commandId !== pending.commandId || this.revision !== checkRev) {
+      return null;
+    }
+    if (r.commandId !== pending.commandId || r.method !== pending.method) {
+      throw Error("Browser outcome unknown");
+    }
+    const ack = r.browserResult;
+    if (!ack) return null;
+    if (ack.commandId && ack.commandId !== pending.commandId) {
+      throw Error("Browser outcome unknown");
+    }
+    if (ack.admissionState === "accepted" && ack.submissionUnknown === false && ack.state) {
+      if (!this.matchesPendingIdentity(pending, ack)) {
+        throw Error("Browser outcome unknown");
+      }
+      // 已受理的释放只能按原 ID 结算，不能在恢复时再次派发。
+      const release = this.uncertainRelease;
+      if (release?.commandId === pending.commandId && this.inputQueue[0] === release.input) {
+        this.uncertainRelease = undefined;
+        this.inputQueue.shift();
+        release.input.onSettled?.(true);
+      }
+      const nextPages =
+        ack.pages && ack.pages.every((p) => sameSession(ack.state!.fence.page, p))
+          ? ack.pages
+          : pending.method === "browser.session.open"
+            ? [ack.state.fence.page]
+            : undefined;
+      this.set({
+        pendingCommand: undefined,
+        error: undefined,
+        ...(nextPages ? { pages: nextPages } : {}),
+      });
+      this.publish(ack.state, undefined, nextPages);
+      const shouldSubscribe =
+        !ack.state.cleanupConfirmed &&
+        (pending.method === "browser.session.open" ||
+          (this.visible && (pending.wasTabChange || !this.sub)));
+      if (shouldSubscribe) {
+        await this.show();
+      }
+      return ack;
+    }
+    if (
+      (ack.admissionState === "rejected" ||
+        ack.admissionState === "notFound" ||
+        (ack.admissionState as string) === "failed") &&
+      ack.submissionUnknown !== true
+    ) {
+      this.uncertainRelease = undefined;
+      this.set({
+        pendingCommand: undefined,
+        error: ack.error?.code ?? "Browser command rejected",
+      });
+      return ack;
+    }
+    return ack;
+  }
+
+  private async write(method: string, params: Fields, expectation?: WriteExpectation) {
+    if (this.view.pendingCommand) {
+      throw Error("Previous browser command outcome unknown; check receipt first");
+    }
     const commandId = crypto.randomUUID();
+    const op = typeof params.op === "string" ? params.op : undefined;
+    const pendingRecord: PendingBrowserCommand = {
+      commandId,
+      method,
+      op,
+      kind: "chromiumSubmissionUnknown",
+      state: "inFlight",
+      principal: this.identity?.principal,
+      gatewayGeneration: this.identity?.gatewayGeneration,
+      target: this.target,
+      ...(expectation ?? {}),
+    };
+    const unknownRecord: PendingBrowserCommand = { ...pendingRecord, state: "unknown" };
+    // 派发前原子持久化原 commandId 身份：此后任意时刻断连、detach 或 admissionState:"pending" 轮询中断都绝不丢失。
+    this.set({ pendingCommand: pendingRecord });
     let ack: Ack;
     try {
       ack = await this.request<Ack>(method, params, commandId);
     } catch (e) {
-      if (!String(e).includes("Host timeout")) throw e;
+      if (isDefinitePreDispatchOrRejectedError(e)) {
+        if (this.snapshot.pendingCommand?.commandId === commandId) {
+          this.set({ pendingCommand: undefined });
+        }
+        if (isRuntimeLossError(e)) this.onRuntimeRefreshNeeded?.();
+        throw e;
+      }
+      // 派发后发生断连、超时或未知传输错误：保留原 commandId 并晋升为未决 UNKNOWN，绝不丢失。
+      if (this.snapshot.pendingCommand?.commandId === commandId) {
+        this.set({ pendingCommand: unknownRecord });
+      }
+      if (!String(e).includes("Host timeout")) {
+        throw e;
+      }
       ack = { commandId, admissionState: "pending", submissionUnknown: true };
+    }
+    if (ack.admissionState === "pending" || ack.submissionUnknown === true) {
+      if (this.snapshot.pendingCommand?.commandId === commandId) {
+        this.set({ pendingCommand: unknownRecord });
+      }
     }
     for (let i = 0; i < 50 && ack.admissionState === "pending"; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      const r = await this.request<{ commandId: string; method: string; browserResult?: Ack }>(
-        "command.read",
-        { commandId },
-      );
-      if (r.commandId !== commandId || r.method !== method) throw Error("Browser outcome unknown");
+      let r: { commandId: string; method: string; browserResult?: Ack };
+      try {
+        r = await this.request<{ commandId: string; method: string; browserResult?: Ack }>(
+          "command.read",
+          { commandId },
+        );
+      } catch {
+        // 首次或中途 command.read 失败时保留原 unknownRecord，绝不丢失原 commandId。
+        if (this.snapshot.pendingCommand?.commandId === commandId) {
+          this.set({ pendingCommand: unknownRecord });
+        }
+        throw Error("Browser outcome unknown");
+      }
+      if (r.commandId !== commandId || r.method !== method) {
+        if (this.snapshot.pendingCommand?.commandId === commandId) {
+          this.set({ pendingCommand: unknownRecord });
+        }
+        throw Error("Browser outcome unknown");
+      }
       if (r.browserResult) ack = r.browserResult;
     }
     if (
@@ -269,58 +891,314 @@ export class Viewport {
       !ack.state ||
       !equal(ack.state.fence.page.target, this.target) ||
       (method.endsWith(".command") && (ack.method !== method || ack.op !== params.op))
-    )
+    ) {
+      const definiteTerminalFailure =
+        (ack.admissionState === "rejected" ||
+          ack.admissionState === "notFound" ||
+          (ack.admissionState as string) === "failed") &&
+        ack.submissionUnknown === false;
+      if (definiteTerminalFailure) {
+        if (this.snapshot.pendingCommand?.commandId === commandId) {
+          this.set({ pendingCommand: undefined });
+        }
+      } else if (this.snapshot.pendingCommand?.commandId === commandId) {
+        this.set({ pendingCommand: unknownRecord });
+      }
+      if (isRuntimeLossError(ack.error?.code)) {
+        this.onRuntimeRefreshNeeded?.();
+      }
       throw Error(ack.error?.code ?? "Browser outcome unknown");
+    }
+    if (this.snapshot.pendingCommand?.commandId === commandId) {
+      this.set({ pendingCommand: undefined });
+    }
     return { ...ack, state: ack.state };
   }
+
+  /**
+   * R6b 交互输入队列：仅在协商 `browserInteractiveV1` 后开放；
+   * 合并连续 `mouseMoved` 与同修饰键 `wheel`，释放事件对同键/按键去重，任何 fence 变化立即丢弃陈旧事件。
+   */
+  sendInput(event: BrowserDesktopInput, onSettled?: (acked: boolean) => void): boolean {
+    if (!this.interactive || isUnsettledUnknown(this.view.pendingCommand)) {
+      onSettled?.(false);
+      return false;
+    }
+    if (this.flushingControl && !isReleaseInput(event)) {
+      onSettled?.(false);
+      return false;
+    }
+    const state = this.view.state;
+    if (!this.visible || !state || state.phase !== "ready" || this.changing) {
+      onSettled?.(false);
+      return false;
+    }
+    if (event.kind !== "resize" && state.owner !== "human") {
+      onSettled?.(false);
+      return false;
+    }
+    if (this.view.picture?.captureId) {
+      onSettled?.(false);
+      return false;
+    }
+
+    // 无首帧时布局回调仍会因 pending 状态刷新，避免重复发送已经确认的尺寸。
+    if (event.kind === "resize" && this.lastCssViewport?.width === event.width &&
+        this.lastCssViewport.height === event.height && !this.drainingInput) {
+      onSettled?.(true);
+      return true;
+    }
+    const generation = this.inputGeneration;
+    const fence = state.fence;
+    const relKey = releaseInputKey(event);
+    if (relKey) {
+      const existing = this.inputQueue.find(
+        (item) =>
+          item.generation === generation &&
+          equal(item.fence, fence) &&
+          releaseInputKey(item.event) === relKey,
+      );
+      if (existing) {
+        const prevCb = existing.onSettled;
+        existing.onSettled = (acked) => {
+          prevCb?.(acked);
+          onSettled?.(acked);
+        };
+        void this.drainInput();
+        return true;
+      }
+    }
+
+    const last = this.inputQueue.at(-1);
+    if (
+      last &&
+      last.generation === generation &&
+      equal(last.fence, fence) &&
+      last.event.kind === "mouse" &&
+      event.kind === "mouse" &&
+      last.event.action === "mouseMoved" &&
+      event.action === "mouseMoved"
+    ) {
+      const replaced = this.inputQueue.pop();
+      replaced?.onSettled?.(false);
+    } else if (
+      last &&
+      last.generation === generation &&
+      equal(last.fence, fence) &&
+      last.event.kind === "wheel" &&
+      event.kind === "wheel" &&
+      last.event.modifiers === event.modifiers &&
+      Math.abs(last.event.deltaX + event.deltaX) <= 10000 &&
+      Math.abs(last.event.deltaY + event.deltaY) <= 10000
+    ) {
+      const prevCb = last.onSettled;
+      last.event = {
+        ...last.event,
+        x: event.x,
+        y: event.y,
+        deltaX: last.event.deltaX + event.deltaX,
+        deltaY: last.event.deltaY + event.deltaY,
+      };
+      last.onSettled = (acked) => {
+        prevCb?.(acked);
+        onSettled?.(acked);
+      };
+      void this.drainInput();
+      return true;
+    }
+
+    this.inputQueue.push({ generation, fence, event, onSettled });
+    void this.drainInput();
+    return true;
+  }
+
+  private async drainInput() {
+    if (this.drainingInput || this.uncertainRelease) return;
+    this.drainingInput = true;
+    let resolveInFlight: (() => void) | undefined;
+    this.inFlightInputPromise = new Promise<void>((resolve) => {
+      resolveInFlight = resolve;
+    });
+    try {
+      while (this.inputQueue.length > 0) {
+        const next = this.inputQueue.shift()!;
+        const current = this.view.state;
+        if (
+          !this.interactive ||
+          !this.visible ||
+          this.changing ||
+          isUnsettledUnknown(this.view.pendingCommand) ||
+          next.generation !== this.inputGeneration ||
+          !current ||
+          current.phase !== "ready" ||
+          (next.event.kind !== "resize" && current.owner !== "human") ||
+          !equal(current.fence, next.fence)
+        ) {
+          if (isReleaseInput(next.event) && (!this.visible || isUnsettledUnknown(this.view.pendingCommand))) {
+            // 断连或 submissionUnknown 时释放仍属于旧 fence，保留待恢复/对账，禁止静默丢弃。
+            this.inputQueue.unshift(next);
+            break;
+          }
+          this.lastDroppedInputs += 1;
+          next.onSettled?.(false);
+          continue;
+        }
+        try {
+          const ack = await this.write(
+            "browser.page.command",
+            {
+              op: "input",
+              fence: next.fence,
+              event: next.event,
+            },
+            { expectedFence: next.fence },
+          );
+          next.onSettled?.(true);
+          if (next.event.kind === "resize") {
+            this.lastCssViewport = {
+              width: next.event.width,
+              height: next.event.height,
+              scale: 2,
+            };
+          }
+          if (next.generation !== this.inputGeneration) continue;
+          if (!equal(ack.state, this.view.state)) {
+            this.publish(ack.state);
+          }
+        } catch (error) {
+          if (isReleaseInput(next.event) && next.generation === this.inputGeneration) {
+            this.inputQueue.unshift(next);
+            const pending = this.snapshot.pendingCommand;
+            if (pending) this.uncertainRelease = { commandId: pending.commandId, input: next };
+          } else {
+            next.onSettled?.(false);
+          }
+          throw error;
+        }
+      }
+    } catch (error) {
+      this.inputFailures++;
+      this.clearNonReleaseInputs();
+      this.set({ error: String(error) });
+    } finally {
+      this.drainingInput = false;
+      this.inFlightInputPromise = undefined;
+      resolveInFlight?.();
+    }
+  }
+
   async open(url: string) {
+    if (this.view.pendingCommand) {
+      throw Error("Previous browser command outcome unknown; check receipt first");
+    }
     if (this.view.state || this.changing) throw Error("Browser already open");
     this.changing = true;
+    this.clearInputQueue();
     const rev = this.revision;
     try {
+      const initialViewport: BrowserViewport = {
+        width: viewport.width,
+        height: viewport.height,
+        scale: this.interactive ? 2 : 1,
+      };
       const { state } = await this.write("browser.session.open", {
         target: this.target,
-        viewport,
+        viewport: initialViewport,
         ...(url ? { initialUrl: url } : {}),
       });
       if (rev !== this.revision || state.phase !== "ready") throw Error("Browser changed");
+      this.lastCssViewport = initialViewport;
       this.set({ pages: [state.fence.page], state, error: undefined });
       await this.show();
     } finally {
       this.changing = false;
     }
   }
+
   async command(method: string, params: Fields = {}) {
+    if (isUnsettledUnknown(this.view.pendingCommand)) {
+      throw Error("Previous browser command outcome unknown; check receipt first");
+    }
+    if (method === "browser.page.command" && params.op === "input" && !this.interactive) {
+      throw Error("Interactive browser input unavailable");
+    }
     const fence = this.view.state?.fence;
-    if (!this.visible || !fence || this.changing) throw Error("Browser unavailable");
+    if (!this.visible || !fence || this.changing || this.flushingControl) {
+      throw Error("Browser unavailable");
+    }
     const rev = this.revision;
     const frozen = this.view.picture;
     const end = params.op === "endRegion";
     const control = method === "browser.control.take" || method === "browser.control.release";
-    this.changing = true;
     const tab =
       method === "browser.page.command" &&
       ["createTab", "closeTab", "selectPage"].includes(String(params.op));
+    if (control || method === "browser.close") {
+      // 控制权变更/关闭前先保留并排空旧 fence 上所有已排队的 keyUp/mouseReleased 至 Host ACK，避免卡键与 CONTROL_BUSY。
+      this.flushingControl = true;
+      try {
+        const { drained } = await this.flushReleasesBeforeControlChange(300);
+        if (!drained) throw Error("Browser input release not confirmed");
+      } finally {
+        this.flushingControl = false;
+      }
+      if (rev !== this.revision || this.view.pendingCommand || this.drainingInput || this.inputQueue.length) {
+        throw Error(
+          isUnsettledUnknown(this.view.pendingCommand)
+            ? "Previous browser command outcome unknown; check receipt first"
+            : "Browser changed",
+        );
+      }
+    }
+    this.changing = true;
     this.switchingTab = tab;
+    this.clearInputQueue();
+    if (!control && method !== "browser.close" && this.inFlightInputPromise) {
+      await Promise.race([
+        this.inFlightInputPromise.catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 150)),
+      ]);
+      if (rev !== this.revision || this.view.pendingCommand) {
+        this.switchingTab = false;
+        this.changing = false;
+        throw Error(
+          isUnsettledUnknown(this.view.pendingCommand)
+            ? "Previous browser command outcome unknown; check receipt first"
+            : "Browser changed",
+        );
+      }
+    }
+    const effectiveFence = this.view.state?.fence ?? fence;
     if (control || end || tab || method === "browser.close") this.clear();
     try {
-      const ack = await this.write(method, { ...params, fence });
+      const ack = await this.write(
+        method,
+        { ...params, fence: effectiveFence },
+        {
+          expectedFence: effectiveFence,
+          wasTabChange: tab,
+          wasControlChange: control,
+          expectedOwner: control
+            ? method === "browser.control.take"
+              ? "human"
+              : "agent"
+            : undefined,
+          expectedPageIdArg: typeof params.pageId === "string" ? params.pageId : undefined,
+        },
+      );
       const state = ack.state,
         page = state.fence.page;
-      const same = (p: BrowserPage) =>
-        p.sessionId === fence.page.sessionId &&
-        p.providerGeneration === fence.page.providerGeneration &&
-        equal(p.target, this.target);
+      const same = (p: BrowserPage) => sameSession(effectiveFence.page, p);
       if (
         rev !== this.revision ||
         !same(page) ||
-        (!tab && !equal(page, fence.page)) ||
+        (!tab && !equal(page, effectiveFence.page)) ||
         (tab &&
           (!ack.pages?.every(same) ||
             (!state.cleanupConfirmed && !ack.pages.some((p) => equal(p, page))) ||
             (params.op === "selectPage" && page.pageId !== params.pageId))) ||
         (control &&
-          (state.fence.controlEpoch <= fence.controlEpoch ||
+          (state.fence.controlEpoch <= effectiveFence.controlEpoch ||
             state.owner !== (method === "browser.control.take" ? "human" : "agent"))) ||
         (method === "browser.close"
           ? !state.cleanupConfirmed
@@ -336,13 +1214,30 @@ export class Viewport {
         this.set({ picture: { ...frozen, rect: ack.rect } });
       return ack;
     } catch (error) {
-      if (rev === this.revision && (control || tab)) await this.hide().catch(() => {});
+      if (rev === this.revision && (control || tab) && !this.view.pendingCommand) {
+        await this.hide().catch(() => {});
+      }
       throw error;
     } finally {
       this.switchingTab = false;
       this.changing = false;
     }
   }
+
+  private resolveFreezeViewport(ack: Ack, width: number, height: number): BrowserViewport {
+    if (validCssViewport(ack.viewport)) return ack.viewport;
+    if (this.lastCssViewport) return { ...this.lastCssViewport };
+    const currentPicVp = this.view.picture?.viewport;
+    if (currentPicVp && validCssViewport(currentPicVp)) return { ...currentPicVp };
+    const scale: 1 | 2 =
+      this.interactive && (width > HYBRID_CSS_MAX_WIDTH || height > HYBRID_CSS_MAX_HEIGHT) ? 2 : 1;
+    return {
+      width: Math.min(HYBRID_CSS_MAX_WIDTH, Math.max(1, Math.round(width / scale))),
+      height: Math.min(HYBRID_CSS_MAX_HEIGHT, Math.max(1, Math.round(height / scale))),
+      scale,
+    };
+  }
+
   private async freeze(ack: Ack, rev: number) {
     const { captureId, mediaRef: uri, width, height } = ack;
     if (
@@ -352,10 +1247,11 @@ export class Viewport {
       ack.mime !== "image/png" ||
       !width ||
       !height ||
-      width > 1920 ||
-      height > 1080
+      width > HYBRID_MAX_WIDTH ||
+      height > HYBRID_MAX_HEIGHT
     )
       throw Error("Capture blocked");
+    const frozenViewport = this.resolveFreezeViewport(ack, width, height);
     const chunks: Uint8Array[] = [];
     let offset = 0,
       total = 0;
@@ -375,7 +1271,7 @@ export class Viewport {
         // Core 的二进制下载固定返回 octet-stream。类型以捕获回执和 PNG 文件头为准。
         !["image/png", "application/octet-stream"].includes(r.mimeType) ||
         r.offset !== offset ||
-        r.totalBytes > 8388608 ||
+        r.totalBytes > HYBRID_MAX_PAYLOAD_BYTES ||
         (offset && r.totalBytes !== total)
       )
         throw Error("Capture changed");
@@ -395,6 +1291,6 @@ export class Viewport {
     )
       throw Error("Invalid PNG");
     const src = URL.createObjectURL(new Blob(chunks, { type: "image/png" }));
-    this.set({ picture: { captureId, width, height, src } });
+    this.set({ picture: { captureId, width, height, viewport: frozenViewport, src } });
   }
 }

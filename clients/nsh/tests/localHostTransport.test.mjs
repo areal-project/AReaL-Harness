@@ -10,16 +10,19 @@ ajv.addFormat("uuid", /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
 // Node 直接运行 NSH 的 TS 源码，只替换原生模块，保留真实握手、请求组装和序列化。
 const hooks = registerHooks({
   resolve(name, context, next) {
-    if (name === "areal-nsh-native" || name === "websocket") {
+    if (name === "areal-nsh-native" || name === "websocket" || name === "nsh") {
       const source =
-        "export class SessionBridge { sendReceipt() { return '{}'; } } export const connect = undefined";
+        "export class SessionBridge { static confirmSurfaceParent() { return true; } static releaseNativeParent() {} static async localSettings() { throw Error(this.failure); } sendReceipt() { return '{}'; } } export const connect = undefined, signal = value => () => value";
       return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
     }
-    return next(name.startsWith("../") ? name + ".ts" : name, context);
+    return next(name.startsWith(".") && !name.endsWith(".ts") ? name + ".ts" : name, context);
   },
 });
 const { createOrdinaryHostWsAdapter } = await import("../transports/localHostTransport");
 const { commands } = await import("../app-shell/commands");
+const { nativeGateway } = await import("../transports/nativeDesktop");
+const { terminalWindow } = await import("../transports/windowTerminal");
+const { SessionBridge } = await import("areal-nsh-native");
 hooks.deregister();
 
 const context = {
@@ -38,6 +41,7 @@ const hello = {
   scopes: ["observe", "submit", "approve", "manage"],
   methods: ["session.open", "shell.subscribe"],
   writeMethods: [
+    "attention.read",
     "session.create",
     "session.control",
     "turn.stop",
@@ -55,7 +59,7 @@ const hello = {
   ],
 };
 
-async function transport(t) {
+async function transport(t, ticket = {}, options, handshake = hello, replyError) {
   const frames = [];
   let deliver;
   const host = createOrdinaryHostWsAdapter(
@@ -65,6 +69,7 @@ async function transport(t) {
       hostId: hello.hostId,
       generation: hello.generation,
       principal: "test",
+      ...ticket,
       ticket: "a".repeat(64),
     }),
     async () => ({
@@ -78,12 +83,21 @@ async function transport(t) {
       async write(raw) {
         const frame = JSON.parse(raw);
         const { id, method, commandId } = frame;
-        if (hello.writeMethods.includes(method)) frames.push(frame);
+        if (commandId && hello.writeMethods.includes(method)) frames.push(frame);
+        const error = replyError?.(frame);
+        if (error) return deliver(JSON.stringify({ version: 1, id, error }));
         const result =
           method === "hello"
-            ? hello
+            ? handshake
             : method === "shell.subscribe"
               ? { ...connection, subscriptionId: "shell", snapshot: {} }
+              : method === "attention.read"
+                ? { ...context, ...frame.params, status: "pending", complete: true, kind: "approval",
+                    reviewToken: "a".repeat(64), effectiveArguments: {}, argumentsDigest: "a".repeat(64) }
+              : method === "project.models"
+                ? { projectId: context.projectId, gatewayGeneration: context.gatewayGeneration,
+                    models: [{ providerId: "p", modelId: "configured", available: true },
+                      { providerId: "p", modelId: "blocked", available: false, unavailableReason: "offline" }] }
               : method === "session.open"
                 ? {
                     ...connection,
@@ -91,12 +105,15 @@ async function transport(t) {
                     serviceGeneration: context.serviceGeneration,
                     threadId: "thread",
                     subscriptionId: "session",
+                    ...(handshake.negotiatedCapabilities.includes("persistedHistoryV1")
+                      ? { access: { kind: "persisted", snapshotId: "snapshot" } } : {}),
                     snapshot: { thread: { id: "thread" } },
                   }
-                : { commandId, admissionState: "accepted" };
+                : { commandId, method, admissionState: "accepted", submissionUnknown: false, threadId: "thread" };
         deliver(JSON.stringify({ version: 1, id, result }));
       },
     }),
+    options,
   );
   t.after(() => host.close());
   await host.subscribeShell(() => {});
@@ -138,7 +155,7 @@ test("live session mutations inherit the selected project generation", async (t)
   await actions.configure(0, { model: { providerId: "provider", modelId: "model" } });
   await actions.interrupt("turn");
   await actions.respond(
-    { turnId: "turn", interactionId: "question", argumentsDigest: "a".repeat(64) },
+    await actions.review({ turnId: "turn", interactionId: "question" }),
     "allowOnce",
   );
   await host.sendTurn({
@@ -172,4 +189,194 @@ test("sidebar mutations keep projectId in params without session context", async
   await host.command("library.command", { ...target, operation: "pinThread", pinned: true });
   checkFrame(frames[0], "manage.command");
   checkFrame(frames[1], "library.command");
+});
+
+test("local desktop distinguishes native settings, terminal grants and web surface readiness", async (t) => {
+  for (const bundled of [false, true]) {
+    const { host } = await transport(t, {
+      principal: "local-desktop",
+      localCapabilities: ["browserNativeV1",
+        ...(bundled ? ["nativeDesktopV2"] : [])],
+    }, undefined, { ...hello, writeMethods: [...hello.writeMethods, "manage.read", "desktop.command", "tasks.read"] });
+    const caps = host.authority().capabilities;
+    assert.equal(caps.canManageSurface, false);
+    assert.equal(caps.canReadNativeTasks, true);
+    assert.equal(caps.canManage, true);
+    assert.equal(caps.canTerminal, bundled);
+    assert.equal(caps.hostRestartRequired, false);
+    assert.doesNotMatch(caps.diagnostic ?? "", /workbench source/i);
+  }
+});
+
+test("an unresolved idle restart is observed without resending stop, then clears on attachable", async (t) => {
+  let pending, stops = 0, probes = 0;
+  const states = [];
+  const { host } = await transport(t, {
+    principal: "local-desktop", ownerKind: "standalone_or_nsh_owned", restartAvailable: true,
+  }, {
+    lifecycle: {
+      async restartHostWhenIdle() { stops++; return "unconfirmed"; },
+      async observeHostStop(generation) {
+        assert.equal(generation, context.gatewayGeneration);
+        return ["unsettled", "", "attachable"][probes++];
+      },
+    },
+    stopClock: {
+      setTimeout(fn) { pending = fn; return 1; },
+      clearTimeout() { pending = undefined; },
+    },
+  });
+  host.onHostStopState((state) => states.push(state));
+  assert.equal(await host.restartHostWhenIdle(), "unconfirmed");
+  for (let i = 0; i < 3; i++) {
+    const next = pending;
+    pending = undefined;
+    await next();
+    await Promise.resolve();
+    if (i === 0) assert.equal(await host.restartHostWhenIdle(), "unconfirmed");
+  }
+  assert.deepEqual(states, ["unsettled", "attachable"]);
+  assert.equal(stops, 1);
+  assert.equal(pending, undefined);
+});
+
+test("desktop surface grants respect shutdown", async (t) => {
+  for (const shutdownBlocked of [false, true]) {
+    const { host } = await transport(t, {
+      principal: "local-desktop", localCapabilities: ["nativeDesktopV2"], shutdownBlocked,
+    }, { lifecycle: { async observeHostStop() { return "unsettled"; } } }, {
+      ...hello,
+      methods: [...hello.methods, "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
+      writeMethods: [...hello.writeMethods, "desktop.command"],
+    });
+    assert.equal(host.authority().capabilities.canManageSurface, !shutdownBlocked);
+  }
+});
+
+test("a persisted catalog preserves availability without creating a live lease", async (t) => {
+  const { host } = await transport(t, {}, undefined, {
+    ...hello,
+    negotiatedCapabilities: [...hello.negotiatedCapabilities, "persistedHistoryV1"],
+    writeMethods: [...hello.writeMethods, "project.models"],
+  });
+  const { identity } = await host.openThread(context.projectId, "thread");
+  const catalog = await host.composerModels(context.projectId, identity.serviceGeneration);
+  assert.deepEqual(catalog.models.map(row => row.available), [true, false]);
+  assert.equal(catalog.features, undefined);
+  assert.equal(host.composerLive(identity), false);
+  await assert.rejects(host.composerModels(context.projectId, "foreign"), /Catalog changed|Stale project/);
+});
+
+for (const method of ["plugins.importArchive", "worktree.project.add", "resources.command"]) {
+  test(method + " settles only a confirmed rejection for the original command", async () => {
+    const commandId = crypto.randomUUID();
+    const calls = [];
+    const gateway = nativeGateway("generation", [method, "native.receipt"], async (name, params) => {
+      calls.push([name, params.commandId]);
+      throw Object.assign(Error("COMMAND_FAILED"), { rpcError: true, code: "COMMAND_FAILED" });
+    });
+    await assert.rejects(gateway.write(method, {}, commandId), {
+      commandId, rpcError: true, code: "COMMAND_FAILED", submissionUnknown: false,
+    });
+    assert.deepEqual(calls, [[method, commandId], ["native.receipt", commandId]]);
+  });
+}
+
+test("native writes retain uncertainty on missing, foreign or inconclusive receipts", async () => {
+  const method = "resources.command";
+  const commandId = crypto.randomUUID();
+  for (const failure of [null, { code: "TIMEOUT" }, { code: "COMMAND_FAILED", submissionUnknown: true },
+    { code: "COMMAND_FAILED", commandId: crypto.randomUUID() }]) {
+    const gateway = nativeGateway("generation", [method, "native.receipt"], async (name) => {
+      if (name === method) throw Object.assign(Error("COMMAND_FAILED"), { rpcError: true, code: "COMMAND_FAILED" });
+      if (!failure) return null;
+      throw Object.assign(Error(failure.code), { rpcError: true, ...failure });
+    });
+    await assert.rejects(gateway.write(method, {}, commandId), { commandId, submissionUnknown: true });
+  }
+});
+
+test("manual native receipt checks preserve uncertain outcomes and settle business errors", async (t) => {
+  let failure;
+  const { host } = await transport(t, { principal: "local-desktop", nativeParent: "parent" },
+    undefined, { ...hello, methods: [...hello.methods, "native.receipt"] },
+    frame => frame.method === "native.receipt" && failure);
+  const check = () => host.readNativeReceipt(crypto.randomUUID(), "resources.command", hello.connectionId);
+  for (failure of [{ code: "TIMEOUT" }, { code: "COMMAND_FAILED", submissionUnknown: true }])
+    assert.equal((await check()).status, "stillUnknown");
+  failure = { code: "TARGET_CHANGED" };
+  assert.equal((await check()).status, "rejected");
+});
+
+test("Unix settings preserve request identity on definite errors and keep transport loss unknown", async (t) => {
+  const { host } = await transport(t, { principal: "local-desktop" });
+  const requestId = crypto.randomUUID();
+  const write = () => host.localSettings("subscription.command", { requestId }, hello.connectionId);
+  for (const code of ["INVALID_PARAMS", "FORBIDDEN", "generationMismatch"]) {
+    SessionBridge.failure = code;
+    await assert.rejects(write(), { rpcError: true, code, submissionUnknown: false, commandId: requestId });
+  }
+  SessionBridge.failure = "Host response unavailable";
+  await assert.rejects(write(), e => e.submissionUnknown !== false);
+});
+
+function terminalFixture(stallWrite = false) {
+  const sockets = [];
+  const parent = {
+    hostId: "host", generation: "gen", websocketUrl: "ws://fixture", current: () => true,
+    async localCall(method, key) {
+      return method === "web.ticket" ? { ...parent, ticket: "ticket", origin: "areal-nsh://app" }
+        : { ...key, cleanupConfirmed: true };
+    },
+  };
+  const started = Promise.withResolvers();
+  const terminal = terminalWindow("project", parent, async () => {
+    let frame;
+    const socket = {
+      closed: false,
+      async close() { this.closed = true; },
+      async write(raw) { frame = JSON.parse(raw); },
+      async read() {
+        const { id, method, commandId } = frame;
+        if (method === "manage.read" || (stallWrite && method === "manage.command")) {
+          started.resolve();
+          return new Promise(() => {});
+        }
+        const result = method === "hello"
+          ? { ...parent, scopes: ["manage"], writeMethods: sockets.length === 1 ? [] : ["manage.command"] }
+          : { commandId, admissionState: "accepted", submissionUnknown: false, receipt: { ok: true } };
+        return JSON.stringify({ id, version: 1, result });
+      },
+    };
+    sockets.push(socket);
+    return socket;
+  });
+  return { terminal, sockets, started: started.promise, params: { projectId: "project", guiOwned: true, requestId: crypto.randomUUID() } };
+}
+
+test("terminal discards denied hello and settle interrupts a stalled output read", async () => {
+  const { terminal, sockets, started, params } = terminalFixture();
+  await assert.rejects(terminal.write(params), /denied/);
+  assert.equal(sockets[0].closed, true);
+  assert.deepEqual(await terminal.write(params), { ok: true });
+  assert.equal(sockets.length, 2);
+  const reading = assert.rejects(terminal.read(params));
+  await started;
+  const proof = await terminal.settle();
+  await reading;
+  assert.equal(proof.cleanupConfirmed, true);
+  assert.equal(sockets[1].closed, true);
+  assert.equal(sockets.length, 2);
+});
+
+test("settlement cannot turn a dispatched process start into a pre-dispatch failure", async () => {
+  const { terminal, sockets, started, params } = terminalFixture(true);
+  await assert.rejects(terminal.write(params), /denied/);
+  const writing = assert.rejects(terminal.write({ ...params, operation: "processStart" }),
+    error => error.notDispatched !== true);
+  await started;
+  await terminal.settle();
+  await writing;
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1].closed, true);
 });

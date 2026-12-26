@@ -88,7 +88,8 @@ if cores != [("0.11.0","registry+https://github.com/rust-lang/crates.io-index")]
     cargo build --locked --manifest-path verification/Cargo.toml
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
-    cp verification/target/debug/nsh-host-verification "$work/runner"
+    runner_dir="$(cargo metadata --locked --manifest-path verification/Cargo.toml --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+    cp "$runner_dir/debug/nsh-host-verification" "$work/runner"
     if [[ -n "${NSH_HELPER_IDENTITY:-}" ]]; then
       [[ "$NSH_HELPER_IDENTITY" =~ ^[0-9a-fA-F]{40}$ ]]
       codesign --force --timestamp=none --sign "$NSH_HELPER_IDENTITY" "$work/runner"

@@ -1,0 +1,572 @@
+import { expect, test } from "nsh/test";
+import { WindowFocusGuard } from "../shared/focusGuard";
+import {
+    InputQueue,
+    Output,
+    Session,
+    StartRejected,
+    reconcile,
+} from "../features/terminal/session";
+import { terminalOptions } from "../features/terminal/TerminalPane";
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+function fixture() {
+    let text = "";
+    const output = new Output("g", (s) => (text += s));
+    const feed = (bytes: number[], gap = false, closed = false) =>
+        output.accept({
+            dataBase64: btoa(String.fromCharCode(...bytes)),
+            gap,
+            truncated: false,
+            closed,
+            exitCode: null,
+            streamGeneration: "g",
+            seq: output.cursor.seq + 1,
+            byteCursor: output.cursor.byteCursor + bytes.length,
+        });
+    return { feed, text: () => text };
+}
+test("terminal streams split UTF-8 without composing keystrokes", () => {
+    expect(terminalOptions.sendComposing).toBe(false);
+    const f = fixture();
+    for (const b of new TextEncoder().encode("中文测试")) f.feed([b]);
+    f.feed([], false, true);
+    expect(f.text()).toBe("中文测试");
+});
+test("terminal discards pending bytes on gap and flushes at EOF", () => {
+    const f = fixture();
+    f.feed([0xe4, 0xb8]);
+    f.feed([65], true);
+    f.feed([0xe4], false, true);
+    expect(f.text()).toBe("\r\n[Output gap]\r\nA�");
+});
+test("terminal serializes writes and merges only adjacent resize events", async () => {
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const queue = new InputQueue(
+        async (value) => {
+            calls.push("cols" in value ? String(value.cols) : atob(value.dataBase64));
+            if (calls.length === 1) await gate;
+        },
+        () => {
+            throw Error("input failed");
+        },
+    );
+    const resize = (cols: number) => queue.resize({ cols, rows: 24 });
+    queue.write("一");
+    resize(10);
+    resize(20);
+    queue.write("b");
+    resize(30);
+    resize(40);
+    await delay(10);
+    expect(calls.length).toBe(1);
+    release();
+    await delay(10);
+    expect(calls.slice(1).join()).toBe("20,b");
+    await delay(55);
+    expect(calls.slice(1).join()).toBe("20,b,40");
+    resize(50);
+    queue.close();
+    queue.write("c");
+    await delay(70);
+    expect(calls.length).toBe(4);
+});
+test("terminal persists before dispatch and reconnect only checks original cleanup", async () => {
+    const target = { projectId: "p", threadId: "t" };
+    let pending: string | null = null;
+    const store = {
+        getItem: async () => pending,
+        setItem: async (_: string, id: string) => {
+            pending = id;
+        },
+        removeItem: async () => {
+            pending = null;
+        },
+    };
+    const calls: string[] = [];
+    let receipt: object = {};
+    const connect = () => ({
+        async call(op: string, params: string) {
+            const request = JSON.parse(params);
+            expect(request.requestId).toBe(pending);
+            calls.push(op);
+            if (op === "processStart") throw Error("lost reply");
+            return JSON.stringify(receipt);
+        },
+        close() {},
+    });
+    const session = new Session(
+        store,
+        "key",
+        target,
+        connect,
+        () => {},
+        () => {},
+    );
+    await session.start().catch(() => session.stop());
+    const original = await store.getItem();
+    expect(!!original).toBe(true);
+    for (receipt of [
+        {},
+        { confirmed: false, result: { closed: true } },
+        { confirmed: true, result: { closed: false } },
+    ]) {
+        expect(await reconcile(store, "key", target, connect)).toBe(false);
+        expect(await store.getItem()).toBe(original);
+    }
+    receipt = { confirmed: true, result: { closed: true } };
+    expect(await reconcile(store, "key", target, connect)).toBe(true);
+    expect(await store.getItem()).toBe(null);
+    expect(calls.join()).toBe(
+        "processStart,processSubmission,processSubmission,processSubmission,processSubmission",
+    );
+});
+
+test("terminal keeps a newer request when an old cleanup reply arrives late", async () => {
+    let pending = "old";
+    const store = {
+        getItem: async () => pending,
+        setItem: async () => {},
+        removeItem: async () => {
+            pending = "";
+        },
+    };
+    const connect = () => ({
+        async call() {
+            pending = "new";
+            return JSON.stringify({ confirmed: true, result: { closed: true } });
+        },
+        close() {},
+    });
+    expect(await reconcile(store, "race", { projectId: "p", threadId: "t" }, connect)).toBe(false);
+    expect(pending).toBe("new");
+});
+
+async function consume(push: boolean, gap: boolean, loseReply = false) {
+    const calls: string[] = [];
+    let text = "";
+    let done!: () => void;
+    const ended = new Promise<void>((resolve) => (done = resolve));
+    let seq = 0;
+    let byteCursor = 0;
+    const chunks = gap
+        ? [
+              [0xe4, 0xb8],
+              [0xad, 0xe4],
+              [0xb8, 0xad, 0xe6, 0x96, 0x87],
+          ]
+        : [[0xe4], [0xb8], [0xad]];
+    const session = new Session(
+        { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} },
+        "stream",
+        { projectId: "p", threadId: "t" },
+        () => ({
+            async call(operation: string, params: string) {
+                const p = JSON.parse(params);
+                calls.push(operation);
+                if (operation === "processStart")
+                    return JSON.stringify({ streamGeneration: "g", leaseId: "l" });
+                if (operation === "processTerminate") return '{"accepted":true}';
+                if (p.byteCursor !== byteCursor || p.seq !== seq || p.streamGeneration !== "g")
+                    throw Error("Watermark mismatch");
+                if (operation === "processSubscribe") {
+                    if (loseReply) throw Error("Lost response");
+                    return JSON.stringify({ accepted: push });
+                }
+                if (operation === "processAck") {
+                    if (!text.includes("[Output gap]") && gap) throw Error("Early ACK");
+                    return '{"accepted":true}';
+                }
+                const bytes = chunks[seq++];
+                const skipped = gap && seq === 2;
+                byteCursor += bytes.length + (skipped ? 90000 : 0);
+                return JSON.stringify({
+                    streamGeneration: "g",
+                    seq,
+                    byteCursor,
+                    gap: skipped,
+                    truncated: skipped,
+                    closed: seq === 3,
+                    exitCode: seq === 3 ? 7 : null,
+                    dataBase64: btoa(String.fromCharCode(...bytes)),
+                });
+            },
+            close() {},
+        }),
+        (s) => {
+            text += s;
+        },
+        () => done(),
+    );
+    await session.start();
+    await ended;
+    return { text, calls: calls.join() };
+}
+test("terminal hands the pull watermark to push and acknowledges decoded pages", async () => {
+    const result = await consume(true, false);
+    expect(result.calls).toBe(
+        "processStart,processRead,processSubscribe,nextOutput,processAck,nextOutput,processTerminate",
+    );
+    expect(result.text).toBe("中\r\n[Exit code 7]\r\n");
+});
+test("terminal resets incomplete UTF-8 on push overflow then decodes Chinese", async () => {
+    const result = await consume(true, true);
+    expect(result.text).toBe(
+        "\r\n[Output gap]\r\n\r\n[Output truncated]\r\n中文\r\n[Exit code 7]\r\n",
+    );
+});
+test("terminal falls back only on explicit lack of push capability", async () => {
+    const result = await consume(false, false);
+    expect(result.calls).toBe(
+        "processStart,processRead,processSubscribe,processRead,processRead,processTerminate",
+    );
+    expect(result.text).toBe("中\r\n[Exit code 7]\r\n");
+    const lost = await consume(true, false, true);
+    expect(lost.calls).toBe("processStart,processRead,processSubscribe,processTerminate");
+});
+
+test("terminal rejects duplicate, foreign and silently skipped output", () => {
+    const output = new Output("g", () => {});
+    const page = {
+        seq: 1,
+        byteCursor: 1,
+        streamGeneration: "g",
+        gap: false,
+        truncated: false,
+        closed: false,
+        exitCode: null,
+        dataBase64: btoa("a"),
+    };
+    output.accept(page);
+    for (const invalid of [
+        page,
+        { ...page, seq: 2, byteCursor: 3 },
+        { ...page, seq: 2, byteCursor: 1, gap: true },
+        { ...page, seq: 2, byteCursor: 2, streamGeneration: "other" },
+    ]) {
+        let rejected = false;
+        try {
+            output.accept(invalid);
+        } catch {
+            rejected = true;
+        }
+        expect(rejected).toBe(true);
+    }
+    expect(output.cursor.seq).toBe(1);
+});
+
+function pendingStart() {
+    let pending: string | null = null;
+    return {
+        getItem: async () => pending,
+        setItem: async (_: string, id: string) => {
+            pending = id;
+        },
+        removeItem: async () => {
+            pending = null;
+        },
+    };
+}
+
+test("terminal frees only a definitely unstarted request and explains why", async () => {
+    const store = pendingStart();
+    for (const reason of ["connect", "NOT_SENT", "FORBIDDEN", "COMMAND_FAILED"]) {
+        const session = new Session(
+            store,
+            "rejected",
+            { projectId: "p", threadId: "t" },
+            () => {
+                if (reason === "connect") throw Error("offline");
+                return {
+                    async call() {
+                        return JSON.stringify({ startRejected: reason });
+                    },
+                    close() {},
+                };
+            },
+            () => {},
+            () => {},
+        );
+        const error = await session.start().catch((e: Error) => e);
+        session.stop();
+        expect(await store.getItem()).toBe(null);
+        expect(error instanceof StartRejected && error.code).toBe(
+            reason === "connect" ? "NOT_SENT" : reason,
+        );
+        expect(error instanceof StartRejected && !!error.message).toBe(true);
+    }
+});
+
+test("terminal refuses ambiguous start responses even after remount", async () => {
+    const target = { projectId: "p", threadId: "t" };
+    for (const result of [
+        { startRejected: "SUBMISSION_UNKNOWN" },
+        { startRejected: "internalError" },
+        { startRejected: "COMMAND_FAILED", leaseId: "l" },
+    ]) {
+        const store = pendingStart();
+        const calls: string[] = [];
+        const connect = () => ({
+            async call(op: string) {
+                calls.push(op);
+                return JSON.stringify(op === "processStart" ? result : { confirmed: false });
+            },
+            close() {},
+        });
+        const create = () =>
+            new Session(
+                store,
+                "unknown",
+                target,
+                connect,
+                () => {},
+                () => {},
+            );
+        const first = create();
+        await first.start().catch(() => first.stop());
+        const original = await store.getItem();
+        expect(!!original).toBe(true);
+        expect(await reconcile(store, "unknown", target, connect)).toBe(false);
+        const second = create();
+        await second.start().catch(() => second.stop());
+        expect(await store.getItem()).toBe(original);
+        expect(calls.join()).toBe("processStart,processSubmission");
+    }
+});
+
+test("terminal only clears a structured retry when dispatch was never possible", async () => {
+    for (const [response, shouldClear] of [
+        [
+            {
+                startRejected: "NOT_SENT",
+                enteredPossibleDispatchZone: false,
+                stage: "connect",
+                code: "NOT_SENT",
+            },
+            true,
+        ],
+        [
+            {
+                startRejected: "NOT_SENT",
+                enteredPossibleDispatchZone: true,
+                stage: "processStart",
+                code: "NOT_SENT",
+            },
+            false,
+        ],
+        [
+            {
+                startRejected: "SUBMISSION_UNKNOWN",
+                enteredPossibleDispatchZone: true,
+                stage: "processStart",
+                code: "SUBMISSION_UNKNOWN",
+                hostSubcode: "TRANSPORT_LOST_AFTER_DISPATCH",
+            },
+            false,
+        ],
+    ] as const) {
+        const store = pendingStart();
+        const session = new Session(
+            store,
+            "structured",
+            { projectId: "p", threadId: "t" },
+            () => ({
+                async call() {
+                    return JSON.stringify(response);
+                },
+                close() {},
+            }),
+            () => {},
+            () => {},
+        );
+        const error = await session.start().catch((e: Error) => e);
+        session.stop();
+        expect(error instanceof StartRejected).toBe(true);
+        if (shouldClear) expect(await store.getItem()).toBe(null);
+        else expect(await store.getItem()).not.toBe(null);
+    }
+});
+
+test("terminal waits for Core cleanup after terminate and checks only the original start", async () => {
+    const store = pendingStart();
+    const target = { projectId: "p", threadId: "t" };
+    const calls: string[] = [];
+    let checks = 0;
+    let closeCount = 0;
+    const connect = () => ({
+        async call(op: string, raw: string) {
+            expect(JSON.parse(raw).requestId).toBe(await store.getItem());
+            calls.push(op);
+            if (op === "processStart") return '{"leaseId":"l","streamGeneration":"g"}';
+            if (op === "processRead")
+                return '{"streamGeneration":"g","seq":1,"byteCursor":0,"closed":true,"dataBase64":"","exitCode":0}';
+            if (op === "processTerminate") return '{"accepted":true}';
+            return JSON.stringify({ confirmed: true, result: { closed: ++checks === 3 } });
+        },
+        close() {
+            closeCount++;
+        },
+    });
+    let finish!: (value: boolean | PromiseLike<boolean>) => void;
+    const settled = new Promise<boolean>((resolve) => (finish = resolve));
+    const session = new Session(
+        store,
+        "async",
+        target,
+        connect,
+        () => {},
+        (id) => {
+            finish(reconcile(store, "async", target, connect, undefined, id));
+        },
+    );
+    await session.start();
+    expect(await settled).toBe(true);
+    expect(await store.getItem()).toBe(null);
+    expect(closeCount).toBe(2);
+    expect(calls.join()).toBe(
+        "processStart,processRead,processTerminate,processSubmission,processSubmission,processSubmission",
+    );
+});
+
+test("terminal disposal cancels scheduled and in-flight cleanup without reconnecting", async () => {
+    const store = pendingStart();
+    await store.setItem("dispose", "original");
+    for (const phase of ["before", "during", "backoff"]) {
+        const lifetime = new AbortController();
+        let attempts = 0;
+        let closes = 0;
+        const connect = () => ({
+            async call() {
+                attempts++;
+                setTimeout(() => lifetime.abort(), 5);
+                if (phase === "during") return new Promise<string>(() => {});
+                return '{"confirmed":false}';
+            },
+            close() {
+                closes++;
+            },
+        });
+        if (phase === "before") lifetime.abort();
+        const check = reconcile(
+            store,
+            "dispose",
+            { projectId: "p", threadId: "t" },
+            connect,
+            lifetime.signal,
+            "original",
+        );
+        expect(await check).toBe(false);
+        expect(attempts).toBe(phase === "before" ? 0 : 1);
+        expect(closes).toBe(attempts);
+        expect(await store.getItem()).toBe("original");
+    }
+});
+
+test("terminal bounded retries leave unresolved cleanup pending", async () => {
+    const store = pendingStart();
+    await store.setItem("timeout", "original");
+    let count = 0;
+    const connect = () => ({
+        async call() {
+            count++;
+            return '{"confirmed":false,"result":{"closed":true}}';
+        },
+        close() {},
+    });
+    const target = { projectId: "p", threadId: "t" };
+    expect(await reconcile(store, "timeout", target, connect, undefined, "original")).toBe(false);
+    expect(count).toBe(6);
+    expect(await store.getItem()).toBe("original");
+});
+
+test("terminal focus respects responder, IME and thread changes while starting", () => {
+    const guard = new WindowFocusGuard("main", {
+        keyWindowId: () => "main",
+        isAppActive: () => true,
+    });
+    guard.setActiveThread("t");
+    const token = guard.captureToken();
+    let focused = 0;
+    const restore = () => guard.restoreIfSafe(token, () => focused++, "terminal");
+    for (const area of ["find", "composer", "palette", "side"] as const) {
+        guard.setFirstResponder(area);
+        restore();
+    }
+    guard.setFirstResponder("other");
+    guard.setComposing(true);
+    restore();
+    expect(focused).toBe(0);
+    guard.setComposing(false);
+    restore();
+    guard.setActiveThread("next");
+    restore();
+    expect(focused).toBe(1);
+});
+
+test("attach stage code survives the bridge without clearing ambiguous starts", async () => {
+    for (const [stage, code] of [
+        ["connect", "SOCKET_UNAVAILABLE"],
+        ["hello", "IDENTITY_MISMATCH"],
+        ["capability", "LOCAL_TERMINAL_UNAVAILABLE"],
+        ["attach", "ATTACH_FAILED"],
+        ["secret", "ATTACH_FAILED"],
+    ]) {
+        const store = pendingStart();
+        const session = new Session(
+            store,
+            "rejected",
+            { projectId: "p", threadId: "t" },
+            () => ({
+                async call() {
+                    return JSON.stringify({ startRejected: "NOT_SENT", stage, code });
+                },
+                close() {},
+            }),
+            () => {},
+            () => {},
+        );
+        const error = await session.start().catch((e) => String(e.message));
+        expect(String(error).includes(`${stage}/${code}`)).toBe(stage !== "secret");
+        expect((await store.getItem()) === null).toBe(stage !== "secret");
+        session.stop();
+    }
+});
+
+test("terminal accepts older Host preflight and all settled codes, and rejects untrusted metadata", async () => {
+    for (const [stage, code] of [
+        ["connect", "SOCKET_UNAVAILABLE"], ["hello", "HELLO_FAILED"],
+        ["hello", "IDENTITY_MISMATCH"], ["capability", "LOCAL_TERMINAL_UNAVAILABLE"],
+        ["attach", "ATTACH_FAILED"],
+    ]) {
+        const result = await rejectedStart({ startRejected: "NOT_SENT", stage, code });
+        expect(result.error.code).toBe("NOT_SENT");
+        expect(result.error.enteredPossibleDispatchZone).toBe(false);
+        expect(result.pending).toBe(null);
+    }
+    for (const code of ["FORBIDDEN", "INVALID_PARAMS", "CORE_INCOMPATIBLE", "CAPACITY_EXCEEDED", "RESOURCE_UNAVAILABLE", "COMMAND_FAILED"]) {
+        for (const value of [{ startRejected: code }, { startRejected: code, stage: "processStart", enteredPossibleDispatchZone: true, code }]) {
+            const result = await rejectedStart(value);
+            expect(result.pending).toBe(null);
+            expect(result.error.code).toBe(code);
+            expect(result.error.enteredPossibleDispatchZone).toBe(true);
+        }
+    }
+    for (const extra of [{ hostSubcode: "/private/secret" }, { hostSubcode: "INVALID_TERMINAL_ARGS" }, { stage: "secret" }, { code: "NOT_SENT" }, { env: "secret" }]) {
+        const result = await rejectedStart({ startRejected: "COMMAND_FAILED", stage: "processStart", code: "COMMAND_FAILED", enteredPossibleDispatchZone: true, ...extra });
+        expect(result.error.message.includes("secret")).toBe(false);
+        expect(result.error.code).toBe("SUBMISSION_UNKNOWN");
+        expect(result.pending).not.toBe(null);
+    }
+});
+
+async function rejectedStart(value: object) {
+    const store = pendingStart();
+    const session = new Session(store, "rejected", { projectId: "p", threadId: "t" },
+        () => ({ async call() { return JSON.stringify(value); }, close() {} }), () => {}, () => {});
+    const error = await session.start().catch((e: Error) => e);
+    session.stop();
+    if (!(error instanceof StartRejected)) throw Error("expected start rejection");
+    return { error, pending: await store.getItem() };
+}

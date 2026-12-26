@@ -1,14 +1,113 @@
+import { composerSuggestions } from "./composer/suggestions";
+import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
 import { SessionControls } from "./SessionControls";
-import { Transcript } from "./Transcript";
+import {
+  ComposerEffortPopoverPanel,
+  ComposerEffortTrigger,
+  ComposerModeChips,
+  ComposerModeMenuPanel,
+  ComposerModeMenuTrigger,
+  composerSubmitKeys,
+  ComposerModelPopoverPanel,
+  ComposerModelTrigger,
+  ComposerPermissionPanel,
+  ComposerPermissionTrigger,
+  ContextMeterPopoverPanel,
+  ContextMeterTrigger,
+  PlanApprovalBar,
+  type CatalogLoadState,
+  type UsageViewState,
+} from "./ComposerControls";
+import { ComposerCandidateMenu, ComposerChipStrip } from "./ComposerTriggerMenu";
+import { ComposerQueueBar } from "./ComposerQueueBar";
+import {
+  expand,
+  isPlan,
+  loadCatalog,
+  modelGroups,
+  missingAttachments,
+  paste,
+  displayedPermission,
+  permissionMenu,
+  triggerAt,
+  type Candidate,
+  type Catalog,
+  type Effort,
+  type ModelOption,
+  type Project,
+} from "./composer/catalog";
+import {
+  Composer,
+  History,
+  Preferences,
+  Submissions,
+  scopeKey,
+  type SubmissionEvent,
+  enterAction,
+  promptHistory,
+  type Config,
+  type Edit,
+} from "./composer/controller";
+import {
+  MAX_ATTACHMENTS,
+  canApprovePlan,
+  catalogSupportsGoals,
+  MAX_ATTACHMENT_BYTES,
+  pastedImageToUpload,
+  composeFinalMessageText,
+  computeModeRestrictions,
+  createPastedBlockId,
+  detectMiddlePaste,
+  replaceTriggerRange,
+  type PastedBlock,
+  type SelectedReferenceChip,
+} from "./composer/uiHelpers";
+import {
+  createAdvancedChat,
+  type AdvancedSnapshot,
+  type AdvancedTranscript,
+} from "./advancedController";
+import type { Selection, TranscriptAnchor } from "./advancedProjection";
+import { ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
+import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
+import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar";
+import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
+import { TurnNavigationRail } from "./TurnNavigationRail";
 import { RichComposer } from "./RichComposer";
+import {
+  COMPOSER_CLUSTER_GAPS,
+  composerCardStyle,
+  createActionHysteresis,
+} from "./composerLook";
+import { useLayerEntry } from "../../ui-kit/layerStack";
+import type { ClipboardWriter } from "./copy";
 import type { Anchor } from "./rows";
-import type { Attachment, Upload } from "./types";
-import { Send } from "nsh-icon-lucide";
-import { computed, effect, type InputRef, Text, View, cleanup, colorScheme, signal } from "nsh";
-import { Input } from "nsh/base";
-import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
-import { surfacePalette, tokens } from "../../ui-kit/tokens";
+import type { Attachment, Permission, ShellHostAdapter, Upload } from "./types";
+import type { FirstResponderKind, FocusRequest, WindowFocusGuard } from "../../shared/focusGuard";
+import { Icon } from "nsh-icon";
+import { ArrowUp, Send, Square, X } from "nsh-icon-lucide";
+import { batch, computed, effect, type InputRef, Text, View, type ViewRef, cleanup, colorScheme, signal } from "nsh";
+import { windowState } from "nsh/desktop";
+import { Button as BaseButton, Input } from "nsh/base";
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Tooltip,
+} from "nsh-longbridge";
+import { SurfaceButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
+import {
+  BREAKPOINTS,
+  calmNoticeColors,
+  composerSurfaceColors,
+  iconClassFor,
+  transcriptHorizontalPadding,
+} from "../../ui-kit/design";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import {
   buildStreamingChunks64KiB,
   buildSyntheticTurns,
@@ -19,24 +118,83 @@ import type {
   ChatHostAdapter,
   ReadingSnapshot,
   SessionCapabilities,
+  ThreadDraftMutation,
   ThreadPersistenceStore,
 } from "./types";
 import { ExistingThreadWorkflow } from "./workflows";
 
+export type ChatComposerHandle = {
+  setDraft: (text: string) => void;
+  pasteText: (text: string) => void;
+  selectText: (selection: Selection) => void;
+  send: () => void;
+  checkReceipt: () => void;
+  draftRevision: () => number;
+  sending: () => boolean;
+};
+
 export type ChatFeatureProps = {
   adapter: ChatHostAdapter;
+  /** 可选完整宿主适配器，供 Stage A Composer 控制器（模型目录/用量/队列/斜杠/旁聊）使用。 */
+  host?: ShellHostAdapter;
+  projectAlias?: Project["alias"];
+  workbenchSourceId?: string;
+  projectThreads?: { threadId: string; title: string }[];
+  modelsCatalogRevision?: () => number;
+  onOpenModelsSettings?: () => void;
+  onOpenSideThread?: (info: { requestId: string; threadId: string }) => void;
+  onOpenForkThread?: (handoff: {
+    projectId: string;
+    sourceThreadId: string;
+    threadId: string;
+    requestId: string;
+  }) => void;
+  onAskInSideChat?: (
+    quote: NonNullable<ReturnType<ReturnType<typeof createAdvancedChat>["takeQuote"]>>,
+  ) => void;
+  initialComposerOverlay?: "none" | "model" | "effort" | "permission" | "context" | "mode";
+  initialBusyMode?: "queue" | "steer";
   projectId: string;
   threadId: string;
   capabilities: SessionCapabilities;
   demo?: boolean;
   richEditorProbe?: boolean;
   findOpen?: boolean;
+  onFindOpen?: () => void;
   onFindClose?: () => void;
   findStepSignal?: { seq: number; direction: "next" | "prev" };
   focusComposerSignal?: number;
+  focusComposerRequest?: FocusRequest;
+  focusGuard?: WindowFocusGuard;
+  onComposingChange?: (composing: boolean, owner?: FirstResponderKind) => void;
+  onFocusAreaChange?: (area: FirstResponderKind) => void;
+  clipboardWriter?: ClipboardWriter;
   onAnchorChange?: (anchor: Anchor) => void;
   restoreAnchor?: (Anchor & { threadId: string }) | null;
   initialDraft?: string;
+  onBrowserActivationReady?: (activate: () => Promise<boolean>) => void;
+  onComposerObserver?: (handle: ChatComposerHandle | null) => void;
+  /** 当本次会话打开完成或失败时回报实际权威三元组，供外层结算点击回跳回执。 */
+  onSessionOpened?: (result: {
+    ok: boolean;
+    projectId: string;
+    threadId: string;
+    serviceGeneration?: string;
+    subscriptionId?: string;
+    connectionId?: string;
+    gatewayGeneration?: string;
+    error?: string;
+  }) => void;
+  /** 当当前 ChatFeature 实例卸载释放时回调，用于立即作废绑定于该实例的已打开会话身份缓存。 */
+  onDispose?: () => void;
+  /** 仅在实际对原生输入框执行 input.focus() 时回报。 */
+  onComposerFocusApplied?: (applied: boolean) => void;
+  /** 仅在原生输入框真实收到 AppKit onFocus / onBlur 事件时回报。 */
+  onComposerFocusState?: (state: {
+    focused: boolean;
+    projectId: string;
+    threadId: string;
+  }) => void;
   store?: ThreadPersistenceStore;
   onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
 };
@@ -54,16 +212,115 @@ export function ChatFeature(props: ChatFeatureProps) {
     props.store,
   );
   const composer = new ComposerController(
-    props.initialDraft ?? (props.demo ? "Hello from NSH Stage 1" : ""),
+    props.initialDraft ?? (props.demo ? tr("Hello from NSH Stage 1") : ""),
   );
   const snapshot = signal<ReadingSnapshot>(workflow.readSnapshot());
   const composerState = signal(composer.snapshot());
   const error = signal("");
   let input: InputRef | undefined;
+  let lastConsumedFocusId = 0;
   effect(() => {
-    if (props.focusComposerSignal) input?.focus();
+    const request = props.focusComposerRequest;
+    // 过渡：到 0.2.0 删。兼容旧版回焦信号，统一调用方迁移后移除。
+    const legacySignal = props.focusComposerSignal ?? 0;
+    const requestId = request?.id ?? legacySignal;
+    if (!requestId || requestId <= lastConsumedFocusId) return;
+    // 每个回焦请求仅消费一次，防止窗口缩放、失焦重焦或重渲染时再次把焦点从 Find 抢回输入框。
+    lastConsumedFocusId = requestId;
+    if (composer.snapshot().isComposing) {
+      props.onComposerFocusApplied?.(false);
+      return;
+    }
+    const applyFocus = () => {
+      if (!input) {
+        props.onComposerFocusApplied?.(false);
+        return;
+      }
+      input.focus();
+      props.onComposerFocusApplied?.(true);
+    };
+    if (props.focusGuard && request) {
+      const outcome = props.focusGuard.restoreIfSafe(
+        request.token,
+        applyFocus,
+        request.targetResponder ?? "composer",
+      );
+      if (!outcome.allowed) props.onComposerFocusApplied?.(false);
+    } else {
+      applyFocus();
+    }
   });
   const attachments = signal<Attachment[]>([]);
+  const pendingUploads = signal<Upload[]>([]);
+  const fileCount = () => attachments().length + pendingUploads().length;
+  const pastedBlocks = signal<PastedBlock[]>([]);
+  const chips = signal<SelectedReferenceChip[]>([]);
+  const cursorPos = signal(composer.snapshot().draft.length);
+  const dismissedTrigger = signal<string | null>(null);
+  const suggestionOwner = signal<ReturnType<ExistingThreadWorkflow["sessionIdentity"]>>(undefined);
+  // Stage A 控制器状态（普通 TS 实例，变更均经 signal 发布）
+  const shellHost: ShellHostAdapter | undefined =
+    props.host ??
+    ((props.adapter as ShellHostAdapter).composerModels
+      ? (props.adapter as ShellHostAdapter)
+      : undefined);
+  const prefs = new Preferences();
+  const catalogState = signal<CatalogLoadState>({ kind: "idle" });
+  const inspectedConfig = signal<Config | null>(null);
+  const usageState = signal<UsageViewState>({ kind: "idle" });
+  const submissionPending = signal<Composer["submissions"]["pending"]>(undefined);
+  const sidePending = signal<Composer["pendingSide"]>(undefined);
+  const compactPending = signal<Composer["pendingCompact"]>(undefined);
+  const checkingSubmission = signal(false);
+  const recoveringSide = signal(false);
+  const checkingCompact = signal(false);
+  const goalMode = signal(false);
+  const sendShortcut = signal<"enter" | "modifier">("enter");
+  const busyMode = signal<"queue" | "steer">(props.initialBusyMode ?? "queue");
+  const openOverlay = signal<"none" | "model" | "effort" | "permission" | "context" | "mode">(
+    props.initialComposerOverlay ?? "none",
+  );
+  const composerFocused = signal(false);
+
+  // 将输入区所有弹出浮层（model / effort / permission / context / mode）接入全局无头 layerStack，
+  // 保障 ESC LIFO 关闭与关闭后焦点自动回落到输入框。
+  useLayerEntry({
+    id: `composer.overlay.${props.projectId}.${props.threadId}`,
+    kind: "popover",
+    open: () => openOverlay() !== "none",
+    onDismiss: () => openOverlay.set("none"),
+    restoreFocus: () => input?.focus(),
+  });
+  // 整张输入卡是弹层的安全边界，底栏按钮的位置会随行数与换行变化。
+  const cardWidth = signal(0);
+  const cardAnchor = signal<ViewRef | undefined>(undefined);
+  const bindCard = (node: ViewRef | undefined) => {
+    queueMicrotask(() => {
+      if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
+    });
+  };
+  const infoNotice = signal("");
+  const composerReady = signal(false);
+  let stageAComposer: Composer | null = null;
+  let boundOwner: ReturnType<ExistingThreadWorkflow["sessionIdentity"]> = undefined;
+  let unsubscribeSubmissions: (() => void) | undefined;
+  let advancedChat: ReturnType<typeof createAdvancedChat> | null = null;
+  let unsubscribeAdvanced: (() => void) | undefined;
+  let loadedInheritedSnapshotId = "";
+  let lastMergedHistoryId = "";
+  let jumpSeq = 0;
+  const advancedSnapshot = signal<AdvancedSnapshot | undefined>(undefined);
+  const rowAnchors = signal<TranscriptAnchor[]>([]);
+  const quoteFeedback = signal<string | undefined>(undefined);
+  const lastSelection = signal<Selection | null>(null);
+  const inspectedTurnId = signal<string | null>(null);
+  const jumpRequest = signal<{ seq: number; row: number } | null>(null);
+  let catalogRequest = 0;
+  let activatingPanel: "model" | "context" | undefined;
+  let historyTurnCount = -1;
+  let promptHist = new History([]);
+
+  let localMutationSeq = 0;
   const picking = signal(false),
     configuring = signal(false);
   const sending = signal(false);
@@ -71,6 +328,276 @@ export function ChatFeature(props: ChatFeatureProps) {
     turnCount: 0,
     streaming: false,
   });
+
+  const currentCatalog = (): Catalog | null => {
+    const s = catalogState();
+    return s.kind === "ready" ? s.catalog : null;
+  };
+
+  const providerName = (id: string) =>
+    currentCatalog()?.models.find(m => m.providerId === id && m.providerName?.trim())?.providerName;
+
+  const effectiveConfig = (): Config | undefined => {
+    const projected = snapshot().desktop?.configuration as Config | undefined;
+    const inspected = inspectedConfig();
+    if (inspected && projected) {
+      if (inspected.revision > projected.revision) return inspected;
+      if (inspected.revision === projected.revision) {
+        return {
+          ...projected,
+          contextWindow: inspected.contextWindow ?? projected.contextWindow,
+          parameters: inspected.parameters ?? projected.parameters,
+          permissions: inspected.permissions ?? projected.permissions,
+          profile: inspected.profile ?? projected.profile,
+          options: { ...projected.options, ...inspected.options },
+        };
+      }
+      return projected;
+    }
+    return inspected ?? projected;
+  };
+
+  const syncSubmissionPending = () => {
+    submissionPending.set(stageAComposer?.submissions.pending);
+    sidePending.set(stageAComposer?.pendingSide);
+    compactPending.set(stageAComposer?.pendingCompact);
+  };
+
+  const refreshCatalog = async () => {
+    const owner = boundOwner;
+    if (disposed || !shellHost?.composerModels || !owner) return;
+    const request = ++catalogRequest;
+    catalogState.set({ kind: "loading" });
+    try {
+      const cat = await loadCatalog(shellHost, {
+        projectId: owner.projectId,
+        serviceGeneration: owner.serviceGeneration,
+        alias: props.projectAlias,
+      });
+      if (disposed || boundOwner !== owner || request !== catalogRequest) return;
+      catalogState.set({ kind: "ready", catalog: cat });
+    } catch (e) {
+      if (!disposed && boundOwner === owner && request === catalogRequest) {
+        catalogState.set({
+          kind: "error",
+          message: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+  };
+
+  let lastModelsCatalogRev = props.modelsCatalogRevision?.() ?? 0;
+  effect(() => {
+    const rev = props.modelsCatalogRevision?.() ?? 0;
+    if (rev !== lastModelsCatalogRev) {
+      lastModelsCatalogRev = rev;
+      queueMicrotask(() => {
+        void refreshCatalog();
+      });
+    }
+  });
+
+  const applyInspectedConfig = (ctrl: Composer, config: Config) => {
+    if (disposed || stageAComposer !== ctrl) return;
+    // 首次检查可晚于用户切换模型的回执，不能把已确认的配置和用量退回旧版本。
+    if (config.revision < (effectiveConfig()?.revision ?? -1)) return;
+    inspectedConfig.set(config);
+    void refreshUsage(false);
+  };
+
+  const refreshInspect = async () => {
+    const ctrl = stageAComposer;
+    if (disposed || !ctrl || !shellHost?.workbenchRead || !shellHost.composerLive?.(ctrl.owner)) return;
+    try {
+      const res = await ctrl.inspect();
+      applyInspectedConfig(ctrl, res.configuration);
+    } catch (e) {
+      if (!disposed && stageAComposer === ctrl && shellHost.composerLive?.(ctrl.owner)) {
+        error.set(e instanceof Error ? e.message : String(e));
+      }
+    }
+  };
+
+  let usageRequest = 0;
+  let usageBasis = "";
+  const invalidateUsage = () => {
+    usageRequest++;
+    usageBasis = "";
+    stageAComposer?.usage.invalidate();
+    usageState.set({ kind: "idle" });
+  };
+  const refreshUsage = async (force = true) => {
+    const ctrl = stageAComposer;
+    const snap = snapshot();
+    const cfg = effectiveConfig();
+    if (disposed || !ctrl || !shellHost?.workbenchRead || !shellHost.composerLive?.(ctrl.owner)) return;
+    if (snap.freshness !== "fresh" || snap.threadId !== boundOwner?.threadId ||
+        cfg?.revision === undefined) {
+      if (usageBasis) invalidateUsage();
+      return;
+    }
+    // 只在已结束的轮次或配置变化时重读，流式文本增量不触发请求。
+    const last = snap.turns.findLast(turn => turn.status !== "inProgress");
+    const windowTokens = cfg.contextWindow?.windowTokens ?? cfg.parameters?.contextWindowTokens ?? undefined;
+    const basis = JSON.stringify([
+      cfg.revision, cfg.model?.providerId, cfg.model?.modelId, last?.id, last?.status, windowTokens,
+      last?.usage?.inputTokens, last?.usage?.outputTokens,
+    ]);
+    if (!force && basis === usageBasis) return;
+    usageBasis = basis;
+    const request = ++usageRequest;
+    usageState.set({ kind: "loading" });
+    const next = await ctrl.readUsage(cfg.revision, last, windowTokens);
+    if (!disposed && stageAComposer === ctrl && request === usageRequest &&
+        workflow.sessionIdentity() === boundOwner) {
+      usageState.set(next);
+    }
+  };
+
+  const buildAdvancedTranscript = (): AdvancedTranscript => {
+    const snap = snapshot();
+    const cfg = effectiveConfig() ?? { revision: -1 };
+    const inherited = advancedChat?.snapshot().history?.turns ?? [];
+    const turns = inherited.length ? [...inherited, ...snap.turns] : snap.turns;
+    return {
+      turns,
+      rows: rowAnchors(),
+      configuration: {
+        revision: cfg.revision,
+        readOnly: cfg.readOnly,
+        model: cfg.model ?? undefined,
+        profile: cfg.profile ? { readOnly: cfg.profile.readOnly } : undefined,
+        permissions: cfg.permissions
+          ? { fullAccessAvailable: cfg.permissions.fullAccessAvailable }
+          : undefined,
+        parameters: cfg.parameters,
+        options: cfg.options
+          ? {
+              permissionPreset:
+                cfg.options.permissionPreset === "ask" ||
+                cfg.options.permissionPreset === "autoReview" ||
+                cfg.options.permissionPreset === "fullAccess"
+                  ? cfg.options.permissionPreset
+                  : undefined,
+              readOnly: cfg.options.readOnly,
+              appendInstructions: cfg.options.appendInstructions ?? undefined,
+            }
+          : undefined,
+      },
+      queue: snap.desktop?.queue,
+      writable: snap.writable !== false && props.capabilities.canSend,
+      archived: snap.desktop?.archived,
+      parentThreadId: snap.parentThreadId,
+      activeGoal: Boolean(snap.goals?.goal),
+      source: snap.source,
+      conversationKind: snap.conversation?.kind,
+      busy: Boolean(sending() || configuring()),
+      pending: Boolean(
+        snap.pendingUnknownCount > 0 ||
+          submissionPending() ||
+          sidePending() ||
+          compactPending(),
+      ),
+    };
+  };
+
+  const syncAdvancedSnapshot = () => {
+    if (disposed || !advancedChat) return;
+    const next = advancedChat.snapshot();
+    const historyId = next.history?.snapshotId ?? "";
+    if (historyId && historyId !== lastMergedHistoryId) {
+      lastMergedHistoryId = historyId;
+      advancedChat.update(buildAdvancedTranscript());
+      return;
+    }
+    advancedSnapshot.set(next);
+    if (next.handoff) {
+      const handoff = advancedChat.takeHandoff();
+      if (handoff) {
+        props.onOpenForkThread?.(handoff);
+        infoNotice.set(tr("Forked into a new conversation thread."));
+      }
+    }
+  };
+
+  let initialCatalog: Promise<void> | undefined;
+  const bindStageAComposer = () => {
+    const owner = workflow.sessionIdentity();
+    const auth = shellHost?.authority?.();
+    if (!owner || !shellHost || !auth) return;
+    if (boundOwner === owner && stageAComposer) {
+      syncSubmissionPending();
+      return;
+    }
+    // 切换/重建订阅时使旧 Reader 失效，并保留原始 owner 对象引用。
+    unsubscribeSubmissions?.();
+    unsubscribeSubmissions = undefined;
+    unsubscribeAdvanced?.();
+    unsubscribeAdvanced = undefined;
+    advancedChat?.dispose();
+    advancedChat = null;
+    loadedInheritedSnapshotId = "";
+    lastMergedHistoryId = "";
+    if (boundOwner && openOverlay() !== activatingPanel) openOverlay.set("none");
+    boundOwner = owner;
+    stageAComposer = new Composer(shellHost, owner, props.projectAlias, props.store);
+    unsubscribeSubmissions = stageAComposer.submissions.subscribe(onSubmission);
+    // 严禁浅拷贝 owner.identity；传入 host.authority()、alias 与原始 identity 引用。
+    const chatOwner = {
+      identity: owner,
+      hostId: auth.hostId,
+      principal: auth.principal,
+      // CLI 项目无 GUI 别名。反馈和轨迹仍要求已登记的来源，项目保持原 ID。
+      alias: props.projectAlias ?? { sourceId: props.workbenchSourceId ?? "local", projectId: owner.projectId },
+    };
+    advancedChat = createAdvancedChat(shellHost, chatOwner, buildAdvancedTranscript());
+    unsubscribeAdvanced = advancedChat.subscribe(syncAdvancedSnapshot);
+    // 原子提交会话绑定态与工具栏就绪标记，避免历史与上下文计量器分帧出现。
+    batch(() => {
+      invalidateUsage();
+      inspectedConfig.set(null);
+      suggestionOwner.set(owner);
+      syncAdvancedSnapshot();
+      composerReady.set(true);
+      syncSubmissionPending();
+    });
+    void advancedChat.readAvailability();
+    initialCatalog = refreshCatalog();
+    void refreshInspect();
+  };
+
+  effect(() => {
+    const snap = snapshot();
+    rowAnchors();
+    sending();
+    configuring();
+    effectiveConfig();
+    if (!advancedChat || disposed) return;
+    advancedChat.update(buildAdvancedTranscript());
+    const seedId =
+      snap.conversation?.kind === "fork"
+        ? snap.conversation.historySeed?.snapshotId
+        : undefined;
+    if (seedId && seedId !== loadedInheritedSnapshotId) {
+      loadedInheritedSnapshotId = seedId;
+      void advancedChat.readInherited(seedId);
+    }
+  });
+
+  cleanup(prefs.watchSendShortcut(
+    (value) => sendShortcut.set(value),
+    (e) => error.set(e instanceof Error ? e.message : String(e)),
+  ));
+  if (!props.initialBusyMode) {
+    void prefs
+      .load("busy")
+      .then((v) => {
+        if (!disposed) busyMode.set(v);
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      });
+  }
   // 仅在流式开关切换时触发按钮挂载/卸载，避免每 16ms 进度更新重建 composer.stop 导致按压事件落到已销毁节点。
   const streaming = computed(() => benchmark().streaming);
   let streamTimer: ReturnType<typeof setInterval> | undefined;
@@ -90,6 +617,8 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const syncSnapshot = (next: ReadingSnapshot) => {
     snapshot.set(next);
+    if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
+    void refreshUsage(false);
     const prev = benchmark();
     if (prev.turnCount !== next.turns.length) {
       publishBenchmark({ ...prev, turnCount: next.turns.length });
@@ -102,30 +631,240 @@ export function ChatFeature(props: ChatFeatureProps) {
         text,
         revision: workflow.currentDraftRevision(),
         attachments: attachments(),
+        pastedBlocks: pastedBlocks(),
       }),
-    ).catch(() => error.set("Could not save draft"));
+    ).catch(() => error.set(tr("Could not save draft")));
+  };
+
+  /**
+   * 统一将草稿变更提交到按线程串行化的 `store.mutateDraft`（若存在）：
+   * - 同步推进本地 `workflow.noteDraftEdited()`，确保在途发送回执绝不误清后续编辑；
+   * - 异步合并落盘由 `AppShell` 持有的 `threadStore` 负责，组件卸载或切线程也不丢变更；
+   * - 仅当最后一次变更结算返回时，将磁盘合并结果（原附件、折叠粘贴块等）同步回显。
+   */
+  const commitDraftMutation = (mutation: ThreadDraftMutation, fallbackText: string) => {
+    localMutationSeq += 1;
+    const seq = localMutationSeq;
+    workflow.noteDraftEdited();
+    if (props.store?.mutateDraft) {
+      return props.store
+        .mutateDraft(props.projectId, props.threadId, mutation)
+        .then((merged) => {
+          if (disposed) return;
+          workflow.setDraftRevision(Math.max(workflow.currentDraftRevision(), merged.revision));
+          if (seq !== localMutationSeq) return;
+          attachments.set(merged.attachments ?? []);
+          pendingUploads.set(merged.files ?? []);
+          pastedBlocks.set(merged.pastedBlocks ?? []);
+          if (composer.snapshot().draft !== merged.text) {
+            composerState.set(composer.setDraft(merged.text));
+          }
+        })
+        .catch(() => error.set(tr("Could not save draft")));
+    }
+    persistDraft(fallbackText);
+  };
+
+  const clearSubmittedDraft = (expectedRevision?: number) => {
+    // 若用户在发送期间已继续键入新内容，按原 expectedRevision 跳过清理，绝不误清后续草稿。
+    if (expectedRevision !== undefined && workflow.currentDraftRevision() !== expectedRevision) {
+      return;
+    }
+    composerState.set(composer.setDraft(""));
+    attachments.set([]);
+    pendingUploads.set([]);
+    pastedBlocks.set([]);
+    chips.set([]);
+    cursorPos.set(0);
+    goalMode.set(false);
+    commitDraftMutation(
+      expectedRevision !== undefined ? { kind: "clear", expectedRevision } : { kind: "clear" },
+      "",
+    );
   };
 
   let disposed = false;
-  const restore = async () => {
-    const saved = await props.store?.loadDraft(props.projectId, props.threadId);
-    if (!disposed && saved && workflow.currentDraftRevision() === 1) {
-      workflow.setDraftRevision(saved.revision);
-      attachments.set(saved.attachments ?? []);
-      composerState.set(composer.setDraft(saved.text));
-    }
+  // 在读盘前订阅同一授权主体的线程。读盘期间只记回执，拿到原修订后再决定是否清除。
+  let restoring: Set<number> | undefined = new Set();
+  const onSubmission = (event: SubmissionEvent) => {
     if (disposed) return;
-    const state = await workflow.open(syncSnapshot);
-    if (!disposed && state.pendingUnknownCount && props.capabilities.canCheckReceipt)
-      await workflow.reconcileUnknown(() => {
-        composerState.set(composer.setDraft(""));
-        attachments.set([]);
-        persistDraft("");
-      }, syncSnapshot);
+    syncSubmissionPending();
+    if (event.kind !== "accepted" || event.draftRevision === undefined) return;
+    if (restoring) restoring.add(event.draftRevision);
+    else clearSubmittedDraft(event.draftRevision);
   };
-  void restore().catch(() => error.set("Could not open conversation"));
+  if (shellHost?.authority?.()) {
+    unsubscribeSubmissions = Submissions.subscribeScope(
+      scopeKey(shellHost, props, props.threadId),
+      onSubmission,
+    );
+  }
+
+  const retryUploads = async () => {
+    if (disposed || picking() || !pendingUploads().length) return;
+    const actions = workflow.actions();
+    if (!actions || !props.store?.mutateDraft) {
+      error.set(tr("Cannot upload files until the conversation reconnects."));
+      return;
+    }
+    picking.set(true);
+    error.set("");
+    try {
+      for (const file of pendingUploads()) {
+        if (disposed) return;
+        if (!pendingUploads().includes(file)) continue;
+        const attachment = await actions.upload(file);
+        if (disposed) return;
+        await commitDraftMutation({ kind: "finish_upload", file, attachment }, composer.snapshot().draft);
+      }
+    } catch (e) {
+      if (!disposed) error.set(tr("Upload failed: {0}. Press Send to retry upload.", e instanceof Error ? e.message : String(e)));
+    } finally {
+      if (!disposed) picking.set(false);
+    }
+  };
+
+  // 服务启动期间目录可能只有 checking 摘要。用户下一次打开菜单时复读能力，不把暂态冻结为不可用。
+  const refreshPendingCatalog = () => {
+    if (catalogState().kind === "idle" || currentCatalog()?.models.some(row => row.availability === "checking")) {
+      void refreshCatalog();
+    }
+  };
+
+  const publishOpened = () => {
+    const openedId = workflow.openedIdentity();
+    if (openedId) bindStageAComposer();
+    props.onSessionOpened?.({
+      ok: Boolean(openedId),
+      subscriptionId: workflow.sessionIdentity()?.subscriptionId,
+      projectId: openedId?.projectId ?? props.projectId,
+      threadId: openedId?.threadId ?? props.threadId,
+      ...(openedId?.serviceGeneration ? { serviceGeneration: openedId.serviceGeneration } : {}),
+      ...(openedId?.connectionId ? { connectionId: openedId.connectionId } : {}),
+      ...(openedId?.gatewayGeneration ? { gatewayGeneration: openedId.gatewayGeneration } : {}),
+    });
+  };
+  // 自动重订阅换发新 opened identity 时，同步重绑 Stage A Composer 并作废旧 ContextMeter。
+  const unsubscribeIdentity = workflow.onIdentityChange(() => {
+    if (!disposed) publishOpened();
+  });
+  props.onBrowserActivationReady?.(async () => {
+    if (disposed) return false;
+    await restored;
+    if (disposed) return false;
+    const live = await workflow.ensureLive(syncSnapshot);
+    if (!live || disposed) return false;
+    publishOpened();
+    return true;
+  });
+  // 冷历史激活后订阅和 Composer 会同时换代，不能在 await 前捕获旧 Composer。
+  const liveComposer = async () => {
+    if (!await workflow.ensureLive(syncSnapshot) || disposed || !stageAComposer ||
+        workflow.sessionIdentity() !== stageAComposer.owner) throw Error("Session unavailable");
+    return stageAComposer;
+  };
+  const retryPanel = async (panel: "model" | "context") => {
+    const owner = boundOwner;
+    if (disposed || activatingPanel || !owner) return;
+    if (shellHost?.composerLive?.(owner)) {
+      return panel === "model" ? refreshCatalog() : refreshUsage();
+    }
+    // 持久历史没有实时租约。用户主动重试时激活，与发送共用原连接和代际校验。
+    activatingPanel = panel;
+    if (panel === "model") {
+      ++catalogRequest;
+      catalogState.set({ kind: "loading" });
+    }
+    try {
+      if (!await workflow.ensureLive(syncSnapshot)) throw Error("CORE_UNAVAILABLE");
+      if (disposed || workflow.sessionIdentity() !== boundOwner) return;
+      // 新订阅已自动读取配置、目录和用量，用户收起的面板保持关闭。
+      if (boundOwner !== owner) return;
+      if (panel === "model") await refreshCatalog();
+      else await refreshUsage();
+    } catch {
+      if (!disposed && boundOwner === owner) {
+        const message = tr("The project service is unavailable.");
+        if (panel === "model") catalogState.set({ kind: "error", message });
+        else usageState.set({ kind: "error", error: Error(message) });
+      }
+    } finally {
+      activatingPanel = undefined;
+    }
+  };
+  const restore = async () => {
+    const seqAtStart = localMutationSeq;
+    const [saved] = await Promise.all([
+      props.store?.loadDraft(props.projectId, props.threadId),
+      workflow.hydrateLedger(),
+    ]);
+    if (!disposed && saved && localMutationSeq === seqAtStart) {
+      workflow.setDraftRevision(Math.max(workflow.currentDraftRevision(), saved.revision));
+      batch(() => {
+        attachments.set(saved.attachments ?? []);
+        pendingUploads.set(saved.files ?? []);
+        pastedBlocks.set(saved.pastedBlocks ?? []);
+        composerState.set(composer.setDraft(saved.text));
+        cursorPos.set(saved.text.length);
+      });
+      if (restoring?.has(saved.revision)) clearSubmittedDraft(saved.revision);
+    }
+    restoring = undefined;
+    if (disposed) return;
+    let openingInitial = true;
+    let initialOpenedSnapshot: ReadingSnapshot | undefined;
+    const state = await workflow.open((snap) => {
+      if (openingInitial) {
+        initialOpenedSnapshot = snap;
+      } else {
+        syncSnapshot(snap);
+      }
+    });
+    openingInitial = false;
+    if (disposed) return;
+    // 将首屏历史快照与 Composer 就绪态合入同一响应式批次，确保历史与工具栏同帧落地。
+    batch(() => {
+      syncSnapshot(initialOpenedSnapshot ?? state);
+      publishOpened();
+    });
+    void retryUploads();
+    if (state.pendingUnknownCount && props.capabilities.canCheckReceipt)
+      await workflow.reconcileUnknown(() => clearSubmittedDraft(), syncSnapshot);
+  };
+  const restored = restore().catch((e) => {
+    if (!disposed) {
+      props.onSessionOpened?.({
+        ok: false,
+        projectId: props.projectId,
+        threadId: props.threadId,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+    error.set(
+      e?.rpcError && e.code === "LIMIT_EXCEEDED" ? e.message :
+      e?.message === "PERSISTED_HISTORY_NOT_NEGOTIATED"
+        ? tr("Restart the older Host when idle to load saved history.")
+        : e?.code === "PERSISTED_HISTORY_UNAVAILABLE"
+          ? tr("Saved history unavailable.")
+          : tr("Could not open this conversation."),
+    );
+  });
   cleanup(() => {
     disposed = true;
+    unsubscribeIdentity();
+    unsubscribeSubmissions?.();
+    unsubscribeSubmissions = undefined;
+    unsubscribeAdvanced?.();
+    unsubscribeAdvanced = undefined;
+    advancedChat?.dispose();
+    advancedChat = null;
+    stageAComposer?.usage.invalidate();
+    stageAComposer = null;
+    boundOwner = undefined;
+    suggestionOwner.set(undefined);
+    composerReady.set(false);
+    props.onDispose?.();
+    props.onComposerObserver?.(null);
     stopStream();
     workflow.dispose();
   });
@@ -170,8 +909,8 @@ export function ChatFeature(props: ChatFeatureProps) {
                   type: "userMessage",
                   text:
                     mode === "live"
-                      ? "启动 64 KiB (200 步) 实时流式压测，请在输出期间上下滚动或切中文输入法。"
-                      : "启动 64 KiB (200 步) 突发吞吐压测。",
+                      ? tr("Streaming 64 KiB in 200 steps. Scroll or switch input methods during output.")
+                      : tr("Starting a 64 KiB burst in 200 steps."),
                 },
               },
               {
@@ -256,7 +995,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         stopStream();
         syncSnapshot(workflow.readSnapshot());
       } else {
-        // 实时流式帧 O(1) 增量更新末尾项，避免每 16ms 跨 FFI 重序列化全部 1,500 轮；结束时与 Rust 权威快照全量对账。
+        // 合成压测仅改写末尾项，避免每 16ms 跨 FFI 重序列化全部 1,500 轮；结束时与 Rust 权威快照全量对账。
         const current = snapshot();
         const updatedTurns = current.turns.slice();
         const lastTurn = updatedTurns[updatedTurns.length - 1];
@@ -292,30 +1031,655 @@ export function ChatFeature(props: ChatFeatureProps) {
     });
   };
 
-  const handleSend = () => {
+  const activeTrigger = () => {
+    if (openOverlay() !== "none" || composerState().isComposing || props.demo) return;
+    const text = composerState().draft;
+    const trig = triggerAt(text, Math.min(cursorPos(), text.length));
+    if (!trig) return undefined;
+    const sig = `${trig.symbol}:${trig.start}:${trig.query}`;
+    if (dismissedTrigger() === sig) return undefined;
+    return trig;
+  };
+
+  const dismissSuggestions = () => {
+    const trig = activeTrigger();
+    if (trig) dismissedTrigger.set(`${trig.symbol}:${trig.start}:${trig.query}`);
+  };
+  const suggestions = composerSuggestions({
+    trigger: activeTrigger,
+    menuOpen: () => openOverlay() === "mode",
+    target: () => {
+      const owner = suggestionOwner();
+      return owner && shellHost ? {
+        host: shellHost, threadId: owner.threadId,
+        project: { projectId: owner.projectId, serviceGeneration: owner.serviceGeneration, alias: props.projectAlias },
+      } : undefined;
+    },
+    threads: () => props.projectThreads ?? [],
+    focused: () => !props.richEditorProbe && composerFocused(),
+    accept: item => handleSelectCandidate(item),
+    dismiss: dismissSuggestions,
+  });
+  const selectionChanged = ({ start, end }: { start: number; end: number }) => {
+    if (start !== end) return dismissSuggestions();
+    if (cursorPos() !== end) {
+      cursorPos.set(end);
+      suggestions.index.set(0);
+      dismissedTrigger.set(null);
+    }
+  };
+
+  const getPromptHistory = () => {
+    const turns = snapshot().turns;
+    if (turns.length !== historyTurnCount) {
+      historyTurnCount = turns.length;
+      promptHist = new History(
+        promptHistory(
+          turns.map((turn) => ({
+            continuedFromTurnId: turn.continuedFromTurnId,
+            goal: turn.goal,
+            items: turn.items.map((item) => ({
+              type: item.type,
+              content: item.content
+                ? item.content.map((part) =>
+                    typeof part === "string" ? { type: "text", text: part } : part,
+                  )
+                : item.text
+                  ? [{ type: "text", text: item.text }]
+                  : undefined,
+            })),
+          })),
+        ),
+      );
+    }
+    return promptHist;
+  };
+
+  const handleCheckSubmission = () => {
+    const ctrl = stageAComposer;
+    const pendingBefore = ctrl?.submissions.pending;
+    if (!ctrl || !pendingBefore || checkingSubmission() || pendingBefore.sending) return;
+    const pendingRev = pendingBefore.draftRevision;
+    checkingSubmission.set(true);
+    error.set("");
+    void ctrl
+      .check()
+      .then((receipt) => {
+        if (disposed) return;
+        if (receipt) {
+          // 查回执确认已接受后，仅当草稿修订未变更时清掉已提交原文，防止留原稿二发。
+          if (pendingRev !== undefined) clearSubmittedDraft(pendingRev);
+          infoNotice.set(tr("Pending command confirmed."));
+          void refreshInspect();
+        }
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          checkingSubmission.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const handleRecoverSide = () => {
+    const ctrl = stageAComposer;
+    const pendingBefore = ctrl?.pendingSide;
+    if (!ctrl || !pendingBefore || recoveringSide() || pendingBefore.sending) return;
+    const pendingRev = pendingBefore.draftRevision;
+    recoveringSide.set(true);
+    error.set("");
+    void ctrl
+      .recoverSide()
+      .then((res) => {
+        if (disposed) return;
+        if (res.confirmed && res.threadId) {
+          if (pendingRev !== undefined) clearSubmittedDraft(pendingRev);
+          props.onOpenSideThread?.({
+            requestId: res.requestId ?? pendingBefore.requestId,
+            threadId: res.threadId,
+          });
+        } else if (res.confirmed) {
+          infoNotice.set(tr("Original side chat request was rejected; lock cleared."));
+        } else {
+          infoNotice.set(tr("Side chat request status is still unconfirmed."));
+        }
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          recoveringSide.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const handleCheckCompact = () => {
+    const ctrl = stageAComposer;
+    const pendingBefore = ctrl?.pendingCompact;
+    if (!ctrl || !pendingBefore || checkingCompact() || pendingBefore.sending) return;
+    const pendingRev = pendingBefore.draftRevision;
+    checkingCompact.set(true);
+    error.set("");
+    void ctrl
+      .checkCompact()
+      .then((status) => {
+        if (disposed) return;
+        if (status === "accepted") {
+          if (pendingRev !== undefined) clearSubmittedDraft(pendingRev);
+          infoNotice.set(tr("Context compaction confirmed."));
+        } else if (status === "rejected") {
+          error.set(tr("Context compaction was rejected."));
+        } else {
+          infoNotice.set(tr("Context compaction status is still unconfirmed."));
+        }
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          checkingCompact.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const handleModelSelect = (
+    row: ModelOption,
+    effort?: Effort | "default",
+    tier?: "default" | "fast",
+  ) => {
+    const ctrl = stageAComposer;
+    const cfg = effectiveConfig();
+    if (!ctrl || !cfg || configuring() || submissionPending()) return;
+    configuring.set(true);
+    error.set("");
+    const select = async () => {
+      let owner = ctrl;
+      if (shellHost?.composerLive?.(ctrl.owner) === false) {
+        // 浏览持久目录无需启动项目。仅在选择时唤醒，并按新订阅复核模型、参数和原配置版本。
+        if (!await workflow.ensureLive(syncSnapshot) || disposed || !stageAComposer) return;
+        owner = stageAComposer;
+        await initialCatalog;
+        if (disposed || owner !== stageAComposer || workflow.sessionIdentity() !== owner.owner) return;
+        const catalog = currentCatalog();
+        const fresh = catalog && modelGroups(catalog).get(row.providerId)?.find(m => m.modelId === row.modelId);
+        if (!fresh?.available || catalog?.serviceGeneration !== owner.owner.serviceGeneration ||
+            effectiveConfig()?.revision !== cfg.revision) throw Error("Catalog changed");
+        row = fresh;
+      }
+      const result = await owner.model(cfg, row, effort, tier);
+      if (disposed || stageAComposer !== owner) return;
+      if (result && "revision" in result) {
+        applyInspectedConfig(owner, result);
+      } else {
+        void refreshInspect();
+      }
+    };
+    void select()
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          configuring.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const liveConfiguration = async (revision: number) => {
+    const current = await liveComposer();
+    const config = effectiveConfig();
+    if (disposed || current !== stageAComposer || config?.revision !== revision)
+      throw Error("Configuration changed");
+    return { current, config };
+  };
+
+  const handlePermissionSelect = (preset: Permission) => {
+    const ctrl = stageAComposer;
+    const cfg = effectiveConfig();
+    if (!ctrl || !cfg || configuring() || submissionPending()) return;
+    configuring.set(true);
+    error.set("");
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => {
+        const menu = permissionMenu(
+          currentCatalog()?.features, config, config.readOnly === true && !isPlan(config),
+        );
+        return current.permission(config, preset, menu, prefs);
+      })
+      .then(() => {
+        if (!disposed) {
+          openOverlay.set("none");
+          void refreshInspect();
+        }
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          configuring.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const handleTogglePlan = (next: boolean) => {
+    const ctrl = stageAComposer;
+    const cfg = effectiveConfig();
+    if (!ctrl || !cfg || configuring() || submissionPending()) return;
+    configuring.set(true);
+    error.set("");
+    if (next) goalMode.set(false);
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => current.plan(config, next))
+      .then(() => {
+        if (!disposed) void refreshInspect();
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          configuring.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const isPlanApprovalAllowed = () => {
+    const cfg = effectiveConfig();
+    return !pendingUploads().length && canApprovePlan({
+      config: cfg,
+      snapshot: snapshot(),
+      draftText: composerState().draft,
+      pastedBlocks: pastedBlocks(),
+      attachments: attachments(),
+      chips: chips(),
+      pendingLock: Boolean(
+        sending() ||
+          configuring() ||
+          submissionPending() ||
+          sidePending() ||
+          compactPending() ||
+          runningTurn(),
+      ),
+      canSendCapability: props.capabilities.canSend,
+    });
+  };
+
+  const handleApprovePlan = () => {
+    const ctrl = stageAComposer;
+    const cfg = effectiveConfig();
+    if (!ctrl || !cfg || !isPlanApprovalAllowed()) return;
+    const draftRev = workflow.currentDraftRevision();
+    sending.set(true);
+    error.set("");
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => current.approve(
+        config,
+        {
+          text: tr("Approve and execute the plan above."),
+          attachments: [],
+          draftRevision: draftRev,
+        },
+        () => workflow.currentDraftRevision(),
+      ))
+      .then(() => {
+        if (!disposed) {
+          clearSubmittedDraft(draftRev);
+          void refreshInspect();
+        }
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          sending.set(false);
+          syncSubmissionPending();
+        }
+      });
+  };
+
+  const handleQueueEdit = async (edit: Edit): Promise<boolean> => {
+    const ctrl = stageAComposer;
+    const queue = snapshot().desktop?.queue;
+    if (!ctrl || !queue || configuring() || submissionPending()) return false;
+    configuring.set(true);
+    error.set("");
+    try {
+      await ctrl.edit(queue, edit);
+      return true;
+    } catch (e) {
+      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      if (!disposed) {
+        configuring.set(false);
+        syncSubmissionPending();
+      }
+    }
+  };
+
+  const handlePasteText = (raw: string) => {
+    if (!raw) return;
+    const parsed = paste(raw);
+    if (parsed.kind === "pasted-text") {
+      const nextBlocks: PastedBlock[] = [
+        ...pastedBlocks(),
+        { kind: "pasted-text", text: parsed.text, id: createPastedBlockId() },
+      ];
+      pastedBlocks.set(nextBlocks);
+      commitDraftMutation(
+        { kind: "set_pasted_blocks", pastedBlocks: nextBlocks },
+        composer.snapshot().draft,
+      );
+      return;
+    }
+    const cur = composer.snapshot().draft;
+    const pos = Math.min(cursorPos(), cur.length);
+    const next = cur.slice(0, pos) + parsed.text + cur.slice(pos);
+    handleDraftChange(next, pos + parsed.text.length, true);
+  };
+
+  const handlePasteClipboardImage = async (img: File) => {
+    if (picking() || sending() || composer.snapshot().isComposing) return;
+    const actions = workflow.actions();
+    error.set("");
+    picking.set(true);
+    try {
+      if (fileCount() >= MAX_ATTACHMENTS) {
+        error.set(tr("Select up to 16 files"));
+        return;
+      }
+      if (!actions) {
+        error.set(tr("Session unavailable: cannot upload clipboard image."));
+        return;
+      }
+      const upload = await pastedImageToUpload(img);
+      if (disposed) return;
+      const attachment = await actions.upload(upload);
+      if (!disposed) saveFiles([...attachments(), attachment]);
+    } catch (e) {
+      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (!disposed) picking.set(false);
+    }
+  };
+
+  const currentModeRestrictions = () => {
+    const cfg = effectiveConfig();
+    const snap = snapshot();
+    const desktop = snap.desktop;
+    const planActive = Boolean(cfg && isPlan(cfg));
+    return computeModeRestrictions({
+      running: Boolean(runningTurn()),
+      readOnly: cfg?.readOnly === true || cfg?.options?.readOnly === true,
+      profileReadOnly: cfg?.profile?.readOnly === true,
+      isPlanActive: planActive,
+      isSideConversation: snap.conversation?.kind === "side",
+      isTaskSession: Boolean(desktop?.task || desktop?.taskRun),
+      hasActiveGoal: Boolean(snap.goals?.goal),
+      hasAttachments: fileCount() > 0,
+      goalsSupported: catalogSupportsGoals(currentCatalog()),
+      canSend: snap.canSend,
+      pendingLock: Boolean(submissionPending() || sidePending() || compactPending()),
+    });
+  };
+
+  const handleSelectCandidate = (item: Candidate, insert = false) => {
+    const trig = insert ? { symbol: "/", start: cursorPos(), end: cursorPos(), query: "" } : activeTrigger();
+    if (!trig) return;
+    queueMicrotask(() => {
+      if (disposed) return;
+      input?.focus();
+      input?.setSelection(cursorPos());
+    });
+    if (item.kind === "command") {
+      if (item.id === "side" || item.id === "btw") {
+        const replaced = replaceTriggerRange(composer.snapshot().draft, trig, `/${item.id} `);
+        handleDraftChange(replaced.text, replaced.cursor, true);
+        return;
+      }
+      if (item.id === "files") {
+        const replaced = replaceTriggerRange(composer.snapshot().draft, trig, "@");
+        handleDraftChange(replaced.text, replaced.cursor, true);
+        return;
+      }
+      if (item.id === "compact") {
+        if (fileCount() > 0) {
+          error.set(tr("Context compaction does not accept attachments. Remove attachments first."));
+          return;
+        }
+        if (compactPending()) {
+          error.set(tr("Previous context compaction is awaiting confirmation."));
+          return;
+        }
+        const replaced = replaceTriggerRange(composer.snapshot().draft, trig, "");
+        handleDraftChange(replaced.text, replaced.cursor, true);
+        if (stageAComposer) {
+          void liveComposer().then(current => current.compact())
+            .then(() => {
+              if (!disposed) infoNotice.set(tr("Context compaction requested."));
+            })
+            .catch((e) => {
+              if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+            })
+            .finally(() => {
+              if (!disposed) syncSubmissionPending();
+            });
+        }
+        return;
+      }
+      const replaced = replaceTriggerRange(composer.snapshot().draft, trig, "");
+      handleDraftChange(replaced.text, replaced.cursor, true);
+      if (item.id === "plan") {
+        const cfg = effectiveConfig();
+        if (cfg) handleTogglePlan(!isPlan(cfg));
+      } else if (item.id === "goal") {
+        if (!goalMode()) {
+          const rest = currentModeRestrictions();
+          if (rest.goalDisabledReason) {
+            error.set(rest.goalDisabledReason);
+            return;
+          }
+        }
+        goalMode.set(!goalMode());
+      } else if (item.id === "upload") {
+        void pick();
+      }
+      return;
+    }
+    const prefix = item.kind === "skill" ? "$" : "@";
+    const replaced = replaceTriggerRange(
+      composer.snapshot().draft,
+      trig,
+      `${prefix}${item.label} `,
+    );
+    handleDraftChange(replaced.text, replaced.cursor, true);
+    const chipKey = `${item.kind}:${item.id}`;
+    if (!chips().some((c) => c.key === chipKey)) {
+      chips.set([
+        ...chips(),
+        {
+          key: chipKey,
+          kind: item.kind,
+          id: item.id,
+          label: item.label,
+          revision: item.revision,
+        },
+      ]);
+    }
+  };
+
+  const handleSend = (overrideBusyMode?: "queue" | "steer") => {
     if (
       !props.capabilities.canSend ||
       !snapshot().canSend ||
       sending() ||
       picking() ||
       configuring() ||
-      snapshot().pendingUnknownCount
+      snapshot().pendingUnknownCount ||
+      submissionPending() ||
+      sidePending() ||
+      compactPending()
     )
       return;
     const state = composer.snapshot();
     if (state.isComposing) return;
-    const text = state.draft.trim();
-    if (!text) return;
+    if (pendingUploads().length) {
+      void retryUploads();
+      return;
+    }
+    if (missingAttachments(attachments()).length > 0) {
+      error.set(tr("Re-attach missing files before sending."));
+      return;
+    }
+    const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
+    if (!text && attachments().length === 0) return;
 
+    const draftRev = workflow.currentDraftRevision();
+
+    // `/side` 与 `/btw` 走 Stage A `Composer.side(text, draftRev)`，显式拦截附件，失败绝不清草稿。
+    const sideMatch = /^\/(?:side|btw)\s+([\s\S]+)$/.exec(text);
+    if (sideMatch && stageAComposer) {
+      const sideText = sideMatch[1].trim();
+      if (!sideText) return;
+      if (fileCount() > 0) {
+        error.set(tr("Side chat does not accept attachments. Remove attachments first."));
+        return;
+      }
+      sending.set(true);
+      error.set("");
+      void liveComposer().then(current => current.side(sideText, draftRev))
+        .then((res) => {
+          if (disposed) return;
+          clearSubmittedDraft(draftRev);
+          props.onOpenSideThread?.(res);
+        })
+        .catch((e) => {
+          if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!disposed) {
+            sending.set(false);
+            syncSubmissionPending();
+          }
+        });
+      return;
+    }
+
+    // `/compact` 走 Stage A `Composer.compact(draftRev)`，显式拦截附件，受共享待决锁保护。
+    if (/^\/compact\s*$/.test(text) && stageAComposer) {
+      if (fileCount() > 0) {
+        error.set(tr("Context compaction does not accept attachments. Remove attachments first."));
+        return;
+      }
+      sending.set(true);
+      error.set("");
+      void liveComposer().then(current => current.compact(draftRev))
+        .then(() => {
+          if (disposed) return;
+          clearSubmittedDraft(draftRev);
+          infoNotice.set(tr("Context compaction requested."));
+        })
+        .catch((e) => {
+          if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!disposed) {
+            sending.set(false);
+            syncSubmissionPending();
+          }
+        });
+      return;
+    }
+
+    // Goal 模式走 Stage A `Composer.goal(revision, objective, draftRev)`（遵循顶层 goals.revision 与真实门控）。
+    if (goalMode() && stageAComposer) {
+      const rest = currentModeRestrictions();
+      if (rest.goalDisabledReason) {
+        error.set(rest.goalDisabledReason);
+        return;
+      }
+      if (fileCount() > 0) {
+        error.set(tr("Goal mode accepts text only. Remove attachments first."));
+        return;
+      }
+      const goalRev = snapshot().goals?.revision ?? 0;
+      sending.set(true);
+      error.set("");
+      void liveComposer().then(current => current.goal(goalRev, text, draftRev))
+        .then(() => {
+          if (!disposed) clearSubmittedDraft(draftRev);
+        })
+        .catch((e) => {
+          if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!disposed) {
+            sending.set(false);
+            syncSubmissionPending();
+          }
+        });
+      return;
+    }
+
+    // 运行中 Busy-Enter（Queue vs Steer）或携带划词引用时走 Stage A `Composer.send`。
+    const activeTurn = runningTurn();
+    const cfg = effectiveConfig();
+    const capturedQuotes = advancedChat?.captureReferences();
+    const hasQuotes = Boolean(capturedQuotes && capturedQuotes.conversationQuotes.length > 0);
+    if ((activeTurn || hasQuotes) && stageAComposer && cfg) {
+      const mode = overrideBusyMode ?? busyMode();
+      sending.set(true);
+      error.set("");
+      const files = attachments();
+      void liveConfiguration(cfg.revision)
+        .then(({ current, config }) => current.send(
+          config.revision,
+          {
+            text,
+            attachments: files,
+            ...(hasQuotes ? { conversationQuotes: capturedQuotes!.conversationQuotes } : {}),
+            draftRevision: draftRev,
+          },
+          activeTurn ? { turnId: activeTurn.id, mode } : undefined,
+        ))
+        .then(() => {
+          if (!disposed) {
+            if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
+            clearSubmittedDraft(draftRev);
+          }
+        })
+        .catch((e) => {
+          if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!disposed) {
+            sending.set(false);
+            syncSubmissionPending();
+          }
+        });
+      return;
+    }
+
+    // 普通空闲发送沿用既有 Rust 跨进程账本路径，一个动作仅调用一条发送路径。
     sending.set(true);
     void workflow
       .submit(
         crypto.randomUUID(),
         text,
         () => {
-          composerState.set(composer.setDraft(""));
-          attachments.set([]);
-          persistDraft("");
+          clearSubmittedDraft(draftRev);
           if (props.demo) {
             demoReplySeq += 1;
             const turnId = `demo-sent-${demoReplySeq}`;
@@ -340,7 +1704,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         value: {
                           id: `${turnId}-a`,
                           type: "agentMessage",
-                          text: `已收到离线演示消息（共 ${text.length} 字）：\n\n> ${text}\n\n如需连接真实 Host 与流式模型，请运行 \`node clients/nsh/scripts/dev-with-isolated-host.mjs\`。`,
+                          text: tr("Offline demo received {0} characters: {1}. Connect to Host with {2}.", text.length, text, "node clients/nsh/scripts/dev-with-isolated-host.mjs"),
                         },
                       },
                     ],
@@ -354,21 +1718,51 @@ export function ChatFeature(props: ChatFeatureProps) {
         syncSnapshot,
         attachments(),
       )
-      .catch((e) => error.set(String(e)))
+      .catch((e) => error.set(e instanceof Error ? e.message : String(e)))
       .finally(() => sending.set(false));
   };
 
-  const handleDraftChange = (nextValue: string) => {
-    if (nextValue === composer.snapshot().draft) return;
-    workflow.noteDraftEdited();
+  const handleDraftChange = (
+    nextValue: string,
+    nextCursor?: number,
+    skipPasteFold?: boolean,
+  ) => {
+    const prev = composer.snapshot().draft;
+    if (nextValue === prev) return;
+    // 长文本粘贴（>200 字或 >=5 行）自动折叠仅被粘贴的那一段，保留前后文并持久化块列表。
+    if (!skipPasteFold && !props.demo) {
+      const detected = detectMiddlePaste(prev, nextValue);
+      if (detected) {
+        const parsed = paste(detected.inserted);
+        if (parsed.kind === "pasted-text") {
+          const nextBlocks: PastedBlock[] = [
+            ...pastedBlocks(),
+            { kind: "pasted-text", text: parsed.text, id: createPastedBlockId() },
+          ];
+          pastedBlocks.set(nextBlocks);
+          composerState.set(composer.setDraft(detected.kept));
+          cursorPos.set(detected.cursor);
+          commitDraftMutation(
+            { kind: "set_content", text: detected.kept, pastedBlocks: nextBlocks },
+            detected.kept,
+          );
+          return;
+        }
+      }
+    }
     composerState.set(composer.setDraft(nextValue));
-    persistDraft(nextValue);
+    const pos = nextCursor ?? nextValue.length;
+    cursorPos.set(pos);
+    dismissedTrigger.set(null);
+    suggestions.index.set(0);
+    commitDraftMutation({ kind: "set_text", text: nextValue }, nextValue);
+
+
   };
 
   function saveFiles(next: Attachment[]) {
     attachments.set(next);
-    workflow.noteDraftEdited();
-    persistDraft(composer.snapshot().draft);
+    commitDraftMutation({ kind: "set_attachments", attachments: next }, composer.snapshot().draft);
   }
   async function pick() {
     if (picking() || sending() || composer.snapshot().isComposing) return;
@@ -379,9 +1773,9 @@ export function ChatFeature(props: ChatFeatureProps) {
       const raw = await SessionBridge.pickUploads();
       if (!raw || disposed) return;
       const files: Upload[] = JSON.parse(raw);
-      if (files.length + attachments().length > 16) throw Error("Select up to 16 files");
+      if (files.length + fileCount() > MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       if (!actions) {
-        error.set("Offline selection: " + files.map((f) => f.name).join(", ") + " · not uploaded");
+        error.set(tr("Offline selection: ") + files.map((f) => f.name).join(", ") + tr(" · not uploaded"));
         return;
       }
       for (const file of files) {
@@ -390,7 +1784,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         if (!disposed) saveFiles([...attachments(), attachment]);
       }
     } catch (e) {
-      if (!disposed) error.set(String(e));
+      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
     } finally {
       picking.set(false);
     }
@@ -400,87 +1794,129 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const handleInsertNewline = () => {
-    workflow.noteDraftEdited();
     const { snapshot: next } = composer.handleKeyDown({ key: "Enter", shiftKey: true });
     composerState.set(next);
-    persistDraft(next.draft);
+    commitDraftMutation({ kind: "set_text", text: next.draft }, next.draft);
   };
 
   const handleReconcile = () => {
     if (!props.capabilities.canCheckReceipt) return;
     void workflow
-      .reconcileUnknown(() => {
-        composerState.set(composer.setDraft(""));
-        attachments.set([]);
-        persistDraft("");
-      }, syncSnapshot)
-      .catch(() => error.set("Could not check receipt"));
+      .reconcileUnknown(clearSubmittedDraft, syncSnapshot)
+      .catch(() => error.set(tr("Could not check receipt")));
   };
 
-  return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: surfacePalette(colorScheme()).bg,
-      }}
-    >
-      {/* 顶部会话状态与压测控制栏 */}
+  const stoppingTurn = signal("");
+  const runningTurn = computed(() => snapshot().turns.find((t) => t.status === "inProgress"));
+  const actionHysteresis = createActionHysteresis(Boolean(runningTurn()));
+  effect(() => {
+    actionHysteresis.sync(Boolean(runningTurn()));
+  });
+  const handleInterrupt = () => {
+    const turn = runningTurn();
+    if (!turn || !props.capabilities.canInterrupt || !workflow.actions() || stoppingTurn()) return;
+    actionHysteresis.commitImmediate(true);
+    stoppingTurn.set(turn.id);
+    void workflow
+      .actions()!
+      .interrupt(turn.id)
+      .catch((e) => error.set(e instanceof Error ? e.message : String(e)))
+      .finally(() => stoppingTurn.set(""));
+  };
+
+  const paneWidth = signal(0);
+  const tightPane = () => !props.demo && paneWidth() > 0 && paneWidth() < 520;
+  const horizontalPadding = () => props.demo
+    ? transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120)
+    : tightPane() ? BREAKPOINTS.compactHorizontalPadding : BREAKPOINTS.turnGutter;
+
+  const submitKeys = composerSubmitKeys((modified) => {
+    if (suggestions.press("Enter")) return;
+    const action = enterAction(
+      { key: "Enter", metaKey: modified, isComposing: composer.snapshot().isComposing },
+      sendShortcut(),
+      runningTurn() ? busyMode() : undefined,
+    );
+    if (action === "send") {
+      handleSend();
+    } else if (action === "queue" || action === "steer") {
+      handleSend(action);
+    }
+  });
+
+  const selectText = (selection: Selection) => {
+    lastSelection.set(selection);
+    quoteFeedback.set(undefined);
+    advancedChat?.select(selection, "composer");
+  };
+
+  props.onComposerObserver?.({
+    setDraft: handleDraftChange,
+    pasteText: handlePasteText,
+    selectText,
+    send: handleSend,
+    checkReceipt: handleReconcile,
+    draftRevision: () => workflow.currentDraftRevision(),
+    sending: () => sending(),
+  });
+
+  if (props.demo) {
+    return (
       <View
         style={{
-          paddingLeft: tokens.spacing.lg,
-          paddingRight: tokens.spacing.lg,
-          paddingTop: tokens.spacing.md,
-          paddingBottom: tokens.spacing.md,
-          borderBottomWidth: 1,
-          borderColor: surfacePalette(colorScheme()).border,
-          backgroundColor: surfacePalette(colorScheme()).surface,
-          gap: tokens.spacing.sm,
+          flex: 1,
+          backgroundColor: surfacePalette(colorScheme()).bg,
         }}
       >
-        {() =>
-          error() ? (
-            <Text
-              style={{
-                fontSize: tokens.typography.meta,
-                color: surfacePalette(colorScheme()).warningText,
-              }}
-            >
-              {error()}
-            </Text>
-          ) : null
-        }
-        <Text
-          style={{
-            fontSize: tokens.typography.title,
-            color: surfacePalette(colorScheme()).text,
-          }}
-        >
-          {`Thread: ${snapshot().threadId}`}
-        </Text>
+        {/* Demo 顶部会话状态与压测控制栏（严格隔离至 demo={true}） */}
         <View
           style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: tokens.spacing.xs,
+            paddingLeft: tokens.spacing.lg,
+            paddingRight: tokens.spacing.lg,
+            paddingTop: tokens.spacing.sm,
+            paddingBottom: tokens.spacing.sm,
+            borderBottomWidth: 1,
+            borderColor: surfacePalette(colorScheme()).border,
+            backgroundColor: surfacePalette(colorScheme()).surface,
+            gap: 4,
           }}
         >
-          <StatusPill
-            label={`State: ${snapshot().freshness}`}
-            tone={snapshot().freshness === "fresh" ? "success" : "warning"}
-          />
-          <StatusPill
-            label={`Unknown: ${snapshot().pendingUnknownCount}`}
-            tone={snapshot().pendingUnknownCount > 0 ? "warning" : "neutral"}
-          />
-          <StatusPill
-            label={`IME: ${composerState().isComposing ? "composing" : "idle"}`}
-            tone={composerState().isComposing ? "warning" : "neutral"}
-          />
-          <StatusPill label={`Turns: ${snapshot().turns.length}`} tone="accent" />
-        </View>
-
-        {props.demo ? (
+          {() =>
+            error() ? (
+              <View
+                testID="chat.error"
+                role="alert"
+                style={{
+                  paddingLeft: tokens.spacing.sm,
+                  paddingRight: tokens.spacing.sm,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                  borderRadius: tokens.radius.sm,
+                  borderWidth: 1,
+                  borderColor: calmNoticeColors(colorScheme()).border,
+                  backgroundColor: calmNoticeColors(colorScheme()).bg,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: tokens.typography.meta,
+                    color: calmNoticeColors(colorScheme()).text,
+                  }}
+                >
+                  {statusText(error())}
+                </Text>
+              </View>
+            ) : null
+          }
+          <Text
+            style={{
+              fontSize: tokens.typography.title,
+              fontWeight: "700",
+              color: surfacePalette(colorScheme()).text,
+            }}
+          >
+            {tr("Thread: {0}", statusText(snapshot().threadId))}
+          </Text>
           <View
             style={{
               flexDirection: "row",
@@ -489,18 +1925,40 @@ export function ChatFeature(props: ChatFeatureProps) {
               gap: tokens.spacing.xs,
             }}
           >
-            <ActionButton label="Load 1,500 Turns" onPress={handleLoad1500} />
-            <ActionButton
-              label={streaming() ? "Streaming 64 KiB…" : "Stream 64 KiB (Live)"}
+            <StatusPill
+              label={tr("State: {0}", snapshot().freshness)}
+              tone={snapshot().freshness === "fresh" ? "success" : "warning"}
+            />
+            <StatusPill
+              label={tr("Unknown: {0}", snapshot().pendingUnknownCount)}
+              tone={snapshot().pendingUnknownCount > 0 ? "warning" : "neutral"}
+            />
+            <StatusPill
+              label={tr("IME: {0}", composerState().isComposing ? tr("composing") : tr("idle"))}
+              tone={composerState().isComposing ? "warning" : "neutral"}
+            />
+            <StatusPill label={tr("Turns: {0}", snapshot().turns.length)} tone="accent" />
+          </View>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: tokens.spacing.xs,
+            }}
+          >
+            <SurfaceButton label={tr("Load 1,500 Turns")} onPress={handleLoad1500} />
+            <SurfaceButton
+              label={streaming() ? tr("Streaming 64 KiB…") : tr("Stream 64 KiB (Live)")}
               disabled={streaming()}
               onPress={() => runStream64KiB("live")}
             />
-            <ActionButton
-              label="Burst 64 KiB"
+            <SurfaceButton
+              label={tr("Burst 64 KiB")}
               disabled={streaming()}
               onPress={() => runStream64KiB("burst")}
             />
-            <ActionButton label="Reset Demo" variant="ghost" onPress={handleResetDemo} />
+            <SurfaceButton label={tr("Reset Demo")} variant="ghost" onPress={handleResetDemo} />
             {() => {
               const m = benchmark();
               if (m.installMs === undefined && m.streamMs === undefined) return null;
@@ -515,66 +1973,823 @@ export function ChatFeature(props: ChatFeatureProps) {
               return <StatusPill label={parts.join(" | ")} tone="accent" />;
             }}
           </View>
-        ) : null}
+        </View>
+
+        <Transcript
+          chat={props}
+          workflow={workflow}
+          snapshot={snapshot}
+          publish={syncSnapshot}
+          fail={(message) => error.set(message)}
+        />
+        <SessionControls
+          demo
+          snapshot={snapshot}
+          workflow={workflow}
+          caps={props.capabilities}
+          fail={(message) => error.set(message)}
+          pending={(value) => configuring.set(value)}
+        />
+
+        {/* Demo 底部输入卡片 */}
+        <View
+          style={{
+            padding: tokens.spacing.md,
+            borderTopWidth: 1,
+            borderColor: surfacePalette(colorScheme()).border,
+            backgroundColor: surfacePalette(colorScheme()).surface,
+            gap: tokens.spacing.sm,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: tokens.typography.meta,
+              color: surfacePalette(colorScheme()).muted,
+            }}
+          >
+            {tr("Draft ({0}L): {1}", composerState().lineCount, composerState().draft)}
+          </Text>
+          <View
+            style={{
+              borderRadius: tokens.radius.md,
+              borderWidth: 1,
+              borderColor: composerState().isComposing
+                ? surfacePalette(colorScheme()).warningText
+                : surfacePalette(colorScheme()).borderStrong,
+              backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
+              padding: tokens.spacing.xs,
+            }}
+          >
+            {props.richEditorProbe ? (
+              <RichComposer
+                value={() => composerState().draft}
+                change={handleDraftChange}
+                composing={(active) => {
+                  props.onComposingChange?.(active, "composer");
+                  composerState.set(
+                    active ? composer.compositionStart() : composer.compositionEnd(""),
+                  );
+                }}
+                focus={props.focusComposerSignal}
+                submit={handleSend}
+                pick={() => void pick()}
+              />
+            ) : (
+              <Input
+                ref={(node) => {
+                  input = node;
+                }}
+                testID="composer.input"
+                role="textbox"
+                accessibilityLabel={tr("Message")}
+                multiline
+                submitBehavior="submit"
+                placeholder={tr("Ask anything...")}
+                value={composerState().draft}
+                onFocus={() => {
+                  props.onFocusAreaChange?.("composer");
+                  props.onComposerFocusState?.({
+                    focused: true,
+                    projectId: props.projectId,
+                    threadId: props.threadId,
+                  });
+                }}
+                onBlur={() => {
+                  props.onFocusAreaChange?.("other");
+                  props.onComposerFocusState?.({
+                    focused: false,
+                    projectId: props.projectId,
+                    threadId: props.threadId,
+                  });
+                }}
+                onChange={(event) => handleDraftChange(event.value)}
+                onCompositionChange={(event) => {
+                  props.onComposingChange?.(event.composing, "composer");
+                  if (event.composing) {
+                    composerState.set(composer.compositionUpdate(event.text));
+                  } else {
+                    composerState.set(composer.compositionEnd(""));
+                  }
+                }}
+                onSubmit={() => handleSend()}
+                style={{
+                  minHeight: 52,
+                  padding: tokens.spacing.sm,
+                  color: surfacePalette(colorScheme()).text,
+                }}
+              />
+            )}
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+            {() =>
+              !props.richEditorProbe
+                ? composerState().tokens.map((token) => (
+                    <SurfaceButton
+                      label={token.label}
+                      disabled={composerState().isComposing}
+                      onPress={() => {
+                        input?.focus();
+                        input?.setSelection(token.start, token.end);
+                      }}
+                    />
+                  ))
+                : null
+            }
+            {() =>
+              attachments().map((file, i) => (
+                <SurfaceButton
+                  label={"@" + file.name + " ×"}
+                  onPress={() => saveFiles(attachments().filter((_, index) => index !== i))}
+                />
+              ))
+            }
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.sm }}>
+            <SurfaceButton
+              testID="composer.send"
+              icon={Send}
+              label={tr("Send")}
+              variant="primary"
+              disabled={
+                !props.capabilities.canSend ||
+                composerState().isComposing ||
+                !snapshot().canSend ||
+                sending() ||
+                picking() ||
+                configuring() ||
+                snapshot().pendingUnknownCount > 0
+              }
+              onPress={handleSend}
+            />
+            {() =>
+              streaming() ? (
+                <SurfaceButton
+                  testID="composer.stop"
+                  label={tr("Stop Demo")}
+                  onPress={() => {
+                    stopStream();
+                    syncSnapshot(workflow.readSnapshot());
+                    publishBenchmark({ ...benchmark(), streaming: false });
+                  }}
+                />
+              ) : null
+            }
+            <SurfaceButton
+              label={tr("Attach")}
+              testID="composer.attach"
+              disabled={picking() || sending() || composerState().isComposing}
+              onPress={() => void pick()}
+            />
+            <SurfaceButton label={tr("Newline")} onPress={handleInsertNewline} />
+            <SurfaceButton label={tr("Edit Draft")} onPress={handleEditDraft} />
+            <SurfaceButton
+              label={tr("Check Receipt")}
+              disabled={!props.capabilities.canCheckReceipt}
+              onPress={handleReconcile}
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  const handleJumpToTurn = (turnId: string) => {
+    const target = advancedChat?.jump(turnId);
+    if (target && target.row !== undefined) {
+      jumpSeq += 1;
+      jumpRequest.set({ seq: jumpSeq, row: target.row });
+    }
+  };
+
+  const handleAddQuoteReference = () => {
+    if (!advancedChat) return;
+    const sel = lastSelection();
+    if (sel && advancedChat.snapshot().quote?.destination !== "composer") {
+      advancedChat.select(sel, "composer");
+    }
+    const res = advancedChat.addReference();
+    quoteFeedback.set(res === "added" ? undefined : res);
+  };
+
+  const handleAskQuoteInSide = () => {
+    if (!advancedChat) return;
+    const sel = lastSelection();
+    if (sel) advancedChat.select(sel, "side");
+    const quote = advancedChat.takeQuote();
+    quoteFeedback.set(undefined);
+    if (!quote) return;
+    if (props.onAskInSideChat) {
+      props.onAskInSideChat(quote);
+      return;
+    }
+    const text = quote.firstInput?.text;
+    if (text && stageAComposer) {
+      void liveComposer().then(current => current.side(text))
+        .then((res) => {
+          if (!disposed) props.onOpenSideThread?.(res);
+        })
+        .catch((e) => {
+          if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (!disposed) syncSubmissionPending();
+        });
+    }
+  };
+
+  const transcriptAdvanced: TranscriptAdvancedCallbacks = {
+    snapshot: advancedSnapshot,
+    onBeginEdit: () => {
+      advancedChat?.beginEdit();
+    },
+    onChangeEdit: (text) => {
+      advancedChat?.changeEdit(text);
+    },
+    onCancelEdit: () => {
+      advancedChat?.cancelEdit();
+    },
+    onSubmitEdit: () => {
+      void advancedChat?.submitEdit();
+    },
+    onCheckEditStatus: () => {
+      void advancedChat?.check("editMessage");
+    },
+    onFork: (turnId) => {
+      void advancedChat?.fork(turnId, "after");
+    },
+    onReadUsage: () => {
+      void advancedChat?.readUsage();
+    },
+    onRate: (target, rating) => {
+      void advancedChat?.rate(target, rating);
+    },
+    onReasonChange: (target, reason) => {
+      advancedChat?.reason(target, reason);
+    },
+    onSubmitFeedback: (target) => {
+      void advancedChat?.submitFeedback(target);
+    },
+    onCheckFeedbackStatus: () => {
+      void advancedChat?.check("feedback");
+    },
+    onRetryAvailability: () => {
+      void advancedChat?.readAvailability();
+    },
+    providerName,
+    onInspectTrajectory: (turnId) => {
+      inspectedTurnId.set(turnId);
+      void advancedChat?.readTrajectory(turnId);
+    },
+    onSelectText: selectText,
+    onRowsChange: (anchors) => {
+      rowAnchors.set(anchors);
+    },
+    onVisibleRowChange: (firstVisibleRow, atEnd) => {
+      advancedChat?.visible(firstVisibleRow, atEnd);
+    },
+    onRetryInherited: () => {
+      const seedId = snapshot().conversation?.historySeed?.snapshotId;
+      if (seedId) void advancedChat?.readInherited(seedId);
+    },
+    jumpSignal: jumpRequest,
+  };
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: surfacePalette(colorScheme()).bg,
+      }}
+    >
+      {() =>
+        error() ? (
+          <View
+            testID="chat.error"
+            role="alert"
+            style={{
+              width: "100%",
+              maxWidth: BREAKPOINTS.readingMaxWidth,
+              alignSelf: "center",
+              marginTop: tokens.spacing.sm,
+              paddingLeft: tokens.spacing.md,
+              paddingRight: tokens.spacing.sm,
+              paddingTop: 8,
+              paddingBottom: 8,
+              borderRadius: tokens.radius.sm,
+              borderWidth: 1,
+              borderColor: calmNoticeColors(colorScheme()).border,
+              backgroundColor: calmNoticeColors(colorScheme()).bg,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: tokens.spacing.sm,
+            }}
+          >
+            <Text
+              style={{
+                flex: 1,
+                fontSize: tokens.typography.meta,
+                color: calmNoticeColors(colorScheme()).text,
+              }}
+            >
+              {statusText(error())}
+            </Text>
+            <Button
+              variant="ghost"
+              size="xs"
+              iconOnly
+              accessibilityLabel={tr("Dismiss notice")}
+              onPress={() => error.set("")}
+            >
+              <Icon icon={X} size={13} class={iconClassFor(colorScheme(), "muted")} />
+            </Button>
+          </View>
+        ) : null
+      }
+
+      {() => {
+        const advSnap = advancedSnapshot();
+        if (!advSnap) return null;
+        return (
+          <View
+            style={{
+              width: "100%",
+              maxWidth: BREAKPOINTS.readingMaxWidth,
+              alignSelf: "center",
+              paddingLeft: horizontalPadding(),
+              paddingRight: horizontalPadding(),
+              paddingTop: tokens.spacing.xs,
+              gap: tokens.spacing.xs,
+            }}
+          >
+            <ForkUnknownNotice
+              snapshot={() => advancedSnapshot()!}
+              onCheckStatus={() => void advancedChat?.check("fork")}
+            />
+            <SelectionQuoteBar
+              quote={() => advancedSnapshot()?.quote}
+              feedbackCode={quoteFeedback}
+              onAddReference={handleAddQuoteReference}
+              onAskInSide={handleAskQuoteInSide}
+              onDismiss={() => {
+                advancedChat?.takeQuote();
+                quoteFeedback.set(undefined);
+              }}
+            />
+          </View>
+        );
+      }}
+
+      <View onLayout={e => paneWidth.set(e.bounds.size.width)} style={{ flex: 1, flexDirection: "row" }}>
+        <View style={{ flex: 1, paddingLeft: props.demo || tightPane() ? 0 : horizontalPadding(), paddingRight: props.demo || tightPane() ? 0 : horizontalPadding() }}>
+          {() => !props.demo && !composerReady() && !error() && !snapshot().turns.length ? (
+            <Text testID="chat.opening" style={{ alignSelf: "center", padding: tokens.spacing.md,
+              color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta }}>
+              {tr("Opening conversation…")}
+            </Text>
+          ) : null}
+          <Transcript
+            chat={props}
+            workflow={workflow}
+            snapshot={snapshot}
+            publish={syncSnapshot}
+            fail={(message) => error.set(message)}
+            composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
+            advanced={shellHost ? transcriptAdvanced : undefined}
+          />
+        </View>
+
+        {() => {
+          const advSnap = advancedSnapshot();
+          if (tightPane() || !advSnap || advSnap.rail.length <= 1) return null;
+          return (
+            <TurnNavigationRail
+              gutter={() => Math.max(BREAKPOINTS.turnGutter, (paneWidth() - BREAKPOINTS.chatTrackWidth) / 2)}
+              rail={() => advancedSnapshot()?.rail ?? []}
+              activeTurnId={() => advancedSnapshot()?.active}
+              onJump={handleJumpToTurn}
+            />
+          );
+        }}
+
+        {() => {
+          const turnId = inspectedTurnId();
+          if (!turnId || !advancedChat) return null;
+          return (
+            <View style={{ padding: tokens.spacing.sm }}>
+              <ModelTrajectoryInspector
+                providerName={providerName}
+                trajectory={() => {
+                  advancedSnapshot();
+                  return advancedChat?.inspect(turnId);
+                }}
+                records={() => advancedSnapshot()?.trajectory}
+                readState={() => advancedSnapshot()?.reads.trajectory}
+                onRefresh={() => void advancedChat?.readTrajectory(turnId)}
+                onClose={() => inspectedTurnId.set(null)}
+              />
+            </View>
+          );
+        }}
       </View>
 
-      <Transcript
-        chat={props}
-        workflow={workflow}
-        snapshot={snapshot}
-        publish={syncSnapshot}
-        fail={(message) => error.set(message)}
-      />
-      <SessionControls
-        snapshot={snapshot}
-        workflow={workflow}
-        caps={props.capabilities}
-        fail={(message) => error.set(message)}
-        pending={(value) => configuring.set(value)}
-      />
-
-      {/* 底部输入卡片（支持系统中文 IME 组合态守卫） */}
+      {/* 居中 768pt 底部输入区域（与上方阅读列保持 1:1 内容宽度对齐） */}
       <View
         style={{
-          padding: tokens.spacing.md,
-          borderTopWidth: 1,
-          borderColor: surfacePalette(colorScheme()).border,
-          backgroundColor: surfacePalette(colorScheme()).surface,
+          width: "100%",
+          maxWidth: (props.demo ? BREAKPOINTS.readingMaxWidth : BREAKPOINTS.chatTrackWidth) + horizontalPadding() * 2,
+          alignSelf: "center",
+          paddingLeft: horizontalPadding(),
+          paddingRight: horizontalPadding(),
+          paddingTop: 6,
+          paddingBottom: 20,
           gap: tokens.spacing.sm,
         }}
       >
-        <Text
-          style={{
-            fontSize: tokens.typography.meta,
-            color: surfacePalette(colorScheme()).muted,
+        {() =>
+          infoNotice() ? (
+            <View
+              testID="composer.infoNotice"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: tokens.spacing.sm,
+                paddingLeft: tokens.spacing.sm,
+                paddingRight: tokens.spacing.xs,
+                paddingTop: 6,
+                paddingBottom: 6,
+                borderRadius: tokens.radius.sm,
+                borderWidth: 1,
+                borderColor: calmNoticeColors(colorScheme()).border,
+                backgroundColor: calmNoticeColors(colorScheme()).bg,
+              }}
+            >
+              <Text
+                style={{
+                  flex: 1,
+                  fontSize: tokens.typography.meta,
+                  color: calmNoticeColors(colorScheme()).text,
+                }}
+              >
+                {infoNotice()}
+              </Text>
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                accessibilityLabel={tr("Dismiss status")}
+                onPress={() => infoNotice.set("")}
+              >
+                <Icon icon={X} size={12} class={iconClassFor(colorScheme(), "muted")} />
+              </Button>
+            </View>
+          ) : null
+        }
+
+        <SessionControls
+          snapshot={snapshot}
+          workflow={workflow}
+          caps={props.capabilities}
+          fail={(message) => error.set(message)}
+          pending={(value) => configuring.set(value)}
+        />
+
+        {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
+        {() => {
+          const pending = submissionPending();
+          if (!pending) return null;
+          return (
+            <Alert variant="warning" icon="triangle-alert" testID="composer.submissionLock">
+              <AlertTitle>{tr("Previous action status unconfirmed")}</AlertTitle>
+              <AlertDescription>
+                {tr("Command {0}{1} is awaiting confirmation. Sending is locked until verified.", pending.method, pending.operation ? ` (${pending.operation})` : "")}
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  testID="composer.submissionCheck"
+                  disabled={pending.sending || checkingSubmission()}
+                  onPress={handleCheckSubmission}
+                >
+                  {checkingSubmission() ? tr("Checking…") : tr("Check status")}
+                </Button>
+              </AlertAction>
+            </Alert>
+          );
+        }}
+
+        {() =>
+          snapshot().pendingUnknownCount > 0 ? (
+            <Alert variant="warning" icon="triangle-alert" testID="composer.unknownAlert">
+              <AlertTitle>{tr("Previous message status unconfirmed")}</AlertTitle>
+              <AlertDescription>
+                {tr("Your draft is safely kept and was not sent again automatically.")}
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  testID="composer.checkReceipt"
+                  disabled={!props.capabilities.canCheckReceipt}
+                  onPress={handleReconcile}
+                >
+                  {tr("Check receipt")}
+                </Button>
+              </AlertAction>
+            </Alert>
+          ) : null
+        }
+
+        {() => {
+          const pending = sidePending();
+          if (!pending) return null;
+          return (
+            <Alert variant="warning" icon="triangle-alert" testID="composer.sideLock">
+              <AlertTitle>{tr("Side chat request unconfirmed")}</AlertTitle>
+              <AlertDescription>
+                {tr("Original side chat request is awaiting confirmation. Recover it before sending again.")}
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  testID="composer.sideRecover"
+                  disabled={pending.sending || recoveringSide()}
+                  onPress={handleRecoverSide}
+                >
+                  {recoveringSide() ? tr("Recovering…") : tr("Recover side chat")}
+                </Button>
+              </AlertAction>
+            </Alert>
+          );
+        }}
+
+        {() => {
+          const pending = compactPending();
+          if (!pending) return null;
+          return (
+            <Alert variant="warning" icon="triangle-alert" testID="composer.compactLock">
+              <AlertTitle>{tr("Context compaction unconfirmed")}</AlertTitle>
+              <AlertDescription>
+                {tr("Previous context compaction is awaiting confirmation. Check its receipt before retrying.")}
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  testID="composer.compactCheck"
+                  disabled={pending.sending || checkingCompact()}
+                  onPress={handleCheckCompact}
+                >
+                  {checkingCompact() ? tr("Checking…") : tr("Check compact")}
+                </Button>
+              </AlertAction>
+            </Alert>
+          );
+        }}
+
+        {/* Plan 完成后顶部批准并执行确认条（严格对齐 Electron 门控：末轮真 Plan + 非空回复 + 空草稿 + 空队列 + 无未决写） */}
+        <PlanApprovalBar
+          visible={isPlanApprovalAllowed}
+          pending={() => sending() || configuring()}
+          disabledReason={() =>
+            submissionPending() || sidePending() || compactPending()
+              ? tr("Confirm pending action first.")
+              : missingAttachments(attachments()).length > 0
+                ? tr("Re-attach missing files before approving.")
+                : undefined
+          }
+          onApprove={handleApprovePlan}
+          onExitPlan={() => handleTogglePlan(false)}
+        />
+
+        {/* `/` · `$` · `@` 触发候选面板 */}
+        <ComposerCandidateMenu
+          anchor={cardAnchor}
+          width={cardWidth}
+          trigger={activeTrigger}
+          items={suggestions.items}
+          activeIndex={suggestions.index}
+          loading={suggestions.loading}
+          truncated={suggestions.truncated}
+          noFiles={suggestions.noFiles}
+          errors={suggestions.errors}
+          onRetry={suggestions.retry}
+          onSelect={handleSelectCandidate}
+          onClose={dismissSuggestions}
+        />
+
+        {/* 模型 / 推理强度 / 权限 / 上下文用量锚定浮层（不占文档流，绝不挤压上方对话流） */}
+        <ComposerModelPopoverPanel
+          open={() => openOverlay() === "model"}
+          catalogState={catalogState}
+          anchor={cardAnchor}
+          selection={() => ({
+            model: effectiveConfig()?.model ?? undefined,
+            effort:
+              (effectiveConfig()?.parameters?.reasoningEffort as Effort | "default" | undefined) ??
+              "default",
+            tier: effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default",
+            pending: Boolean(configuring() || submissionPending()),
+          })}
+          onRetry={() => void retryPanel("model")}
+          onSelect={handleModelSelect}
+          onOpenModelsSettings={props.onOpenModelsSettings}
+          onClose={() => openOverlay.set("none")}
+        />
+
+        <ComposerEffortPopoverPanel
+          open={() => openOverlay() === "effort"}
+          catalog={currentCatalog}
+          anchor={cardAnchor}
+          selection={() => ({
+            model: effectiveConfig()?.model ?? undefined,
+            effort:
+              (effectiveConfig()?.parameters?.reasoningEffort as Effort | "default" | undefined) ??
+              "default",
+            tier: effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default",
+            pending: Boolean(configuring() || submissionPending()),
+          })}
+          onSelect={handleModelSelect}
+          onClose={() => openOverlay.set("none")}
+        />
+
+        <ComposerPermissionPanel
+          open={() => openOverlay() === "permission"}
+          anchor={cardAnchor}
+          value={() => displayedPermission(effectiveConfig())}
+          menu={() => {
+            const cfg = effectiveConfig();
+            return permissionMenu(
+              currentCatalog()?.features,
+              cfg,
+              Boolean(cfg?.readOnly && !isPlan(cfg)),
+            );
           }}
-        >
-          {props.demo
-            ? `Draft (${composerState().lineCount}L): ${composerState().draft}`
-            : "Enter to send · Shift+Enter for a new line"}
-        </Text>
+          capabilitiesPending={() => catalogState().kind === "loading" || catalogState().kind === "idle"}
+          pending={() => Boolean(configuring() || submissionPending())}
+          onSelect={handlePermissionSelect}
+          onClose={() => openOverlay.set("none")}
+        />
+
+        <ContextMeterPopoverPanel
+          open={() => openOverlay() === "context"}
+          anchor={cardAnchor}
+          usage={usageState}
+          onRefresh={() => void retryPanel("context")}
+          onClose={() => openOverlay.set("none")}
+        />
+
+        <ComposerModeMenuPanel
+          width={cardWidth}
+          entries={suggestions.items}
+          choose={item => handleSelectCandidate(item, true)}
+          open={() => openOverlay() === "mode"}
+          anchor={cardAnchor}
+          planActive={() => {
+            const c = effectiveConfig();
+            return Boolean(c && isPlan(c));
+          }}
+          goalActive={goalMode}
+          restrictions={currentModeRestrictions}
+          pending={() => Boolean(configuring() || sending())}
+          onTogglePlan={handleTogglePlan}
+          onToggleGoal={(next) => goalMode.set(next)}
+          onClose={() => openOverlay.set("none")}
+        />
+
+        {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}
         <View
-          style={{
-            borderRadius: tokens.radius.md,
-            borderWidth: 1,
-            borderColor: composerState().isComposing
-              ? surfacePalette(colorScheme()).warningText
-              : surfacePalette(colorScheme()).borderStrong,
-            backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
-            padding: tokens.spacing.xs,
-          }}
+          testID="composer.card"
+          role="group"
+          accessibilityLabel={tr("Message")}
+          ref={bindCard}
+          onLayout={e => cardWidth.set(e.bounds.size.width)}
+          style={composerCardStyle(colorScheme(), {
+            composing: composerState().isComposing,
+            focused: composerFocused(),
+          })}
         >
+          {/* #424 融合非阻塞 FIFO 排队管理栏 */}
+          <ComposerQueueBar
+            fused
+            queue={() => snapshot().desktop?.queue}
+            runningTurnId={() => runningTurn()?.id}
+            disabled={() => Boolean(configuring() || submissionPending() || !composerReady())}
+            onEdit={handleQueueEdit}
+          />
+
+          <View
+            style={{
+              paddingLeft: 12,
+              paddingRight: 8,
+              paddingTop: 12,
+              paddingBottom: 8,
+              gap: 0,
+            }}
+          >
+          <ComposerQuoteReferences
+            references={() => advancedSnapshot()?.references ?? []}
+            disabled={() => Boolean(sending() || configuring() || submissionPending())}
+            onRemove={(ids) => advancedChat?.consumeReferences(ids)}
+          />
+
+          <ComposerChipStrip
+            chips={chips}
+            pastedBlocks={pastedBlocks}
+            attachments={attachments}
+            pendingUploads={pendingUploads}
+            actions={{
+              onRemoveUpload: (index) => {
+                const file = pendingUploads()[index];
+                if (!file) return;
+                pendingUploads.set(pendingUploads().filter((_, i) => i !== index));
+                commitDraftMutation({ kind: "finish_upload", file }, composer.snapshot().draft);
+              },
+              onRemoveChip: (key) => chips.set(chips().filter((c) => c.key !== key)),
+              onExpandPasted: (id) => {
+                const target = pastedBlocks().find((b) => b.id === id);
+                if (!target) return;
+                const current = composer.snapshot().draft;
+                const expanded = expand(current, Math.min(cursorPos(), current.length), target);
+                const remaining = pastedBlocks().filter((b) => b.id !== id);
+                pastedBlocks.set(remaining);
+                composerState.set(composer.setDraft(expanded.text));
+                cursorPos.set(expanded.cursor);
+                commitDraftMutation(
+                  {
+                    kind: "set_content",
+                    text: expanded.text,
+                    pastedBlocks: remaining,
+                  },
+                  expanded.text,
+                );
+              },
+              onRemovePasted: (id) => {
+                const remaining = pastedBlocks().filter((b) => b.id !== id);
+                pastedBlocks.set(remaining);
+                commitDraftMutation(
+                  { kind: "set_pasted_blocks", pastedBlocks: remaining },
+                  composer.snapshot().draft,
+                );
+              },
+              onRemoveAttachment: (index) =>
+                saveFiles(attachments().filter((_, idx) => idx !== index)),
+              onReattach: () => void pick(),
+              onLoadImagePreview: workflow.actions()
+                ? (att) => workflow.actions()!.preview({ uri: att.url })
+                : undefined,
+            }}
+          />
+
           {props.richEditorProbe ? (
             <RichComposer
               value={() => composerState().draft}
               change={handleDraftChange}
-              composing={(active) =>
+              onSelection={selectionChanged}
+              suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+              composing={(active) => {
+                props.onComposingChange?.(active, "composer");
                 composerState.set(
                   active ? composer.compositionStart() : composer.compositionEnd(""),
-                )
+                );
+              }}
+              placeholder={
+                goalMode()
+                  ? tr("Describe the autonomous goal (text only)…")
+                  : tr("Ask anything… (/ commands, $ skills, @ files)")
               }
+              onFocusChange={(focused) => {
+                composerFocused.set(focused);
+                if (focused) {
+                  submitKeys.focus();
+                  props.onFocusAreaChange?.("composer");
+                } else {
+                  submitKeys.blur();
+                  props.onFocusAreaChange?.("other");
+                }
+                props.onComposerFocusState?.({
+                  focused,
+                  projectId: props.projectId,
+                  threadId: props.threadId,
+                });
+              }}
+              onFoldPaste={(text) => {
+                const nextBlocks: PastedBlock[] = [
+                  ...pastedBlocks(),
+                  { kind: "pasted-text", text, id: createPastedBlockId() },
+                ];
+                pastedBlocks.set(nextBlocks);
+                commitDraftMutation(
+                  { kind: "set_pasted_blocks", pastedBlocks: nextBlocks },
+                  composer.snapshot().draft,
+                );
+                return true;
+              }}
+              showTokenBar
               focus={props.focusComposerSignal}
-              submit={handleSend}
+              submit={() => handleSend()}
               pick={() => void pick()}
             />
           ) : (
@@ -582,102 +2797,391 @@ export function ChatFeature(props: ChatFeatureProps) {
               ref={(node) => {
                 input = node;
               }}
+              pasteMaxSize={MAX_ATTACHMENT_BYTES}
+              onPaste={event => {
+                if (event.tooLarge.length) error.set(tr("Clipboard image exceeds 16 MiB limit"));
+                const image = event.files.find(file => file.type.startsWith("image/"));
+                if (image) void handlePasteClipboardImage(image);
+              }}
               testID="composer.input"
               role="textbox"
-              accessibilityLabel="Message"
+              accessibilityLabel={tr("Message")}
               multiline
-              submitBehavior="submit"
-              placeholder="输入消息（支持 macOS 中文拼音输入法，Enter 发送，Shift+Enter 换行）…"
+              submitBehavior={sendShortcut() === "enter" ? "submit" : "newline"}
+              placeholder={
+                goalMode()
+                  ? tr("Describe the autonomous goal (text only)…")
+                  : tr("Ask anything… (/ commands, $ skills, @ files)")
+              }
               value={composerState().draft}
+              onFocus={() => {
+                composerFocused.set(true);
+                submitKeys.focus();
+                props.onFocusAreaChange?.("composer");
+                props.onComposerFocusState?.({
+                  focused: true,
+                  projectId: props.projectId,
+                  threadId: props.threadId,
+                });
+              }}
+              onBlur={() => {
+                composerFocused.set(false);
+                submitKeys.blur();
+                props.onFocusAreaChange?.("other");
+                props.onComposerFocusState?.({
+                  focused: false,
+                  projectId: props.projectId,
+                  threadId: props.threadId,
+                });
+              }}
+              onSelectionChange={selectionChanged}
               onChange={(event) => handleDraftChange(event.value)}
               onCompositionChange={(event) => {
+                props.onComposingChange?.(event.composing, "composer");
                 if (event.composing) {
                   composerState.set(composer.compositionUpdate(event.text));
                 } else {
                   composerState.set(composer.compositionEnd(""));
                 }
               }}
-              onSubmit={handleSend}
+              onKeyDown={(event) => {
+                if (composer.snapshot().isComposing) return;
+                if (suggestions.press(event.key)) return;
+                if (event.key === "Escape") {
+                  if (openOverlay() !== "none") {
+                    openOverlay.set("none");
+                    return;
+                  }
+                  if (runningTurn() && props.capabilities.canInterrupt) {
+                    handleInterrupt();
+                    return;
+                  }
+                }
+                if (
+                  (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                  !composer.snapshot().draft.includes("\n")
+                ) {
+                  const moved = getPromptHistory().move(
+                    event.key === "ArrowUp" ? "up" : "down",
+                    composer.snapshot().draft,
+                  );
+                  if (moved !== composer.snapshot().draft) {
+                    handleDraftChange(moved, moved.length, true);
+                  }
+                  return;
+                }
+                const action = enterAction(
+                  {
+                    key: event.key,
+                    isComposing: composer.snapshot().isComposing,
+                    shiftKey: event.modifiers?.shift,
+                    metaKey: event.modifiers?.platform,
+                    ctrlKey: event.modifiers?.control,
+                  },
+                  sendShortcut(),
+                  runningTurn() ? busyMode() : undefined,
+                );
+                if (action === "send") {
+                  handleSend();
+                } else if (action === "queue" || action === "steer") {
+                  handleSend(action);
+                }
+              }}
+              onSubmit={submitKeys.submit}
               style={{
-                minHeight: 60,
-                padding: tokens.spacing.sm,
+                minHeight: 40,
+                paddingTop: 4,
+                paddingBottom: 4,
+                fontSize: tokens.typography.body,
                 color: surfacePalette(colorScheme()).text,
               }}
             />
           )}
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-          {() =>
-            !props.richEditorProbe
-              ? composerState().tokens.map((token) => (
-                  <ActionButton
-                    label={token.label}
-                    disabled={composerState().isComposing}
-                    onPress={() => {
-                      input?.focus();
-                      input?.setSelection(token.start, token.end);
+
+          <View style={{ height: 4 }} />
+          {/* 底部工具栏：左侧功能与权限，右侧 Context 圆环 + 模型 + 独立推理强度 + Busy/Send（对齐 Electron） */}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <View
+              style={{
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 4,
+              }}
+            >
+              {() => {
+                const cfg = effectiveConfig();
+                if (!props.capabilities.canSend) return null;
+                const opening = !cfg || !composerReady() || !stageAComposer;
+                const planActive = Boolean(cfg && isPlan(cfg));
+                const restrictions = currentModeRestrictions();
+
+                return (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 4,
                     }}
-                  />
-                ))
-              : null
-          }
-          {() =>
-            attachments().map((file, i) => (
-              <ActionButton
-                label={"@" + file.name + " ×"}
-                onPress={() => saveFiles(attachments().filter((_, index) => index !== i))}
-              />
-            ))
-          }
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.sm }}>
-          <ActionButton
-            testID="composer.send"
-            icon={Send}
-            label="Send"
-            variant="primary"
-            disabled={
-              !props.capabilities.canSend ||
-              composerState().isComposing ||
-              !snapshot().canSend ||
-              sending() ||
-              picking() ||
-              configuring() ||
-              snapshot().pendingUnknownCount > 0
-            }
-            onPress={handleSend}
-          />
-          {() =>
-            props.demo && streaming() ? (
-              <ActionButton
-                testID="composer.stop"
-                label="Stop Demo"
-                onPress={() => {
-                  stopStream();
-                  syncSnapshot(workflow.readSnapshot());
-                  publishBenchmark({ ...benchmark(), streaming: false });
+                  >
+                    <ComposerModeMenuTrigger
+                      open={() => openOverlay() === "mode"}
+                      planActive={() => {
+                        const c = effectiveConfig();
+                        return Boolean(c && isPlan(c));
+                      }}
+                      goalActive={goalMode}
+                      disabled={() => Boolean(opening || configuring() || sending() || submissionPending())}
+                      onToggle={() =>
+                        openOverlay.set(openOverlay() === "mode" ? "none" : "mode")
+                      }
+                    />
+
+                    <ComposerPermissionTrigger
+                      value={() => opening ? undefined : displayedPermission(effectiveConfig())}
+                      menu={() =>
+                        permissionMenu(
+                          currentCatalog()?.features,
+                          effectiveConfig(),
+                          Boolean(cfg?.readOnly && !planActive),
+                        )
+                      }
+                      open={() => openOverlay() === "permission"}
+                      disabled={() => Boolean(opening || submissionPending())}
+                      pending={configuring}
+                      onToggle={() => {
+                        const next = openOverlay() === "permission" ? "none" : "permission";
+                        openOverlay.set(next);
+                        if (next === "permission") refreshPendingCatalog();
+                      }}
+                    />
+
+                    <ComposerModeChips
+                      planActive={() => {
+                        const c = effectiveConfig();
+                        return Boolean(c && isPlan(c));
+                      }}
+                      goalActive={goalMode}
+                      restrictions={() => restrictions}
+                      pending={() => Boolean(configuring() || sending())}
+                      onTogglePlan={handleTogglePlan}
+                      onToggleGoal={(next) => goalMode.set(next)}
+                    />
+                  </View>
+                );
+              }}
+            </View>
+
+            {/* #433 Option 1 底部右侧紧凑簇：[Model][Effort] (2px) -> (8px) -> [ContextRing] -> (6px) -> Send/Stop */}
+            <View
+              testID="composer.trailingCluster"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                flexShrink: 0,
+                gap: COMPOSER_CLUSTER_GAPS.pairToRingGap,
+              }}
+            >
+              {() => {
+                const cfg = effectiveConfig();
+                if (!props.capabilities.canSend) return null;
+                const opening = !cfg || !composerReady() || !stageAComposer;
+                return (
+                  <View
+                    testID="composer.modelEffortPair"
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: COMPOSER_CLUSTER_GAPS.modelEffortGap,
+                    }}
+                  >
+                    <ComposerModelTrigger
+                      catalog={currentCatalog}
+                      selectedModel={() => effectiveConfig()?.model ?? undefined}
+                      selectedEffort={() =>
+                        (effectiveConfig()?.parameters?.reasoningEffort as
+                          | Effort
+                          | "default"
+                          | undefined) ?? "default"
+                      }
+                      selectedTier={() =>
+                        effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default"
+                      }
+                      open={() => openOverlay() === "model"}
+                      disabled={() => Boolean(opening || cfg?.profile?.readOnly || submissionPending())}
+                      pending={configuring}
+                      onToggle={() => {
+                        const next = openOverlay() === "model" ? "none" : "model";
+                        openOverlay.set(next);
+                        if (next === "model") refreshPendingCatalog();
+                      }}
+                    />
+
+                    <ComposerEffortTrigger
+                      catalog={currentCatalog}
+                      selectedModel={() => effectiveConfig()?.model ?? undefined}
+                      selectedEffort={() =>
+                        (effectiveConfig()?.parameters?.reasoningEffort as
+                          | Effort
+                          | "default"
+                          | undefined) ?? "default"
+                      }
+                      open={() => openOverlay() === "effort"}
+                      disabled={() => Boolean(opening || cfg?.profile?.readOnly || submissionPending())}
+                      pending={configuring}
+                      onToggle={() => {
+                        const next = openOverlay() === "effort" ? "none" : "effort";
+                        openOverlay.set(next);
+                        if (next === "effort") refreshPendingCatalog();
+                      }}
+                    />
+                  </View>
+                );
+              }}
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: COMPOSER_CLUSTER_GAPS.ringToActionGap,
                 }}
-              />
-            ) : null
-          }
-          <ActionButton
-            label="Attach"
-            testID="composer.attach"
-            disabled={
-              picking() ||
-              sending() ||
-              composerState().isComposing ||
-              (!props.demo && !snapshot().canSend)
-            }
-            onPress={() => void pick()}
-          />
-          {props.demo ? <ActionButton label="Newline" onPress={handleInsertNewline} /> : null}
-          {props.demo ? <ActionButton label="Edit Draft" onPress={handleEditDraft} /> : null}
-          <ActionButton
-            label="Check Receipt"
-            disabled={!props.capabilities.canCheckReceipt}
-            onPress={handleReconcile}
-          />
+              >
+                {() => {
+                  if (!composerReady() || !stageAComposer) return null;
+                  return (
+                    <ContextMeterTrigger
+                      usage={usageState}
+                      open={() => openOverlay() === "context"}
+                      onToggle={() => {
+                        const next = openOverlay() === "context" ? "none" : "context";
+                        openOverlay.set(next);
+                        if (next === "context") void refreshUsage();
+                      }}
+                    />
+                  );
+                }}
+
+                {() => {
+                  const turn = runningTurn();
+                  const showRunningChrome = Boolean(turn) && actionHysteresis.visualRunning();
+                  const scheme = colorScheme();
+                  const palette = surfacePalette(scheme);
+                  const sendDisabled =
+                    !props.capabilities.canSend ||
+                    composerState().isComposing ||
+                    !snapshot().canSend ||
+                    sending() ||
+                    picking() ||
+                    configuring() ||
+                    snapshot().pendingUnknownCount > 0 ||
+                    Boolean(submissionPending() || sidePending() || compactPending()) ||
+                    missingAttachments(attachments()).length > 0;
+
+                  const hasDraft = Boolean(
+                    composerState().draft.trim() ||
+                      attachments().length > 0 ||
+                      pastedBlocks().length > 0,
+                  );
+                  const sendVisuallyMuted = sendDisabled || !hasDraft;
+                  return (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: COMPOSER_CLUSTER_GAPS.ringToActionGap,
+                      }}
+                    >
+                      {showRunningChrome && composerReady() && stageAComposer ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          testID="composer.busyMode"
+                          tooltip={
+                            <Tooltip>
+                              {busyMode() === "queue"
+                                ? tr("Enter queues while running (click to switch to Steer)")
+                                : tr("Enter steers running turn (click to switch to Queue)")}
+                            </Tooltip>
+                          }
+                          onPress={() => {
+                            const next = busyMode() === "queue" ? "steer" : "queue";
+                            busyMode.set(next);
+                            void prefs.save("busy", next).catch((e) => {
+                              if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+                            });
+                          }}
+                        >
+                          <Badge variant={busyMode() === "steer" ? "info" : "secondary"}>
+                            {busyMode() === "steer" ? tr("Steer") : tr("Queue")}
+                          </Badge>
+                        </Button>
+                      ) : null}
+
+                      {/* 运行中同时保留 Stop 与 Send 双按钮，绝不用 Stop 替换掉 Send！ */}
+                      {turn && props.capabilities.canInterrupt ? (
+                        <BaseButton
+                          testID="composer.interrupt"
+                          accessibilityLabel={tr("Stop response")}
+                          disabled={!workflow.actions() || Boolean(stoppingTurn())}
+                          onPress={handleInterrupt}
+                          style={{
+                            width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
+                            height: COMPOSER_CLUSTER_GAPS.actionButtonSize,
+                            borderRadius: tokens.radius.pill,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderWidth: 1,
+                            borderColor: palette.borderStrong,
+                            backgroundColor: palette.surfaceElevated,
+                            opacity: !workflow.actions() || stoppingTurn() ? 0.45 : 1,
+                          }}
+                        >
+                          <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />
+                        </BaseButton>
+                      ) : null}
+
+                      <BaseButton
+                        testID="composer.send"
+                        accessibilityLabel={
+                          turn
+                            ? busyMode() === "steer"
+                              ? tr("Steer turn")
+                              : tr("Queue message")
+                            : tr("Send")
+                        }
+                        disabled={sendDisabled}
+                        onPress={() => handleSend()}
+                        style={{
+                          width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
+                          height: COMPOSER_CLUSTER_GAPS.actionButtonSize,
+                          borderRadius: tokens.radius.pill,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: sendVisuallyMuted ? palette.pillBg : palette.accent,
+                          opacity: sendDisabled ? 0.55 : sendVisuallyMuted ? 0.72 : 1,
+                        }}
+                      >
+                        <Icon
+                          icon={ArrowUp}
+                          size={16}
+                          class={iconClassFor(scheme, sendVisuallyMuted ? "muted" : "inverted")}
+                        />
+                      </BaseButton>
+                    </View>
+                  );
+                }}
+              </View>
+            </View>
+          </View>
+          </View>
         </View>
       </View>
     </View>

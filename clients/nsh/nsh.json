@@ -3,6 +3,23 @@
   "id": "org.areal.harness.nsh",
   "version": "0.1.0",
   "build": 1,
+  "timeZones": [
+    "UTC",
+    "Asia/Shanghai",
+    "Asia/Tokyo",
+    "Asia/Singapore",
+    "Asia/Seoul",
+    "Asia/Hong_Kong",
+    "Asia/Taipei",
+    "America/New_York",
+    "America/Los_Angeles",
+    "America/Chicago",
+    "America/Denver",
+    "Europe/London",
+    "Europe/Berlin",
+    "Europe/Paris",
+    "Australia/Sydney"
+  ],
   "dependencies": {
     "areal-nsh-native": {
       "path": "ext/areal-nsh-native"
@@ -16,8 +33,17 @@
   },
   "capabilities": {
     "application": true,
-    "openUrl": { "schemes": ["http"] },
+    "clipboard": true,
+    "notifications": true,
+    "openUrl": {
+      "schemes": ["http", "https"]
+    },
     "picker": true,
+    "webview": {
+      "hosts": ["*"],
+      "runtimeOrigin": true,
+      "input": true
+    },
     "windows": true,
     "network": {
       "hosts": [
@@ -26,7 +52,8 @@
     },
     "process": {
       "env": [
-        "AREAL_NSH_TICKET_FILE"
+        "AREAL_NSH_TICKET_FILE",
+        "AREAL_NSH_LEGACY_WEBVIEW_SURFACES"
       ]
     }
   }
