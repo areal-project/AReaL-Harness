@@ -43,6 +43,7 @@
 | `legacy`/`compat` 过渡代码标注删除版本且不超期；脚本须有可执行入口（仅文档或 `test-manifest.json` 不算入口），顶层禁止新增独立 `*-smoke`/`*-probe`/`*-e2e`/`*-acceptance` 脚本（`R-SCRIPT-001` 只减不增白名单），文档/workflow 引用一致 | `make check-transitional`、`make check-refs`、`scripts/check-docs.py`、`make workflow-lint`（`pre-push` / CI） |
 | `PRODUCT.md` 与 `PRODUCT.en.md` 须在首行互链。仅修改根目录的产品与安全文档、Core、GUI 和 NSH 的 `AGENTS.md` 或开发用验证技能时，CI 计划只选 `early` 组。 | `scripts/check-docs.py`, `scripts/ci-scope.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | 根工作区版本号与 GUI `package.json`、根 `Cargo.lock` 及独立 NSH `Cargo.lock` 保持同步 | `python3 scripts/set-version.py --check` · `scripts.tests.test_ci_contracts` · `scripts.tests.test_release`（CI） |
+| NSH 固定版本与校验和以 `.github/workflows/nsh.yml` 为唯一真源，跨工作流、校验脚本、平台补丁与独立 `Cargo.toml`/`Cargo.lock` 保持单一版本一致 | `make check-nsh-version`（`scripts/check-nsh-version.py` · `scripts/tests/test_check_nsh_version.py` · `pre-review` / CI `early`） |
 | Host UUID 跨语言解析一致（Rust `uuid` 与 GUI 共享契约向量） | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |
 | Rust 与 TS 共享会话补丁、壳层增量、订阅新鲜度与命令回执准入语义 | `schemas/client-state-contract-vectors.json` · `cargo test -p areal-client-core --test client_state_contract_vectors` · `pnpm --dir clients/gui run test:unit` |
 | Host↔Desktop 生命周期回执结算与私有文件有界非阻塞读取一致 | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-owner.test.cjs` |

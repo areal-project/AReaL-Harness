@@ -326,6 +326,20 @@ def build_steps(
                 }
             )
 
+    nsh_version_touched = bool(nsh_files) or any(
+        p
+        in {
+            "scripts/check-nsh-macos.sh",
+            ".github/workflows/nsh.yml",
+            "scripts/check-nsh-version.py",
+        }
+        for p in changed
+    )
+    if nsh_version_touched and (root / "scripts/check-nsh-version.py").is_file():
+        steps.append(
+            {"id": "check-nsh-version", "cmd": [sys.executable, "scripts/check-nsh-version.py"]}
+        )
+
     if nsh_files and (root / "clients/nsh/scripts/smoke.sh").is_file():
         steps.append({"id": "nsh-smoke", "cmd": ["bash", "clients/nsh/scripts/smoke.sh"]})
 

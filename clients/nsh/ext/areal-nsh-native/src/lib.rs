@@ -17,6 +17,12 @@ fn parse<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
     serde_json::from_str(raw).map_err(|_| "Invalid bridge input".into())
 }
 
+// 多选对话框取消时返回空列表，桥接层沿用空值，避免触发上传。
+async fn selected_files() -> Result<Option<Vec<std::path::PathBuf>>, String> {
+    let paths = FileDialog::new().open_files().await?;
+    Ok((!paths.is_empty()).then_some(paths))
+}
+
 /// 每个消息独享的增量 Markdown 解析器。
 #[class]
 pub struct MarkdownDocument {
@@ -269,7 +275,7 @@ impl SessionBridge {
 
     /// 只返回系统选择器选中的路径，取消时返回空值。
     pub async fn pick_files() -> Result<Option<Vec<String>>, String> {
-        let paths = pick_paths(nsh_core::file_dialog::OpenDialog::files().multiple(true)).await?;
+        let paths = selected_files().await?;
         paths
             .map(|items| {
                 items
@@ -286,10 +292,7 @@ impl SessionBridge {
 
     /// 选择并读取附件，取消时不发起上传。
     pub async fn pick_uploads() -> Result<Option<String>, String> {
-        pick_paths(nsh_core::file_dialog::OpenDialog::files().multiple(true))
-            .await?
-            .map(uploads::prepare)
-            .transpose()
+        selected_files().await?.map(uploads::prepare).transpose()
     }
 
     /// 判断命令是否应继续核查。

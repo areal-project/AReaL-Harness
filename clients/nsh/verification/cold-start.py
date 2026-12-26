@@ -1,4 +1,4 @@
-"""NSH 0.10.0 先构建再执行 describe，以实际生成的缓存回执核对 CLI 首启。"""
+"""NSH 0.11.0 先构建再执行 describe，以实际生成的缓存回执核对 CLI 首启。"""
 import ctypes
 import hashlib
 import json
@@ -71,7 +71,7 @@ def run(target, label):
     if direct.returncode:
         raise SystemExit(f"direct execution failed: {record}")
     description = json.loads(raw)
-    if (description != json.loads(receipt["description"]) or description["nsh"] != "0.10.0"
+    if (description != json.loads(receipt["description"]) or description["nsh"] != "0.11.0"
             or not description["sets"]):
         raise SystemExit(f"invalid description: {record}")
 

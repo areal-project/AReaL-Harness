@@ -24,7 +24,7 @@ endif
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke native-macos-tools-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native release-macos-checks integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta check-fault-isolation-gates release-acceptance-summary \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta check-fault-isolation-gates check-nsh-version release-acceptance-summary \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -158,6 +158,9 @@ check-gate-delta: ## 比对测试禁用与 GUI 预算变化，CI_BASE 指定基�
 
 check-fault-isolation-gates: ## 定向静态门禁：拦截裸 read_dir、无界 HTTP 读取、Host 主循环同步凭据调用、裸 localStorage 与空壳 ErrorBoundary
 	python3 scripts/check-fault-isolation-gates.py
+
+check-nsh-version: ## 核对全仓 NSH 固定版本与校验和（workflow、脚本、补丁与独立 Cargo.toml/Cargo.lock）与唯一真源一致
+	python3 scripts/check-nsh-version.py
 
 .PHONY: gui-manifest-fast
 gui-manifest-fast: ## 核对真实脚本依赖和 GUI 测试的 CI 平台归属

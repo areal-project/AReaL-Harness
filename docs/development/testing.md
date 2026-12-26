@@ -105,7 +105,7 @@ Verify 和 GUI checks 只按 PR 编号取消旧运行。其他事件按 run ID �
 
 **发版前本机原生检查。** Verify 和 GUI checks 的计划与门禁均使用 `--local-macos`。PR（含 `run-macos`）、main 推送、合并候选、定时和默认手动运行均保留 Linux 检查，原生项在计划 `localMacOS` 和门禁摘要中列为待本机验证。标签保留原有 Linux 扩展范围。每日 soak 仅自动运行 Linux。远端原生诊断须显式选择 Verify 或 GUI 的 `macos_diagnostic`、GUI 的 `macos-baseline`、soak 的 `macos` 或 `both`，或手动运行 NSH。正式发行流程不变。
 
-在独立、干净的 arm64 Mac 候选检出上准备 Python 3.13、Node 24.22.1、pnpm 11.7.0、仓库 Rust 工具链、CMake、Xcode、Chrome 和可用桌面。将官方 NSH 0.10.0 的 `nsh-macos-arm64.tar.gz` 放到仓库外，脚本校验 SHA-256。传入准备发布的完整 SHA。仅列计划可用 `python3 scripts/release-macos-checks.py --sha "$SHA" --plan`。
+在独立、干净的 arm64 Mac 候选检出上准备 Python 3.13、Node 24.22.1、pnpm 11.7.0、仓库 Rust 工具链、CMake、Xcode、Chrome 和可用桌面。将官方 NSH 0.11.0 的 `nsh-macos-arm64.tar.gz` 放到仓库外，脚本校验 SHA-256。传入准备发布的完整 SHA。仅列计划可用 `python3 scripts/release-macos-checks.py --sha "$SHA" --plan`。
 
 ```bash
 npm ci --ignore-scripts

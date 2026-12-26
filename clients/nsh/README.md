@@ -1,6 +1,6 @@
 # AReaL Harness NSH（实验性探索目录）
 
-本目录是 Stage 0–2 演进的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.10.0 / `138a434`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
+本目录是 Stage 0–2 演进的 **macOS NSH 桌面探索工作区**（`longbridge/nsh` 0.11.0 / `02c8f4f`），物理隔离于 `clients/gui/` 且不进入主干默认发布 CI 阻断。
 
 ## 本机非显性约束
 
@@ -9,7 +9,7 @@
 - **macOS 窗口权限**：`nsh.json` 必须开启 `capabilities.application: true` 与 `capabilities.windows: true`，否则实窗启动直接报权限缺失。
 - **macOS 首次运行**：在一台受管 arm64 Mac 上，冷建的 describe 通过严格验签，签名标志为 `adhoc,linker-signed`。CLI 报 SIGKILL 时，系统日志先记录 Apple 允许执行，再记录终端防护对同一路径的进程创建拒绝。重链复现。手工提前签名后再构建，Cargo 恢复了原来的 SHA-256 和 ad hoc 签名，CLI 仍失败。在 Cargo 最终产物上签名后，同一输入经 CLI 得到合法 JSON。直接执行也有成功样本，单条拒绝日志不能证明具体被杀 PID。结论限于这台受管机器，未证明 Apple 普遍要求信任链，也没有证据指向内存不足或 CLI 超时。
 - **受管本地构建**：仅在获准的本机 shell 设置 `NSH_HELPER_IDENTITY` 为钥匙串中 Developer ID Application 证书的 40 位 SHA-1 指纹。未设置时保留原签名，CI 不需要证书。`scripts/nsh.sh` 让 CLI 通过项目内 Cargo 入口构建，核对本项目生成的 describe、test、macos-host 路径，只在实际产物不符合指定证书时签名并严格复验。禁止关闭系统防护或提交本地签名、证书和原始日志。
-- **原生文本标识**：裸 `nsh` 不加载项目补丁。开发、构建、测试和打包统一使用 `scripts/nsh.sh`。它按 crates.io 校验和解包 `nsh-platform-macos 0.10.0`，应用 `patches/` 中的补丁，再通过 Cargo 配置只替换这个后端。上游 `access::props_changed` 把 testID 设在宿主视图，textbox 的外部 AX 元素实际是编辑器。多行文本视图现在与标签一样，从当前 Input 读取 identifier，不改变选区、焦点和组合输入处理。[上游 #6641](https://github.com/longbridge/nsh/pull/6641) 在 v0.10.0 发布后才合入 main，发布版 CLI 尚不透传应用的 Cargo `[patch]`。升级时先复验编辑器标识，若仍需补丁，再核对 CLI 对该工作区的支持。
+- **原生文本标识**：裸 `nsh` 不加载项目补丁。开发、构建、测试和打包统一使用 `scripts/nsh.sh`。它按 crates.io 校验和解包 `nsh-platform-macos 0.11.0`，应用 `patches/` 中的补丁，再通过 Cargo 配置只替换这个后端。上游 `access::props_changed` 把 testID 设在宿主视图，textbox 的外部 AX 元素实际是编辑器。多行文本视图现在与标签一样，从当前 Input 读取 identifier，不改变选区、焦点和组合输入处理。发布版 CLI 尚不透传应用的 Cargo `[patch]`。升级时先复验编辑器标识，若仍需补丁，再核对 CLI 对该工作区的支持。
 
 ## 分层边界
 
@@ -45,7 +45,7 @@ NSH 使用票据绑定的 `Origin` 升级连接，在 `hello` 帧发送票据并
 
 ## 真实 Host 端到端验证
 
-从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.10.0、Rust 1.100.0 和 Node 24。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
+从本目录运行以下命令。`AREAL_TEST_BIN_DIR` 指向已构建、含配套 Runtime 和私有 shell 的 `areal` 产物目录。准备步骤使用 NSH 0.11.0、Rust 1.100.0 和 Node 24。独立的 headless runner 加载 `nsh build` 产物及同版原生 `SessionBridge`。
 
 ```sh
 scripts/nsh.sh build . -o .nsh/live-app
@@ -57,9 +57,9 @@ node verification/local-host-e2e.mjs "$AREAL_TEST_BIN_DIR/areal" \
 
 脚本在短临时目录启动 Host、Core 和本地流式模型。先用实际 App 打开种子历史，再在同一 Host 上丢弃测试提交的真实受理响应。它断言 `textAppend` 已合入 Rust 会话投影、原连接关闭后提交进入 UNKNOWN、第二条连接核对同一回执、模型只收到一次提交。另用独立的 observe+approve 设备读取审批、答复并重复核查，检查一次工具写入、双向越权拒绝、撤权与中断。最后由默认入口配对，验证过期票据拒绝和 Host 换代后的重新发现。夹具退出时按原代际停止 Host，核对记录的进程已退出并删除临时目录。
 
-## 0.10.0 兼容性样本
+## 0.11.0 兼容性样本
 
-- 图标依赖为 crates.io 的 `nsh-icon` 和 `nsh-icon-lucide` 0.2.5。清单、NSH 锁文件和验证工作区固定 `longbridge/nsh-longbridge` 到 `dd2ea6f530912af43a46eae66582a07fb851571e`（0.1.0，要求 NSH 0.10）。验证时检查各工作区仅解析一份 crates.io 的 `nsh-core 0.10.0`。
+- 图标依赖为 crates.io 的 `nsh-icon` 和 `nsh-icon-lucide` 0.2.5。清单、NSH 锁文件和验证工作区固定 `longbridge/nsh-longbridge` 到 `dd2ea6f530912af43a46eae66582a07fb851571e`（0.1.0，由 `nsh` 0.11.0 CLI 与 `scripts/nsh.sh prepare-longbridge` 重定向到 `0.11.0`）。验证时检查各工作区仅解析一份 crates.io 的 `nsh-core 0.11.0`。
 - `verification/tests/markdown.rs` 用独立测试模块将增量 Document 直接传给 JS，回传 Rust 后逐步比较完整解析，覆盖中文、未闭合标记和替换。`tests/EditorProbe.tsx` 用 RichEditorPlugin.captureKeys 捕获 Enter，测试先键入字符取得编辑焦点。生产输入继续使用 Input 和 ComposerController 的组合输入保护。`SessionBridge.pickFiles()` 使用系统多选对话框，返回路径数组，取消返回 null，错误拒绝 Promise。清单只打开 picker，不开放通用文件读写。
 - `AppShellProps.slots` 的 sidebar、diff、surfaces 接收 ShellSlotProps，chat 复用 ChatFeatureProps。A2 消费 SessionBridge 的 sidebarPage、sidebarMove、sidebarSearch 和 sidebarExempt。A3 使用 MarkdownDocument.update、replaceFindRows、findInThread、isCurrentHit 及 pickFiles。命令先用 settleCommand 判断是否需继续核查，最终以 admitCommand 和 sendReceipt 结算。selectReceipt 确定原 owner 和候补来源。跨代显示经 sanitizedDisplay 清除交互字段。
 

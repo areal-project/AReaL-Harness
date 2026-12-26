@@ -62,10 +62,15 @@ class CiContracts(unittest.TestCase):
             ["python3", "scripts/check-fault-isolation-gates.py"],
             [i["command"] for i in plan["items"] if i["group"] == "early"],
         )
+        self.assertIn(
+            ["python3", "scripts/check-nsh-version.py"],
+            [i["command"] for i in plan["items"] if i["group"] == "early"],
+        )
 
     def test_workspace_version_matches_gui_and_standalone_cargo_locks(self):
         # 防止发版只更新根 Cargo.lock 而遗漏独立 NSH 工作区锁文件，导致macOS NSH 验收 在 --locked 阶段失败。
         self.assertEqual(load("set-version").check_versions(ROOT), [])
+        self.assertEqual(load("check-nsh-version").check_nsh_versions(ROOT), [])
 
     def test_local_macos_event_policy_and_gate(self):
         docs = scope.impact([".github/README.md", ".github/HELP.md"])

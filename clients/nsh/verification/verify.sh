@@ -18,6 +18,7 @@ case "${1:-all}" in
   cold-start) python3 verification/cold-start.py ;;
   release) bash verification/release.sh "$2" "$3" "$4" ;;
   rust|rust-tests)
+    scripts/nsh.sh prepare-longbridge
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
     for dir in "$native" verification; do
@@ -25,6 +26,7 @@ case "${1:-all}" in
       cargo tree --locked -d --manifest-path "$manifest"
       cargo metadata --locked --format-version 1 --manifest-path "$manifest" |
         python3 -c 'import json, sys
+from pathlib import Path
 packages = json.load(sys.stdin)["packages"]
 cores = [(p["version"],p["source"]) for p in packages if p["name"]=="nsh-core"]
 bases = [(p["version"],p["source"]) for p in packages if p["name"]=="nsh-base"]
@@ -33,13 +35,22 @@ if bases != cores:
 if any(p["name"]=="nsh-host-verification" for p in packages):
     dep=json.load(open("nsh.json"))["dependencies"]["nsh-longbridge"]
     locked=next(p for p in json.load(open("nsh.lock"))["packages"] if p["name"]=="nsh-longbridge")
-    source="git+https://github.com/"+dep["github"]+"?rev="+dep["rev"]
-    if (locked["commit"]!=dep["rev"] or locked["source"]!=source or
-        [(p["version"],p["source"]) for p in packages if p["name"]=="nsh-longbridge"] !=
-        [("0.1.0",source+"#"+dep["rev"])]):
+    rev=dep["rev"]
+    source="git+https://github.com/"+dep["github"]+"?rev="+rev
+    retargeted=(Path(".nsh") / f"nsh-longbridge-{rev[:12]}-0.11.0" / "Cargo.toml").resolve()
+    lb=[p for p in packages if p["name"]=="nsh-longbridge"]
+    ok_lb=(
+        len(lb)==1
+        and lb[0]["version"]=="0.1.0"
+        and (
+            lb[0]["source"]==source+"#"+rev
+            or (lb[0]["source"] is None and Path(lb[0]["manifest_path"]).resolve()==retargeted)
+        )
+    )
+    if locked["commit"]!=rev or locked["source"]!=source or not ok_lb:
         sys.exit("inconsistent Longbridge graph")
 print(cores)
-if cores != [("0.10.0","registry+https://github.com/rust-lang/crates.io-index")]:
+if cores != [("0.11.0","registry+https://github.com/rust-lang/crates.io-index")]:
     sys.exit("unexpected nsh-core graph")'
       cargo build --locked --manifest-path "$manifest"
       cargo test --locked --manifest-path "$manifest"
@@ -73,6 +84,7 @@ if cores != [("0.10.0","registry+https://github.com/rust-lang/crates.io-index")]
     fi
     shift
     # 构建缓存可能在不同工作区间回收。最后一次构建后立即固定本次运行的副本。
+    scripts/nsh.sh prepare-longbridge
     cargo build --locked --manifest-path verification/Cargo.toml
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT

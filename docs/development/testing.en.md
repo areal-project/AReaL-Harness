@@ -107,7 +107,7 @@ Browser navigation smoke leaves an applicable GUI plan only for a verified PR ta
 
 **Local pre-release native checks.** Verify and GUI checks use `--local-macos` for planning and independent gate recomputation. PRs (including `run-macos`), main pushes, merge candidates, schedules and default dispatches retain Linux checks. The plan lists pending native IDs under `localMacOS` and the gate summary shows them as unexecuted. The label retains expanded Linux selection. Daily soak runs only Linux automatically. Remote diagnostics require an explicit Verify or GUI `macos_diagnostic`, GUI `macos-baseline`, soak `macos` or `both`, or an NSH dispatch. Release workflows are unchanged.
 
-Use a clean, dedicated checkout on an arm64 Mac with Python 3.13, Node 24.22.1, pnpm 11.7.0, the pinned Rust toolchain, CMake, Xcode, Chrome and a desktop session. Place the official NSH 0.10.0 `nsh-macos-arm64.tar.gz` outside the checkout for SHA-256 verification. Supply the full release candidate SHA. Preview with `python3 scripts/release-macos-checks.py --sha "$SHA" --plan`.
+Use a clean, dedicated checkout on an arm64 Mac with Python 3.13, Node 24.22.1, pnpm 11.7.0, the pinned Rust toolchain, CMake, Xcode, Chrome and a desktop session. Place the official NSH 0.11.0 `nsh-macos-arm64.tar.gz` outside the checkout for SHA-256 verification. Supply the full release candidate SHA. Preview with `python3 scripts/release-macos-checks.py --sha "$SHA" --plan`.
 
 ```bash
 npm ci --ignore-scripts
