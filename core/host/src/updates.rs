@@ -1157,6 +1157,15 @@ impl Host {
                         return Ok(receipt);
                     }
                 }
+                // 活动探测让出执行权时仍可进入凭据读取。两种策略都须在预约前复核，
+                // 此处到 stop_host_new 的同步预检之间不能再让出执行权。
+                if let Err(busy) = self.registry.vault.idle() {
+                    receipt["state"] = json!("blocked");
+                    receipt["message"] = json!(busy.to_string());
+                    self.save(&input.request_id, &digest, &receipt)?;
+                    self.changed();
+                    return Err(busy);
+                }
                 let mut pending = pending(&self.home)?.context("missing preparation")?;
                 pending.apply_request_id = Some(input.request_id.clone());
                 self.stop_admission.update_reserved.set(true);

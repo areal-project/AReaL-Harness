@@ -1974,11 +1974,18 @@ async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Re
 }
 
 fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf, Vec<std::fs::File>)> {
+    post_cutover_host_with_peer(root, "peer")
+}
+
+fn post_cutover_host_with_peer(
+    root: &std::path::Path,
+    peer: &str,
+) -> Result<(Host, PathBuf, Vec<std::fs::File>)> {
     let host = schedules::tests::fixture(root);
     let mut routes = vec![];
     let mut targets = vec![];
     let mut locks = vec![];
-    for project in ["project", "peer"] {
+    for project in ["project", peer] {
         let new = ProjectRegistration {
             project_id: project.into(),
             data_dir: host.home.join("projects").join(project).join("state"),
@@ -2030,6 +2037,68 @@ fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf, Vec<std::
         },
     )?;
     Ok((host, path, locks))
+}
+
+#[tokio::test]
+async fn only_remapped_stop_failures_emit_retirement_faults() -> Result<()> {
+    use fs2::FileExt;
+    let root = tempfile::tempdir()?;
+    let peer = id();
+    let (host, path, locks) = post_cutover_host_with_peer(root.path(), &peer)?;
+    let _gate = host.gate(&peer)?.write_owned().await;
+    let mut op: Operation = storage::read(&path)?;
+    let target = &mut op.receipt["projects"][1];
+    let old_id = target["serviceId"].take();
+    target["serviceId"] = json!(Host::service_id(&host.slots.borrow()[&peer].registration));
+    let faults = || {
+        crate::fault_events::snapshot()
+            .into_iter()
+            .filter(|e| e.scope == "host.retireRemappedStop" && e.resource_id == peer)
+            .map(|e| e.code)
+            .collect::<Vec<_>>()
+    };
+    storage::write(&path, &op)?;
+    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
+    assert!(faults().is_empty(), "{:?}", faults());
+    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
+
+    op.receipt["projects"][1]["serviceId"] = old_id;
+    op.receipt["state"] = json!("acceptedPending");
+    storage::write(&path, &op)?;
+    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
+    assert!(faults().is_empty(), "{:?}", faults());
+
+    op.receipt["state"] = json!("admissionUnknown");
+    storage::write(&path, &op)?;
+    let lock = locks.last().unwrap();
+    lock.try_lock_exclusive()?;
+    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
+    assert_eq!(faults(), ["remappedStopLockBusy"]);
+    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
+
+    FileExt::unlock(lock)?;
+    host.slots
+        .borrow_mut()
+        .get_mut(&peer)
+        .unwrap()
+        .uncertain_start = true;
+    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
+    let expected = ["remappedStopLockBusy", "remappedStopUnverified"];
+    assert_eq!(faults(), expected);
+    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
+
+    host.slots
+        .borrow_mut()
+        .get_mut(&peer)
+        .unwrap()
+        .uncertain_start = false;
+    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
+    assert!(host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
+    std::fs::remove_file(host.home.join("host/cutover-v2.json"))?;
+    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
+    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
+    assert_eq!(faults(), expected);
+    Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]

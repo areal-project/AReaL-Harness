@@ -511,51 +511,107 @@ async fn if_idle_apply_crosses_server_shutdown_and_execs_target() -> Result<()> 
 
 #[tokio::test]
 async fn if_idle_apply_refuses_in_flight_vault_work() -> Result<()> {
+    busy_vault_apply(StopStrategy::IfIdle, false).await
+}
+
+#[tokio::test]
+async fn if_idle_apply_rechecks_vault_after_activity() -> Result<()> {
+    busy_vault_apply(StopStrategy::IfIdle, true).await
+}
+
+#[tokio::test]
+async fn cancel_apply_refuses_in_flight_vault_work() -> Result<()> {
+    busy_vault_apply(StopStrategy::Cancel, false).await
+}
+
+async fn busy_vault_apply(strategy: StopStrategy, during_activity: bool) -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?;
     let mut host = schedules::tests::fixture(&root);
     host.bin = installed_target(&root)?;
     host.identity.executable_version = env!("CARGO_PKG_VERSION").into();
-    host.slots.borrow_mut().clear();
     storage::open_private(&host.home.join("host.lock"), true)?;
-    areal_local_service::inventory::initialize(&host.home, &[])?;
-    let apply = uuid::Uuid::new_v4().to_string();
-    host.update(Request {
+    super::super::lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
+    let prepare = || Request {
         request_id: uuid::Uuid::new_v4().to_string(),
         expected_generation: host.identity.generation.clone(),
         action: Action::Prepare,
         target_version: "9.0.0".into(),
         strategy: None,
-    })
-    .await?;
+    };
+    host.update(prepare()).await?;
+    let pointer = host.home.join("host/update.json");
+    let prepared = std::fs::read(&pointer)?;
+    let apply = uuid::Uuid::new_v4().to_string();
+    let update = host.update(Request {
+        request_id: apply.clone(),
+        expected_generation: host.identity.generation.clone(),
+        action: Action::Apply,
+        target_version: "9.0.0".into(),
+        strategy: Some(strategy),
+    });
+    tokio::pin!(update);
+    let gate = if during_activity {
+        // 项目写锁阻塞 activity 的读锁，确保首次空闲检查和 apply 落盘都已完成。
+        let gate = host.gate("project")?.write_owned().await;
+        assert!(futures_util::poll!(&mut update).is_pending());
+        let op = host.receipt(&apply)?.unwrap();
+        assert_eq!(op.receipt["state"], "acceptedPending");
+        assert_eq!(op.evidence["stopDispatch"], "notStarted");
+        Some(gate)
+    } else {
+        None
+    };
     let (entered, waiting) = tokio::sync::oneshot::channel();
     let (release, resume) = std::sync::mpsc::channel();
-    let work = host
-        .registry
-        .vault
-        .run(json!({"requestId":"credential"}), move |_| {
-            let _ = entered.send(());
-            resume.recv()?;
-            Ok(())
-        });
+    let work = host.registry.vault.run(json!({}), move |_| {
+        let _ = entered.send(());
+        resume.recv()?;
+        Ok(())
+    });
     let (work, result) = tokio::join!(work, async {
         waiting.await.unwrap();
-        let result = host
-            .update(Request {
-                request_id: apply.clone(),
-                expected_generation: host.identity.generation.clone(),
-                action: Action::Apply,
-                target_version: "9.0.0".into(),
-                strategy: Some(StopStrategy::IfIdle),
-            })
-            .await;
+        drop(gate);
+        let result = update.await;
         release.send(()).unwrap();
         result
     });
     work?;
+    assert_eq!(
+        host.reserved_update_stop()?,
+        UpdateStopReservation::None,
+        "apply pointer={:?}, result={result:?}",
+        pending(&host.home)?.unwrap().apply_request_id
+    );
+    assert_eq!(std::fs::read(pointer)?, prepared);
     let err = result.unwrap_err();
-    assert!(err.to_string().contains("storageBusy"), "{err:#}");
-    assert!(host.receipt(&apply)?.is_none());
+    assert_eq!(
+        err.downcast_ref::<wire::Error>().unwrap().code,
+        "storageBusy"
+    );
+    if during_activity || strategy.cancel() {
+        let op = host.receipt(&apply)?.unwrap();
+        assert_eq!(op.receipt["state"], "blocked");
+        assert_eq!(op.evidence["stopDispatch"], "notStarted");
+        assert!(
+            host.receipt(op.receipt["stopRequestId"].as_str().unwrap())?
+                .is_none()
+        );
+    } else {
+        assert!(host.receipt(&apply)?.is_none());
+    }
     assert!(host.stop.borrow().is_none());
+    assert_eq!(host.update(prepare()).await?["state"], "prepared");
+    let stop = host
+        .stop_host(Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            strategy,
+            suppress_scheduling: true,
+            project_id: None,
+            service_generation: None,
+        })
+        .await?;
+    assert!(super::super::completed_stop(&stop), "{stop}");
     Ok(())
 }
