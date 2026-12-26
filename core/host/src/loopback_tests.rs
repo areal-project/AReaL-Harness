@@ -3,6 +3,8 @@ use super::*;
 mod alias_isolation_tests;
 #[path = "scoped_surface_tests.rs"]
 mod scoped_surface_tests;
+#[path = "stop_relaunch_tests.rs"]
+mod stop_relaunch_tests;
 
 #[test]
 fn ui_root_finds_the_source_renderer_with_a_symlinked_target() {
