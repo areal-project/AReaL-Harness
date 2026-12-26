@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../clients/nsh"
 if [[ "${1:-}" == --local ]]; then
   archive="${NSH_ARCHIVE:?Set NSH_ARCHIVE to the absolute path of nsh-macos-arm64.tar.gz}"
-  echo "023f7b2d5c6fa2cc8d4bfe7e65810424234bdd0b3eb4f2f7d0f4dfec96026301  $archive" | shasum -a 256 -c -
+  echo "0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c  $archive" | shasum -a 256 -c -
   dest="$(mktemp -d "$TMPDIR/nsh.XXXXXX")"
   tar -xzf "$archive" -C "$dest"
   test -x "$dest/nsh/bin/nsh"
@@ -17,7 +17,7 @@ fi
   node scripts/sync-nsh-tokens.mjs --check
 )
 rustup show
-[[ "$(nsh --version)" == "nsh 0.10.0 ("* ]]
+[[ "$(nsh --version)" == "nsh 0.11.0 ("* ]]
 scripts/nsh.sh build . -o .nsh/live-app
 bash scripts/smoke.sh
 scripts/nsh.sh build-macos-backend

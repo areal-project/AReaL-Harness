@@ -1442,6 +1442,7 @@ def build_plan(
         )
         add("docs", ["python3", "scripts/check-docs.py"], "early", phase="commit")
         add("fault-isolation", ["python3", "scripts/check-fault-isolation-gates.py"], "early")
+        add("nsh-version", ["python3", "scripts/check-nsh-version.py"], "early", phase="commit")
     if gate_delta_paths(selection):
         add(
             "gate-delta",

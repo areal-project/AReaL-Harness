@@ -2,6 +2,180 @@
 # 仅在本项目 CLI 生成的 Cargo 工作区替换 AppKit 后端。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ "${1:-}" == prepare-longbridge ]]; then
+  # nsh-longbridge 锁定提交仍声明 nsh-core/nsh-base 0.10；与 nsh 0.11 CLI 的 write_retargeted 一致，
+  # 为独立 verification 工作区生成重定向清单，保持单一 0.11.0 依赖图。
+  # 复用本地缓存或已生成目录前校验完整源树摘要，避免被篡改的源码按固定提交静默复用。
+  python3 - "$PWD" "0.11.0" <<'PY'
+import hashlib, json, os, re, shutil, subprocess as sp, sys, tempfile
+from pathlib import Path
+
+PINNED_LONGBRIDGE_REV = "dd2ea6f530912af43a46eae66582a07fb851571e"
+PINNED_LONGBRIDGE_SOURCE_SHA256 = "642f2f43b81c100d0d9949074184ca7876ca0664e498720c1ac7a5969d61ab4d"
+STAMP_FILE = ".nsh-longbridge-stamp.json"
+
+
+def tree_digest(root: Path, *, allow_extra_root_files: bool, ignored_root_files: frozenset[str] = frozenset()) -> str | None:
+    manifest = root / "Cargo.toml"
+    src_dir = root / "src"
+    lib_rs = src_dir / "lib.rs"
+    if (
+        manifest.is_symlink()
+        or not manifest.is_file()
+        or src_dir.is_symlink()
+        or not src_dir.is_dir()
+        or lib_rs.is_symlink()
+        or not lib_rs.is_file()
+    ):
+        return None
+    files: list[Path] = [manifest]
+    if not allow_extra_root_files:
+        for child in root.iterdir():
+            if child.name in ("Cargo.toml", "src") or child.name in ignored_root_files:
+                continue
+            return None
+    for dirpath, dirnames, filenames in os.walk(src_dir, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        base = Path(dirpath)
+        for name in dirnames:
+            if (base / name).is_symlink():
+                return None
+        for name in filenames:
+            entry_path = base / name
+            if entry_path.is_symlink() or not entry_path.is_file():
+                return None
+            files.append(entry_path)
+    files.sort(key=lambda p: p.relative_to(root).as_posix())
+    h = hashlib.sha256()
+    for p in files:
+        rel = p.relative_to(root).as_posix()
+        data = p.read_bytes()
+        h.update(f"{rel}\0{len(data)}\0".encode("utf-8"))
+        h.update(data)
+    return h.hexdigest()
+
+
+def is_valid_prepared(dest: Path, rev: str, version: str, expected_source_sha256: str | None) -> bool:
+    if dest.is_symlink() or not dest.is_dir():
+        return False
+    stamp_path = dest / STAMP_FILE
+    if stamp_path.is_symlink() or not stamp_path.is_file():
+        return False
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(stamp, dict):
+        return False
+    if stamp.get("commit") != rev or stamp.get("version") != version:
+        return False
+    source_sha = stamp.get("source_sha256")
+    prepared_sha = stamp.get("prepared_sha256")
+    if not isinstance(source_sha, str) or not isinstance(prepared_sha, str):
+        return False
+    if expected_source_sha256 is not None and source_sha != expected_source_sha256:
+        return False
+    actual_prepared = tree_digest(dest, allow_extra_root_files=False, ignored_root_files=frozenset({STAMP_FILE}))
+    return actual_prepared is not None and actual_prepared == prepared_sha
+
+
+def materialize_from_git(stage: Path, tmp_dir: Path, entry: dict, rev: str) -> None:
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    checkout: Path | None = None
+    for candidate in sorted((cargo_home / "git/checkouts").glob(f"nsh-longbridge-*/{rev[:7]}")):
+        if not (candidate / "Cargo.toml").is_file():
+            continue
+        probe = sp.run(
+            ["git", "-C", str(candidate), "cat-file", "-e", f"{rev}^{{commit}}"],
+            stdout=sp.DEVNULL,
+            stderr=sp.DEVNULL,
+        )
+        if probe.returncode == 0:
+            checkout = candidate
+            break
+    if checkout is None:
+        clone_dir = tmp_dir / "clone"
+        repo = entry["source"].removeprefix("git+").split("?", 1)[0]
+        sp.run(["git", "init", "-q", str(clone_dir)], check=True)
+        sp.run(["git", "-C", str(clone_dir), "remote", "add", "origin", repo], check=True)
+        sp.run(["git", "-C", str(clone_dir), "fetch", "--depth", "1", "origin", rev], check=True)
+        checkout = clone_dir
+    archive = tmp_dir / "longbridge.tar"
+    sp.run(["git", "archive", "-o", str(archive), rev, "Cargo.toml", "src"], cwd=checkout, check=True)
+    sp.run(["tar", "-xf", str(archive), "-C", str(stage)], check=True)
+
+
+root = Path(sys.argv[1])
+version = sys.argv[2]
+locked = json.loads((root / "nsh.lock").read_text(encoding="utf-8"))["packages"]
+(entry,) = [p for p in locked if p["name"] == "nsh-longbridge"]
+rev = entry["commit"]
+expected_source_sha256 = PINNED_LONGBRIDGE_SOURCE_SHA256 if rev == PINNED_LONGBRIDGE_REV else None
+dest = root / ".nsh" / f"nsh-longbridge-{rev[:12]}-{version}"
+if is_valid_prepared(dest, rev, version, expected_source_sha256):
+    sys.exit(0)
+dest.parent.mkdir(exist_ok=True)
+nsh_home = Path(os.environ.get("NSH_HOME") or Path.home() / ".nsh")
+nshms_src = nsh_home / "nshms" / entry["dir"]
+with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+    tmp_dir = Path(tmp)
+    stage = tmp_dir / "nsh-longbridge"
+    stage.mkdir()
+    used_nshms = False
+    if (nshms_src / "Cargo.toml").is_file() and (nshms_src / "src/lib.rs").is_file():
+        cache_digest = tree_digest(nshms_src, allow_extra_root_files=True)
+        if expected_source_sha256 is not None and cache_digest == expected_source_sha256:
+            shutil.copy2(nshms_src / "Cargo.toml", stage / "Cargo.toml")
+            shutil.copytree(nshms_src / "src", stage / "src")
+            used_nshms = True
+        else:
+            print(
+                f"prepare-longbridge: ignoring unverified local cache {nshms_src}; re-materializing from git commit {rev}",
+                file=sys.stderr,
+            )
+    if not used_nshms:
+        materialize_from_git(stage, tmp_dir, entry, rev)
+    actual_source_sha256 = tree_digest(stage, allow_extra_root_files=False)
+    if actual_source_sha256 is None:
+        sys.exit(f"prepare-longbridge: invalid source tree for {rev}")
+    if expected_source_sha256 is not None and actual_source_sha256 != expected_source_sha256:
+        sys.exit(
+            f"prepare-longbridge: source digest mismatch for {rev}: "
+            f"got {actual_source_sha256}, expected {expected_source_sha256}"
+        )
+    raw = (stage / "Cargo.toml").read_text(encoding="utf-8")
+    if "\n[patch.crates-io]" in raw:
+        raw = raw[: raw.index("\n[patch.crates-io]")] + "\n"
+    raw = re.sub(
+        r'(nsh-(?:core|base)\s*=\s*\{[^}]*version\s*=\s*")[^"]+(")',
+        rf'\g<1>={version}\g<2>',
+        raw,
+    )
+    (stage / "Cargo.toml").write_text(raw, encoding="utf-8")
+    actual_prepared_sha256 = tree_digest(stage, allow_extra_root_files=False)
+    if actual_prepared_sha256 is None:
+        sys.exit(f"prepare-longbridge: invalid prepared tree for {rev}")
+    (stage / STAMP_FILE).write_text(
+        json.dumps(
+            {
+                "commit": rev,
+                "version": version,
+                "source_sha256": actual_source_sha256,
+                "prepared_sha256": actual_prepared_sha256,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if dest.exists() or dest.is_symlink():
+        dest.rename(tmp_dir / "stale-dest")
+    stage.rename(dest)
+PY
+  exit 0
+fi
 if [[ "$(uname)" == Darwin ]]; then
   unpack_crate() {
     local name="$1" version="$2" sha256="$3" dest="$4" patch_file="${5:-}"
@@ -28,16 +202,11 @@ if [[ "$(uname)" == Darwin ]]; then
     trap - RETURN
   }
 
-  crate=nsh-platform-macos-0.10.0
+  crate=nsh-platform-macos-0.11.0
   patch="$PWD/patches/$crate.patch"
   digest=$(shasum -a 256 "$patch" | cut -d' ' -f1)
   export NSH_MACOS_SOURCE="$PWD/.nsh/$crate-$digest"
-  unpack_crate nsh-platform-macos 0.10.0 c9b1b33e28ab9c890b037bb5c22523b97db14ae32401e34f2917a610847cb1a5 "$NSH_MACOS_SOURCE" "$patch"
-
-  # 上游 nsh-dev 0.10.1 新增了 TestStep::PressButton，破坏了 nsh-testing 0.10.0 的穷举匹配。
-  # 在 CLI 仍固定于 0.10.0 期间将生成工作区的 nsh-dev 锁定在 0.10.0；升级 CLI 时一并移除。
-  export NSH_DEV_SOURCE="$PWD/.nsh/nsh-dev-0.10.0"
-  unpack_crate nsh-dev 0.10.0 3928d00248499170333a52ca42b0376e0405dd6b9a3f8fd581dbf730803f058a "$NSH_DEV_SOURCE"
+  unpack_crate nsh-platform-macos 0.11.0 bf871d70af90339be4b008449a386ed380cac71a38fa83e9e1435fa89bf9eea5 "$NSH_MACOS_SOURCE" "$patch"
 
   export CARGO="$PWD/scripts/nsh-cargo"
 fi
@@ -52,7 +221,7 @@ from pathlib import Path
 packages = json.load(sys.stdin)["packages"]
 cores = [(p["version"], p["source"]) for p in packages if p["name"] == "nsh-core"]
 platform = [Path(p["manifest_path"]).parent for p in packages if p["name"] == "nsh-platform-macos"]
-if cores != [("0.10.0", "registry+https://github.com/rust-lang/crates.io-index")] or platform != [Path(os.environ["NSH_MACOS_SOURCE"])]:
+if cores != [("0.11.0", "registry+https://github.com/rust-lang/crates.io-index")] or platform != [Path(os.environ["NSH_MACOS_SOURCE"])]:
     sys.exit(f"unexpected CLI dependencies: {cores}, {platform}")
 print(cores, platform)'
   exit

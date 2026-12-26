@@ -26,8 +26,8 @@ jobs:
       RUSTC_WRAPPER: sccache
       SCCACHE_CACHE_SIZE: 1200M
       CARGO_TARGET_DIR: ${{ github.workspace }}/clients/nsh/target
-      NSH_VERSION: '0.10.0'
-      NSH_SHA256: 023f7b2d5c6fa2cc8d4bfe7e65810424234bdd0b3eb4f2f7d0f4dfec96026301
+      NSH_VERSION: '0.11.0'
+      NSH_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,7 +57,7 @@ jobs:
           python3 ../../scripts/ci-rust-tools.py install --tools sccache --dest "$RUNNER_TEMP/ci-rust-tools" --add-to-github-path
           mkdir -p "$RUNNER_TEMP/nsh-sccache"
           echo "SCCACHE_DIR=$RUNNER_TEMP/nsh-sccache" >> "$GITHUB_ENV"
-          # NSH 0.10 为 dev 依赖单独开启三级优化和行号表，优先于全局环境变量。
+          # NSH 为 dev 依赖单独开启三级优化和行号表，优先于全局环境变量。
           # 仅在 CI 还原普通 dev 编译成本，保留上游为 QuickJS 等指定的单包优化。
           mkdir -p .cargo
           cat > .cargo/config.toml <<'TOML'

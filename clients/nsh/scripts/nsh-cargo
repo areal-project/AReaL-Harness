@@ -12,13 +12,10 @@ import time
 root = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
 source = json.dumps(os.environ["NSH_MACOS_SOURCE"], ensure_ascii=False)
-dev_source = json.dumps(os.environ["NSH_DEV_SOURCE"], ensure_ascii=False)
 cargo = [
     "cargo",
     "--config",
     f"patch.crates-io.nsh-platform-macos.path={source}",
-    "--config",
-    f"patch.crates-io.nsh-dev.path={dev_source}",
 ]
 os.environ.pop("CARGO", None)
 identity = os.getenv("NSH_HELPER_IDENTITY")

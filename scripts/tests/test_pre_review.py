@@ -83,6 +83,17 @@ class PreReviewRoutingTests(unittest.TestCase):
                 ids = [step["id"] for step in pre_review.build_steps(ROOT, [path], base="HEAD")]
                 self.assertIn("desktop-ipc-freeze", ids)
 
+    def test_nsh_version_lint_routes_for_nsh_and_pin_files(self):
+        for path in (
+            "clients/nsh/scripts/nsh.sh",
+            "scripts/check-nsh-macos.sh",
+            ".github/workflows/nsh.yml",
+            "scripts/check-nsh-version.py",
+        ):
+            with self.subTest(path=path):
+                ids = [step["id"] for step in pre_review.build_steps(ROOT, [path])]
+                self.assertIn("check-nsh-version", ids)
+
     def test_gate_delta_uses_merge_base_and_selected_files(self):
         with patch.object(pre_review, "resolve_design_base", return_value="abc") as resolve:
             steps = pre_review.build_steps(
