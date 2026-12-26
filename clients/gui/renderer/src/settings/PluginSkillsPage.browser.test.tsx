@@ -6,7 +6,7 @@ import { catalogs } from "../i18n/messages.js";
 import type { Action, Data } from "../services.js";
 import { PluginSkillsPage } from "./PluginSkillsPage.js";
 
-function mount() {
+function mount(failureCode = "CAPACITY_EXCEEDED") {
   const host = document.createElement("main");
   document.body.append(host);
   const root = createRoot(host);
@@ -19,6 +19,7 @@ function mount() {
     root: index < 2 ? "/parent-" + index + "/sp2" : "/project-" + index,
   }));
   const failures = new Set<string>();
+  const availability = new Map<string, boolean>();
   const requests: string[] = [];
   let running = 0,
     peak = 0;
@@ -31,7 +32,7 @@ function mount() {
     await Promise.resolve();
     running--;
     if (failures.has(id))
-      throw Object.assign(new Error("Host command failed"), { code: "CAPACITY_EXCEEDED" });
+      throw Object.assign(new Error("Host command failed"), { code: failureCode });
     return { revision: 1, data: [{ id, name: "skill-" + id, enabled: true }] };
   });
   const render = (connected = true, compact = false, active = true, index = 25) => {
@@ -42,7 +43,10 @@ function mount() {
           <PluginSkillsPage
             active={active}
             action={action as unknown as Action}
-            projects={projects.map((item, i) => (i === index ? project : item))}
+            projects={projects.map((item, i) => ({
+              ...(i === index ? project : item),
+              workspaceAvailable: availability.get(item.id),
+            }))}
             project={project}
             packageSkills={[]}
             selected={null}
@@ -59,7 +63,7 @@ function mount() {
     );
   };
   const count = () => host.querySelector("h2 small")?.textContent;
-  return { host, render, failures, requests, count, peak: () => peak };
+  return { host, render, failures, availability, requests, count, peak: () => peak };
 }
 
 test("bounds overlapping Skills refreshes and requests personal and active scopes first", async () => {
@@ -144,4 +148,31 @@ test("stops hidden sweeps and refreshes the latest project on return", async () 
   await vi.waitFor(() => expect(page.count()).toBe("27"));
   expect(page.requests.slice(started, started + 2)).toEqual(["user", "23"]);
   expect(page.requests).toHaveLength(started + 27);
+});
+
+test("skips missing workspaces, keeps real failures and reads restored sources", async () => {
+  const page = mount("CORE_UNAVAILABLE");
+  for (let i = 0; i < 8; i++) {
+    page.availability.set(String(i), false);
+    page.failures.add(String(i));
+  }
+  page.availability.set("25", true);
+  page.failures.add("25");
+  page.render();
+  const notice = () => page.host.querySelector('[data-testid="feedback-notice"]');
+  await vi.waitFor(() => expect(notice()?.textContent).toContain("project-25"));
+  expect(notice()?.textContent).toContain(catalogs.en["errors.CORE_UNAVAILABLE"]);
+  expect(page.requests).toHaveLength(19);
+  expect(page.requests.filter((id) => page.availability.get(id) === false)).toEqual([]);
+  expect(notice()?.querySelector("details")).toBeNull();
+  expect(page.host.textContent).not.toContain("parent-0");
+
+  page.failures.delete("25");
+  page.failures.delete("0");
+  page.availability.set("0", true);
+  page.render();
+  await vi.waitFor(() => expect(page.count()).toBe("20"));
+  expect(notice()).toBeNull();
+  expect(page.requests.filter((id) => id === "0")).toHaveLength(1);
+  expect(page.host.textContent).toContain("skill-0");
 });

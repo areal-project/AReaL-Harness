@@ -155,10 +155,8 @@ fn git_marketplace_and_bad_component_sibling() {
             .any(|v| v.contains("hook definition trust"))
     );
 }
-#[test]
-fn default_marketplace_registers_once_and_stays_removed() {
-    let t = tempfile::tempdir().unwrap();
-    let repo = t.path().join("repo");
+fn default_marketplace_repo(root: &Path) -> std::path::PathBuf {
+    let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
     write(
         &repo,
@@ -184,6 +182,50 @@ fn default_marketplace_registers_once_and_stays_removed() {
             "initial",
         ],
     );
+    repo
+}
+
+#[test]
+fn default_marketplace_refresh_survives_removed_launcher_tmpdir() {
+    // 只改子进程的临时目录，避免并行用例相互污染。
+    const FIXTURE: &str = "AREAL_TEST_MARKETPLACE_ROOT";
+    if let Some(root) = std::env::var_os(FIXTURE) {
+        let root = Path::new(&root);
+        let store = Store::open_user(root.join("state"), None).unwrap();
+        let repo = root.join("repo");
+        let list = store
+            .sync_default_marketplace(repo.to_str().unwrap(), "main", 1)
+            .unwrap();
+        assert_eq!(list.data[0].id, "sample@official");
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    let repo = default_marketplace_repo(t.path());
+    let state = t.path().join("state");
+    let store = Store::open_user(state.clone(), None).unwrap();
+    store
+        .sync_default_marketplace(repo.to_str().unwrap(), "main", 0)
+        .unwrap();
+    fs::remove_file(state.join(".default-marketplace")).unwrap();
+    let missing = t.path().join("removed");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "remote::default_marketplace_refresh_survives_removed_launcher_tmpdir",
+        ])
+        .env(FIXTURE, t.path())
+        .env("TMPDIR", &missing)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!missing.exists());
+    assert_eq!(store.list().unwrap().revision, 2);
+}
+
+#[test]
+fn default_marketplace_registers_once_and_stays_removed() {
+    let t = tempfile::tempdir().unwrap();
+    let repo = default_marketplace_repo(t.path());
     let url = repo.to_str().unwrap();
     let store = Store::open(t.path().join("state"), t.path().into(), None).unwrap();
     let list = store.sync_default_marketplace(url, "main", 0).unwrap();
