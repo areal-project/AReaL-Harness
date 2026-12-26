@@ -295,6 +295,60 @@ class CheckNshVersionTests(unittest.TestCase):
             errors,
         )
 
+    def test_workflow_flow_mapping_and_quoted_key_drift_fail(self):
+        ver, _ = self._current_pin()
+        stale_ver = "0.10.0" if ver != "0.10.0" else "0.9.0"
+
+        # step 级 flow 映射 + 尾随注释必须被检出
+        root_flow = self._stage_fixture()
+        flow_wf = root_flow / ".github/workflows/flow.yml"
+        flow_wf.write_text(
+            "jobs:\n"
+            "  diag:\n"
+            "    steps:\n"
+            f"      - run: echo ok\n"
+            f"        env: {{ NSH_VERSION: '{stale_ver}' }} # pinned\n",
+            encoding="utf-8",
+        )
+        errors_flow = checker.check_nsh_versions(root_flow)
+        self.assertTrue(
+            any(".github/workflows/flow.yml" in err and stale_ver in err for err in errors_flow),
+            errors_flow,
+        )
+
+        # 单/双引号映射键必须被检出
+        for key_expr in ("'NSH_VERSION'", '"NSH_VERSION"'):
+            with self.subTest(key_expr=key_expr):
+                root_quoted = self._stage_fixture()
+                quoted_wf = root_quoted / ".github/workflows/quoted.yml"
+                quoted_wf.write_text(
+                    f"env:\n  {key_expr}: '{stale_ver}'\n",
+                    encoding="utf-8",
+                )
+                errors_quoted = checker.check_nsh_versions(root_quoted)
+                self.assertTrue(
+                    any(
+                        ".github/workflows/quoted.yml" in err and stale_ver in err
+                        for err in errors_quoted
+                    ),
+                    errors_quoted,
+                )
+
+    def test_verify_sh_missing_f_prefix_fails(self):
+        ver, _ = self._current_pin()
+        root = self._stage_fixture()
+        verify_path = root / "clients/nsh/verification/verify.sh"
+        content = verify_path.read_text(encoding="utf-8")
+        old = f'f"nsh-longbridge-{{rev[:12]}}-{ver}"'
+        new = f'"nsh-longbridge-{{rev[:12]}}-{ver}"'
+        self.assertIn(old, content)
+        verify_path.write_text(content.replace(old, new, 1), encoding="utf-8")
+        errors = checker.check_nsh_versions(root)
+        self.assertTrue(
+            any("clients/nsh/verification/verify.sh" in err and "missing" in err for err in errors),
+            errors,
+        )
+
     def test_comment_spoofed_sha_in_check_nsh_macos_fails(self):
         _, sha = self._current_pin()
         stale_sha = "0" * 64
@@ -415,6 +469,24 @@ class CheckNshVersionTests(unittest.TestCase):
                 for err in errors_missing
             ),
             errors_missing,
+        )
+
+        # 仅删除紧邻的 `--config` 参数也必须失败
+        root_no_flag = self._stage_fixture()
+        cargo_path_no_flag = root_no_flag / "clients/nsh/scripts/nsh-cargo"
+        no_flag_content = cargo_path_no_flag.read_text(encoding="utf-8")
+        self.assertIn('    "--config",\n', no_flag_content)
+        cargo_path_no_flag.write_text(
+            no_flag_content.replace('    "--config",\n', "", 1),
+            encoding="utf-8",
+        )
+        errors_no_flag = checker.check_nsh_versions(root_no_flag)
+        self.assertTrue(
+            any(
+                "clients/nsh/scripts/nsh-cargo" in err and "--config" in err
+                for err in errors_no_flag
+            ),
+            errors_no_flag,
         )
 
         # 重新引入过时的 nsh-dev 补丁绕过

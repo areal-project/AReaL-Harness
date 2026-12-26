@@ -7,6 +7,7 @@
     python3 scripts/check-nsh-version.py
 """
 
+import ast
 import io
 import json
 from pathlib import Path
@@ -112,30 +113,230 @@ def _strip_python_comments(text: str, rel: str, errors: list[str]) -> str | None
 def _parse_yaml_scalar(rhs: str) -> str:
     val = rhs.strip()
     if val.startswith("'"):
-        m = re.match(r"^'([^']*)'(?:\s+#.*)?$", val)
-        return m.group(1) if m else val
+        m = re.match(r"^'((?:[^']|'')*)'$", val)
+        return m.group(1).replace("''", "'") if m else val
     if val.startswith('"'):
-        m = re.match(r'^"([^"]*)"(?:\s+#.*)?$', val)
+        m = re.match(r'^"((?:[^"\\]|\\.)*)"$', val)
         return m.group(1) if m else val
-    return re.sub(r"\s+#.*$", "", val).strip()
+    return val
+
+
+def _read_yaml_flow_token(text: str, pos: int, stop_chars: str) -> tuple[str, int]:
+    """读取 YAML flow 映射中的键或标量值；遇到未闭合引号等异常原样返回以 fail-closed。"""
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    if pos >= n:
+        return "", pos
+    ch = text[pos]
+    if ch == "'":
+        end = pos + 1
+        chars: list[str] = []
+        while end < n:
+            if text[end] == "'":
+                if end + 1 < n and text[end + 1] == "'":
+                    chars.append("'")
+                    end += 2
+                    continue
+                return "".join(chars), end + 1
+            chars.append(text[end])
+            end += 1
+        return text[pos:], n
+    if ch == '"':
+        end = pos + 1
+        chars = []
+        while end < n:
+            if text[end] == "\\" and end + 1 < n:
+                chars.append(text[end : end + 2])
+                end += 2
+                continue
+            if text[end] == '"':
+                return "".join(chars), end + 1
+            chars.append(text[end])
+            end += 1
+        return text[pos:], n
+
+    start = pos
+    expr_depth = 0
+    while pos < n:
+        if text[pos : pos + 3] == "${{":
+            expr_depth += 1
+            pos += 3
+            continue
+        if expr_depth > 0 and text[pos : pos + 2] == "}}":
+            expr_depth -= 1
+            pos += 2
+            continue
+        if expr_depth == 0 and text[pos] in stop_chars:
+            break
+        pos += 1
+    return text[start:pos].strip(), pos
+
+
+def _scan_yaml_flow_mapping(text: str, pos: int, versions: list[str], sha256s: list[str]) -> int:
+    """递归扫描 `{ ... }` YAML flow 映射，提取所有 NSH_VERSION / NSH_SHA256 赋值。"""
+    n = len(text)
+    assert text[pos] == "{"
+    pos += 1
+    while pos < n:
+        while pos < n and text[pos] in " \t\r\n,":
+            pos += 1
+        if pos >= n:
+            return n
+        if text[pos] == "}":
+            return pos + 1
+        key, pos = _read_yaml_flow_token(text, pos, ":,}\r\n")
+        while pos < n and text[pos] in " \t\r\n":
+            pos += 1
+        if pos >= n:
+            return n
+        if text[pos] != ":":
+            if text[pos] == "}":
+                return pos + 1
+            pos += 1
+            continue
+        pos += 1
+        while pos < n and text[pos] in " \t\r\n":
+            pos += 1
+        if pos < n and text[pos] == "{":
+            if key in ("NSH_VERSION", "NSH_SHA256"):
+                # 映射值无法作为版本/校验和标量，fail-closed 记录原片段。
+                if key == "NSH_VERSION":
+                    versions.append("{...}")
+                else:
+                    sha256s.append("{...}")
+            pos = _scan_yaml_flow_mapping(text, pos, versions, sha256s)
+            continue
+        if pos < n and text[pos] == "[":
+            if key in ("NSH_VERSION", "NSH_SHA256"):
+                if key == "NSH_VERSION":
+                    versions.append("[...]")
+                else:
+                    sha256s.append("[...]")
+            pos = _scan_yaml_flow_sequence(text, pos, versions, sha256s)
+            continue
+        value, pos = _read_yaml_flow_token(text, pos, ",}\r\n")
+        # 若引号后在同一项里还紧跟非法尾随字符，保留整段以 fail-closed。
+        trail_start = pos
+        while pos < n and text[pos] not in ",}\r\n":
+            pos += 1
+        trailing = text[trail_start:pos].strip()
+        if trailing:
+            value = f"{value} {trailing}".strip()
+        if key == "NSH_VERSION":
+            versions.append(value)
+        elif key == "NSH_SHA256":
+            sha256s.append(value)
+    return pos
+
+
+def _scan_yaml_flow_sequence(text: str, pos: int, versions: list[str], sha256s: list[str]) -> int:
+    n = len(text)
+    assert text[pos] == "["
+    pos += 1
+    in_single = False
+    in_double = False
+    while pos < n:
+        ch = text[pos]
+        if in_single:
+            if ch == "'":
+                if pos + 1 < n and text[pos + 1] == "'":
+                    pos += 2
+                    continue
+                in_single = False
+            pos += 1
+            continue
+        if in_double:
+            if ch == "\\" and pos + 1 < n:
+                pos += 2
+                continue
+            if ch == '"':
+                in_double = False
+            pos += 1
+            continue
+        if text[pos : pos + 3] == "${{":
+            end_expr = text.find("}}", pos + 3)
+            pos = end_expr + 2 if end_expr != -1 else n
+            continue
+        if ch == "'":
+            in_single = True
+            pos += 1
+        elif ch == '"':
+            in_double = True
+            pos += 1
+        elif ch == "{":
+            pos = _scan_yaml_flow_mapping(text, pos, versions, sha256s)
+        elif ch == "[":
+            pos = _scan_yaml_flow_sequence(text, pos, versions, sha256s)
+        elif ch == "]":
+            return pos + 1
+        else:
+            pos += 1
+    return pos
 
 
 def _parse_workflow_pins(text: str) -> tuple[list[str], list[str]]:
+    """提取 workflow YAML 中所有块级、引号键及 flow 映射里的 NSH_VERSION / NSH_SHA256。"""
+    cleaned_lines = [_strip_hash_comment(line, require_space=True) for line in text.splitlines()]
     versions: list[str] = []
     sha256s: list[str] = []
-    for raw_line in text.splitlines():
-        stripped = raw_line.lstrip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        m = re.match(r"^\s*(NSH_VERSION|NSH_SHA256)\s*:(.*)$", raw_line)
+
+    # 1) 块级映射声明（兼容裸键与单/双引号键，以及 `- KEY: val` 列表项）。
+    block_key_re = re.compile(
+        r"""^\s*(?:-\s+)?(?:(['"])(NSH_VERSION|NSH_SHA256)\1|(NSH_VERSION|NSH_SHA256))\s*:(.*)$"""
+    )
+    for line in cleaned_lines:
+        m = block_key_re.match(line)
         if not m:
             continue
-        key, rhs = m.group(1), m.group(2)
-        value = _parse_yaml_scalar(rhs)
+        key = m.group(2) or m.group(3)
+        value = _parse_yaml_scalar(m.group(4))
         if key == "NSH_VERSION":
             versions.append(value)
         else:
             sha256s.append(value)
+
+    # 2) flow 映射声明（如 `env: { NSH_VERSION: '0.10.0' } # pinned` 或多行/嵌套 `{ ... }`）。
+    cleaned_text = "\n".join(cleaned_lines)
+    pos = 0
+    n = len(cleaned_text)
+    in_single = False
+    in_double = False
+    while pos < n:
+        ch = cleaned_text[pos]
+        if in_single:
+            if ch == "'":
+                if pos + 1 < n and cleaned_text[pos + 1] == "'":
+                    pos += 2
+                    continue
+                in_single = False
+            pos += 1
+            continue
+        if in_double:
+            if ch == "\\" and pos + 1 < n:
+                pos += 2
+                continue
+            if ch == '"':
+                in_double = False
+            pos += 1
+            continue
+        if cleaned_text[pos : pos + 3] == "${{":
+            end_expr = cleaned_text.find("}}", pos + 3)
+            pos = end_expr + 2 if end_expr != -1 else n
+            continue
+        if ch == "'":
+            in_single = True
+            pos += 1
+        elif ch == '"':
+            in_double = True
+            pos += 1
+        elif ch == "{":
+            pos = _scan_yaml_flow_mapping(cleaned_text, pos, versions, sha256s)
+        elif ch == "[":
+            pos = _scan_yaml_flow_sequence(cleaned_text, pos, versions, sha256s)
+        else:
+            pos += 1
+
     return versions, sha256s
 
 
@@ -501,6 +702,46 @@ def _check_cargo_lock(
                     errors.append(f"{rel}: `{crate}` is `{found}` (expected `{crate_expected}`)")
 
 
+def _expr_references_nsh_macos_source(node: ast.AST) -> bool:
+    """判断 AST 表达式是否从环境变量 NSH_MACOS_SOURCE 取值。"""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Subscript):
+            key = sub.slice
+            if isinstance(key, ast.Constant) and key.value == "NSH_MACOS_SOURCE":
+                return True
+        elif isinstance(sub, ast.Call) and sub.args:
+            first = sub.args[0]
+            if isinstance(first, ast.Constant) and first.value == "NSH_MACOS_SOURCE":
+                return True
+    return False
+
+
+def _is_macos_patch_override_expr(node: ast.AST, source_vars: set[str], prefix: str) -> bool:
+    """判断 AST 表达式是否构造 `<prefix><NSH_MACOS_SOURCE 变量或读取表达式>`。"""
+    if isinstance(node, ast.JoinedStr) and len(node.values) == 2:
+        head, tail = node.values
+        if (
+            isinstance(head, ast.Constant)
+            and head.value == prefix
+            and isinstance(tail, ast.FormattedValue)
+        ):
+            val = tail.value
+            return (isinstance(val, ast.Name) and val.id in source_vars) or (
+                _expr_references_nsh_macos_source(val)
+            )
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Add)
+        and isinstance(node.left, ast.Constant)
+        and node.left.value == prefix
+    ):
+        right = node.right
+        return (isinstance(right, ast.Name) and right.id in source_vars) or (
+            _expr_references_nsh_macos_source(right)
+        )
+    return False
+
+
 def _check_nsh_cargo(root: Path, errors: list[str]) -> None:
     rel = "clients/nsh/scripts/nsh-cargo"
     text = _read_text(root, rel, errors)
@@ -509,19 +750,57 @@ def _check_nsh_cargo(root: Path, errors: list[str]) -> None:
     code = _strip_python_comments(text, rel, errors)
     if code is None:
         return
+    try:
+        tree = ast.parse(text, filename=rel)
+    except SyntaxError as exc:
+        errors.append(f"{rel}: failed to parse Python AST: {exc}")
+        return
 
-    macos_overrides = re.findall(r"patch\.crates-io\.nsh-platform-macos\.path=", code)
-    if not macos_overrides:
-        errors.append(
-            f"{rel}: missing required `patch.crates-io.nsh-platform-macos.path=` override"
-        )
-    elif len(macos_overrides) > 1:
-        errors.append(
-            f"{rel}: duplicate `patch.crates-io.nsh-platform-macos.path=` overrides ({len(macos_overrides)})"
-        )
+    source_vars: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and _expr_references_nsh_macos_source(node.value):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    source_vars.add(target.id)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and node.value is not None
+            and isinstance(node.target, ast.Name)
+            and _expr_references_nsh_macos_source(node.value)
+        ):
+            source_vars.add(node.target.id)
 
-    if not re.search(r"""["']NSH_MACOS_SOURCE["']""", code):
+    has_env_lookup = bool(source_vars) or _expr_references_nsh_macos_source(tree)
+    if not has_env_lookup:
         errors.append(f"{rel}: missing required `NSH_MACOS_SOURCE` environment lookup")
+
+    patch_prefix = "patch.crates-io.nsh-platform-macos.path="
+    inline_prefix = f"--config={patch_prefix}"
+    override_count = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.List, ast.Tuple)):
+            continue
+        elts = node.elts
+        for idx, elem in enumerate(elts):
+            if _is_macos_patch_override_expr(elem, source_vars, inline_prefix):
+                override_count += 1
+            elif (
+                isinstance(elem, ast.Constant)
+                and elem.value == "--config"
+                and idx + 1 < len(elts)
+                and _is_macos_patch_override_expr(elts[idx + 1], source_vars, patch_prefix)
+            ):
+                override_count += 1
+
+    if override_count == 0:
+        errors.append(
+            f"{rel}: missing required `--config` immediately preceding "
+            f"`patch.crates-io.nsh-platform-macos.path=...` override backed by `NSH_MACOS_SOURCE`"
+        )
+    elif override_count > 1:
+        errors.append(
+            f"{rel}: duplicate `--config` `patch.crates-io.nsh-platform-macos.path=` overrides ({override_count})"
+        )
 
     obsolete = re.findall(r"(?i)\b(?:nsh[-_]dev|nsh_dev_source)\b", code)
     if obsolete:
@@ -777,7 +1056,7 @@ def check_nsh_versions(root: Path = ROOT) -> list[str]:
         )
 
         retargeted_paths = re.findall(
-            r"""retargeted\s*=\s*\(\s*Path\(\s*["']\.nsh["']\s*\)\s*/\s*f?["']([^"']+)["']\s*/\s*["']Cargo\.toml["']\s*\)\.resolve\(\)""",
+            r"""retargeted\s*=\s*\(\s*Path\(\s*["']\.nsh["']\s*\)\s*/\s*f["']([^"']+)["']\s*/\s*["']Cargo\.toml["']\s*\)\.resolve\(\)""",
             active_verify,
         )
         expected_retargeted = f"nsh-longbridge-{{rev[:12]}}-{version}"
