@@ -214,7 +214,7 @@ impl CloudSessions {
         change(row)?;
         let result = row.clone();
         ensure!(matching.next().is_none(), "Cloud session identity conflict");
-        storage::write(&home.join("cloud-sessions.json"), &rows)?;
+        library_store::write_json(&home.join("cloud-sessions.json"), &rows)?;
         host.changed();
         Ok(result)
     }
@@ -666,7 +666,7 @@ impl CloudSessions {
             let mut rows = records(&home)?;
             ensure!(!rows.iter().any(|row| row["id"] == id), "COMMAND_CONFLICT");
             rows.push(json!({"id":id,"projectId":alias,"title":"Cloud","createdAt":timestamp(),"nativeAdmission":true,"binding":{"baseURL":base,"workspace":id,"createId":id,"threadRequestId":id}}));
-            storage::write(&home.join("cloud-sessions.json"), &rows)?;
+            library_store::write_json(&home.join("cloud-sessions.json"), &rows)?;
             host.changed();
         }
         let row = self.record(host, source, &id)?;
