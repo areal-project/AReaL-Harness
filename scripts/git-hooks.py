@@ -258,14 +258,20 @@ def prepush():
         fetch = pool.submit(
             git, "fetch", "--no-tags", remote, f"+refs/heads/{branch}:{reference}", capture=False
         )
-        directory = Path(git("rev-parse", "--absolute-git-dir")) / "areal-verified-push"
-        if (directory / (git("rev-parse", f"{head}^{{tree}}") + ".json")).is_file():
-            spec = importlib.util.spec_from_file_location(
-                "check_changed", ROOT / "scripts/check-changed.py"
+        try:
+            directory = Path(git("rev-parse", "--absolute-git-dir")) / "areal-verified-push"
+            if (directory / (git("rev-parse", f"{head}^{{tree}}") + ".json")).is_file():
+                spec = importlib.util.spec_from_file_location(
+                    "check_changed", ROOT / "scripts/check-changed.py"
+                )
+                checks = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(checks)
+                candidate = checks.verified_push(ROOT, head, reference)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            print(
+                f"Push receipt probe failed ({type(error).__name__}), running check-changed after fetch",
+                file=sys.stderr,
             )
-            checks = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(checks)
-            candidate = checks.verified_push(ROOT, head, reference)
         fetch.result()
     require_clean_head(head)
     # 使用抓取后的不可变 SHA，避免分支名进入 Make 的 shell 展开。

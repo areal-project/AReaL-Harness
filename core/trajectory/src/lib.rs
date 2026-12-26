@@ -197,7 +197,10 @@ fn worker_running(root: &Path) -> bool {
     matches!(lease, Ok(None))
 }
 
-fn startup_error(status: std::process::ExitStatus, stderr: &std::fs::File) -> anyhow::Error {
+fn startup_error(
+    status: Option<std::process::ExitStatus>,
+    stderr: &std::fs::File,
+) -> anyhow::Error {
     use std::os::unix::{fs::FileExt, process::ExitStatusExt};
     let mut tail = [0; 2048];
     let offset = stderr
@@ -205,6 +208,12 @@ fn startup_error(status: std::process::ExitStatus, stderr: &std::fs::File) -> an
         .map_or(0, |m| m.len().saturating_sub(tail.len() as u64));
     let count = stderr.read_at(&mut tail, offset).unwrap_or_default();
     let text = String::from_utf8_lossy(&tail[..count]);
+    let Some(status) = status else {
+        return anyhow::anyhow!(
+            "trajectory worker startup timed out (stderr={:?})",
+            text.trim()
+        );
+    };
     let code = status.code();
     let signal = status.signal();
     anyhow::anyhow!(
@@ -287,7 +296,7 @@ fn ensure_worker_with_runtime(
     let started = std::time::Instant::now();
     while !worker_running(root) {
         if let Some(status) = child.try_wait()? {
-            return Err(startup_error(status, &stderr));
+            return Err(startup_error(Some(status), &stderr));
         }
         if started.elapsed() >= std::time::Duration::from_secs(5) {
             // 子进程已 setsid；macOS 的 Python 中转和实际 worker 属于同一独立进程组。
@@ -298,7 +307,7 @@ fn ensure_worker_with_runtime(
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
-            anyhow::bail!("trajectory worker startup timed out");
+            return Err(startup_error(None, &stderr));
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

@@ -629,12 +629,16 @@ fn worker_startup_diagnostics_include_exit_signal_and_bounded_stderr() {
     use std::{io::Write, os::unix::process::ExitStatusExt, process::ExitStatus};
     let mut stderr = tempfile::tempfile().unwrap();
     writeln!(stderr, "discarded {}failure detail", "x".repeat(4096)).unwrap();
-    let error = startup_error(ExitStatus::from_raw(7 << 8), &stderr).to_string();
+    let error = startup_error(Some(ExitStatus::from_raw(7 << 8)), &stderr).to_string();
     assert!(error.contains("exitCode=Some(7)"));
     assert!(error.contains("failure detail"));
     assert!(!error.contains("discarded"));
-    let signal = startup_error(ExitStatus::from_raw(libc::SIGKILL), &stderr).to_string();
+    let signal = startup_error(Some(ExitStatus::from_raw(libc::SIGKILL)), &stderr).to_string();
     assert!(signal.contains("signal=Some(9)"));
+    let timeout = startup_error(None, &stderr).to_string();
+    assert!(timeout.contains("startup timed out"));
+    assert!(timeout.contains("failure detail"));
+    assert!(!timeout.contains("discarded"));
 }
 
 #[test]

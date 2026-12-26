@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -165,6 +166,37 @@ class PreReviewRoutingTests(unittest.TestCase):
             pre_review.collect_changed_files(ROOT, base="refs/heads/nonexistent-pre-review-base")
         rc = pre_review.main(["--plan", "--base", "refs/heads/nonexistent-pre-review-base"])
         self.assertNotEqual(rc, 0)
+
+    def test_configured_ci_base_precedes_pushed_branch_upstream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.test", *args],
+                    cwd=root,
+                    check=True,
+                    capture_output=True,
+                )
+
+            git("init", "-q", "-b", "topic")
+            git("commit", "--allow-empty", "-qm", "base")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            (root / "change.txt").write_text("already pushed")
+            git("add", "change.txt")
+            git("commit", "-qm", "first review")
+            git("branch", "pushed")
+            git("branch", "--set-upstream-to=pushed")
+            git("config", "areal.ciBase", "refs/remotes/origin/main")
+            with patch.object(pre_review, "ROOT", root), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(pre_review.main(["--plan"]), 0)
+            plan = json.loads(output.getvalue())
+            self.assertEqual(plan["changed"], ["change.txt"])
+            self.assertEqual(
+                plan["steps"][-1]["cmd"][-3:], ["refs/remotes/origin/main", "--phase", "push"]
+            )
+            git("config", "areal.ciBase", "refs/remotes/origin/missing")
+            self.assertEqual(pre_review.detect_default_base(root), "@{upstream}")
 
     def test_scoped_files_uses_targeted_rustfmt_instead_of_workspace_all(self):
         steps = pre_review.build_steps(
