@@ -1,0 +1,41 @@
+scripts/tests/test_install_transaction.py
+  s_c0ce59266b887e::t_7a907f54d6b625 148-150,165,167-170,181-183
+  s_c0ce59266b887e::t_f05aa8b6a8afa5 139-147,151-152,160-164,166,171-180,184-186
+docs/guides/installation.md
+  s_c0ce59266b887e::t_7a907f54d6b625 111
+  s_c0ce59266b887e::t_5259c2b2ef08ae 11
+docs/api/browser.md
+  s_c0ce59266b887e::t_7a907f54d6b625 160
+scripts/install-local.py
+  s_c0ce59266b887e::t_7a907f54d6b625 18-22
+clients/tui/src/lib.rs
+  s_c0ce59266b887e::t_7a907f54d6b625 142,158
+  s_c0ce59266b887e::t_cd72a4a41c2b5f 134
+docs/api/browser.en.md
+  s_c0ce59266b887e::t_7a907f54d6b625 160
+scripts/upgrade-smoke.py
+  s_c0ce59266b887e::t_7a907f54d6b625 340,355-358,371-422
+  s_c0ce59266b887e::t_28486191faea72 423
+docs/guides/installation.en.md
+  s_c0ce59266b887e::t_4133f7c4a38d6a 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6d5d5cf584452271e3f7a075b6452f6b61b25005",
+  "prompts": {},
+  "sessions": {
+    "s_c0ce59266b887e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d3d-5c9f-7ef2-b84d-36cce9dd42ae",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7a907f54d6b625": 2,
+    "t_f05aa8b6a8afa5": 2
+  }
+}

@@ -1,0 +1,58 @@
+core/host/src/gateway/owner.rs
+  s_311fa0ecdec7ea::t_4a779848672d8f 146-151,1922,1924-1947,1963,1977-1981,1999
+core/host/src/worktree_catalog.rs
+  s_311fa0ecdec7ea::t_93890435ed913c 2250-2251,2254-2257,2263-2268
+core/host/src/gateway/queue_tests.rs
+  s_311fa0ecdec7ea::t_6fea8af4cbc124 2788-2881,2884-2908,2911-3042
+  s_311fa0ecdec7ea::t_929655932d929d 2882-2883,2909-2910
+  s_311fa0ecdec7ea::t_9e29152a692b65 3043-3045
+scripts/tests/test_host_protocol_schema.py
+  s_311fa0ecdec7ea::t_b6c84af987d2d2 291-305,490-498,500-509,512-539
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_311fa0ecdec7ea::t_e6d4da247936d7 2,587,654-658,809
+  s_311fa0ecdec7ea::t_fe920029ee9a43 659
+scripts/generate-host-protocol.py
+  s_311fa0ecdec7ea::t_5c200621b25802 57-58,145,150-151,211-280,532-538,540,555
+  s_311fa0ecdec7ea::t_ee9e402e09c7db 539,541-554
+  s_311fa0ecdec7ea::t_83ce7262c5eb0b 556-559
+schemas/areal-host-protocol-v1.json
+  s_311fa0ecdec7ea::t_e33049c7f37cea 7991-8164,36899-36946,36948-36987,36989,37047-37093,49251,49256-49267,49269-49330,49333-49362,49364-49369,49371-49403,49405-49410,49412,49415,49417-49451,49455-49456,49460,49463,49465-49499,49503-49504,49508
+core/protocol/generated/host_protocol.rs
+  s_311fa0ecdec7ea::t_e6d4da247936d7 2,21709-21715,21718,21761-21815,21822,21833,24835-24867,24870-24906,24915,24922,24936,24943,24950-24956,24961,24964-25000,25004,25011-25050,25054-25056,25061-25100,25104-25106
+core/host/src/gateway/create.rs
+  s_311fa0ecdec7ea::t_15be84ed27db16 1092-1093,1117-1124
+scripts/tests/host_protocol_typescript.py
+  s_311fa0ecdec7ea::t_4c8658158956cb 35,53-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8ec6329a0ca57c74c58233a8a64ee8fb4018a565",
+  "prompts": {},
+  "sessions": {
+    "s_311fa0ecdec7ea": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d28afc8d-dec3-4c4a-be08-2747936040ba",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_15be84ed27db16": 1,
+    "t_2cd9ad83d2fa69": 1,
+    "t_4a779848672d8f": 1,
+    "t_4c8658158956cb": 1,
+    "t_5c200621b25802": 1,
+    "t_6fea8af4cbc124": 1,
+    "t_929655932d929d": 1,
+    "t_93890435ed913c": 1,
+    "t_b6c84af987d2d2": 1,
+    "t_e33049c7f37cea": 1,
+    "t_e6d4da247936d7": 1,
+    "t_ee9e402e09c7db": 1,
+    "t_f6cd00346b6b15": 1,
+    "t_fe920029ee9a43": 1
+  }
+}

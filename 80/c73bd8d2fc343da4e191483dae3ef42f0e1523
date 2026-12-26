@@ -1,0 +1,484 @@
+docs/development/guardrails.en.md
+  s_97b51bd74188a1::t_66bf896ea1b200 31,38
+clients/gui/renderer/src/settings/HostServiceSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,42,62
+clients/gui/scripts/journey-manifest.json
+  s_97b51bd74188a1::t_66bf896ea1b200 26-28,46-56
+  s_97b51bd74188a1::t_f158beae3946ba 57
+clients/gui/renderer/src/settings/WorktreesSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,266,273,295-296,314,381,391
+clients/gui/renderer/src/settings/common.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 37
+clients/gui/renderer/src/ComposerSubmission.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 57
+clients/gui/renderer/src/ExecutionsPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,155,213,223,269,297,306,327,329,339,400,407-411
+clients/gui/renderer/src/WorkgroupPlanEditor.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-3,92-94,98,101-109,121,124,136,141-144,150,152-153,228,241
+core/host/src/gateway/session.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 133,137-142,1807,1949-1957
+  s_97b51bd74188a1::t_e387d63255ec99 1958-1959
+clients/gui/renderer/src/bots/BotProgressStrip.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,547-549
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 4-11,159,169,171,176-178,187-189,222,224-225,257,259-260,268,270-271,279-287,305-309
+clients/gui/renderer/src/ScheduledTasks.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,436,672
+clients/gui/renderer/src/ConversationStatusCard.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,78,342
+clients/gui/renderer/src/state/useRecoveryNotices.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 178
+clients/gui/renderer/src/settings/PluginAuthConfiguration.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 125
+clients/gui/renderer/src/settings/ThemeSharing.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,113
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 327-369
+clients/gui/renderer/src/ProcessesPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,21,125,207,236,243,303,329,359,364,394,413,562-565,576
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 4-346
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,126,171,221
+clients/gui/renderer/src/scheduleText.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 8,162-195
+  s_97b51bd74188a1::t_56b201ba110585 196
+core/engine/tests/http_model.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1386,3803-4305
+clients/gui/renderer/src/AgentsPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,176,247,254-255,258,289,294,298,301,303,315,363,374
+clients/gui/renderer/src/StandaloneSurface.browser.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 288,302-315,368-371,840-846,875-879,887
+clients/gui/renderer/src/ScheduledTaskEditDialog.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-64
+clients/gui/packages/workbench/client/desktop-contract/transport.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 182-184,203,243,296
+clients/gui/renderer/src/state/userStates.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,69-70,72-73,125-138
+  s_97b51bd74188a1::t_2ecf27c6a824fd 139
+core/engine/src/tools/program/js.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 597-673
+clients/gui/renderer/src/i18n/messages/botsChat.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 262
+clients/gui/renderer/src/ComposerAttachments.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,208,220,223
+core/engine/src/store.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 121-122,213,242-243
+  s_97b51bd74188a1::t_ddc58c71663271 244-245
+scripts/release-acceptance-summary.py
+  s_97b51bd74188a1::t_66bf896ea1b200 7,45,86,158-344,377,384-392,419-421,424-425,427-436,440,442-453,516-522,561-565,587,590,609-610,664,671-673,704
+clients/gui/renderer/src/WorktreeStatus.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,6,43-44,151,155-159,163
+clients/gui/scripts/packaged-upgrade-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 1-875
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 66-69
+clients/gui/renderer/src/bots/botsWorkspace.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 22,1362-1364,1418-1422
+scripts/native-tools-smoke.py
+  s_97b51bd74188a1::t_66bf896ea1b200 82-83
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,22,65,76,84,96,104,152-154,180,461-463,468,474-492,499,512-515
+clients/gui/renderer/src/reviewComments.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,59-65,82,94,153,173-174,178,205
+clients/gui/renderer/src/state/userStates.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 5,100-126
+clients/cli/src/run_tests.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 553-597
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,7,10-13,65,86,116,125-135,159-160,163
+clients/gui/renderer/src/bots/botErrorCopy.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,22-32
+clients/gui/renderer/src/ToolEvent.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,148
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 129
+docs/development/guardrails.md
+  s_97b51bd74188a1::t_66bf896ea1b200 31,38
+clients/gui/renderer/src/ScopedSettingsSurface.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-341
+docs/development/testing.md
+  s_97b51bd74188a1::t_66bf896ea1b200 222-223,261-265
+  s_97b51bd74188a1::t_9e0728a2f88864 266
+scripts/check-transitional-baseline.json
+  s_97b51bd74188a1::t_66bf896ea1b200 51
+docs/development/testing.en.md
+  s_97b51bd74188a1::t_66bf896ea1b200 206-207,245-249
+  s_97b51bd74188a1::t_1416070b4b6a8c 250
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 27,80-86,90,108,142,147,151
+clients/gui/bundle-budget.json
+  s_97b51bd74188a1::t_66bf896ea1b200 278-279,436-439,441
+clients/gui/renderer/src/useWorkspaceChanges.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,55
+clients/gui/scripts/test-manifest.json
+  s_97b51bd74188a1::t_66bf896ea1b200 158-165,835,1021,1025,1131-1138,1190,1193,1212-1227
+clients/gui/scripts/agent-capabilities.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 58
+clients/gui/scripts/migration-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 655-664
+clients/cli/src/local.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 15-17,66-68,348,361-363,369-419
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1167-1177
+clients/gui/renderer/src/WorkgroupsPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,209,286,367,409,447,467-469,473,510,520,540,572,781-784,806-807,824-826,856-857
+clients/gui/renderer/src/WorktreeStarter.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,78
+clients/gui/renderer/src/settings/BrowserDataSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,32
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 186-190
+core/engine/src/turns.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 331-337,339-340
+clients/gui/renderer/src/SideChatPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,692,785
+scripts/tests/test_ci_contracts.py
+  s_97b51bd74188a1::t_66bf896ea1b200 812-850
+clients/gui/scripts/desktop-settings-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 8,77-82,137-143,161-164,168,172,181-281,409,440-457,542,570-574,615-620,654-656,683-694,702-711,739-741
+clients/gui/renderer/src/task-center/ChannelQuestionForm.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,144,151,168,195
+clients/gui/scripts/thread-restoration-ui-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 703
+clients/gui/renderer/src/TaskCenter.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,59,86,89-90,272,316
+clients/gui/renderer/src/Queue.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 2,47,119,150-152
+clients/gui/renderer/src/lib/draftModelSelection.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 162-163
+core/engine/src/tools/program/bootstrap.js
+  s_97b51bd74188a1::t_66bf896ea1b200 18-59
+clients/gui/renderer/src/ScopedTasks.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-229
+clients/gui/scripts/verification-build.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 33,36-49
+core/engine/tests/model_input_budget.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 211-228,271-734
+clients/gui/renderer/src/StandaloneTrajectory.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-202
+clients/gui/renderer/src/imageAnnotations.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,7-11,14-22,29-32,34-45,48-56,59-62,64-67,69-71,74,76-77,80-98,100-121,124-175,178-179
+core/engine/src/agents.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 102-103,108,114,120,126,138,144
+schemas/areal-host-protocol-v1.json
+  s_97b51bd74188a1::t_66bf896ea1b200 8391,14949,14954,15931,20007,20166,20775,22097,22446,22605,22660,22664,24225,27599,27702,28515,28790,28921,28949,29291,29837,30501,30548,30552,30621,30668,30672,30721,30731,31592,31597,31626,31632,31711,31716,32247,32251,32450,32454,32693,32703,32957,32975,33031,33042,33050,33143,33172,33374,33425,33429,33439,33454,33460,33484,33577,33852,33895,35289,35293,35478,35908,35912,35923,35930,35939,35946,36207,36211,36286,37192,37345,37373,37378,37425,38175,38227,38335,38773,45092,45144,45237,48784,48903
+clients/gui/renderer/src/views/sidebarRows.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 2,7,13-27
+core/app-server/tests/bounded_history.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1778-1961
+clients/gui/renderer/src/snapshots/SnapShotSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,89,114,386
+clients/gui/renderer/src/TaskRunConversations.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,118-127,171,244-246
+docs/guides/configuration.en.md
+  s_97b51bd74188a1::t_66bf896ea1b200 212
+clients/gui/renderer/src/lib/draftModelSelection.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 2,146-154
+  s_97b51bd74188a1::t_5aeb253b41f72c 155
+clients/gui/renderer/src/RelatedSideChats.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 96,113
+core/engine/tests/tool_scheduling.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1500-1547
+  s_97b51bd74188a1::t_d0b4c15c3e4b2f 1499
+clients/gui/renderer/src/PlanPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 133
+core/engine/src/tools/edit_files.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 49
+core/engine/src/tools/registry.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 207-209,220,618-624
+  s_97b51bd74188a1::t_4a87acb8bf14e0 625
+clients/gui/renderer/src/Inbox.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,144-145,174
+core/engine/src/tools/conversation_context.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 67-91
+docs/api/host.en.md
+  s_97b51bd74188a1::t_66bf896ea1b200 605-606
+clients/gui/renderer/src/errors/currentErrorText.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 11
+clients/gui/renderer/src/UserFeedback.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,384,423
+clients/gui/renderer/src/settings/UserFeedbackPreference.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,28
+clients/gui/renderer/src/StandaloneSurface.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 182
+core/engine/tests/fixtures/model-input-budget.json
+  s_97b51bd74188a1::t_66bf896ea1b200 5,8,13,18,23,28,30,33,38,43,48,58,63,68,73
+clients/gui/renderer/src/settings/useApiKeyReveal.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,5-9,17-26,29-32,37-43,45-46,49-55
+clients/gui/renderer/src/bots/botUserCopy.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1-31
+core/host/src/gateway/native_creation_recovery_tests.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 4,19,22-24,26-40,132,176,178-183,185-189,195,921,923-925
+core/engine/src/lib.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 269-271,362,440
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 837,847,856
+clients/gui/scripts/remote-project-models-native.test.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 4,45-61,68-74,80-85,101,127-129,198-200,215,225-230
+clients/gui/scripts/application-cleanup.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 178-179,181-206,217-219
+clients/gui/scripts/desktop-network-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 3,29-41,46-47,60-61
+clients/cli/src/run/recovery/history_tests.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 213-340
+clients/gui/renderer/src/settings/ScopedSkillsSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,147
+clients/gui/renderer/src/UnknownToolInspection.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,78,92
+clients/gui/renderer/src/services.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 51
+core/engine/tests/skill_loading.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 722-726
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,272
+core/host/src/loopback_tests.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 5177-5202
+  s_97b51bd74188a1::t_a3cbcc21740fd9 5203-5206
+  s_97b51bd74188a1::t_9e328de3b73752 5176
+clients/gui/renderer/src/host-workbench.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 144-145
+clients/gui/scripts/startup-timing-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 21-22,385,404-410,443,681-685
+core/host/src/gateway/native_detail_revoke_tests.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 63-66,83-86,223-237,292-293,305
+clients/gui/renderer/src/AskUserQuestion.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,72,224
+clients/gui/renderer/src/errors/localValidation.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1-71
+clients/gui/renderer/src/draft-composer/sendFirstDraftTurn.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,52,80
+clients/gui/renderer/src/state/useBackendRecovery.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,43,55
+clients/gui/scripts/packaged-upgrade.test.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 1-152
+clients/gui/renderer/src/task-center/useRunHistory.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,119,139,205
+clients/gui/renderer/src/settings/ResourceSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,394
+core/engine/src/tools/program.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 397,406-424,944-978
+  s_97b51bd74188a1::t_52892e5a131f6a 979
+clients/gui/scripts/support/journey-fixture.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 3,27-28,108-112
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,174,180
+core/engine/src/history.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1088,1097,1106,1112-1128
+clients/gui/renderer/src/i18n/messages/userStates.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 9
+core/engine/src/store/archive/own.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 229-233,238-243,251-256,260-263,1137-1138,1187-1195,1200-1210,1217-1235,1237,1240,1265-1266
+core/engine/src/tools/results.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 173,2369-2476
+  s_97b51bd74188a1::t_723833ba3d905c 2477-2478
+clients/gui/renderer/src/scheduleText.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 286-302
+clients/gui/renderer/src/state/useWorkbenchNavigation.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 59
+clients/gui/renderer/src/desktop-services.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 130-134
+core/engine/src/tools/program/description.md
+  s_97b51bd74188a1::t_66bf896ea1b200 24
+core/engine/src/instructions-compact.md
+  s_97b51bd74188a1::t_66bf896ea1b200 7
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,90
+clients/cli/src/run.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 83-132,144-176,686-688,690,694-695,738,792
+clients/gui/renderer/src/terminal/TerminalPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,115,139,160,176
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,351-364
+core/host/src/stop_diagnostic.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 3-5,56,67,95,118,154
+clients/gui/renderer/src/AttachmentResources.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,51,127
+core/engine/src/tools.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 573-574,596,638,644,651,660,1658-1662,2517
+clients/cli/src/run/recovery.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 7-20,298-349
+  s_97b51bd74188a1::t_9156f522dd0109 350
+clients/gui/renderer/src/draftCreationValidation.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,81-90,93-97,101-111,113,117-127,129
+clients/gui/scripts/send-admission-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 88-95,365,400-406,454-459,469-477
+clients/gui/renderer/src/SavedPermissionsPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,60,106
+clients/gui/renderer/src/views/StartupScreen.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 160-171
+core/engine/src/desktop/state.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1204,1212,1219-1256,1258-1332,1410,1534-1535,1537-1540,1555
+core/engine/src/model/context_windows.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 3,74-77
+clients/gui/renderer/src/GitActions.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,89,114,165
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,60,178-186,211-247,258-263,270,281,289-291,295-297,299-309,312
+scripts/ci-preflight.py
+  s_97b51bd74188a1::t_66bf896ea1b200 628-629
+clients/gui/scripts/web-journeys.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 22-24,54,56,112,123,126,164-171,556,564-571,584,605-607,812-827,830-850,852-859
+core/engine/src/task_mode/schedule_tools.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 50-78,89,94-95,99-100,104-105,109
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 15,161-170,391-409
+clients/gui/renderer/src/task-center/RunParticipants.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,34,140-141
+clients/gui/renderer/src/terminal/TerminalPane.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 5,212-233
+  s_97b51bd74188a1::t_23d42a4911a2f5 234
+clients/gui/README.en.md
+  s_97b51bd74188a1::t_66bf896ea1b200 294
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 32,40,81,95,197,220,282-284,398,491
+clients/gui/renderer/src/ComposerSkills.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,68-74,84,144,359,363,376-382
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 158-159,487-493,495
+clients/gui/renderer/src/settings/CloudSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 4-5,16,30,42,55,123-130
+clients/gui/renderer/src/ReviewCommentViews.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,265
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 15-16,45-50,416-433
+clients/gui/renderer/src/settings/BrowserSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,41
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 353-366
+docs/api/host.md
+  s_97b51bd74188a1::t_66bf896ea1b200 605-606
+clients/gui/renderer/src/DraftComposer.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,132,250,302,437
+clients/gui/pnpm-workspace.yaml
+  s_97b51bd74188a1::t_66bf896ea1b200 63-66
+clients/gui/renderer/src/TaskDraft.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,423
+core/engine/src/desktop/tools.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 8-12,15,24-25,223-225,227-228,231-242
+clients/gui/renderer/src/FeedbackNotice.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 4,10,12,22-39,42,46-47,50,60-61,71,90-100
+scripts/tests/test_release_acceptance_summary.py
+  s_97b51bd74188a1::t_66bf896ea1b200 29,95,194-399,426-427,429
+core/engine/src/context/media.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1-116
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,167-169,295
+clients/gui/renderer/src/ComposerSubmission.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,94-98
+clients/gui/renderer/src/errors/errorCopy.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 4-12,125-215
+clients/gui/scripts/composer-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 2068,2070
+core/engine/src/model/history_thinking.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 231-232,234-249,253-257,263-293
+  s_97b51bd74188a1::t_545e4aa5c6a46d 294-295
+clients/gui/renderer/src/WorkspaceFilePane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 238,259,280
+clients/gui/packages/client/src/sidebar.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 4-8,11
+clients/gui/renderer/src/task-center/useScheduleCreation.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 59,78,157,184,187-190,231
+clients/gui/renderer/src/snapshots/shortcut.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,115
+clients/gui/renderer/src/bots/BotInspectorPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,781-783,1118
+clients/gui/renderer/src/bots/BotOAuthConnectorCard.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,654
+clients/gui/scripts/schedule-desktop-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 19-20,42,118,177,201,204,259-262,267-270,286-287,317-364,470,558-564,610,619
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 11-13,74-86,93-114,127-131,169,172-175,208,212-220,224,226-234,245,250-251
+clients/gui/renderer/src/terminal/coreTerminalService.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,3,94-95,116,136,150,160,254,256,260-261,264-267,299,306,343,345-348,350
+core/engine/src/tools/program/batch.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 43-47,50-53
+clients/gui/renderer/src/settings/ScopedSettingsWorkspace.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 16-25,29-33,391-394,419,828-848,911,939,952,1991,2260,2281,2357
+clients/gui/renderer/src/state/conversationCatalog.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 160,168-174
+core/host/src/credential_io.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 14-17,200,202,212,217,350-352,354-357,368-397,443,453,459-492,495,520-527,543-551,556-558,563,567-568,572-574,579,652,1454-1505,1569-1571
+core/host/src/schedule_connection.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 1322-1335
+clients/gui/renderer/src/views/SidebarTaskRows.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 215
+clients/gui/renderer/src/draft-composer/creationRequest.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 1,20,24,28,31,150
+core/engine/src/instructions.md
+  s_97b51bd74188a1::t_66bf896ea1b200 15,23
+clients/gui/renderer/src/state/conversationStage.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 306,309
+clients/gui/scripts/ui-honesty-lint.test.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 62-64
+core/engine/tests/tools.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 40-46,1147-1148
+clients/gui/renderer/src/i18n/uiMessage.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 9-12
+core/host/src/gateway/native.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 92
+clients/gui/scripts/cloud-lifecycle-smoke.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 25,45,57,248,252-255,350-370,570-586
+clients/gui/renderer/src/ScopedSurfaceBridge.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-94
+clients/gui/renderer/src/state/recoveryPresentation.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 114,213-233
+  s_97b51bd74188a1::t_aeba1895eb7807 234
+clients/gui/renderer/src/host-auxiliary-reads.test.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 13-29,640-692
+  s_97b51bd74188a1::t_c37792a5d5e437 693
+clients/gui/renderer/src/GitPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-2,198,203,254,271,441,447,570
+clients/gui/scripts/ui-honesty-lint.mjs
+  s_97b51bd74188a1::t_66bf896ea1b200 40
+clients/gui/renderer/src/settings/ChatGPTSubscription.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,98
+clients/gui/renderer/src/settings/PluginComponentSupport.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,115-116
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,78,112,388
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,242,262
+clients/gui/renderer/src/state/useRecoveryNotices.ts
+  s_97b51bd74188a1::t_66bf896ea1b200 171
+clients/gui/renderer/src/settings/FileOpenSetting.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,50
+core/host/src/gateway/adapter_commands.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 213,215
+docs/guides/configuration.md
+  s_97b51bd74188a1::t_66bf896ea1b200 212
+clients/gui/README.md
+  s_97b51bd74188a1::t_66bf896ea1b200 294
+clients/gui/renderer/src/ContextPane.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1,63,105
+clients/gui/renderer/src/views/RecoveryNotices.test.tsx
+  s_97b51bd74188a1::t_66bf896ea1b200 1-55
+clients/gui/package.json
+  s_97b51bd74188a1::t_66bf896ea1b200 53,68-69,209
+core/engine/src/desktop/server.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 450-451,454-458
+core/engine/src/context.rs
+  s_97b51bd74188a1::t_66bf896ea1b200 5,7-10,655-657,764-771,799-821,828-829,837-881,1328-1333,1339,1373-1399,1403,1425,1710,1843,2056,2220,2252-2253,2286
+clients/gui/pnpm-lock.yaml
+  s_97b51bd74188a1::t_a0ba778345cc5a 37-40,3200-3202,3905-3907,4216-4217,4228-4229,5164-5165,5233-5235,5789,6762,6785,8645,8765,9393,9795,9798,9803,9826,9835,11074,11076,11131,11133,11369
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "80c73bd8d2fc343da4e191483dae3ef42f0e1523",
+  "prompts": {},
+  "sessions": {
+    "s_97b51bd74188a1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29c4a-efe3-77a0-a5a5-37307003f9c0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_66bf896ea1b200": 1,
+    "t_a3cbcc21740fd9": 1
+  }
+}

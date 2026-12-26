@@ -1,0 +1,55 @@
+core/protocol/src/desktop.rs
+  s_eaaf748fbb9e7f::t_0b5d2b931d61e8 659-661
+clients/tui/src/app.rs
+  s_eaaf748fbb9e7f::t_a2918846182b83 665-667
+  s_eaaf748fbb9e7f::t_7e7d8abe597317 1472-1474
+  s_eaaf748fbb9e7f::t_651e6282a88456 2001,2894-2900,2922-2925
+  s_eaaf748fbb9e7f::t_6e1c7ba0a4f85f 2388
+  s_eaaf748fbb9e7f::t_b5b82eb782fe82 112,159-160,185,235-236
+  s_eaaf748fbb9e7f::t_d3d563a4aaa24b 633-664,668-675,680
+  s_eaaf748fbb9e7f::t_82ee16cfbcc7db 2885-2893,2901-2921,2926-2932
+clients/tui/src/lib.rs
+  s_eaaf748fbb9e7f::t_6277def8b6b2aa 412-415
+  s_eaaf748fbb9e7f::t_cfca2064b09eae 290-292,416
+core/engine/src/desktop/interactions.rs
+  s_eaaf748fbb9e7f::t_0b5d2b931d61e8 271,347
+clients/tui/src/local.rs
+  s_eaaf748fbb9e7f::t_0df0a1d68a62b9 5-11,19-28
+core/engine/src/store.rs
+  s_eaaf748fbb9e7f::t_a2918846182b83 5
+  s_eaaf748fbb9e7f::t_0b5d2b931d61e8 768-778
+schemas/areal-core-v1.json
+  s_eaaf748fbb9e7f::t_dbde50bf2d2855 678-685,1671-1678,1791-1798,7900-7907,14278-14285,36757-36764,40782-40789,50722-50729,60350-60357,60481-60488,68231-68238,84489-84496,90619-90626,102261-102268,116534-116541,121722-121729,126833-126840,145408-145415,149421-149428,153526-153533,158588-158595,165047-165054
+core/engine/src/store/archive/own.rs
+  s_eaaf748fbb9e7f::t_8b2b0bc6e2b40c 1571,1590,1609,1723,1740
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "25eac9491ff762bc7fc2040df4fd9e733537b940",
+  "prompts": {},
+  "sessions": {
+    "s_eaaf748fbb9e7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0b8-f655-7653-b0fd-4e2892688d29",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_0b5d2b931d61e8": 1,
+    "t_0df0a1d68a62b9": 1,
+    "t_6277def8b6b2aa": 1,
+    "t_651e6282a88456": 1,
+    "t_6e1c7ba0a4f85f": 1,
+    "t_7e7d8abe597317": 1,
+    "t_82ee16cfbcc7db": 1,
+    "t_8b2b0bc6e2b40c": 1,
+    "t_a2918846182b83": 1,
+    "t_b5b82eb782fe82": 1,
+    "t_cfca2064b09eae": 1,
+    "t_d3d563a4aaa24b": 1
+  }
+}

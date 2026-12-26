@@ -1,0 +1,33 @@
+clients/nsh/components/settings-kit/TaskListRow.tsx
+  s_351ce601077be9::t_7d2e80de0fe52b 3,27,34
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_351ce601077be9::t_e94b6a18da502b 608
+  s_351ce601077be9::t_f8201d90a7343f 32,606-607,609-611
+  s_351ce601077be9::t_3612cd89de01ad 612-613
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_351ce601077be9::t_e241e03b4a1901 71-72,886-887,1491,1493-1495,1497-1498,1501-1504
+clients/nsh/features/side/SidePane.tsx
+  s_351ce601077be9::t_0efbdee359a131 2-10,47-48,51,149-162,227-229,775,781-790,847-848,953-954,964,967-968,971-975
+clients/nsh/components/settings-kit/TaskDetailSheet.tsx
+  s_351ce601077be9::t_f429870f68652a 12,26-32
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_351ce601077be9::t_b832be1fe297bd 4,7-8,155-156,160,162,170-172,176,182,186-188,201-213,246-256,288-290
+clients/nsh/features/browser/BrowserPane.tsx
+  s_351ce601077be9::t_e6656fcf4fb80a 20,41-43,636-647,656,663-665,708,718-719,779-780,782-783,786,853-878
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d6705767b7f28cac1ccb247407dd77710ab30f91",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

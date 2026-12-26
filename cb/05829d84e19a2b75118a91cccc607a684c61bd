@@ -1,0 +1,82 @@
+clients/gui/renderer/src/desktop-services.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 360-361
+clients/gui/app/src/core/desktop-ipc-handlers.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 333,335
+clients/gui/renderer/src/services.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 162-164,317
+clients/gui/app/src/core/quit-coordinator.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 21,295,425,455
+clients/gui/app/src/update/electron.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 3,7-30,48,58,62
+clients/gui/app/src/update/native-ready.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 4-27,48-51,63
+docs/development/releasing.md
+  s_7ff136632e9890::t_f72bf4e301fbb9 115,117
+clients/gui/app/src/core/main.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 29,285-286,289,308-310,400,570-576,592,597
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/updates.css
+  s_7ff136632e9890::t_f72bf4e301fbb9 91-104
+clients/gui/patches/electron-updater@6.8.9.patch
+  s_7ff136632e9890::t_f72bf4e301fbb9 34-57
+clients/gui/app/src/core/preload.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 150-151
+clients/gui/scripts/update-smoke.mjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 1,6,84-177,228-229,506-567
+clients/gui/app/src/update/controller.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 8-10,22-24,30-36,66-67,110,113-146,177-179,184,232,248-249,267-268,273-276,278-279,281,289,291-292,309-310,327-336
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 22-32,34
+docs/development/releasing.en.md
+  s_7ff136632e9890::t_f72bf4e301fbb9 110,112
+clients/gui/renderer/src/App.tsx
+  s_7ff136632e9890::t_f72bf4e301fbb9 700
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 62
+clients/gui/packages/workbench/node/desktop-network.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 266,270,277-291,378
+clients/gui/scripts/host-quit.test.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 84,940-961
+  s_7ff136632e9890::t_ba28d5fdfc9d91 939
+clients/gui/README.en.md
+  s_7ff136632e9890::t_f72bf4e301fbb9 489,495
+clients/gui/README.md
+  s_7ff136632e9890::t_f72bf4e301fbb9 488,494
+clients/gui/scripts/test-manifest.json
+  s_7ff136632e9890::t_f72bf4e301fbb9 658
+clients/gui/scripts/verify-i18n.mjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 91
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 172-181
+clients/gui/scripts/release-channels.mjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 75-149,194
+clients/gui/renderer/src/desktop-response.ts
+  s_7ff136632e9890::t_f72bf4e301fbb9 143-145
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_7ff136632e9890::t_f72bf4e301fbb9 3,10,20,24,27,29-30,50,87-230,232,381,397-398,409-411
+clients/gui/scripts/update.test.cjs
+  s_7ff136632e9890::t_f72bf4e301fbb9 376-535
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_7ff136632e9890::t_f72bf4e301fbb9 355
+clients/gui/pnpm-lock.yaml
+  s_7ff136632e9890::t_130f1bf5797e4b 51,131,9359
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "cb05829d84e19a2b75118a91cccc607a684c61bd",
+  "prompts": {},
+  "sessions": {
+    "s_7ff136632e9890": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ca2-5995-7ca0-a121-c8397836c6a2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ba28d5fdfc9d91": 6,
+    "t_f72bf4e301fbb9": 6
+  }
+}

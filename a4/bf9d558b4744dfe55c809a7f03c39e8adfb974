@@ -1,0 +1,48 @@
+core/engine/src/desktop/tools.rs
+  h_247f0d3940ae9c 20
+core/engine/src/generation.rs
+  h_247f0d3940ae9c 1833,1837-1873,2189
+core/engine/src/instructions-compact.md
+  h_247f0d3940ae9c 3,15
+core/engine/src/instructions.md
+  h_247f0d3940ae9c 3,5,13,15,21,30,40
+core/engine/src/model.rs
+  h_247f0d3940ae9c 109-111,679-681,701-705
+core/engine/src/tools/navigation.py
+  h_247f0d3940ae9c 10,50,83,103-110,128
+core/engine/src/tools/tests.rs
+  h_247f0d3940ae9c 2888-2936
+core/engine/tests/fixtures/model-input-budget.json
+  h_247f0d3940ae9c 5,63,103
+core/engine/tests/http_model.rs
+  h_247f0d3940ae9c 2844,2887-2978
+core/local-service/src/spec.rs
+  h_247f0d3940ae9c 451,454
+core/service-host/src/launcher.rs
+  h_247f0d3940ae9c 38,317-324,349,1489-1541
+docs/api/local-service.en.md
+  h_247f0d3940ae9c 34,36,38
+docs/api/local-service.md
+  h_247f0d3940ae9c 34,36,38
+docs/guides/tools.en.md
+  h_247f0d3940ae9c 19
+docs/guides/tools.md
+  h_247f0d3940ae9c 19
+scripts/launch.py
+  h_247f0d3940ae9c 256,530-532,534
+scripts/local-service-smoke.mjs
+  h_247f0d3940ae9c 291
+scripts/tests/test_launch.py
+  h_247f0d3940ae9c 172,180-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a4bf9d558b4744dfe55c809a7f03c39e8adfb974",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

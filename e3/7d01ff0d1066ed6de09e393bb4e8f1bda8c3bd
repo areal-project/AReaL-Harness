@@ -1,0 +1,112 @@
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_52543ea7f9fcf2::t_4763534a03b05e 105
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_52543ea7f9fcf2::t_e7033395dd234d 444-447
+  s_52543ea7f9fcf2::t_d3dd90518b4e29 449
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_52543ea7f9fcf2::t_4b7bcbc461037d 19-22
+clients/gui/renderer/src/state/conversationCatalog.ts
+  s_52543ea7f9fcf2::t_4b7bcbc461037d 165
+  s_52543ea7f9fcf2::t_554fd648a68d79 61,63-66,76,81-88,91-99,114,120,157
+  s_52543ea7f9fcf2::t_3ad610d8de7015 67-70
+  s_52543ea7f9fcf2::t_5c0f380f8b8772 37-39,59-60,62,71-75,77-80,89-90
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_52543ea7f9fcf2::t_e7033395dd234d 339,370-374
+  s_52543ea7f9fcf2::t_4763534a03b05e 258
+clients/gui/renderer/src/TaskListItem.tsx
+  s_52543ea7f9fcf2::t_608dc38bb9e588 142
+clients/gui/renderer/src/views/WorkbenchChrome.test.tsx
+  s_52543ea7f9fcf2::t_c7850e26036f49 128-130
+  s_52543ea7f9fcf2::t_4763534a03b05e 146
+clients/gui/renderer/src/views/SidebarOrganizeMenu.tsx
+  s_52543ea7f9fcf2::t_4763534a03b05e 16,72,74
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_52543ea7f9fcf2::t_4b7bcbc461037d 50-52,69,211
+  s_52543ea7f9fcf2::t_c7850e26036f49 144,197-198,207,231-233,237
+  s_52543ea7f9fcf2::t_4763534a03b05e 54,64,76,88,110,186,204-206,208-210,212-230,234-236,238-240,254-257
+  s_9f0a92131f8d20::t_8737f2f078eb6e 258-259
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_52543ea7f9fcf2::t_608dc38bb9e588 14,19,206-213,216,222,228,237-238,287
+clients/gui/renderer/src/views/sidebarRows.ts
+  s_52543ea7f9fcf2::t_5c0f380f8b8772 8,48
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.css
+  s_52543ea7f9fcf2::t_4b4738b7f704a9 14,36-39
+clients/gui/renderer/src/state/conversationStage.test.tsx
+  s_52543ea7f9fcf2::t_608dc38bb9e588 368-369
+clients/gui/renderer/src/sidebarDrag.tsx
+  s_52543ea7f9fcf2::t_c7850e26036f49 261-262
+  s_52543ea7f9fcf2::t_4763534a03b05e 11,253,315-316
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  s_52543ea7f9fcf2::t_4763534a03b05e 21,26,40-42,45,47,53,73,77,84
+  s_52543ea7f9fcf2::t_c7850e26036f49 33-36
+clients/gui/renderer/src/views/SidebarCustomSection.tsx
+  s_52543ea7f9fcf2::t_e7033395dd234d 114,145-149
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.tsx
+  s_52543ea7f9fcf2::t_f6b21c1dd2c417 162,170,172-174,198,232-236,239-243,245-251,253-258,261-266,268-273,355-356
+  s_52543ea7f9fcf2::t_4b4738b7f704a9 4-5,145,161,163-169,171,193,230-231,237,244,259-260,267,274,352-354
+  s_52543ea7f9fcf2::t_1a3534050a84b5 229,357
+clients/gui/scripts/web-journeys.mjs
+  s_52543ea7f9fcf2::t_d3dd90518b4e29 765-771,773,778-779,781
+  s_52543ea7f9fcf2::t_e7033395dd234d 761-764
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.test.tsx
+  s_52543ea7f9fcf2::t_f6b21c1dd2c417 31,41,73,90,167-168,183-184,188,207-208,213-235,257-258,295,322,327,330,338,346,351,367,370-371,375,398,400-401,421
+  s_52543ea7f9fcf2::t_d3dd90518b4e29 236,263
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_52543ea7f9fcf2::t_4763534a03b05e 22,31-32,119-120,139,179,185,212-213,226-227,245,249-250
+  s_52543ea7f9fcf2::t_c7850e26036f49 2-6,29,121-138,180,186,193-201,252-266
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_52543ea7f9fcf2::t_246af38b9cc828 205-208
+  s_52543ea7f9fcf2::t_4b7bcbc461037d 57,86,114
+  s_52543ea7f9fcf2::t_608dc38bb9e588 11-15,26,37,40-50,118-119,248-254,287-290,292,310-337
+  s_9f0a92131f8d20::t_056b6d23aaa4ad 51-52
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_52543ea7f9fcf2::t_3ad610d8de7015 134-139,158-162
+  s_52543ea7f9fcf2::t_608dc38bb9e588 65-74,102-124,126-129,140-150,157,172
+  s_52543ea7f9fcf2::t_4b7bcbc461037d 125,130-133,151-156,163-171
+  s_9f0a92131f8d20::t_d0606f45a325a8 314-315,323-324
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_52543ea7f9fcf2::t_e7033395dd234d 610
+  s_52543ea7f9fcf2::t_c7850e26036f49 583-587,589
+  s_52543ea7f9fcf2::t_eb14fe3e90bdf7 348
+  s_52543ea7f9fcf2::t_554fd648a68d79 179-191
+  s_52543ea7f9fcf2::t_d3dd90518b4e29 601,920,967
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  s_52543ea7f9fcf2::t_3ad610d8de7015 337-339
+  s_52543ea7f9fcf2::t_554fd648a68d79 3,213,275,322-336,340-352
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  s_52543ea7f9fcf2::t_4763534a03b05e 151
+clients/gui/renderer/src/App.tsx
+  s_52543ea7f9fcf2::t_c7850e26036f49 721-728
+  s_52543ea7f9fcf2::t_4763534a03b05e 59
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.md
+  s_52543ea7f9fcf2::t_f6b21c1dd2c417 50,52-53
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css
+  s_52543ea7f9fcf2::t_4b4738b7f704a9 636-638,654,657,662-666
+  s_52543ea7f9fcf2::t_c7850e26036f49 89,102-113,128,131,803
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_52543ea7f9fcf2::t_d3dd90518b4e29 283
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e37d01ff0d1066ed6de09e393bb4e8f1bda8c3bd",
+  "prompts": {},
+  "sessions": {
+    "s_52543ea7f9fcf2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27323-54bb-71f0-b4b8-47e8bb501124",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_9f0a92131f8d20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a248bb-f0f7-7d81-bad9-30bee004adc9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

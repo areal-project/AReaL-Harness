@@ -1,0 +1,27 @@
+clients/gui/packages/workbench/client/desktop-contract/transport.ts
+  s_3792893c2df57a::t_b8e5fe8b4d2457 182-184,203,243,296
+clients/gui/renderer/src/desktop-services.ts
+  s_3792893c2df57a::t_ba5e21bc53ad02 130-134
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_3792893c2df57a::t_d7e4514dc27fb8 1,178-184,186-187
+clients/gui/renderer/src/services.ts
+  s_3792893c2df57a::t_958219977f621b 51
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  s_3792893c2df57a::t_2dbe417ae29967 90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2f7a11d4134eda47002fba47023c0ba1d3c37788",
+  "prompts": {},
+  "sessions": {
+    "s_3792893c2df57a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b71-1f54-7633-a4ba-3a46b3dea2c7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

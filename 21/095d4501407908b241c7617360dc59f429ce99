@@ -1,0 +1,19 @@
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_c06bc963b13ff4::t_35cff3cd5d0653 158-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "21095d4501407908b241c7617360dc59f429ce99",
+  "prompts": {},
+  "sessions": {
+    "s_c06bc963b13ff4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29936-ffdb-7fa2-9b07-1540359dc5e2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

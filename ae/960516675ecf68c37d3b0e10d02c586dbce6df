@@ -1,0 +1,100 @@
+core/host/src/gateway/models.rs
+  s_f21c2382dbc66d::t_072b6f991a55ad 468,526
+core/protocol/generated/host_protocol.rs
+  s_f21c2382dbc66d::t_7408aee99f523d 2,21046-21052,21115-21121,24780-24808,24832-24878,30856-30862
+schemas/areal-host-protocol-v1.json
+  s_f21c2382dbc66d::t_6a4e9dd82b6efc 6880-6884,6950-6954,7903,36824-36826,48991-49060
+core/host/src/gateway/envelope_tests.rs
+  s_f21c2382dbc66d::t_3add247062fad3 44,47-55,192-194,197-199
+core/host/src/gateway/queue_tests.rs
+  s_f21c2382dbc66d::t_cd126e91e12961 1843
+  s_f21c2382dbc66d::t_47200d05404ec3 1522-1540,1821-1822,1903-1908,2018-2023
+  s_f21c2382dbc66d::t_e9c55da158daee 103-105,211,237-240,243-245,414-415,937,942,957,960,1464,1487-1500,1502-1521,1541,1544-1552,1559-1563,1573-1578,1580-1598,1600-1661,1663-1667,1669-1736,1743-1820,1823-1842,1844-1902,1909,1916-1921,1923-1946,1953-2017,2024-2025,2032-2037,2040-2105
+  s_f21c2382dbc66d::t_862647434aba6c 1542-1543
+  s_f21c2382dbc66d::t_4637c0cba1d968 1501
+  s_f21c2382dbc66d::t_5726d0abfeefcf 1465-1486,1553-1558,1564-1572,1579,1599,1662,1668,1737-1742,1910-1915,1922,1947-1952,2026-2031,2038
+  s_f21c2382dbc66d::t_3f2f24d39808f0 2039
+core/host/src/gateway/session.rs
+  s_f21c2382dbc66d::t_f5c8d22d31f09b 1457-1461,1493-1514,2100-2106
+  s_f21c2382dbc66d::t_862647434aba6c 58,1462-1492
+core/host/src/session_commands.rs
+  s_f21c2382dbc66d::t_862647434aba6c 334-335
+  s_f21c2382dbc66d::t_7eb683caa232d9 333,336-352
+core/host/src/gateway/send.rs
+  s_f21c2382dbc66d::t_ca5e356be82fcc 428
+core/host/src/gateway/controls.rs
+  s_f21c2382dbc66d::t_2cd32d82e75eec 338
+core/host/src/worktree_catalog.rs
+  s_f21c2382dbc66d::t_872d3a22e87831 1909,1988-1997,1999-2000,2109-2113,2118,2214-2229,2304-2311
+  s_f21c2382dbc66d::t_862647434aba6c 1998
+core/host/src/gateway/tasks.rs
+  s_f21c2382dbc66d::t_9209ace4b2028f 117
+core/host/src/gateway/stop.rs
+  s_f21c2382dbc66d::t_0081fcb04b33e6 94
+core/host/src/gateway/create.rs
+  s_f21c2382dbc66d::t_093cf78f7c0c54 14,18,20-27,36-133,140-147,300,316-317,421,499,547,638-646,719,778-783,836-840,895,897-901,903-906,913-921,1088-1093
+  s_f21c2382dbc66d::t_862647434aba6c 350-353,896
+core/host/src/gateway/interaction_tests.rs
+  s_f21c2382dbc66d::t_0ba4dceed384b9 915-918,2577-2581,2628-2630,2632-2634,3041,3047-3053
+  s_f21c2382dbc66d::t_e41bb2d9c7f27d 2631
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_f21c2382dbc66d::t_7408aee99f523d 2,581-582,654,805
+core/host/src/schedule_connection.rs
+  s_f21c2382dbc66d::t_29e39abfa64ecc 219
+  s_f21c2382dbc66d::t_68e213916a3a8c 227,1259-1261,1271-1275
+core/host/src/execution_preparation.rs
+  s_f21c2382dbc66d::t_7f14c6c3882fc0 347-348,359,367-374,383-387,401-413
+  s_f21c2382dbc66d::t_862647434aba6c 375-380
+core/host/src/gateway/owner.rs
+  s_f21c2382dbc66d::t_862647434aba6c 192-196,223-225,233-236
+  s_f21c2382dbc66d::t_a6a7f8edd407cf 18
+  s_f21c2382dbc66d::t_95e9915f1bda71 17
+  s_f21c2382dbc66d::t_e861ed47994586 106-191,197-222,226-232,237-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ae960516675ecf68c37d3b0e10d02c586dbce6df",
+  "prompts": {},
+  "sessions": {
+    "s_f21c2382dbc66d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e21b8149-deb5-42e2-96b2-0b9fd3b294ea",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0081fcb04b33e6": 1,
+    "t_072b6f991a55ad": 1,
+    "t_093cf78f7c0c54": 1,
+    "t_0ba4dceed384b9": 1,
+    "t_29e39abfa64ecc": 1,
+    "t_2cd32d82e75eec": 1,
+    "t_2ea0c7ac5e1b36": 1,
+    "t_3add247062fad3": 1,
+    "t_4637c0cba1d968": 1,
+    "t_47200d05404ec3": 1,
+    "t_5726d0abfeefcf": 1,
+    "t_68e213916a3a8c": 1,
+    "t_6a4e9dd82b6efc": 1,
+    "t_7408aee99f523d": 1,
+    "t_74f7aa757aba89": 1,
+    "t_7eb683caa232d9": 1,
+    "t_7f14c6c3882fc0": 1,
+    "t_862647434aba6c": 1,
+    "t_872d3a22e87831": 1,
+    "t_9209ace4b2028f": 1,
+    "t_95e9915f1bda71": 1,
+    "t_a6a7f8edd407cf": 1,
+    "t_ca5e356be82fcc": 1,
+    "t_cd126e91e12961": 1,
+    "t_e178c0a991e146": 1,
+    "t_e41bb2d9c7f27d": 1,
+    "t_e861ed47994586": 1,
+    "t_e9c55da158daee": 1,
+    "t_f5c8d22d31f09b": 1
+  }
+}

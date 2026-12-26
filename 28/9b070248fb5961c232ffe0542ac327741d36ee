@@ -1,0 +1,89 @@
+clients/gui/renderer/src/host-auxiliary-reads.test.ts
+  s_7ff136632e9890::t_c97606cc9615b7 694-704,709,712-714,719-720,733-736,738-739,741-744
+  s_7ff136632e9890::t_1449aea8bbfe96 705-708,710-711,715-716,721-730
+  s_7ff136632e9890::t_928ad4705f122f 717-718,731-732,737,740
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_7ff136632e9890::t_1449aea8bbfe96 216-238,295
+  s_7ff136632e9890::t_f3a7e5a56024f3 212-214,239-240,297,300
+  s_7ff136632e9890::t_2cd54b29923536 215
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_7ff136632e9890::t_1449aea8bbfe96 220,536-541,545-549,1161-1162,1169
+clients/gui/renderer/src/contextUsage.ts
+  s_7ff136632e9890::t_1449aea8bbfe96 56-75
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_7ff136632e9890::t_c97606cc9615b7 133
+  s_7ff136632e9890::t_1449aea8bbfe96 134-178
+clients/gui/renderer/src/recoveryPresentation.test.ts
+  s_7ff136632e9890::t_1449aea8bbfe96 15-17
+  s_7ff136632e9890::t_c97606cc9615b7 12-14,18-19
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_7ff136632e9890::t_245395ced6f08a 2179-2183,2188-2201,2208-2226
+  s_7ff136632e9890::t_1449aea8bbfe96 2184-2187,2202-2207
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_7ff136632e9890::t_f3a7e5a56024f3 39,50,55,57-59,61,77-79,95
+  s_7ff136632e9890::t_1449aea8bbfe96 60,62-71,73-76
+  s_7ff136632e9890::t_ba24d9c846fd47 72
+clients/gui/renderer/src/host-workbench.ts
+  s_7ff136632e9890::t_1449aea8bbfe96 185-186,720-721
+clients/gui/renderer/src/contextUsage.test.tsx
+  s_7ff136632e9890::t_1449aea8bbfe96 640-657
+  s_7ff136632e9890::t_c97606cc9615b7 639
+core/engine/src/store/archive/own.rs
+  s_7ff136632e9890::t_fe8a897dfff36d 166-174,1510-1545
+  s_7ff136632e9890::t_976d172b12ccae 1546-1552
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_7ff136632e9890::t_1449aea8bbfe96 186
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_7ff136632e9890::t_1449aea8bbfe96 200-208,214-218
+  s_7ff136632e9890::t_59c79a2c05c72b 70,449,455-456,458-459
+  s_7ff136632e9890::t_186593b0349363 199,209-213,219,223,457
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_7ff136632e9890::t_f3a7e5a56024f3 43-44,57
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  s_7ff136632e9890::t_c97606cc9615b7 504-514
+clients/gui/renderer/src/ComposerWorkspaceContext.test.tsx
+  s_7ff136632e9890::t_1449aea8bbfe96 388-389,392,395,402
+  s_7ff136632e9890::t_59c79a2c05c72b 384-387,390-391,393-394,396-401,403-408
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_7ff136632e9890::t_f3a7e5a56024f3 55-58
+clients/gui/scripts/support/composer-transitions.mjs
+  s_7ff136632e9890::t_1449aea8bbfe96 457-459
+  s_7ff136632e9890::t_59c79a2c05c72b 337,445,447-456,460-461
+  s_7ff136632e9890::t_fdd634c79eb17b 446
+clients/gui/app/src/core/service-client.cjs
+  s_7ff136632e9890::t_f3a7e5a56024f3 631,1264-1269
+  s_7ff136632e9890::t_5cf4d7b444ce78 1270
+clients/gui/app/src/core/main.cjs
+  s_7ff136632e9890::t_f3a7e5a56024f3 498
+clients/gui/renderer/src/draft-composer/useDraftEditor.ts
+  s_7ff136632e9890::t_f3a7e5a56024f3 1-2,44,79-86,88,90-93,215-218
+  s_7ff136632e9890::t_1449aea8bbfe96 72-78,87
+  s_7ff136632e9890::t_9b8e0801ae40ea 89
+clients/gui/renderer/src/draftComposerState.ts
+  s_7ff136632e9890::t_f3a7e5a56024f3 37-38,46-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "289b070248fb5961c232ffe0542ac327741d36ee",
+  "prompts": {},
+  "sessions": {
+    "s_7ff136632e9890": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ca2-5995-7ca0-a121-c8397836c6a2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1449aea8bbfe96": 4,
+    "t_245395ced6f08a": 4,
+    "t_59c79a2c05c72b": 4,
+    "t_c97606cc9615b7": 4,
+    "t_f3a7e5a56024f3": 4,
+    "t_fdd634c79eb17b": 4,
+    "t_fe8a897dfff36d": 4
+  }
+}

@@ -1,0 +1,63 @@
+.github/workflows/gui.yml
+  s_1faeb0ad41d745::t_4c8f87e62a7a62 85,89-95,105,107,123,1438
+  s_1faeb0ad41d745::t_8472777ba3cadf 96-104
+docs/development/testing.en.md
+  s_1faeb0ad41d745::t_b5b33964915d30 109-111,115
+scripts/ci-preflight.py
+  s_1faeb0ad41d745::t_ff4d93626aa6fa 794-798,1216-1218
+scripts/tests/test_ci_contracts.py
+  s_1faeb0ad41d745::t_8472777ba3cadf 3279-3281
+  s_1faeb0ad41d745::t_ae2d7d643f19fa 3195-3262,3266-3267,3290-3299,3302-3315,3317-3318,3332-3341,3350-3366,3516-3517,3519-3520,3523,3538
+  s_1faeb0ad41d745::t_7d874bf830a3e6 3300-3301
+  s_1faeb0ad41d745::t_ff4d93626aa6fa 3263-3265,3283-3287,3325-3327,3342-3349,3395-3397,3911-3915,3927-3929
+  s_1faeb0ad41d745::t_69fd54f725dfa2 1070-1071,1079-1080,1086,1091,1094,3393-3394,3413-3415,3550,3555-3556,3611,3615,3655-3659,3690-3691,3889,3910,3923,4037
+  s_1faeb0ad41d745::t_b7976f108d8cbc 3268-3278,3282,3288-3289,3316,3319-3324,3328-3331,3398-3403,3930-3931
+scripts/ci-gate.py
+  s_1faeb0ad41d745::t_4c8f87e62a7a62 77-78,80-82,253,261,389
+  s_1faeb0ad41d745::t_ff4d93626aa6fa 254-260
+  s_1faeb0ad41d745::t_d71486a63a7a47 79,327-328
+scripts/ci-scope.py
+  s_1faeb0ad41d745::t_09734787850918 994-999
+  s_1faeb0ad41d745::t_d71486a63a7a47 818-819,840-853,856,1063,1071,1075-1076,1084-1089,1093,1165,1871,2220
+  s_1faeb0ad41d745::t_67e2a4a7edf183 646,648-649,737,741,743-744,747,753,760-762,764-770,773-782,784-817,820-835,837,854-855,857-859,861,863-870,874-876,878-894,900-919,923,943-944,992-993,1000-1004,1050,1052-1053,1055-1062,1064,1077,1079,1081-1083,1094-1095,1112,1117-1118,1122,1210,1240,1328,1807,1869-1870,1877,1887,1907-1908,2096
+  s_1faeb0ad41d745::t_ff4d93626aa6fa 783,836,895-899,1072-1074,1090-1092
+  s_1faeb0ad41d745::t_f3d3f0fab42c25 838-839
+docs/development/guardrails.en.md
+  s_1faeb0ad41d745::t_b5b33964915d30 12
+.github/workflows/ci.yml
+  s_1faeb0ad41d745::t_4c8f87e62a7a62 61,65-71,81,83,98,1217
+  s_1faeb0ad41d745::t_8472777ba3cadf 72-80
+docs/development/guardrails.md
+  s_1faeb0ad41d745::t_b5b33964915d30 12
+docs/development/testing.md
+  s_1faeb0ad41d745::t_b5b33964915d30 107-109,113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7730dadad973f60c3466b8ab7b3749b69a1f96c2",
+  "prompts": {},
+  "sessions": {
+    "s_1faeb0ad41d745": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d81-067e-7d90-97c1-7c4995c9d309",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09734787850918": 2,
+    "t_4c8f87e62a7a62": 2,
+    "t_67e2a4a7edf183": 2,
+    "t_69fd54f725dfa2": 2,
+    "t_7d874bf830a3e6": 2,
+    "t_8472777ba3cadf": 2,
+    "t_ae2d7d643f19fa": 2,
+    "t_b5b33964915d30": 2,
+    "t_b7976f108d8cbc": 2,
+    "t_d71486a63a7a47": 2,
+    "t_ff4d93626aa6fa": 2
+  }
+}

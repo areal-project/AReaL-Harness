@@ -1,0 +1,52 @@
+clients/nsh/app-shell/AppShell.tsx
+  h_6273be3493c652 2600-2603
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  h_6273be3493c652 4-20,32-33,38-43,50,53-56,59,71-77,80-81,83-84,92,97-102,108,112-138,161-164,172-181,183,185,191-194,196-198,200-201,204-212,214,217-219,223-224,228,231-234,240-265,267-278,280-302,308-312,316-374,376-377,379-385,387-388,391-448,450-455,457-459,461-535,540,555-566,575,589-591,603,617-629,651-658,677,694,725,733-813,815,878,890,906-918,927,936-985,987-1046,1048-1056,1059-1098,1100-1125,1127-1188,1191-1342,1345-1381,1383,1385-1388,1390-1466,1471-1479,1486-1488,1490,1494,1511,1520,1522-1523,1533-1534,1554-1560,1563-1570,1572-1675,1677-1732,1734-1770,1772-1993,1995-2013,2019-2037
+clients/nsh/features/tasks/TaskDetailComponents.tsx
+  h_6273be3493c652 1-977
+clients/nsh/features/tasks/TaskDraftPanel.tsx
+  h_6273be3493c652 1-688
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  h_6273be3493c652 1-3,5,7-8,17,19-20,22-23,30-32,35-36,38-43,47,49-50,53-113,116,118,133-135,137-145,148-160,164-173,176,178-403,412-418,420,423,428-439,442-443,448-453,464-472,480,488-695,698-700,702,704,706-755,758-1025,1027-1042,1047-1124,1126-1184,1201,1204
+clients/nsh/features/tasks/copy.ts
+  h_6273be3493c652 7-8,15-34,48-49,52,71-73,76-133,138-139,142-147,151,155-176,190-191,200-220,233-236,238,261-263,266-327,331-334,337-343,347-348,351-372,397-398,405-424,437-440,442,451-452,463-465,468-525,529-531,534-539,543-544,547-568
+clients/nsh/features/tasks/index.ts
+  h_6273be3493c652 7-13
+clients/nsh/nsh.json
+  h_6273be3493c652 6-22
+clients/nsh/scripts/logic-tests.txt
+  h_6273be3493c652 16
+clients/nsh/tests/TasksParityUI.test.tsx
+  h_6273be3493c652 1-262
+clients/nsh/tests/TasksParityUIProbe.tsx
+  h_6273be3493c652 1-265
+clients/nsh/tests/visual/ProdTasksDraftApp.tsx
+  h_6273be3493c652 1-3
+clients/nsh/tests/visual/ProdTasksEmptyApp.tsx
+  h_6273be3493c652 1-3
+clients/nsh/tests/visual/ProdTasksInteractionsApp.tsx
+  h_6273be3493c652 1-3
+clients/nsh/tests/visual/ProdTasksListApp.tsx
+  h_6273be3493c652 1-3
+clients/nsh/tests/visual/ProdTasksReadOnlyApp.tsx
+  h_6273be3493c652 1-3
+clients/nsh/tests/visual/TasksParityVisual.test.tsx
+  h_6273be3493c652 1-93
+clients/nsh/tests/visual/tasksParityFixtures.ts
+  h_6273be3493c652 1-1072
+clients/nsh/verification/settings-wire.mjs
+  h_6273be3493c652 71
+clients/nsh/verification/tasks-parity-wire.mjs
+  h_6273be3493c652 396,411-548
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2157376e7079211fb00c9f103f9bec8b2deccdd1",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_d468e3bdc4fad1::t_12ba3dca0b81fb 512,543
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_d468e3bdc4fad1::t_12ba3dca0b81fb 1,292-296
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_d468e3bdc4fad1::t_12ba3dca0b81fb 471
+clients/gui/renderer/src/settings/WorktreesSettings.tsx
+  s_d468e3bdc4fad1::t_12ba3dca0b81fb 665,1061
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e73f15111513ccf642e0675e5001c052736e586f",
+  "prompts": {},
+  "sessions": {
+    "s_d468e3bdc4fad1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-7620-a841-415309dd6d90",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_12ba3dca0b81fb": 4
+  }
+}

@@ -1,0 +1,19 @@
+clients/nsh/verification/dogfood_verify.py
+  s_36cc1acf5e146e::t_9916fb81192cc6 477
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f98050642770247db49159e52bf26cc456e46735",
+  "prompts": {},
+  "sessions": {
+    "s_36cc1acf5e146e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad7c-7573-7f01-8aa9-eced997e1806",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

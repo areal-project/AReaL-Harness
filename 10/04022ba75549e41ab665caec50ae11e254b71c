@@ -1,0 +1,127 @@
+core/protocol/generated/host_protocol.rs
+  s_5b38cc5a59058f::t_a09c46b8ee0b85 25208-25214,25217-25223,25225,25230-25237,25239,25244,25246,25251-25347,25356,25377,25384-25385,25392,25410,25412,25434,25445,25458,25464
+  s_0e2bd42e2df301::t_9d44ec93255172 2
+core/host/src/gateway/send.rs
+  s_5b38cc5a59058f::t_402d8e8a4ef6fe 190-195,242,246-262,264,266-279,286-306,308-323,325,328-345,356-360,366,368-370,375-380,393,396-398,414-416,419-420,426
+  s_5b38cc5a59058f::t_d75d862465a2f6 280-285
+core/host/src/gateway/owner.rs
+  s_5b38cc5a59058f::t_d75d862465a2f6 104,117
+  s_5b38cc5a59058f::t_aeba631da0698d 105,107-116,118-124,157-158,161,167,174-177,195-196,200-245
+  s_5b38cc5a59058f::t_e616e128c03b37 106
+core/host/src/gateway/create.rs
+  s_5b38cc5a59058f::t_12a094c683f603 314-315,824-834,939-949,984-994
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_5b38cc5a59058f::t_a09c46b8ee0b85 666
+  s_0e2bd42e2df301::t_9d44ec93255172 2
+core/host/src/gateway/session.rs
+  s_5b38cc5a59058f::t_7e2f76d9017deb 2119-2127
+core/host/src/gateway/queue_tests.rs
+  s_5b38cc5a59058f::t_d5ff8fad9d1af0 1305-1307
+  s_5b38cc5a59058f::t_251de01f00d697 604,607-628,776-904,906-907,909,911,917-922,927,933,937-946,957,965-989,996-1023,1026-1057,1059-1085,1092-1103,1105-1145,1149-1173,1180-1249,1251-1271,1273-1275,1290-1304,1308-1327,1329-1333,1337,1339-1340,1344,1346-1348,1350,1352,1355-1376,1379-1385,1389,1391-1426,1429,1431-1432,1436,1438-1440,1442-1456
+  s_5b38cc5a59058f::t_d75d862465a2f6 1089-1091
+  s_5b38cc5a59058f::t_247ad7dcea4d12 1104
+  s_5b38cc5a59058f::t_9ce1c343bce985 905,908,910,912-916,923-926,929,934-936,947-956,958-964
+  s_5b38cc5a59058f::t_e0299de0e67816 550-551,561-574,928,930-932,990-995,1024-1025,1058,1250,1349,1441
+  s_5b38cc5a59058f::t_b509055419f89f 1272,1276-1289
+  s_5b38cc5a59058f::t_4d45f6f2d592c6 1086
+scripts/tests/test_host_protocol_schema.py
+  s_5b38cc5a59058f::t_550e1c6d7d1215 469-474
+core/engine/src/desktop/queue.rs
+  s_5b38cc5a59058f::t_de9a730289fa8b 704-705,708
+  s_5b38cc5a59058f::t_2d772fb7bac369 747-751
+  s_5b38cc5a59058f::t_b5e91ba3cd09dd 694-698,700-703,706-707,709-718,720-746,752-813,815-835,837-839,854-877,881-886,888-908,910-968
+  s_5b38cc5a59058f::t_ae957dc0aa5e64 814,878-880,887,909
+  s_5b38cc5a59058f::t_f99cb8ffb38221 836,840-853
+  s_5b38cc5a59058f::t_a8be423e58dcd4 66,121,381-383
+  s_5b38cc5a59058f::t_df6fdcc05e1fd0 719
+  s_ba43ae4a94a69d::t_f19cb038ac6da9 699
+schemas/areal-host-protocol-v1.json
+  s_5b38cc5a59058f::t_3a67a13af7063e 8039-8040,8043,8045-8046,8048-8053,8055-8056,8058-8092,8094-8154,8156-8164,8166,8170-8172,8176-8208,8210-8258,8261-8276,8279-8304,8306,8457-8465
+  s_c6f8b1d721099a::t_c947d73756046a 8466-8468
+  s_db0436510a060c::t_cc98d0de3c7bd3 8155
+core/engine/src/turns.rs
+  s_5b38cc5a59058f::t_76d7ba4647c37e 497-526,534-536
+core/host/src/gateway/controls.rs
+  s_5b38cc5a59058f::t_c16d6e98b46a22 27-44,53-69,71,74-80,431,441,449-450,453,456-474
+  s_5b38cc5a59058f::t_0f9ce2bf60496a 45-52
+scripts/tests/host_protocol_typescript.py
+  s_5b38cc5a59058f::t_d971a1e0201819 49-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1004022ba75549e41ab665caec50ae11e254b71c",
+  "prompts": {},
+  "sessions": {
+    "s_0e2bd42e2df301": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7d35135e-47c0-4fe1-85c4-3b6fc577e84e",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_5b38cc5a59058f": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5d7aba48-2620-4eae-b1ab-1f80804cbdd9",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_ba43ae4a94a69d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "bbd573a6-eb77-4f51-a0bc-f672a8b5ff93",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_c6f8b1d721099a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "bfc30597-c5ff-48b0-8867-1f70010a2883",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_db0436510a060c": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "4984a446-e5dc-4f7c-999a-58948978d6a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f9ce2bf60496a": 1,
+    "t_12a094c683f603": 1,
+    "t_247ad7dcea4d12": 1,
+    "t_251de01f00d697": 1,
+    "t_29e39c61cd47d4": 1,
+    "t_2d772fb7bac369": 1,
+    "t_3a67a13af7063e": 1,
+    "t_402d8e8a4ef6fe": 1,
+    "t_550e1c6d7d1215": 1,
+    "t_76d7ba4647c37e": 1,
+    "t_7e2f76d9017deb": 1,
+    "t_9ce1c343bce985": 1,
+    "t_9d44ec93255172": 1,
+    "t_a09c46b8ee0b85": 1,
+    "t_a8be423e58dcd4": 1,
+    "t_ae957dc0aa5e64": 1,
+    "t_aeba631da0698d": 1,
+    "t_b509055419f89f": 1,
+    "t_b5e91ba3cd09dd": 1,
+    "t_c16d6e98b46a22": 1,
+    "t_cc98d0de3c7bd3": 1,
+    "t_d5ff8fad9d1af0": 1,
+    "t_d75d862465a2f6": 1,
+    "t_d971a1e0201819": 1,
+    "t_de9a730289fa8b": 1,
+    "t_df6fdcc05e1fd0": 1,
+    "t_e0299de0e67816": 1,
+    "t_f99cb8ffb38221": 1
+  }
+}

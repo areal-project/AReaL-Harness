@@ -1,0 +1,78 @@
+clients/gui/renderer/src/host-task-directory.ts
+  s_7ff136632e9890::t_ef90d5ab477699 54-57
+  s_7ff136632e9890::t_5634a752d8774f 47-53,58-63,90-108
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_7ff136632e9890::t_996bb5a6392ef9 140-141,297-300
+  s_7ff136632e9890::t_5139e43127fdc4 301-302
+clients/gui/renderer/src/state/recoveryPresentation.test.ts
+  s_7ff136632e9890::t_996bb5a6392ef9 6,167,172,174-176
+  s_7ff136632e9890::t_49422b156b3f15 177-178
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_7ff136632e9890::t_996bb5a6392ef9 55
+clients/gui/renderer/src/sidebarDrag.tsx
+  s_7ff136632e9890::t_996bb5a6392ef9 65-66,310-313,315-317
+  s_7ff136632e9890::t_f71156d28211b6 314
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_7ff136632e9890::t_eee8a4cd1bad71 4,82-88,186-188,190-192
+  s_7ff136632e9890::t_a635d7b0e08c81 189
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_7ff136632e9890::t_50026299788fa5 110-112,379-382
+  s_7ff136632e9890::t_e75b38b44283f1 70,125,147-153,155-160,383-386,388-389,397,399-404,407-440,443-461,466-467
+  s_7ff136632e9890::t_4c764c38723d86 387,398,405-406,441-442,462-465
+clients/gui/scripts/support/composer-transitions.mjs
+  s_7ff136632e9890::t_50026299788fa5 339,505
+  s_7ff136632e9890::t_996bb5a6392ef9 490-494,534
+  s_7ff136632e9890::t_14a2878846fb9c 337-338,340-342,451-489,495-504,506-533,535-589
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css
+  s_7ff136632e9890::t_ef90d5ab477699 133-135,137-138,156
+  s_7ff136632e9890::t_eee8a4cd1bad71 136,140
+core/host/src/task_catalog.rs
+  s_7ff136632e9890::t_19e351d4934f1c 41,47,57-59,61,81,113,117-128,170-173,190,388-395,1392-1447,1456,1463,1465
+  s_7ff136632e9890::t_00d7ae9b8267bd 1448-1455,1457-1462,1464
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_7ff136632e9890::t_eee8a4cd1bad71 775-785,828,831
+  s_7ff136632e9890::t_996bb5a6392ef9 512,519-521
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_7ff136632e9890::t_996bb5a6392ef9 1,52-53,55,57-58,60,174-180
+  s_7ff136632e9890::t_160af1e63b80fb 54,56
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_7ff136632e9890::t_996bb5a6392ef9 370,506
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_7ff136632e9890::t_13b9cebe1f99eb 485-486
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_7ff136632e9890::t_74b0ddd324d51f 134-142,149-163,165-179,181,198-200
+clients/gui/renderer/src/TaskCenter.tsx
+  s_7ff136632e9890::t_ac67f3eeafbb83 290,329
+clients/gui/renderer/src/host-task-directory.test.ts
+  s_7ff136632e9890::t_f8cb68033a09c5 78-111
+clients/gui/renderer/src/lib/draftModelSelection.ts
+  s_7ff136632e9890::t_97d300ca01f4a4 72,76-91
+clients/gui/renderer/src/state/useSessionNavigation.test.tsx
+  s_7ff136632e9890::t_7370478d3f74df 877-881
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  s_7ff136632e9890::t_56812da93cd86c 5-6,29-49,52,54,155,161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "b74ffd0eb93ae60d04176159d1217061d534ab97",
+  "prompts": {},
+  "sessions": {
+    "s_7ff136632e9890": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ca2-5995-7ca0-a121-c8397836c6a2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_19e351d4934f1c": 7,
+    "t_50026299788fa5": 7,
+    "t_996bb5a6392ef9": 7,
+    "t_e75b38b44283f1": 7,
+    "t_eee8a4cd1bad71": 7,
+    "t_ef90d5ab477699": 7
+  }
+}

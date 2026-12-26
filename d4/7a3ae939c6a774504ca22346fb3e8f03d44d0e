@@ -1,0 +1,103 @@
+docs/development/testing.en.md
+  s_8b357b6a4bfeb3::t_2f48656ac1e938 110
+docs/development/guardrails.en.md
+  s_8b357b6a4bfeb3::t_87cf67011e454c 46
+scripts/check-nsh-macos.sh
+  s_8b357b6a4bfeb3::t_55574f8d90a148 7,20
+docs/development/guardrails.md
+  s_8b357b6a4bfeb3::t_38fa98a4d3e12e 46
+scripts/check-nsh-version.py
+  s_8b357b6a4bfeb3::t_32b45ea97db865 1-44,48-86,88-119,123-292,294-329
+  s_8b357b6a4bfeb3::t_e5339a54fe1d8c 45-47,87,120-122,293
+clients/nsh/patches/nsh-platform-macos-0.11.0.patch
+  s_8b357b6a4bfeb3::t_59a01146a02dd1 1-2,19-20
+  s_8b357b6a4bfeb3::t_86b65b1acc830b 3-18,21-39
+clients/nsh/verification/verify.sh
+  s_8b357b6a4bfeb3::t_9f46212fe7e7a6 38-40,46,50
+  s_8b357b6a4bfeb3::t_aaa23729db3eb2 21,29,41-45,47-49,53,87
+scripts/tests/test_check_nsh_version.py
+  s_8b357b6a4bfeb3::t_2b8d16e9ddda91 1-72,139-184
+  s_8b357b6a4bfeb3::t_e5339a54fe1d8c 73-138
+clients/nsh/scripts/nsh.sh
+  s_8b357b6a4bfeb3::t_94df2f55cec68d 31,35,39-95,107
+clients/nsh/scripts/smoke.sh
+  s_8b357b6a4bfeb3::t_b7afeac90f2c7c 70-71
+Makefile
+  s_8b357b6a4bfeb3::t_7ae59fc9790b4b 27,162-163
+  s_8b357b6a4bfeb3::t_2e70e55b6f0ad2 164
+clients/nsh/README.md
+  s_8b357b6a4bfeb3::t_4287c4bd244bd7 3,12,48,60,62
+scripts/tests/test_pre_review.py
+  s_8b357b6a4bfeb3::t_e792905f264cec 86-96
+scripts/pre-review.py
+  s_8b357b6a4bfeb3::t_e5339a54fe1d8c 330-335,339-341
+  s_8b357b6a4bfeb3::t_35f2f7564fe2f5 329,336-338,342
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_8b357b6a4bfeb3::t_a41a767e0e5d7d 20-25,278,295
+clients/nsh/verification/Cargo.toml
+  s_8b357b6a4bfeb3::t_d1655d520233a2 11-13,19-22
+docs/development/testing.md
+  s_8b357b6a4bfeb3::t_08095f05d6c09c 108
+.github/workflows/nsh.yml
+  s_8b357b6a4bfeb3::t_7ca886639db416 29-30,60
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_8b357b6a4bfeb3::t_ce11b55adc109a 12,15
+clients/nsh/verification/cold-start.py
+  s_8b357b6a4bfeb3::t_ee046f3f447995 1,74
+scripts/ci-scope.py
+  s_8b357b6a4bfeb3::t_a51d1e16539747 1445
+scripts/tests/test_ci_contracts.py
+  s_8b357b6a4bfeb3::t_8c52a38fbcbe97 65-68,73
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_8b357b6a4bfeb3::t_7075e85eec459d 120,122,132,134,201,203,291,293,390,392,497,864,866,870,872,1039,1041,1092,1094,1098,1104,1106,1206,1208,1244,1246,1272,1274,1302,1304,1508,1510,1694,1696,1700,1702,1708,1806,1808,1833,1835,1842,1844,1902,1936,1938,1967,1969,1973,1975,2088,2090,2110,2112,2119,2121,2170,2172,2180,2400,2402,2412,2414,2422,2424,2435,2437,2666,2668
+clients/nsh/nsh.lock
+  s_8b357b6a4bfeb3::t_872936f5e94822 37
+clients/nsh/verification/Cargo.lock
+  s_8b357b6a4bfeb3::t_28debdb38e46d7 29,196,198,214,216,270,328,330,346,348,454,456,493,511,513,517,522,524,526,661,663,756,758,821,902,912,970,972,1101,1202,1204,1298,1365,1367,1625,1627,1631,1633,1812,1814,1837,1884,1886,1888,1895,1900,1902,1908,1932,1934,1942,1944,1948,1963,1965,1968,1973,1975,1985,1987,1996,2138,2140,2235,2237,2250,2263,2265,2282,2303,2305,2318,2341,2343,2366,2368,2380,2404,2406,2418,2420,2429,2434,2436,2449,2451,2578,2601,2614,2624,2626,2629,2656,2839,2859,2944,2949,2951,2964,2966,2974,2976,2987,2989,3002,3004,3020,3041,3061,3063,3111,3113,3238,3240,3318,3320,3400,3402,3415,3417,3423,3438,3440,3490,3533,3535,3627,3629,3642,3654,3656,3663,3665,3733,3755,3857,3859,3888,3890,3894,3896,4044,4046,4055,4057,4076,4078,4085,4087,4168,4170,4178,4264,4266,4291,4293,4301,4303,4396,4398,4588,4590,4600,4602,4610,4612,4623,4625,4669,4680,4713-4724,4731,4740,4758-4767,4859,5044,5046,5057,5064,5066,5088,5090,5097,5099,5106,5108,5116,5118,5122,5124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d47a3ae939c6a774504ca22346fb3e8f03d44d0e",
+  "prompts": {},
+  "sessions": {
+    "s_8b357b6a4bfeb3": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d004dba5-e9c2-43c4-9d89-4ad38d5d46a0",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08095f05d6c09c": 3,
+    "t_2b8d16e9ddda91": 3,
+    "t_2f48656ac1e938": 3,
+    "t_32b45ea97db865": 3,
+    "t_35f2f7564fe2f5": 3,
+    "t_38fa98a4d3e12e": 3,
+    "t_4287c4bd244bd7": 3,
+    "t_55574f8d90a148": 3,
+    "t_59a01146a02dd1": 3,
+    "t_6360a4c152edf6": 2,
+    "t_7ae59fc9790b4b": 3,
+    "t_7ca886639db416": 3,
+    "t_86b65b1acc830b": 3,
+    "t_87cf67011e454c": 3,
+    "t_8c52a38fbcbe97": 3,
+    "t_94df2f55cec68d": 3,
+    "t_9f46212fe7e7a6": 3,
+    "t_a41a767e0e5d7d": 3,
+    "t_a51d1e16539747": 3,
+    "t_aaa23729db3eb2": 3,
+    "t_b7afeac90f2c7c": 3,
+    "t_ce11b55adc109a": 3,
+    "t_d1655d520233a2": 3,
+    "t_d4c387d3b27b78": 3,
+    "t_d886285109d1d6": 2,
+    "t_e5339a54fe1d8c": 3,
+    "t_e792905f264cec": 3,
+    "t_ee046f3f447995": 3
+  }
+}

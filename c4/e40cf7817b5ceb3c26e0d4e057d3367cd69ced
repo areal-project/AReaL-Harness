@@ -1,0 +1,99 @@
+core/host/src/browser_service/lifecycle.rs
+  s_cc53683b324915::t_8a83e716d793a0 84-85,96-97,133-140,262,405
+clients/nsh/verification/verify.sh
+  s_cc53683b324915::t_26b2a86a94ec2c 23,25-26
+core/host/src/browser_service/provider.rs
+  s_cc53683b324915::t_8a83e716d793a0 114
+core/host/src/scoped_surface_tests.rs
+  s_cc53683b324915::t_560d37e3590f99 727-728
+  s_cc53683b324915::t_2670851f005a3d 101,730-748,750-752,754-757,759-764
+  s_cc53683b324915::t_6b12baa6c80a96 749,753,758
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_cc53683b324915::t_26b2a86a94ec2c 335-339,342
+  s_cc53683b324915::t_ebfb89a8337029 325
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_cc53683b324915::t_26b2a86a94ec2c 195-206,235,237-243,245-249,251-272
+  s_cc53683b324915::t_9fbbd9192c293b 244,250
+schemas/areal-host-protocol-v1.json
+  s_cc53683b324915::t_afac89cbbf4df5 12684-12689,13897-13982,64648-64657
+clients/nsh/scripts/package-dogfood.sh
+  s_cc53683b324915::t_26b2a86a94ec2c 5-8,33-36,38-39,41-42,44-58,82-87
+clients/nsh/verification/dual_app_lifecycle.py
+  s_cc53683b324915::t_26b2a86a94ec2c 36,687
+  s_cc53683b324915::t_e51ac092751cd6 15,705-728,1062-1063,1283
+core/protocol/generated/host_protocol.rs
+  s_cc53683b324915::t_b0c957ea86f755 2,11398-11442,12338-12383
+core/host/src/loopback.rs
+  s_cc53683b324915::t_560d37e3590f99 204-209,218-222,247,256-282,287-296,307,320,478,490,649,749-751,754-758
+  s_cc53683b324915::t_a22d5c3e41554b 128,174,182-191,194-203,794-799,861-867
+clients/nsh/verification/test_dogfood.py
+  s_cc53683b324915::t_26b2a86a94ec2c 151,189,191
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_cc53683b324915::t_26b2a86a94ec2c 58
+clients/nsh/transports/localHostTransport.ts
+  s_cc53683b324915::t_26b2a86a94ec2c 464,631,655-670,683,919,960,2171
+core/host/src/loopback_tests.rs
+  s_cc53683b324915::t_82687cf5c58609 4923
+  s_cc53683b324915::t_2670851f005a3d 2684-2690,3065-3069,3274-3278,3280-3284,3332-3335,3337-3351,4868-4871,4873-4875,4877-4886,4888-4922,4924-4937,4940
+  s_cc53683b324915::t_ca9d7331a65cf2 3336,4872,4876,4887,4938-4939
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_cc53683b324915::t_b0c957ea86f755 2,309-311,360,1105-1106
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_cc53683b324915::t_ebfb89a8337029 21
+clients/nsh/ext/areal-nsh-native/src/browser.rs
+  s_cc53683b324915::t_ebfb89a8337029 1,4-7,9-10,22-25,104-120,132-133,137-141,145-150,154,204-212,220-247,249-258
+  s_cc53683b324915::t_9e771d6f720fca 8,11-21,248
+core/host/src/gateway/browser.rs
+  s_cc53683b324915::t_560d37e3590f99 1189-1230
+  s_cc53683b324915::t_9dc960863dff6d 693-696
+core/host/src/server.rs
+  s_cc53683b324915::t_b0c957ea86f755 389,1309,1338-1340,1451-1468
+  s_cc53683b324915::t_d8f015ce55e576 1469-1470
+core/host/src/browser_service/runtime_store/tests.rs
+  s_cc53683b324915::t_8a83e716d793a0 318-323,369-372,915-925,945-950,957-1000,1002-1026,1028
+  s_cc53683b324915::t_7fc1e0f9dd4cf9 1001,1027
+core/host/src/gateway/control.rs
+  s_cc53683b324915::t_560d37e3590f99 1205
+clients/nsh/README.md
+  s_cc53683b324915::t_cd0c43d9bf874e 46
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_cc53683b324915::t_cbb8c09d2911f3 98,656-664,688,1240-1249,1584-1596,1942
+clients/nsh/ext/areal-nsh-native/src/auth/local_control_tests.rs
+  s_cc53683b324915::t_dffa8bea200257 194-237
+clients/nsh/verification/Cargo.lock
+  s_cc53683b324915::t_64da8b3cc6f070 157
+core/host/src/browser_service/mod.rs
+  s_cc53683b324915::t_ced142ea83854b 425,498-500
+core/host/src/gateway/session.rs
+  s_cc53683b324915::t_6fea1577800d70 2780-2781
+docs/api/host.en.md
+  s_cc53683b324915::t_76938053a3369b 13,50-51,580
+docs/api/host.md
+  s_cc53683b324915::t_752bda88ac7ff6 13,50-51,580
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c4e40cf7817b5ceb3c26e0d4e057d3367cd69ced",
+  "prompts": {},
+  "sessions": {
+    "s_cc53683b324915": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2952d-593b-7bf2-92e2-26fcafdd085a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2670851f005a3d": 1,
+    "t_26b2a86a94ec2c": 1,
+    "t_560d37e3590f99": 1,
+    "t_82687cf5c58609": 1,
+    "t_8a83e716d793a0": 1,
+    "t_afac89cbbf4df5": 1,
+    "t_b0c957ea86f755": 1,
+    "t_ebfb89a8337029": 1
+  }
+}

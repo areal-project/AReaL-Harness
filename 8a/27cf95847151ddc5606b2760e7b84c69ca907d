@@ -1,0 +1,24 @@
+clients/gui/vite.config.mts
+  s_9a0d6d9aa51322::t_84161bf030585a 341,346
+clients/gui/health-baseline.json
+  s_9a0d6d9aa51322::t_84161bf030585a 20,872
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "8a27cf95847151ddc5606b2760e7b84c69ca907d",
+  "prompts": {},
+  "sessions": {
+    "s_9a0d6d9aa51322": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5d5-c8e6-76d0-84be-19f2c4d795eb",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_84161bf030585a": 1
+  }
+}

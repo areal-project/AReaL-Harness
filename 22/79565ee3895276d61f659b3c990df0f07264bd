@@ -1,0 +1,75 @@
+core/host/src/service_run.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 51
+clients/gui/scripts/host-client.test.mjs
+  s_d5b814ab0cc15d::t_73e235b1f4d46c 2790-2793,2879-2882,2886-2896
+  s_d5b814ab0cc15d::t_2bf78993b9fd56 2803-2805,2809-2812,2816-2818,2825-2827,2834-2838,2850,2852-2853,2860-2869,2874,2876-2877
+  s_d5b814ab0cc15d::t_a98fcf3f4ddc33 2883-2885,2897-2901
+  s_d5b814ab0cc15d::t_9c2dae02cd316c 2779-2789,2794-2802,2806-2808,2813-2815,2819-2824,2828-2833,2839-2849,2851,2854-2859,2870-2873,2875,2878,2902
+core/host/src/staged_runtime/signature.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 1-23,25-28,30-56,58-71,73-75,77-85,87-89
+  s_d5b814ab0cc15d::t_c21e50966927f0 24,29,57,72,76,86
+core/host/src/staged_runtime/bundle.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 17-20,57-59,61-63,65,67-71,74-76,79-80,82,84-87,97-98,117,123,131-142,164,207-208,214-218,228-229,231-236,238-239,248-257,259-262,270-272,284-287
+  s_d5b814ab0cc15d::t_b038a4cd3e8278 3,77-78,230,237,258,273
+core/host/src/staged_runtime/mod.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 3,33-38,76,82,102-113,115,148-162,191,213-216,220-224,227,229-234,236-241,244,246-248,250-253,257-267,269-272,276,278,281-282,284-287,291-295,297-301,304-310
+  s_d5b814ab0cc15d::t_7e1319dfd70ce0 30-31,41-43,46,200-204,209,228,235,242-243,245,249,256,302-303
+  s_d5b814ab0cc15d::t_632532e9a3ccdb 32,39-40,254,283
+docs/api/host.md
+  s_d5b814ab0cc15d::t_ef1ee979a6421f 47
+core/host/src/lib.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 49,51
+  s_d5b814ab0cc15d::t_1bde54ae2928a0 50
+core/host/src/updates.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 52-60,1269-1270
+core/host/src/loopback.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 141
+clients/gui/packages/client/src/node/host-client.ts
+  s_d5b814ab0cc15d::t_2bf78993b9fd56 863-865
+  s_d5b814ab0cc15d::t_73e235b1f4d46c 817-821
+  s_d5b814ab0cc15d::t_9c2dae02cd316c 759-761
+  s_d5b814ab0cc15d::t_ef1ee979a6421f 754,791-800,802,826,829,831-838,842,857
+core/host/src/publication.rs
+  s_d5b814ab0cc15d::t_ac3e0679123660 1,9,35-38,40-42,51,53-54,63,68-71,139,143-147,149,208-212,214-219,222-224,231,253-281
+  s_d5b814ab0cc15d::t_6c7213d981f0a5 39,148,213
+core/host/src/local_relay.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 177-179,181,703-709
+docs/api/host.en.md
+  s_d5b814ab0cc15d::t_ef1ee979a6421f 47
+core/host/src/staged_runtime/tests.rs
+  s_d5b814ab0cc15d::t_7e1319dfd70ce0 261-273,481-483
+  s_d5b814ab0cc15d::t_ac3e0679123660 5-8,10-15,104,147,151,159,170-173,197,203-204,250-251,258-260,293,304-313,324,341,347,349,364,431-480,484-502
+  s_d5b814ab0cc15d::t_8b19e7b5294e4b 9,274-277,282,294,503-512
+clients/cli/src/host.rs
+  s_d5b814ab0cc15d::t_bb9d67e8f3a2f8 169-170,172,175-177,191-198
+  s_d5b814ab0cc15d::t_586511e7698338 171,173-174
+core/host/src/browser_service/bundled.rs
+  s_d5b814ab0cc15d::t_90855b54e31c3b 58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2279565ee3895276d61f659b3c990df0f07264bd",
+  "prompts": {},
+  "sessions": {
+    "s_d5b814ab0cc15d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d8b-118e-7153-b75a-2bec9dbbefcd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2bf78993b9fd56": 2,
+    "t_73e235b1f4d46c": 2,
+    "t_7e1319dfd70ce0": 2,
+    "t_90855b54e31c3b": 2,
+    "t_9c2dae02cd316c": 2,
+    "t_a98fcf3f4ddc33": 2,
+    "t_ac3e0679123660": 2,
+    "t_bb9d67e8f3a2f8": 2,
+    "t_ef1ee979a6421f": 2
+  }
+}

@@ -1,0 +1,22 @@
+core/host/src/migration/setup/tests.rs
+  s_78c94561ece1b7::t_b6feb6cc16014c 41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "931df10f4b32f11957f8f5d84c04a45873df742d",
+  "prompts": {},
+  "sessions": {
+    "s_78c94561ece1b7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a019-461e-7a43-b498-33df754c6dc8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b6feb6cc16014c": 1
+  }
+}

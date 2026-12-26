@@ -1,0 +1,39 @@
+clients/nsh/scripts/package-dogfood.sh
+  s_d119c7e2b407c8::t_24c9ba3029ab3e 15,38
+clients/nsh/tests/SideChat.test.tsx
+  s_d119c7e2b407c8::t_0f0d377daa6e45 278-301
+clients/nsh/verification/verify.sh
+  s_d119c7e2b407c8::t_24c9ba3029ab3e 21
+clients/nsh/verification/test_dogfood.py
+  s_d119c7e2b407c8::t_600434b661a15e 1-2,4-20,22-38,43-44,48-59,61,63-135,137-142,144-168,170-179
+  s_d119c7e2b407c8::t_0809837155e745 3,21,39-42,45-47,60,62,136,143,169
+clients/nsh/verification/dual_app_lifecycle.py
+  s_d119c7e2b407c8::t_a599bfa4de5f14 14,16,57-76,79-80,172,175-177,179-192,199-202,207-208,211,213,222-224,417-424,556,561,617
+  s_d119c7e2b407c8::t_1d16ee49cafed7 193-198
+  s_d119c7e2b407c8::t_653c8982b84d2f 178,203-206,209-210,212,214-221,225,569,572,579-581,586-589,613-615
+clients/nsh/transports/localHostTransport.ts
+  s_d119c7e2b407c8::t_24c9ba3029ab3e 421,426-431,438,944
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "611bb0649bf1155376020499b2960ce3298b29d7",
+  "prompts": {},
+  "sessions": {
+    "s_d119c7e2b407c8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28f1e-4f58-7cd0-bb38-21fa7f4398aa",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f0d377daa6e45": 1,
+    "t_1d16ee49cafed7": 1,
+    "t_24c9ba3029ab3e": 1,
+    "t_600434b661a15e": 1,
+    "t_a599bfa4de5f14": 1
+  }
+}

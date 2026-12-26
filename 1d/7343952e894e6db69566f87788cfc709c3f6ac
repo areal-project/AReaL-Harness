@@ -1,0 +1,68 @@
+clients/gui/design-system/verified-components.json
+  h_6273be3493c652 355-364
+clients/gui/packages/client/src/index.ts
+  h_6273be3493c652 44
+clients/gui/packages/client/src/read-state.ts
+  h_6273be3493c652 324-361,396,421,434,441-446,451,461,468,471,478-479,503-512
+clients/gui/packages/ui/src/index.ts
+  h_6273be3493c652 81
+clients/gui/packages/ui/src/styles.css
+  h_6273be3493c652 22-45,62
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.css
+  h_6273be3493c652 1-101
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.md
+  h_6273be3493c652 48-52
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx
+  h_6273be3493c652 236-404
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.tsx
+  h_6273be3493c652 5,12,33,88-91,128-131,147-157,161,175-176,189-190,201,210-215,219-234,237-238,244-245,251-252,257-258,267-292,294,296-298,300,302-311,332,348-349,414-421,425
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  h_6273be3493c652 713-792
+clients/gui/renderer/src/TaskListItem.tsx
+  h_6273be3493c652 4,7-10,27-28,38-43,62-66,83-114,148-149,154,225-226
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  h_6273be3493c652 7-9,15-16,39,47-55
+clients/gui/renderer/src/host-read-patch.test.ts
+  h_6273be3493c652 2-6,124-226
+clients/gui/renderer/src/host-snapshot.ts
+  h_6273be3493c652 1-10,439-451,542-543,747-752,868-876,878-889
+clients/gui/renderer/src/i18n/messages/common.ts
+  h_6273be3493c652 425-445
+clients/gui/renderer/src/lib/usePolling.ts
+  h_6273be3493c652 78-126
+clients/gui/renderer/src/state/conversationCatalog.ts
+  h_6273be3493c652 5,164,193-197
+clients/gui/renderer/src/state/conversationStage.test.tsx
+  h_6273be3493c652 1-382
+clients/gui/renderer/src/state/conversationStage.ts
+  h_6273be3493c652 1-244
+clients/gui/renderer/src/state/useBotsRailStatus.test.tsx
+  h_6273be3493c652 1-344
+clients/gui/renderer/src/state/useBotsRailStatus.ts
+  h_6273be3493c652 1-279
+clients/gui/renderer/src/state/useMinuteTick.test.ts
+  h_6273be3493c652 1-104
+clients/gui/renderer/src/state/useMinuteTick.ts
+  h_6273be3493c652 1-90
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  h_6273be3493c652 71-76,110-140,357-364,367-378,382-384,387-395,406-407,416-417,467-474,484-487
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  h_6273be3493c652 13-17,64-68,508-821
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  h_6273be3493c652 6,39-40,42-46,48,97-102,111-112,138-143,150-151,187-188,191-192,211-216,246-291,295,300,307-320,331-340,363-368,370-371,373-374,377-378,386-392,395-397,427-458,502-553,694,698-699,723,753-755,854,858-859,867,1063-1067,1103,1107-1108
+clients/gui/renderer/src/views/WorkbenchChrome.test.tsx
+  h_6273be3493c652 6,84-153
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  h_6273be3493c652 2,7-10,37,70,74,76-102,118-119,164-165,178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1d7343952e894e6db69566f87788cfc709c3f6ac",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

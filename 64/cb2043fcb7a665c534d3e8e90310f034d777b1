@@ -1,0 +1,63 @@
+clients/nsh/tests/Browser.test.tsx
+  s_be766c3f029561::t_2bf60d9472bb14 1006-1007,1010,1013-1016,1018-1024,1026,1028,1031-1066
+clients/nsh/verification/golden_journeys.py
+  s_be766c3f029561::t_f351f08dd3fc0a 2,9-15,18,21-22,25-41,56-73,78-79,81-83,85-91,95-101,111-115,120,126-128,130,156-157,159-160,162-165,167-168,172-173,175,180,183,199-204,207,210,212-214,218-219,317,320,363,427,505-509,519,521-524,526,530-531,534-536,538-545,557,576,578,620,625-627,633-634,638-639,657,660,664-665,668,678
+  s_be766c3f029561::t_35c1a19db11d4d 44,53-55,74-77,80,84,92-94,102-110,116-119,123-125,129,131-155,158,161,166,169-171,174,176-179,181-182,184-198,205-206,208-209,211,215-217,220-231,233-316,318-319,321-362,364-426,428-504,515-518,520,525,527-529,532-533,537,546-556,558-575,577,580-619,622,630-632,635-637,640,643-645,647-656,658-659,662-663,666-667,669-674
+  s_be766c3f029561::t_3113a6b3fa64f7 42-43,45-52,121-122,510-514,579,621,623-624,628-629,641-642,661
+scripts/check-nsh-snapshot-redaction.py
+  s_be766c3f029561::t_e7be84fee36507 2,9,13,16-19,21,26-32,34-35,39-45,47-67,69-89,93,96,101
+  s_be766c3f029561::t_63140d06d35954 22
+scripts/tests/test_check_nsh_snapshot_redaction.py
+  s_be766c3f029561::t_e7be84fee36507 1,17,23,30,40-63
+  s_be766c3f029561::t_128b5414df1d97 64
+clients/nsh/features/browser/BrowserPane.tsx
+  s_be766c3f029561::t_68aa7b6838777d 484-486
+clients/nsh/features/browser/inputAdapter.ts
+  s_be766c3f029561::t_9528e8533542b3 253
+clients/nsh/features/browser/viewport.ts
+  s_be766c3f029561::t_3b45b09268634a 301-302,378,411-413,415-429,433-435,828-834,862,998-1003,1069,1122,1124-1125,1127,1133-1134,1194,1198
+clients/nsh/features/diff/Review.tsx
+  s_be766c3f029561::t_2f74fd06accc24 429
+clients/nsh/scripts/package-dogfood.sh
+  s_be766c3f029561::t_59a5e0c533d279 14
+clients/nsh/verification/dogfood.swift
+  s_be766c3f029561::t_f84c2c39527b50 25-29,36-47,59
+clients/nsh/verification/dual_app_lifecycle.py
+  s_be766c3f029561::t_f71b18c1e565b2 30-31,38,145,162,453,489-492,509,514-525,534-539,542,549-554
+clients/nsh/verification/mode_a.py
+  s_be766c3f029561::t_3bb54072153844 25,49-58
+clients/nsh/verification/verify.sh
+  s_be766c3f029561::t_411e8c940dbfd7 72-73,168
+core/host/src/local_terminal.rs
+  s_be766c3f029561::t_9103da9f75d379 186,188,190-191,222-224,410,494-497
+core/host/src/manage_service.rs
+  s_be766c3f029561::t_c19d9d8b0b279f 1172-1173,1177,1197,1199,1203
+core/host/src/workbench_submissions.rs
+  s_be766c3f029561::t_ebf7b34999695c 721
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "64cb2043fcb7a665c534d3e8e90310f034d777b1",
+  "prompts": {},
+  "sessions": {
+    "s_be766c3f029561": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2968c-99a1-7202-9cbe-4e8686de40eb",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03b76900f6283b": 1,
+    "t_095e02987daf4d": 2,
+    "t_24f24285fa1982": 2,
+    "t_2bf60d9472bb14": 2,
+    "t_35c1a19db11d4d": 2,
+    "t_e7be84fee36507": 2,
+    "t_f351f08dd3fc0a": 2,
+    "t_f70372b489e548": 2
+  }
+}

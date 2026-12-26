@@ -1,0 +1,38 @@
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_351ce601077be9::t_4dc827eedb4eb2 34-39,48-71,78
+clients/nsh/ext/areal-nsh-native/src/assets.rs
+  s_351ce601077be9::t_b47f997fe058d7 106-113,421-445,447
+  s_11de061b433735::t_4f2f147396ea6e 446
+clients/nsh/scripts/check-thin-shell-ratchets.mjs
+  s_351ce601077be9::t_b046743642bf52 115,118-130,133,145,147-159,161-190,192-215
+clients/nsh/tests/ModeA.test.tsx
+  s_351ce601077be9::t_f7cc0af1a8b8c4 3458-3509
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_351ce601077be9::t_d5949e9d32fd2d 748,750-767,769-788,793-841,843-851,853-859,861
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_351ce601077be9::t_15dc83a4dc9742 12,21-27,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "2e034ab9bc6b881e98c34783e2932b5e69ea9391",
+  "prompts": {},
+  "sessions": {
+    "s_11de061b433735": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "079a7add-a25b-441f-bcd2-938ad8698bed",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,100 @@
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_da478fa6db4f68::t_7bd4a7f9f437ce 155
+  s_da478fa6db4f68::t_93b5ecdc37f874 14,23,31,36,39-43,281-283,321,325-332
+  s_da478fa6db4f68::t_24f5db02bebf36 284-288,315,320
+  s_da478fa6db4f68::t_8b72893734e6b3 322-324
+clients/nsh/features/chat/rows.ts
+  s_da478fa6db4f68::t_dad2ef472b83ae 6-7,11-29,33-48,61-86,88-101
+  s_da478fa6db4f68::t_f4c82684ed4210 1-5,8-10,30-32,49-60,87,102-103
+clients/nsh/features/chat/workflows.ts
+  s_da478fa6db4f68::t_ec5f97be8a0f09 32,35,47-50,84-85,90-94,97-103,111-113,132-134,149,184,223,237,247-252,254-258,336,372
+  s_da478fa6db4f68::t_d96713b736327f 104,236,259,261,267,276-277,279,281-307,325
+  s_da478fa6db4f68::t_dad2ef472b83ae 4-6,33-34,95-96,106-110,114-124,126-131,143-145,150-153,155,170-172,188-189,199-203,233-234,266
+  s_da478fa6db4f68::t_b936773d91e9ee 105,125
+clients/nsh/ext/areal-nsh-native/src/uploads.rs
+  s_da478fa6db4f68::t_93b5ecdc37f874 1-12,17-24,28-31,35-39,43,45,47-49,54-56
+  s_da478fa6db4f68::t_24f5db02bebf36 13-16,25-27,32-34,40-42,44,46,50-53
+clients/nsh/tests/Chat.test.tsx
+  s_da478fa6db4f68::t_dad2ef472b83ae 9-19,22-30,33-43,46-76,79-92,94-98,101-117,119-124,127-129,132-134
+  s_da478fa6db4f68::t_d378c04fd4baf2 152-203
+  s_da478fa6db4f68::t_d8d16d8ab0c960 1-8,20-21,31-32,44-45,77-78,99-100,151
+  s_da478fa6db4f68::t_a3ba93129604c6 93,118,125-126,130-131,135-150
+clients/nsh/features/chat/actions.ts
+  s_da478fa6db4f68::t_24f5db02bebf36 9-12,18-19,25-29,53,55,57,63,88-97,105,108-110,120,122-123,133,142-145,154,157-158
+  s_da478fa6db4f68::t_dad2ef472b83ae 1-8,13-17,20-24,41-49,51-52,56,58-62,64-87,98-104,106-107,111-119,121,124-132,134-141,146-153,155-156
+  s_da478fa6db4f68::t_d378c04fd4baf2 30-40,54
+  s_da478fa6db4f68::t_965979dcb93e3e 50
+clients/nsh/transports/localHostTransport.ts
+  s_da478fa6db4f68::t_518cf6594e4630 326-327,338-339,341,380,394
+  s_da478fa6db4f68::t_b1a6b40ba3822d 2,41-43,160-162,230,272,280-281,283-284,323,342,345-346,351,357-360,362,377,379,381,413,424-425,536-537
+  s_da478fa6db4f68::t_dad2ef472b83ae 246-255,273-279,282,285-322,324-325,328-337,340,343-344,347-350,352-356,363-370,382-393,403,456-462
+clients/nsh/features/chat/Transcript.tsx
+  s_da478fa6db4f68::t_f4c82684ed4210 18
+  s_da478fa6db4f68::t_dad2ef472b83ae 1-11,21-25,27-48,52,72,97-98,106,108-109,132-154,157-169,172-179,201-205,207-239,258,264-265,270,279,287-304
+  s_da478fa6db4f68::t_cd1683da999cf0 12-17,19-20,26,156,171,305
+  s_da478fa6db4f68::t_27088a7b95e647 49-51,53-71,73-96,99-105,107,110-131,155,170,180-200,206,240-257,259-263,266-269,271-278,280-286
+clients/nsh/features/chat/SessionControls.tsx
+  s_da478fa6db4f68::t_dad2ef472b83ae 5-12,14-37,39-40,42,49,54-55,60,62,66-67,76,84,86,89,91,105,107,109,115-116,121-221
+  s_da478fa6db4f68::t_0a65145e561848 1-4,13,222
+  s_da478fa6db4f68::t_a2463105d5d137 38,41,43-48,50-53,56-59,61,63-65,68-75,77-83,85,87-88,90,92-104,106,108,110-114,117-120
+clients/nsh/verification/tests/markdown.rs
+  s_da478fa6db4f68::t_93b5ecdc37f874 37-41,54
+clients/nsh/features/chat/types.ts
+  s_da478fa6db4f68::t_dad2ef472b83ae 100-102,114-117,121,155,161,164-167
+  s_da478fa6db4f68::t_24f5db02bebf36 32-35,62-63,70,75,97-99,124-154,156-160,162-163,168
+clients/nsh/features/chat/RichComposer.tsx
+  s_da478fa6db4f68::t_dad2ef472b83ae 14-42,44-51,53-56,58-99,117-118
+  s_da478fa6db4f68::t_0a65145e561848 1,11-13,43,119
+  s_da478fa6db4f68::t_d378c04fd4baf2 2-10,100-116
+  s_da478fa6db4f68::t_fda09db60bc820 52,57
+clients/nsh/features/chat/composerState.ts
+  s_da478fa6db4f68::t_d378c04fd4baf2 10-33,36,60
+clients/nsh/tests/EditorInput.test.tsx
+  s_da478fa6db4f68::t_147ba797710463 1-26
+clients/nsh/tests/EditorWindow.tsx
+  s_da478fa6db4f68::t_dad2ef472b83ae 16-17,20-22
+  s_da478fa6db4f68::t_d378c04fd4baf2 6-9,12-14
+  s_da478fa6db4f68::t_518cf6594e4630 2-5,10,15,23
+  s_da478fa6db4f68::t_936273ed178f2d 1,11,18-19
+clients/nsh/features/chat/ChatFeature.tsx
+  s_da478fa6db4f68::t_dad2ef472b83ae 32-38,56-58,62-68,112,120,124,291-292,308,323-327,346,348,353,359-387,403-407,518,525,597,650-666
+  s_da478fa6db4f68::t_1c6140d684c6c5 1-6,8-9
+  s_da478fa6db4f68::t_d378c04fd4baf2 98-104,601-614
+  s_da478fa6db4f68::t_f13a93ba47b727 388,433-438,512-517,519-524,543-545,558-565,567-596,598-600,615-622,635-636,641-649
+clients/nsh/tests/ChatHistory.tsx
+  s_da478fa6db4f68::t_4069e55facaae3 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6f19de9b75a7b340e6164afb418bf315954979d3",
+  "prompts": {},
+  "sessions": {
+    "s_da478fa6db4f68": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26ce7-0e16-7853-8e69-d6f61b9cc17b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a65145e561848": 5,
+    "t_0bd36e7d67cc6f": 5,
+    "t_147ba797710463": 5,
+    "t_1c6140d684c6c5": 5,
+    "t_24f5db02bebf36": 3,
+    "t_518cf6594e4630": 5,
+    "t_7bd4a7f9f437ce": 5,
+    "t_93b5ecdc37f874": 2,
+    "t_b1a6b40ba3822d": 4,
+    "t_cd1683da999cf0": 5,
+    "t_d378c04fd4baf2": 5,
+    "t_d8d16d8ab0c960": 5,
+    "t_d96713b736327f": 5,
+    "t_dad2ef472b83ae": 5,
+    "t_ec5f97be8a0f09": 4,
+    "t_f4c82684ed4210": 5
+  }
+}

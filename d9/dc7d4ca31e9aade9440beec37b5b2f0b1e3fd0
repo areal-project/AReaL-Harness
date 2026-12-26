@@ -1,0 +1,49 @@
+clients/nsh/verification/dual_app_lifecycle.py
+  s_c2de78c34a8dcd::t_5535552954047d 366,369,705,709-712,723,725-726,738-742,1258
+  s_c2de78c34a8dcd::t_b09c5537f480d9 367-368,713-722
+clients/nsh/scripts/package-dogfood.sh
+  s_c2de78c34a8dcd::t_5535552954047d 17
+clients/nsh/verification/test_dogfood.py
+  s_c2de78c34a8dcd::t_5535552954047d 4,145,150,165-167,184-189,193-194
+  s_c2de78c34a8dcd::t_b09c5537f480d9 144,190-192
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_c2de78c34a8dcd::t_357ad05e1c71b1 186,203
+clients/nsh/features/chat/workflows.ts
+  s_c2de78c34a8dcd::t_c776126a6174d2 331-333
+clients/nsh/tests/Shell.test.tsx
+  s_c2de78c34a8dcd::t_065fba7fdb2e2b 325-345
+clients/nsh/tests/SideChat.test.tsx
+  s_c2de78c34a8dcd::t_a01317b3f3c6aa 74,148,187,190,3380-3407,3442-3443
+clients/nsh/transports/localHostTransport.ts
+  s_c2de78c34a8dcd::t_25c690f7073af4 1032,1156,1183,1396
+core/host/src/gateway/session.rs
+  s_c2de78c34a8dcd::t_32d5f258640455 110-137
+core/host/src/loopback.rs
+  s_c2de78c34a8dcd::t_972e562be05c43 1581-1584
+core/host/src/loopback_tests.rs
+  s_c2de78c34a8dcd::t_b74b8ce74ff96f 4763-4798
+core/host/src/workbench_route.rs
+  s_c2de78c34a8dcd::t_81d4bf3629695f 442,461,1234-1245
+core/host/src/workbench_route_tests.rs
+  s_c2de78c34a8dcd::t_e1555e9869ee89 5072,5080-5084,5088-5126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d9dc7d4ca31e9aade9440beec37b5b2f0b1e3fd0",
+  "prompts": {},
+  "sessions": {
+    "s_c2de78c34a8dcd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a291a9-aa20-7150-8c22-38b688c85800",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5535552954047d": 1,
+    "t_b09c5537f480d9": 1
+  }
+}

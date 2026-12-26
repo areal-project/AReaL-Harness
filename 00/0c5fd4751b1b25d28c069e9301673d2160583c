@@ -1,0 +1,28 @@
+core/engine/src/instructions-compact.md
+  h_247f0d3940ae9c 7
+core/engine/src/instructions.md
+  h_247f0d3940ae9c 23
+core/engine/src/tools/program.rs
+  h_247f0d3940ae9c 925-960
+core/engine/src/tools/program/batch.rs
+  h_247f0d3940ae9c 43-47,50-53
+core/engine/src/tools/program/description.md
+  h_247f0d3940ae9c 24
+core/engine/src/tools/registry.rs
+  h_247f0d3940ae9c 207-209,220
+core/engine/tests/fixtures/model-input-budget.json
+  h_247f0d3940ae9c 5
+core/engine/tests/tool_scheduling.rs
+  h_247f0d3940ae9c 1499-1547
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "000c5fd4751b1b25d28c069e9301673d2160583c",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

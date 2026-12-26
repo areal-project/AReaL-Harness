@@ -1,0 +1,46 @@
+core/host/src/manage_service_tests.rs
+  s_385685dc71d84c::t_6e334bfc4c9ec3 413,421,423,430
+  s_385685dc71d84c::t_59cea2815f3462 403-406,412,422
+  s_385685dc71d84c::t_cf95ae5f3bf326 309-317,362-366,368,382-402,407-411,431-432,447-453,458,463-472
+  s_385685dc71d84c::t_bc42f421c904d3 414-420,433-446,454-457,459-462
+  s_385685dc71d84c::t_0d09464e8b7ee1 424-429
+  s_385685dc71d84c::t_bdb001b343c797 308,473
+core/host/src/native_desktop.rs
+  s_385685dc71d84c::t_e935644bf80147 557-559,597-609
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_385685dc71d84c::t_b3a3f1984bd5ab 258,260-266
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_385685dc71d84c::t_d879d972521ecb 4
+  s_385685dc71d84c::t_9493754f445d7a 477-486
+core/host/src/workbench_route.rs
+  s_385685dc71d84c::t_e935644bf80147 472,489-493,559-568,852
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_385685dc71d84c::t_b3a3f1984bd5ab 467,470
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "738ee813950e5f6035930b8fafda0320c7b4819a",
+  "prompts": {},
+  "sessions": {
+    "s_385685dc71d84c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b2c5-9753-7682-85a9-42bd65d4b8cd",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d09464e8b7ee1": 2,
+    "t_59cea2815f3462": 2,
+    "t_6e334bfc4c9ec3": 2,
+    "t_9493754f445d7a": 1,
+    "t_b3a3f1984bd5ab": 2,
+    "t_bc42f421c904d3": 2,
+    "t_cf95ae5f3bf326": 1,
+    "t_d879d972521ecb": 1,
+    "t_e935644bf80147": 2
+  }
+}

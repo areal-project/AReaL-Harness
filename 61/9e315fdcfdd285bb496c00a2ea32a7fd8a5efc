@@ -1,0 +1,96 @@
+clients/gui/app/src/core/native-host-transport.ts
+  s_73b97d0e309076::t_b57760ff8c7c79 3-6,33,41,45,55,58-65,67-70,72-76,86-88,91,115-117,128-133
+scripts/tests/test_check_architecture.py
+  s_73b97d0e309076::t_195e5e6185b099 27-28,32-35,38,40-45
+  s_73b97d0e309076::t_0bb6e8eb6fd2c0 29-31,36-37,39
+core/host/src/workbench_frontend.rs
+  s_73b97d0e309076::t_8a02d3e7c28da6 1,307,319-321,720,750,770,772,774-775,783
+clients/gui/scripts/test-manifest.json
+  s_73b97d0e309076::t_4510970dbba6a2 140
+docs/development/guardrails.en.md
+  s_73b97d0e309076::t_b57760ff8c7c79 44
+clients/gui/scripts/desktop-contract-types.test.cjs
+  s_73b97d0e309076::t_195e5e6185b099 373-374
+  s_73b97d0e309076::t_b57760ff8c7c79 355-372
+clients/gui/packages/workbench/client/desktop-contract/library-media.ts
+  s_73b97d0e309076::t_b57760ff8c7c79 252-253
+  s_73b97d0e309076::t_2ed3ef24e0b562 8,251,254-280
+docs/design/backend-lifecycle.md
+  s_73b97d0e309076::t_b57760ff8c7c79 37-40
+clients/gui/scripts/support/lifecycle-fault-matrix.mts
+  s_73b97d0e309076::t_4510970dbba6a2 1-6,12-19,23-29,35-51
+  s_73b97d0e309076::t_b57760ff8c7c79 7-11,20-22,30-34
+clients/gui/packages/workbench/node/native-notifications.cjs
+  s_73b97d0e309076::t_d929a3a9f0ff78 74,91
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_73b97d0e309076::t_d929a3a9f0ff78 1104-1105
+  s_73b97d0e309076::t_b57760ff8c7c79 822-825,828-837,892-893,897-901,1124-1135
+  s_73b97d0e309076::t_0670386a56ccc1 218,800,802-803,806-807,809-821,826-827,838-856,860-863,866-867,869-888,890,894-896,961,963,982,1102,1117,1119,1123,1186-1188,1200,1227,1260
+clients/gui/app/src/core/main.cjs
+  s_73b97d0e309076::t_d929a3a9f0ff78 396-406
+  s_73b97d0e309076::t_ed0ded7ed251a2 340,343-345,384,386,408,549
+core/host/src/window_terminal_tests.rs
+  s_73b97d0e309076::t_8a02d3e7c28da6 101-147,222
+scripts/check-architecture.py
+  s_73b97d0e309076::t_0bb6e8eb6fd2c0 372-379
+  s_73b97d0e309076::t_b57760ff8c7c79 382
+  s_73b97d0e309076::t_d929a3a9f0ff78 386
+  s_73b97d0e309076::t_195e5e6185b099 364-371,380-381,383-385,387-388,403-407
+clients/gui/scripts/desktop-ipc-freeze.test.cjs
+  s_73b97d0e309076::t_b57760ff8c7c79 45-49,53
+  s_73b97d0e309076::t_195e5e6185b099 44,50-52
+clients/gui/scripts/check-desktop-ipc-freeze.cjs
+  s_73b97d0e309076::t_195e5e6185b099 100-103,108-109,113
+  s_73b97d0e309076::t_b57760ff8c7c79 104-107,110-112
+clients/gui/scripts/gui-toolhost-connection-smoke.mjs
+  s_73b97d0e309076::t_d929a3a9f0ff78 276
+docs/design/backend-lifecycle.en.md
+  s_73b97d0e309076::t_b57760ff8c7c79 37-40
+docs/development/gui-dual-track-evolution.en.md
+  s_73b97d0e309076::t_b57760ff8c7c79 77,79-83,87
+clients/gui/app/src/core/file-open.cjs
+  s_73b97d0e309076::t_d929a3a9f0ff78 37
+clients/gui/app/src/core/service-client.cjs
+  s_73b97d0e309076::t_b57760ff8c7c79 581-586
+  s_73b97d0e309076::t_2503754520e720 4,108-109,150,187,587-591,630-631,633
+core/host/src/schedule_connection.rs
+  s_73b97d0e309076::t_8a02d3e7c28da6 1557
+clients/gui/scripts/host-quit.test.cjs
+  s_73b97d0e309076::t_b57760ff8c7c79 157-158,243-244,252,255,259-265,267,269
+  s_73b97d0e309076::t_4510970dbba6a2 185,231-242,245-251,253-254,256-258,266,268,270-272
+  s_73b97d0e309076::t_e6286689b149dd 273
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_73b97d0e309076::t_b57760ff8c7c79 468-471
+docs/development/guardrails.md
+  s_73b97d0e309076::t_b57760ff8c7c79 44
+docs/development/gui-dual-track-evolution.md
+  s_73b97d0e309076::t_b57760ff8c7c79 77,79-83,87
+clients/gui/health-baseline.json
+  s_73b97d0e309076::t_c55995f35ec157 20,141,149,153,194,872
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "619e315fdcfdd285bb496c00a2ea32a7fd8a5efc",
+  "prompts": {},
+  "sessions": {
+    "s_73b97d0e309076": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a564-c3bb-7253-aacc-d8096c5bbd97",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0670386a56ccc1": 1,
+    "t_0bb6e8eb6fd2c0": 1,
+    "t_195e5e6185b099": 1,
+    "t_4510970dbba6a2": 1,
+    "t_8a02d3e7c28da6": 1,
+    "t_b57760ff8c7c79": 1,
+    "t_d032a9306da8a6": 1,
+    "t_d929a3a9f0ff78": 1
+  }
+}

@@ -1,0 +1,51 @@
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_31b45e3cea50a7::t_6da64e566512ec 196-208,211,230,244,250,330
+core/host/src/loopback.rs
+  s_31b45e3cea50a7::t_1373db10bd4bdd 714,736-746,758,760-767,769-776
+core/host/src/web_http.rs
+  s_31b45e3cea50a7::t_1373db10bd4bdd 3-56,67-73,84-86,104,122-129,425-464
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_31b45e3cea50a7::t_6da64e566512ec 66
+core/host/src/scoped_surface.rs
+  s_31b45e3cea50a7::t_1373db10bd4bdd 96-100,102,212,671-682
+  s_31b45e3cea50a7::t_b6ae7e7f89f4b2 683
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_31b45e3cea50a7::t_6e60a6eadfc5db 9-13,15,18-19
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_31b45e3cea50a7::t_6e60a6eadfc5db 19,671,673-676,740-743,757,810-815,968,987-988,997-998,1217,1537-1543,1587-1589,1591-1599,1621-1622,1989-1990
+  s_31b45e3cea50a7::t_360d9828b77a85 1443-1454,1493,1515,1991
+clients/nsh/ext/areal-nsh-native/src/snapshot.rs
+  s_31b45e3cea50a7::t_6da64e566512ec 73,168
+clients/nsh/ext/areal-nsh-native/src/assets.rs
+  s_31b45e3cea50a7::t_6da64e566512ec 7,48-57,62,66,72-93,97,99-101,194-201,204,206,208-213,215-220,223,226-229,249,293,357
+  s_31b45e3cea50a7::t_55959194828b79 190-193,284-292,294-356,358-410,413,433
+clients/nsh/nsh-toolchain.json
+  s_31b45e3cea50a7::t_7a5cd9de7c284e 17
+clients/nsh/patches/nsh-platform-macos-f82061a.patch
+  s_31b45e3cea50a7::t_fa88a08f06bd59 145-150
+clients/nsh/tests/ModeA.test.tsx
+  s_31b45e3cea50a7::t_347b3c990aef36 3169-3314
+core/host/src/scoped_surface_tests.rs
+  s_31b45e3cea50a7::t_0c417342fff992 1737-1772
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "b12339fab3b716489ae243959dbd739fddffb3ac",
+  "prompts": {},
+  "sessions": {
+    "s_31b45e3cea50a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29777-853d-7080-a530-802bd9ceec65",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1373db10bd4bdd": 2,
+    "t_6da64e566512ec": 2,
+    "t_6e60a6eadfc5db": 2
+  }
+}

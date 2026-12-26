@@ -1,0 +1,43 @@
+clients/nsh/tests/UxVerifierL0L1.test.tsx
+  s_351ce601077be9::t_13754f8d661e63 1-106
+clients/nsh/scripts/ui-diff-capture.mjs
+  s_351ce601077be9::t_60a2fe27b0d6e6 93-95
+  s_351ce601077be9::t_2875b2cd04beff 486-507
+  s_351ce601077be9::t_f5400fd9613946 341,348,351,353-356,682-693
+  s_351ce601077be9::t_1f699f18d71be3 1-22,24-92,96-267,269-304,306-307,309-314,316-317,325-327,329-338,340,342,366-374,436-444,447-448,457,512,515-517,520-521,523,525-537,549,551,554-681,694-800
+  s_351ce601077be9::t_90119e625a2f42 343-347,349-350,352,357-365
+  s_351ce601077be9::t_58f949aceb9634 391,400,417-428
+  s_351ce601077be9::t_87a0ec13c1570c 23,379-380,382,384-385
+  s_351ce601077be9::t_74dc2a73b548fd 446,459-485,508-511,518-519,522
+  s_351ce601077be9::t_59d7968a4864f5 375-378,381,383,386-390,392-399,401-415,429-435,445,449-456,458,513-514,524,538-548,550,552-553
+  s_351ce601077be9::t_b2a9762488b13e 268
+  s_351ce601077be9::t_c583ab74c9848c 416
+  s_351ce601077be9::t_b1345271aea9ad 305,308,315,318-324,328,339
+clients/nsh/tests/LayerStackProbe.tsx
+  s_351ce601077be9::t_16cd7c5c087d4e 2-61,65-151
+  s_351ce601077be9::t_df7166a94bfa28 1,62-64
+clients/nsh/scripts/logic-tests.txt
+  s_351ce601077be9::t_b6407535fcb74a 33-34
+clients/nsh/tests/LayerStack.test.tsx
+  s_351ce601077be9::t_fd0fdf7dcb2e5d 1-92
+clients/nsh/scripts/verify-l3-ime.sh
+  s_351ce601077be9::t_04436fdd8973dc 1-35
+clients/nsh/verification/verify.sh
+  s_351ce601077be9::t_917ab6ea783a22 19-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "f036435fd0cbc888401d519a1be35995f1a1bfd8",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

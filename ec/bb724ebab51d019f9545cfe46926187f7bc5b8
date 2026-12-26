@@ -1,0 +1,43 @@
+clients/gui/packages/ui/src/workbench/workbench-shell/browser.css
+  s_28c780d19e1873::t_37d6d442cf93de 238-242
+clients/gui/renderer/src/App.tsx
+  s_28c780d19e1873::t_8b7ef0d822c170 227-233
+clients/gui/renderer/src/HostBrowserPanel.test.tsx
+  s_28c780d19e1873::t_29ac2a3fa0192b 13-14,21-22,26-30,34,39-44,60-63,323,326-327,348-391
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_28c780d19e1873::t_2172af8cb5b41d 15-16,72-79,263-266,390-393,508,511-520
+clients/gui/renderer/src/app-shell/useBrowserWorkspace.ts
+  s_28c780d19e1873::t_a8eb2e285b29c4 159-213,215-216
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_28c780d19e1873::t_3f0156596abc10 296-302
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_28c780d19e1873::t_fed9e3f4453b1e 160
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_28c780d19e1873::t_6868072ac87994 265-282,284-293,323-332,346-351,354-363,371-378,384-393,396,405-455
+clients/gui/scripts/journey-manifest.json
+  s_28c780d19e1873::t_491831236cb4ac 294-297
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_28c780d19e1873::t_469357ed86de50 1,430-432
+clients/gui/scripts/support/layout-physics.mjs
+  s_28c780d19e1873::t_1daa1145c435ea 382-429
+docs/development/guardrails.en.md
+  s_28c780d19e1873::t_b42d7881758531 30
+docs/development/guardrails.md
+  s_28c780d19e1873::t_966a0ca54040dd 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ecbb724ebab51d019f9545cfe46926187f7bc5b8",
+  "prompts": {},
+  "sessions": {
+    "s_28c780d19e1873": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28340-9cf0-70f2-af0a-21bcc6e1029d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,61 @@
+core/host/src/scoped_surface_settings.rs
+  s_c6eee114a3843a::t_f0bd02e8355b32 600,602-603
+  s_c6eee114a3843a::t_41fbc6bc9703ef 601,604-619,621-633
+  s_c6eee114a3843a::t_50bac66aea9b8a 580-585,587,590,593-599,634-635
+  s_c6eee114a3843a::t_eb3a5c590a107f 586,588-589,591-592,620
+core/host/src/manage_service_tests.rs
+  s_c6eee114a3843a::t_50bac66aea9b8a 1092-1137
+core/host/src/gateway/session.rs
+  s_c6eee114a3843a::t_50bac66aea9b8a 2358,2386-2388,2393,2395-2403
+  s_c6eee114a3843a::t_ce4fb60f52e1f2 2389-2392,2394
+  s_c6eee114a3843a::t_3d9f0a4340cdb2 2404-2405
+core/host/src/native_desktop.rs
+  s_c6eee114a3843a::t_50bac66aea9b8a 371,376-387,446,477-478,480-482,613-634
+  s_c6eee114a3843a::t_0d3961eee79e58 345-370,372-374,389-391,444-445,479,536,565-569,635
+  s_c6eee114a3843a::t_91be485afc144e 375,388
+core/host/src/loopback_tests.rs
+  s_c6eee114a3843a::t_41fbc6bc9703ef 5403-5408
+  s_c6eee114a3843a::t_50bac66aea9b8a 5387-5402,5409-5411,5413-5433,5445-5453
+  s_c6eee114a3843a::t_f0bd02e8355b32 5412,5434-5444
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_c6eee114a3843a::t_a0dfa3cbd02ada 153-158
+  s_c6eee114a3843a::t_f8f794ecb2c9a0 343-346,348-358,362-371,376-380,382-389,391-395,401-407,413-417,424-426,433-438,708-717,719-720
+  s_c6eee114a3843a::t_2979e92039125d 2,122-125,129,136,139-146,150,160,335-342,347,359-361,372-375,381,390,396-400,408-412,418-423,427-432,439-453,477-478,718,721
+  s_c6eee114a3843a::t_41fbc6bc9703ef 454-472,474-476
+  s_c6eee114a3843a::t_d71369d450afec 473
+core/host/src/workbench_route_tests.rs
+  s_c6eee114a3843a::t_f0bd02e8355b32 5692-5704
+  s_c6eee114a3843a::t_41fbc6bc9703ef 5705-5708,5710-5715
+  s_c6eee114a3843a::t_fc3390cad37a84 5709
+core/host/src/workbench_route.rs
+  s_c6eee114a3843a::t_f0bd02e8355b32 573,575,577-578,642-656,907,909-935,951,1111-1112,1150-1161
+  s_c6eee114a3843a::t_41fbc6bc9703ef 167-170,398,572
+  s_c6eee114a3843a::t_0d3961eee79e58 1009,1013
+  s_c6eee114a3843a::t_a344f1a6d96255 908
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a11e5ffbabac2cdf0022d8627b05e29e168a83fd",
+  "prompts": {},
+  "sessions": {
+    "s_c6eee114a3843a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b2a5-42e4-7f83-94e6-a515317d3d0c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d3961eee79e58": 1,
+    "t_2979e92039125d": 1,
+    "t_41fbc6bc9703ef": 1,
+    "t_50bac66aea9b8a": 1,
+    "t_a0dfa3cbd02ada": 1,
+    "t_ce4fb60f52e1f2": 1,
+    "t_f0bd02e8355b32": 1,
+    "t_f8f794ecb2c9a0": 1
+  }
+}

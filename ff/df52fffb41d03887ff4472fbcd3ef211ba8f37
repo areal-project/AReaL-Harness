@@ -1,0 +1,50 @@
+clients/nsh/shared/scopedOperationLedger.ts
+  s_c08510a008846e::t_a5b501d8e95cdd 63-64
+  s_c08510a008846e::t_0b6f72884148a6 17-18,56-58
+  s_c08510a008846e::t_dc61f2a4eff51a 1-16,19-55,59-62,65-87
+clients/nsh/tests/SharedPrimitives.test.ts
+  s_c08510a008846e::t_13e2c25e2c7244 193-194,222
+  s_c08510a008846e::t_0b6f72884148a6 1-191
+  s_c08510a008846e::t_81885887d89541 195-221
+  s_c08510a008846e::t_448bd4f9ef3379 192
+clients/nsh/scripts/logic-tests.txt
+  s_c08510a008846e::t_a5b501d8e95cdd 20
+clients/nsh/scripts/smoke.sh
+  s_c08510a008846e::t_a5b501d8e95cdd 109
+clients/nsh/shared/scopedAsync.ts
+  s_c08510a008846e::t_0b6f72884148a6 6-8,38-41
+  s_c08510a008846e::t_13e2c25e2c7244 45-48
+  s_c08510a008846e::t_a5b501d8e95cdd 51,53-54,69
+  s_c08510a008846e::t_dc61f2a4eff51a 1-5,9-37,42-44,49-50,52,55-68,70-72
+clients/nsh/verification/ajvHarness.test.mjs
+  s_c08510a008846e::t_a5b501d8e95cdd 1-22
+  s_c08510a008846e::t_bd868b1b410dcd 23-36
+clients/nsh/verification/ajvHarness.mjs
+  s_c08510a008846e::t_a5b501d8e95cdd 1-12,14-15,27-33,37,43-45,48-50,56-64
+  s_c08510a008846e::t_ddc019eb523c9a 13,16-26,34-36,38-42
+  s_c08510a008846e::t_0b6f72884148a6 46-47,51-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "ffdf52fffb41d03887ff4472fbcd3ef211ba8f37",
+  "prompts": {},
+  "sessions": {
+    "s_c08510a008846e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b08-fe0f-7072-8895-2858c003509b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b6f72884148a6": 1,
+    "t_13e2c25e2c7244": 1,
+    "t_81885887d89541": 1,
+    "t_a5b501d8e95cdd": 1,
+    "t_dc61f2a4eff51a": 1,
+    "t_ddc019eb523c9a": 1
+  }
+}

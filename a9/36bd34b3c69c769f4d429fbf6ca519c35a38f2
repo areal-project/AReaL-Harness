@@ -1,0 +1,19 @@
+clients/gui/pnpm-workspace.yaml
+  s_63cc2c3b580094::t_1d146119031871 63-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "a936bd34b3c69c769f4d429fbf6ca519c35a38f2",
+  "prompts": {},
+  "sessions": {
+    "s_63cc2c3b580094": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b14-0e42-7791-8829-b1a8f392e040",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

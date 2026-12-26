@@ -1,0 +1,30 @@
+scripts/check-changed.py
+  s_8163fda98a4033::t_a2ad49338bf103 4,228-345,376-381
+  s_8163fda98a4033::t_7091dd4d3eb951 7,9,13
+scripts/ci-scope.py
+  s_8163fda98a4033::t_a2ad49338bf103 937-966
+scripts/ci-preflight.py
+  s_8163fda98a4033::t_a2ad49338bf103 796,835-836,852,1090-1091
+scripts/tests/test_check_changed.py
+  s_8163fda98a4033::t_11b6a64ae7d6c0 82-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "80d36a92eb89726bb796260e9396865fd96e3055",
+  "prompts": {},
+  "sessions": {
+    "s_8163fda98a4033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a604-a5c8-7e10-b1bf-fbc96a3d5d60",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7091dd4d3eb951": 1,
+    "t_a2ad49338bf103": 1
+  }
+}

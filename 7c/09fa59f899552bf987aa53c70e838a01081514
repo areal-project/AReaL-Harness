@@ -1,0 +1,27 @@
+scripts/tests/test_pre_review.py
+  s_8163fda98a4033::t_1237cdac583159 58
+clients/gui/scripts/test-manifest.test.mjs
+  s_8163fda98a4033::t_305a443e64fb0a 357-359,389,462-464
+clients/gui/scripts/run-portable-tests.mjs
+  s_8163fda98a4033::t_ae2c34a295d59b 175-177,397-412
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7c09fa59f899552bf987aa53c70e838a01081514",
+  "prompts": {},
+  "sessions": {
+    "s_8163fda98a4033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a604-a5c8-7e10-b1bf-fbc96a3d5d60",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1237cdac583159": 1,
+    "t_305a443e64fb0a": 1
+  }
+}

@@ -1,0 +1,24 @@
+clients/nsh/verification/dual_app_lifecycle.py
+  s_416ba7f4be75e9::t_d24105f031dedf 198-200,583,879,1066-1083,1177,1275,1467,1544
+  s_416ba7f4be75e9::t_ab91f897154f39 1084
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "a670a8bbcb243fdae7afebfacfad7fc39fb7adca",
+  "prompts": {},
+  "sessions": {
+    "s_416ba7f4be75e9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a297d2-caaf-7a50-8e80-5a085c95fd16",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6b9ac81edc265a": 1,
+    "t_d24105f031dedf": 1
+  }
+}

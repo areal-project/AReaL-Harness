@@ -1,0 +1,48 @@
+core/engine/src/deployment_mcp/tests.rs
+  s_d38778a2f4811c::t_aa6a4f860f9166 340,386-388,391-393,396-397,405,441-444
+  s_d38778a2f4811c::t_8dc39fe4a0e46e 27,45-47,151-152,172-174,217-220,232-239,241,253,257-260,263,273-277,279-280,291,294,304-308,319,342,350-353,358,373,375-380,407,417-423,433-434,439,447,484-485,493-494
+  s_d38778a2f4811c::t_b4f550f1187d96 20-26,48-52,64-67,221-231,240,242-252,254-256,261-262,264-272,278,281-290,292-293,295-303,309-318,320-339,341,343-349,354-357,359-372,374,381-385,406,408-416,424-432,435-438,440,446,448-483,486-492
+  s_d38778a2f4811c::t_8dee920b709af0 389-390,394-395,398-404,445
+core/engine/src/task_mode/create.rs
+  s_d38778a2f4811c::t_89bf00ce19e753 180-183
+core/engine/src/desktop/state.rs
+  s_d38778a2f4811c::t_b4f550f1187d96 1530-1540,1542-1544
+  s_d38778a2f4811c::t_89bf00ce19e753 536,583,652-657,662,1529,1541,1545-1546
+core/engine/src/deployment_mcp.rs
+  s_d38778a2f4811c::t_b4f550f1187d96 13-15,68-69,77-78,107-108
+  s_d38778a2f4811c::t_89bf00ce19e753 11-12,16-18,67,70,76,79-84,104-106,109-111
+core/engine/src/workgroup/tools.rs
+  s_d38778a2f4811c::t_89bf00ce19e753 187-190
+core/engine/src/desktop/workflows.rs
+  s_d38778a2f4811c::t_89bf00ce19e753 54
+core/server/src/lib.rs
+  s_d38778a2f4811c::t_89bf00ce19e753 742,744
+core/engine/src/desktop/plugins.rs
+  s_d38778a2f4811c::t_b4f550f1187d96 93,290-294,374-377,389-390
+  s_d38778a2f4811c::t_89bf00ce19e753 105,141,277-284,288-289,295-297,309,329,372-373,522
+core/app-server/src/desktop.rs
+  s_d38778a2f4811c::t_89bf00ce19e753 647,650-654
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4504ada9c2a90b41f57168be9c7fa5e0a9f286ac",
+  "prompts": {},
+  "sessions": {
+    "s_d38778a2f4811c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b348-ec63-7570-b503-7a4ceb39b73a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_89bf00ce19e753": 1,
+    "t_8dc39fe4a0e46e": 1,
+    "t_8dee920b709af0": 1,
+    "t_aa6a4f860f9166": 1,
+    "t_b4f550f1187d96": 1
+  }
+}

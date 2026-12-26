@@ -1,0 +1,45 @@
+clients/gui/packages/ui/src/testing/primitives.browser.test.tsx
+  s_d587fa1f3dacd0::t_70c01864a9cded 337,345,349,352-353,369,376,378-383,395,400,530,534,559
+  s_d587fa1f3dacd0::t_9f045b93915497 80,182,191,193-197,206-336,359,416-494
+  s_d587fa1f3dacd0::t_ba1e692b6968f5 1-2,6,22-24,41-57,60,65,338-344,346-348,350-351,354-358,360-368,370-375,377,384-394,396-399,401-415,495-529,531-533,535-558,560-636
+clients/gui/packages/ui/src/components/context-menu/context-menu.tsx
+  s_d587fa1f3dacd0::t_9f045b93915497 30,32
+clients/gui/packages/ui/src/components/dropdown-menu/dropdown-menu.tsx
+  s_d587fa1f3dacd0::t_9f045b93915497 37,39-42
+clients/gui/packages/ui/src/components/button/button.tsx
+  s_d587fa1f3dacd0::t_9f045b93915497 74
+  s_d587fa1f3dacd0::t_e93ac354301a68 47,50,55
+clients/gui/packages/ui/src/components/select/select.tsx
+  s_d587fa1f3dacd0::t_9f045b93915497 109,111
+  s_d587fa1f3dacd0::t_f57b128698c928 35
+clients/gui/packages/ui/src/components/command/command.tsx
+  s_d587fa1f3dacd0::t_390439b59b9bdd 86
+clients/gui/packages/ui/src/components/control-hint-tooltip/control-hint-tooltip.tsx
+  s_d587fa1f3dacd0::t_d95dc28b83449c 84
+clients/gui/packages/ui/src/components/input/input.tsx
+  s_d587fa1f3dacd0::t_8b7ed26f0d1c73 19
+clients/gui/packages/ui/src/components/tabs/tabs.tsx
+  s_d587fa1f3dacd0::t_fa585f1b200d06 66
+clients/gui/packages/ui/src/components/tooltip/tooltip.tsx
+  s_d587fa1f3dacd0::t_73fd6891fbd683 105,111,116-117,119
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  s_d587fa1f3dacd0::t_fe52c9f11bd62b 184
+clients/gui/vite.ui-browser.config.mts
+  s_d587fa1f3dacd0::t_5626be1dd57e87 4,9-23,25-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c276d2822fe0c59619dce246d569754c91df9847",
+  "prompts": {},
+  "sessions": {
+    "s_d587fa1f3dacd0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283fc-eb10-7d63-9955-0673beebf936",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

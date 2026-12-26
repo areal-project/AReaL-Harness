@@ -1,0 +1,306 @@
+clients/gui/renderer/test-fixtures/sidebar-p2.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 16
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/search.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-59
+clients/gui/packages/harness-ui/src/conversation/activity-group/actions.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-33
+clients/gui/packages/harness-ui/src/conversation/activity-group/turn-navigation.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-7,9-70,72-111
+  s_765f73a6c2ba02::t_a0be54cee19caa 8,71
+clients/gui/scripts/model-selection-smoke.mjs
+  s_765f73a6c2ba02::t_ac80b367a86a63 2943-2950
+clients/gui/packages/harness-ui/src/conversation/activity-group/tools.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-130,132-172
+  s_765f73a6c2ba02::t_47f7217eb9800d 131
+clients/gui/design-system/verified-components.json
+  s_765f73a6c2ba02::t_ac80b367a86a63 58-65,248-256,323,330-335,487-488,524-525,534-540,548-551,603-608,641-646,761-763
+  s_765f73a6c2ba02::t_abf96d7b6714d1 755-760,764-767
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/preview.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-164
+clients/gui/packages/harness-ui/src/settings/settings-page/providers.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-8,10-12,15-78,80-100,102-168
+  s_765f73a6c2ba02::t_79f4893f78619a 9,13-14,79,101
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/startup.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-18,20-114,116-121,123-128
+  s_765f73a6c2ba02::t_be78c07e1740b5 19,115,122
+clients/gui/renderer/src/main.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 13,15
+clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.md
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 11,18
+  s_765f73a6c2ba02::t_307f5362e5b8ad 19
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 11,18
+  s_765f73a6c2ba02::t_b65ac67f69bf62 19
+clients/gui/renderer/src/styles.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 13
+clients/gui/packages/harness-ui/src/conversation/activity-group/transcript.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-57,59-64
+  s_765f73a6c2ba02::t_d259b7000e572b 58
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 22-23
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,122,132,456
+clients/gui/renderer/src/design-system/main.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 27
+clients/gui/packages/harness-ui/src/conversation/decision-card/approval.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-6,8-14,16-26
+  s_765f73a6c2ba02::t_ca6b323c674367 7,15
+clients/gui/renderer/test-fixtures/scheduled-workspace.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 10
+clients/gui/packages/harness-ui/src/conversation/composer-surface/attachments.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-11,13-23,25-38
+  s_765f73a6c2ba02::t_f9b4f56565a3fb 12,24
+clients/gui/packages/harness-ui/src/conversation/composer-surface/catalog.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-138
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/navigation.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-47,49-204
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 48
+clients/gui/renderer/src/SentUserMessage.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,229,245
+clients/gui/scripts/journey-manifest.json
+  s_765f73a6c2ba02::t_b78b21a9f236e5 167,169-171,304-305,314
+  s_765f73a6c2ba02::t_ac80b367a86a63 168,315
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 40-43
+  s_765f73a6c2ba02::t_4d17c4783a3ecb 44-47
+clients/gui/packages/harness-ui/package.json
+  s_765f73a6c2ba02::t_ac80b367a86a63 41
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 162-165
+  s_765f73a6c2ba02::t_1e00c62ffa2a59 166-170
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/terminal.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-2,4-26
+  s_765f73a6c2ba02::t_e04171ee4484ad 3
+clients/gui/packages/harness-ui/src/workbench/resource-controls/catalog.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-71,73-193
+  s_765f73a6c2ba02::t_ea8aa2712767e3 72
+clients/gui/scripts/remote-network-settings.test.mjs
+  s_765f73a6c2ba02::t_6b550d72b1587e 211,397
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1-14
+  s_765f73a6c2ba02::t_2d9ebce58e4794 15-16
+clients/gui/packages/harness-ui/src/conversation/image-disclosure/inspection.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-52
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 18
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 60-68
+  s_765f73a6c2ba02::t_1353927ac9fb05 69,71-72
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,127,229
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/frame.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-41
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/browser.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-72,74-85,87-175
+  s_765f73a6c2ba02::t_1a94b3df27bd17 73,86
+clients/gui/scripts/execution-trace-ui-smoke.mjs
+  s_765f73a6c2ba02::t_6b550d72b1587e 19
+  s_765f73a6c2ba02::t_49cb5f6176fb81 18
+clients/gui/renderer/src/settings/ResourceSettings.tsx
+  s_765f73a6c2ba02::t_c8293f299d4681 172,240,455,495
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1
+clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 11,18
+  s_765f73a6c2ba02::t_1bce33795a4457 19
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 17
+clients/gui/renderer/src/remote/RemoteWorkbench.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 27
+clients/gui/packages/harness-ui/src/conversation/composer-surface/draft.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-54
+clients/gui/renderer/src/SharedPairedWorkbench.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 6
+clients/gui/packages/harness-ui/src/conversation/activity-group/messages.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-123,125-150
+  s_765f73a6c2ba02::t_fd1cee51b629f3 124
+clients/gui/packages/harness-ui/src/conversation/activity-group/progress.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-385,387-405
+  s_765f73a6c2ba02::t_afd3f65922da54 386
+clients/gui/packages/harness-ui/src/components/diff-viewer/turn-summary.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-45,47-123
+  s_765f73a6c2ba02::t_fbe89a290562c3 46
+clients/gui/health-baseline.json
+  s_765f73a6c2ba02::t_ac80b367a86a63 75
+  s_765f73a6c2ba02::t_db42927085d546 799
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/base.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-70
+clients/gui/packages/harness-ui/src/components/diff-viewer/comments.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-92
+clients/gui/packages/harness-ui/src/components/diff-viewer/totals.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-37
+clients/gui/packages/harness-ui/src/conversation/composer-surface/queue.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-13,15-158
+  s_765f73a6c2ba02::t_bf21afb7692f55 14
+clients/gui/renderer/test-fixtures/reading-checkpoint.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 8
+clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 75-78
+clients/gui/packages/harness-ui/src/surfaces.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-25,31-41
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 26-30
+clients/gui/renderer/src/composer/ComposerDock.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,50,219
+clients/gui/renderer/src/ReviewFileTree.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,85,156-158,214
+clients/gui/renderer/src/Messages.test.ts
+  s_765f73a6c2ba02::t_ac80b367a86a63 19,25
+  s_765f73a6c2ba02::t_dbb6fe77f6d5a5 26-31
+clients/gui/packages/harness-ui/src/compositions.ts
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 20,33,88,99
+  s_765f73a6c2ba02::t_8d988f8efaed39 100-103,141
+clients/gui/packages/harness-ui/src/components/diff-viewer/files.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-114,116-136
+  s_765f73a6c2ba02::t_81fb2576c0310e 115
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.md
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1-33
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 9
+clients/gui/packages/harness-ui/src/conversation/activity-group/hook-stats.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-63
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 11,18
+  s_765f73a6c2ba02::t_2da0b3aa18bbd8 19
+clients/gui/packages/harness-ui/src/settings/settings-page/usage.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-16
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/utility.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-29,31-39,41-63
+  s_765f73a6c2ba02::t_a7248faad286dc 30,40
+clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,86-87
+  s_765f73a6c2ba02::t_c8293f299d4681 88
+  s_765f73a6c2ba02::t_873647784f3a08 89
+clients/gui/packages/harness-ui/src/components/diff-viewer/pierre.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-46
+clients/gui/design-system/registry.json
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1037,1059,1065,1196,1200,1204,1523,1526,1530
+  s_765f73a6c2ba02::t_185ea5d73d70e5 591-596,788-789,1029-1033,1036,1058,1060-1062,1066,1193-1195,1201-1203,1205-1206,1211-1215,1247-1250,1254,1524-1525,1527-1529
+clients/gui/packages/harness-ui/src/conversation/composer-surface/models.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-3,5-10,12-18,20-121,124-129
+  s_765f73a6c2ba02::t_9c04db9f22e94d 4,11,19,122-123
+clients/gui/renderer/src/EmbeddedBrowserPaneParts.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,82,106
+clients/gui/renderer/test-fixtures/message-derivation.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 9
+clients/gui/packages/harness-ui/src/components/diff-viewer/toolbar.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-87
+clients/gui/renderer/src/RelatedSideChats.tsx
+  s_765f73a6c2ba02::t_52482a4704989f 123,128-129,152-153,162-163,174-175
+  s_765f73a6c2ba02::t_6d782184afc160 8-12,52,91-92
+clients/gui/renderer/src/ModelTrajectoryPane.tsx
+  s_765f73a6c2ba02::t_e7a527bcac9ab4 1,527,644-648,650-652,654-655,657-658,661-663,666-667,669-699,701,704-710
+  s_765f73a6c2ba02::t_6622bacf76f6c4 711-712,714,716,719-722,725-726
+clients/gui/packages/harness-ui/src/conversation/composer-surface/dock.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-98,100-169,171-186
+  s_765f73a6c2ba02::t_ab1bc80a9dddc5 99,170
+clients/gui/packages/harness-ui/src/conversation/task-context/usage.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-15,17-20,22-126,128-224
+  s_765f73a6c2ba02::t_5115e12380a661 16,21,127
+clients/gui/packages/harness-ui/src/components/diff-viewer/tree.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-117
+clients/gui/renderer/test-fixtures/rich-render-p3.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 27
+clients/gui/renderer/src/workspace.layout.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-60
+clients/gui/renderer/test-fixtures/conversation-reading.tsx
+  s_765f73a6c2ba02::t_ac80b367a86a63 34
+clients/gui/packages/harness-ui/src/settings/settings-page/fields.css
+  s_765f73a6c2ba02::t_ac80b367a86a63 1-38,40-41,43-48,50-148
+  s_765f73a6c2ba02::t_1f08c5a4c47d51 39,42,49
+clients/gui/design-system/base.md
+  s_765f73a6c2ba02::t_b380930948e938 90
+clients/gui/design-system/document-inventory.json
+  s_765f73a6c2ba02::t_541b242ee5f1a9 1039-1043
+clients/gui/design-system/inventory.md
+  s_765f73a6c2ba02::t_525f7a10423b82 100
+clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.css
+  s_765f73a6c2ba02::t_8c11bb6d109bab 59
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-inspector.css
+  s_765f73a6c2ba02::t_d1157eadff3ece 1-299
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-json.css
+  s_765f73a6c2ba02::t_d96fa213b93845 1-112
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-ledger.css
+  s_765f73a6c2ba02::t_1dbf24b871baa1 1-3,5-11,13-21,23-24,27,29-34,36-38,40-42,44-50,52-54,56-57,60-62,64-65,68-70,72-74,76-77,79-87,89-91,93-95,97-102,104-106,109,111-114,116-117,119-124,126-128,130-136,138-139,141-143,145-147,149-151,153-156,158-165,167-171,173-177,179-181,183-191,193,195-197,199-201,203-213,215-217,219-224,226-228,230-237,239-240,243-244,248,251-252,255,257,259-263,265-267,269,272-273,277-279,282-284,286-289,291-294,296-299,301-305,308-309,311,313-314,316-317,319-321,323-328,330-332,334-336,338-340,342-346,348-350,353-363,365-368,371,377-379,381-384,387-400,402,404-405,407-411,413-415,417-419,421-424,426-433,436-437,440,442,444-445,447,449-454,456-461,464,467-473,475-479,482-488,492-497,500-504,506-507,511-513,517-521,523-564
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-timeline.css
+  s_765f73a6c2ba02::t_c49ac683c856b4 1-246
+clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-toolbar.css
+  s_765f73a6c2ba02::t_ecd43af8b8fafd 1-147
+clients/gui/renderer/src/ComposerAttachments.tsx
+  s_765f73a6c2ba02::t_6c17e0ce78f4ba 171-173,192-194
+clients/gui/renderer/src/ComposerQueue.tsx
+  s_765f73a6c2ba02::t_7c58321ba221f6 250-251,349-350,363-364
+clients/gui/renderer/src/ComposerSkills.tsx
+  s_765f73a6c2ba02::t_64ecf925a61588 440-441
+clients/gui/renderer/src/Queue.tsx
+  s_765f73a6c2ba02::t_f79f82ff3a7277 105-106,114-115,160,171-172,200-201,211-212,223-224
+clients/gui/renderer/src/SideChatPane.tsx
+  s_765f73a6c2ba02::t_68c47493f5aa73 1147-1148,1177-1178,1188-1189,1266,1272,1276-1277,1293-1294,1310-1311,1328-1329,1364-1365
+clients/gui/renderer/src/TurnNavigation.tsx
+  s_765f73a6c2ba02::t_4450e710cb9c95 419
+clients/gui/renderer/src/UserMessageBody.tsx
+  s_765f73a6c2ba02::t_f5d82f28bcda83 115
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  s_765f73a6c2ba02::t_31f67b1bb250d3 398-399,517-518
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_765f73a6c2ba02::t_3269561521556a 269,358-360
+clients/gui/renderer/src/design-system/base-components.ts
+  s_765f73a6c2ba02::t_ee0193411715ff 30,33,63,69,109
+clients/gui/renderer/src/design-system/catalog.ts
+  s_765f73a6c2ba02::t_d7ae479cc403ab 151,391-395,399,420-424,428,552-555,559-565,570-574,606-609,613,881-888
+clients/gui/renderer/src/design-system/library-example.tsx
+  s_765f73a6c2ba02::t_84c14552ce0c21 20,57
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_765f73a6c2ba02::t_749b6c37e9887f 57,140,186,768-788
+clients/gui/renderer/src/host-browser/BrowserToolbar.tsx
+  s_765f73a6c2ba02::t_99dd8a4f1b4a6e 145-146
+clients/gui/renderer/src/prompt-editor/ComposerCatalog.tsx
+  s_765f73a6c2ba02::t_4a7af2a972fb50 114-115,188-189,213,217-218,265
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_765f73a6c2ba02::t_6aba8b86d4fb16 395-396,403-404
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_765f73a6c2ba02::t_097ea4b2ee7152 385
+clients/gui/renderer/src/settings/McpConfigEditor.tsx
+  s_765f73a6c2ba02::t_d1c81b99a9d841 43,86,137
+clients/gui/renderer/src/settings/PluginAuthConfiguration.tsx
+  s_765f73a6c2ba02::t_27c1cd084d13ad 153
+clients/gui/renderer/src/settings/ScopedSkillsSettings.tsx
+  s_765f73a6c2ba02::t_d5f5f1b06608d3 392
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_765f73a6c2ba02::t_199efbd78d4c4c 341
+clients/gui/renderer/src/settings/plugin-center/PluginSourceDialogs.tsx
+  s_765f73a6c2ba02::t_fa68094234b15e 152
+clients/gui/renderer/src/settings/settingsNavIcons.tsx
+  s_765f73a6c2ba02::t_85128bc7613853 2,28-37,48-52,76-80,88-92,102-106,114-118,129-133,142-146
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_765f73a6c2ba02::t_a84188d6f86e7a 352-353,423-425
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_765f73a6c2ba02::t_4a4ee90e6d039c 249
+clients/gui/scripts/design-system-library.mjs
+  s_765f73a6c2ba02::t_ae5ac6d6e3f4f5 516-524
+design/archive/gui/conversation-design-research.md
+  s_765f73a6c2ba02::t_1d2bff76417247 53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "dc4e17d317bc5a9558893c4748df8586c411ab63",
+  "prompts": {},
+  "sessions": {
+    "s_765f73a6c2ba02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a284cb-51bf-70d1-b468-fa30fbd0f5cf",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3936b1d3a042e2": 1,
+    "t_52482a4704989f": 1,
+    "t_6b550d72b1587e": 1,
+    "t_ac80b367a86a63": 1,
+    "t_b78b21a9f236e5": 1,
+    "t_c8293f299d4681": 1,
+    "t_e7a527bcac9ab4": 1
+  }
+}

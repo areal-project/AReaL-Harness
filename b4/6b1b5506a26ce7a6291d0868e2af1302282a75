@@ -1,0 +1,22 @@
+clients/gui/renderer/src/StandaloneSurface.test.ts
+  s_2bc07dd34439f1::t_070e93b6933b83 183-186,188,196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b46b1b5506a26ce7a6291d0868e2af1302282a75",
+  "prompts": {},
+  "sessions": {
+    "s_2bc07dd34439f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26ce6-ccb6-7bb0-9630-7878b0f1e431",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_070e93b6933b83": 7
+  }
+}

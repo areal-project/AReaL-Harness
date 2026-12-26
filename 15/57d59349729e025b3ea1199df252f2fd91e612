@@ -1,0 +1,83 @@
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_2b9fa7ce15fd88::t_5b0d0e88d25772 99
+  s_2b9fa7ce15fd88::t_ba21099112a65d 85-86,116,118-133
+  s_2b9fa7ce15fd88::t_e2df30e5d495a3 2,8-13,48,53,92-98,100,106,109-115
+clients/gui/renderer/src/task-center/taskPresentation.ts
+  s_2b9fa7ce15fd88::t_5b5046ca4bc50c 207
+  s_2b9fa7ce15fd88::t_aa7e5dfa5f10a3 205-206,208-240
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_2b9fa7ce15fd88::t_0af9f32f25b0d2 4-8,20-22,28,32,36,39-40,54-55,81,95-97,104,108,130-146,148-151,153-154,158-195,198-250,252-293,295-306,308,352-374,377,379-381,383-441,451,457,462-470
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_2b9fa7ce15fd88::t_e022616a452c07 2-12,14-17,23,26,37,40,43,60-96,112,134-135,139,176-177,181,183-186,191-211,213,229-303,305-358,360-365,368,372,375,377-390,392-403,405,408-410,412,414-442,445-497,500-503,505,507-512,514-516,534,542
+  s_2b9fa7ce15fd88::t_5b0d0e88d25772 178-180,212,304
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/task-center.css
+  s_2b9fa7ce15fd88::t_c3e323bc8ae2ba 1-5,8-10,15-26,28,30,47-62,66-68,71-74,99-123,125-131,133-382,384-393,398-461,464-466,470-528,615-617,619,622-625,627,630-633,635-636,638,642,644,647,654-656,660,662,665-666,669,671,674,676-679,681,684-685,687,690,692-693,713-719,769,775-776,779-786
+  s_2b9fa7ce15fd88::t_26f71ebdc60645 124,132,462-463,467-469
+  s_2b9fa7ce15fd88::t_93cd20adf5bb44 383,394-397
+clients/gui/renderer/src/task-center/TaskCenterRedesign.browser.test.tsx
+  s_2b9fa7ce15fd88::t_fe42960b86b8e8 10,20,59-61,78,95,106-107,114,132,138,144,150,157,164-169,172-175,178-185,189,220-228,230-234,260-261,292,295-301,309-311,325,328-331,334-336,338-341,343-346,352,356-357,359,361-384,387-392,394-397,399-430,432-434,436-455
+  s_2b9fa7ce15fd88::t_8048e86b0a954c 240-243,245,247-259,262-271,313,317,322,337,342,393,435,456-461,463-464
+  s_513d2d33b7974e::t_084efd8d9a5c59 244,246,314,385-386,398,431
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_2b9fa7ce15fd88::t_b3f266134bf549 30,58,71,79,89,96,102-110,113,129,156-158,162,166-191,196-204,227,229,266,271,298,318,330-437,439,447-448,490-497,504
+  s_2b9fa7ce15fd88::t_7bed86f9e43f46 9-13
+  s_2b9fa7ce15fd88::t_5b0d0e88d25772 192-194
+  s_2b9fa7ce15fd88::t_6181cc57141ede 88,302,322
+clients/gui/renderer/src/task-center/taskPresentation.test.ts
+  s_2b9fa7ce15fd88::t_c949a4f2995034 146-156,158-159,161-167
+  s_2b9fa7ce15fd88::t_7123fb6a1107dc 157,160
+  s_2b9fa7ce15fd88::t_9b43456190bfde 7,11
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_2b9fa7ce15fd88::t_f2d8bdfc47d3e8 758-796
+clients/gui/renderer/src/TaskCenter.layout.css
+  s_2b9fa7ce15fd88::t_f415c74aef1cd9 9-31,40-44,63,110-128,133-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1557d59349729e025b3ea1199df252f2fd91e612",
+  "prompts": {},
+  "sessions": {
+    "s_2b9fa7ce15fd88": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f516002b-0c54-41e0-9c14-1604c2aeef7a",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_513d2d33b7974e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "6f825ca2-7f00-4021-8759-86ac33bee2d4",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0af9f32f25b0d2": 1,
+    "t_26f71ebdc60645": 1,
+    "t_5b0d0e88d25772": 1,
+    "t_5b5046ca4bc50c": 1,
+    "t_6181cc57141ede": 1,
+    "t_7123fb6a1107dc": 1,
+    "t_7bed86f9e43f46": 1,
+    "t_8048e86b0a954c": 1,
+    "t_93cd20adf5bb44": 1,
+    "t_9b43456190bfde": 1,
+    "t_aa7e5dfa5f10a3": 1,
+    "t_b3f266134bf549": 1,
+    "t_ba21099112a65d": 1,
+    "t_c3e323bc8ae2ba": 1,
+    "t_c949a4f2995034": 1,
+    "t_c98787697cf9c3": 1,
+    "t_e01a246fb99386": 1,
+    "t_e022616a452c07": 1,
+    "t_e2df30e5d495a3": 1,
+    "t_e9870cca0bc40c": 1,
+    "t_f2d8bdfc47d3e8": 1,
+    "t_f415c74aef1cd9": 1,
+    "t_fe42960b86b8e8": 1
+  }
+}

@@ -1,0 +1,21 @@
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_7ff136632e9890::t_c85209e7ce8b05 57-59
+clients/gui/scripts/support/composer-transitions.mjs
+  s_7ff136632e9890::t_fbb174db397390 446-447
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "07266d91dcb106b9d23d5cc6cb387b8c78bd8f01",
+  "prompts": {},
+  "sessions": {
+    "s_7ff136632e9890": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29ca2-5995-7ca0-a121-c8397836c6a2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

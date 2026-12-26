@@ -1,0 +1,70 @@
+clients/nsh/tests/SessionReceiptProbe.tsx
+  s_b6c866c0d81ef7::t_59415569a6b0a0 14-35,37-41,45-87
+  s_b6c866c0d81ef7::t_f16d0c5c538efd 1-11,13,36,42-44,88
+  s_b6c866c0d81ef7::t_85c745cb34bda8 12
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_b6c866c0d81ef7::t_731026634cee72 27
+  s_b6c866c0d81ef7::t_342d30d8cf528d 356-359,623-640,1132-1134
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_b6c866c0d81ef7::t_6aac43c07574bf 260-293
+  s_b6c866c0d81ef7::t_45b0273a1ea6ea 158
+clients/nsh/tests/ChatSettingsProbe.tsx
+  s_b6c866c0d81ef7::t_59415569a6b0a0 7-165
+  s_b6c866c0d81ef7::t_b7c978d6e8c642 1-6,166
+clients/nsh/features/chat/ComposerControls.tsx
+  s_b6c866c0d81ef7::t_731026634cee72 1,1280-1296
+  s_b6c866c0d81ef7::t_90d5b73450f508 1297
+clients/nsh/tests/Shell.test.tsx
+  s_b6c866c0d81ef7::t_601b3f5787ee08 417-423
+clients/nsh/verification/settings-wire.mjs
+  s_b6c866c0d81ef7::t_731026634cee72 223-231
+clients/nsh/features/chat/ChatFeature.tsx
+  s_b6c866c0d81ef7::t_731026634cee72 5
+  s_b6c866c0d81ef7::t_f16d0c5c538efd 118,575-578,1723-1749,1753
+  s_b6c866c0d81ef7::t_76e585c1b0aef5 2085,2140,2628,2637,2717
+clients/nsh/tests/ForkHandoffProbe.tsx
+  s_b6c866c0d81ef7::t_601b3f5787ee08 1-10,37
+  s_b6c866c0d81ef7::t_59415569a6b0a0 11-36
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_b6c866c0d81ef7::t_f16d0c5c538efd 691
+  s_b6c866c0d81ef7::t_71c026b92c8076 21,140-145,680,684
+clients/nsh/app-shell/AppShell.tsx
+  s_b6c866c0d81ef7::t_683f84d1dd54dd 3050-3056
+clients/nsh/features/chat/composer/controller.ts
+  s_b6c866c0d81ef7::t_11f2ff3e6eed95 769-773,775-798,807-809
+clients/nsh/features/settings/controls/preferences.ts
+  s_b6c866c0d81ef7::t_98829aebac7e0d 125-130,221
+clients/nsh/features/settings/controls/state.ts
+  s_b6c866c0d81ef7::t_bfb31524af4e60 71,127,278,427
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_b6c866c0d81ef7::t_e613f74cb4b0be 731-733,736-739,741,748,789,839,848,870-872
+clients/nsh/features/settings/pages/slice5aSupport.tsx
+  s_b6c866c0d81ef7::t_db6f19cd916ddd 134,152,188,205,242-251,254-258,261-270,273,287-293
+clients/nsh/tests/ComposerUI.test.tsx
+  s_b6c866c0d81ef7::t_d1b44ae52acacc 348-392
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_b6c866c0d81ef7::t_69c4993938defa 298-303,305,309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "3819dfa76da05be798cecf6dac47349b5e2fc5f8",
+  "prompts": {},
+  "sessions": {
+    "s_b6c866c0d81ef7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b4f-c280-7753-bf21-7eed6b5c58be",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_59415569a6b0a0": 1,
+    "t_601b3f5787ee08": 1,
+    "t_6aac43c07574bf": 1,
+    "t_731026634cee72": 1,
+    "t_f16d0c5c538efd": 1
+  }
+}

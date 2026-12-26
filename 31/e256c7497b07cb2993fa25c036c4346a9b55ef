@@ -1,0 +1,25 @@
+core/host/src/alias_route_tests.rs
+  s_128a531d53d9ad::t_621413c4595dd5 446-559
+core/host/src/provider_catalog.rs
+  s_128a531d53d9ad::t_eb1033b356027e 300-320,330-358,360-378,380-382,384-389,619
+core/host/src/provider_config.rs
+  s_128a531d53d9ad::t_5af83bbb1242ae 187,198,397
+core/host/src/workbench_utility.rs
+  s_128a531d53d9ad::t_0ab1e55956a45b 62-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "31e256c7497b07cb2993fa25c036c4346a9b55ef",
+  "prompts": {},
+  "sessions": {
+    "s_128a531d53d9ad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2eb-5496-7711-aa6d-b651b3c41422",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

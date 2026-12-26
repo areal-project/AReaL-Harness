@@ -1,0 +1,43 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_b29d297f2a5d6d::t_d40930046907f4 349,356,2974-2985
+clients/nsh/features/chat/ComposerControls.tsx
+  s_b29d297f2a5d6d::t_f5ae2184f7f543 51,138-145,149,152,166-167,169-171,387,491-531,1149
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_b29d297f2a5d6d::t_e60835f05b2296 30,33,36,38,44,168-179,281
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_b29d297f2a5d6d::t_ad4c25dbbb8103 29,32-34,162,233,256,264-271,285,287,290-292,295,341,380,412,421,456,471,481-489,527
+clients/nsh/features/chat/WorktreeStarterPopover.tsx
+  s_b29d297f2a5d6d::t_dcd34ad041b904 80,86,90-106,115-116,124-126,174,185,221,223,285,322,348,353,366,381,394-395,440,455-466,477,490,506,511
+clients/nsh/features/chat/actions.ts
+  s_b29d297f2a5d6d::t_4db38af1bfb747 207-208,212-217,223
+clients/nsh/features/chat/composer/controller.ts
+  s_b29d297f2a5d6d::t_29fd32d4f5205d 51-86,93-107,112,121-146,149-154,156-161,163,176-188,203,210,212,216,246,262-268,273,282,495-503,505,507-537,539-575,578,581-632,637,639-641,644-652
+clients/nsh/features/chat/composer/draft.ts
+  s_b29d297f2a5d6d::t_7fb1bf59fe41f1 8-15,30,37,45-48,50,57,72,91-95,123,126,135,160-162,165-176,178,184-221,223,226,236-245,251-252,254,281-322,326-327,329,335-336,338-355,357-428,430-449,451,453-457,459,461,465,469-471,473,475,477-493,495-513,515-520,525-528,532,534-553,555,557-563,566-570,572,576-577,579-580,582,587-589,591-593,598-601,612,617,623,630,633-635,637,639,643-650,653-656,658,663,666-667
+clients/nsh/features/chat/composer/uiHelpers.ts
+  s_b29d297f2a5d6d::t_1108b8a3029980 4-12,14,24-27,83-128,130-135,137,254-320,337,346-350,389,395-399,404,419,427-429,436
+clients/nsh/features/chat/drafts.ts
+  s_b29d297f2a5d6d::t_3a2dc2823e56c8 17,26,33-47,52-59,64
+clients/nsh/features/chat/types.ts
+  s_b29d297f2a5d6d::t_af2157fade0202 310,331-333,339-344,532-537,542,548-549
+clients/nsh/features/chat/workflows.ts
+  s_b29d297f2a5d6d::t_5a34f432340406 12,56-62,88-102,234-239,370-371,377-378,434
+clients/nsh/tests/Composer.test.ts
+  s_b29d297f2a5d6d::t_67ccdb49de70e5 2,26-34,36-37,373-942
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "2a0a6b662f1e67653b947d989c581abd8dec7b5f",
+  "prompts": {},
+  "sessions": {
+    "s_b29d297f2a5d6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2991f-fabf-7263-ab75-5cd3a28f8f21",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

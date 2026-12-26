@@ -1,0 +1,51 @@
+docs/development/guardrails.en.md
+  s_d36152641b9ba6::t_9ed59beda74ab1 10-11
+docs/development/testing.md
+  s_d36152641b9ba6::t_9ed59beda74ab1 99,105,113
+scripts/tests/test_ci_contracts.py
+  s_d36152641b9ba6::t_9ed59beda74ab1 164-176,179,182-183,186
+  s_d36152641b9ba6::t_43ca10e886eeaf 107-146,149-163,177-178,180-181,184-185,187-202,204,232-242,248-251,1133-1134,1142-1143,3068
+docs/development/guardrails.md
+  s_d36152641b9ba6::t_9ed59beda74ab1 10-11
+docs/development/testing.en.md
+  s_d36152641b9ba6::t_9ed59beda74ab1 101,107,115
+.github/workflows/ci.yml
+  s_d36152641b9ba6::t_6098b774346aa2 28,30-31,1032-1033,1156,1250
+.github/workflows/dependency-audit.yml
+  s_d36152641b9ba6::t_88785db6a564ff 31
+.github/workflows/gui-daily-soak.yml
+  s_d36152641b9ba6::t_b8569bc0396a83 67,125,132,209-213,220
+.github/workflows/gui.yml
+  s_d36152641b9ba6::t_44bb8273cb4d10 44,46-47
+.github/workflows/nsh.yml
+  s_d36152641b9ba6::t_410238e32d7919 22
+.github/workflows/provider-config.yml
+  s_d36152641b9ba6::t_d6e0fe5d371ccd 34-38
+.github/workflows/release.yml
+  s_d36152641b9ba6::t_247a979d9f5789 68,235
+.github/workflows/website.yml
+  s_d36152641b9ba6::t_9553d181c4230f 51-55,104-108
+scripts/ci-scope.py
+  s_d36152641b9ba6::t_fbb2f3eb37eb83 10,937-971,977,995,1164-1167
+scripts/tests/test_ci_rust_tools.py
+  s_d36152641b9ba6::t_9b707a37f2f30d 11,616-636
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "ad0f79a8f2f9cccc8f9b301dae10a7f18c14e2ba",
+  "prompts": {},
+  "sessions": {
+    "s_d36152641b9ba6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d9e-bc5e-70a1-a56a-b79aef7b2228",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9ed59beda74ab1": 2
+  }
+}

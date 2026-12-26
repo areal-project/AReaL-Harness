@@ -1,0 +1,19 @@
+deliverables/review/2026-12-09-slide-07/审阅说明.md
+  s_a666e476595f8c::t_7078279f9fa299 1-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b874ad80a5c136ffe23a4d569cb1d3a7f3d78a8b",
+  "prompts": {},
+  "sessions": {
+    "s_a666e476595f8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259d9-cc14-7252-a228-47e3007358f5",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

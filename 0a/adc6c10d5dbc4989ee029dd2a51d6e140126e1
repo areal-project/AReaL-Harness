@@ -1,0 +1,71 @@
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_27f41eb71436c0::t_82992e2ea13042 9
+  s_27f41eb71436c0::t_b59454de3ae9c2 12
+clients/nsh/verification/NavigationProbe.tsx
+  s_27f41eb71436c0::t_d2e8602d9a53fe 9,38-44,67-69
+  s_27f41eb71436c0::t_36eb3f5013c330 1-8,10-37,45-66,70-73,76-79,82-119
+  s_27f41eb71436c0::t_f7b5fcbcbf68a5 74-75,80-81
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_27f41eb71436c0::t_36eb3f5013c330 1-16
+clients/nsh/verification/verify.sh
+  s_27f41eb71436c0::t_d3b592cf451c52 17
+  s_27f41eb71436c0::t_48dae6ed088543 121
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_27f41eb71436c0::t_b59454de3ae9c2 15,65
+clients/nsh/ext/areal-nsh-native/mode-a/Cargo.toml
+  s_27f41eb71436c0::t_b59454de3ae9c2 1-8
+  s_27f41eb71436c0::t_82992e2ea13042 9-10
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_27f41eb71436c0::t_b59454de3ae9c2 1-33,45,77,88,105,125,130-131
+  s_27f41eb71436c0::t_640abcec201ada 34-44,46-76,78-87,89-104,106-124,126-129
+clients/nsh/verification/navigation.py
+  s_27f41eb71436c0::t_d3b592cf451c52 1-16,23,34-46,52-63,69-77,79-119,124-153,155,157-167,169,171-175,177-179,181,183-195,197-223,225-226,229,232-240,242-243
+  s_27f41eb71436c0::t_d9943d731cb85c 17-22,24-33,176,224,230-231,241
+  s_27f41eb71436c0::t_d2e8602d9a53fe 47-51,64-68,120-123,227-228
+  s_27f41eb71436c0::t_870eacd37705eb 78,154,156,168,170,180,182,196
+clients/nsh/scripts/test_nsh_toolchain.py
+  s_27f41eb71436c0::t_2cb62e3f05a834 3,49-67
+  s_27f41eb71436c0::t_c753725b1ef926 68-78
+clients/nsh/ext/areal-nsh-native/mode-a/src/lib.rs
+  s_27f41eb71436c0::t_b59454de3ae9c2 1-98,105-106,112-146
+  s_27f41eb71436c0::t_7c561935550dd9 99-104,107-111
+clients/nsh/README.md
+  s_27f41eb71436c0::t_58255e4aa86886 36-43
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_27f41eb71436c0::t_6e02ae3589bbaa 77-83,89
+clients/nsh/nsh-toolchain.json
+  s_27f41eb71436c0::t_bcec3669970482 17
+clients/nsh/patches/nsh-platform-macos-f82061a.patch
+  s_27f41eb71436c0::t_6eb7a08b997d3f 39-216
+clients/nsh/scripts/nsh_toolchain.py
+  s_27f41eb71436c0::t_c4efc2d1b33eb3 103-118,173
+clients/nsh/scripts/verify_graph.py
+  s_27f41eb71436c0::t_7d2dc65ce38eca 109-117,142
+clients/nsh/verification/Cargo.lock
+  s_27f41eb71436c0::t_67fa0cfd262fa4 136-142,148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0aadc6c10d5dbc4989ee029dd2a51d6e140126e1",
+  "prompts": {},
+  "sessions": {
+    "s_27f41eb71436c0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28dcc-e180-7e90-ba14-9a1078440590",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2cb62e3f05a834": 1,
+    "t_36eb3f5013c330": 1,
+    "t_82992e2ea13042": 1,
+    "t_b59454de3ae9c2": 1,
+    "t_d2e8602d9a53fe": 1,
+    "t_d3b592cf451c52": 1,
+    "t_d9943d731cb85c": 1
+  }
+}

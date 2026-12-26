@@ -1,0 +1,40 @@
+clients/gui/scripts/html-document-smoke.mjs
+  s_3b0bf57fb6c697::t_5bad703a97318f 14-16,18-23,251-256,296,365
+  s_3b0bf57fb6c697::t_9eb6ad7e6509f2 1,17,453-454,478-480
+clients/gui/scripts/image-annotation-smoke.mjs
+  s_3b0bf57fb6c697::t_5bad703a97318f 177
+  s_3b0bf57fb6c697::t_bd6218edafa9bf 873-874
+clients/gui/scripts/browser-loading-smoke.mjs
+  s_3b0bf57fb6c697::t_301f6dba2f57a1 312
+scripts/shared-host-schedule-smoke.mjs
+  s_3b0bf57fb6c697::t_301f6dba2f57a1 416-417
+clients/gui/scripts/browser-annotation-smoke.mjs
+  s_3b0bf57fb6c697::t_301f6dba2f57a1 174
+clients/gui/app/src/core/file-open.cjs
+  s_3b0bf57fb6c697::t_b0283a788a45d6 67,112-118,288-289
+clients/gui/scripts/automation-core-smoke.mjs
+  s_3b0bf57fb6c697::t_5bc939caa47c88 1,393,406,468-469
+clients/gui/scripts/pdf-file-open.test.cjs
+  s_3b0bf57fb6c697::t_031d9c60245287 76,79,111-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2daae5e297ac80ab9bf5bbf23d5ed5b377b44a66",
+  "prompts": {},
+  "sessions": {
+    "s_3b0bf57fb6c697": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aff-cd09-7202-a8ae-83bdd0e7bbb1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_301f6dba2f57a1": 1,
+    "t_5bad703a97318f": 1,
+    "t_bd6218edafa9bf": 1
+  }
+}

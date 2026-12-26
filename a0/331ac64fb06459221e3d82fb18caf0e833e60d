@@ -1,0 +1,89 @@
+clients/nsh/features/chat/SessionControls.tsx
+  s_4ef40d1635a1af::t_922fead9644b68 63,81,217,310
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_4ef40d1635a1af::t_34e18564787bca 1869-1887,1890-1891,1894-1899,1901-1903
+  s_4ef40d1635a1af::t_cce6a0a80815ab 872-886,1627-1630,1663,1666,1783
+  s_4ef40d1635a1af::t_f88dc8be5deceb 887-890,1369-1373,1591-1626,1631-1644,1647,1661,1784,1853,1868,1904,1946,1950-1954
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_4ef40d1635a1af::t_cda6b6715d1faa 276-296,301,308,371,373,568-577,650,659
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_4ef40d1635a1af::t_cda6b6715d1faa 551-563
+clients/nsh/tests/visual/ProductionMatrixApp.tsx
+  s_4ef40d1635a1af::t_cda6b6715d1faa 109-110,280
+clients/nsh/features/surfaces/WorkspaceSlot.tsx
+  s_4ef40d1635a1af::t_34e18564787bca 327-341,343-344,347-348,351-357,403-407
+  s_4ef40d1635a1af::t_f88dc8be5deceb 21,182,199,306,325-326,342,399
+clients/nsh/features/diff/Review.tsx
+  s_4ef40d1635a1af::t_cce6a0a80815ab 433
+clients/nsh/tests/SideChat.test.tsx
+  s_4ef40d1635a1af::t_922fead9644b68 7,3805-3814
+  s_4ef40d1635a1af::t_eda5bb72379cdd 3815
+clients/nsh/transports/localHostTransport.ts
+  s_4ef40d1635a1af::t_34e18564787bca 56
+  s_4ef40d1635a1af::t_922fead9644b68 46-55,57-69,828,897,969
+clients/nsh/verification/verify.sh
+  s_4ef40d1635a1af::t_c6b02852a039fd 43
+core/host/src/activation_recovery.rs
+  s_4ef40d1635a1af::t_8f98b4b5e739d0 129
+  s_4ef40d1635a1af::t_6b2068a45e09ed 150-154,413-417,420,422-459
+clients/nsh/app-shell/AppShell.tsx
+  s_4ef40d1635a1af::t_34e18564787bca 422,424-430,2277-2281,2768-2772
+  s_4ef40d1635a1af::t_cda6b6715d1faa 2171-2175,2182,2189
+clients/nsh/features/chat/ChatFeature.tsx
+  s_4ef40d1635a1af::t_922fead9644b68 273,511,545,576
+clients/nsh/app-shell/hostRestart.ts
+  s_4ef40d1635a1af::t_cda6b6715d1faa 22-25
+clients/nsh/verification/dual_app_lifecycle.py
+  s_4ef40d1635a1af::t_34e18564787bca 982,1014-1020,1023-1047,1076-1079,1082-1084,1103-1112,1116-1118,1129-1137,1144-1147,1571-1573
+  s_4ef40d1635a1af::t_4271726f2e8c6a 979-981
+  s_4ef40d1635a1af::t_c6b02852a039fd 975-978,983-1013,1021-1022,1048-1075,1080-1081,1085-1102,1113-1115,1128,1138-1143,1148-1160,1168,1385,1570,1574-1579
+  s_4ef40d1635a1af::t_782d0c84ff55ea 1119-1127
+docs/development/guardrails.en.md
+  s_4ef40d1635a1af::t_34e18564787bca 11
+docs/development/guardrails.md
+  s_4ef40d1635a1af::t_34e18564787bca 11
+clients/nsh/README.md
+  s_4ef40d1635a1af::t_4eea9199bf3461 52-53
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_4ef40d1635a1af::t_12fe32a02e3fb7 642
+clients/nsh/tests/ModeA.test.tsx
+  s_4ef40d1635a1af::t_88f2d52ade33cf 19,3025-3036
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_4ef40d1635a1af::t_c9f13a53a8887f 51-56,717,731
+core/host/src/activation_recovery_tests.rs
+  s_4ef40d1635a1af::t_f8c6e554bb44b6 659-703
+core/host/src/gateway/models.rs
+  s_4ef40d1635a1af::t_239ddb1bdc68fb 420,643-660,846-864
+core/host/src/web_http.rs
+  s_4ef40d1635a1af::t_b6858572cb2dcb 191-194,197,222,224
+docs/api/host.en.md
+  s_4ef40d1635a1af::t_2b773cb2cebd5d 255
+docs/api/host.md
+  s_4ef40d1635a1af::t_0a67bc8ac9c895 255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "a0331ac64fb06459221e3d82fb18caf0e833e60d",
+  "prompts": {},
+  "sessions": {
+    "s_4ef40d1635a1af": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29733-482f-7922-b09a-15bc69a713d6",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_34e18564787bca": 1,
+    "t_4271726f2e8c6a": 1,
+    "t_8f98b4b5e739d0": 1,
+    "t_922fead9644b68": 1,
+    "t_c6b02852a039fd": 1,
+    "t_cce6a0a80815ab": 1,
+    "t_cda6b6715d1faa": 1,
+    "t_f88dc8be5deceb": 1
+  }
+}

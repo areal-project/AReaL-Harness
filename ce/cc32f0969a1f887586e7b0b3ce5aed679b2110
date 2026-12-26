@@ -1,0 +1,24 @@
+clients/gui/pnpm-workspace.yaml
+  s_dfc4e00ccf9e92::t_6fac5cc32a65f7 49,67-68
+clients/gui/pnpm-lock.yaml
+  s_dfc4e00ccf9e92::t_ecdee45dcfaed3 23,41-42,1401,3936-3937,4249-4250,5248-5249,7010,7012,7333,7343,8164,9413,9906,10537,11142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "cecc32f0969a1f887586e7b0b3ce5aed679b2110",
+  "prompts": {},
+  "sessions": {
+    "s_dfc4e00ccf9e92": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3d449ea1-e33a-4113-b718-18e5b8346523",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6fac5cc32a65f7": 1
+  }
+}

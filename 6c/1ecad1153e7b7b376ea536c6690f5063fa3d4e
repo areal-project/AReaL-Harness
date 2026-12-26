@@ -1,0 +1,26 @@
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_28c780d19e1873::t_c3def0112f02f8 302-305
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_28c780d19e1873::t_add64be48e3c2d 347-349
+  s_28c780d19e1873::t_c3def0112f02f8 350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6c1ecad1153e7b7b376ea536c6690f5063fa3d4e",
+  "prompts": {},
+  "sessions": {
+    "s_28c780d19e1873": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28340-9cf0-70f2-af0a-21bcc6e1029d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_add64be48e3c2d": 3,
+    "t_c3def0112f02f8": 3
+  }
+}

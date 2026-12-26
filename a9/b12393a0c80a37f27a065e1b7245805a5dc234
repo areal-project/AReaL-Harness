@@ -1,0 +1,57 @@
+scripts/tests/test_runtime_shell.py
+  s_81c6522b5d6d6b::t_c5007b3f3a210b 63
+  s_81c6522b5d6d6b::t_7739cb6b2509fc 88-91,181-184,236-239
+  s_81c6522b5d6d6b::t_e4347ae4a9f62e 92
+  s_81c6522b5d6d6b::t_cf045a5d2ca10d 42,47-48
+scripts/prepare-runtime-shell.py
+  s_81c6522b5d6d6b::t_ae8217e3aeb81c 94-115,121,129-135,222,231-233
+clients/gui/scripts/browser-preflight.mjs
+  s_81c6522b5d6d6b::t_aac64215f35668 156-158,166-167
+  s_81c6522b5d6d6b::t_17245e683d3236 4,22-23,73-81,103-111,140-142,150-152,176-178,185,192,196,214
+  s_81c6522b5d6d6b::t_7aa7935e2fcb9f 16-17,52-56,94-95,97-101,113-118,120-121,143-149,159-165,179-184,186-191,193-195,197-203,208-211
+clients/gui/scripts/application-fixture.mjs
+  s_81c6522b5d6d6b::t_09d34bf3019502 2,7-14
+  s_81c6522b5d6d6b::t_b0ef810c80555a 15-18,35,47
+  s_81c6522b5d6d6b::t_3b317354de2446 48-49,52
+clients/gui/scripts/browser-preflight.test.mjs
+  s_81c6522b5d6d6b::t_7aa7935e2fcb9f 28-38,49-52,65-68,74-77,87-90,105-108,119-122,125-128
+  s_81c6522b5d6d6b::t_1835f6ac922c7e 2
+  s_81c6522b5d6d6b::t_fecf48375d20f0 14,16,21-23
+  s_81c6522b5d6d6b::t_f0e9ef2d6c51a2 78
+  s_81c6522b5d6d6b::t_5e99a7348a1b59 25-26
+  s_81c6522b5d6d6b::t_dbcb37f263c860 79-86,91-104,109-118,123-124
+  s_81c6522b5d6d6b::t_450a2603360486 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "a9b12393a0c80a37f27a065e1b7245805a5dc234",
+  "prompts": {},
+  "sessions": {
+    "s_81c6522b5d6d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1dd-9b3a-7631-a998-baae37ca4c87",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_09d34bf3019502": 1,
+    "t_17245e683d3236": 1,
+    "t_1835f6ac922c7e": 1,
+    "t_450a2603360486": 1,
+    "t_5e99a7348a1b59": 1,
+    "t_7739cb6b2509fc": 1,
+    "t_7aa7935e2fcb9f": 1,
+    "t_aac64215f35668": 1,
+    "t_ae8217e3aeb81c": 1,
+    "t_b0ef810c80555a": 1,
+    "t_c5007b3f3a210b": 1,
+    "t_cf045a5d2ca10d": 1,
+    "t_dbcb37f263c860": 1,
+    "t_f0e9ef2d6c51a2": 1,
+    "t_fecf48375d20f0": 1
+  }
+}

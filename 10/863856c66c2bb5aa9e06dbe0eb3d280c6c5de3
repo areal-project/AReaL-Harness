@@ -1,0 +1,22 @@
+clients/gui/scripts/desktop-network-smoke.mjs
+  s_e13eb5587508d1::t_4b3592ca770068 3,29-41,46-47,60-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "10863856c66c2bb5aa9e06dbe0eb3d280c6c5de3",
+  "prompts": {},
+  "sessions": {
+    "s_e13eb5587508d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b7f-d540-7663-9368-b9f34228c317",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4b3592ca770068": 7
+  }
+}

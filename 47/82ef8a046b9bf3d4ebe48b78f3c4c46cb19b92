@@ -1,0 +1,25 @@
+clients/nsh/app-shell/quitCoordinator.ts
+  s_351ce601077be9::t_3079977f745ae0 25,74,82,87
+clients/nsh/tests/Stage4Standalone.test.tsx
+  s_351ce601077be9::t_56aefb05bfc2a3 311,315,317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4782ef8a046b9bf3d4ebe48b78f3c4c46cb19b92",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3079977f745ae0": 8,
+    "t_56aefb05bfc2a3": 8
+  }
+}

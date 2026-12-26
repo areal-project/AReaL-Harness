@@ -1,0 +1,36 @@
+clients/gui/scripts/packaging-dependencies.test.cjs
+  s_09210da44b4b57::t_f42dd8eee83e48 16-18,21,24-26
+  s_09210da44b4b57::t_6c8e65d6c360e7 409-412,425,525-535,546,554-557,560
+  s_09210da44b4b57::t_e5a7b07bda1154 274-380,385-408,413-424,426-433,439-518,522-524,536-545,547-553,558-559,561-564
+  s_09210da44b4b57::t_a127732bae1eaa 6-15,381-384,434-438,519-521
+clients/gui/packages/workbench/client/desktop-contract/shared.ts
+  s_09210da44b4b57::t_a127732bae1eaa 229
+  s_09210da44b4b57::t_32afbae512cf1f 9,230-241,248,659
+clients/gui/packages/workbench/client/desktop-contract/types/shared.ts
+  s_09210da44b4b57::t_dd2203ac196989 80-81,313
+  s_09210da44b4b57::t_a127732bae1eaa 82-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c2e08696ee8aba1501f71c0f614673cfdf285bb9",
+  "prompts": {},
+  "sessions": {
+    "s_09210da44b4b57": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "135b0666-414f-4fd0-84fc-f76c3f964a0b",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_32afbae512cf1f": 1,
+    "t_6c8e65d6c360e7": 1,
+    "t_a127732bae1eaa": 1,
+    "t_dd2203ac196989": 1,
+    "t_e5a7b07bda1154": 1,
+    "t_f42dd8eee83e48": 1
+  }
+}

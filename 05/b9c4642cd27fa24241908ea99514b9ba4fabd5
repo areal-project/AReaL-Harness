@@ -1,0 +1,16 @@
+clients/nsh/features/chat/ComposerControls.tsx
+  h_6273be3493c652 2-14,1418-1476,1532
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  h_6273be3493c652 2-7,266-299
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "05b9c4642cd27fa24241908ea99514b9ba4fabd5",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

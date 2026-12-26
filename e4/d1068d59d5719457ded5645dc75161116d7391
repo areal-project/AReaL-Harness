@@ -1,0 +1,21 @@
+clients/gui/package.json
+  s_e3986ed47f2350::t_e985ab13899321 20
+clients/gui/scripts/test-manifest.json
+  s_e3986ed47f2350::t_3c089f661bcf4b 980
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e4d1068d59d5719457ded5645dc75161116d7391",
+  "prompts": {},
+  "sessions": {
+    "s_e3986ed47f2350": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2a0-b313-7403-9c20-159f8ed37073",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,41 @@
+clients/nsh/tests/ModeA.test.tsx
+  s_4ef40d1635a1af::t_7387d6f23fa56f 19,3027-3031,3034-3106,3108-3135,3138
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_4ef40d1635a1af::t_6e3d31edaa5952 1596,1615-1618,1642,1646-1647
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_4ef40d1635a1af::t_6e3d31edaa5952 1,1631,1723-1734
+clients/nsh/verification/test_dogfood.py
+  s_4ef40d1635a1af::t_8a953fe9a35f07 19-40
+clients/nsh/verification/dual_app_lifecycle.py
+  s_4ef40d1635a1af::t_6e3d31edaa5952 979,981,1086
+core/host/src/activation_recovery.rs
+  s_4ef40d1635a1af::t_7387d6f23fa56f 448,452,455,458-473
+  s_4ef40d1635a1af::t_6ab3a270b373c5 431-440,442-443,445-447,450-451,453-454,456-457
+core/host/src/activation_recovery_tests.rs
+  s_4ef40d1635a1af::t_e4cb640f1aa3c4 660-661,673,677-710,714-722
+core/host/src/gateway/models.rs
+  s_4ef40d1635a1af::t_0f93b0b4555f1d 491,643-644,844-860
+core/local-service/src/storage.rs
+  s_4ef40d1635a1af::t_b0cdd62e3ffcde 82-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "7f7baf0db9776e3e43192e90ea81ca39a2c41965",
+  "prompts": {},
+  "sessions": {
+    "s_4ef40d1635a1af": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29733-482f-7922-b09a-15bc69a713d6",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6e3d31edaa5952": 2,
+    "t_7387d6f23fa56f": 2,
+    "t_8a953fe9a35f07": 2
+  }
+}

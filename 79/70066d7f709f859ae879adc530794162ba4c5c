@@ -1,0 +1,57 @@
+core/host/src/browser_service/runtime_store.rs
+  s_c35afa7afe7ffe::t_f9783788d995ea 1-2,4-7,10-16,18-38,40-53,55-87,89-118,120-122,124-127,129-156,158-161,163-173,175-176,178,180-185,187-190,192,194-198,200-212,214-225,229-233,235,237-247,249-268,270-294,299-305,307-311,313-315,317-318,320-321,323-324,326-330,332-333,335-336,338-345,347-365,367-368
+  s_c35afa7afe7ffe::t_8475e161ae0a57 3,8-9,17,39,54,88,119,123,128,157,162,174,177,179,186,191,193,199,213,226-228,234,236,248,269,295-298,306,312,316,319,322,325,331,334,337,346,366
+core/host/src/browser_service/runtime_store/media.rs
+  s_c35afa7afe7ffe::t_b2258ee939ea9c 1-8,11-45,47-60,62-67,69-71,73-89,91-99,102-104,107-126,128-152,154,156-167,169,179-180,182-192,194-206,208-233
+  s_c35afa7afe7ffe::t_20d1e2deac28c7 9-10,46,61,68,72,90,100-101,105-106,127,153,155,168,170-178,181,193,207
+core/host/src/browser_service/runtime_store/descriptor.rs
+  s_c35afa7afe7ffe::t_5ddf2823e662e6 1-12,14-18,20-35,37-52,54-76,78-88,90-116,118-145,147-152,154-162,164-264,266-310
+  s_c35afa7afe7ffe::t_7312687be9fcb2 13,19,36,53,77,89,117,146,153,163,265
+scripts/package.py
+  s_c35afa7afe7ffe::t_67a30ceb3be61f 169-188,196-200
+  s_c35afa7afe7ffe::t_e00af528591890 5,8,150-168,208-214,233-237,292
+scripts/tests/test_release.py
+  s_c35afa7afe7ffe::t_67a30ceb3be61f 43-67
+  s_c35afa7afe7ffe::t_6812ca3b0b5db4 3,40-42,68-72
+core/host/src/browser_service/runtime_store/tree.rs
+  s_c35afa7afe7ffe::t_b2258ee939ea9c 1-4,6-20,22-28,30-128,130-146
+  s_c35afa7afe7ffe::t_ecb08418512970 5,21,29,129
+core/host/src/browser_service/bundled.rs
+  s_c35afa7afe7ffe::t_08bdc47793eb32 1,10-27,29,36-40,42-48,57,60-64,95-107,115-117,132-136,141,151-153,180-182
+core/host/src/browser_service/lifecycle.rs
+  s_c35afa7afe7ffe::t_5de966e1e7d7a7 1-276
+core/host/src/browser_service/mod.rs
+  s_c35afa7afe7ffe::t_da08618a6b6705 26,28,114,181-188,191-197
+core/host/src/browser_service/provider.rs
+  s_c35afa7afe7ffe::t_414f85381c0d5f 54,59,62-73,95-106,109-124,133,161,235,368-393,397,407
+core/host/src/browser_service/runtime_store/tests.rs
+  s_c35afa7afe7ffe::t_eed3dca60895dd 1-488
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_c35afa7afe7ffe::t_35a7b79a610bc6 112,128-146,257-258
+runtime/supervisor/src/browser_policy.rs
+  s_c35afa7afe7ffe::t_9583f24bf1f19e 88-94,97-101,106
+runtime/supervisor/tests/browser_supervision.rs
+  s_c35afa7afe7ffe::t_403647005aae2e 155-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7970066d7f709f859ae879adc530794162ba4c5c",
+  "prompts": {},
+  "sessions": {
+    "s_c35afa7afe7ffe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272d1-45f4-7e63-b4ec-a8d7a7119f5a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5ddf2823e662e6": 1,
+    "t_67a30ceb3be61f": 1,
+    "t_b2258ee939ea9c": 1,
+    "t_f9783788d995ea": 1
+  }
+}

@@ -1,0 +1,68 @@
+core/service-host/src/lib.rs
+  s_9f847c78818903::t_6e06759e4fd664 331
+core/host/src/runtime_drain.rs
+  s_9f847c78818903::t_7f77a71ac26f0c 145-146,302,366-386
+  s_9f847c78818903::t_81d4ddd2e70bf0 11-21,23-73,93,96-98,100-101,121-124,160-164,181,185,188,198-200,202-204,249-255,448,451
+  s_9f847c78818903::t_181068fa0ae0b6 22,159,165-178,201,297-301,303-313,342-365,387-447,449-450,452
+core/host/src/lib.rs
+  s_9f847c78818903::t_81d4ddd2e70bf0 256-258
+core/local-service/src/client.rs
+  s_9f847c78818903::t_fb32964c52e753 679,683-698,701-706
+clients/nsh/features/chat/Transcript.tsx
+  s_9f847c78818903::t_5dac3653597216 785-788,795-797
+core/host/src/activation_recovery.rs
+  s_9f847c78818903::t_7f77a71ac26f0c 429-431,433
+  s_9f847c78818903::t_36b3cb9c1d9a3a 432
+core/host/src/activation_recovery_tests.rs
+  s_9f847c78818903::t_7f77a71ac26f0c 593-595
+core/host/src/server_tests.rs
+  s_9f847c78818903::t_7f77a71ac26f0c 1619-1621,1623-1625,1653-1655,1657,1661,3358-3360,3362,3366
+  s_9f847c78818903::t_38afb3e197a759 1622,1656,3361
+core/host/src/server.rs
+  s_9f847c78818903::t_81d4ddd2e70bf0 60,4087-4088
+  s_9f847c78818903::t_7f77a71ac26f0c 437-444,3339-3341,3343-3344,4018-4019,4032,4043,4082-4084,4089-4095,4098,4198-4201,4203,4205,4313-4314,4430
+  s_9f847c78818903::t_23f86e28e9fa93 3342,4085-4086,4202
+clients/gui/renderer/src/trajectory-inspection.test.ts
+  s_9f847c78818903::t_5dac3653597216 340-345
+  s_9f847c78818903::t_54a7800eb847cf 339,346
+clients/gui/renderer/src/trajectory-inspection.ts
+  s_9f847c78818903::t_5dac3653597216 129-137
+core/service-host/src/rotation.rs
+  s_9f847c78818903::t_6e06759e4fd664 10,115-155,203,224-241,261,267-273,277-282,353,361-365,434,445,462,469,471,482,485,492,496,507,519-520,532,534,541-542,553,558,582
+  s_9f847c78818903::t_21d9db1c13aa37 401,421-424,433,435-444,446-461,463-468,470,472-481,483-484,486-491,493-495,497-506,508-518,521-531,533,535-540,543-552,554-557,559-581,583-585
+core/engine/examples/schema/mod.rs
+  s_9f847c78818903::t_7aea3dac486ef0 532
+core/engine/src/execution_trace.rs
+  s_9f847c78818903::t_735fafdd502d79 484-494
+core/engine/tests/lifecycle.rs
+  s_9f847c78818903::t_d31d7051c9ad6b 1261
+docs/api/host.en.md
+  s_9f847c78818903::t_ae63c8b6969de2 572,576
+docs/api/host.md
+  s_9f847c78818903::t_3964ccebf91fb5 572,576
+schemas/areal-host-protocol-v1.json
+  s_9f847c78818903::t_feec20970b0b83 31966-31968
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6ec7c65f9645db1ddc83234b1c38cf63dace63d9",
+  "prompts": {},
+  "sessions": {
+    "s_9f847c78818903": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a292f2-7d00-78c3-95a4-2ab174711e1a",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5dac3653597216": 1,
+    "t_6e06759e4fd664": 1,
+    "t_7f77a71ac26f0c": 1,
+    "t_81d4ddd2e70bf0": 1,
+    "t_fb32964c52e753": 1
+  }
+}
