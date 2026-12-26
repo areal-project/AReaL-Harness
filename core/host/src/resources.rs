@@ -290,6 +290,8 @@ impl Resources {
             state.revision < 9_007_199_254_740_991,
             "resource revision exhausted"
         );
+        // 先确认资源索引可落盘，避免首次保存只写出 SKILL.md。
+        storage::private_dir(&home)?;
         match operation {
             "skillToggle" => {
                 ensure!(
@@ -463,6 +465,9 @@ fn hooks(
             ..old
         },
     )?;
+    if !old.external {
+        storage::private_dir(home)?;
+    }
     let temporary = old
         .path
         .parent()

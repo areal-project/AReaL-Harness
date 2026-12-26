@@ -555,7 +555,7 @@ impl Session {
             >(accepted.clone())
                 && observed.accepted_at > saved_at
             {
-                if let Err(error) = storage::write(&path, &observed) {
+                if let Err(error) = crate::server::library_store::write_json(&path, &observed) {
                     eprintln!("Host model-selection persistence failed: {error:#}");
                 } else {
                     self.host.changed();

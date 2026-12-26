@@ -2,7 +2,10 @@
 use areal_host::{Client, HostExit, RunOptions, StopStrategy};
 use areal_local_service::storage;
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
@@ -59,6 +62,182 @@ async fn connect(client: &Client) -> BufReader<UnixStream> {
     assert!(hello["ownerNonce"].is_string());
     socket
 }
+async fn start_host(root: &Path) -> (tokio::process::Child, Client) {
+    let home = root.join("home");
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "native_v2_host_process", "--nocapture"])
+        .env_remove("FIXTURE_MODEL_API_KEY")
+        .env_remove("FIXTURE_FEEDBACK_HEADERS")
+        .env("AREAL_TEST_NATIVE_HOST_ROOT", root)
+        .env("HOME", root)
+        .env("AREAL_CORE_USER_HOME", root)
+        .env_remove("AREAL_HARNESS_TOOL_EXTENSIONS")
+        .env("AREAL_HARNESS_HOME", &home)
+        .env("AREAL_CORE_HOME", root.join("core"))
+        .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
+        .env("AREAL_GUI_USER_DATA", root.join("gui"))
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let client = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            assert!(child.try_wait().unwrap().is_none());
+            if let Ok(client) = Client::connect_at(home.clone()).await {
+                break client;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(child.id(), Some(client.identity().pid));
+    (child, client)
+}
+
+async fn stop_host(mut child: tokio::process::Child, client: Client) {
+    let generation = &client.identity().generation;
+    client
+        .stop(
+            &uuid::Uuid::new_v4().to_string(),
+            generation,
+            StopStrategy::IfIdle,
+        )
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(15), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+}
+
+async fn first_write(operation: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("isolated-fixture"), []).unwrap();
+    let home = root.join("home");
+    storage::private_dir(&home).unwrap();
+    let skill = root.join(".agents/skills/example/SKILL.md");
+    if operation == "skillToggle" {
+        storage::private_dir(skill.parent().unwrap()).unwrap();
+        std::fs::write(
+            &skill,
+            "---\nname: Example\ndescription: Fixture\n---\nRead the task.",
+        )
+        .unwrap();
+    }
+    let (child, client) = start_host(&root).await;
+    let mut socket = connect(&client).await;
+    let generation = &client.identity().generation;
+    let native = home.join("workbench/native");
+    assert!(client.status().await.unwrap().projects.is_empty());
+    let (read, write, query, file) = match operation {
+        "preference" => (
+            "feedback.read",
+            "feedback.command",
+            json!({"operation":"status"}),
+            "feedback-settings.json",
+        ),
+        "hooksSave" => (
+            "resources.command",
+            "resources.command",
+            json!({"operation":"hooks"}),
+            "tool-extensions.json",
+        ),
+        _ => (
+            "resources.command",
+            "resources.command",
+            json!({"operation":"skills","scope":"user"}),
+            "resources.json",
+        ),
+    };
+    let mut query = query;
+    query["expectedGeneration"] = json!(generation);
+    let before = call(&mut socket, read, query.clone()).await;
+    let hooks = json!([{"name":"audit","event":"PostToolUse","matcher":"*","argv":["echo","fixture"],"timeoutMs":1000}]);
+    let mut params = match operation {
+        "preference" => {
+            assert_eq!(before["opted_in"], true);
+            json!({"enabled":false})
+        }
+        "hooksSave" => json!({"hooks":hooks,"expectedRevision":before["revision"]}),
+        "skillSave" => {
+            json!({"scope":"user","id":"example","content":"Read the task.","expectedRevision":before["revision"]})
+        }
+        "skillToggle" => {
+            json!({"scope":"user","id":"example","enabled":false,"expectedRevision":before["revision"]})
+        }
+        _ => unreachable!(),
+    };
+    let id = uuid::Uuid::new_v4();
+    params["operation"] = json!(operation);
+    params["commandId"] = json!(id);
+    params["expectedGeneration"] = json!(generation);
+    assert!(!native.exists());
+    let result = call(&mut socket, write, params).await;
+    assert_eq!(result["submissionUnknown"], false, "{result}");
+    assert_eq!(result["commandId"], json!(id));
+    drop(socket);
+    let mut socket = connect(&client).await;
+    assert_eq!(
+        call(
+            &mut socket,
+            "native.receipt",
+            json!({"commandId":id,"expectedGeneration":generation})
+        )
+        .await,
+        result
+    );
+    storage::check_private_dir(&native).unwrap();
+    let persisted: Value = storage::read(&native.join(file)).unwrap();
+    let after = call(&mut socket, read, query).await;
+    match operation {
+        "preference" => {
+            assert_eq!(persisted["enabled"], false);
+            assert_eq!(after["opted_in"], false);
+        }
+        "hooksSave" => {
+            assert_eq!(persisted["hooks"], hooks);
+            assert_eq!(after["hooks"], hooks);
+        }
+        _ => {
+            assert_eq!(persisted["revision"], 1);
+            assert_eq!(after["revision"], 1);
+            assert_eq!(after["data"][0]["id"], "example");
+            assert_eq!(after["data"][0]["enabled"], operation == "skillSave");
+            assert!(
+                std::fs::read_to_string(skill)
+                    .unwrap()
+                    .contains("Read the task.")
+            );
+        }
+    }
+    drop(socket);
+    stop_host(child, client).await;
+}
+
+#[tokio::test]
+async fn first_write_hooks() {
+    first_write("hooksSave").await;
+}
+
+#[tokio::test]
+async fn first_write_feedback() {
+    first_write("preference").await;
+}
+
+#[tokio::test]
+async fn first_write_skill_save() {
+    first_write("skillSave").await;
+}
+
+#[tokio::test]
+async fn first_write_skill_toggle() {
+    first_write("skillToggle").await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn native_v2_detached_discovery_registration_and_receipt() {
     let dir = tempfile::tempdir().unwrap();
@@ -84,31 +263,7 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
 "#,
     )
     .unwrap();
-    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "native_v2_host_process", "--nocapture"])
-        .env_remove("FIXTURE_MODEL_API_KEY")
-        .env_remove("FIXTURE_FEEDBACK_HEADERS")
-        .env("AREAL_TEST_NATIVE_HOST_ROOT", &root)
-        .env("HOME", &root)
-        .env("AREAL_HARNESS_HOME", &home)
-        .env("AREAL_CORE_HOME", root.join("core"))
-        .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
-        .env("AREAL_GUI_USER_DATA", root.join("gui"))
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let client = tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            assert!(child.try_wait().unwrap().is_none());
-            if let Ok(client) = Client::connect_at(home.clone()).await {
-                break client;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(child.id(), Some(client.identity().pid));
+    let (child, client) = start_host(&root).await;
     let generation = &client.identity().generation;
     assert!(home.join("host/auth-binding.json").is_file());
     assert!(home.join("host/host.json").is_file());
@@ -295,19 +450,5 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     let snap = call(&mut socket, "host.shellSettings.read", status).await;
     assert!(snap["hardwareAcceleration"].is_boolean() && snap["networkSettings"].is_object());
     drop(socket);
-    client
-        .stop(
-            &uuid::Uuid::new_v4().to_string(),
-            generation,
-            StopStrategy::IfIdle,
-        )
-        .await
-        .unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_secs(15), child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success()
-    );
+    stop_host(child, client).await;
 }
