@@ -553,6 +553,7 @@ export function renderDraftComposerSurface(
               }
             },
             onRecallQueued: () => recallOutboxDraft(),
+            onFocus: editor.onComposerFocus,
             onSubmit: (value) => {
               void submit(value);
               return false;

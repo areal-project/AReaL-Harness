@@ -14,7 +14,7 @@ import { wasReported } from "../errors/reported.js";
 import { useToolInspection } from "../UnknownToolInspection.js";
 import { useComposerPrediction } from "../useComposerPrediction.js";
 import { isOrdinaryConversation, interruptedConversationTurn } from "../ordinaryConversation.js";
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useApplicationPreferences } from "../settings/applicationPreferences.js";
 import {
   canExecutePlan,
@@ -27,7 +27,7 @@ import { useComposerConfiguration } from "../useComposerConfiguration.js";
 import { useComposerPlugins } from "../ComposerPlugins.js";
 import { useComposerSkills } from "../ComposerSkills.js";
 import type { Data } from "../services.js";
-import { canWakeForChat } from "../state/userStates.js";
+import { canWakeForChat, isProjectHibernated } from "../state/userStates.js";
 import { useSilentHibernatePrewarm } from "../state/useSilentHibernatePrewarm.js";
 import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.js";
 import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
@@ -140,11 +140,18 @@ export function useComposerSession({
     hadQuestion.current = questions.length > 0;
   }, [questions.length]);
   const wakeable = canWakeForChat(project);
+  const hibernatedRef = useRef(false);
+  hibernatedRef.current = isProjectHibernated(project);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const onComposerFocus = useCallback(() => {
+    if (hibernatedRef.current) setFocusSignal((value) => value + 1);
+  }, []);
   const silentWarming = useSilentHibernatePrewarm({
     project,
     threadId: thread.id,
     text: draft.text,
     action: readAction,
+    focusSignal,
     enabled:
       !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
@@ -395,6 +402,7 @@ export function useComposerSession({
     cachedPermission,
     planReady,
     clear,
+    onComposerFocus,
   };
 }
 export type ComposerSession = ReturnType<typeof useComposerSession>;

@@ -172,6 +172,7 @@ export function renderComposerEditor({
       onChange={(value) => {
         draft.onTextChange(value);
       }}
+      onFocus={session.onComposerFocus}
       allowSubmitWhenEmpty={canContinue || !!draft.references.length}
       onSubmit={(value) => {
         if (canContinue) void continueExecution();

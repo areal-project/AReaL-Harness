@@ -742,3 +742,175 @@ it.each(["first settings visit", "explicit recheck"])(
     expect(query).toHaveBeenLastCalledWith("project.models", "offline", {});
   },
 );
+
+it("coalesces rapid modelCatalogRevision bursts on an already-live catalog into 1 trailing RPC while keeping provider/generation changes immediate", async () => {
+  vi.useFakeTimers();
+  const query = vi.fn(async () => ({
+    models: [{ providerId: "fixture", modelId: "m1", available: true }],
+    features: { conversation: true },
+  }));
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "c1" } }),
+    query,
+  } as unknown as HostClient;
+  const catalogs = new Map();
+  let revision = "conn:0:1:1";
+  let providerRevision = "prov-1";
+  let serviceGeneration = "gen-1";
+  const refresh = () =>
+    refreshModelCatalogs(
+      client,
+      [
+        {
+          projectId: "demo",
+          state: "ready",
+          serviceGeneration,
+          modelCatalogRevision: revision,
+        },
+      ],
+      catalogs,
+      refresh,
+      providerRevision,
+      "demo",
+    );
+
+  // 首次加载立即发出 1 次 project.models。
+  refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // 模拟连续发送期间 modelCatalogRevision 快速抖动 4 次：不得立即打爆 project.models。
+  for (const nextRev of ["conn:1:1:1", "conn:1:2:1", "conn:2:2:1", "conn:2:3:1"]) {
+    revision = nextRev;
+    refresh();
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // 静默尾合并窗口结束后仅补发 1 次最新修订的 project.models。
+  await vi.advanceTimersByTimeAsync(400);
+  expect(query).toHaveBeenCalledTimes(2);
+
+  // providerRevision 或 serviceGeneration 变化仍必须立即重读（0ms 延迟）。
+  providerRevision = "prov-2";
+  refresh();
+  expect(query).toHaveBeenCalledTimes(3);
+
+  await vi.advanceTimersByTimeAsync(0);
+  serviceGeneration = "gen-2";
+  refresh();
+  expect(query).toHaveBeenCalledTimes(4);
+});
+
+it("does not starve a pending revision read under continuous identical notifications and enforces bounded maxWait", async () => {
+  vi.useFakeTimers();
+  const query = vi.fn(async () => ({
+    models: [{ providerId: "fixture", modelId: "m1", available: true }],
+    features: { conversation: true },
+  }));
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "c1" } }),
+    query,
+  } as unknown as HostClient;
+  const catalogs = new Map();
+  let revision = "r1";
+  const refresh = () =>
+    refreshModelCatalogs(
+      client,
+      [
+        {
+          projectId: "demo",
+          state: "ready",
+          serviceGeneration: "gen-1",
+          modelCatalogRevision: revision,
+        },
+      ],
+      catalogs,
+      refresh,
+      "prov-1",
+      "demo",
+    );
+
+  // 首次加载立即完成 r1。
+  refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(query).toHaveBeenCalledTimes(1);
+
+  // 切到稳定修订 r2 后，每 100ms 持续收到相同的 r2 通知（共 21 次 / 2100ms）：
+  // 计时器不得被重复重置，应在 400ms 时如期发出读取。
+  revision = "r2";
+  refresh();
+  for (let i = 0; i < 4; i += 1) {
+    await vi.advanceTimersByTimeAsync(100);
+    refresh();
+  }
+  expect(query).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(0);
+
+  // 即使修订每 100ms 持续递增，也必须在 maxWait（1000ms）内强制发出读取，绝不无限饿死。
+  for (let step = 3; step <= 13; step += 1) {
+    revision = `r${step}`;
+    refresh();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(query).toHaveBeenCalledTimes(3);
+});
+
+it("preserves maxWait deadline until async scheduled publish actually dispatches under 100ms advancing shell events", async () => {
+  vi.useFakeTimers();
+  const callTimes: number[] = [];
+  const start = Date.now();
+  const query = vi.fn(async () => {
+    callTimes.push(Date.now() - start);
+    return {
+      models: [{ providerId: "fixture", modelId: "m1", available: true }],
+      features: { conversation: true },
+    };
+  });
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "c1" } }),
+    query,
+  } as unknown as HostClient;
+  const catalogs = new Map();
+  let revision = "r0";
+  let auxRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  // 模拟 host-services.ts scheduleAuxRefresh 的 setTimeout(..., 0) 异步派发。
+  const schedulePublish = () => {
+    if (auxRefreshTimer !== undefined) return;
+    auxRefreshTimer = setTimeout(() => {
+      auxRefreshTimer = undefined;
+      refreshModelCatalogs(
+        client,
+        [
+          {
+            projectId: "demo",
+            state: "ready",
+            serviceGeneration: "gen-1",
+            modelCatalogRevision: revision,
+          },
+        ],
+        catalogs,
+        schedulePublish,
+        "prov-1",
+        "demo",
+      );
+    }, 0);
+  };
+
+  // t=0 首次加载立即完成。
+  schedulePublish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(callTimes).toEqual([0]);
+
+  // 每 100ms 持续推进修订直到 t=3000ms（共 30 次壳层事件），模拟异步派发前新修订撞车；
+  // maxWait 截止时间不得在真正派发前被重置，必须在约 1100ms、2200ms 处按上界派发而非拖到 3400ms。
+  for (let step = 1; step <= 30; step += 1) {
+    await vi.advanceTimersByTimeAsync(100);
+    revision = `r${step}`;
+    schedulePublish();
+  }
+  await vi.advanceTimersByTimeAsync(500);
+  expect(callTimes.length).toBeGreaterThanOrEqual(3);
+  expect(callTimes[1]).toBeLessThanOrEqual(1150);
+  expect(callTimes[2]).toBeLessThanOrEqual(2250);
+});

@@ -10,6 +10,14 @@ import {
 } from "./services.js";
 export { outcomeUnknown };
 import { modelServiceObserved } from "./host-auxiliary-reads.js";
+import {
+  cachedHostRead,
+  classifyDesktopCommandRead,
+  classifyWorkbenchRead,
+  invalidateHostReadCache,
+  invalidatedDomainsForDesktopCommand,
+  invalidatedDomainsForWorkbenchWrite,
+} from "./host-read-cache.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
 
 const WORKTREE_READS = new Set(["worktreeList", "worktreeOptions", "worktreeRead"]);
@@ -154,12 +162,25 @@ export function hostDesktopCommand(
     }
     const sourceId = source?.();
     const owner = name === "resources" || name === "prepareCreator" ? client.snapshot() : undefined;
+    const requestRecord = object(params) ? params : {};
+    const invalidated = invalidatedDomainsForDesktopCommand(name, requestRecord);
+    if (invalidated.length) invalidateHostReadCache(client, invalidated);
+    const readPolicy = classifyDesktopCommandRead(name, requestRecord);
     try {
-      let value = await client.workbench("desktop.command", {
-        ...(sourceId && { sourceId }),
-        command: name,
-        request: params as Parameters<HostClient["workbench"]>[1],
+      let value = await cachedHostRead({
+        client,
+        method: `desktop.command:${name}`,
+        params: requestRecord,
+        sourceId,
+        policy: readPolicy,
+        execute: () =>
+          client.workbench("desktop.command", {
+            ...(sourceId && { sourceId }),
+            command: name,
+            request: params as Parameters<HostClient["workbench"]>[1],
+          }),
       });
+      if (invalidated.length) invalidateHostReadCache(client, invalidated);
       if (owner?.connection === "ready") {
         const current = client.snapshot();
         if (
@@ -652,8 +673,22 @@ export function createWorkbenchRoutes(
           const payload = withScopedSource(
             hostPluginStoreParams(params) as Record<string, unknown>,
           ) as Parameters<HostClient["workbench"]>[1];
-          if (read) return { value: await client.workbench(method, payload) };
-          return { value: await acceptedCommand(client, method, payload) };
+          if (read) {
+            return {
+              value: await cachedHostRead({
+                client,
+                method,
+                params: payload as Record<string, unknown>,
+                sourceId: source(),
+                policy: classifyWorkbenchRead(method, payload as Record<string, unknown>),
+                execute: () => client.workbench(method, payload),
+              }),
+            };
+          }
+          invalidateHostReadCache(client, invalidatedDomainsForWorkbenchWrite(method));
+          const receipt = await acceptedCommand(client, method, payload);
+          invalidateHostReadCache(client, invalidatedDomainsForWorkbenchWrite(method));
+          return { value: receipt };
         }
       }
       if (name === "tasks" && client.writable("tasks.read")) {
@@ -715,11 +750,23 @@ export function createWorkbenchRoutes(
           Parameters<HostClient["workbench"]>[1]
         >;
         if (read) {
-          const value = await route.workbench(method, payload);
+          const value =
+            route === client
+              ? await cachedHostRead({
+                  client,
+                  method,
+                  params: payload as Record<string, unknown>,
+                  sourceId: source(),
+                  policy: classifyWorkbenchRead(method, payload as Record<string, unknown>),
+                  execute: () => route.workbench(method, payload),
+                })
+              : await route.workbench(method, payload);
           if (name === "providers")
             modelServiceObserved(client, value, "recheck" in params && params.recheck === true);
           return { value };
         }
+        const writeInvalidated = invalidatedDomainsForWorkbenchWrite(method);
+        if (writeInvalidated.length) invalidateHostReadCache(client, writeInvalidated);
         if (scopedSettings && !scopedWritableOp(`${method}.${operation}`))
           throw backendUnavailable("当前限域设置窗口不允许执行该写操作");
         backendReady();
@@ -785,6 +832,7 @@ export function createWorkbenchRoutes(
           )
             throw new Error("操作结果尚未确认，请查询原操作状态");
           if (name === "providers") modelServiceObserved(client, result.receipt);
+          if (writeInvalidated.length) invalidateHostReadCache(client, writeInvalidated);
           return { value: result.receipt };
         } catch (error) {
           const unknown = outcomeUnknown(error);

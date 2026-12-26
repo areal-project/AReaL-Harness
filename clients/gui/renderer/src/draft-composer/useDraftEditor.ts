@@ -8,6 +8,7 @@ import {
   useConversationCreateReadOnly,
 } from "../PlatformReadContext.js";
 import { useSilentHibernatePrewarm } from "../state/useSilentHibernatePrewarm.js";
+import { isProjectHibernated } from "../state/userStates.js";
 import { useSnapShotCapture } from "../snapshots/captureContext.js";
 import { useSnapShotDraft } from "../snapshots/activeDraft.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
@@ -17,7 +18,7 @@ import { imageAnnotationBlocked, useImageAnnotationRevision } from "../imageAnno
 import { resolveDraftProfile } from "../ProfileDetails.js";
 import { draftModelSelection, draftModelChoices } from "../lib/draftModelSelection.js";
 import { useApplicationPreferences } from "../settings/applicationPreferences.js";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { composerInput } from "../ComposerAttachments.js";
 import { useComposerPlugins } from "../ComposerPlugins.js";
 import { useComposerSkills } from "../ComposerSkills.js";
@@ -132,11 +133,19 @@ export function useDraftEditor(
         ? t("chat.composer.previousEffortUnsupported")
         : "";
   const outgoing = usePendingMessage(key);
+  const hibernatedRef = useRef(false);
+  hibernatedRef.current = isProjectHibernated(project);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const onComposerFocus = useCallback(() => {
+    if (hibernatedRef.current) setFocusSignal((value) => value + 1);
+  }, []);
   useSilentHibernatePrewarm({
     project,
     threadId: draftKey ?? "new",
     text,
     action: readAction,
+    prewarmOnEntry: true,
+    focusSignal,
     enabled:
       !readOnly &&
       !conversationSubmitReadOnly &&
@@ -264,6 +273,7 @@ export function useDraftEditor(
     preferenceNotice,
     outgoing,
     setModel,
+    onComposerFocus,
   };
 }
 export type DraftEditor = ReturnType<typeof useDraftEditor>;
