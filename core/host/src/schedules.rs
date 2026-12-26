@@ -294,11 +294,12 @@ impl Schedules {
                 .to_owned()
         });
         self.update(|state| {
-            state
-                .projects
-                .entry(id.into())
-                .or_default()
-                .preparation_error = code
+            let project = state.projects.entry(id.into()).or_default();
+            // 当前代完成准备握手也确认了项目已激活，两条旧错误在同一事务清除。
+            if code.is_none() {
+                project.error = None;
+            }
+            project.preparation_error = code;
         })
     }
     pub(super) fn has_unsettled_work(&self) -> bool {

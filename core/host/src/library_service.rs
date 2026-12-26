@@ -439,6 +439,11 @@ pub(super) fn record_summaries(
 
 pub(super) fn core_event(host: &Rc<Host>, project: &str, event: &Value) -> Result<()> {
     if event["method"] == "areal/task/updated" {
+        // Core 的更新通知已带任务快照，历史定时任务不再支持详情 RPC。
+        let task = &event["params"]["task"];
+        if task["mode"] != "scheduled" || task["id"] != event["params"]["taskId"] {
+            return Ok(());
+        }
         let Some(source) = host.gateway.workbench.active_source() else {
             return Ok(());
         };
@@ -447,20 +452,13 @@ pub(super) fn core_event(host: &Rc<Host>, project: &str, event: &Value) -> Resul
         }
         let host = host.clone();
         let project = project.to_owned();
-        let task_id = event["params"]["taskId"].clone();
+        let task = task.clone();
         tokio::task::spawn_local(async move {
-            let result: Result<()> = async {
-                let task = rpc(
-                    &host,
-                    &project,
-                    "areal/task/read",
-                    json!({"taskId":task_id}),
-                )
-                .await?;
-                record_scheduled(&host, &project, &task).await
-            }
-            .await;
-            if result.is_err() {
+            if host.gateway.workbench.backend_has_source(&source)
+                && record_scheduled_baseline(&host, &project, &[task])
+                    .await
+                    .is_err()
+            {
                 eprintln!("Host library scheduled observation failed");
             }
         });
@@ -570,9 +568,10 @@ pub(super) async fn record_scheduled_baseline(
     project: &str,
     rows: &[Value],
 ) -> Result<()> {
+    // 目录只有 latestRun，不能据此向 Core 回查已经迁到 Host 的安排。
     let scheduled: Vec<&Value> = rows
         .iter()
-        .filter(|row| row["mode"] == "scheduled")
+        .filter(|row| row["mode"] == "scheduled" && row["runs"].is_array())
         .collect();
     if scheduled.is_empty() {
         return Ok(());
@@ -584,24 +583,7 @@ pub(super) async fn record_scheduled_baseline(
         return Ok(());
     };
     let mut library_threads = library_store::read_source(host, &source)?["threads"].clone();
-    for row in scheduled {
-        // 目录行已明确无任何运行记录时跳过逐条 RPC，避免无谓阻塞目录观察。
-        if row.get("runs").is_none() && row.get("latestRun").is_some_and(Value::is_null) {
-            continue;
-        }
-        let owned_task;
-        let task = if row.get("runs").and_then(Value::as_array).is_some() {
-            row
-        } else {
-            owned_task = rpc(
-                host,
-                project,
-                "areal/task/read",
-                json!({"taskId":row["id"]}),
-            )
-            .await?;
-            &owned_task
-        };
+    for task in scheduled {
         record_scheduled_with_context(host, project, &source, &logical, &mut library_threads, task)
             .await?;
     }
@@ -675,19 +657,4 @@ async fn record_scheduled_with_context(
         library_threads[&key]["scheduledCompletionId"] = run["id"].clone();
     }
     Ok(())
-}
-
-async fn record_scheduled(host: &Rc<Host>, project: &str, task: &Value) -> Result<()> {
-    if task["mode"] != "scheduled" {
-        return Ok(());
-    }
-    let Some(source) = host.gateway.workbench.active_source() else {
-        return Ok(());
-    };
-    let Some((_, logical)) = project_route(host, &source, project)? else {
-        return Ok(());
-    };
-    let mut library_threads = library_store::read_source(host, &source)?["threads"].clone();
-    record_scheduled_with_context(host, project, &source, &logical, &mut library_threads, task)
-        .await
 }

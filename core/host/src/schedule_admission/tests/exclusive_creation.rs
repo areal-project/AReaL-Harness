@@ -152,3 +152,58 @@ async fn partially_published_exclusive_author_only_recovers_the_original_create(
     );
     assert_eq!(read_optional::<Value>(&owner).unwrap().unwrap(), first);
 }
+
+#[tokio::test]
+async fn ordinary_writes_check_peer_pages_and_respect_reserved_authors() {
+    struct Peer<'a> {
+        core: &'a Rpc,
+        pages: Cell<usize>,
+    }
+    impl AdmissionRpc for Peer<'_> {
+        async fn request(&self, project: &str, method: &str, params: Value) -> Result<Value> {
+            match method {
+                "thread/read" => self.core.request(project, method, params).await,
+                "areal/task/list" if project == "peer" => {
+                    self.pages.set(self.pages.get() + 1);
+                    let mut row = self.core.task.clone();
+                    if params["after"].is_null() {
+                        row["sourceThreadId"] = Value::Null;
+                        Ok(json!({"data":[row],"nextCursor":"task","hasMore":true}))
+                    } else {
+                        assert_eq!(params["after"], "task");
+                        row["id"] = json!("task2");
+                        Ok(json!({"data":[row],"nextCursor":null,"hasMore":false}))
+                    }
+                }
+                "areal/task/list" => Ok(json!({"data":[],"nextCursor":null,"hasMore":false})),
+                _ => panic!("unexpected admission RPC {method}"),
+            }
+        }
+    }
+    let base = tempfile::tempdir().unwrap();
+    let (project, mut core) = fixture(base.path());
+    core.threads.get_mut("source").unwrap()["goals"] =
+        json!({"goal":{"id":"goal","threadId":"source","status":"active"}});
+    let mut peer = project.clone();
+    peer.registration.project_id = "peer".into();
+    peer.registration.source = ProjectSource::Cli;
+    peer.legacy_project_id = "peer".into();
+    let peers = &[peer];
+    let rpc = Peer {
+        core: &core,
+        pages: Cell::new(0),
+    };
+    let params = json!({"threadId":"source"});
+    for name in ["send", "continue", "steer", "manage"] {
+        command(&project, peers, name, &params, &rpc).await.unwrap();
+    }
+    assert_eq!(rpc.pages.get(), 8);
+    author(&project, "schedule:reserved");
+    let blocked = command(&project, peers, "send", &params, &rpc)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        blocked.downcast_ref::<crate::wire::Error>().unwrap().code,
+        "scheduleWorkspaceRequired"
+    );
+}

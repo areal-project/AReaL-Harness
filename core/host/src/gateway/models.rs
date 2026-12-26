@@ -310,6 +310,15 @@ impl Session {
         if crate::server::cloud_sessions::CloudSessions::is_virtual(&id) {
             return self.cloud_models(project, generation, paged).await;
         }
+        // 槽位先于共享连接就绪。等待原代安装完成，再读取同一连接的目录版本和快照。
+        self.host
+            .schedules
+            .connections
+            .ready(&self.host, &id, generation)
+            .await?;
+        self.authorize(Some(project), "observe")?;
+        let (current_id, current) = self.project(project)?;
+        ensure!(current_id == id && current == generation, "RESYNC_REQUIRED");
         let metadata_revision = self
             .host
             .schedules
