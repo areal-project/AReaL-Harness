@@ -979,3 +979,106 @@ async fn logout_aborts_the_existing_http_body_and_source_close_drains_owned_task
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn subscription_http_ignores_unrelated_vault_work() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let rig = Rig::new(false).await;
+            rig.source.discover(false).await.unwrap();
+            let vault = &rig.registry.vault;
+            vault.set_flight_for_test(
+                "unrelated-read",
+                Some(json!({"slot":{"kind":"providerCredential","sourceId":rig.source.source,"reference":"AREAL_CREDENTIAL_other"}})),
+            );
+            assert!(vault.idle().is_err());
+            let response = rig.request().send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.bytes().await.unwrap(), [FIRST, LAST].concat());
+            assert_eq!(rig.server.state.posts.get(), 1);
+            assert_eq!(rig.server.state.refreshes.get(), 0);
+            assert!(rig.source.state.borrow().failure.is_none());
+            rig.source.refresh_catalog(true).await.unwrap();
+            *rig.source.listener.borrow_mut() = Some(rig.transport.clone());
+            rig.source.probe("fixture").await.unwrap();
+            assert_eq!(rig.server.state.posts.get(), 2);
+            vault.set_flight_for_test("unrelated-read", None);
+            rig.close().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queued_subscription_read_cannot_outlive_account_epoch() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let rig = Rig::new(false).await;
+            let slot = crate::vault::Slot::SubscriptionAccount {
+                source_id: rig.source.source.clone(),
+                provider_id: "openai".into(),
+            };
+            let hold = rig.registry.vault.hold_slot_for_test(&slot).await;
+            {
+                let read = rig.source.accounts_at(rig.source.account_epoch());
+                tokio::pin!(read);
+                assert!(futures_util::poll!(&mut read).is_pending());
+                rig.source.changed();
+                let result = tokio::time::timeout(Duration::from_secs(5), &mut read)
+                    .await
+                    .expect("account change cancels the waiting read");
+                assert_eq!(result.err().unwrap().code, "account_changed");
+            }
+            drop(hold);
+            assert_eq!(rig.server.state.posts.get(), 0);
+            rig.close().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pending_rotation_waits_for_vault_without_a_second_exchange() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let rig = Rig::new(true).await;
+            *rig.server.state.fail_commit.borrow_mut() = Some(rig.registry.clone());
+            let cancel = CancellationToken::new();
+            let failed = rig.source.access_token(&cancel, false, None).await;
+            assert_eq!(failed.err().unwrap().state(), "storage_locked");
+            let vault = &rig.registry.vault;
+            vault.locked.set(false);
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            let owner = rig.registry.clone();
+            let work = tokio::task::spawn_local(async move {
+                owner
+                    .vault
+                    .run(json!({"entryId":"fixture"}), move |_| {
+                        started.send(()).unwrap();
+                        wait.recv_timeout(Duration::from_secs(5))?;
+                        Ok(())
+                    })
+                    .await
+            });
+            ready.await.unwrap();
+            {
+                let commit = rig.source.commit_rotation(rig.source.account_epoch());
+                tokio::pin!(commit);
+                assert!(futures_util::poll!(&mut commit).is_pending());
+                release.send(()).unwrap();
+                work.await.unwrap().unwrap();
+                commit.await.unwrap();
+            }
+            assert!(rig.source.state.borrow().pending.is_none());
+            assert_eq!(
+                rig.source
+                    .access_token(&cancel, false, None)
+                    .await
+                    .unwrap()
+                    .0,
+                "next-access"
+            );
+            assert_eq!(rig.server.state.refreshes.get(), 1);
+            rig.close().await;
+        })
+        .await;
+}

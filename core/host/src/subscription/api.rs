@@ -38,13 +38,7 @@ impl SourceSubscription {
     pub(crate) async fn snapshot_async(&self) -> network::Result<Value> {
         #[cfg(test)]
         self.snapshot_reads.set(self.snapshot_reads.get() + 1);
-        let epoch = self.account_epoch();
-        let accounts =
-            SourceAccounts::read_async(&self.registry.vault, &self.source, &self.registry)
-                .await
-                .map_err(Failure::storage)?;
-        self.check_epoch(epoch)?;
-        self.snapshot_accounts(accounts)
+        self.snapshot_accounts(self.accounts_at(self.account_epoch()).await?)
     }
     fn snapshot_accounts(&self, accounts: SourceAccounts) -> network::Result<Value> {
         let runtime = self.state.borrow();
@@ -93,7 +87,8 @@ impl SourceSubscription {
     }
     pub(crate) async fn refresh_catalog(self: &Rc<Self>, force: bool) -> network::Result<()> {
         if !self
-            .accounts()?
+            .accounts_at(self.account_epoch())
+            .await?
             .directory
             .as_ref()
             .is_some_and(|directory| directory.active().authenticated())

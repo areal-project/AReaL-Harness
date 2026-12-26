@@ -66,6 +66,9 @@ impl Failure {
         json!({"code":self.code,"state":self.state(),"phase":self.phase,"httpStatus":self.status,"requestId":self.request_id})
     }
     pub(super) fn message(&self) -> &'static str {
+        if self.code == "storage_busy" {
+            return "本机凭据存储正忙，请稍后重试。";
+        }
         match self.state() {
             "reauth_required" => "ChatGPT 授权已终止，请重新登录。",
             "storage_locked" => "系统安全存储不可用，请解锁后重试；不会因此退出登录。",
