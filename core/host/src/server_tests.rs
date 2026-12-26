@@ -486,19 +486,20 @@ async fn authenticated_activity_is_read_only_and_keeps_unknown_projects_incomple
         let registration = ProjectRegistration { project_id: "cli-project".into(), workspace: workspace.clone(), data_dir: base.join("unstarted-data"), source: ProjectSource::Cli, default_binding: false };
         client.register(&uuid::Uuid::new_v4().to_string(), registration.clone()).await.unwrap();
         let directory = storage::registry(&home, &Host::service_id(&registration)).unwrap();
-        assert!(!directory.exists());
-        assert!(!registration.data_dir.exists());
+        let pins = [directory.join("start.lock"),registration.data_dir.join("owner.lock"),registration.data_dir.join("service.lock")].map(|path| (storage::open_private(&path,false).unwrap(),path));
+        let unchanged=||for (file,path) in &pins {storage::check_lock_identity(file,path).unwrap();assert_eq!(file.metadata().unwrap().len(),0);};
+        unchanged();
         let idle = ProjectActivity::Observed { project_id: registration.project_id.clone(), active_tasks: 0, active_turns: 0, active_goals: 0, pending_queue_items: 0, idle_allowed: true };
         assert_eq!(client.activity().await.unwrap(), Activity { complete: true, projects: vec![idle.clone()], total_active_tasks: 0 });
-        assert!(!directory.exists());
-        assert!(!registration.data_dir.exists());
+        unchanged();
+        assert!(!directory.join("service.json").exists());
         storage::private_dir(&registration.data_dir).unwrap();
         let locked = storage::open_private(&registration.data_dir.join("owner.lock"), true).unwrap();
         locked.try_lock_exclusive().unwrap();
         let unavailable = Activity { complete: false, projects: vec![ProjectActivity::Unavailable { project_id: registration.project_id.clone() }], total_active_tasks: 0 };
         assert_eq!(client.activity().await.unwrap(), unavailable);
-        assert!(!directory.exists());
-        assert!(!registration.data_dir.join("service.lock").exists());
+        unchanged();
+        assert!(!directory.join("service.json").exists());
         drop(locked);
         storage::private_dir(&directory).unwrap();
         let service: Service = serde_json::from_value(json!({"protocolVersion":1,"serviceId":Host::service_id(&registration),"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","endpoint":"ws://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();
@@ -506,8 +507,7 @@ async fn authenticated_activity_is_read_only_and_keeps_unknown_projects_incomple
         let original = std::fs::read(directory.join("service.json")).unwrap();
         assert_eq!(client.activity().await.unwrap(), Activity { complete: true, projects: vec![idle], total_active_tasks: 0 });
         assert_eq!(std::fs::read(directory.join("service.json")).unwrap(), original);
-        assert!(!directory.join("start.lock").exists());
-        assert!(!registration.data_dir.join("service.lock").exists());
+        unchanged();
         let mut connection = BufReader::new(UnixStream::connect(&client.identity().socket_path).await.unwrap());
         let token: String = storage::read(&client.identity().auth_file).unwrap();
         wire::write(connection.get_mut(), &json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":["activity"],"authToken":token}})).await.unwrap();
@@ -526,7 +526,7 @@ async fn authenticated_activity_is_read_only_and_keeps_unknown_projects_incomple
         assert_eq!(partial.total_active_tasks, 0);
         assert!(matches!(&partial.projects[0], ProjectActivity::Observed { project_id, idle_allowed: true, .. } if project_id == &registration.project_id));
         assert_eq!(partial.projects[1], ProjectActivity::Unavailable { project_id: other.project_id.clone() });
-        assert!(!other.data_dir.join("service.lock").exists());
+        assert_eq!(std::fs::metadata(other.data_dir.join("service.lock")).unwrap().len(),0);
         drop(locked);
         let launch_inputs = home.join("host/launch").join(storage::digest(other.project_id.as_bytes())).join("inputs.json");
         storage::private_dir(launch_inputs.parent().unwrap()).unwrap();
@@ -1162,13 +1162,14 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
 
         let stop_id=uuid::Uuid::new_v4().to_string();let stop=client.stop(&stop_id,&identity.generation,StopStrategy::IfIdle).await.unwrap();assert_eq!(stop["state"],"completed");assert!(matches!(task.await.unwrap().unwrap(),HostExit::Stopped));
         assert!(!home.join("host/host.json").exists());
-        let stopped_record=std::fs::read(home.join("host/stop.json")).unwrap();
+        assert!(!home.join("host/stop.json").exists());
+        let stopped_record=std::fs::read(wire::operation_path(&home,&stop_id)).unwrap();
         match run_local_mode(RunOptions {home:home.clone(),bin_dir:bin.clone()},true,false).await.unwrap() {
             HostExit::Stopped => {},
             HostExit::AlreadyRunning => panic!("stopped Host retained its exclusive lock"),
         }
         assert!(!home.join("host/host.json").exists());
-        assert_eq!(std::fs::read(home.join("host/stop.json")).unwrap(),stopped_record);
+        assert_eq!(std::fs::read(wire::operation_path(&home,&stop_id)).unwrap(),stopped_record);
         let offline=crate::offline_service_status(&home).unwrap();
         assert_eq!(offline["state"],"stopped");
         assert_eq!(offline["stopIntent"],true);
@@ -2225,7 +2226,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
-    host.settle_update_start().unwrap();
+    host.settle_update_start(None).unwrap();
     assert!(
         !pointer.exists(),
         "completed update pointer should be cleared"
@@ -2263,7 +2264,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
-    host.settle_update_start().unwrap();
+    host.settle_update_start(None).unwrap();
     assert!(
         pointer.exists(),
         "missing receipt must preserve host/update.json"
@@ -2433,7 +2434,7 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
         }),
     )
     .unwrap();
-    host.settle_update_start().unwrap();
+    host.settle_update_start(None).unwrap();
     assert!(
         pointer.exists(),
         "settle_update_start must NOT delete update.json when apply receipt lacks identity fields"

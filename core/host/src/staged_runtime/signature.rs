@@ -45,11 +45,6 @@ async fn signed(path: &Path, team: &str, id: &str, deep: bool) -> Result<()> {
 }
 
 pub(super) async fn source(resources: &Path, team: &str) -> Result<()> {
-    let app = resources
-        .parent()
-        .and_then(Path::parent)
-        .context("missing app root")?;
-    signed(app, team, "org.areal.harness.gui", true).await?;
     signed(
         &resources.join("areal-core/bin/areal"),
         team,
@@ -63,7 +58,7 @@ pub(super) async fn staged(root: &Path, team: &str) -> Result<()> {
     let resources = root.join(RES);
     let bin = resources.join("areal-core/bin");
     let runtime = areal_local_service::runtime_bin_dir(&bin);
-    let browser = resources.join("areal-browser");
+    let browser = resources.join("browser");
     for (path, id) in [
         (bin.join("areal"), "org.areal.harness.core"),
         (runtime.join("areal-runtime"), "org.areal.harness.runtime"),
@@ -80,10 +75,33 @@ pub(super) async fn staged(root: &Path, team: &str) -> Result<()> {
         signed(&path, team, id, false).await?;
     }
     signed(
-        &browser.join("Browser.app"),
+        &browser.join(areal_local_service::distribution::CHROMIUM_ROOT),
         team,
         "com.google.chrome.for.testing",
         true,
     )
     .await
+}
+
+#[cfg(test)]
+pub(super) fn test_key() -> ring::signature::Ed25519KeyPair {
+    ring::signature::Ed25519KeyPair::from_seed_unchecked(&[37; 32]).unwrap()
+}
+
+pub(super) fn verify_manifest(bytes: &[u8], signature: &[u8]) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let key = match option_env!("AREAL_HOST_RUNTIME_PUBLIC_KEY") {
+        Some(encoded) => STANDARD.decode(encoded)?,
+        #[cfg(test)]
+        None => {
+            use ring::signature::KeyPair;
+            test_key().public_key().as_ref().to_vec()
+        }
+        #[cfg(not(test))]
+        None => anyhow::bail!("missing Host runtime trust anchor"),
+    };
+    ensure!(key.len() == 32, "invalid Host runtime trust anchor");
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(bytes, signature)
+        .map_err(|_| anyhow::anyhow!("invalid Host runtime signature"))
 }

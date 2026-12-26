@@ -131,7 +131,7 @@ test("Rust status projects the shared refusal vectors for Desktop", async (t) =>
   const hostId = randomUUID(),
     generation = randomUUID();
   await save("host/identity.json", hostId);
-  await save("host.lock", {});
+  await writeFile(join(home, "host.lock"), "", { mode: 0o600 });
   for (const row of vectors.settledRefusal) {
     const { requestId, strategy } = row.receipt;
     const receipt = { ...row.receipt, hostId, generation };
@@ -191,9 +191,10 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
   await assert.rejects(backend.requestHostStop({ strategy: "cancel" }), /response lost/);
   const read = async (path) =>
     JSON.parse(await require("node:fs/promises").readFile(join(f.home, path), "utf8"));
-  const original = await read("host/lifecycle/" + id + ".json");
+  const original = await read("host/requests/" + id + ".json");
   assert.equal(original.targetGeneration, f.original.generation);
-  assert.deepEqual(await read("host/lifecycle.json"), []);
+  assert.equal(original.requestId, id);
+  await assert.rejects(read("host/lifecycle.json"), { code: "ENOENT" });
   await f.client.connectOrStart(f.home, binary);
   assert.notEqual(f.client.generation, f.original.generation);
   assert.equal((await f.client.stopState()).state, "attachable");
@@ -202,17 +203,20 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
   assert.equal(secondStop.state, "completed");
   f.client.close();
   await waitFor(() => !alive(successor), "second generation must exit");
-  // 模拟停机后、原引用归档前 CLI 崩溃。后继已覆盖最近一代退出证明。
+  // 后继已覆盖最近一代退出证明。旧账本残留不能替代 V2 原请求的显式查询。
   await writeFile(join(f.home, "host/lifecycle.json"), JSON.stringify([original]), { mode: 0o600 });
   const reopened = new SharedCoreBackend(options);
   reopened.initialize = async ({ recover }) => {
     await reopened.desktopOwner.connect(f.client, f.home, binary, { automatic: recover });
   };
+  await reopened.presentLifecycle(await reopened.lifecycleCommand("status", ["--request-id", id]));
   await reopened.init({ automatic: true });
+  assert.equal(reopened.latestLifecycle.requestId, id);
   assert.equal(reopened.latestLifecycle.stopped, true);
   assert.equal(reopened.latestLifecycle.targetGeneration, f.original.generation);
   assert.equal(dispatches, 1);
-  assert.deepEqual(await read("host/lifecycle.json"), []);
+  assert.deepEqual(await read("host/lifecycle.json"), [original]);
+  assert.deepEqual(await read("host/requests/" + id + ".json"), original);
   await reopened.init();
   assert.equal((await f.client.stopState()).state, "attachable");
 });

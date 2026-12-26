@@ -165,11 +165,21 @@ fn verify_destination(data: &Path, plan: &Takeover) -> Result<()> {
 }
 
 pub(super) fn acquire(directory: &Path, source: Option<&Source>) -> Result<(File, PathBuf)> {
-    storage::private_dir(directory)?;
-    let lease = storage::open_private(&directory.join("writer.lock"), true)?;
+    let home = directory
+        .parent()
+        .and_then(Path::parent)
+        .context("missing relay home")?;
+    let tracked = areal_local_service::inventory::tracked(home)?;
+    if tracked {
+        areal_local_service::inventory::load(home)?;
+    } else {
+        storage::private_dir(directory)?;
+    }
+    let lease = storage::open_private(&directory.join("writer.lock"), !tracked)?;
     lease
         .try_lock_exclusive()
         .context("local Relay writer is still owned")?;
+    storage::check_lock_identity(&lease, &directory.join("writer.lock"))?;
     let data = directory.join("data");
     let marker = directory.join("takeover.json");
     let saved: Option<Takeover> = storage::read_optional(&marker)?;

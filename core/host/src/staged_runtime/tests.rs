@@ -8,6 +8,7 @@ fn stage(
     version: &str,
     authenticate: impl FnOnce(&Candidate) -> Result<()>,
 ) -> Result<Candidate> {
+    bundle::seal(source, version, &signature::test_key())?;
     let inventory = bundle::inspect(source, version)?;
     authenticate(&inventory.candidate)?;
     bundle::stage(cache, source, inventory)
@@ -47,24 +48,21 @@ pub(super) fn fixture(root: &Path) -> PathBuf {
         ("node", "node"),
         (
             "chromium",
-            "Browser.app/Contents/MacOS/Google Chrome for Testing",
+            areal_local_service::distribution::CHROMIUM_ENTRY,
         ),
         ("provider", "dist/modeBProvider.cjs"),
         ("worker", "dist/modeBWorker.cjs"),
     ] {
-        write(&format!("areal-browser/{name}"), b"asset");
+        write(&format!("browser/{name}"), b"asset");
         pins[key] = json!({"path":name,"sha256":hash});
     }
-    write(
-        "areal-browser/manifest.json",
-        &serde_json::to_vec(&pins).unwrap(),
-    );
+    write("browser/manifest.json", &serde_json::to_vec(&pins).unwrap());
     for path in [
-        "areal-browser/versions.json",
-        "areal-browser/package.json",
-        "areal-browser/playwright-core/package.json",
-        "areal-gui/index.html",
-        "desktop-build.json",
+        "browser/versions.json",
+        "browser/package.json",
+        "browser/playwright-core/package.json",
+        "web/index.html",
+        "host-build.json",
     ] {
         write(path, b"{}");
     }
@@ -84,7 +82,7 @@ pub(super) fn fixture(root: &Path) -> PathBuf {
 fn concurrent_spaces_share_bytes_but_hold_distinct_durable_leases() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
-    let source = fixture(&base.join("old.app"));
+    let source = fixture(&base.join("distribution"));
     let cache = base.join("cache");
     storage::private_dir(&cache).unwrap();
     let run = |name: &str| {
@@ -109,7 +107,7 @@ fn concurrent_spaces_share_bytes_but_hold_distinct_durable_leases() {
                 .is_err()
         );
     }
-    fs::remove_dir_all(base.join("old.app")).unwrap();
+    fs::remove_dir_all(base.join("distribution")).unwrap();
     drop(one);
     bundle::verify(&two.root, &two.candidate).unwrap();
     assert!(runtime_gc_preview(&cache).unwrap().is_empty());
@@ -171,7 +169,7 @@ fn stale_corrupt_revoked_or_incomplete_bundle_never_replaces_content() {
     fs::write(root.join("manifest.json"), b"{}").unwrap();
     assert!(stage().is_err());
     assert_eq!(fs::read(root.join("manifest.json")).unwrap(), b"{}");
-    fs::remove_file(source.join("areal-browser/node")).unwrap();
+    fs::remove_file(source.join("browser/node")).unwrap();
     assert!(stage().is_err());
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
 }
@@ -257,6 +255,7 @@ async fn signed_package_inventory_when_supplied() {
     let staged = cache.join(&digest);
     let selected = storage::read::<Selector>(&home.join(SELECTOR))
         .unwrap()
+        .channels
         .remove("stable")
         .unwrap();
     assert_eq!(digest, selected.digest);
@@ -316,8 +315,8 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
     use std::{os::fd::AsRawFd, time::Duration};
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
-    let cache = base.join("cache");
     let home = base.join("home");
+    let cache = home.join("runtime/stable");
     storage::private_dir(&cache).unwrap();
     storage::private_dir(&home).unwrap();
     let source = fixture(&base.join("origin"));
@@ -353,7 +352,6 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
     .env("AREAL_HARNESS_HOME", &home)
     .env("AREAL_TEST_OWNER_GENERATION", generation.to_string())
     .env("AREAL_TEST_SELECTED", &c.digest)
-    .env(CACHE, &cache)
     .kill_on_drop(true);
     cmd.env("AREAL_TEST_OWNER_FD", fd.to_string());
     let mut child = cmd.spawn().await.unwrap();
@@ -427,7 +425,7 @@ fn framework_links_are_sealed_and_each_cold_group_rejects_tampering() {
     let cache = base.join("cache");
     storage::private_dir(&cache).unwrap();
     let source = fixture(&base.join("source"));
-    let framework = "areal-browser/Browser.app/Contents/Frameworks/Test.framework/Versions";
+    let framework = "browser/Browser.app/Contents/Frameworks/Test.framework/Versions";
     let versions = source.join(framework);
     fs::create_dir_all(versions.join("A")).unwrap();
     fs::write(versions.join("A/lib"), b"asset").unwrap();
@@ -445,17 +443,17 @@ fn framework_links_are_sealed_and_each_cold_group_rejects_tampering() {
     assert_eq!(fs::read_link(&current).unwrap(), Path::new("A"));
     fs::remove_file(&current).unwrap();
     symlink("./A", &current).unwrap();
-    assert!(bundle::verify_group(&root, &c, "areal-browser").is_err());
+    assert!(bundle::verify_group(&root, &c, "browser").is_err());
     assert!(bundle::verify(&root, &c).is_err());
     fs::remove_file(&current).unwrap();
     symlink("A", &current).unwrap();
     for (group, file) in [
         ("areal-core/bin/areal", "areal-core/bin/areal"),
         ("areal-core", "areal-core/libexec/areal/areal-runtime"),
-        ("areal-browser", "areal-browser/node"),
-        ("areal-browser/manifest.json", "areal-browser/manifest.json"),
+        ("browser", "browser/node"),
+        ("browser/manifest.json", "browser/manifest.json"),
         ("areal-relay", "areal-relay/src/host-runner.mjs"),
-        ("areal-gui", "areal-gui/index.html"),
+        ("web", "web/index.html"),
     ] {
         let path = res.join(file);
         bundle::verify_group(&root, &c, group).unwrap();
@@ -500,4 +498,47 @@ async fn staging_busy_is_a_distinct_exit_and_preview_only_lists_dead_staging() {
     fs::create_dir(cache.join(format!("staging.{}.xyz", std::process::id()))).unwrap();
     assert_eq!(runtime_gc_preview(&cache).unwrap(), [stale]);
     assert!(cache.join(stale).exists());
+}
+
+#[test]
+fn clean_machine_rejects_unsigned_tampered_missing_and_revoked_distribution() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().canonicalize()?;
+    let source = fixture(&home.join("distribution"));
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(bundle::inspect(&source, version).is_err());
+    let root = source.parent().unwrap();
+    let digest = seal_host_runtime(root, &signature::test_key())?;
+    fs::write(root.join("manifest.sig"), [0u8; 64])?;
+    assert!(bundle::inspect(&source, version).is_err());
+    seal_host_runtime(root, &signature::test_key())?;
+    let cache = home.join("runtime/stable");
+    storage::private_dir(&cache)?;
+    let candidate = bundle::stage(&cache, &source, bundle::inspect(&source, version)?)?;
+    assert_eq!(candidate.digest, digest);
+    let selected = choose(&cache, &home, "stable", Some(&candidate), true)?;
+    let selector = fs::read(home.join(SELECTOR))?;
+    assert!(lease_path(&cache, &home, &candidate).is_file());
+    assert!(runtime_gc_preview(&cache)?.is_empty());
+    for group in ["browser/node", "browser", "areal-relay", "web"] {
+        bundle::verify_group(&selected.root, &candidate, group)?;
+    }
+    drop(selected);
+    let revoked = cache.join("revoked").join(&digest);
+    storage::private_dir(revoked.parent().unwrap())?;
+    fs::write(&revoked, [])?;
+    assert!(choose(&cache, &home, "stable", None, false).is_err());
+    fs::remove_file(revoked)?;
+    fs::remove_file(cache.join(&digest).join(EXE))?;
+    assert!(choose(&cache, &home, "stable", None, false).is_err());
+    assert_eq!(fs::read(home.join(SELECTOR))?, selector);
+    Ok(())
+}
+
+#[test]
+fn distribution_channel_defaults_to_build_version() {
+    for (version, channel) in [("0.1.38-beta.1", "beta"), ("0.1.38", "stable")] {
+        assert_eq!(default_channel(version), channel);
+        channel_version(default_channel(version), version).unwrap();
+    }
 }

@@ -31,6 +31,21 @@ pub(crate) async fn observe(
             .join("host/launch")
             .join(storage::digest(registration.project_id.as_bytes()))
             .join("inputs.json");
+        if areal_local_service::inventory::tracked(home)? {
+            let inv = areal_local_service::inventory::load(home)?;
+            inv.verify_registration(&json!(registration))?;
+            ensure!(
+                !registration.workspace.try_exists()?
+                    || storage::read_optional::<Value>(&launch_inputs)?.is_none()
+                    || crate::launch::preparation_only(home, registration)?,
+                "previous activation has no service record"
+            );
+            let _service = existing_lock(&registration.data_dir.join("service.lock"))?
+                .context("missing service lock")?;
+            let _owner = existing_lock(&registration.data_dir.join("owner.lock"))?
+                .context("missing owner lock")?;
+            return Ok(idle(&registration.project_id));
+        }
         ensure!(
             storage::read_optional::<Value>(&launch_inputs)?.is_none()
                 || crate::launch::preparation_only(home, registration)?,

@@ -77,6 +77,7 @@ struct RuntimeOperation {
     id: String,
     cancel: CancellationToken,
     download: bool,
+    silent: bool,
     joined: Vec<(String, String)>,
 }
 pub(super) struct Lifecycle {
@@ -312,6 +313,7 @@ impl BrowserService {
         if let Some(active) = self.lifecycle.operation.borrow_mut().as_mut() {
             // 附着者不改变原介质或取消标识。每个持久准入都随原操作一起结算。
             ensure!(download && active.download, "blocked");
+            active.silent &= params["trigger"] == "desktopPrefetch";
             active.joined.push((id, digest));
             return Ok(());
         }
@@ -327,6 +329,7 @@ impl BrowserService {
             id: id.clone(),
             cancel: cancel.clone(),
             download,
+            silent: params["trigger"] == "desktopPrefetch",
             joined: Vec::new(),
         }));
         self.lifecycle.status.send_replace(Snapshot {
@@ -343,12 +346,28 @@ impl BrowserService {
             } else {
                 params
             };
-            let outcome = match Install::from_input(params, cancel).await {
+            let outcome = match Install::from_input(&host, params, cancel).await {
                 Ok(request) => service.install_runtime(&host, request).await,
                 Err(e) => Err(Reason::from_error(&e)),
             };
             if let Err(reason) = outcome {
-                service.failed(reason);
+                eprintln!("browser.runtime stage=provision outcome={reason:?}");
+                if service
+                    .lifecycle
+                    .operation
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|op| op.silent)
+                    && reason != Reason::Cancelled
+                {
+                    service.lifecycle.status.send_modify(|s| {
+                        if s.phase != Phase::Draining {
+                            *s = Snapshot::default();
+                        }
+                    });
+                } else {
+                    service.failed(reason);
+                }
             }
             if let Some(op) = service.lifecycle.operation.take() {
                 for (joined, digest) in op.joined {
@@ -385,7 +404,9 @@ impl BrowserService {
                         .provision(&host, request)
                         .await
                         .map_err(|e| Reason::from_error(&e));
-                    if let Err(reason) = outcome {
+                    if let Err(reason) = outcome
+                        && service.lifecycle.operation.borrow().is_none()
+                    {
                         service.failed(reason);
                     }
                     service.lifecycle.flight.borrow_mut().take();

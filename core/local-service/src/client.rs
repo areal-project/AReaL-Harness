@@ -147,6 +147,9 @@ async fn ensure_inner(
     if let Some(lifetime) = lifetime {
         lifetime.check_open()?;
     }
+    if crate::inventory::tracked(&spec.home)? {
+        crate::inventory::load(&spec.home)?;
+    }
     let directory = spec.directory()?;
     storage::private_dir(&spec.home.join("services"))?;
     storage::private_dir(&directory)?;
@@ -295,37 +298,41 @@ async fn launch_unlocked(
         lifetime.check_open()?;
     }
     let binary = spec.bin_dir.join("areal");
-    let mut command = match lifetime {
-        Some(lifetime) => {
-            let mut command =
-                crate::native_process::TrustedCommand::owned_host(&binary, lifetime.as_raw_fd())?;
-            command
-                .env(
-                    gui_owner::SERVICE_LIFETIME_FD_ENV,
-                    lifetime.as_raw_fd().to_string(),
-                )
-                .env(
-                    gui_owner::SERVICE_OWNER_ENV,
-                    serde_json::to_string(spec.owner.as_ref().unwrap())?,
-                );
-            command
-        }
-        None => crate::native_process::TrustedCommand::persistent(&binary)?,
-    };
+    let path = spec
+        .args
+        .data_dir
+        .as_ref()
+        .context("missing data directory")?
+        .join("service.lock");
+    let tracked = crate::inventory::tracked(&spec.home)?;
+    if tracked {
+        crate::inventory::load(&spec.home)?.verify_data(&path)?;
+    }
+    let lease = storage::open_private(&path, !tracked)?;
+    lease
+        .try_lock_exclusive()
+        .context("another service owns the data directory")?;
+    storage::check_lock_identity(&lease, &path)?;
+    let mut command = crate::native_process::TrustedCommand::service_host(
+        &binary,
+        lease.as_raw_fd(),
+        lifetime.map(|l| l.as_raw_fd()),
+    )?;
     if let Some(context) = &spec.context {
         command.env_clear().envs(&context.environment);
-        if let Some(lifetime) = lifetime {
-            command
-                .env(
-                    gui_owner::SERVICE_LIFETIME_FD_ENV,
-                    lifetime.as_raw_fd().to_string(),
-                )
-                .env(
-                    gui_owner::SERVICE_OWNER_ENV,
-                    serde_json::to_string(spec.owner.as_ref().unwrap())?,
-                );
-        }
     }
+    if let Some(lifetime) = lifetime {
+        command
+            .env(
+                gui_owner::SERVICE_LIFETIME_FD_ENV,
+                lifetime.as_raw_fd().to_string(),
+            )
+            .env(
+                gui_owner::SERVICE_OWNER_ENV,
+                serde_json::to_string(spec.owner.as_ref().unwrap())?,
+            );
+    }
+    command.env(crate::SERVICE_LEASE_ENV, lease.as_raw_fd().to_string());
     command
         .env_remove(gui_owner::OWNER_ENV)
         .env_remove(gui_owner::LIFETIME_FD_ENV)
@@ -336,8 +343,13 @@ async fn launch_unlocked(
         .stdout(Stdio::null())
         .stderr(log)
         .kill_on_drop(false);
+    storage::check_lock_identity(&lease, &path)?;
+    if crate::inventory::tracked(&spec.home)? {
+        crate::inventory::load(&spec.home)?;
+    }
     let mut child = command.spawn().await.context("start service host")?;
     drop(command);
+    drop(lease);
     let mut input = child.stdin.take().unwrap();
     input.write_all(&serde_json::to_vec(spec)?).await?;
     input.shutdown().await?;

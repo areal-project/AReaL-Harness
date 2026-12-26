@@ -316,7 +316,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, request: &Value) -> Resu
         .filter(|slot| matches!(slot.state.as_str(), "starting" | "stopping"))
         .count();
     Ok(
-        json!({"canStop":safe && idle && !updating && !remote_unsettled && starting==0,"connected":true,"busy":!idle || updating || remote_unsettled || starting>0,"starting":starting,"providerUpdating":updating,
+        json!({"canStop":safe && idle && !updating && starting==0,"connected":true,"busy":!idle || updating || starting>0,"blocksLifecycle":remote_unsettled,"blockScope":if remote_unsettled {"remote_domain"}else{"none"},"starting":starting,"providerUpdating":updating,
         "projects":rows.into_iter().map(|mut row|{let object=row.as_object_mut().unwrap();object.remove("serviceId");object.remove("generation");object.remove("lifecycle");row}).collect::<Vec<_>>()}),
     )
 }

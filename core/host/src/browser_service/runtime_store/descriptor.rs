@@ -15,7 +15,7 @@ pub(super) const PINS: [(&str, &str, &str); 5] = [
     ("node", "node", "org.areal.harness.browser.node"),
     (
         "chromium",
-        "Browser.app/Contents/MacOS/Google Chrome for Testing",
+        distribution::CHROMIUM_ENTRY,
         "com.google.chrome.for.testing",
     ),
     ("worker", "dist/modeBWorker.cjs", ""),
@@ -255,23 +255,13 @@ impl Descriptor {
                 _ => anyhow::bail!("blocked"),
             }
         }
-        for path in [
-            "Contents/Info.plist",
-            "Contents/MacOS/Runtime",
-            "Contents/Resources/areal-browser/package.json",
-            "Contents/Resources/areal-browser/manifest.json",
-            "Contents/Resources/areal-browser/versions.json",
-            "Contents/Resources/areal-browser/playwright-core/package.json",
-            "Contents/Resources/areal-browser/playwright-core/index.js",
-        ] {
+        for path in distribution::REQUIRED_FILES {
             ensure!(files.contains_key(path), "blocked");
         }
         ensure!(
-            files.iter().any(|(path, entry)| path
-                .starts_with("Contents/Resources/areal-browser/Browser.app/Contents/Frameworks/")
-                && path.contains("/Helpers/")
-                && path.contains(".app/Contents/MacOS/")
-                && entry.mode & 0o100 != 0),
+            files
+                .iter()
+                .any(|(path, entry)| distribution::browser_helper(path) && entry.mode & 0o100 != 0),
             "blocked"
         );
         ensure!(self.pins.len() == 5, "blocked");

@@ -1,8 +1,11 @@
 //! TUI、CLI 与可信 Desktop Main 共用的本地服务入口。
+pub const SERVICE_LEASE_ENV: &str = "AREAL_SERVICE_LEASE_FD";
 mod catalog;
 mod client;
+pub mod distribution;
 pub use catalog::{CatalogTarget, catalog_target, published_catalog_target};
 pub mod gui_owner;
+pub mod inventory;
 pub mod native_process;
 pub use gui_owner::{LifetimeWriter, OwnerLifetime};
 pub mod retirement;

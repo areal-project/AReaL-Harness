@@ -1,4 +1,4 @@
-//! 仅从同一应用资源目录或 Host 已验证的运行时启动固定的浏览器部署，客户端不提供路径、密钥或套接字。
+//! 仅从同一 Host 发行目录或 Host 已验证的运行时启动固定的浏览器部署，客户端不提供路径、密钥或套接字。
 use super::*;
 use std::{
     fs,
@@ -8,14 +8,14 @@ use std::{
     process::{Child, Command, Stdio},
 };
 pub(super) fn sibling(executable: &std::path::Path) -> Result<Option<PathBuf>> {
-    if !executable.ends_with("Contents/Resources/areal-core/bin/areal") {
+    if !executable.ends_with("payload/areal-core/bin/areal") {
         return Ok(None);
     }
     let bundle = executable
         .ancestors()
         .nth(3)
         .context("FORBIDDEN")?
-        .join("areal-browser");
+        .join("browser");
     if !runtime_store::exists(&bundle)? {
         return Ok(None);
     }
@@ -56,7 +56,14 @@ impl Bundled {
         mut lease: Option<runtime_store::Lease>,
     ) -> Result<(Self, PathBuf, Uuid)> {
         // 先核对清单自身，下面逐项验证清单固定的五个入口，避免同步重扫整个 Chromium。
-        crate::staged_runtime::verify_group("areal-browser/manifest.json")?;
+        if lease.is_none() {
+            ensure!(
+                crate::staged_runtime::resources()
+                    .is_some_and(|root| root.join("browser") == bundle),
+                "FORBIDDEN"
+            );
+            crate::staged_runtime::verify_group("browser")?;
+        }
         ensure!(bundle.canonicalize()? == bundle, "FORBIDDEN");
         let mut manifest: Value = serde_json::from_slice(&runtime_store::tree::read(
             &bundle.join("manifest.json"),
