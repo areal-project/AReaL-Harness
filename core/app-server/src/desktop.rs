@@ -644,9 +644,14 @@ async fn dispatch_inner(
         }
         "areal/profile/list" => {
             let _: ModelList = parse(params)?;
+            engine.wait_for_deployment_mcp().await.map_err(map_error)?;
             Ok(engine.profiles())
         }
-        "areal/profile/read" => Ok(json!(engine.profile(&parse(params)?).map_err(map_error)?)),
+        "areal/profile/read" => {
+            let reference = parse(params)?;
+            engine.wait_for_deployment_mcp().await.map_err(map_error)?;
+            Ok(json!(engine.profile(&reference).map_err(map_error)?))
+        }
         "areal/skill/list" => {
             let p: SkillList = parse(params)?;
             match (p.thread_id, p.agent_profile) {

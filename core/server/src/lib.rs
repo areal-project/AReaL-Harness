@@ -739,9 +739,9 @@ async fn serve(
         preparation_phase = "model_catalog";
         engine.install_configured_models(configured)?;
         preparation_phase = "plugin_store";
-        engine.install_plugin_store(Arc::new(areal_plugins::Store::open(
+        engine.install_startup_plugin_store(Arc::new(areal_plugins::Store::open(
             config.home.join("plugins"), args.workspace.clone().unwrap_or(workspace.clone()).canonicalize()?, homedir.clone(),
-        )?))?;
+        )?), defer_mcp)?;
         preparation_phase = "recover_default_models";
         engine.recover_desktop_default_models().await?;
         }

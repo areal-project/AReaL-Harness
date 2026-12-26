@@ -177,7 +177,10 @@ impl Engine {
         }
         let anchor = match &request.thread_id {
             Some(id) => Some(self.raw_cell(id).await?),
-            None => None,
+            None => {
+                self.wait_for_deployment_mcp().await?;
+                None
+            }
         };
         let source = match &request.source_thread_id {
             Some(id)

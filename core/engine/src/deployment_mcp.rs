@@ -8,6 +8,14 @@ pub(super) struct DeploymentRegistry {
     pending: OnceLock<watch::Receiver<()>>,
 }
 
+impl DeploymentRegistry {
+    pub(super) fn deferred_tools_published(&self) -> bool {
+        self.ready
+            .get()
+            .is_some_and(|registry| !registry.mcp_generations().is_empty())
+    }
+}
+
 impl From<tools::Registry> for DeploymentRegistry {
     fn from(base: tools::Registry) -> Self {
         Self {
@@ -56,16 +64,24 @@ impl Engine {
             let mut live = None;
             match connected {
                 Ok(mut connections) => {
-                    if let Ok(registry) = engine.registry.base.clone().with_mcp(connections.tools())
-                    {
+                    let publish = async {
+                        let registry =
+                            engine.registry.base.clone().with_mcp(connections.tools())?;
+                        engine.refresh_plugins_with_registry(&registry).await?;
                         engine
                             .registry
                             .ready
                             .set(registry)
                             .unwrap_or_else(|_| unreachable!());
-                        live = Some(connections);
-                    } else {
-                        cleanup = connections.shutdown().await;
+                        Ok::<_, anyhow::Error>(())
+                    }
+                    .await;
+                    match publish {
+                        Ok(()) => live = Some(connections),
+                        Err(error) => {
+                            tracing::error!(%error, "deployment MCP publication failed");
+                            cleanup = connections.shutdown().await;
+                        }
                     }
                 }
                 Err(error)
@@ -85,13 +101,14 @@ impl Engine {
             if live.is_none() && !engine.is_closed() {
                 tracing::error!("Core execution unavailable: phase=mcp");
                 engine.disable_execution();
-                engine
-                    .set_configuration_status(json!({
-                        "restartRequired":true, "pendingApply":false,
-                        "error":"MCP configuration is unavailable; history remains readable",
-                        "modelRevision":"", "readReady":true, "executionReady":false
-                    }))
-                    .await;
+                let mut status = engine.model_configuration_status();
+                status["restartRequired"] = json!(true);
+                status["pendingApply"] = json!(false);
+                status["error"] =
+                    json!("MCP configuration is unavailable; history remains readable");
+                status["readReady"] = json!(true);
+                status["executionReady"] = json!(false);
+                engine.set_configuration_status(status).await;
             }
             drop(finished);
             cleanup?;

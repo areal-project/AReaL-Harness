@@ -17,6 +17,14 @@ impl Model for Echo {
         unreachable!()
     }
     async fn chat(&self, messages: Vec<Message>, tools: Vec<Value>) -> anyhow::Result<ModelStream> {
+        if messages
+            .iter()
+            .any(|m| m.role == "user" && m.text_content() == "seed")
+        {
+            return Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("seeded"),
+            )])));
+        }
         let name = "mcp__fixture__echo";
         assert!(tools.iter().any(|tool| tool["function"]["name"] == name));
         let event = if let Some(result) = messages.iter().find(|m| m.role == "tool") {
@@ -34,6 +42,14 @@ impl Model for Echo {
 }
 
 fn open(root: &Path, mode: &str) -> Arc<Engine> {
+    open_catalog(root, mode, areal_config::SessionCatalog::Memory)
+}
+
+fn open_catalog(
+    root: &Path,
+    mode: &str,
+    session_catalog: areal_config::SessionCatalog,
+) -> Arc<Engine> {
     let extensions: ToolExtensions = serde_json::from_value(json!({
         "mcpServers":{"fixture":{"transport":{"type":"stdio","command":"python3",
             "args":[concat!(env!("CARGO_MANIFEST_DIR"),"/../../tests/fixtures/mcp-server.py"),
@@ -45,7 +61,10 @@ fn open(root: &Path, mode: &str) -> Arc<Engine> {
     Engine::open_with_mcp(
         &root.join("state"),
         Arc::new(Echo),
-        Limits::default(),
+        Limits {
+            session_catalog,
+            ..Default::default()
+        },
         None,
         extensions,
         vec![],
@@ -129,6 +148,8 @@ async fn deployment_mcp_timeout_rejects_execution_but_keeps_history() {
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path(), "hang-startup");
     let thread = engine.create("/fixture".into()).await.unwrap();
+    let proof = json!({"applied":{"revision":7},"credentialStates":[{"state":"available"}],"modelRevision":"model-7"});
+    engine.set_configuration_status(proof.clone()).await;
     let task = engine
         .prewarm_deployment_mcp(std::env::vars_os().collect(), dir.path().into())
         .unwrap();
@@ -148,6 +169,9 @@ async fn deployment_mcp_timeout_rejects_execution_but_keeps_history() {
     let status = engine.server_status().await;
     assert_eq!(status["executionReady"], false);
     assert_eq!(status["configuration"]["restartRequired"], true);
+    for key in ["applied", "credentialStates", "modelRevision"] {
+        assert_eq!(engine.model_configuration_status()[key], proof[key]);
+    }
     assert!(
         engine
             .read(&thread.id, true)
@@ -189,4 +213,282 @@ async fn shutdown_cancels_in_flight_deployment_mcp() {
             .unwrap()
             .contains("tools/list")
     );
+}
+
+struct Host;
+#[async_trait::async_trait]
+impl crate::tools::DynamicToolHost for Host {
+    fn id(&self) -> &str {
+        "owner"
+    }
+    fn is_closed(&self) -> bool {
+        false
+    }
+    async fn call(
+        &self,
+        _: Value,
+        _: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn startup_failure_precedes_creation_admission() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let engine = open(root, "hang-startup");
+    let original = engine.creation_admission("owner").await;
+    let task = engine
+        .prewarm_deployment_mcp(std::env::vars_os().collect(), root.into())
+        .unwrap();
+    let create = |request| {
+        engine.create_configured(
+            "owner".into(),
+            serde_json::from_value(request).unwrap(),
+            Arc::new(Host),
+        )
+    };
+    let (first, dynamic) = tokio::join!(
+        create(json!({"requestId":"first","firstInput":[Input::text("echo")]})),
+        create(
+            json!({"requestId":"dynamic","dynamicTools":[areal_protocol::desktop::browser_v1_tool()]})
+        )
+    );
+    assert!(task.await.unwrap().unwrap().is_none());
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = open(root, "normal");
+    for (id, result) in [("first", first), ("dynamic", dynamic)] {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(&error,crate::Error::Rejected(cause) if cause.to_string().contains("EXECUTION_CONFIGURATION_UNAVAILABLE")),
+            "{error:?}"
+        );
+        let lookup = reopened
+            .resolve_creation_admission("owner", id, original.clone())
+            .await
+            .unwrap();
+        assert_eq!(lookup["creationAdmission"]["status"], "notAdmitted");
+    }
+    reopened.shutdown().await;
+}
+
+fn agent_store(root: &Path) -> Arc<areal_plugins::Store> {
+    for path in [".agents/plugins", "pkg/.claude-plugin", "pkg/agents"] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    fs::write(
+        root.join(".agents/plugins/marketplace.json"),
+        r#"{"name":"local","plugins":[{"name":"sample","source":"./pkg"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("pkg/.claude-plugin/plugin.json"),
+        r#"{"name":"sample"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("pkg/agents/reviewer.md"),"---\nname: reviewer\ndescription: Review files\ntools: mcp__fixture__echo\n---\nReview files.").unwrap();
+    let store =
+        Arc::new(areal_plugins::Store::open(root.join("plugins"), root.into(), None).unwrap());
+    let detail = store.read("sample@local").unwrap();
+    store
+        .install(
+            &detail.id,
+            "user",
+            detail.revision,
+            &detail.source,
+            detail.review_digest(),
+        )
+        .unwrap();
+    store
+}
+
+#[tokio::test]
+async fn delayed_plugin_profile_is_published_with_deployment_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = agent_store(root);
+    let engine = open(root, "gated-startup");
+    let agent = &store.enabled_component("sample@local").unwrap().agents[0].identity;
+    let reference = Engine::plugin_profile_ref(agent).unwrap();
+    engine.install_startup_plugin_store(store, true).unwrap();
+    let task = engine
+        .prewarm_deployment_mcp(std::env::vars_os().collect(), root.into())
+        .unwrap();
+    wait_for_initialize(root).await;
+    let request =
+        serde_json::from_value(json!({"requestId":"profile","agentProfile":reference})).unwrap();
+    let mut creation = Box::pin(engine.create_configured("owner".into(), request, Arc::new(Host)));
+    tokio::select! {
+        result=&mut creation => panic!("profile resolved before MCP discovery: {result:?}"),
+        _=tokio::time::sleep(Duration::from_millis(50))=>{}
+    }
+    fs::write(root.join("gate"), "").unwrap();
+    let thread = creation.await.unwrap();
+    let profile = engine.profiles()["data"][0].clone();
+    assert_eq!(profile["toolAllowlist"], json!(["mcp__fixture__echo"]));
+    assert_eq!(profile["id"], reference.id);
+    assert_eq!(
+        thread
+            .desktop
+            .unwrap()
+            .configuration
+            .profile
+            .unwrap()
+            .display_name,
+        "sample:reviewer"
+    );
+    engine.shutdown().await;
+    task.await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn failed_startup_leaves_plugin_store_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = agent_store(root);
+    let engine = open(root, "hang-startup");
+    engine.install_plugin_store(store.clone()).unwrap();
+    let revision = store.list().unwrap().revision;
+    let task = engine
+        .prewarm_deployment_mcp(std::env::vars_os().collect(), root.into())
+        .unwrap();
+    let error = engine
+        .plugin_configure("sample@local".into(), "user".into(), false, revision)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("EXECUTION_CONFIGURATION_UNAVAILABLE"),
+        "{error}"
+    );
+    assert!(task.await.unwrap().unwrap().is_none());
+    assert_eq!(store.list().unwrap().revision, revision);
+    store.enabled_component("sample@local").unwrap();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn execution_entry_points_wait_for_deployment_before_admission() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path(), "hang-startup");
+    let task = engine
+        .prewarm_deployment_mcp(std::env::vars_os().collect(), dir.path().into())
+        .unwrap();
+    let group_request = serde_json::from_value(json!({
+        "requestId":"group",
+        "plan":{"objective":"fixture","tasks":[{"id":"one","instruction":"run","writes":[]}]}
+    }))
+    .unwrap();
+    let workflow_ref = serde_json::from_value(json!({"id":"flow","revision":"v1"})).unwrap();
+    let task_request = serde_json::from_value(json!({
+        "requestId":"background","mode":"background","objective":"run"
+    }))
+    .unwrap();
+    let (group, workflow, background) = tokio::join!(
+        engine.start_workgroup("owner".into(), group_request, engine.shutdown.child_token()),
+        engine.start_workflow(
+            "owner".into(),
+            workflow_ref,
+            "workflow".into(),
+            None,
+            Default::default()
+        ),
+        engine.task_create("owner".into(), task_request)
+    );
+    assert!(task.await.unwrap().unwrap().is_none());
+    for error in [
+        group.unwrap_err().to_string(),
+        workflow.unwrap_err().to_string(),
+        background.unwrap_err().to_string(),
+    ] {
+        assert!(
+            error.contains("EXECUTION_CONFIGURATION_UNAVAILABLE"),
+            "{error}"
+        );
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn restored_created_and_forked_threads_gain_deployment_tools() {
+    use areal_config::SessionCatalog;
+    for catalog in [SessionCatalog::Memory, SessionCatalog::MemoryLazy] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let seed = open(root, "normal");
+        let restored = seed.create("/fixture".into()).await.unwrap();
+        seed.start(&restored.id, vec![Input::text("seed")])
+            .await
+            .unwrap();
+        let source = seed.wait(&restored.id).await.unwrap();
+        seed.shutdown().await;
+        drop(seed);
+        let engine = open_catalog(root, "gated-startup", catalog);
+        let task = engine
+            .prewarm_deployment_mcp(std::env::vars_os().collect(), root.into())
+            .unwrap();
+        wait_for_initialize(root).await;
+        let created = engine.create("/fixture".into()).await.unwrap();
+        let request = serde_json::from_value(json!({
+            "requestId":"fork","sourceThreadId":source.id,
+            "anchor":{"turnId":source.turns[0].id,"boundary":"after"},"workspaceMode":"sharedCurrent"
+        })).unwrap();
+        let fork = engine.fork_thread("owner".into(), request).await.unwrap();
+        fs::write(root.join("gate"), "").unwrap();
+        engine.wait_for_deployment_mcp().await.unwrap();
+        for thread in [restored, created, fork] {
+            if thread.id != source.id {
+                let view = engine.inspect(&thread.id).await.unwrap();
+                assert!(
+                    view["authorizedToolNames"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("mcp__fixture__echo"))
+                );
+            }
+            let request = areal_protocol::desktop::AttachBrowserTools {
+                request_id: format!("attach-{}", thread.id),
+                thread_id: thread.id.clone(),
+                expected_toolset_revision: thread.toolset_revision,
+                bundle_id: areal_protocol::desktop::BROWSER_V1_BUNDLE.into(),
+            };
+            engine
+                .attach_browser_tools("owner".into(), request, Arc::new(Host))
+                .await
+                .unwrap();
+            let cell = engine.cell(&thread.id).await.unwrap();
+            assert!(
+                cell.bindings
+                    .read()
+                    .await
+                    .registry
+                    .get("mcp__fixture__echo")
+                    .is_ok()
+            );
+            let view = engine.inspect(&thread.id).await.unwrap();
+            assert!(
+                view["authorizedToolNames"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("mcp__fixture__echo"))
+            );
+        }
+        engine.shutdown().await;
+        task.await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .shutdown()
+            .await
+            .unwrap();
+    }
 }
