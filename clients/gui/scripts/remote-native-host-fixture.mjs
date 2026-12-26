@@ -464,10 +464,10 @@ export async function nativeHostFixture(
         evidence.binarySha256,
         "fixed binary remained unchanged",
       );
-      // Host 退出后再恢复临时目录的写权限，供测试运行器删除只读的内置技能。
+      // Host 退出后再恢复整个夹具的写权限，供运行器删除只读的内置技能和插件缓存。
       if (caseRoot == null) {
         phase = "fixture-permissions";
-        await makeFixtureDirectoriesWritable(home);
+        await makeFixtureDirectoriesWritable(root);
       }
     } catch (error) {
       evidence.cleanupError = { phase, message: String(error) };

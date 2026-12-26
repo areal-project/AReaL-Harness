@@ -5689,3 +5689,27 @@ async fn setup_r1_targeted_reset_clears_only_damaged_setup() {
 
 #[path = "alias_route_tests.rs"]
 mod alias_route_tests;
+
+#[test]
+fn every_desktop_command_maps_to_its_declared_name() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-host-protocol-v1.json")).unwrap();
+    for name in schema["$defs"]["DesktopCommandParams"]["properties"]["command"]["enum"]
+        .as_array()
+        .unwrap()
+    {
+        let command = serde_json::from_value(name.clone()).unwrap();
+        assert_eq!(name, desktop_command_name(command));
+    }
+}
+
+#[test]
+fn provider_discovery_translation_is_a_supported_probe() {
+    let request = provider_discovery_request(
+        json!({"baseUrl":"https://example.invalid","protocol":"responses","credential":{"kind":"none"}}),
+    );
+    assert!(crate::server::provider_probe::native(&request));
+    assert_eq!(request["operation"], "discover");
+    serde_json::from_value::<areal_protocol::host::WorkbenchProviderCommandParams>(request)
+        .unwrap();
+}

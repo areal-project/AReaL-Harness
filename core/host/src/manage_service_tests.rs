@@ -306,6 +306,16 @@ async fn start_mock_core<F>(
 where
     F: FnMut(&str, &Value) -> Value + 'static,
 {
+    start_mock_core_rpc(host, move |method, params| Ok(handler(method, params))).await
+}
+
+async fn start_mock_core_rpc<F>(
+    host: &Rc<Host>,
+    mut handler: F,
+) -> (tokio::task::JoinHandle<()>, Box<dyn Fn()>)
+where
+    F: FnMut(&str, &Value) -> Result<Value, Value> + 'static,
+{
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let registration = host.slots.borrow()["project"].registration.clone();
     let service = areal_protocol::service::Service {
@@ -349,13 +359,13 @@ where
                 continue;
             }
             let method = call["method"].as_str().unwrap();
-            let result = handler(method, &call["params"]);
+            let mut reply = json!({ "jsonrpc": "2.0", "id": call["id"] });
+            match handler(method, &call["params"]) {
+                Ok(value) => reply["result"] = value,
+                Err(error) => reply["error"] = error,
+            }
             socket
-                .send(Message::Text(
-                    json!({ "jsonrpc": "2.0", "id": call["id"], "result": result })
-                        .to_string()
-                        .into(),
-                ))
+                .send(Message::Text(reply.to_string().into()))
                 .await
                 .unwrap();
         }
@@ -367,6 +377,98 @@ where
         .await
         .unwrap();
     (server, close)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_archive_settles_only_definitive_core_rejections_without_replaying() {
+    use crate::server::native_desktop::gateway;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (host, source, _, workspace) = test_host(&root.path().canonicalize().unwrap());
+            let rejected = uuid::Uuid::new_v4().to_string();
+            let unknown = uuid::Uuid::new_v4().to_string();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let seen = calls.clone();
+            let first = rejected.clone();
+            let (server, close) = start_mock_core_rpc(&host, move |method, params| match method {
+                "initialize" => Ok(json!({})),
+                "areal/capabilities" => Ok(json!({"methodSemantics":{
+                    "areal/plugin/importArchive":{"effect":"mutation","receipt":"management"}
+                }})),
+                "areal/plugin/importArchive" => {
+                    let id = params["requestId"].as_str().unwrap();
+                    seen.borrow_mut().push(id.to_owned());
+                    let kind = if id == first { "rejected" } else { "admitted" };
+                    Err(json!({
+                        "code": -32000, "message": "service is busy",
+                        "data": {"outcome": {"kind": kind}}
+                    }))
+                }
+                other => panic!("unexpected mock core method: {other}"),
+            })
+            .await;
+            let method = "plugins.importArchive";
+            let import = |id: &str, revision: u64| {
+                Box::pin(gateway(
+                    &host,
+                    "desktop",
+                    method,
+                    json!({
+                        "commandId": id, "projectId": "project",
+                        "path": workspace.join("plugin.zip"), "expectedRevision": revision
+                    }),
+                ))
+            };
+            let receipt = |id: &str| {
+                Box::pin(gateway(
+                    &host,
+                    "lookup",
+                    "native.receipt",
+                    json!({"commandId":id}),
+                ))
+            };
+            let expected = json!({"code":"COMMAND_FAILED","message":"service is busy"});
+            let original = import(&rejected, 0).await.unwrap_err();
+            assert_eq!(
+                rejection(&original).as_ref(),
+                Some(&expected),
+                "{original:?}"
+            );
+            let scope = format!(
+                "workbench-{}",
+                areal_local_service::storage::digest(b"local-desktop")
+            );
+            let stored = host
+                .journal
+                .native_receipt(&scope, &rejected)
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored["admissionState"], "rejected");
+            assert_eq!(stored["submissionUnknown"], false);
+            assert_eq!(stored["sourceId"], source);
+            assert_eq!(stored["error"], expected);
+            for result in [receipt(&rejected).await, import(&rejected, 0).await] {
+                assert_eq!(rejection(&result.unwrap_err()).as_ref(), Some(&expected));
+            }
+            assert_eq!(
+                import(&rejected, 1).await.unwrap_err().to_string(),
+                "COMMAND_CONFLICT"
+            );
+
+            assert_eq!(
+                import(&unknown, 0).await.unwrap_err().to_string(),
+                "SUBMISSION_UNKNOWN"
+            );
+            let pending = receipt(&unknown).await.unwrap();
+            assert_eq!(pending["admissionState"], "accepted");
+            assert_eq!(pending["submissionUnknown"], true);
+            assert_eq!(import(&unknown, 0).await.unwrap(), pending);
+            assert_eq!(*calls.borrow(), [rejected, unknown]);
+            close();
+            server.abort();
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1088,4 +1190,50 @@ async fn system_terminal_profile_cache_hits_and_invalidates_on_file_update() {
     std::fs::write(&kitty_conf, "font_family Maple Mono NF CN\n").unwrap();
     let updated = resolve_system_terminal_profile(&home).await;
     assert_eq!(updated.0.as_deref(), Some("Maple Mono NF CN"));
+}
+
+#[test]
+fn native_operation_translations_have_downstream_handlers() {
+    use crate::server::{NATIVE_METHODS, native_desktop::translated_operation};
+    use areal_protocol::host::{LocalDesktopResourceParams, WorkbenchManageCommandParams};
+    let core: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-core-v1.json")).unwrap();
+    let translations = NATIVE_METHODS
+        .iter()
+        .filter_map(|&name| translated_operation(name).map(|op| (name, op)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut covered = 0;
+    for (op, target) in [
+        ("start", "areal/side/start"),
+        ("create", "areal/side/create"),
+        ("send", "areal/turn/start"),
+        ("close", "areal/side/close"),
+        ("list", "areal/conversation/list"),
+        ("context", "areal/side/context/read"),
+        ("recover", "areal/request/read"),
+        ("openOwned", ""),
+        ("closeOwned", ""),
+    ] {
+        assert_eq!(translations[format!("side.{op}").as_str()], op);
+        if !target.is_empty() {
+            assert!(core["requests"][target].is_object(), "{target}");
+        }
+        covered += 1;
+    }
+    let status = translations["resources.status"];
+    serde_json::from_value::<LocalDesktopResourceParams>(json!({"operation":status})).unwrap();
+    assert_eq!(status, "status");
+    let archive = translations["plugins.importArchive"];
+    let (method, fields) = journaled_mutation_spec(archive).unwrap();
+    assert_eq!(method, "areal/plugin/importArchive");
+    assert_eq!(fields, ["path", "expectedRevision"]);
+    assert!(core["requests"][method].is_object());
+    assert!(
+        serde_json::from_value::<WorkbenchManageCommandParams>(json!({
+            "operation":archive, "sourceId":"host", "projectId":"project",
+            "path":"/plugin.zip", "expectedRevision":0,
+        }))
+        .is_err()
+    );
+    assert_eq!(translations.len(), covered + 2, "新增转换必须核对下游入口");
 }

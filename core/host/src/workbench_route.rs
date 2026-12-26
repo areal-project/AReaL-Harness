@@ -164,6 +164,10 @@ impl PreparedExecution {
         }
     }
 }
+fn provider_discovery_request(connection: Value) -> Value {
+    json!({"operation":"discover","connection":connection})
+}
+
 impl Supervisor {
     /// 同一来源的探测与 Core 共用网络快照；配置变化后失效，系统代理随 Host 代际重读。
     pub(super) async fn model_network(
@@ -391,12 +395,7 @@ impl Supervisor {
         source: &str,
         connection: Value,
     ) -> Result<Value> {
-        super::provider_probe::command(
-            host,
-            source,
-            &json!({"operation":"discover","connection":connection}),
-        )
-        .await
+        super::provider_probe::command(host, source, &provider_discovery_request(connection)).await
     }
 
     pub(super) fn environment_credentials(
@@ -470,7 +469,7 @@ impl Supervisor {
     }
 }
 
-fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
+pub(super) fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
     if receipt["method"] == "providers.command"
         && let Some(code) = error["code"].as_str()
         && let Some(known) = super::provider_probe::known_code(code)
@@ -487,7 +486,11 @@ fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error {
             error["message"].as_str().unwrap_or("资源不可用"),
         );
     }
-    if receipt["method"] == "manage.command" && error.get("data").is_none() {
+    if matches!(
+        receipt["method"].as_str(),
+        Some("manage.command" | "plugins.importArchive")
+    ) && error.get("data").is_none()
+    {
         let code = match error["code"].as_str() {
             Some("COMMAND_FAILED") => Some("COMMAND_FAILED"),
             Some("scheduleWorkspaceRequired") => Some("scheduleWorkspaceRequired"),
@@ -553,6 +556,16 @@ pub(super) fn workbench_outcome(
     result
 }
 
+pub(super) fn rejected_outcome(
+    command: &str,
+    method: &str,
+    source: &str,
+    digest: &str,
+    error: Value,
+) -> Value {
+    json!({"commandId":command,"method":method,"sourceId":source,"admissionState":"rejected","submissionUnknown":false,"error":error,"semanticDigest":digest})
+}
+
 pub(super) fn settled_rejection(
     command: &str,
     method: &str,
@@ -570,18 +583,13 @@ pub(super) async fn backend_command(
 ) -> Result<Value> {
     backend_command_for(host, principal, request, "").await
 }
-pub(super) async fn backend_command_for(
-    host: &Rc<Host>,
+
+pub(super) fn command_params(
     principal: &str,
+    method: &str,
     request: &Value,
-    connection: &str,
-) -> Result<Value> {
-    let command = request["commandId"].as_str().context("INVALID_PARAMS")?;
-    let command = uuid::Uuid::parse_str(command)
-        .context("INVALID_PARAMS")?
-        .to_string();
-    let method = request["method"].as_str().context("INVALID_PARAMS")?;
-    let (params, digest_params) = match method {
+) -> Result<(Value, Value)> {
+    Ok(match method {
         "library.command" => {
             let value = serde_json::to_value(
                 serde_json::from_value::<areal_protocol::host::WorkbenchLibraryParams>(
@@ -645,7 +653,21 @@ pub(super) async fn backend_command_for(
             (value.clone(), value)
         }
         _ => bail!("methodNotFound"),
-    };
+    })
+}
+
+pub(super) async fn backend_command_for(
+    host: &Rc<Host>,
+    principal: &str,
+    request: &Value,
+    connection: &str,
+) -> Result<Value> {
+    let command = request["commandId"].as_str().context("INVALID_PARAMS")?;
+    let command = uuid::Uuid::parse_str(command)
+        .context("INVALID_PARAMS")?
+        .to_string();
+    let method = request["method"].as_str().context("INVALID_PARAMS")?;
+    let (params, digest_params) = command_params(principal, method, request)?;
     let window = terminal_owner(host, connection, method, &params)?;
     let digest_params = if let Some(owner) = &window {
         json!([owner.digest_scope(), digest_params])
@@ -827,9 +849,7 @@ pub(super) async fn backend_command_for(
                     .then(|| super::manage_service::rejection(&error))
                     .flatten()
             }) {
-            Some(error) => {
-                json!({"commandId":command,"method":method,"sourceId":source,"admissionState":"rejected","submissionUnknown":false,"error":error,"semanticDigest":digest})
-            }
+            Some(error) => rejected_outcome(&command, method, &source, &digest, error),
             // 执行方明确报出的失败按拒绝结算，不留在待核对列表里。
             None if super::gateway_owner::settled_failure(&error.to_string()) => {
                 let code = error.to_string();
@@ -896,6 +916,35 @@ pub(super) fn desktop_command<'a>(
     desktop_command_negotiated(host, principal, connection, request, false)
 }
 
+fn desktop_command_name(
+    command: areal_protocol::host::DesktopCommandParamsFieldCommand,
+) -> &'static str {
+    use areal_protocol::host::DesktopCommandParamsFieldCommand as Cmd;
+    match command {
+        Cmd::Value1 => "chatgpt",
+        Cmd::Value2 => "cloud",
+        Cmd::Value3 => "cloudSession",
+        Cmd::Value4 => "configure",
+        Cmd::Value5 => "connect",
+        Cmd::Value6 => "continue",
+        Cmd::Value7 => "dismissRecovery",
+        Cmd::Value8 => "editMessage",
+        Cmd::Value9 => "fork",
+        Cmd::Value10 => "manage",
+        Cmd::Value11 => "media",
+        Cmd::Value12 => "prediction",
+        Cmd::Value13 => "prepareCreator",
+        Cmd::Value14 => "projectless",
+        Cmd::Value15 => "queue",
+        Cmd::Value16 => "queueEdit",
+        Cmd::Value17 => "reconcile",
+        Cmd::Value18 => "remoteControl",
+        Cmd::Value19 => "resources",
+        Cmd::Value20 => "side",
+        Cmd::Value21 => "workspace",
+    }
+}
+
 pub(super) fn desktop_command_negotiated<'a>(
     host: &'a Rc<Host>,
     principal: &'a str,
@@ -905,36 +954,13 @@ pub(super) fn desktop_command_negotiated<'a>(
 ) -> futures_util::future::LocalBoxFuture<'a, Result<Value>> {
     // 多领域分发的 future 固定在堆上，避免每个调用方内联保存整棵异步状态。
     Box::pin(async move {
-        use areal_protocol::host::DesktopCommandParamsFieldCommand as Cmd;
         ensure!(request.get("commandId").is_none(), "INVALID_PARAMS");
         let mut params = serde_json::from_value::<areal_protocol::host::DesktopCommandParams>(
             request["params"].clone(),
         )
         .context("INVALID_PARAMS")?;
         host.admission()?;
-        let command = match params.command {
-            Cmd::Value1 => "chatgpt",
-            Cmd::Value2 => "cloud",
-            Cmd::Value3 => "cloudSession",
-            Cmd::Value4 => "configure",
-            Cmd::Value5 => "connect",
-            Cmd::Value6 => "continue",
-            Cmd::Value7 => "dismissRecovery",
-            Cmd::Value8 => "editMessage",
-            Cmd::Value9 => "fork",
-            Cmd::Value10 => "manage",
-            Cmd::Value11 => "media",
-            Cmd::Value12 => "prediction",
-            Cmd::Value13 => "prepareCreator",
-            Cmd::Value14 => "projectless",
-            Cmd::Value15 => "queue",
-            Cmd::Value16 => "queueEdit",
-            Cmd::Value17 => "reconcile",
-            Cmd::Value18 => "remoteControl",
-            Cmd::Value19 => "resources",
-            Cmd::Value20 => "side",
-            Cmd::Value21 => "workspace",
-        };
+        let command = desktop_command_name(params.command);
         host.gateway.workbench.restore_source(host)?;
         let source = host.gateway.workbench.active_source().ok_or_else(|| {
             crate::wire::error(
@@ -992,11 +1018,11 @@ pub(super) fn desktop_command_negotiated<'a>(
             }
             "chatgpt" => host.chatgpt_desktop_command(&source, &params.request).await,
             "manage" => {
-                // 进程只经 manage.read/command 进入窗口授权，不允许通用命令转发。
+                // 进程须核验窗口归属，归档导入须经过原生写入准入。
                 ensure!(
                     !params.request["operation"]
                         .as_str()
-                        .is_some_and(|op| op.starts_with("process")),
+                        .is_some_and(|op| op.starts_with("process") || op == "pluginArchiveImport"),
                     "FORBIDDEN"
                 );
                 host.gateway
@@ -1094,15 +1120,8 @@ pub(super) async fn backend_read(
     backend_read_with_scope(host, principal, request, false, "").await
 }
 
-pub(super) async fn backend_read_with_scope(
-    host: &Rc<Host>,
-    principal: &str,
-    request: &Value,
-    desktop_directory: bool,
-    connection: &str,
-) -> Result<Value> {
-    let method = request["method"].as_str().context("INVALID_PARAMS")?;
-    let mut params = match method {
+pub(super) fn read_params(method: &str, request: &Value) -> Result<Value> {
+    Ok(match method {
         "worktree.read" => serde_json::to_value(
             serde_json::from_value::<areal_protocol::host::WorkbenchWorktreeReadParams>(
                 request["params"].clone(),
@@ -1140,7 +1159,18 @@ pub(super) async fn backend_read_with_scope(
             .context("INVALID_PARAMS")?,
         )?,
         _ => bail!("methodNotFound"),
-    };
+    })
+}
+
+pub(super) async fn backend_read_with_scope(
+    host: &Rc<Host>,
+    principal: &str,
+    request: &Value,
+    desktop_directory: bool,
+    connection: &str,
+) -> Result<Value> {
+    let method = request["method"].as_str().context("INVALID_PARAMS")?;
+    let mut params = read_params(method, request)?;
     host.gateway.workbench.restore_source(host)?;
     ensure!(
         host.gateway.workbench.backend.source.borrow().as_deref() == params["sourceId"].as_str(),

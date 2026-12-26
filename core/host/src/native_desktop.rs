@@ -342,6 +342,53 @@ pub(super) async fn request(
     gateway(host, parent, method, p).await
 }
 
+// 归档路径只接收自原生入口。固定 Core 操作和原请求身份，不透传扩展字段。
+fn archive_request(mut params: Value, generation: &str) -> Result<Value> {
+    params["expectedGeneration"] = json!(generation);
+    let input: areal_protocol::host::NativePluginsImportArchiveParams =
+        serde_json::from_value(params).context("INVALID_PARAMS")?;
+    let id = uuid::Uuid::parse_str(&input.command_id).context("INVALID_PARAMS")?;
+    ensure!(
+        input
+            .operation
+            .as_deref()
+            .is_none_or(|op| op == "pluginArchiveImport")
+            && input
+                .additional_properties
+                .get("requestId")
+                .is_none_or(|v| v == &input.command_id)
+            && !input.project_id.is_empty()
+            && Path::new(&input.path).is_absolute()
+            && !input.path.contains('\0'),
+        "INVALID_PARAMS"
+    );
+    Ok(json!({
+        "commandId": id, "projectId": input.project_id,
+        "path": input.path, "expectedRevision": input.expected_revision,
+    }))
+}
+
+pub(super) fn translated_operation(method: &str) -> Option<&str> {
+    match method {
+        "resources.status" => Some("status"),
+        "plugins.importArchive" => Some("pluginArchiveImport"),
+        _ => method.strip_prefix("side.").filter(|op| {
+            matches!(
+                *op,
+                "start"
+                    | "create"
+                    | "send"
+                    | "close"
+                    | "list"
+                    | "context"
+                    | "recover"
+                    | "openOwned"
+                    | "closeOwned"
+            )
+        }),
+    }
+}
+
 pub(super) async fn gateway(
     host: &Rc<Host>,
     connection: &str,
@@ -394,6 +441,9 @@ pub(super) async fn gateway(
         }
         return Ok(result);
     }
+    if method == "plugins.importArchive" {
+        p = archive_request(p, &host.identity.generation)?;
+    }
     let command = p.as_object_mut().unwrap().remove("commandId");
     if method == "native.receipt" {
         let id = command
@@ -424,30 +474,16 @@ pub(super) async fn gateway(
             p[key] = json!(workbench_route::backend_project_alias(host, &source, id)?);
         }
     }
-    if let Some(op) = method.strip_prefix("side.") {
-        ensure!(
-            matches!(
-                op,
-                "start"
-                    | "create"
-                    | "send"
-                    | "close"
-                    | "list"
-                    | "context"
-                    | "recover"
-                    | "openOwned"
-                    | "closeOwned"
-            ),
-            "INVALID_PARAMS"
-        );
+    let operation = translated_operation(method);
+    if let Some(op) = operation {
+        p["operation"] = json!(op);
+    }
+    if method.starts_with("side.") {
+        let op = operation.context("INVALID_PARAMS")?;
         if matches!(op, "start" | "create" | "send" | "close" | "recover") {
             wire::request_id(p["requestId"].as_str().context("INVALID_PARAMS")?)?;
         }
-        p["operation"] = json!(op);
         return wb.side_owners.command(host, &source, connection, &p).await;
-    }
-    if method == "plugins.importArchive" {
-        p["operation"] = json!("pluginArchiveImport");
     }
     if matches!(
         method,
@@ -460,13 +496,7 @@ pub(super) async fn gateway(
             | "manage.command"
             | "trajectory.read"
             | "trajectory.command"
-            | "plugins.importArchive"
     ) {
-        let method = if method == "plugins.importArchive" {
-            "manage.command"
-        } else {
-            method
-        };
         // 控制连接本身不是窗口，进程必须经已绑定窗口的专用网关。
         ensure!(
             !p["operation"]
@@ -489,9 +519,6 @@ pub(super) async fn gateway(
         raw["commandId"] = command.context("INVALID_PARAMS")?;
         return workbench_route::backend_command_for(host, "local-desktop", &raw, connection).await;
     }
-    if method == "resources.status" {
-        p["operation"] = json!("status");
-    }
     let write = match method {
         "workspace.command" => {
             matches!(
@@ -506,7 +533,7 @@ pub(super) async fn gateway(
             p["operation"].as_str(),
             Some("inspect" | "status" | "builtinSkill" | "hooks" | "skills" | "skillRead")
         ),
-        "worktree.project.add" | "resources.prepareCreator" => true,
+        "worktree.project.add" | "resources.prepareCreator" | "plugins.importArchive" => true,
         "projectless.command" => p["operation"] != "catalog",
         _ => false,
     };
@@ -527,6 +554,9 @@ pub(super) async fn gateway(
             if let Some(code) = original["settledFailure"].as_str() {
                 anyhow::bail!("{code}");
             }
+            if let Some(error) = original.get("error") {
+                return Err(workbench_route::backend_rejection(&original, error));
+            }
             original.as_object_mut().unwrap().remove("semanticDigest");
             return Ok(original);
         }
@@ -535,6 +565,11 @@ pub(super) async fn gateway(
         None
     };
     let outcome: Result<Value> = async { Ok(match method {
+        "plugins.importArchive" => {
+            let result = wb.manage_service.command_rpc(host, &source, id.context("INVALID_PARAMS")?, p).await?;
+            serde_json::from_value::<areal_plugins::PluginDetail>(result.clone()).context("INVALID_RESPONSE")?;
+            result
+        }
         "workspace.command" => wb.workspace_ops.execute(host, &source, &p).await?,
         "resources.command" | "resources.status" => wb.resources.command(host, &source, &p).await?,
         "resources.prepareCreator" => wb.resources.prepare_creator(host, &source, &p).await?,
@@ -559,13 +594,19 @@ pub(super) async fn gateway(
         let result = match outcome {
             Ok(value) => value,
             Err(error) => {
-                let code = error.to_string();
-                if gateway_owner::settled_failure(&code) {
-                    let rejected =
-                        workbench_route::settled_rejection(id, method, &source, &digest, &code);
-                    host.journal
-                        .native_settle_workbench(&scope, id, method, &digest, rejected)?;
-                }
+                let rejected = if method == "plugins.importArchive"
+                    && let Some(reason) = manage_service::rejection(&error)
+                {
+                    workbench_route::rejected_outcome(id, method, &source, &digest, reason)
+                } else {
+                    let code = error.to_string();
+                    if !gateway_owner::settled_failure(&code) {
+                        return Err(error);
+                    }
+                    workbench_route::settled_rejection(id, method, &source, &digest, &code)
+                };
+                host.journal
+                    .native_settle_workbench(&scope, id, method, &digest, rejected)?;
                 return Err(error);
             }
         };
@@ -577,4 +618,27 @@ pub(super) async fn gateway(
         return Ok(settled);
     }
     outcome
+}
+
+#[test]
+fn archive_request_binds_one_identity_and_drops_untrusted_routing_fields() {
+    let id = uuid::Uuid::new_v4();
+    let minimal =
+        json!({"commandId":id, "projectId":"project", "path":"/plugin.zip", "expectedRevision":0});
+    let mut desktop = minimal.clone();
+    desktop["operation"] = json!("pluginArchiveImport");
+    desktop["requestId"] = json!(id);
+    desktop["threadId"] = json!("other");
+    assert_eq!(archive_request(desktop.clone(), "g").unwrap(), minimal);
+    for (key, value) in [
+        ("requestId", json!(uuid::Uuid::new_v4())),
+        ("operation", json!("archive")),
+        ("path", json!("relative.zip")),
+        ("expectedRevision", json!(-1)),
+        ("commandId", json!("bad")),
+    ] {
+        let mut invalid = desktop.clone();
+        invalid[key] = value;
+        assert!(archive_request(invalid, "g").is_err(), "{key}");
+    }
 }
