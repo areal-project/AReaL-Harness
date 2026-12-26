@@ -83,6 +83,84 @@ class HostProtocolSchemaTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, r"remote/turn\.stop: .*x-lane"):
                     GEN.validate_schema(changed)
 
+    def test_loopback_and_native_advertisements_match_schema(self):
+        src = ROOT / "core/host/src"
+        current = self.schema["x-current"]
+        defs = self.schema["$defs"]
+        hello = defs["LoopbackHelloResult"]["properties"]
+
+        def strings(file, name):
+            source = (src / file).read_text()
+            match = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", source, re.S)
+            self.assertIsNotNone(match, f"{file} {name} declaration moved")
+            values = re.findall(r'"([^"]+)"', match[1])
+            self.assertTrue(values, name)
+            self.assertEqual(len(values), len(set(values)), name)
+            return set(values)
+
+        self.assertEqual(
+            strings("server.rs", "NATIVE_METHODS"),
+            {
+                method
+                for method, entry in current["local"]["methods"].items()
+                if entry.get("capability") == "nativeDesktopV2"
+            },
+        )
+        methods = strings("loopback.rs", "METHODS")
+        self.assertFalse(methods - current["loopback"]["methods"].keys())
+        # 可写握手还会按协商结果追加模型目录、浏览器和运行时方法。
+        writes = (
+            strings("loopback.rs", "WRITE_METHODS")
+            | strings("loopback.rs", "BROWSER_WRITES")
+            | strings("gateway/session.rs", "CATALOG_METHODS")
+            | {
+                m
+                for m in methods
+                if m.startswith("browser.runtime.") and m != "browser.runtime.status"
+            }
+        )
+        self.assertEqual(writes, set(hello["writeMethods"]["items"]["enum"]))
+        self.assertFalse(
+            writes - current["loopback"]["methods"].keys() - current["remote"]["methods"].keys()
+        )
+
+        settings = (src / "scoped_surface_settings.rs").read_text()
+        reads = strings("scoped_surface_settings.rs", "READS")
+        scoped = defs["ScopedSettingsReadRequest"]["properties"]["method"]["enum"]
+        self.assertFalse(reads - writes - set(scoped))
+        caps = current["loopback"]["scopedSettings"]
+        page_lists = settings.split("let pages:", 1)[1].split(";", 1)[0]
+        self.assertEqual(set(re.findall(r'"([^"]+)"', page_lists)), set(caps["pages"]))
+        pairs = settings.split("const WRITES:", 1)[1].split("];", 1)[0]
+        operations = re.findall(r'\("([^"]+)", "([^"]+)"\)', pairs)
+        self.assertFalse({method for method, _ in operations} - writes)
+        self.assertEqual(
+            {f"{method}.{op}" for method, op in operations},
+            set(caps["writableOps"]),
+        )
+        self.assertEqual(set(caps["methods"]), reads | {m for m, _ in operations})
+        for method, entry in caps["methods"].items():
+            request = defs[entry["request"].removeprefix("#/$defs/")]
+            self.assertIn(entry["result"].removeprefix("#/$defs/"), defs)
+            declared = request["properties"]["method"]
+            self.assertIn(method, declared.get("enum", [declared.get("const")]))
+
+    def test_gateway_and_loopback_negotiated_capabilities(self):
+        src = ROOT / "core/host/src"
+        extensions = (src / "gateway/browser.rs").read_text().split("const EXTENSIONS:", 1)[1]
+        groups = set(re.findall(r'"(browser\w+V\d+)"', extensions.split("];", 1)[0]))
+        self.assertTrue(groups)
+        for file, name in (
+            ("gateway/session.rs", "RemoteReady"),
+            ("loopback.rs", "LoopbackHelloResult"),
+        ):
+            source = (src / file).read_text().split("#[cfg(test)]\nmod tests", 1)[0]
+            capabilities = set(re.findall(r'"([A-Za-z]+V\d+|gui-[a-z]+-v\d+)"', source))
+            # 仅声明原生父连接资格，不作为协商结果返回。
+            capabilities.discard("browserNativeParentV1")
+            declared = self.schema["$defs"][name]["properties"]["negotiatedCapabilities"]
+            self.assertEqual(capabilities | groups, set(declared["items"]["enum"]), name)
+
     def test_current_inventory_matches_actual_dispatch_and_handshake(self):
         GEN.check_inventory(self.schema, ROOT)
         changed = copy.deepcopy(self.schema)
@@ -249,6 +327,17 @@ for (const transport of ['local','remote','loopback']) {
     validate(entry.request, request, false);
   }
 }
+const scoped = schema['x-current'].loopback.scopedSettings.methods;
+const providerList = { revision: 'r', providerRevision: 'r', defaultModel: null, data: [] };
+validate(scoped['providers.read'].result, providerList);
+validate(scoped['providers.read'].result, { ...providerList, credentialStates: {} }, false);
+validate(schema['x-current'].remote.methods['providers.read'].result, providerList, false);
+const pluginRead = { id: 'p', method: 'plugins.read', params: { sourceId: 'host', projectId: 'p', operation: 'mcp' } };
+validate(scoped['plugins.read'].request, pluginRead);
+validate(schema['x-current'].remote.methods['plugins.read'].request, pluginRead, false);
+const sideClose = schema.$defs.NativeSideCloseRequest.examples[0];
+validate('#/$defs/NativeSideCloseRequest', { ...sideClose, params: { ...sideClose.params, sourceThreadId: 'source' } }, false);
+validate('#/$defs/LoopbackResponse', { version: 1, id: 'q', error: { code: 'CAPACITY_EXCEEDED', message: 'full', method: 'schedules.read', reason: 'queryQueueFull', submissionUnknown: false } });
 const drain = schema.$defs.LocalProjectRuntimeDrainRequest.examples[0].params;
 for (const field of ['requestId','projectId','expectedServiceGeneration','expectedRuntimeEpoch','strategy','timeoutMs']) {
   const missing = {...drain};

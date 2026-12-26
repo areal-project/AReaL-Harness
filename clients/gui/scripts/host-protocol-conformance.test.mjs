@@ -111,6 +111,41 @@ async function localConnection(t, fixture) {
   });
   return { request, send, next, ownerNonce };
 }
+async function loopbackConnection(t, local, expectedGeneration, origin, capabilities, binding) {
+  const ticket = await local.request("web.ticket", {
+    ownerNonce: local.ownerNonce,
+    origin,
+    ...binding,
+    expectedGeneration,
+  });
+  const ws = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });
+  t.after(() => ws.terminate());
+  const messages = on(ws, "message");
+  await once(ws, "open");
+  const rpc = async (method, params) => {
+    const request = { version: 1, id: randomUUID(), method, params };
+    conforms(methodRef("loopback", method, "request"), request);
+    ws.send(JSON.stringify(request));
+    for (;;) {
+      const { value } = await deadline(messages.next());
+      const response = JSON.parse(value[0].toString());
+      if (response.id !== request.id) continue;
+      conforms("#/$defs/LoopbackResponse", response);
+      assert.equal(response.error, undefined);
+      conforms(methodRef("loopback", method, "result"), response.result);
+      return response.result;
+    }
+  };
+  const negotiated = await rpc("hello", {
+    protocolVersions: [1],
+    capabilities,
+    ticket: ticket.ticket,
+    expectedGeneration: ticket.generation,
+  });
+  assert.deepEqual(negotiated.negotiatedCapabilities, capabilities);
+  assert.equal(negotiated.generation, expectedGeneration);
+  return { rpc, messages, negotiated };
+}
 async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   const invite = new URLSearchParams(
     new URL(
@@ -284,6 +319,43 @@ if (!process.env.RC12_TLS_HOME) {
     await runWithIsolatedCA(import.meta.filename);
   });
 } else {
+  test("writable window-bound loopback hello matches the schema for both native origins", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true });
+    const local = await localConnection(t, fixture);
+    const expectedGeneration = fixture.client.generation;
+    const root = join(fixture.evidence.root, "Window Project");
+    await mkdir(root);
+    const { receipt } = await local.request("worktree.project.add", {
+      expectedGeneration,
+      commandId: randomUUID(),
+      root,
+    });
+    for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
+      const binding = {
+        clientInstanceId: randomUUID(),
+        windowEpoch: 1,
+        projectId: receipt.projectId,
+      };
+      const { negotiated } = await loopbackConnection(
+        t,
+        local,
+        expectedGeneration,
+        origin,
+        ["gui-read-v1", "gui-write-v1"],
+        binding,
+      );
+      assert.equal(negotiated.hostId, fixture.client.hostId);
+      assert.ok(negotiated.writeMethods.includes("project.activate"));
+      assert.ok(negotiated.writeMethods.includes("schedules.list"));
+      const settled = await local.request("terminals.settle", {
+        expectedGeneration,
+        ownerNonce: local.ownerNonce,
+        ...binding,
+      });
+      assert.equal(settled.cleanupConfirmed, true);
+    }
+  });
+
   test("actual local Host hello, status, status notification and strict envelope match the schema", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true });
     const local = await localConnection(t, fixture);
@@ -312,35 +384,14 @@ if (!process.env.RC12_TLS_HOME) {
     assert.notDeepEqual(event.params.status, before);
 
     const endpoint = await local.request("web.endpoint");
-    const ticket = await local.request("web.ticket", {
-      ownerNonce: local.ownerNonce,
-      origin: "areal-ui://app",
-      expectedGeneration: endpoint.generation,
-    });
-    const ws = new WebSocket(ticket.websocketUrl, { origin: ticket.origin });
-    t.after(() => ws.terminate());
-    const messages = on(ws, "message");
-    await once(ws, "open");
-    const rpc = async (method, params) => {
-      const request = { version: 1, id: randomUUID(), method, params };
-      conforms(methodRef("loopback", method, "request"), request);
-      ws.send(JSON.stringify(request));
-      for (;;) {
-        const { value } = await deadline(messages.next());
-        const response = JSON.parse(value[0].toString());
-        if (response.id !== request.id) continue;
-        assert.equal(response.error, undefined);
-        conforms(methodRef("loopback", method, "result"), response.result);
-        return response.result;
-      }
-    };
-    const negotiated = await rpc("hello", {
-      protocolVersions: [1],
-      capabilities: ["gui-read-v1"],
-      ticket: ticket.ticket,
-      expectedGeneration: ticket.generation,
-    });
-    assert.deepEqual(negotiated.negotiatedCapabilities, ["gui-read-v1"]);
+    const { rpc, messages, negotiated } = await loopbackConnection(
+      t,
+      local,
+      endpoint.generation,
+      "areal-ui://app",
+      ["gui-read-v1"],
+    );
+    assert.equal(negotiated.writeMethods, undefined);
     const watch = {
       version: 1,
       id: randomUUID(),

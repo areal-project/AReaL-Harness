@@ -621,6 +621,8 @@ A local same-user control connection may request idle rotation with `project.run
 
 Optional `scopedSettingsCapabilities` on scoped Settings hello and view lists pages and writable operations without granting authority. The read-only `browser.provider.effective` projection maps to `browserProviderEffective` with null configuredMode for invalid configuration. Missing `recoveryAction` permits diagnostics only. Native desktop tickets grant no additional Settings writes.
 
+Look up scoped Settings requests and redacted results in `x-current.loopback.scopedSettings.methods`. Requests declared as `ScopedSettingsReadRequest` include `version`. Other requests use the Remote workbench envelope with `version: 1` added on loopback. Ordinary workbench calls retain their full result schemas.
+
 ### Session capabilities and model summaries
 
 Offer `sessionCapabilitiesV1` and `modelsCatalogV1` independently in GUI hello. Use the connection's `negotiatedCapabilities`. Loopback uses the existing `gui-write-v1` project query channel. Remote advertises paging in `readMethods`. Older connections keep their method list, responses and `project.models` budget of 128 KiB for the menu and 4096 bytes of envelope headroom for the full result.
