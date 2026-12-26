@@ -1337,10 +1337,16 @@ async fn final_answer_arbitration_preserves_admitted_steer_stop_and_late_complet
             .unwrap();
         let before = engine.queue(&thread.id).await.unwrap();
         match operation {
-            "steer" => engine
-                .steer(&thread.id, turn_id, vec![Input::text("correction")])
-                .await
-                .unwrap(),
+            "steer" => {
+                let item_id = engine
+                    .steer_with_item_id(&thread.id, turn_id, vec![Input::text("correction")])
+                    .await
+                    .unwrap();
+                let state = cell.state.lock().await;
+                let item = state.thread.turns.last().unwrap().items.last().unwrap();
+                assert!(matches!(item, Item::UserMessage { .. }));
+                assert_eq!(item.id(), item_id);
+            }
             "stop" => engine.interrupt(&thread.id, turn_id).await.unwrap(),
             _ => engine.shutdown.cancel(),
         }

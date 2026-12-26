@@ -58,7 +58,7 @@ This limit bounds JSON encoding output. Earlier full-history hydration and JSON 
 | `thread/resume` | `{threadId,mode?:"bounded",maxBytes?}` |
 | `areal/thread/tools/set` | `{threadId,expectedToolsetRevision,dynamicTools}`; the bound tool host replaces the full list on an idle ordinary Thread |
 | `turn/start` | `{threadId,input}` |
-| `turn/steer` | `{threadId,expectedTurnId,input}` |
+| `turn/steer` | `{threadId,expectedTurnId,input}` → `{turnId,itemId}` |
 | `areal/thread/prediction` | `{threadId,sourceTurnId,operation:"request"|"cancel"}` |
 | `turn/interrupt` | `{threadId,turnId,admissionGuard?}` |
 

@@ -3,6 +3,8 @@ import {
   enqueueDraft,
   failDraftsForCreation,
   forgetPendingDraft,
+  markPipelinedStop,
+  savePendingDraft,
   nextUnknownDraftRequestId,
   popLastWaitingDraft,
   popWaitingDraftById,
@@ -103,6 +105,42 @@ it("atomically replaces an active row on explicit rejection without leaving a gh
   retryDraft("atomic-slot", "first-turn");
   expect(takeDraft("atomic-slot")?.id).toBe("first-turn");
   updateDraft("atomic-slot", "first-turn");
+});
+
+it("keeps Stop bound to the original first send across both recovery stores", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+  });
+  try {
+    const first = {
+      id: "create",
+      creationCommandId: "create",
+      text: "first",
+      files: [],
+      steer: false,
+      context: { comments: [], references: [], skills: [], plugins: [] },
+      status: "unknown" as const,
+    };
+    savePipelinedPendingDraft("new-stop", "r1", first);
+    savePipelinedPendingDraft("new-stop", "r2", { ...first, id: "follow" });
+    expect(markPipelinedStop("new-stop", "create", "r2")).toBe(false);
+    expect(markPipelinedStop("new-stop", "create", "r1")).toBe(true);
+    transferPipelinedPendingDrafts("new-stop", "thread-stop", "create");
+    expect(nextUnknownDraftRequestId("thread-stop")).toBe("r1");
+    expect(recoverPendingDraft("thread-stop", "r1")?.stopOnAcceptance).toBe(true);
+    expect(recoverPendingDraft("thread-stop", "r2")?.stopOnAcceptance).toBeUndefined();
+    savePendingDraft("pending-stop", "r1", { ...first, stopOnAcceptance: true });
+    expect(recoverPendingDraft("pending-stop", "r1")?.stopOnAcceptance).toBe(true);
+  } finally {
+    updateDraft("thread-stop", "create");
+    updateDraft("thread-stop", "follow");
+    updateDraft("pending-stop", "create");
+    forgetPendingDraft("pending-stop");
+    vi.unstubAllGlobals();
+  }
 });
 
 it("persists, transfers, and recovers pipelined unknown drafts across reload and allows queued status without blocking takeDraft", () => {

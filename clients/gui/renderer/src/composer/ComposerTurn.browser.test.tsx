@@ -8,7 +8,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { getPendingMessage } from "../pendingMessage.js";
-import { listPipelinedPendingDrafts } from "./outbox.js";
+import {
+  enqueueDraft,
+  listPipelinedPendingDrafts,
+  savePipelinedPendingDraft,
+  readOutbox,
+  updateDraft,
+} from "./outbox.js";
 import { acceptSnapShot, pinSnapShot } from "../snapshots/drafts.js";
 import type { ComposerProps } from "./types.js";
 import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
@@ -46,6 +52,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       followUp?: string;
       pending?: Data[];
       modelId?: string;
+      items?: Data[];
     } = {},
   ) => {
     const id = options.id ?? "thread";
@@ -60,7 +67,11 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       options: { permissionPreset: "autoReview" },
       permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
     };
-    const thread = { id, staleHistory, turns: [{ id: turnId, status, items: [] }] };
+    const thread = {
+      id,
+      staleHistory,
+      turns: [{ id: turnId, status, items: options.items ?? [] }],
+    };
     const project = {
       id: projectId,
       outcomes: options.outcomes,
@@ -409,7 +420,7 @@ function deferredReceipt() {
   return { resolve, reject, promise };
 }
 
-function mountNewChat() {
+function mountNewChat(openGate?: Promise<object>) {
   const create = deferredReceipt();
   const first = deferredReceipt();
   const skill = { id: "s1", name: "S1", revision: "1", source: "test", description: "" };
@@ -421,7 +432,10 @@ function mountNewChat() {
   const view = mount(read as unknown as Action);
   const { root, projectId, action, render } = view;
   const newKey = "areal-gui:draft:" + projectId + ":new";
-  const onOpen = async () => render("A", "completed", [], false, { configured: true });
+  const onOpen = async () => {
+    if (openGate) await openGate;
+    render("A", "completed", [], false, { configured: true });
+  };
   const project = {
     id: projectId,
     root: "/workspace",
@@ -433,12 +447,12 @@ function mountNewChat() {
   };
   localStorage.setItem(newKey + ":model", "test/model");
   action.mockImplementationOnce(() => first.promise);
-  const open = () =>
+  const open = (outcomes: Data = {}) =>
     flushSync(() =>
       root.render(
         <ApplicationIntlProvider>
           <DraftComposer
-            project={project}
+            project={{ ...project, outcomes }}
             backendReady
             action={action as unknown as Action}
             readAction={read as unknown as Action}
@@ -995,6 +1009,54 @@ test.each(["head", "move", "conflict"])(
     expect(host.textContent).not.toMatch(/队列已暂停|继续队列/);
   },
 );
+
+test("a real steer receipt unlocks selectors only when its untagged user item projects", async () => {
+  const { render, action, input, draftKey, host } = mount();
+  const original = { id: "u-old", type: "userMessage" };
+  const other = { id: "u-other", type: "userMessage" };
+  const options = { configured: true, followUp: "steer" };
+  render("A", "inProgress", [], false, { ...options, items: [original] });
+  action.mockResolvedValueOnce({ threadId: "thread", turnId: "A", messageId: "u-steer" });
+  await userEvent.click(input());
+  await userEvent.keyboard("correction{Enter}");
+  await vi.waitFor(() =>
+    expect(getPendingMessage(draftKey)).toMatchObject({
+      steer: true,
+      accepted: true,
+      turnId: "A",
+      messageId: "u-steer",
+    }),
+  );
+  const model = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!;
+  render("A", "completed", [], false, { ...options, items: [original, other] });
+  expect(model().disabled).toBe(true);
+  render("A", "completed", [], false, {
+    ...options,
+    items: [original, other, { id: "u-steer", type: "userMessage" }],
+  });
+  expect(model().disabled).toBe(false);
+});
+
+test("an idle-degraded steer unlocks only for the new ordinary turn", async () => {
+  const { render, action, input, draftKey, host } = mount();
+  const options = { configured: true, followUp: "steer" };
+  render("A", "inProgress", [], false, options);
+  action.mockResolvedValueOnce({ threadId: "thread", turnId: "B" });
+  await userEvent.click(input());
+  await userEvent.keyboard("correction{Enter}");
+  await vi.waitFor(() => expect(getPendingMessage(draftKey)?.accepted).toBe(true));
+  expect(action).toHaveBeenCalledWith("steer", expect.objectContaining({ expectedTurnId: "A" }));
+  const model = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!;
+  const user = { id: "new", type: "userMessage" };
+  render("A", "completed", [], false, { ...options, items: [user] });
+  expect(model().disabled).toBe(true);
+  render("B", "completed", [], false, { ...options, items: [{ ...user, requestId: "other" }] });
+  expect(model().disabled).toBe(true);
+  render("B", "completed", [], false, { ...options, items: [user] });
+  expect(model().disabled).toBe(false);
+});
 
 test("failed steer leaves the accepted preview and target for the next steer", async () => {
   const { render, action, input, draftKey } = mount();
@@ -1580,6 +1642,55 @@ test("post-dispatch Stop during creation pauses queue, interrupts active turn, p
   );
 });
 
+test("Stop after transfer persists on the created thread while opening and first send are pending", async () => {
+  const opening = deferredReceipt();
+  const { projectId, action, input, newKey, open, create, first, read } = mountNewChat(
+    opening.promise,
+  );
+  const follow = deferredReceipt();
+  action.mockImplementationOnce(() => follow.promise);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("second{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  const [second] = readOutbox(newKey);
+  enqueueDraft(newKey, {
+    ...second,
+    id: "third",
+    text: "third",
+    requestId: undefined,
+    status: "waiting",
+  });
+  const threadId = "stop-after-transfer";
+  const targetKey = `areal-gui:draft:${projectId}:${threadId}`;
+  create.resolve({ threadId });
+  await vi.waitFor(() => expect(listPipelinedPendingDrafts(targetKey)).toHaveLength(2));
+  expect(listPipelinedPendingDrafts(newKey)).toEqual([]);
+  expect(readOutbox(targetKey).find((row) => row.id === "third")?.status).toBe("waiting");
+
+  await userEvent.keyboard("{Escape}");
+  expect(action).toHaveBeenCalledWith(
+    "queueEdit",
+    expect.objectContaining({ threadId, operation: "pause" }),
+  );
+  expect(listPipelinedPendingDrafts(targetKey).map((row) => row.stopOnAcceptance)).toEqual([
+    true,
+    undefined,
+  ]);
+  expect(readOutbox(targetKey).find((row) => row.id === "third")?.status).toBe("failed");
+  first.resolve({ turnId: "first-turn" });
+  follow.resolve({ queued: true, queueItemId: "second-item" });
+  opening.resolve({});
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "stop",
+      expect.objectContaining({ threadId, turnId: "first-turn" }),
+    ),
+  );
+});
+
 test("pinned expectedTurnId degrades steer to queue across T1->T2 and keeps local queued row until server projects queueItemId", async () => {
   const { host, render, action, input } = mount();
   render("T1", "inProgress", [], false, { followUp: "steer" });
@@ -1830,6 +1941,284 @@ test("late goalCreate completion on unmounted Thread A never clears active Threa
   expect(composerDraftStorage.getItem(threadBKey)).toBe("keep-thread-b-draft");
 });
 
+function holdSnapshotMove() {
+  let releaseTx!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseTx = resolve;
+  });
+  const origTransaction = IDBDatabase.prototype.transaction;
+  const txSpy = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...args: Parameters<IDBDatabase["transaction"]>
+  ) {
+    const tx = origTransaction.apply(this, args);
+    const origSetter = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "oncomplete")?.set;
+    Object.defineProperty(tx, "oncomplete", {
+      configurable: true,
+      set(fn: ((ev: Event) => unknown) | null) {
+        origSetter?.call(tx, (ev: Event) => {
+          void held.then(() => fn?.call(tx, ev));
+        });
+      },
+    });
+    return tx;
+  });
+  const release = () => {
+    txSpy.mockRestore();
+    releaseTx();
+  };
+  onTestFinished(release);
+  return { release, entered: () => vi.waitFor(() => expect(txSpy).toHaveBeenCalled()) };
+}
+
+test.each(["accepted", "failed", "manual failure"])(
+  "reloaded creation preserves both undispatched drafts on %s",
+  async (mode) => {
+    const { newKey, draftKey, projectId, open, input, action, read } = mountNewChat();
+    const requestId = crypto.randomUUID();
+    const nextKey = newKey + ":next:" + requestId;
+    localStorage.setItem(
+      newKey + ":pending-create-request",
+      JSON.stringify({ requestId, projectId }),
+    );
+    composerDraftStorage.setItem(newKey, "sent-1");
+    composerDraftStorage.setItem(nextKey, "unsent-2");
+    const accepted = mode === "accepted";
+    const outcomes = {
+      [requestId]: {
+        accepted,
+        status: accepted ? "completed" : "failed",
+        threadId: accepted ? "thread" : undefined,
+        operation: {
+          requestId,
+          method: "areal/thread/start",
+          target: accepted ? { kind: "thread", threadId: "thread" } : { kind: "project" },
+        },
+      },
+    };
+    if (mode === "manual failure") {
+      read.mockImplementation(async (name) => (name === "reconcile" ? { outcomes } : { data: [] }));
+      open();
+      await page.getByRole("button", { name: "检查操作状态", exact: true }).click();
+      expect(read).toHaveBeenCalledWith("reconcile", { requestId, projectId });
+    } else open(outcomes);
+    await vi.waitFor(() =>
+      expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull(),
+    );
+    expect(composerDraftStorage.getItem(accepted ? draftKey : newKey)).toBe("sent-1\n\nunsent-2");
+    expect(composerDraftStorage.getItem(nextKey)).toBeNull();
+    expect(input().textContent).toContain("sent-1");
+    expect(input().textContent).toContain("unsent-2");
+    expect(action).not.toHaveBeenCalled();
+  },
+);
+
+test("reloaded creation stages only the next draft after both receipts settle", async () => {
+  const { newKey, draftKey, open, render, input, action } = mountNewChat();
+  const creation = crypto.randomUUID();
+  const requestId = crypto.randomUUID();
+  const nextKey = newKey + ":next:" + creation;
+  localStorage.setItem(newKey + ":pending-create-request", JSON.stringify({ requestId: creation }));
+  composerDraftStorage.setItem(newKey, "sent-1");
+  composerDraftStorage.setItem(nextKey, "unsent-3");
+  savePipelinedPendingDraft(newKey, requestId, {
+    id: creation,
+    creationCommandId: creation,
+    text: "sent-1",
+    files: [],
+    status: "unknown",
+    steer: false,
+    context: { skills: [], plugins: [], references: [], comments: [] },
+  });
+  open({
+    [creation]: {
+      accepted: true,
+      status: "completed",
+      threadId: "thread",
+      operation: {
+        requestId: creation,
+        method: "areal/thread/start",
+        target: { kind: "thread", threadId: "thread" },
+      },
+    },
+  });
+  await vi.waitFor(() => expect(listPipelinedPendingDrafts(draftKey)).toHaveLength(1));
+  render("A", "completed", [], false, {
+    configured: true,
+    outcomes: {
+      [requestId]: acceptedFirstTurn(requestId),
+    },
+  });
+  await vi.waitFor(() => expect(listPipelinedPendingDrafts(draftKey)).toHaveLength(0));
+  expect(composerDraftStorage.getItem(draftKey)).toBe("unsent-3");
+  expect(input().textContent).toBe("unsent-3");
+  expect(composerDraftStorage.getItem(nextKey)).toBeNull();
+  expect(action).not.toHaveBeenCalled();
+});
+
+function acceptedFirstTurn(requestId: string) {
+  return {
+    accepted: true,
+    admissionState: "accepted",
+    status: "completed",
+    threadId: "thread",
+    turnId: "A",
+    operation: { requestId, method: "turn/start", target: { kind: "thread", threadId: "thread" } },
+  };
+}
+
+test("Stop during snapshot handoff cancels an undispatched first send", async () => {
+  const { action, newKey, input, open, read, create } = mountNewChat();
+  await pinSnapShot(crypto.randomUUID(), newKey);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("unsent-3");
+  const { release, entered } = holdSnapshotMove();
+  create.resolve({ threadId: "thread" });
+  await entered();
+  await userEvent.keyboard("{Escape}");
+  release();
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull(),
+  );
+  await vi.waitFor(() => expect(getPendingMessage(newKey)).toBeUndefined());
+  expect(action).not.toHaveBeenCalled();
+  expect(input().textContent).toContain("sent-1");
+  expect(input().textContent).toContain("unsent-3");
+});
+
+test("Stop during goal snapshot handoff preserves the draft without creating a goal", async () => {
+  const { action, newKey, draftKey, input, open, read, create, first } = mountNewChat();
+  localStorage.setItem(newKey + ":goal", "true");
+  await pinSnapShot(crypto.randomUUID(), newKey);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("objective{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  const { release, entered } = holdSnapshotMove();
+  create.resolve({ threadId: "thread" });
+  await entered();
+  await userEvent.keyboard("{Escape}");
+  release();
+  first.resolve({ revision: 0 });
+  await vi.waitFor(() =>
+    expect(localStorage.getItem(newKey + ":pending-create-request")).toBeNull(),
+  );
+  expect(action).not.toHaveBeenCalled();
+  expect(composerDraftStorage.getItem(draftKey)).toBeNull();
+  expect(input().textContent).toBe("objective");
+});
+
+test("removing an attachment during snapshot handoff does not restore it in the new thread", async () => {
+  const { host, action, newKey, draftKey, input, open, read, create, first } = mountNewChat();
+  await pinSnapShot(crypto.randomUUID(), newKey);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("first{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.upload(
+    host.querySelector<HTMLInputElement>('input[type="file"]')!,
+    new File(["x"], "remove.txt", { type: "text/plain" }),
+  );
+  await vi.waitFor(() => expect(attachmentDrafts.get(newKey)).toHaveLength(1));
+  const { release, entered } = holdSnapshotMove();
+  create.resolve({ threadId: "thread" });
+  await entered();
+  await page.getByRole("button", { name: "移除附件 remove.txt" }).click();
+  await vi.waitFor(() => expect(attachmentDrafts.get(newKey)).toHaveLength(0));
+  release();
+  first.resolve({ turnId: "A" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith("send", expect.anything()));
+  expect(attachmentDrafts.get(draftKey) ?? []).toHaveLength(0);
+  expect(host.querySelector('[data-testid="composer-attachment"]')).toBeNull();
+});
+
+test("reloading a stopped UNKNOWN first send interrupts only its accepted turn", async () => {
+  const { action, input, open, read, create, first, render, draftKey, root } = mountNewChat();
+  action.mockResolvedValue({ queued: true, queueItemId: "q2" });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("sent-2{Enter}");
+  const requestId = action.mock.calls[0][1].requestId as string;
+  await userEvent.keyboard("{Escape}");
+  first.reject(Object.assign(new Error("lost"), { submissionUnknown: true, requestId }));
+  create.resolve({ threadId: "thread" });
+  await vi.waitFor(() => expect(localStorage.getItem(draftKey + ":pending")).toBe(requestId));
+  flushSync(() => root.render(null));
+  for (const row of readOutbox(draftKey)) updateDraft(draftKey, row.id);
+  render("B", "inProgress", [], false, {
+    configured: true,
+    outcomes: { [requestId]: acceptedFirstTurn(requestId) },
+  });
+  await vi.waitFor(() => expect(localStorage.getItem(draftKey + ":pending")).toBeNull());
+  expect(action.mock.calls.filter(([name]) => name === "stop")).toEqual([
+    ["stop", expect.objectContaining({ threadId: "thread", turnId: "A" })],
+  ]);
+});
+
+test("creation Stop interrupts only the original turn after command.read resolves UNKNOWN and keeps unsent text", async () => {
+  const { action, input, open, read, create, first, render, draftKey } = mountNewChat();
+  action.mockResolvedValue({ queued: true, queueItemId: "q2" });
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("sent-2{Enter}unsent-3");
+  const requestId = action.mock.calls[0][1].requestId as string;
+  await userEvent.keyboard("{Escape}");
+  first.reject(Object.assign(new Error("lost"), { submissionUnknown: true, requestId }));
+  read.mockImplementation(async (name, params) => {
+    if (name !== "reconcile" || params.requestId !== requestId) return { data: [] };
+    const outcomes = { [requestId]: acceptedFirstTurn(requestId) };
+    render("A", "inProgress", [], false, { configured: true, outcomes });
+    return { outcomes };
+  });
+  create.resolve({ threadId: "thread" });
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "queueEdit",
+      expect.objectContaining({ threadId: "thread", operation: "pause" }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith("reconcile", expect.objectContaining({ requestId })),
+  );
+  await vi.waitFor(() => expect(listPipelinedPendingDrafts(draftKey)).toHaveLength(0));
+  expect
+    .soft(action)
+    .toHaveBeenCalledWith("stop", expect.objectContaining({ threadId: "thread", turnId: "A" }));
+  expect.soft(action.mock.calls.filter(([name]) => name === "stop")).toHaveLength(1);
+  expect.soft(composerDraftStorage.getItem(draftKey)).toBe("unsent-3");
+  expect(input().textContent).toBe("unsent-3");
+});
+
+test("editing a waiting row during snapshot handoff keeps its latest text and the stashed draft", async () => {
+  const { host, newKey, draftKey, input, open, read, create, first, action } = mountNewChat();
+  await pinSnapShot(crypto.randomUUID(), newKey);
+  attachmentDrafts.set(newKey, [{ kind: "pasted-text", text: "first-file" }]);
+  open();
+  await userEvent.click(input());
+  await userEvent.keyboard("sent-1{Enter}");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+  await userEvent.keyboard("edit-2{Enter}unsent-3");
+  await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-label="编辑 edit-2"]')!);
+  await vi.waitFor(() => expect(input().textContent).toBe("edit-2"));
+  const { release, entered } = holdSnapshotMove();
+  create.resolve({ threadId: "thread" });
+  await entered();
+  await userEvent.keyboard("{End}-more");
+  release();
+  first.resolve({ turnId: "A" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+  expect(composerDraftStorage.getItem(draftKey)).toBe("edit-2-more\n\nunsent-3");
+  expect(input().textContent).toContain("edit-2-more");
+  expect(input().textContent).toContain("unsent-3");
+});
+
 test("IndexedDB snapshot move await preserves edits typed during await and never resurrects submitted follow-up text", async () => {
   // 场景 A：await moveSnapShotDraft 期间继续输入，手打内容必须保留在目标线程草稿中，绝不被旧快照覆盖。
   {
@@ -1842,42 +2231,17 @@ test("IndexedDB snapshot move await preserves edits typed during await and never
     await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
     await userEvent.keyboard("typed-before");
 
-    let releaseTx!: () => void;
-    const origTransaction = IDBDatabase.prototype.transaction;
-    const txSpy = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
-      this: IDBDatabase,
-      ...args: Parameters<IDBDatabase["transaction"]>
-    ) {
-      const tx = origTransaction.apply(this, args);
-      const held = new Promise<void>((resolve) => {
-        releaseTx = resolve;
-      });
-      const origSetter = Object.getOwnPropertyDescriptor(
-        IDBTransaction.prototype,
-        "oncomplete",
-      )?.set;
-      Object.defineProperty(tx, "oncomplete", {
-        configurable: true,
-        set(fn: ((ev: Event) => unknown) | null) {
-          origSetter?.call(tx, (ev: Event) => {
-            void held.then(() => fn?.call(tx, ev));
-          });
-        },
-      });
-      return tx;
-    });
-    onTestFinished(() => txSpy.mockRestore());
+    const { release, entered } = holdSnapshotMove();
 
     create.resolve({ threadId: "idb-race-thread" });
-    await vi.waitFor(() => expect(releaseTx).toBeTypeOf("function"));
+    await entered();
     await userEvent.keyboard("-during-idb");
-    releaseTx();
+    release();
     first.resolve({ turnId: "T1" });
     const targetKey = `areal-gui:draft:${projectId}:idb-race-thread`;
     await vi.waitFor(() =>
       expect(composerDraftStorage.getItem(targetKey)).toBe("typed-before-during-idb"),
     );
-    txSpy.mockRestore();
   }
 
   // 场景 B：await moveSnapShotDraft 期间直接回车追发，已提交文本绝不能被复活回填为目标线程草稿。
@@ -1891,41 +2255,16 @@ test("IndexedDB snapshot move await preserves edits typed during await and never
     await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
     await userEvent.keyboard("follow-submitted-during-idb");
 
-    let releaseTx!: () => void;
-    const origTransaction = IDBDatabase.prototype.transaction;
-    const txSpy = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
-      this: IDBDatabase,
-      ...args: Parameters<IDBDatabase["transaction"]>
-    ) {
-      const tx = origTransaction.apply(this, args);
-      const held = new Promise<void>((resolve) => {
-        releaseTx = resolve;
-      });
-      const origSetter = Object.getOwnPropertyDescriptor(
-        IDBTransaction.prototype,
-        "oncomplete",
-      )?.set;
-      Object.defineProperty(tx, "oncomplete", {
-        configurable: true,
-        set(fn: ((ev: Event) => unknown) | null) {
-          origSetter?.call(tx, (ev: Event) => {
-            void held.then(() => fn?.call(tx, ev));
-          });
-        },
-      });
-      return tx;
-    });
-    onTestFinished(() => txSpy.mockRestore());
+    const { release, entered } = holdSnapshotMove();
 
     create.resolve({ threadId: "idb-submit-race-thread" });
-    await vi.waitFor(() => expect(releaseTx).toBeTypeOf("function"));
+    await entered();
     await userEvent.keyboard("{Enter}");
-    releaseTx();
+    release();
     first.resolve({ turnId: "T1" });
     const targetKey = `areal-gui:draft:${projectId}:idb-submit-race-thread`;
     await vi.waitFor(() => expect(first.promise).resolves.toBeTruthy());
     expect(composerDraftStorage.getItem(targetKey)).toBeNull();
-    txSpy.mockRestore();
   }
 });
 

@@ -2651,11 +2651,14 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         assert!(turn.request["params"]["input"].to_string().contains("quoted-message"));
         assert!(turn.request["params"]["input"].to_string().contains("mcp-message"));
         assert_eq!(text, "Adjust");
-        turn.reply(json!({"turnId":"turn"}));
+        turn.reply(json!({"turnId":"turn","itemId":"steered-item"}));
         let (session, result) = steering.await.unwrap();
-        assert_eq!(result.unwrap()["admissionState"], "accepted");
+        let result = result.unwrap();
+        assert_eq!(result["admissionState"], "accepted");
+        assert_eq!(result["turnId"], "turn");
+        assert_eq!(result["receipt"]["messageId"], "steered-item");
         let (session, repeated) = Fixture::dispatch(session, steer.clone()).await.unwrap();
-        assert_eq!(repeated.unwrap()["admissionState"], "accepted");
+        assert_eq!(repeated.unwrap(), result);
         let creation_id = uuid::Uuid::new_v4().to_string();
         let mut create = f.request("session.create", json!({"requestId":creation_id,"parameters":{"reasoningEffort":"high","serviceTier":"fast"},"options":{"permissionPreset":"ask"},"model":{"providerId":"provider","modelId":"model"},"worktree":{"mode":"source"}}), Some(&creation_id));
         create["context"] = steer["context"].clone();

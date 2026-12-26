@@ -506,7 +506,10 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         acceptPendingMessage(key, {
           commandId: sent.commandId ?? sendRequestId,
           operationId: sent.operationId,
+          // 引导只能注入锁定轮次。回执返回另一轮次时，空闲降级已启动普通首条消息。
+          steer: steer && (!sent.turnId || sent.turnId === turnId || !!sent.messageId),
           turnId: sent.turnId ?? turnId,
+          messageId: sent.messageId,
           queueItemId: sent.queueItemId,
         });
     } catch (e) {

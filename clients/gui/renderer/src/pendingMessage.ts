@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { recordItems } from "./data-shapes.js";
 import type { MessageId } from "./i18n/messages.js";
 
 // 本地输入预览保留到回执与历史投影交接完成；草稿和 Core 回执仍由原提交链路管理。
@@ -43,6 +44,7 @@ type Turns = readonly {
     id: string;
     type?: string;
     originalType?: string;
+    content?: readonly unknown[];
     requestId?: string;
     commandId?: string;
   }[];
@@ -64,80 +66,43 @@ export function userMessageIds(turns: Turns | undefined) {
 export function pendingMessageProjected(turns: Turns | undefined, message: PendingMessage) {
   if (message.cancel) return false;
   const list = turns ?? [];
-  const hasNewUserMessage = (turn: Turns[number]) =>
-    turnUserMessageIds(turn).some((id) => !message.previousUserIds.includes(id));
-
-  if (message.messageId) {
-    return list.some((turn) => turnUserMessageIds(turn).includes(message.messageId!));
-  }
-
-  const hasCommandIdentity = Boolean(message.operationId || message.commandId);
-  if (hasCommandIdentity) {
-    const matchesCommand = (record: { requestId?: string; commandId?: string }) =>
-      Boolean(
-        (message.operationId &&
-          (record.requestId === message.operationId || record.commandId === message.operationId)) ||
-        (message.commandId &&
-          (record.commandId === message.commandId || record.requestId === message.commandId)),
-      );
-
-    // 1. 用户消息项本身带精确 commandId/requestId
-    if (
-      list.some((turn) =>
-        (turn.items ?? []).some(
-          (item) =>
-            isUserMessageItem(item) &&
-            !message.previousUserIds.includes(item.id) &&
-            matchesCommand(item),
-        ),
-      )
-    ) {
-      return true;
-    }
-
-    // 2. 轮次本身带精确 commandId/requestId（steer 与原轮次共享 turn，不按轮次 ID 兜底）
-    if (!message.steer) {
-      const byCommand = list.find(matchesCommand);
-      if (byCommand) {
-        return hasNewUserMessage(byCommand);
-      }
-
-      // 3. 若已绑定 turnId，仅允许在对应轮次且轮次身份不冲突时出现新用户消息成立
-      if (message.turnId) {
-        const byTurn = list.find((turn) => turn.id === message.turnId);
-        if (!byTurn) return false;
-        const turnIdentity = byTurn.commandId ?? byTurn.requestId;
-        if (turnIdentity && !matchesCommand(byTurn)) {
-          return false;
-        }
-        return hasNewUserMessage(byTurn);
-      }
-
-      // 4. 快照先于回执到达（尚无 turnId）且轮次未携带 commandId/requestId 时，
-      // 仅在无身份冲突的未标记轮次出现无身份冲突的新用户消息时接管，避免双气泡跳动；
-      // 带失配 requestId/commandId 的轮次或用户消息项仍严格拒绝。
-      return list.some((turn) => {
-        const turnIdentity = turn.commandId ?? turn.requestId;
-        if (turnIdentity) return false;
-        return (turn.items ?? []).some((item) => {
-          if (!isUserMessageItem(item) || message.previousUserIds.includes(item.id)) return false;
-          const itemIdentity = item.commandId ?? item.requestId;
-          return !itemIdentity || matchesCommand(item);
-        });
-      });
-    }
-
+  const matchesCommand = (record: { requestId?: string; commandId?: string }) =>
+    [message.commandId, message.operationId].some(
+      (id) => id && (record.requestId === id || record.commandId === id),
+    );
+  return list.some((turn) => {
+    if (message.turnId && turn.id !== message.turnId) return false;
+    return (turn.items ?? []).some((item) => {
+      if (!isUserMessageItem(item) || message.previousUserIds.includes(item.id)) return false;
+      if (message.messageId) return item.id === message.messageId;
+      if (item.requestId || item.commandId) return matchesCommand(item);
+      // 引导追加在已有轮次内，轮次身份只能证明普通首条消息。
+      if (message.steer || item !== turn.items?.find(isUserMessageItem)) return false;
+      if (turn.commandId || turn.requestId) return matchesCommand(turn);
+      return Boolean(message.turnId);
+    });
+  });
+}
+// 快照早于回执时，只在显示层折叠相同的纯文本气泡。不得据此释放预览或解除发送状态。
+export function duplicatesPendingText(turns: Turns | undefined, message: PendingMessage) {
+  if (message.accepted || message.cancel || message.steer || message.files.length || !message.text)
     return false;
-  }
-
-  if (message.turnId) {
-    const byTurn = list.find((turn) => turn.id === message.turnId);
-    return byTurn ? hasNewUserMessage(byTurn) : false;
-  }
-
-  return userMessageIds(list).some((id) => !message.previousUserIds.includes(id));
+  const turn = turns?.at(-1);
+  if (!turn || turn.requestId || turn.commandId) return false;
+  const item = turn.items?.find(isUserMessageItem);
+  const part = recordItems(item?.content)[0];
+  return (
+    !!item &&
+    !item.commandId &&
+    !item.requestId &&
+    !message.previousUserIds.includes(item.id) &&
+    item.content?.length === 1 &&
+    part?.type === "text" &&
+    part.text === message.text
+  );
 }
 export type PendingMessageReceipt = {
+  steer?: boolean;
   commandId?: string;
   operationId?: string;
   turnId?: string;

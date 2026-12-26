@@ -284,6 +284,10 @@ export async function submitMessage(
       sent && typeof sent === "object" && "turnId" in sent && typeof sent.turnId === "string"
         ? sent.turnId
         : undefined,
+    messageId:
+      sent && typeof sent === "object" && "messageId" in sent && typeof sent.messageId === "string"
+        ? sent.messageId
+        : undefined,
     commandId:
       sent && typeof sent === "object" && "commandId" in sent && typeof sent.commandId === "string"
         ? sent.commandId

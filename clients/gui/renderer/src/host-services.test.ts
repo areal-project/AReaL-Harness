@@ -3753,7 +3753,9 @@ describe("Host renderer read authority", () => {
               target: { threadId: "thread" },
               threadId: "thread",
               turnId: "turn",
-              nativeRequestId: commandId,
+              ...(method === "session.control"
+                ? { receipt: { messageId: "u-steer" } }
+                : { nativeRequestId: commandId }),
             };
           },
         },
@@ -3851,7 +3853,11 @@ describe("Host renderer read authority", () => {
     });
     expect(writes.at(-1)?.params).not.toHaveProperty("enqueue");
     expect(writes.at(-1)?.params).not.toHaveProperty("expectedTurnId");
-    await call(services, "steer", message);
+    expect(await call(services, "steer", message)).toEqual({
+      threadId: "thread",
+      turnId: "turn",
+      messageId: "u-steer",
+    });
     expect(writes.at(-1)).toMatchObject({
       method: "session.control",
       params: {

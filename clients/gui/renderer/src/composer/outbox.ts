@@ -17,6 +17,7 @@ export type OutgoingDraft = {
   context: ReturnType<typeof captureMessageContext>;
   status: "waiting" | "active" | "queued" | "failed" | "unknown";
   requestId?: string;
+  stopOnAcceptance?: boolean;
   queueItemId?: string;
   creationCommandId?: string;
   reason?: string;
@@ -135,6 +136,7 @@ export function retryDraft(key: string, id: string) {
         ...item,
         status: "waiting",
         requestId: undefined,
+        stopOnAcceptance: undefined,
         queueItemId: undefined,
         reason: undefined,
       },
@@ -203,6 +205,7 @@ type PersistedDraftRecord = {
   expectedTurnId?: string;
   steerTargetDraftId?: string;
   creationCommandId?: string;
+  stopOnAcceptance?: boolean;
   context: ReturnType<typeof captureMessageContext>;
 };
 
@@ -215,6 +218,7 @@ function isPersistedDraftRecord(saved: unknown): saved is PersistedDraftRecord {
     typeof record.id === "string" &&
     typeof record.text === "string" &&
     typeof record.steer === "boolean" &&
+    (record.stopOnAcceptance === undefined || typeof record.stopOnAcceptance === "boolean") &&
     Boolean(context) &&
     ["skills", "plugins", "references", "comments"].every((field) =>
       Array.isArray(context?.[field]),
@@ -242,20 +246,39 @@ export function listPipelinedPendingDrafts(key: string): PersistedDraftRecord[] 
   }
 }
 
-export function savePipelinedPendingDraft(key: string, requestId: string, job: OutgoingDraft) {
-  const existing = listPipelinedPendingDrafts(key).filter(
-    (item) => item.requestId !== requestId && item.id !== job.id,
+// 停止时只修改首发的恢复记录，保留同批追发的核对顺序。
+export function markPipelinedStop(key: string, creationCommandId: string, requestId: string) {
+  const records = listPipelinedPendingDrafts(key);
+  const first = records.find(
+    (row) =>
+      row.creationCommandId === creationCommandId &&
+      row.id === creationCommandId &&
+      row.requestId === requestId,
   );
-  const record: PersistedDraftRecord = {
+  if (!first) return false;
+  first.stopOnAcceptance = true;
+  return composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify(records));
+}
+
+function persistedDraft(requestId: string, job: OutgoingDraft): PersistedDraftRecord {
+  return {
     requestId,
     id: job.id,
     text: job.text,
     steer: job.steer,
+    ...(job.stopOnAcceptance ? { stopOnAcceptance: true } : {}),
     ...(job.expectedTurnId ? { expectedTurnId: job.expectedTurnId } : {}),
     ...(job.steerTargetDraftId ? { steerTargetDraftId: job.steerTargetDraftId } : {}),
     ...(job.creationCommandId ? { creationCommandId: job.creationCommandId } : {}),
     context: job.context,
   };
+}
+
+export function savePipelinedPendingDraft(key: string, requestId: string, job: OutgoingDraft) {
+  const existing = listPipelinedPendingDrafts(key).filter(
+    (item) => item.requestId !== requestId && item.id !== job.id,
+  );
+  const record = persistedDraft(requestId, job);
   if (
     !composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify([...existing, record]))
   )
@@ -315,23 +338,9 @@ export function nextUnknownDraftRequestId(key: string): string | null {
 // 提交身份与待核对的内容分开保存，新输入永不复用这个键。文件沿用草稿的重新附加规则。
 export function savePendingDraft(key: string, requestId: string, job: OutgoingDraft) {
   const storageKey = key + ":pending-outbox";
-  const { files, id, text, steer, expectedTurnId, steerTargetDraftId, context } = job;
-  if (
-    !composerDraftStorage.setItem(
-      storageKey,
-      JSON.stringify({
-        requestId,
-        id,
-        text,
-        steer,
-        ...(expectedTurnId ? { expectedTurnId } : {}),
-        ...(steerTargetDraftId ? { steerTargetDraftId } : {}),
-        context,
-      }),
-    )
-  )
+  if (!composerDraftStorage.setItem(storageKey, JSON.stringify(persistedDraft(requestId, job))))
     throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
-  attachmentDrafts.set(storageKey, files);
+  attachmentDrafts.set(storageKey, job.files);
 }
 export function forgetPendingDraft(key: string, requestId?: string) {
   const storageKey = key + ":pending-outbox";

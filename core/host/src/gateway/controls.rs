@@ -822,6 +822,14 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
             record["turnId"] = json!(turn_id);
             record["receipt"] = json!({"turnId":turn_id,"degradedToQueue":true});
         }
+    } else if record["method"] == "turn/steer" {
+        record["turnId"] = result["turnId"].clone();
+        if let Some(item_id) = result["itemId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 128)
+        {
+            record["receipt"] = json!({"messageId":item_id});
+        }
     } else if record["method"] == "areal/queue/steer"
         && params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
     {

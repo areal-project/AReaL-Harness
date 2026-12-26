@@ -2111,6 +2111,11 @@ export function createHostReadServices(
                   ? { operationId: result.operationId }
                   : {}),
                 ...(turnId && !isQueued ? { turnId } : {}),
+                ...(!isQueued &&
+                object(result.receipt) &&
+                typeof result.receipt.messageId === "string"
+                  ? { messageId: result.receipt.messageId }
+                  : {}),
                 ...(isQueued ? { queued: true, ...(queueItemId ? { queueItemId } : {}) } : {}),
               },
             };
