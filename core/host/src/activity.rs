@@ -33,13 +33,21 @@ pub(crate) async fn observe(
             .join("inputs.json");
         if areal_local_service::inventory::tracked(home)? {
             let inv = areal_local_service::inventory::load(home)?;
-            inv.verify_registration(&json!(registration))?;
-            ensure!(
-                !registration.workspace.try_exists()?
-                    || storage::read_optional::<Value>(&launch_inputs)?.is_none()
-                    || crate::launch::preparation_only(home, registration)?,
-                "previous activation has no service record"
-            );
+            inv.verify_registration(&json!(registration))
+                .context("previous activation has no service record")?;
+            if let Some(inputs) = storage::read_optional::<crate::LaunchInputs>(&launch_inputs)
+                .context("previous activation has no service record")?
+            {
+                crate::launch::validate(&inputs, registration)
+                    .context("previous activation has no service record")?;
+                // 切换重写的输入明确记录了新数据目录，尚未启动的服务没有描述文件。
+                ensure!(
+                    inputs.options.data_dir.as_ref() == Some(&registration.data_dir)
+                        || crate::launch::preparation_only(home, registration)?
+                        || !registration.workspace.try_exists()?,
+                    "previous activation has no service record"
+                );
+            }
             let _service = existing_lock(&registration.data_dir.join("service.lock"))?
                 .context("missing service lock")?;
             let _owner = existing_lock(&registration.data_dir.join("owner.lock"))?

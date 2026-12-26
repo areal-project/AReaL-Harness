@@ -505,3 +505,102 @@ async fn idle_install_forced_exit_requires_original_pid_and_fences() -> Result<(
     assert_eq!(result["stopped"], true);
     Ok(())
 }
+
+#[tokio::test]
+async fn post_cutover_wait_reports_only_a_live_bootstrap_as_starting() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let lock = crate::service_run::acquire_host_lock(&home, false)
+        .await?
+        .unwrap();
+    let request = || Request {
+        command: Command::Ensure {
+            attach_only: true,
+            automatic: false,
+        },
+        timeout: Duration::from_millis(100),
+        ..status(None)
+    };
+    let waiting = execute(&home, request()).await;
+    assert_eq!(waiting["code"], "HOST_STARTING", "{waiting}");
+    drop(lock);
+    let crashed = execute(&home, request()).await;
+    assert_eq!(
+        crashed["code"], "credentialHostRestartRequired",
+        "{crashed}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_cutover_stale_binding_does_not_hide_startup() -> Result<()> {
+    use std::{os::unix::fs::PermissionsExt, rc::Rc};
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let dir = home.join("host");
+    storage::private_dir(&dir)?;
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    let socket = storage::control_socket(&dir)?;
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let identity = crate::HostIdentity {
+        version: VERSION,
+        host_id: Uuid::new_v4().to_string(),
+        generation: Uuid::new_v4().to_string(),
+        socket_path: socket.clone(),
+        auth_file: dir.join("auth.json"),
+        pid: std::process::id(),
+        executable_version: env!("CARGO_PKG_VERSION").into(),
+        executable_digest: None,
+    };
+    storage::write(&identity.auth_file, &"fixture")?;
+    storage::write(&dir.join("host.json"), &identity)?;
+    let binding = dir.join("auth-binding.json");
+    storage::write(
+        &binding,
+        &crate::auth_binding::Binding::new(&identity, &lock, "fixture")?,
+    )?;
+    drop(listener);
+    drop(lock);
+    assert_eq!(
+        tokio::net::UnixStream::connect(&socket)
+            .await
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::ConnectionRefused
+    );
+    let entered = Rc::new(tokio::sync::Notify::new());
+    let startup = crate::server::BEFORE_CUTOVER.scope(
+        entered.clone(),
+        crate::server::run_local_mode(
+            crate::RunOptions {
+                home: home.clone(),
+                bin_dir: root.path().into(),
+            },
+            false,
+            false,
+        ),
+    );
+    tokio::pin!(startup);
+    tokio::select! {
+        result = &mut startup => panic!("startup exited before cutover: {:?}", result.err()),
+        () = entered.notified() => (),
+    }
+    assert!(!crate::launch_available(&home).await?);
+    let waiting = execute(
+        &home,
+        Request {
+            command: Command::Ensure {
+                attach_only: true,
+                automatic: false,
+            },
+            timeout: Duration::from_millis(100),
+            ..status(None)
+        },
+    )
+    .await;
+    ensure!(waiting["code"] == "HOST_STARTING", "{waiting}");
+    assert!(!binding.try_exists()?);
+    assert!(socket.try_exists()?);
+    Ok(())
+}

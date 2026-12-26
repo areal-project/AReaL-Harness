@@ -1126,3 +1126,48 @@ fn startup_repairs_valid_header_corruption_before_planning() -> Result<()> {
     startup(&f.home)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn post_cutover_migrated_launch_is_idle_only_with_matching_inputs_and_free_locks()
+-> Result<()> {
+    let f = Fixture::new()?;
+    f.run()?;
+    let projects = routes(&f.home)?;
+    let r = &projects[&f.r.project_id].1;
+    manifest::initialize(
+        &f.home,
+        &projects
+            .values()
+            .map(|(_, new)| (json!(new), true))
+            .collect::<Vec<_>>(),
+    )?;
+    let registry = storage::registry(&f.home, &service(&r.data_dir))?;
+    assert!(registry.join("start.lock").is_file());
+    assert!(!registry.join("service.json").try_exists()?);
+    let owner = areal_protocol::service::Owner::Host {
+        host_id: Uuid::new_v4().to_string(),
+        generation: Uuid::new_v4().to_string(),
+    };
+    let observe = || crate::activity::observe(&f.home, r, &owner, false, None);
+    let path = f
+        .home
+        .join("host/launch")
+        .join(storage::digest(r.project_id.as_bytes()))
+        .join("inputs.json");
+    let inputs: crate::LaunchInputs = storage::read(&path)?;
+    let mut wrong = inputs.clone();
+    wrong.options.data_dir = Some(f.r.data_dir);
+    storage::write(&path, &wrong)?;
+    assert_eq!(
+        crate::activity::failure_reason(&observe().await.unwrap_err()),
+        "unregisteredLaunchInputs"
+    );
+    storage::write(&path, &inputs)?;
+    let lock = storage::open_private(&r.data_dir.join("owner.lock"), false)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    assert!(observe().await.is_err());
+    drop(lock);
+    assert!(crate::activity::idle_allowed(&observe().await?));
+    assert!(!registry.join("service.json").try_exists()?);
+    Ok(())
+}

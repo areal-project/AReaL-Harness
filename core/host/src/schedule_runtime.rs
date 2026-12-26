@@ -931,6 +931,50 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn post_cutover_schedule_requires_deleted_workspace_dead_pids_and_free_locks()
+    -> Result<()> {
+        use fs2::FileExt;
+        let dir = tempfile::tempdir()?;
+        let host = fixture(dir.path());
+        let r = host.registrations().remove(0);
+        storage::private_dir(&r.data_dir)?;
+        storage::write(
+            &host.home.join("host/cutover-v2.json"),
+            &json!({"version":2,"phase":"committed"}),
+        )?;
+        let id = Host::service_id(&r);
+        let registry = storage::registry(&host.home, &id)?;
+        storage::private_dir(&registry)?;
+        let generation = Uuid::new_v4();
+        storage::private_dir(&registry.join(generation.to_string()))?;
+        let path = registry.join("service.json");
+        let mut service = json!({"protocolVersion":1,"serviceId":id,"generation":generation,"workspace":r.workspace,"dataDir":r.data_dir,"configFingerprint":"test","endpoint":"","webUrl":"","authFile":registry.join("auth.json"),"logFile":registry.join("log"),"hostPid":i32::MAX,"corePid":i32::MAX,"state":"ready"});
+        storage::write(&path, &service)?;
+        let import = async || -> Result<Option<String>> {
+            host.import_schedules(std::slice::from_ref(&r))?;
+            Ok(host
+                .project_status(&r.project_id)
+                .await
+                .schedule_activation_error)
+        };
+        let blocked = Some("scheduleShutdownUnconfirmed".to_owned());
+        assert_eq!(import().await?, blocked);
+        std::fs::remove_dir(&r.workspace)?;
+        let lock = storage::open_private(&r.data_dir.join("service.lock"), false)?;
+        lock.try_lock_exclusive()?;
+        assert_eq!(import().await?, blocked);
+        drop(lock);
+        service["corePid"] = json!(std::process::id());
+        storage::write(&path, &service)?;
+        assert_eq!(import().await?, blocked);
+        service["corePid"] = json!(i32::MAX);
+        storage::write(&path, &service)?;
+        assert_eq!(import().await?, None);
+        assert_eq!(storage::read::<Value>(&path)?, service);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn schedule_cutover_locked_once() -> Result<()> {
         use fs2::FileExt;
         let dir = tempfile::tempdir()?;

@@ -22,6 +22,16 @@ pub(super) fn execution(db: &rusqlite::Connection, r: &ProjectRegistration) -> R
         .unwrap_or(live))
 }
 
+fn verify_import_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
+    areal_local_service::retirement::verify_cutover_registry(
+        dir,
+        &Host::service_id(r),
+        &r.data_dir,
+        &r.workspace,
+    )
+    .context("unconfirmed schedule shutdown")
+}
+
 fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
     areal_local_service::retirement::verify_registry(
         dir,
@@ -177,7 +187,7 @@ impl Host {
                 storage::check_lock_identity(&f, &path)?;
                 locks.push((path, f));
             }
-            verify_source(&dir, r)?;
+            verify_import_source(&dir, r)?;
             if data.join("desktop/task-mode.json").try_exists()? {
                 // 过渡：到 0.2.0 删，已切换的源不再访问旧账本。
                 areal_engine::export_legacy_schedules_readonly(data, &r.workspace)?
@@ -240,7 +250,7 @@ impl Host {
             storage::check_lock_identity(f, p)?;
         }
         if !locks.is_empty() {
-            verify_source(&storage::registry(&self.home, &Host::service_id(r))?, r)?;
+            verify_import_source(&storage::registry(&self.home, &Host::service_id(r))?, r)?;
         }
         tx.execute("UPDATE migration_sources SET imported_tasks=?,imported_runs=?,quarantined_tasks=?,cutover_completed=1 WHERE source_key=?",params![tasks,i64::try_from(runs)?,bad,source])?;
         commit(tx)

@@ -314,6 +314,8 @@ struct Slot {
     active_overrides: BTreeMap<String, String>,
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
+    // 只在本代、当前登记内解除历史停机对子项目的准入阻塞，原回执仍为 UNKNOWN。
+    retired_stop_targets: BTreeSet<String>,
     probe_failures: u8,
     /// 去重连续相同的活动观察失败日志，避免轮询刷屏；恢复成功或状态变化时重置。
     last_activity_unavailable: Option<(&'static str, &'static str)>,
@@ -390,6 +392,7 @@ impl Slot {
             active_overrides: BTreeMap::new(),
             live_ensure: None,
             live_idle_stop: None,
+            retired_stop_targets: BTreeSet::new(),
             probe_failures: 0,
             last_activity_unavailable: None,
             #[cfg(test)]
@@ -675,6 +678,11 @@ pub(crate) fn prepare_stop_pointer(
     Ok(())
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static BEFORE_CUTOVER: Rc<Notify>;
+}
+
 async fn run_local_mode_inner(
     options: RunOptions,
     managed: bool,
@@ -703,16 +711,24 @@ async fn run_local_mode_inner(
     };
     lifecycle_v2::check_home(&home, &lock).context("inventoryUnverifiable")?;
     let lock = Arc::new(lock);
+    let directory = home.join("host");
+    storage::private_dir(&directory)?;
+    let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
+    discovery_guard.prepare_cutover().await?;
     let mut healed_this_boot = lifecycle_v2::recovery::starting(&home)?;
+    #[cfg(test)]
+    if BEFORE_CUTOVER
+        .try_with(|entered| entered.notify_one())
+        .is_ok()
+    {
+        std::future::pending::<()>().await;
+    }
     healed_this_boot.schedules = crate::workbench_cutover::activate(&home, &lock)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = transition.is_some();
     if !controlled {
         crate::staged_runtime::activate(&home, managed, &lock)?;
     }
-    let directory = home.join("host");
-    storage::private_dir(&directory)?;
-    let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
     // 托管重启不能代替用户确认停机。损坏的指针可能仍对应未确认的已完成操作。
     storage::private_dir(&directory.join("operations"))?;
     let Some(delay) = crate::service_run::ServiceRun::prepare(
@@ -4259,6 +4275,9 @@ impl Host {
                     {
                         continue;
                     }
+                    if self.remapped_stop_retired(&record, target)? {
+                        continue;
+                    }
                     if allow_superseded
                         && self
                             .stop_target_superseded(
@@ -4429,12 +4448,37 @@ impl Host {
         project_id: &str,
         current: &str,
     ) -> Result<()> {
+        self.reconcile_pending_under_gates(project_id, current, false)
+            .await
+    }
+
+    pub(super) async fn reconcile_pending_under_gates(
+        &self,
+        project_id: &str,
+        current: &str,
+        all_locked: bool,
+    ) -> Result<()> {
         for (path, mut record) in self.pending_operations(project_id)? {
-            if record.settled()
-                || record.receipt["requestId"] == current
-                || record.receipt["projectId"] != project_id
-                || record.receipt["projects"].is_array()
-            {
+            if record.settled() || record.receipt["requestId"] == current {
+                continue;
+            }
+            if let Some(targets) = record.receipt["projects"].as_array() {
+                for target in targets {
+                    if self.related_target(project_id, target)
+                        && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+                    {
+                        // 证据不全时保留阻塞，交给 check_pending 返回原请求编号。
+                        let _ = self.retire_remapped_stop(
+                            (!all_locked).then_some(project_id),
+                            current,
+                            &record,
+                            target,
+                        );
+                    }
+                }
+                continue;
+            }
+            if record.receipt["projectId"] != project_id {
                 continue;
             }
             if record.receipt["method"] == "project.runtimeDrain" {
