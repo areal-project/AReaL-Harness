@@ -1,69 +1,24 @@
 //! 同 UID 和进程绑定的原生父连接。控制令牌和 ownerNonce 始终留在 Rust。
 use std::sync::{Arc, Mutex, mpsc};
 pub(crate) mod lifecycle;
-use areal_protocol::local::{
-    BindingProof, control_socket_path, hello_matches, paths_match, peer_matches,
-};
-use serde::Deserialize;
+use areal_client_transport::uds_blocking;
+use areal_protocol::local::hello_matches;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    env,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
-        net::UnixStream,
-    },
-    path::{Path, PathBuf},
+    os::unix::net::UnixStream,
+    path::PathBuf,
     time::Duration,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn private(meta: &fs::Metadata) -> bool {
-    meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
-}
-fn read(path: &Path) -> Result<Value> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let meta = file.metadata()?;
-    if !private(&meta) || !meta.is_file() {
-        return Err("unsafe descriptor".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(65537).read_to_end(&mut bytes)?;
-    if bytes.len() > 65536 {
-        return Err("oversize descriptor".into());
-    }
-    Ok(serde_json::from_slice(&bytes)?)
-}
 fn field<'a>(obj: &'a Value, k: &str) -> Result<&'a str> {
     obj[k]
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "missing field".into())
-}
-fn boot_uuid() -> Result<String> {
-    let mut bytes = [0u8; 64];
-    let mut len = bytes.len();
-    if unsafe {
-        libc::sysctlbyname(
-            c"kern.bootsessionuuid".as_ptr(),
-            bytes.as_mut_ptr().cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    } != 0
-    {
-        return Err("boot identity unavailable".into());
-    }
-    Ok(std::str::from_utf8(&bytes[..len])?
-        .trim_end_matches('\0')
-        .to_ascii_lowercase())
 }
 
 fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
@@ -71,83 +26,9 @@ fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
         .or_else(|| env::var_os("AREAL_HARNESS_HOME"))
         .map(PathBuf::from)
         .unwrap_or(env::home_dir().ok_or("home")?.join(".areal"));
-    if !home.is_absolute() {
-        return Err("home".into());
-    }
-    for dir in [&home, &home.join("host")] {
-        let meta = fs::symlink_metadata(dir)?;
-        if !meta.is_dir() || !private(&meta) {
-            return Err("unsafe directory".into());
-        }
-    }
-    let dir = home.canonicalize()?.join("host");
-    let binding = read(&dir.join("auth-binding.json"))?;
-    let desc = &binding["identity"];
-    let lock = fs::symlink_metadata(home.join("host.lock"))?;
-    let token = read(&dir.join("auth.json"))?;
-    let user = unsafe { libc::geteuid() };
-    let proof = BindingProof::deserialize(&binding).map_err(|_| "invalid binding")?;
-    let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-    if !lock.is_file()
-        || !private(&lock)
-        || !proof.owner_matches(user, (lock.dev(), lock.ino()))
-        || !proof.credentials_match(
-            &boot_uuid()?,
-            &digest(token.as_str().ok_or("auth")?.as_bytes()),
-        )
-    {
-        return Err("invalid binding".into());
-    }
-    let path = control_socket_path(&dir, user, digest);
-    let parent = path.parent().ok_or("socket directory")?;
-    if parent != dir {
-        let fallback = fs::symlink_metadata(parent)?;
-        if !fallback.is_dir() || !private(&fallback) {
-            return Err("unsafe socket directory".into());
-        }
-    }
-    let meta = fs::symlink_metadata(&path)?;
-    if desc["version"] != 1
-        || !paths_match(
-            &dir,
-            &path,
-            Path::new(field(desc, "socketPath")?),
-            Path::new(field(desc, "authFile")?),
-        )
-        || !private(&meta)
-        || !meta.file_type().is_socket()
-    {
-        return Err("invalid socket".into());
-    }
-    let stream = UnixStream::connect(path)?;
-    let (mut uid, mut gid) = (0, 0);
-    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
-        return Err("peer".into());
-    }
-    let mut pid: libc::pid_t = 0;
-    let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
-    if unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_LOCAL,
-            libc::LOCAL_PEERPID,
-            (&mut pid as *mut libc::pid_t).cast(),
-            &mut len,
-        )
-    } != 0
-        || !peer_matches(
-            user,
-            u32::deserialize(&desc["pid"]).map_err(|_| "invalid Host peer")?,
-            uid,
-            Some(pid),
-        )
-    {
-        return Err("invalid Host peer".into());
-    }
-    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    Ok((BufReader::new(stream), desc.clone(), token))
+    uds_blocking::connect(&home)
 }
+
 fn control_frame(io: &mut impl BufRead) -> Result<Value> {
     let mut line = String::new();
     io.take(16 << 20).read_line(&mut line)?;

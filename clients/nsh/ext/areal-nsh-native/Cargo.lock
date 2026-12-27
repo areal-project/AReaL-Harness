@@ -75,6 +75,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "areal-client-transport"
+version = "0.1.39"
+dependencies = [
+ "areal-protocol",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "areal-mode-a"
 version = "0.1.0"
 dependencies = [
@@ -86,6 +97,7 @@ name = "areal-nsh-native"
 version = "0.1.0"
 dependencies = [
  "areal-client-core",
+ "areal-client-transport",
  "areal-mode-a",
  "areal-protocol",
  "base64 0.22.1",

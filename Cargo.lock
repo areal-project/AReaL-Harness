@@ -222,7 +222,11 @@ name = "areal-client-transport"
 version = "0.1.39"
 dependencies = [
  "areal-protocol",
+ "libc",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "tokio",
 ]
 
