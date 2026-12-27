@@ -1,6 +1,7 @@
 """在独立仓库验证共享选检、完整失败收集和输入漂移。"""
 
 from contextlib import redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
@@ -1049,6 +1050,172 @@ class ChangedChecks(unittest.TestCase):
         )
         self.assertEqual(report["progress"]["failed"], ["gui-manifest-fast"])
         self.assertIn("core-cache-contracts", report["progress"]["passed"])
+
+    def test_push_selects_bundle_budget_for_gui_renderer_diffs_only(self):
+        gui_cases = (
+            ["clients/gui/renderer/src/Sidebar.tsx"],
+            ["clients/gui/packages/ui-web/src/components/button/button.tsx"],
+            ["clients/gui/bundle-budget.json"],
+            ["clients/gui/scripts/bundle-budget.mjs"],
+            ["clients/gui/scripts/bundle-analysis.mjs"],
+            ["clients/gui/pnpm-lock.yaml"],
+            ["schemas/provider-config/index.ts"],
+            ["design/tokens/tokens.json"],
+            ["clients/gui/renderer/src/Composer.tsx", "core/host/src/lib.rs"],
+            [
+                "clients/gui/packages/browser-data/acceptance/PLAN.md",
+                "clients/gui/renderer/src/Sidebar.tsx",
+            ],
+        )
+        for paths in gui_cases:
+            with self.subTest(gui_paths=paths):
+                selected = self.push(paths)
+                self.assertEqual(
+                    selected["portable:bundle"]["command"],
+                    ["node", "clients/gui/scripts/bundle-budget.mjs", "--check"],
+                )
+                self.assertTrue(
+                    {"portable:desktop", "portable:ui", "portable:renderer", "portable:bundle"}
+                    <= selected.keys()
+                )
+                ids = list(selected)
+                self.assertLess(ids.index("portable:renderer"), ids.index("portable:bundle"))
+
+        non_gui_cases = (
+            ["core/engine/src/lib.rs"],
+            ["core/host/src/server.rs"],
+            ["clients/cli/src/main.rs"],
+            ["docs/features.md"],
+            ["scripts/check-changed.py"],
+            ["services/remote-relay/src/server.mjs"],
+            ["core/engine/tests/http_model.rs"],
+            ["core/host/tests/fixture.rs"],
+            ["clients/cli/tests/host_lifecycle.rs"],
+            ["clients/gui/packages/browser-data/acceptance/PLAN.md"],
+            ["clients/gui/packages/browser-automation/README.md"],
+            ["clients/nsh/features/side/sideController.ts"],
+            ["clients/nsh/ext/areal-nsh-native/src/auth.rs"],
+        )
+        for paths in non_gui_cases:
+            with self.subTest(non_gui_paths=paths):
+                selected = self.push(paths)
+                self.assertFalse({"portable:bundle", "portable:renderer"} & selected.keys())
+
+        renamed = self.plan(["scripts/other.py"])
+        renamed["safetyPaths"] = ["scripts/other.py", "clients/gui/renderer/src/Removed.tsx"]
+        renamed_ids = {i["id"] for i in checks.select_checks(renamed, "push", {})}
+        self.assertIn("portable:bundle", renamed_ids)
+        self.assertTrue({"portable:bundle", "portable:renderer"} <= checks.GUI_CHECKS)
+        for name in ("portable:bundle", "portable:renderer"):
+            self.assertTrue(checks.check_input(name, "clients/gui/renderer/src/App.tsx", None))
+            self.assertFalse(checks.check_input(name, "core/host/src/lib.rs", None))
+
+    def test_push_catches_over_budget_renderer_and_gates_receipt_reuse(self):
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        (self.root / ".gitignore").write_text("target/\n__pycache__/\nclients/gui/renderer/dist/\n")
+        for name in checks.PUSH_SCRIPTS:
+            if name != "Makefile":
+                path = self.root / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text("fixture\n")
+        (self.gui / "scripts/bundle-budget.mjs").write_text(
+            (ROOT / "clients/gui/scripts/bundle-budget.mjs").read_text()
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "push fixture base")
+        base = self.git("rev-parse", "HEAD").strip()
+
+        src = self.gui / "renderer/src/Sidebar.tsx"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("export const Sidebar = () => null;\n")
+        budget_file = self.gui / "bundle-budget.json"
+
+        def write_budget(cap):
+            payload = {
+                "schemaVersion": 1,
+                "totalJsBytes": cap,
+                "entries": {"index.html": cap},
+                "lazyChunks": {},
+                "forbiddenInitialModules": [],
+            }
+            budget_file.write_text(json.dumps(payload) + "\n")
+
+        write_budget(10)
+        self.git("add", "clients/gui/renderer/src/Sidebar.tsx", "clients/gui/bundle-budget.json")
+        self.git("commit", "-qm", "over-budget renderer change")
+        head = self.git("rev-parse", "HEAD").strip()
+        dist = self.gui / "renderer/dist"
+        (dist / "assets").mkdir(parents=True, exist_ok=True)
+        js = b'console.log("over-budget-payload");\n'
+        (dist / "assets/index.js").write_bytes(js)
+        (dist / "index.html").write_text('<script type="module" src="/assets/index.js"></script>\n')
+        sha = hashlib.sha256(js).hexdigest()
+        analysis = {
+            "schemaVersion": 1,
+            "chunks": {
+                "assets/index.js": {"name": "index", "sha256": sha, "imports": [], "modules": []}
+            },
+        }
+        (dist / "bundle-analysis.json").write_text(json.dumps(analysis) + "\n")
+
+        def run_push(rev):
+            source = {
+                "baseRevision": base,
+                "sourceRevision": rev,
+                "headRevision": rev,
+                "inputHash": checks.input_key(self.root, base),
+            }
+            plan = checks.ci_scope.build_plan(
+                ["clients/gui/renderer/src/Sidebar.tsx"], source, self.manifest, root=self.root
+            )
+            by_id = {item["id"]: item for item in plan["items"]}
+            noop = [sys.executable, "-c", "pass"]
+            plan["items"] = [
+                dict(by_id["portable:renderer"], command=noop, dependsOn=[], requires=[]),
+                dict(by_id["portable:bundle"], requires=[]),
+            ]
+            with (
+                patch.object(checks, "ROOT", self.root),
+                patch.object(checks.ci_scope, "repository_plan", return_value=plan),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = checks.main(["--base", base, "--phase", "push"])
+            latest = sorted((self.root / "target/ci/changed").glob("*/report.json"))[-1]
+            return code, json.loads(latest.read_text())
+
+        code, report = run_push(head)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["progress"]["failed"], ["portable:bundle"])
+        self.assertIn("portable:renderer", report["progress"]["passed"])
+        tree = self.git("rev-parse", "HEAD^{tree}").strip()
+        self.assertFalse((self.root / ".git/areal-verified-push" / (tree + ".json")).exists())
+
+        write_budget(1000)
+        self.git("add", "clients/gui/bundle-budget.json")
+        self.git("commit", "-qm", "within-budget renderer change")
+        head = self.git("rev-parse", "HEAD").strip()
+        code, passed_report = run_push(head)
+        self.assertEqual(code, 0)
+        self.assertIn("portable:bundle", passed_report["progress"]["passed"])
+
+        src_ref = {"baseRevision": base, "sourceRevision": head, "headRevision": head}
+        full_plan = checks.ci_scope.build_plan(
+            ["clients/gui/bundle-budget.json", "clients/gui/renderer/src/Sidebar.tsx"],
+            src_ref,
+            self.manifest,
+            root=self.root,
+        )
+        checks.prepare_push(self.root, full_plan)
+        required = {item["id"] for item in checks.select_checks(full_plan, "push", {})}
+        self.assertIn("portable:bundle", required)
+        identity = checks.push_identity(self.root, full_plan)
+        receipt = checks.receipt_path(self.root, identity["tree_sha"])
+        checks.save_push_receipt(receipt, identity, base, required)
+        self.assertEqual(
+            checks.verified_push(self.root, head, base), (receipt.resolve(), base, len(required))
+        )
+        checks.save_push_receipt(receipt, identity, base, required - {"portable:bundle"})
+        self.assertIsNone(checks.verified_push(self.root, head, base))
 
     def push(self, paths):
         plan = self.plan(paths)
