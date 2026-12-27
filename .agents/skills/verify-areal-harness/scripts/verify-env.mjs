@@ -102,6 +102,14 @@ async function readJsonOptional(filePath) {
   }
 }
 
+async function readHostIdentity(serviceHome) {
+  const binding = await readJsonOptional(join(serviceHome, "host/auth-binding.json"));
+  if (binding?.identity?.hostId && binding?.identity?.generation) {
+    return binding.identity;
+  }
+  return readJsonOptional(join(serviceHome, "host/host.json"));
+}
+
 async function unlockTree(dir) {
   await chmod(dir, 0o700).catch(() => {});
   for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -111,7 +119,7 @@ async function unlockTree(dir) {
   }
 }
 
-function buildIsolatedEnv(scratch, coreBin, configPath, { liveApiKeyEnvName = null } = {}) {
+export function buildIsolatedEnv(scratch, coreBin, configPath, { liveApiKeyEnvName = null } = {}) {
   const env = { ...process.env };
   // 清除可能从宿主环境泄露的 AReaL 变量，确保完全隔离。
   for (const key of Object.keys(env)) {
@@ -122,6 +130,7 @@ function buildIsolatedEnv(scratch, coreBin, configPath, { liveApiKeyEnvName = nu
   if (liveApiKeyEnvName && process.env[liveApiKeyEnvName]?.trim()) {
     env[liveApiKeyEnvName] = process.env[liveApiKeyEnvName];
   }
+  const registry = join(scratch, "registry");
   const noProxy = [env.NO_PROXY, env.no_proxy, "127.0.0.1", "localhost"].filter(Boolean).join(",");
   return {
     ...env,
@@ -134,9 +143,10 @@ function buildIsolatedEnv(scratch, coreBin, configPath, { liveApiKeyEnvName = nu
     AREAL_CORE_BIN: coreBin,
     AREAL_CORE_HOME: join(scratch, "core"),
     AREAL_CORE_USER_HOME: join(scratch, "home"),
-    AREAL_HARNESS_HOME: join(scratch, "runtime"),
+    AREAL_HARNESS_HOME: registry,
     AREAL_HARNESS_CONFIG: configPath,
-    AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
+    AREAL_HARNESS_SERVICE_HOME: registry,
+    AREAL_CORE_CONFIG_HOME: registry,
     AREAL_CORE_CONFIG: configPath,
     AREAL_GUI_USER_DATA: join(scratch, "electron"),
   };
@@ -410,58 +420,39 @@ async function runInternalModelServer(metaFile, logFile, extraModelsCsv) {
   process.on("SIGINT", shutdown);
 }
 
-async function runInternalGuiSourceServer(metaFile, errorFile, configJson) {
+async function runInternalNativeParentServer(metaFile, errorFile, configJson) {
   try {
     const cfg = JSON.parse(configJson);
     const require = createRequire(join(GUI_ROOT, "app/package.json"));
-    const { GuiSourceSession } = require("@areal/client/desktop-source");
-    for (const dir of [
-      cfg.hostHome,
-      cfg.harnessHome,
-      cfg.source.profile,
-      cfg.source.coreHome,
-      cfg.source.legacyServiceHome,
-    ]) {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-    }
-    const session = new GuiSourceSession({
-      binary: cfg.binary,
-      home: cfg.hostHome,
-      source: cfg.source,
-      singletonHeld: true,
+    const { HostClient } = require("@areal/client/node");
+    await mkdir(cfg.hostHome, { recursive: true, mode: 0o700 });
+    const client = new HostClient({ nativeDesktop: true });
+    await client.connect(cfg.hostHome);
+    const expectedGeneration = client.generation;
+    const { sourceId } = await client.request("host.shellSettings.read", {
+      expectedGeneration,
     });
-    await session.publish();
-    const launch = await session.prepareNative(
-      {
-        binary: cfg.binary,
-        home: session.source.coreHome,
-        guiProfile: session.source.profile,
-        hostHome: cfg.hostHome,
-        harnessHome: session.source.legacyServiceHome,
-        userHome: cfg.userHome,
-        configHome: cfg.userHome,
-        config: cfg.config,
-        desktopConfig: join(GUI_ROOT, "packages/workbench/assets/desktop-profile.json"),
-        defaultProfile: { id: "areal-standard", revision: "v2" },
-      },
-      process.env,
+    if (!sourceId) throw new Error("Failed to read Host V2 native workbench sourceId");
+    const { names, configurationError } = await client.request("host.sessionEnv.names", {
+      expectedGeneration,
+    });
+    const credentials = Object.fromEntries(
+      names.filter((name) => process.env[name]).map((name) => [name, process.env[name]]),
     );
-    session.client.desktopCoreEvent = () => {};
-    const { attachmentId } = await session.client.request("desktop.core.subscribe", {
-      sourceId: session.sourceId,
-      options: launch.options,
-      environmentCredentials: launch.environmentCredentials,
-    });
-    if (!attachmentId) throw new Error("Failed to subscribe headless Web workbench source");
+    if (!configurationError) {
+      await client.request("host.sessionEnv.replace", {
+        expectedGeneration,
+        credentials,
+      });
+    }
     await writeFile(
       metaFile,
       JSON.stringify(
         {
           pid: process.pid,
-          sourceId: session.sourceId,
-          attachmentId,
-          hostId: session.client.hostId,
-          generation: session.client.generation,
+          sourceId,
+          hostId: client.hostId,
+          generation: client.generation,
         },
         null,
         2,
@@ -470,7 +461,7 @@ async function runInternalGuiSourceServer(metaFile, errorFile, configJson) {
     );
     const shutdown = () => {
       try {
-        session.close();
+        client.close();
       } finally {
         process.exit(0);
       }
@@ -545,7 +536,9 @@ async function cmdLaunch(flags) {
     model = await waitUntil(() => readJsonOptional(modelMetaFile), 15_000, 100);
   }
 
-  const configPath = join(scratch, "config.toml");
+  const registryDir = join(scratch, "registry");
+  await mkdir(registryDir, { recursive: true, mode: 0o700 });
+  const configPath = join(registryDir, "config.toml");
   let resolvedModelId = model ? "fixture" : null;
   if (isLiveModel) {
     if (liveConfigPath) {
@@ -606,30 +599,20 @@ async function cmdLaunch(flags) {
       env.AREAL_HARNESS_HOME,
       env.AREAL_GUI_USER_DATA,
       env.AREAL_CORE_HOME,
-      join(scratch, "legacy"),
     ]) {
       await mkdir(dir, { recursive: true, mode: 0o700 });
     }
     // 真实 Host 独立启动并发布共享 Renderer 静态产物（不拉起 Electron）。
     await execFileAsync(coreBin, ["web", "--json"], { env, timeout: 30_000 });
     if (mode === "web") {
-      const sourceMetaFile = join(scratch, "gui-source.json");
-      const sourceErrorFile = join(scratch, "gui-source-error.json");
+      const sourceMetaFile = join(scratch, "native-parent.json");
+      const sourceErrorFile = join(scratch, "native-parent-error.json");
       const sourceConfig = {
-        binary: coreBin,
         hostHome: env.AREAL_HARNESS_SERVICE_HOME,
-        harnessHome: env.AREAL_HARNESS_HOME,
-        userHome: env.AREAL_CORE_USER_HOME,
-        config: env.AREAL_CORE_CONFIG,
-        source: {
-          profile: env.AREAL_GUI_USER_DATA,
-          coreHome: env.AREAL_CORE_HOME,
-          legacyServiceHome: join(scratch, "legacy"),
-        },
       };
       const child = spawn(
         process.execPath,
-        [SCRIPT_PATH, "_serve-gui-source", sourceMetaFile, sourceErrorFile, JSON.stringify(sourceConfig)],
+        [SCRIPT_PATH, "_serve-native-parent", sourceMetaFile, sourceErrorFile, JSON.stringify(sourceConfig)],
         { detached: true, stdio: "ignore", env },
       );
       child.unref();
@@ -639,20 +622,19 @@ async function cmdLaunch(flags) {
         return readJsonOptional(sourceMetaFile);
       }, 30_000, 100);
       if (sourceMeta.__error) {
-        throw new Error(`Headless GuiSourceSession failed: ${sourceMeta.__error}`);
+        throw new Error(`Headless native desktop parent failed: ${sourceMeta.__error}`);
       }
       sourcePid = sourceMeta.pid;
       sourceId = sourceMeta.sourceId;
     }
   }
 
-  const hostFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json");
   const endpointFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json");
   const webBindFile = join(env.AREAL_HARNESS_SERVICE_HOME, "host/web-bind.json");
 
   const { hostInfo, endpoint, webBind } = await waitUntil(async () => {
     const [h, ep, wb] = await Promise.all([
-      readJsonOptional(hostFile),
+      readHostIdentity(env.AREAL_HARNESS_SERVICE_HOME),
       readJsonOptional(endpointFile),
       readJsonOptional(webBindFile),
     ]);
@@ -668,7 +650,7 @@ async function cmdLaunch(flags) {
   const statusOut = JSON.parse(
     (await execFileAsync(coreBin, ["host", "status", "--json"], { env, timeout: 15_000 })).stdout,
   );
-  assert.equal(statusOut.hostId, hostInfo.hostId, "Host status hostId must match host.json");
+  assert.equal(statusOut.hostId, hostInfo.hostId, "Host status hostId must match host identity");
   assert.equal(statusOut.generation, hostInfo.generation, "Host status generation must match");
 
   const sessionFile = join(scratch, "session.json");
@@ -713,6 +695,7 @@ async function cmdLaunch(flags) {
       AREAL_HARNESS_HOME: env.AREAL_HARNESS_HOME,
       AREAL_HARNESS_CONFIG: env.AREAL_HARNESS_CONFIG,
       AREAL_HARNESS_SERVICE_HOME: env.AREAL_HARNESS_SERVICE_HOME,
+      AREAL_CORE_CONFIG_HOME: env.AREAL_CORE_CONFIG_HOME,
       AREAL_CORE_CONFIG: env.AREAL_CORE_CONFIG,
       AREAL_GUI_USER_DATA: env.AREAL_GUI_USER_DATA,
     },
@@ -843,8 +826,8 @@ async function cmdDoctor(flags) {
 
   if (session.sourcePid) {
     const sourceAlive = isPidAlive(session.sourcePid);
-    checks.push({ name: "guiSourceProcess", passed: sourceAlive, pid: session.sourcePid, sourceId: session.sourceId });
-    if (!sourceAlive) errors.push(`GuiSourceSession PID ${session.sourcePid} is not alive`);
+    checks.push({ name: "nativeParentProcess", passed: sourceAlive, pid: session.sourcePid, sourceId: session.sourceId });
+    if (!sourceAlive) errors.push(`Native desktop parent PID ${session.sourcePid} is not alive`);
   }
 
   // 3. Host 权威状态与归属校验（防止误驱动外部或真实用户 Host）
@@ -854,7 +837,7 @@ async function cmdDoctor(flags) {
         env,
         timeout: 15_000,
       }),
-      readJsonOptional(join(session.env.AREAL_HARNESS_SERVICE_HOME, "host/host.json")),
+      readHostIdentity(session.env.AREAL_HARNESS_SERVICE_HOME),
     ]);
     const status = JSON.parse(statusRes.stdout);
     const owned =
@@ -1006,7 +989,7 @@ async function cmdCleanup(flags) {
   await mkdir(evidence, { recursive: true });
   const errors = [];
 
-  // 1. 若启动了 Electron 或无头 GuiSourceSession，仅停止记录的对应 PID。
+  // 1. 若启动了 Electron 或无头原生父连接，仅停止记录的对应 PID。
   for (const pid of [session.electronPid, session.sourcePid]) {
     if (pid && isPidAlive(pid)) {
       try {
@@ -1150,8 +1133,8 @@ async function main() {
     await runInternalModelServer(rest[0], rest[1], rest[2] ?? "");
     return;
   }
-  if (command === "_serve-gui-source") {
-    await runInternalGuiSourceServer(rest[0], rest[1], rest[2]);
+  if (command === "_serve-native-parent") {
+    await runInternalNativeParentServer(rest[0], rest[1], rest[2]);
     return;
   }
   const { flags, positional } = parseFlags(rest);

@@ -33,7 +33,7 @@ make gui-build
 Start a fresh isolated instance from an empty data directory (seeds the `demo` Git repo, writes `config.toml` with models `fixture` and `fixture-alt`, starts the local deterministic SSE model server, starts real Host, and waits until `<serviceHome>/host/host.json`, `<serviceHome>/host/endpoint.json`, `<serviceHome>/host/web-bind.json`, `areal host status --json`, and `GET <origin>/` returning `<div id="root">` all succeed):
 
 ```sh
-# Full Shared Web Workbench + headless GuiSourceSession + real Host/Core/Runtime (default, no Electron)
+# Full Shared Web Workbench + Host V2 native parent connection + real Host/Core/Runtime (default, no Electron)
 .agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch \
   --name <runId> \
   --evidence /tmp/areal-verify-evidence-<runId>
@@ -51,7 +51,7 @@ Start a fresh isolated instance from an empty data directory (seeds the `demo` G
   --evidence /tmp/areal-verify-evidence-<runId>
 ```
 
-> Note: `--mode web` is the default — it starts real Host + headless `GuiSourceSession` (`@areal/client/desktop-source`) without launching Electron, registering the shared model catalog and workbench actions (`打开项目`, `定时任务`, `插件`) over Host's loopback Web UI. Use `--mode desktop` only for Electron native shell verification, and `--mode host` for pure CLI/Host checks.
+> Note: `--mode web` is the default — it starts real Host + a headless Host V2 native parent connection (`HostClient({ nativeDesktop: true })` from `@areal/client/node`) without launching Electron, exposing the shared model catalog, session env credentials, and workbench actions (`打开项目`, `定时任务`, `插件`) over Host's loopback Web UI. Use `--mode desktop` only for Electron native shell verification, and `--mode host` for pure CLI/Host checks.
 
 `launch` prints JSON containing `sessionFile` (`/tmp/areal-v-<runId>/session.json`), `evidenceDir`, `origin` (`http://127.0.0.1:<port>`), `hostId`, `generation`, `hostPid`, `modelPort`, and `projectDir`.
 
@@ -223,7 +223,7 @@ All shipped helper commands live in `.agents/skills/verify-areal-harness/scripts
 
 | Command | Purpose |
 |---|---|
-| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch [--mode web\|desktop\|host] [--name <id>] [--evidence <dir>]` | Create isolated scratch/git seed/local SSE model and start real Host + headless `GuiSourceSession` (default `web`, no Electron), Electron `desktop`, or `host`-only until usable |
+| `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs launch [--mode web\|desktop\|host] [--name <id>] [--evidence <dir>]` | Create isolated scratch/git seed/local SSE model and start real Host + headless Host V2 native parent connection (default `web`, no Electron), Electron `desktop`, or `host`-only until usable |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs doctor --session <session.json>` | Read-only check of build receipts (`scripts/verification.py doctor`), Host ownership, HTTP readiness, devices, services |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs approve-web --session <session.json> <requestId>` | Approve browser device pairing on the isolated Host |
 | `.agents/scripts/with-ci-env.sh .agents/skills/verify-areal-harness/scripts/verify-env.mjs cli --session <session.json> -- <areal-args...>` | Run any `areal` CLI subcommand inside the isolated environment |

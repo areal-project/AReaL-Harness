@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { checkBuildIdentity } from "./verify-env.mjs";
+import { buildIsolatedEnv, checkBuildIdentity } from "./verify-env.mjs";
 
 const staleCore = "Core/Runtime build inputs differ from checkout; rebuild and deploy";
 const staleGui = "Renderer build inputs differ from checkout; run make gui-build";
@@ -41,4 +41,26 @@ test("doctor invocation failure without a report stays failed", async () => {
   assert.equal(check.passed, false);
   assert.match(check.errors[0], /python unavailable/);
   assert.deepEqual(check.remediationCommands, []);
+});
+
+test("buildIsolatedEnv aligns Host V2 harness and config homes to registry", () => {
+  const scratch = "/tmp/areal-v-unit-test";
+  const configPath = join(scratch, "registry", "config.toml");
+  const env = buildIsolatedEnv(scratch, "/abs/areal", configPath);
+  const registry = join(scratch, "registry");
+  assert.equal(env.AREAL_HARNESS_HOME, registry);
+  assert.equal(env.AREAL_HARNESS_SERVICE_HOME, registry);
+  assert.equal(env.AREAL_CORE_CONFIG_HOME, registry);
+  assert.equal(env.AREAL_CORE_CONFIG, configPath);
+});
+
+test("verify-env uses Host V2 native desktop parent without retired desktop-source export", async () => {
+  const source = await readFile(new URL("./verify-env.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /@areal\/client\/desktop-source/);
+  assert.doesNotMatch(source, /\bGuiSourceSession\b/);
+  assert.doesNotMatch(source, /desktop\.core\.subscribe/);
+  assert.doesNotMatch(source, /packages\/workbench\/assets\/desktop-profile\.json/);
+  assert.match(source, /new HostClient\(\{\s*nativeDesktop:\s*true\s*\}\)/);
+  assert.match(source, /host\.shellSettings\.read/);
+  assert.match(source, /host\.sessionEnv\.replace/);
 });

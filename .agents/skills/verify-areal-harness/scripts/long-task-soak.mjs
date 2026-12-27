@@ -957,7 +957,9 @@ async function main() {
     bgDwellMs: cfg.bgDwellMs,
   });
 
-  const configPath = join(scratch, "config.toml");
+  const registryDir = join(scratch, "registry");
+  await mkdir(registryDir, { recursive: true, mode: 0o700 });
+  const configPath = join(registryDir, "config.toml");
   await writeFile(
     configPath,
     `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nname="fixture"\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n`,
@@ -980,9 +982,10 @@ async function main() {
     AREAL_CORE_BIN: coreBin,
     AREAL_CORE_HOME: join(scratch, "core"),
     AREAL_CORE_USER_HOME: join(scratch, "home"),
-    AREAL_HARNESS_HOME: join(scratch, "runtime"),
+    AREAL_HARNESS_HOME: registryDir,
     AREAL_HARNESS_CONFIG: configPath,
-    AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
+    AREAL_HARNESS_SERVICE_HOME: registryDir,
+    AREAL_CORE_CONFIG_HOME: registryDir,
     AREAL_CORE_CONFIG: configPath,
     AREAL_GUI_USER_DATA: join(scratch, "electron"),
     AREAL_WEB_UI_ROOT: join(GUI_ROOT, "renderer/dist"),
@@ -993,15 +996,13 @@ async function main() {
     env.AREAL_HARNESS_HOME,
     env.AREAL_HARNESS_SERVICE_HOME,
     env.AREAL_GUI_USER_DATA,
-    join(scratch, "legacy"),
   ]) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
   }
 
   const appRequire = createRequire(join(GUI_ROOT, "app/package.json"));
   const { _electron: electron, chromium } = appRequire("playwright-core");
-  const { HostClient } = appRequire("@areal/client/node");
-  const { GuiSourceSession } = appRequire("@areal/client/desktop-source");
+  const { HostClient, hostEnvironment } = appRequire("@areal/client/node");
   const { readOfflineHostReceipt } = appRequire("../scripts/support/host-cleanup.cjs");
 
   const { readCoreThread } = await import(
@@ -1341,18 +1342,11 @@ SharedCoreBackend.prototype.requestHostStop = async function(options) {
       await createBtn.click({ force: true });
     } else {
       // Shared Web Workbench 模式（Linux / 无头 CI 主力路径）
-      // 显式先以与 client.rs 一致的最小隔离环境拉起 Host，并附带 AREAL_WEB_UI_ROOT，
-      // 既兼容 debug/release 二进制的静态页面查找，又避免泄露多余 AREAL_* 变量干扰项目 Core 启动。
+      // 显式先以与 HostClient.hostEnvironment 一致的隔离环境拉起 Host，并附带 AREAL_WEB_UI_ROOT，
+      // 既兼容 debug/release 二进制的静态页面查找，又保留 Host V2 原生工作台所需的配置与隔离目录。
       const hostRunner = spawn(coreBin, ["host", "run"], {
         env: {
-          HOME: env.HOME,
-          PATH: env.PATH,
-          TMPDIR: env.TMPDIR,
-          LANG: env.LANG ?? "en_US.UTF-8",
-          NO_PROXY: env.NO_PROXY,
-          no_proxy: env.no_proxy,
-          AREAL_HARNESS_HOME: env.AREAL_HARNESS_SERVICE_HOME,
-          AREAL_HARNESS_SERVICE_HOME: env.AREAL_HARNESS_SERVICE_HOME,
+          ...hostEnvironment(env.AREAL_HARNESS_SERVICE_HOME, env),
           AREAL_WEB_UI_ROOT: env.AREAL_WEB_UI_ROOT,
         },
         detached: true,
@@ -1360,45 +1354,31 @@ SharedCoreBackend.prototype.requestHostStop = async function(options) {
       });
       hostRunner.unref();
       await until(
-        () => readJsonOptional(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json")),
-        "Host host.json ready",
+        () => readFixtureHost(env),
+        "Host auth-binding.json ready",
         30_000,
       );
       await execFileAsync(coreBin, ["web", "--json"], { env, timeout: 30_000 });
-      webSource = new GuiSourceSession({
-        binary: coreBin,
-        home: env.AREAL_HARNESS_SERVICE_HOME,
-        source: {
-          profile: env.AREAL_GUI_USER_DATA,
-          coreHome: env.AREAL_CORE_HOME,
-          legacyServiceHome: join(scratch, "legacy"),
-        },
-        singletonHeld: true,
+      const hostClient = new HostClient({ nativeDesktop: true });
+      webSource = hostClient;
+      await hostClient.connect(env.AREAL_HARNESS_SERVICE_HOME);
+      const expectedGeneration = hostClient.generation;
+      const { sourceId } = await hostClient.request("host.shellSettings.read", {
+        expectedGeneration,
       });
-      await webSource.publish();
-      const nativeLaunch = await webSource.prepareNative(
-        {
-          binary: coreBin,
-          home: env.AREAL_CORE_HOME,
-          guiProfile: env.AREAL_GUI_USER_DATA,
-          hostHome: env.AREAL_HARNESS_SERVICE_HOME,
-          harnessHome: join(scratch, "legacy"),
-          userHome: env.AREAL_CORE_USER_HOME,
-          configHome: env.AREAL_CORE_USER_HOME,
-          config: configPath,
-          desktopConfig: join(GUI_ROOT, "packages/workbench/assets/desktop-profile.json"),
-          desktopProcesses: true,
-          defaultProfile: { id: "areal-standard", revision: "v2" },
-        },
-        env,
+      assert.ok(sourceId, "Headless Web workbench native sourceId is required");
+      const { names, configurationError } = await hostClient.request("host.sessionEnv.names", {
+        expectedGeneration,
+      });
+      const credentials = Object.fromEntries(
+        names.filter((name) => env[name]).map((name) => [name, env[name]]),
       );
-      webSource.client.desktopCoreEvent = () => {};
-      const { attachmentId } = await webSource.client.request("desktop.core.subscribe", {
-        sourceId: webSource.sourceId,
-        options: nativeLaunch.options,
-        environmentCredentials: nativeLaunch.environmentCredentials,
-      });
-      assert.ok(attachmentId, "Headless Web workbench source attachmentId is required");
+      if (!configurationError) {
+        await hostClient.request("host.sessionEnv.replace", {
+          expectedGeneration,
+          credentials,
+        });
+      }
       const endpoint = await until(
         () => readJsonOptional(join(env.AREAL_HARNESS_SERVICE_HOME, "host/endpoint.json")),
         "Host endpoint.json ready",
