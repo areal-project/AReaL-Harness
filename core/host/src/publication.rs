@@ -403,6 +403,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_spaces_preserve_both_discovery_files() -> Result<()> {
+        // 单独进程隔离 HOME，避免其他并发用例绕开或误触安装版检查。
+        let Some(root) = std::env::var_os("AREAL_TEST_CUTOVER_ROOT") else {
+            let root = tempfile::tempdir_in("/tmp")?;
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .env("AREAL_TEST_CUTOVER_ROOT", root.path())
+                .env("HOME", root.path())
+                .env_remove("AREAL_CORE_USER_HOME")
+                .status()?;
+            assert!(status.success());
+            assert!(root.path().join(".areal/host/auth.json").is_file());
+            return Ok(());
+        };
+        let home = PathBuf::from(root).canonicalize()?.join(".areal");
+        let mut p = owner(&home).await;
+        publish(&mut p, "previous");
+        p.binding = None;
+        let auth = home.join("host/auth-binding.json");
+        let old = home.join("host/host.json");
+        storage::write(
+            &old,
+            &storage::read::<crate::auth_binding::Binding>(&auth)?.identity,
+        )?;
+        let bytes = (std::fs::read(&auth)?, std::fs::read(&old)?);
+        let space = home.join("spaces/old");
+        storage::private_dir(&space)?;
+        let error = p.prepare_cutover().await.unwrap_err();
+        assert!(error.to_string().contains("converge-spaces"));
+        assert_eq!((std::fs::read(&auth)?, std::fs::read(&old)?), bytes);
+        std::fs::remove_dir(space)?;
+        p.prepare_cutover().await?;
+        assert!(!auth.exists() && old.exists());
+        let (_listener, _) = p.bind().await?;
+        assert!(!old.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn conflicting_generations_preserve_both_discovery_files() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut p = owner(root.path()).await;

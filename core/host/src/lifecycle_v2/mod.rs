@@ -563,13 +563,7 @@ impl Host {
             );
             if let Some(binding) = binding {
                 let actual = binding.verify(&self.home, &lease, &self.token)?;
-                ensure!(
-                    actual.host_id == self.identity.host_id
-                        && actual.generation == self.identity.generation
-                        && actual.pid == self.identity.pid
-                        && actual.version == self.identity.version,
-                    "stale Host epoch"
-                );
+                ensure!(actual == self.identity, "stale Host epoch");
             }
         }
         Ok(())

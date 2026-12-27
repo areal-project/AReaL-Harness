@@ -40,13 +40,23 @@ fn source(host: &Path, name: &str) -> Result<Option<PathBuf>> {
     Ok(exists(&path)?.then_some(path))
 }
 
-fn original(home: &Path) -> Result<Option<(PathBuf, crate::HostIdentity)>> {
+struct Original {
+    v1: Option<PathBuf>,
+    auth: Option<PathBuf>,
+    id: crate::HostIdentity,
+}
+
+impl Original {
+    fn published(&self) -> bool {
+        self.v1.as_ref().is_none_or(|path| path.ends_with(V1))
+            && self.auth.as_ref().is_none_or(|path| path.ends_with(AUTH))
+    }
+}
+
+fn original(home: &Path) -> Result<Option<Original>> {
     let host = home.join("host");
     let v1 = source(&host, V1)?;
     let auth = source(&host, AUTH)?;
-    let Some(descriptor) = v1.as_ref().or(auth.as_ref()) else {
-        return Ok(None);
-    };
     let mut identity = v1
         .as_ref()
         .map(|path| storage::read::<crate::HostIdentity>(path))
@@ -56,28 +66,19 @@ fn original(home: &Path) -> Result<Option<(PathBuf, crate::HostIdentity)>> {
         // 已封存的锁为 0400，中断恢复仍需核验其原始身份。
         let owner = OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(home.join("host.lock"))?;
         binding.check_owner(&owner)?;
         if let Some(old) = &identity {
-            ensure!(
-                json!(old) == json!(binding.identity),
-                "conflicting Host generations"
-            );
+            ensure!(*old == binding.identity, "conflicting Host generations");
         }
         identity = Some(binding.identity);
     }
-    Ok(Some((
-        descriptor.clone(),
-        identity.context("missing Host identity")?,
-    )))
+    Ok(identity.map(|id| Original { v1, auth, id }))
 }
 
 pub(super) fn candidate(home: &Path) -> Result<bool> {
-    let host = home.join("host");
-    Ok(original(home)?.is_some_and(|(path, id)| {
-        (path != host.join(V1) && path != host.join(AUTH)) || dead(id.pid)
-    }))
+    Ok(original(home)?.is_some_and(|source| !source.published() || dead(source.id.pid)))
 }
 
 #[derive(PartialEq, serde::Serialize)]
@@ -102,16 +103,20 @@ pub(super) struct Abandoned {
 // 仅由持有原 host.lock 和 lifecycle.lock 的切换入口调用，备份完成后再次核验。
 pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
     let host = home.join("host");
-    let (descriptor, id) = original(home)?.context("missing Host descriptor")?;
-    let published = descriptor == host.join(V1) || descriptor == host.join(AUTH);
+    let source = original(home)?.context("missing Host descriptor")?;
+    let published = source.published();
+    let Original { v1, auth, id } = source;
     let mut evidence = std::collections::BTreeMap::new();
+    // 清单主描述仍优先记录 V1，已改名的原件也必须逐一参与备份前后的比对。
+    for path in v1.iter().chain(&auth) {
+        evidence.insert(path.clone(), descriptor_digest(path)?);
+    }
+    let descriptor = v1.or(auth).context("missing Host descriptor")?;
     for path in [
         host.join("service-run.json"),
         host.join("stop.json"),
         host.join("lifecycle.json"),
         host.join("identity.json"),
-        host.join(AUTH),
-        host.join(V1),
     ] {
         if exists(&path)? {
             evidence.insert(path.clone(), descriptor_digest(&path)?);
@@ -173,7 +178,7 @@ pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
         state,
         reason,
         dispatches,
-        sha256: descriptor_digest(&descriptor)?,
+        sha256: evidence[&descriptor].clone(),
         descriptor,
         evidence,
         socket,
@@ -188,6 +193,7 @@ pub(super) fn retire(audit: &Abandoned, default: &Path) -> Result<()> {
     );
     let host = home.join("host");
     if home != default {
+        // 只改名仍以发布路径记录的原件，已封存的路径只参与核验。
         for name in [AUTH, V1] {
             let path = host.join(name);
             let Some(digest) = audit.evidence.get(&path) else {

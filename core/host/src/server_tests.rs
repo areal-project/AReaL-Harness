@@ -4359,6 +4359,10 @@ fn epoch_verifies_nested_generation_and_token_under_named_lease() -> Result<()> 
     other.generation = uuid::Uuid::new_v4().to_string();
     write(&other, &host.token)?;
     assert!(host.verify_epoch().is_err());
+    let mut repackaged = host.identity.clone();
+    repackaged.executable_version.push_str("-changed");
+    write(&repackaged, &host.token)?;
+    assert!(host.verify_epoch().is_err());
     write(&host.identity, "wrong")?;
     assert!(host.verify_epoch().is_err());
     write(&host.identity, &host.token)?;
