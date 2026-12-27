@@ -79,6 +79,22 @@ A scheduler can launch `areal acp --data-dir /private/task-state --task-credenti
 
 The `session/prompt` result reports turn input, output, total and known cache counts in `usage`. Input includes cache reads. The `usage_update` notification tracks context occupancy. HTTP MCP accepts empty headers or one `Authorization: Bearer …` header. Other headers return `-32602`.
 
+### OpenClaw `acpx`
+
+With [OpenClaw `acpx`](https://github.com/openclaw/acpx), run a one-off command via `acpx --agent 'areal-harness acp' exec '...'`, or define a persistent short-name profile in `~/.acpxrc.json`:
+
+```json
+{
+  "agents": {
+    "areal": {
+      "argv": ["areal-harness", "acp"]
+    }
+  }
+}
+```
+
+Then invoke `acpx areal exec '...'` or `acpx areal -s <session> '...'`. If you also define restricted aliases sharing `["areal-harness", "acp"]`, match their environment settings per `acpx`'s shared-command rule.
+
 ## Web controls and appearance
 
 Web uses a neutral workbench layout: a collapsible 240px sidebar, a task heading with view tabs, centered conversation content, and a rounded composer. Its light and dark appearance follows the AReaL Harness workbench. It follows the system by default; use “Settings → Appearance” at the bottom of the sidebar to override it. The preference is stored in the current browser. Narrow screens use a dismissible navigation drawer.
