@@ -39,30 +39,42 @@ DOC_FILES = frozenset(
 )
 
 CARGO_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.MULTILINE)
-NSH_VISUAL_EXTENSIONS = (".tsx", ".css", ".swift", ".rs", ".patch")
-NSH_VISUAL_PREFIXES = tuple(
-    "clients/nsh/ui-kit/ clients/nsh/components/ clients/nsh/tests/visual/ "
-    "clients/nsh/ext/ clients/nsh/patches/ clients/nsh/verification/ "
-    "design/tokens/ clients/gui/packages/ui-tokens/".split()
+NSH_EXTERNAL_VISUAL_PREFIXES = ("design/tokens/", "clients/gui/packages/ui-tokens/")
+NSH_EXTERNAL_VISUAL_EXACT = frozenset({"clients/gui/scripts/sync-nsh-tokens.mjs"})
+NSH_NON_VISUAL_TEST_PREFIXES = ("clients/client-ts/", "clients/nsh/tests/unit/")
+# 仅封闭白名单内已审计零可见文案的纯协议/状态文件与纯单测可跳过重型视觉矩阵；未知模块与含文案文件一律全量跑。
+NSH_NON_VISUAL_EXACT = frozenset(
+    (
+        "clients/nsh/tests/localHostTransport.test.mjs clients/nsh/shared/commandIdentity.ts "
+        "clients/nsh/shared/managementHost.ts clients/nsh/shared/scopedAsync.ts "
+        "clients/nsh/shared/scopedOperationLedger.ts clients/nsh/shared/terminalDrain.ts "
+        "clients/nsh/transports/hostStopMonitor.ts clients/client-ts/src/command-identity/index.ts "
+        "clients/client-ts/src/composer-session/index.ts clients/client-ts/src/composer-session/outbox.ts "
+        "clients/client-ts/src/composer-session/receipt.ts clients/client-ts/src/composer-session/recovery.ts "
+        "clients/client-ts/src/composer-session/session.ts clients/client-ts/src/host-errors/index.ts "
+        "clients/client-ts/src/host-errors/transport.ts clients/client-ts/src/model-catalog/index.ts "
+        "clients/client-ts/src/model-selection/index.ts clients/client-ts/src/side-chat-session/side-chat-session.ts"
+    ).split()
 )
-NSH_VISUAL_EXACT_PATHS = frozenset(
-    "clients/nsh/theme.json clients/nsh/nsh.json clients/nsh/nsh.lock "
-    "clients/nsh/rust-toolchain.toml clients/nsh/scripts/nsh.sh clients/nsh/scripts/nsh-cargo "
-    "clients/nsh/features/chat/composerLook.ts clients/gui/scripts/sync-nsh-tokens.mjs".split()
-)
-NSH_VISUAL_NAME_RE = re.compile(r"(?:tokens?|theme|visual|layout|style)", re.IGNORECASE)
+
+
+def _is_nsh_external_visual(path: str) -> bool:
+    return path in NSH_EXTERNAL_VISUAL_EXACT or path.startswith(NSH_EXTERNAL_VISUAL_PREFIXES)
 
 
 def needs_nsh_visual(changed: list[str]) -> bool:
-    """判断变更是否触及 NSH UI/视觉/主题/布局/原生渲染路径，决定是否运行重型 macOS 视觉矩阵。"""
-    for path in changed:
-        if path in NSH_VISUAL_EXACT_PATHS or path.startswith(NSH_VISUAL_PREFIXES):
+    """仅封闭白名单内已证明零可见文案的纯协议/状态文件与单测可跳过视觉矩阵；未知文件、含文案辅助、共享 token 与空范围均默认完整视觉覆盖。"""
+    if not changed:
+        return True
+    for p in changed:
+        if _is_nsh_external_visual(p):
             return True
-        if not path.startswith("clients/nsh/") or path.lower().endswith(".md"):
+        if not p.startswith(("clients/nsh/", "clients/client-ts/")) or p.lower().endswith(".md"):
             continue
-        if path.lower().endswith(NSH_VISUAL_EXTENSIONS):
-            return True
-        if NSH_VISUAL_NAME_RE.search(path.removeprefix("clients/nsh/")):
+        is_unit = p.startswith(NSH_NON_VISUAL_TEST_PREFIXES) and p.lower().endswith(
+            (".test.ts", ".spec.ts")
+        )
+        if p not in NSH_NON_VISUAL_EXACT and not is_unit:
             return True
     return False
 
@@ -372,9 +384,13 @@ def build_steps(
             {"id": "check-nsh-version", "cmd": [sys.executable, "scripts/check-nsh-version.py"]}
         )
 
-    if nsh_files and (root / "clients/nsh/scripts/smoke.sh").is_file():
+    nsh_force_full = os.environ.get("AREAL_NSH_FULL_VISUAL") == "1"
+    if (
+        nsh_files
+        or any(p.startswith("clients/client-ts/") or _is_nsh_external_visual(p) for p in changed)
+    ) and (root / "clients/nsh/scripts/smoke.sh").is_file():
         smoke_cmd = ["bash", "clients/nsh/scripts/smoke.sh"]
-        if os.environ.get("AREAL_NSH_FULL_VISUAL") != "1" and not needs_nsh_visual(changed):
+        if not nsh_force_full and not needs_nsh_visual(changed):
             smoke_cmd.append("--skip-visual")
         steps.append({"id": "nsh-smoke", "cmd": smoke_cmd})
 
@@ -422,8 +438,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.files is None:
             base = base or detect_default_base(ROOT)
             changed = collect_changed_files(ROOT, base)
+            if not changed:
+                raise RuntimeError(
+                    "no changed files detected against base ref; pass --base <ref> or --files <paths>"
+                )
         else:
-            changed = sorted(args.files)
+            raw_files = [p.strip() for p in args.files]
+            if not raw_files or any(not p for p in raw_files):
+                raise RuntimeError("--files requires non-empty relative paths")
+            changed = sorted(raw_files)
         steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=base)
         if args.files is None:
             # 仅完整、干净的分支验收可签发推送回执。未提交的调试保留快速合同。

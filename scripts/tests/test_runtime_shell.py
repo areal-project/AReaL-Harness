@@ -96,6 +96,86 @@ class RuntimeShellCacheTests(unittest.TestCase):
                     self.assertFalse(shell.valid_cached_build(build, identity))
                 self.assertFalse((root / "output").exists())
 
+    def test_symlinked_target_fails_before_writes_or_cargo_on_forced_build_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "checkout"
+            root.mkdir()
+            identity, _build = self.fixture(root)
+            third = base / "third-target"
+            (third / "debug").mkdir(parents=True)
+            (third / "debug/areal").write_bytes(b"sentinel")
+            (root / "target").symlink_to(third)
+            before = sorted(str(p.relative_to(third)) for p in third.rglob("*"))
+            # 1) 暖缓存下 prepare() 必须在任何目录创建或 COPYING/build.json 写入前拦截软链目标。
+            with (
+                patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
+                patch.object(shell, "build_identity", return_value=identity),
+            ):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    shell.prepare(root, root / "target/debug/shells")
+            self.assertEqual(
+                (
+                    (third / "debug/areal").read_bytes(),
+                    sorted(str(p.relative_to(third)) for p in third.rglob("*")),
+                ),
+                (b"sentinel", before),
+            )
+            # 2) Linux 与 macOS 经 main()（即 make build 首行）均须在启动 Cargo 前拒绝软链 target。
+            for os_name in ("Darwin", "Linux"):
+                with (
+                    self.subTest(os_name=os_name),
+                    patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
+                    patch.object(shell.platform, "system", return_value=os_name),
+                    patch.object(shell, "build_identity", return_value=identity),
+                ):
+                    with self.assertRaisesRegex(ValueError, "symlink"):
+                        shell.main(["--root", str(root), "--profile", "debug"])
+            self.assertEqual(
+                sorted(str(p.relative_to(third)) for p in third.rglob("*")),
+                before,
+            )
+            # 3) 模拟混合计划走 make build：prepare-runtime-shell 失败后 Cargo 与 record-core 均不启动。
+            cargo_ran = base / "cargo-ran"
+            fake_cargo = base / "fake-cargo"
+            fake_cargo.write_text(f"#!/bin/sh\necho ran > '{cargo_ran}'\nexit 0\n")
+            fake_cargo.chmod(0o755)
+            makefile = base / "Makefile.fixture"
+            makefile.write_text(
+                "build:\n"
+                f"\t{sys.executable} '{ROOT / 'scripts/prepare-runtime-shell.py'}' --root '{root}' --profile debug\n"
+                f"\t'{fake_cargo}' build --locked --workspace\n"
+            )
+            proc = subprocess.run(
+                ["make", "-f", str(makefile), "build"],
+                env={**os.environ, "AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse(cargo_ran.exists())
+            self.assertEqual(
+                (
+                    (third / "debug/areal").read_bytes(),
+                    sorted(str(p.relative_to(third)) for p in third.rglob("*")),
+                ),
+                (b"sentinel", before),
+            )
+            # 4) 真实 target/debug 下若 shells/COPYING 为软链，同样必须在写入前拦截且保护目标文件。
+            (root / "target").unlink()
+            shells = root / "target/debug/shells"
+            shells.mkdir(parents=True)
+            ext_copying = base / "external-copying"
+            ext_copying.write_bytes(b"keep-me")
+            (shells / "COPYING").symlink_to(ext_copying)
+            with (
+                patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
+                patch.object(shell, "build_identity", return_value=identity),
+            ):
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    shell.prepare(root, shells)
+            self.assertEqual(ext_copying.read_bytes(), b"keep-me")
+
 
 @unittest.skipUnless(platform.system() == "Darwin", "macOS private shell builder")
 class RuntimeShellTests(unittest.TestCase):

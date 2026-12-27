@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 from package import UNKNOWN_NOGIT_HASH, source_input_hash, private_shell_info
 from install import TARGETS, verify_bundle
@@ -20,6 +21,271 @@ from install import TARGETS, verify_bundle
 ROOT = Path(__file__).resolve().parents[1]
 RECEIPT = "verification-build.json"
 LOCK = ".verification-lock"
+COMPILE_ENV_KEYS = (
+    "AREAL_DEFAULT_BOT_GATEWAY_URL AREAL_BROWSER_RUNTIME_PIN AREAL_BROWSER_RUNTIME_REVOKED "
+    "AREAL_BROWSER_RUNTIME_MIRROR AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL "
+    "AREAL_BROWSER_RUNTIME_ARCHIVE_URL AREAL_HOST_RUNTIME_PUBLIC_KEY "
+    "AREAL_BUILD_REVISION AREAL_BUILD_DIRTY AREAL_SOURCE_INPUT_HASH"
+).split()
+BUILD_FLAG_KEYS = frozenset(
+    "RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET "
+    "RUSTC CARGO_BUILD_RUSTC CARGO_BUILD_RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER "
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER CARGO_INCREMENTAL MACOSX_DEPLOYMENT_TARGET".split()
+)
+PROFILES = frozenset(("debug", "release", "release-local"))
+
+
+def _expand_cargo_config(path, anchor, seen):
+    # 按 Cargo include 语义递归展开配置（先低优先级的被包含文件，后当前文件），循环或畸形条目一律拒绝。
+    try:
+        rp = path.resolve()
+        if rp in seen:
+            raise ValueError(f"Cargo config include cycle detected: {path}")
+        seen.add(rp)
+        raw_bytes = rp.read_bytes()
+        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+    except (OSError, RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"unable to parse Cargo config {path}: {error}") from error
+    entries = []
+    if "include" in parsed:
+        includes = parsed["include"]
+        if not isinstance(includes, list):
+            raise ValueError(f"invalid Cargo config include in {path}: expected list")
+        for item in includes:
+            if isinstance(item, str):
+                raw_inc, optional = item, False
+            elif isinstance(item, dict):
+                unknown = set(item) - {"path", "optional"}
+                if unknown:
+                    raise ValueError(
+                        f"unsupported Cargo config include keys {sorted(unknown)} in {path}"
+                    )
+                raw_inc = item.get("path")
+                optional = item.get("optional", False)
+                if not isinstance(raw_inc, str) or not isinstance(optional, bool):
+                    raise ValueError(f"invalid Cargo config include entry in {path}: {item!r}")
+            else:
+                raise ValueError(f"invalid Cargo config include entry in {path}: {item!r}")
+            if not raw_inc or not raw_inc.endswith(".toml"):
+                raise ValueError(f"invalid Cargo config include path {raw_inc!r} in {path}")
+            inc_p = Path(raw_inc)
+            inc_path = inc_p if inc_p.is_absolute() else path.parent / inc_p
+            try:
+                missing_optional = optional and not inc_path.exists() and not inc_path.is_symlink()
+            except OSError as error:
+                raise ValueError(
+                    f"unable to inspect Cargo config include {inc_path}: {error}"
+                ) from error
+            if missing_optional:
+                continue
+            entries.extend(_expand_cargo_config(inc_path, anchor, seen))
+    entries.append((path, rp, anchor, raw_bytes, parsed))
+    return entries
+
+
+def _cargo_config_entries(root, env):
+    # 按 Cargo 生效顺序（低优先级 CARGO_HOME 到高优先级当前仓库）发现并展开全部 config(.toml)；
+    # 同目录同时存在时 Cargo 优先使用无扩展名 config。
+    real = root.resolve()
+    raw_home = env.get("CARGO_HOME")
+    if raw_home:
+        home_p = Path(raw_home)
+        home = (home_p if home_p.is_absolute() else real / home_p).resolve()
+    else:
+        home = (Path.home() / ".cargo").resolve()
+    seen, ordered = set(), []
+    for base in (real, *real.parents):
+        folder = base / ".cargo"
+        resolved = folder.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            ordered.append((folder, base))
+    if home not in seen:
+        seen.add(home)
+        ordered.append((home, home))
+    entries = []
+    for folder, anchor in reversed(ordered):
+        path = next(
+            (
+                folder / n
+                for n in ("config", "config.toml")
+                if (folder / n).is_file()
+                or ((folder / n).is_symlink() and not (folder / n).is_dir())
+            ),
+            None,
+        )
+        if path is not None:
+            entries.extend(_expand_cargo_config(path, anchor, set()))
+    return entries
+
+
+def _cargo_config_digests(root, env, entries=None):
+    real, digests = root.resolve(), []
+    for _path, rp, _anchor, raw_bytes, _parsed in (
+        _cargo_config_entries(root, env) if entries is None else entries
+    ):
+        loc = f"repo:{rp.relative_to(real).as_posix()}" if rp.is_relative_to(real) else f"ext:{rp}"
+        digests.append(hashlib.sha256(loc.encode() + b"\0" + raw_bytes).hexdigest())
+    return digests
+
+
+def _cargo_build_config(root, env, entries=None):
+    # 按 Cargo 优先级读取 .cargo/config(.toml) 及其传递 include 的 [build]（子目录与主文件覆盖低优先级配置）。
+    cfg = {}
+    for _path, _rp, anchor, _raw_bytes, parsed in (
+        _cargo_config_entries(root, env) if entries is None else entries
+    ):
+        build = parsed.get("build")
+        if isinstance(build, dict):
+            ks = ("target-dir", "target", "rustc")
+            cfg.update((k, (build[k], anchor)) for k in ks if k in build)
+    return cfg
+
+
+def _assert_cargo_output_dir(root, directory, profile, env=None):
+    if profile is None:
+        return
+    active, real = (os.environ if env is None else env), root.resolve()
+    cfg, tdir = _cargo_build_config(root, active), (real / "target").resolve()
+    keys = ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR")
+    raw = next(((active[k], real, k) for k in keys if k in active), None)
+    raw = (*cfg["target-dir"], "build.target-dir") if raw is None and "target-dir" in cfg else raw
+    if raw is not None:
+        val, anchor, src = raw
+        if not isinstance(val, str) or not val:
+            raise ValueError(f"invalid or empty {src} for Core receipt")
+        # 禁止 strip()：Cargo 将前导/尾随空白视为合法路径字符（如 "target " != "target"）。
+        # 任何非空 target-dir 覆盖均视为重定向输出目录，fail-closed 拒绝记录或复用默认 target/<profile>。
+        actual = (Path(val) if Path(val).is_absolute() else anchor / Path(val)) / profile
+        raise ValueError(
+            f"Cargo output directory is redirected by {src}={val!r} ({actual}); "
+            f"refusing to record or reuse {directory.resolve()}"
+        )
+    target = active.get("CARGO_BUILD_TARGET", cfg["target"][0] if "target" in cfg else None)
+    if isinstance(target, list):
+        if len(target) > 1:
+            raise ValueError("multiple Cargo build targets are unsupported for Core receipt")
+        target = target[0] if target else None
+    if target is not None and not isinstance(target, str):
+        raise ValueError("invalid Cargo build target for Core receipt")
+    actual = (tdir / target / profile if target else tdir / profile).resolve()
+    if actual != directory.resolve():
+        raise ValueError(f"Cargo output directory ({actual}) differs from {directory.resolve()}")
+
+
+def _assert_no_symlink_ancestors(path, stop_at=None):
+    # 逐级检查目标路径及其父级目录分量，禁止经由任何软链读取、暂存或构建。
+    raw = Path(path)
+    if stop_at is not None:
+        stop = Path(stop_at)
+        base = stop.resolve()
+        rel = (
+            raw.relative_to(stop)
+            if raw.is_relative_to(stop)
+            else (raw.relative_to(base) if raw.is_relative_to(base) else None)
+        )
+        if rel is not None:
+            cur = base
+            for part in rel.parts:
+                if (cur := cur / part).is_symlink():
+                    raise ValueError(f"Core artifact path must not traverse a symlink: {cur}")
+            return
+    skip = {Path("/var"), Path("/tmp"), Path("/etc")} if platform.system() == "Darwin" else set()
+    for p in (raw, *raw.parents):
+        if p not in skip and p.is_symlink():
+            raise ValueError(f"Core artifact path must not traverse a symlink: {p}")
+
+
+def build_recipe(root, profile, env=None, *, auto_install_rustc=True):
+    active, sha = (os.environ if env is None else env), hashlib.sha256
+    entries = _cargo_config_entries(root, active)
+    cfg = _cargo_build_config(root, active, entries)
+    cfg_rc = cfg["rustc"][0] if "rustc" in cfg and isinstance(cfg["rustc"][0], str) else None
+    tc = root / "rust-toolchain.toml"
+    ch = tomllib.loads(tc.read_text()).get("toolchain", {}).get("channel") if tc.is_file() else None
+    probe_env = active if auto_install_rustc else {**active, "RUSTUP_AUTO_INSTALL": "0"}
+    try:
+        cmd = [active.get("RUSTC") or active.get("CARGO_BUILD_RUSTC") or cfg_rc or "rustc", "-Vv"]
+        rustc = subprocess.check_output(cmd, cwd=root, env=probe_env, text=True, timeout=15).strip()
+    except (OSError, subprocess.SubprocessError):
+        rustc = None
+    # 区分未设置与空串（option_env! 语义不同），值取摘要避免把配置 URL/密钥写入回执。
+    pfxs = ("CARGO_PROFILE_", "CARGO_TARGET_")
+    c_env = {k: sha(active[k].encode()).hexdigest() for k in COMPILE_ENV_KEYS if k in active}
+    fks = [k for k in sorted(active) if k in BUILD_FLAG_KEYS or k.startswith(pfxs)]
+    flags = {k: active[k] for k in fks if k != "CARGO_TARGET_DIR"}
+    return {
+        "profile": profile,
+        "platform": f"{platform.system()}/{platform.machine()}",
+        "toolchain": ch.strip() if isinstance(ch, str) and ch.strip() else None,
+        "rustc": rustc,
+        "compileEnv": c_env,
+        "cargoConfigs": _cargo_config_digests(root, active, entries),
+        "flags": flags,
+    }
+
+
+def _ci_canonical_flags(root):
+    if os.environ.get("CI") != "true":
+        return None
+    flags = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
+    pair = (platform.system(), platform.machine())
+    if pair == ("Linux", "x86_64"):
+        flags["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"] = "clang"
+        flags["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] = "-C link-arg=-fuse-ld=mold"
+        return flags
+    lock = root / "runtime/host-tools/bash.lock.json"
+    if pair == ("Darwin", "arm64") and lock.is_file():
+        min_os = str(json.loads(lock.read_text()).get("minimumMacOSVersion") or "").strip()
+        return {**flags, "MACOSX_DEPLOYMENT_TARGET": min_os} if min_os else None
+    return None
+
+
+def _ci_canonical_flags_match(root, expected_profile, recipe_flags, exp_flags):
+    if (
+        os.environ.get("CI") != "true"
+        or expected_profile != "debug"
+        or not isinstance(recipe_flags, dict)
+    ):
+        return False
+    ci = _ci_canonical_flags(root)
+    if not ci:
+        return False
+    # 工作流顶层 env 会向构建机与测试机透传仅作用于 test profile 的 CARGO_PROFILE_TEST_DEBUG=0；
+    # 其余任何非规范 RUSTFLAGS / profile / 编译器覆写一律拒绝。
+    allowed = {**ci, "CARGO_PROFILE_TEST_DEBUG": "0"}
+    return (
+        all(recipe_flags.get(k) == v for k, v in ci.items())
+        and all(allowed.get(k) == v for k, v in recipe_flags.items())
+        and all(allowed.get(k) == v for k, v in exp_flags.items())
+    )
+
+
+def verify_build_recipe(root, receipt, expected_profile, *, strict=True):
+    recipe = receipt.get("buildRecipe")
+    if not isinstance(recipe, dict) or not recipe.get("rustc"):
+        raise ValueError("Core receipt missing verified build recipe provenance")
+    auto_install = strict or bool(receipt.get("reusedFrom")) or os.environ.get("CI") != "true"
+    exp = build_recipe(root, expected_profile, auto_install_rustc=auto_install)
+    if strict or receipt.get("reusedFrom"):
+        if exp["rustc"] and recipe == exp:
+            return
+    elif all(
+        recipe.get(f) == exp[f]
+        for f in ("profile", "platform", "toolchain", "compileEnv", "cargoConfigs")
+    ):
+        ok_rc = not exp["rustc"] or recipe["rustc"] == exp["rustc"]
+        if recipe.get("flags") == exp["flags"] and ok_rc:
+            return
+        tc = exp["toolchain"]
+        # CI 下游测试机不安装 Rust 工具链与链接器变量，仅放行 core-cache 规范配方产物。
+        ok_tc = tc is None or str(recipe["rustc"]).startswith(f"rustc {tc} ")
+        if (
+            _ci_canonical_flags_match(root, expected_profile, recipe.get("flags"), exp["flags"])
+            and ok_tc
+        ):
+            return
+    raise ValueError("Core build recipe differs from checkout environment")
 
 
 def digest(path):
@@ -143,8 +409,14 @@ def slot_lock(directory):
 
 
 def build_receipt(root, directory):
+    profile = directory.name if directory.name in PROFILES else None
+    _assert_no_symlink_ancestors(directory, root)
+    _assert_cargo_output_dir(root, directory, profile)
     if platform.system() == "Darwin":
         private_shell_info(root, directory)
+    recipe = build_recipe(root, profile)
+    if not recipe.get("rustc"):
+        raise ValueError("unable to verify rustc compiler for Core build recipe")
     receipt = {
         "schemaVersion": 1,
         "sourceRoot": str(root),
@@ -152,10 +424,11 @@ def build_receipt(root, directory):
             ["git", "rev-parse", "HEAD"], cwd=root, text=True
         ).strip(),
         "inputHash": source_input_hash(root),
+        "buildRecipe": recipe,
         "files": {name: digest(path) for name, path in real_artifacts(directory)},
     }
-    if directory.name in {"debug", "release", "release-local"}:
-        receipt["profile"] = directory.name
+    if profile is not None:
+        receipt["profile"] = profile
     return receipt
 
 
@@ -193,11 +466,10 @@ def _common_worktree_root(root):
     return common.parent if common.name == ".git" and common.parent != root.resolve() else None
 
 
-def _stage_verified_core(source, destination, receipt, receipt_extra):
+def _stage_verified_core(source, destination, receipt, receipt_extra, *, anchor=None):
     # doctor 与 real_artifacts 拒绝软链；经临时目录原子复制为真实文件，校验后再落盘回执。
-    if destination.is_symlink() or (
-        platform.system() == "Darwin" and (destination / "shells").is_symlink()
-    ):
+    _assert_no_symlink_ancestors(destination, anchor)
+    if platform.system() == "Darwin" and (destination / "shells").is_symlink():
         raise ValueError(f"destination must be a real directory: {destination}")
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".deploy-", dir=destination) as temporary:
@@ -219,21 +491,30 @@ def _stage_verified_core(source, destination, receipt, receipt_extra):
 
 
 def ensure_smoke_core(root):
-    directory = root / "target/debug"
+    root_real = root.resolve()
+    directory = root_real / "target/debug"
+    # 在任何复用、暂存或构建之前拒绝消费端软链路径及被重定向的 Cargo 输出目录。
+    _assert_no_symlink_ancestors(directory, root_real)
+    if platform.system() == "Darwin" and (directory / "shells").is_symlink():
+        raise ValueError(f"Core artifact path must not traverse a symlink: {directory / 'shells'}")
+    for name in artifact_files():
+        if (directory / name).is_symlink():
+            raise ValueError(f"Core artifact path must not traverse a symlink: {directory / name}")
+    _assert_cargo_output_dir(root_real, directory, "debug")
     expected = source_input_hash(root)
 
-    def verify(candidate):
-        if candidate.is_symlink():
-            raise ValueError(f"Core artifact directory must not be a symlink: {candidate}")
+    def verify(candidate, stop_at=None):
+        _assert_no_symlink_ancestors(candidate, stop_at)
         receipt = json.loads((candidate / RECEIPT).read_text())
         if (
             expected == UNKNOWN_NOGIT_HASH
             or not isinstance(receipt, dict)
             or receipt.get("inputHash") != expected
-            or receipt.get("profile") not in (None, "debug")
+            or receipt.get("profile") != "debug"
             or not isinstance(receipt.get("files"), dict)
         ):
             raise ValueError("invalid or stale Core receipt")
+        verify_build_recipe(root, receipt, "debug", strict=True)
         check_files(candidate, receipt)
         if platform.system() == "Darwin":
             private_shell_info(root, candidate)
@@ -246,29 +527,37 @@ def ensure_smoke_core(root):
         return receipt
 
     try:
-        verify(directory)
+        verify(directory, root_real)
         return {"reused": True, "inputHash": expected}
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     if (common_root := _common_worktree_root(root)) is not None:
-        common_dir = (common_root / "target/debug").resolve()
-        if common_dir != directory.resolve():
-            try:
-                receipt = verify(common_dir)
+        raw = common_root / "target/debug"
+        try:
+            # 必须在 resolve 前拦截软链，避免把软链目标误判为真实目录。
+            _assert_no_symlink_ancestors(raw, common_root)
+            common_dir = raw.resolve()
+            if common_dir != directory.resolve():
+                receipt = verify(raw, common_root)
                 _stage_verified_core(
-                    common_dir, directory, receipt, {"reusedFrom": str(common_dir)}
+                    common_dir,
+                    directory,
+                    receipt,
+                    {"reusedFrom": str(common_dir)},
+                    anchor=root_real,
                 )
-                verify(directory)
+                verify(directory, root_real)
                 return {"reused": True, "reusedFrom": str(common_dir), "inputHash": expected}
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
     subprocess.check_call(["make", "build"], cwd=root)
-    verify(directory)
+    verify(directory, root_real)
     return {"reused": False, "inputHash": expected}
 
 
 def deploy(args):
     source = args.source_dir.resolve()
+    _assert_no_symlink_ancestors(args.bin_dir)
     if (
         not args.bin_dir.is_absolute()
         or args.bin_dir.is_symlink()
@@ -415,6 +704,10 @@ def doctor(args):
                 raise ValueError(
                     "Core/Runtime build inputs differ from checkout; rebuild and deploy"
                 )
+            expected_profile = (
+                directory.name if directory.name in PROFILES else receipt.get("profile")
+            )
+            verify_build_recipe(args.root, receipt, expected_profile, strict=False)
         core = report["components"]["areal"]
         if core["passed"] and json.loads(core["stdout"]).get("inputHash") != expected:
             raise ValueError("Core build-info differs from checkout inputs")

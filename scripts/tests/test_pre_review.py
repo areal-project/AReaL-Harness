@@ -18,7 +18,9 @@ SPEC.loader.exec_module(pre_review)
 class PreReviewRoutingTests(unittest.TestCase):
     def setUp(self):
         # 路由夹具会替换 subprocess.run，不在模拟进程中探测本机编译缓存。
-        self.enterContext(patch.dict(os.environ, {"RUSTC_WRAPPER": ""}))
+        clean = {k: v for k, v in os.environ.items() if k != "AREAL_NSH_FULL_VISUAL"}
+        clean["RUSTC_WRAPPER"] = ""
+        self.enterContext(patch.dict(os.environ, clean, clear=True))
 
     def test_review_delegates_clean_push_and_dirty_contracts_without_scoped_receipts(self):
         for status, phase in (([], "push"), ([" M source"], "contracts")):
@@ -325,6 +327,43 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertEqual(len(audit_calls), 1)
         self.assertIsNotNone(audit_calls[0])
         self.assertEqual(audit_calls[0]["AREAL_DESIGN_BASE"], expected_base)
+
+    def test_nsh_external_visual_inputs_and_empty_or_unavailable_scope(self):
+        full = [["bash", "clients/nsh/scripts/smoke.sh"]]
+        skip = [["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]]
+        full_p = (
+            "design/tokens/focus.css clients/gui/packages/ui-tokens/scripts/nsh-export.mts "
+            "clients/gui/scripts/sync-nsh-tokens.mjs clients/nsh/shared/hostRpcError.ts "
+            "clients/nsh/transports/unknown.ts clients/client-ts/src/unknown.ts "
+            "clients/client-ts/src/task-center-filter/filter.ts "
+            "clients/client-ts/src/task-center-filter/predicates.ts "
+            "clients/client-ts/src/task-center-filter/index.ts"
+        ).split()
+        skip_p = (
+            "clients/client-ts/src/command-identity/index.ts "
+            "clients/client-ts/src/command-identity/index.test.ts "
+            "clients/nsh/tests/unit/sample.test.ts clients/nsh/shared/scopedOperationLedger.ts"
+        ).split()
+        for want, paths in ((full, full_p), (skip, skip_p)):
+            for p in paths:
+                steps = pre_review.build_steps(ROOT, [p], base="HEAD")
+                self.assertEqual([s["cmd"] for s in steps if s["id"] == "nsh-smoke"], want, p)
+        self.assertTrue(pre_review.needs_nsh_visual([]))
+        p1 = patch.object(pre_review, "collect_changed_files", return_value=[])
+        p2 = patch.object(pre_review, "_git_lines", return_value=[])
+        with p1, p2:
+            for env in ({}, {"AREAL_NSH_FULL_VISUAL": "1"}):
+                with patch.dict(os.environ, env):
+                    self.assertEqual(pre_review.main(["--plan", "--base", "HEAD"]), 2)
+        for bad in (
+            ["--files"],
+            ["--files", ""],
+            ["--files", "   "],
+            ["--base", "refs/heads/no-nsh"],
+        ):
+            self.assertEqual(pre_review.main(["--plan", *bad]), 2)
+        with patch.object(pre_review, "detect_default_base", return_value=None):
+            self.assertEqual(pre_review.main(["--plan"]), 2)
 
 
 if __name__ == "__main__":

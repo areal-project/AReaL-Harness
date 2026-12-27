@@ -1482,22 +1482,31 @@ class ChangedChecks(unittest.TestCase):
         ts_diff = [
             "clients/client-ts/src/model.ts",
             gui,
-            "clients/nsh/features/chat/projection.ts",
+            "clients/nsh/transports/localHostTransport.ts",
             "docs/features.md",
         ]
-        selected = self.push(ts_diff)
         self.assertEqual(
-            selected["push-build:core"]["command"],
+            self.push(ts_diff)["push-build:core"]["command"],
             ["python3", "scripts/verification.py", "ensure-smoke-core"],
         )
-        for path in (
-            "clients/nsh/ext/areal-nsh-native/src/lib.rs",
-            "clients/cli/src/main.rs",
-            "unmapped/new-driver.ts",
-        ):
+        blocked = (
+            "clients/nsh/ext/areal-nsh-native/src/lib.rs clients/cli/src/main.rs "
+            "unmapped/new-driver.ts scripts/local-cargo.py scripts/desktop-schemas.py "
+            "scripts/generate-host-protocol.py scripts/core-cache.py scripts/package.py "
+            "Makefile schemas/areal-host-protocol-v1.json "
+            "clients/gui/packages/workbench/client/desktop-contract.ts "
+            "clients/gui/packages/client/generated/host-protocol.d.ts"
+        ).split()
+        for path in blocked:
             with self.subTest(path=path):
-                mixed = self.push([*ts_diff, path])
-                self.assertEqual(mixed["push-build:core"]["command"], ["make", "build"])
+                self.assertEqual(
+                    self.push([gui, path])["push-build:core"]["command"], ["make", "build"]
+                )
+        plan = self.plan([gui])
+        plan["safetyPaths"] = [gui, "scripts/local-cargo.py"]
+        checks.add_push_smokes(plan)
+        cmd = next(i["command"] for i in plan["items"] if i["id"] == "push-build:core")
+        self.assertEqual(cmd, ["make", "build"])
 
     def test_push_focused_web_smokes_use_local_dependencies(self):
         for path, script in (

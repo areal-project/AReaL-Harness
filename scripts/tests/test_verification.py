@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -174,22 +175,493 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse((linked / "target/debug/areal").is_symlink())
         receipt_path = self.source / verification.RECEIPT
         orig = receipt_path.read_bytes()
-        for case in ("rust-drift", "wrong-profile"):
+        drop = set(
+            "AREAL_DEFAULT_BOT_GATEWAY_URL RUSTFLAGS CARGO_TARGET_DIR CARGO_BUILD_RUSTC RUSTC".split()
+        )
+        clean = {k: v for k, v in os.environ.items() if k not in drop}
+        envs = {
+            "bot-url": {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://custom.invalid"},
+            "bot-empty": {"AREAL_DEFAULT_BOT_GATEWAY_URL": ""},
+            "rustflags": {"RUSTFLAGS": "-C opt-level=1"},
+        }
+        for case in ("rust-drift", "wrong-profile", "missing-recipe", *envs, "symlink"):
             shutil.rmtree(linked / "target", ignore_errors=True)
+            real = None
             try:
                 if case == "rust-drift":
                     (linked / "Cargo.toml").write_text("[workspace]\n# changed\n")
-                else:
+                elif case == "wrong-profile":
                     receipt_path.write_text(json.dumps({**json.loads(orig), "profile": "release"}))
-                with patch.object(
-                    verification.subprocess, "check_call", side_effect=RuntimeError("built")
-                ) as build:
-                    with self.assertRaisesRegex(RuntimeError, "built"):
-                        verification.ensure_smoke_core(linked)
-                    build.assert_called_once_with(["make", "build"], cwd=linked)
+                elif case == "missing-recipe":
+                    data = json.loads(orig)
+                    data.pop("buildRecipe", None)
+                    receipt_path.write_text(json.dumps(data))
+                elif case in envs:
+                    with patch.dict(os.environ, envs[case]):
+                        verification.write_json(
+                            receipt_path, verification.build_receipt(self.root, self.source)
+                        )
+                else:
+                    real = self.root / "target/debug-real"
+                    self.source.rename(real)
+                    self.source.symlink_to(real)
+                with patch.dict(os.environ, clean, clear=True):
+                    if case in ("missing-recipe", "bot-url"):
+                        errs = " ".join(self.doctor(f"d-{case}.json", False)["errors"]).lower()
+                        self.assertIn("build recipe", errs)
+                    with patch.object(
+                        verification.subprocess, "check_call", side_effect=RuntimeError("built")
+                    ) as build:
+                        with self.assertRaisesRegex(RuntimeError, "built"):
+                            verification.ensure_smoke_core(linked)
+                        build.assert_called_once_with(["make", "build"], cwd=linked)
             finally:
+                if real is not None:
+                    self.source.unlink(missing_ok=True)
+                    real.rename(self.source)
                 (linked / "Cargo.toml").write_text("[workspace]\n")
                 receipt_path.write_bytes(orig)
+        # 消费端 target 为软链时必须在暂存或构建前立即失败，且对目标目录零写入。
+        shutil.rmtree(linked / "target", ignore_errors=True)
+        third = Path(self.temp.name) / "third-target"
+        (third / "debug").mkdir(parents=True)
+        (third / "debug/areal").write_bytes(b"sentinel")
+        (linked / "target").symlink_to(third)
+        before = sorted(str(p.relative_to(third)) for p in third.rglob("*"))
+        with patch.object(verification.subprocess, "check_call") as build:
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                verification.ensure_smoke_core(linked)
+            build.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            dst = linked / "target/debug"
+            verification._stage_verified_core(self.source, dst, json.loads(orig), {})
+        after = sorted(str(p.relative_to(third)) for p in third.rglob("*"))
+        self.assertEqual(((third / "debug/areal").read_bytes(), after), (b"sentinel", before))
+        # CARGO_TARGET_DIR 重定向（含尾随/前导空白如 "target " 及空值/显式默认名）不得把暖 target/debug 重贴新配方；CARGO_BUILD_RUSTC 变更必须拒绝。
+        rp, w_env = receipt_path, {**clean, "AREAL_DEFAULT_BOT_GATEWAY_URL": "https://w.invalid"}
+        with patch.dict(os.environ, w_env, clear=True):
+            verification.write_json(rp, verification.build_receipt(self.root, self.source))
+        warm, alt_t = rp.read_bytes(), str(Path(self.temp.name) / "alt-t")
+        for bad_target in (alt_t, "target ", " target", "   ", "", "target"):
+            with self.subTest(bad_target=bad_target):
+                with patch.dict(os.environ, {**clean, "CARGO_TARGET_DIR": bad_target}, clear=True):
+                    err = self.cli("record-core", "--profile", "debug", passed=False)["error"]
+                    self.assertRegex(err, "Cargo output directory|CARGO_TARGET_DIR")
+                    self.assertEqual(rp.read_bytes(), warm)
+                    with patch.object(verification.subprocess, "check_call") as build:
+                        with self.assertRaisesRegex(
+                            ValueError, "Cargo output directory|CARGO_TARGET_DIR"
+                        ):
+                            verification.ensure_smoke_core(self.root)
+                        build.assert_not_called()
+        with patch.dict(os.environ, clean, clear=True):
+            self.assertIn("build recipe", " ".join(self.doctor("w.json", False)["errors"]).lower())
+            verification.write_json(rp, verification.build_receipt(self.root, self.source))
+        # 祖先目录 .cargo/config.toml 或 CARGO_HOME/config.toml 变化必须在洁净进程环境下改变配方并拒绝复用/诊断。
+        cfg_parent = Path(self.temp.name) / "cfg-parent"
+        cfg_primary = cfg_parent / "primary"
+        cfg_linked_parent = Path(self.temp.name) / "cfg-other"
+        cfg_linked = cfg_linked_parent / "linked"
+        cfg_home = Path(self.temp.name) / "cfg-home"
+        cfg_home_other = Path(self.temp.name) / "cfg-home-other"
+        cfg_home.mkdir()
+        cfg_home_other.mkdir()
+        cfg_primary.mkdir(parents=True)
+        cfg_linked_parent.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(cfg_primary)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(cfg_primary),
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "fixture",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "add", "-q", "--detach", str(cfg_linked)],
+            cwd=cfg_primary,
+            check=True,
+        )
+        for dest in (cfg_primary, cfg_linked):
+            (dest / "Cargo.toml").write_text("[workspace]\n")
+            if verification.platform.system() == "Darwin":
+                for name in [
+                    "runtime/host-tools/bash.lock.json",
+                    "scripts/prepare-runtime-shell.py",
+                ]:
+                    dst = dest / name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / name, dst)
+        cfg_src = cfg_primary / "target/debug"
+        cfg_src.mkdir(parents=True)
+        cfg_expected = verification.source_input_hash(cfg_primary)
+        for name in verification.components():
+            text = json.dumps({"inputHash": cfg_expected}) if name == "areal" else "{}"
+            (cfg_src / name).write_text(f"#!{sys.executable}\nprint({text!r})\n")
+            (cfg_src / name).chmod(0o755)
+        if verification.platform.system() == "Darwin":
+            shutil.copytree(self.source / "shells", cfg_src / "shells")
+        clean_isolated = {**clean, "CARGO_HOME": str(cfg_home)}
+        for cfg_case, cfg_toml in (
+            ("ancestor-env", '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://fixture.invalid"\n'),
+            ("ancestor-rustflags", '[build]\nrustflags = ["-C", "opt-level=1"]\n'),
+        ):
+            with self.subTest(cfg_case=cfg_case):
+                shutil.rmtree(cfg_linked / "target", ignore_errors=True)
+                cfg_file = cfg_parent / ".cargo/config.toml"
+                cfg_file.parent.mkdir(parents=True, exist_ok=True)
+                cfg_file.write_text(cfg_toml)
+                try:
+                    with patch.dict(os.environ, clean_isolated, clear=True):
+                        r_prod = verification.build_recipe(cfg_primary, "debug")
+                        r_cons = verification.build_recipe(cfg_linked, "debug")
+                        self.assertNotEqual(r_prod, r_cons)
+                        verification.write_json(
+                            cfg_src / verification.RECEIPT,
+                            verification.build_receipt(cfg_primary, cfg_src),
+                        )
+                        with patch.object(
+                            verification.subprocess,
+                            "check_call",
+                            side_effect=RuntimeError("rebuilt-cfg"),
+                        ) as build:
+                            with self.assertRaisesRegex(RuntimeError, "rebuilt-cfg"):
+                                verification.ensure_smoke_core(cfg_linked)
+                            build.assert_called_once_with(["make", "build"], cwd=cfg_linked)
+                finally:
+                    cfg_file.unlink(missing_ok=True)
+                with patch.dict(os.environ, clean_isolated, clear=True):
+                    with self.assertRaisesRegex(ValueError, "build recipe"):
+                        verification.verify_build_recipe(
+                            cfg_primary,
+                            json.loads((cfg_src / verification.RECEIPT).read_text()),
+                            "debug",
+                            strict=False,
+                        )
+        (cfg_home / "config.toml").write_text("[profile.dev]\ndebug = 0\n")
+        with patch.dict(os.environ, clean_isolated, clear=True):
+            r_home_a = verification.build_recipe(cfg_primary, "debug")
+        with patch.dict(os.environ, {**clean, "CARGO_HOME": str(cfg_home_other)}, clear=True):
+            r_home_b = verification.build_recipe(cfg_primary, "debug")
+        self.assertNotEqual(r_home_a, r_home_b)
+        alt = Path(self.temp.name) / "alt-rustc"
+        alt.write_text("#!/bin/sh\necho 'rustc 1.99.0-alt (deadbeef 2026-01-01)'\n")
+        alt.chmod(0o755)
+        with patch.dict(os.environ, {**clean, "CARGO_BUILD_RUSTC": str(alt)}, clear=True):
+            self.assertIn("build recipe", " ".join(self.doctor("rc.json", False)["errors"]).lower())
+            chk = patch.object(verification.subprocess, "check_call", side_effect=RuntimeError("b"))
+            with chk as b, self.assertRaisesRegex(RuntimeError, "b"):
+                verification.ensure_smoke_core(self.root)
+            b.assert_called_once_with(["make", "build"], cwd=self.root)
+
+    def test_cargo_config_precedence_and_transitive_includes_bind_recipe_and_target_dir(self):
+        clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in verification.BUILD_FLAG_KEYS
+            and k not in verification.COMPILE_ENV_KEYS
+            and not k.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_"))
+        }
+        base_dir = Path(self.temp.name) / "cargo-prec"
+        primary = base_dir / "primary"
+        linked = base_dir / "linked"
+        cargo_home = Path(self.temp.name) / "cargo-prec-home"
+        primary.mkdir(parents=True)
+        cargo_home.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(primary)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(primary),
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "fixture",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "add", "-q", "--detach", str(linked)], cwd=primary, check=True
+        )
+        for dest in (primary, linked):
+            (dest / "Cargo.toml").write_text("[workspace]\n")
+            if verification.platform.system() == "Darwin":
+                for name in [
+                    "runtime/host-tools/bash.lock.json",
+                    "scripts/prepare-runtime-shell.py",
+                ]:
+                    dst = dest / name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / name, dst)
+        src = primary / "target/debug"
+        src.mkdir(parents=True)
+        expected = verification.source_input_hash(primary)
+        for name in verification.components():
+            text = json.dumps({"inputHash": expected}) if name == "areal" else "{}"
+            (src / name).write_text(f"#!{sys.executable}\nprint({text!r})\n")
+            (src / name).chmod(0o755)
+        if verification.platform.system() == "Darwin":
+            shutil.copytree(self.source / "shells", src / "shells")
+        env_iso = {**clean, "CARGO_HOME": str(cargo_home)}
+
+        # 1. 同目录同时存在 config 与 config.toml 时，Cargo 优先使用无扩展名 config（覆盖祖先 .cargo 与 CARGO_HOME）。
+        for scope_name, cfg_dir in (("ancestor", base_dir / ".cargo"), ("cargo_home", cargo_home)):
+            with self.subTest(precedence_scope=scope_name):
+                shutil.rmtree(linked / "target", ignore_errors=True)
+                cfg_dir.mkdir(parents=True, exist_ok=True)
+                cfg_toml = cfg_dir / "config.toml"
+                cfg_extless = cfg_dir / "config"
+                cfg_toml.write_text("[profile.dev]\ndebug = 0\n")
+                cfg_extless.write_text(
+                    '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://a.invalid"\n'
+                )
+                try:
+                    with patch.dict(os.environ, env_iso, clear=True):
+                        r_a = verification.build_recipe(primary, "debug")
+                        receipt_a = verification.build_receipt(primary, src)
+                        verification.write_json(src / verification.RECEIPT, receipt_a)
+                        warm_bytes = (src / verification.RECEIPT).read_bytes()
+                        # 保持 config.toml 不变，仅修改无扩展名 config 的 [env]：配方必须变化且复用/doctor 均拒绝。
+                        cfg_extless.write_text(
+                            '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://b.invalid"\n'
+                        )
+                        r_b = verification.build_recipe(primary, "debug")
+                        self.assertNotEqual(r_a, r_b)
+                        for strict in (True, False):
+                            with self.assertRaisesRegex(ValueError, "build recipe"):
+                                verification.verify_build_recipe(
+                                    primary, receipt_a, "debug", strict=strict
+                                )
+                        with patch.object(
+                            verification.subprocess,
+                            "check_call",
+                            side_effect=RuntimeError("rebuilt-extless"),
+                        ) as build:
+                            with self.assertRaisesRegex(RuntimeError, "rebuilt-extless"):
+                                verification.ensure_smoke_core(linked)
+                            build.assert_called_once_with(["make", "build"], cwd=linked)
+                        # 保持 config.toml 不变，无扩展名 config 写入 [build] target-dir：record 与 reuse 均必须拒绝。
+                        cfg_extless.write_text('[build]\ntarget-dir = "target "\n')
+                        with self.assertRaisesRegex(ValueError, "Cargo output directory"):
+                            verification.build_receipt(primary, src)
+                        self.assertEqual((src / verification.RECEIPT).read_bytes(), warm_bytes)
+                        with patch.object(verification.subprocess, "check_call") as build:
+                            with self.assertRaisesRegex(ValueError, "Cargo output directory"):
+                                verification.ensure_smoke_core(linked)
+                            build.assert_not_called()
+                        # 删除无扩展名 config 回落到 config.toml 后，旧回执仍必须被严格与非严格校验拒绝。
+                        cfg_extless.unlink()
+                        for strict in (True, False):
+                            with self.assertRaisesRegex(ValueError, "build recipe"):
+                                verification.verify_build_recipe(
+                                    primary, receipt_a, "debug", strict=strict
+                                )
+                finally:
+                    cfg_extless.unlink(missing_ok=True)
+                    cfg_toml.unlink(missing_ok=True)
+
+        # 2. 顶层 config.toml 保持不变，传递 include 文件的 [env] 或 [build] target-dir 变化必须触发配方与输出目录守卫。
+        for scope_name, cfg_dir in (("ancestor", base_dir / ".cargo"), ("cargo_home", cargo_home)):
+            with self.subTest(include_scope=scope_name):
+                shutil.rmtree(linked / "target", ignore_errors=True)
+                cfg_dir.mkdir(parents=True, exist_ok=True)
+                cfg_toml = cfg_dir / "config.toml"
+                shared = cfg_dir / "shared.toml"
+                nested_dir = cfg_dir / "sub"
+                nested_dir.mkdir(exist_ok=True)
+                mid = nested_dir / "mid.toml"
+                nested = nested_dir / "leaf.toml"
+                opt_file = cfg_dir / "optional.toml"
+                cfg_toml.write_text(
+                    'include = ["shared.toml", { path = "optional.toml", optional = true }]\n'
+                )
+                shared.write_text('include = ["sub/mid.toml"]\n')
+                mid.write_text('include = ["leaf.toml"]\n')
+                nested.write_text(
+                    '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://inc-a.invalid"\n'
+                )
+                opt_file.unlink(missing_ok=True)
+                try:
+                    with patch.dict(os.environ, env_iso, clear=True):
+                        r_inc_a = verification.build_recipe(primary, "debug")
+                        receipt_inc = verification.build_receipt(primary, src)
+                        verification.write_json(src / verification.RECEIPT, receipt_inc)
+                        # 保持 config.toml 不变，修改传递包含的 leaf.toml：配方变化且复用/doctor 均拒绝。
+                        nested.write_text(
+                            '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://inc-b.invalid"\n'
+                        )
+                        r_inc_b = verification.build_recipe(primary, "debug")
+                        self.assertNotEqual(r_inc_a, r_inc_b)
+                        for strict in (True, False):
+                            with self.assertRaisesRegex(ValueError, "build recipe"):
+                                verification.verify_build_recipe(
+                                    primary, receipt_inc, "debug", strict=strict
+                                )
+                        with patch.object(
+                            verification.subprocess,
+                            "check_call",
+                            side_effect=RuntimeError("rebuilt-include"),
+                        ) as build:
+                            with self.assertRaisesRegex(RuntimeError, "rebuilt-include"):
+                                verification.ensure_smoke_core(linked)
+                            build.assert_called_once_with(["make", "build"], cwd=linked)
+                        # 新增原本缺失的 optional include 文件同样必须改变配方。
+                        nested.write_text(
+                            '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://inc-a.invalid"\n'
+                        )
+                        opt_file.write_text("[profile.dev]\ndebug = 1\n")
+                        self.assertNotEqual(r_inc_a, verification.build_recipe(primary, "debug"))
+                        opt_file.unlink()
+                        # 传递包含文件设置 [build] target-dir 时必须拦截 record 与 reuse。
+                        nested.write_text('[build]\ntarget-dir = "target "\n')
+                        with self.assertRaisesRegex(ValueError, "Cargo output directory"):
+                            verification.build_receipt(primary, src)
+                        with patch.object(verification.subprocess, "check_call") as build:
+                            with self.assertRaisesRegex(ValueError, "Cargo output directory"):
+                                verification.ensure_smoke_core(linked)
+                            build.assert_not_called()
+                finally:
+                    opt_file.unlink(missing_ok=True)
+                    nested.unlink(missing_ok=True)
+                    mid.unlink(missing_ok=True)
+                    shared.unlink(missing_ok=True)
+                    cfg_toml.unlink(missing_ok=True)
+
+        # 3. include 优先级（后项覆盖前项、主文件覆盖被包含文件）与 fail-closed（缺失必选、环、畸形）。
+        cfg_dir = base_dir / ".cargo"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        cfg_toml = cfg_dir / "config.toml"
+        inc_a = cfg_dir / "a.toml"
+        inc_b = cfg_dir / "b.toml"
+        try:
+            inc_a.write_text('[build]\nrustc = "/a/rustc"\n')
+            inc_b.write_text('[build]\nrustc = "/b/rustc"\n')
+            cfg_toml.write_text('include = ["a.toml", "b.toml"]\n')
+            self.assertEqual(
+                verification._cargo_build_config(primary, env_iso)["rustc"][0], "/b/rustc"
+            )
+            cfg_toml.write_text(
+                'include = ["a.toml", "b.toml"]\n[build]\nrustc = "/parent/rustc"\n'
+            )
+            self.assertEqual(
+                verification._cargo_build_config(primary, env_iso)["rustc"][0], "/parent/rustc"
+            )
+            # 循环 include 必须 fail-closed 而不是死循环。
+            inc_a.write_text('include = ["b.toml"]\n')
+            inc_b.write_text('include = ["a.toml"]\n')
+            cfg_toml.write_text('include = ["a.toml"]\n')
+            with self.assertRaisesRegex(ValueError, "cycle"):
+                verification.build_recipe(primary, "debug", env=env_iso)
+            # 必选缺失与畸形 include 条目一律 fail-closed。
+            for bad_case, bad_toml in (
+                ("missing-str", 'include = ["missing.toml"]\n'),
+                ("missing-table", 'include = [{ path = "missing.toml", optional = false }]\n'),
+                ("not-list", 'include = "a.toml"\n'),
+                ("bad-path-type", "include = [{ path = 123 }]\n"),
+                ("bad-optional-type", 'include = [{ path = "a.toml", optional = "yes" }]\n'),
+                ("unknown-key", 'include = [{ path = "a.toml", extra = true }]\n'),
+                ("non-toml-ext", 'include = [{ path = "missing", optional = true }]\n'),
+            ):
+                with self.subTest(bad_include=bad_case):
+                    cfg_toml.write_text(bad_toml)
+                    with self.assertRaises(ValueError):
+                        verification.build_recipe(primary, "debug", env=env_iso)
+        finally:
+            inc_a.unlink(missing_ok=True)
+            inc_b.unlink(missing_ok=True)
+            cfg_toml.unlink(missing_ok=True)
+
+    def test_ci_linux_web_core_doctor_accepts_canonical_prebuilt_and_keeps_strict_fail_closed(self):
+        tc_path = self.root / "rust-toolchain.toml"
+        tc_path.write_text('[toolchain]\nchannel = "1.100.0"\n')
+        cfg_home = Path(self.temp.name) / "ci-cargo-home"
+        cfg_home.mkdir()
+        ci_base = {
+            "CI": "true",
+            "CARGO_HOME": str(cfg_home),
+            "CARGO_INCREMENTAL": "0",
+            "CARGO_PROFILE_DEV_DEBUG": "0",
+            "CARGO_PROFILE_TEST_DEBUG": "0",
+        }
+        producer_env = {
+            **ci_base,
+            "RUSTC_WRAPPER": "sccache",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "clang",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "-C link-arg=-fuse-ld=mold",
+        }
+        fake_rustc = "rustc 1.100.0 (0ef1bc386 2026-11-09)\nhost: x86_64-unknown-linux-gnu"
+        with (
+            patch.object(verification.platform, "system", return_value="Linux"),
+            patch.object(verification.platform, "machine", return_value="x86_64"),
+        ):
+            with (
+                patch.dict(os.environ, producer_env, clear=True),
+                patch.object(verification.subprocess, "check_output", return_value=fake_rustc),
+            ):
+                prod_recipe = verification.build_recipe(self.root, "debug")
+            receipt = {"buildRecipe": prod_recipe}
+            # 下游 web-core-* runner 无 rustc 且无链接器变量，但同处 CI 规范环境，doctor (strict=False) 应通过。
+            with (
+                patch.dict(os.environ, ci_base, clear=True),
+                patch.object(
+                    verification.subprocess,
+                    "check_output",
+                    side_effect=FileNotFoundError("no rustc"),
+                ),
+            ):
+                verification.verify_build_recipe(self.root, receipt, "debug", strict=False)
+                # 跨 worktree 复用（strict=True 或带 reusedFrom）绝不走 CI 放行。
+                with self.assertRaisesRegex(ValueError, "build recipe"):
+                    verification.verify_build_recipe(self.root, receipt, "debug", strict=True)
+                with self.assertRaisesRegex(ValueError, "build recipe"):
+                    verification.verify_build_recipe(
+                        self.root, {**receipt, "reusedFrom": "/other"}, "debug", strict=False
+                    )
+                # 消费端出现非规范 RUSTFLAGS 或 option_env! 漂移仍必须拒绝。
+                for extra in (
+                    {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://drift.invalid"},
+                    {"RUSTFLAGS": "-C opt-level=1"},
+                ):
+                    with patch.dict(os.environ, {**ci_base, **extra}, clear=True):
+                        with self.assertRaisesRegex(ValueError, "build recipe"):
+                            verification.verify_build_recipe(
+                                self.root, receipt, "debug", strict=False
+                            )
+            # 生产端若带了自定义 gateway 或 RUSTFLAGS，即使在 CI 下 doctor 也必须拒绝。
+            for bad_prod in (
+                {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://custom.invalid"},
+                {"RUSTFLAGS": "-C opt-level=1"},
+            ):
+                with (
+                    patch.dict(os.environ, {**producer_env, **bad_prod}, clear=True),
+                    patch.object(verification.subprocess, "check_output", return_value=fake_rustc),
+                ):
+                    bad_receipt = {"buildRecipe": verification.build_recipe(self.root, "debug")}
+                with (
+                    patch.dict(os.environ, ci_base, clear=True),
+                    patch.object(
+                        verification.subprocess,
+                        "check_output",
+                        side_effect=FileNotFoundError("no rustc"),
+                    ),
+                ):
+                    with self.assertRaisesRegex(ValueError, "build recipe"):
+                        verification.verify_build_recipe(
+                            self.root, bad_receipt, "debug", strict=False
+                        )
 
     def test_nsh_smoke_visual_scope_skips_matrices_for_non_ui_ts_and_runs_for_ui(self):
         pre_spec = importlib.util.spec_from_file_location(
@@ -203,22 +675,33 @@ class VerificationTests(unittest.TestCase):
                 s["cmd"] for s in pre_review.build_steps(ROOT, paths) if s["id"] == "nsh-smoke"
             )
 
-        non_ui = [
-            "clients/nsh/features/chat/projection.ts",
-            "clients/nsh/transports/localHostTransport.ts",
-        ]
-        self.assertEqual(
-            smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
-        )
-        with patch.dict("os.environ", {"AREAL_NSH_FULL_VISUAL": "1"}):
+        clean = {k: v for k, v in os.environ.items() if k != "AREAL_NSH_FULL_VISUAL"}
+        non_ui = (
+            "clients/nsh/transports/hostStopMonitor.ts clients/nsh/shared/scopedOperationLedger.ts "
+            "clients/client-ts/src/command-identity/index.ts "
+            "clients/client-ts/src/command-identity/index.test.ts clients/nsh/tests/unit/a.test.ts"
+        ).split()
+        with patch.dict(os.environ, clean, clear=True):
+            self.assertEqual(
+                smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
+            )
+            for path in (
+                "clients/nsh/shared/hostRpcError.ts clients/nsh/transports/unknown.ts "
+                "clients/client-ts/src/unknown.ts "
+                "clients/client-ts/src/task-center-filter/filter.ts "
+                "clients/client-ts/src/task-center-filter/predicates.ts "
+                "clients/client-ts/src/task-center-filter/index.ts "
+                "clients/nsh/transports/localHostTransport.ts "
+                "clients/nsh/features/browser/address.ts clients/nsh/features/browser/viewport.ts "
+                "clients/nsh/features/chat/projection.ts clients/nsh/assets/preview.png "
+                "clients/nsh/shared/i18n.ts clients/nsh/features/chat/ChatFeature.tsx "
+                "clients/nsh/theme.json clients/nsh/ui-kit/tokens.ts "
+                "clients/nsh/tests/visual/composerFixtures.ts "
+                "clients/nsh/ext/areal-nsh-native/src/lib.rs"
+            ).split():
+                self.assertEqual(smoke_cmd([path]), ["bash", "clients/nsh/scripts/smoke.sh"], path)
+        with patch.dict(os.environ, {**clean, "AREAL_NSH_FULL_VISUAL": "1"}, clear=True):
             self.assertEqual(smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh"])
-        for path in (
-            "clients/nsh/features/chat/ChatFeature.tsx "
-            "clients/nsh/theme.json clients/nsh/ui-kit/tokens.ts "
-            "clients/nsh/tests/visual/composerFixtures.ts "
-            "clients/nsh/ext/areal-nsh-native/src/lib.rs"
-        ).split():
-            self.assertEqual(smoke_cmd([path]), ["bash", "clients/nsh/scripts/smoke.sh"], path)
         fake = Path(self.temp.name) / "nsh-fixture"
         for sub in ("scripts", "tests", "ext/areal-nsh-native", "bin"):
             (fake / sub).mkdir(parents=True)
