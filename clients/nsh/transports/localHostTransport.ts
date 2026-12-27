@@ -1,8 +1,8 @@
-import { LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
+import { declaredCommandIds, LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
 import { terminalWindow } from "./windowTerminal";
 import { nativeGateway, desktopEvents, type ShellSettings } from "./nativeDesktop";
-import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, settledReceiptError } from "../shared/hostRpcError";
+import { hostRpcError, isPlainRecord, localSettingsError, preDispatchError, settledReceiptError, sentPhase, transportError } from "../shared/hostRpcError";
 export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchRejectionError } from "../shared/hostRpcError";
 import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
@@ -130,12 +130,7 @@ export function interpretDesktopCommandWriteResponse<T = Record<string, unknown>
     throw unknownError("Desktop write command outcome unknown; verify receipt before retrying.");
   }
   const receiptRecord = isPlainRecord(raw.receipt) ? raw.receipt : undefined;
-  const declaredIds = [
-    raw.commandId,
-    raw.requestId,
-    receiptRecord?.commandId,
-    receiptRecord?.requestId,
-  ].filter((value) => value !== undefined);
+  const declaredIds = declaredCommandIds(raw, receiptRecord);
 
   if (declaredIds.some((value) => value !== commandId)) {
     throw unknownError("Desktop write command acknowledgement does not match commandId.");
@@ -505,7 +500,7 @@ export function createOrdinaryHostWsAdapter(
     }
   }
   async function attach(ticket: LocalTicket, release: () => void) {
-    if (closed) throw Error("Host connection closed");
+    if (closed) throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
     const key = JSON.stringify([ticket.hostId, ticket.principal]);
     if (
       !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(ticket.origin) ||
@@ -520,7 +515,7 @@ export function createOrdinaryHostWsAdapter(
     const ws = await openSocket(ticket.websocketUrl, { headers: { Origin: ticket.nativeParent ? "areal-nsh://app" : ticket.origin } });
     if (closed) {
       await ws.close();
-      throw Error("Host connection closed");
+      throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
     }
     socket = ws;
     let established = false;
@@ -537,7 +532,7 @@ export function createOrdinaryHostWsAdapter(
     >();
     const pending = new Map<
       string,
-      { method: string; resolve(value: unknown): void; reject(reason: Error): void }
+      { method: string; phase: "sent" | "read"; resolve(value: unknown): void; reject(reason: Error): void }
     >();
     function adoptShell(frame: ShellFrame): boolean {
       if (
@@ -591,6 +586,8 @@ export function createOrdinaryHostWsAdapter(
         extra.context.projectId === live?.projectId
           ? live
           : undefined;
+      const phase = sentPhase(method, method === "desktop.command" && params.command !== "reconcile"
+        ? params.request : params, extra.commandId);
       const previous = owner?.sessionCapabilities;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -606,14 +603,14 @@ export function createOrdinaryHostWsAdapter(
                 typeof ctx?.serviceGeneration === "string" ? ctx.serviceGeneration : "",
             });
           }
-          reject(Error(`Host timeout (${method})`));
+          reject(transportError("HOST_REQUEST_TIMEOUT", `Host timeout (${method})`, phase));
         }, rpcTimeoutMs);
         const done = () => {
           clearTimeout(timer);
           pending.delete(id);
         };
         pending.set(id, {
-          method,
+          method, phase,
           resolve(value) {
             done();
             // 同一连接也可能重开同一线程。迟到的回执不得覆盖新订阅或已刷新的版本。
@@ -775,7 +772,7 @@ export function createOrdinaryHostWsAdapter(
         recoveryTimer = undefined;
         timedOutShellSubscribes.clear();
         timedOutWatchRequests.clear();
-        for (const waiter of pending.values()) waiter.reject(Error("Host disconnected"));
+        for (const waiter of pending.values()) waiter.reject(transportError("HOST_CONNECTION_CLOSED", "Host disconnected", waiter.phase));
         if (socket === ws) {
           clearTimeout(eventsTimer);
           stopMonitor?.dispose();
@@ -1057,7 +1054,7 @@ export function createOrdinaryHostWsAdapter(
     }
   }
   function ready() {
-    if (closed) throw Error("Host connection closed");
+    if (closed) throw transportError("HOST_CONNECTION_CLOSED", "Host connection closed", "beforeSend");
     if (!current) {
       const connecting = start();
       current = connecting;

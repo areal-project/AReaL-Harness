@@ -11,6 +11,7 @@
     "design:build": "vp build --mode design-system"
   },
   "dependencies": {
+    "@areal/client-ts": "workspace:*",
     "@areal/client": "workspace:*",
     "@areal/provider-config": "workspace:*",
     "@areal/remote": "workspace:*",

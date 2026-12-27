@@ -233,6 +233,9 @@ importers:
         specifier: workspace:*
         version: link:../remote-client
     devDependencies:
+      '@areal/client-ts':
+        specifier: workspace:*
+        version: link:../../../client-ts
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
@@ -415,6 +418,9 @@ importers:
       '@areal/client':
         specifier: workspace:*
         version: link:../packages/client
+      '@areal/client-ts':
+        specifier: workspace:*
+        version: link:../../client-ts
       '@areal/harness-ui':
         specifier: workspace:*
         version: link:../packages/harness-ui

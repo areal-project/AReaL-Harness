@@ -316,6 +316,7 @@ export default defineConfig({
         cwd: "packages/client",
         cache: {
           input: [
+            { auto: true },
             { pattern: "packages/client/src/node/*.ts", base: "workspace" },
             { pattern: "packages/client/scripts/build.mts", base: "workspace" },
             { pattern: "packages/client/package.json", base: "workspace" },
