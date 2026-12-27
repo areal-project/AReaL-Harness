@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "areal-client-core"
-version = "0.1.38"
+version = "0.1.39"
 dependencies = [
  "areal-protocol",
  "serde",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "areal-protocol"
-version = "0.1.38"
+version = "0.1.39"
 dependencies = [
  "schemars",
  "serde",
