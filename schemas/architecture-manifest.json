@@ -101,10 +101,13 @@
       "appliesTo": ["clients/client-ts/**/*"],
       "excludedPaths": [],
       "forbiddenImportSubstrings": ["node:", "clients/gui", "clients/nsh", "core/host"],
-      "forbiddenPackages": ["react", "react-dom", "electron", "nsh", "fs", "path", "os", "child_process", "net", "http", "https"],
+      "forbiddenPackages": ["react", "react-dom", "electron", "nsh"],
+      "forbidNodeBuiltins": true,
+      "forbidExternalPackages": true,
+      "forbidUnresolvedRuntimeLoads": true,
       "forbiddenGlobals": ["window", "document", "localStorage", "sessionStorage", "navigator", "process"],
       "checkTransitiveImports": true,
-      "reason": "Shared client-ts must stay pure TypeScript with zero React, Electron, NSH, Node, or DOM/storage dependencies."
+      "reason": "Shared client-ts must stay pure TypeScript with zero external packages, Node builtins, React, Electron, NSH, or DOM/storage dependencies."
     },
     {
       "id": "nsh-no-new-gui-runtime-imports",
@@ -112,11 +115,18 @@
       "appliesTo": ["clients/nsh/**/*"],
       "excludedPaths": [],
       "runtimeOnly": true,
+      "forbidUnresolvedRuntimeLoads": true,
+      "allowedUnresolvedRuntimeLoadPaths": ["clients/nsh/tests/SettingsKitDiscipline.test.ts"],
       "forbiddenImportSubstrings": ["clients/gui"],
       "allowedResolvedImports": {
         "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"],
         "clients/nsh/transports/localHostTransport.ts": ["clients/gui/packages/client/src/model-catalog"],
         "clients/nsh/tests/Chat.test.tsx": ["clients/gui/packages/client/src/model-catalog"],
+        "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
+        "clients/nsh/verification/browser-provider.mjs": [
+          "clients/gui/packages/browser-automation/dist/modeBBroker.cjs",
+          "clients/gui/packages/browser-automation/node_modules/playwright-core/lib/server/registry/index.js"
+        ],
         "clients/nsh/verification/gate0.cjs": ["clients/gui/scripts/host-protocol-schema-registry.cjs"],
         "clients/nsh/verification/l1-real-host.mjs": ["clients/gui/scripts/ux-checks.mjs"]
       },

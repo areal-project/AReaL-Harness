@@ -286,11 +286,15 @@ const url = "https://example.invalid"; export * from "./allowed";
     def test_client_ts_purity_rejects_forbidden_imports_globals_and_transitives(self):
         self.write(
             "clients/client-ts/src/pure.ts",
-            "// window react node:fs\nexport type T = { window: number };\nexport const f = (o: { window: string }) => `${o.window} react`;\n",
+            '// window react node:fs\nexport type T = { window: number };\nexport const f = (o: { window: string; localStorage: string }) => `${o.window} ${o["localStorage"]} react`;\n',
         )
         self.write(
             "clients/shared-bad.ts",
             'import { readFileSync } from "node:fs";\nexport const x = readFileSync;\n',
+        )
+        self.write(
+            "clients/shared-mjs.mts",
+            'import { randomUUID } from "crypto";\nexport const id = randomUUID;\n',
         )
         cases = [
             ("clients/client-ts/src/a.ts", 'import { useState } from "react";', "react"),
@@ -302,17 +306,49 @@ const url = "https://example.invalid"; export * from "./allowed";
                 'export { x } from "../../shared-bad";',
                 "clients/shared-bad.ts -> node:fs",
             ),
+            (
+                "clients/client-ts/src/e_js.ts",
+                'export { x } from "../../shared-bad.js";',
+                "clients/shared-bad.ts -> node:fs",
+            ),
+            (
+                "clients/client-ts/src/e_mjs.ts",
+                'export { id } from "../../shared-mjs.mjs";',
+                "clients/shared-mjs.mts -> crypto",
+            ),
+            (
+                "clients/client-ts/src/ext_pkg.ts",
+                'import { HostClient } from "@areal/client/node";\nexport { HostClient };\n',
+                "@areal/client/node",
+            ),
+            (
+                "clients/client-ts/src/bare_crypto.ts",
+                'import { createHash } from "crypto";\nexport { createHash };\n',
+                "crypto",
+            ),
+            (
+                "clients/client-ts/src/sub_fs.ts",
+                'import { readFile } from "fs/promises";\nexport { readFile };\n',
+                "fs/promises",
+            ),
         ]
         for path, source, _ in cases:
             self.write(path, source)
         self.write(
             "clients/client-ts/src/g.ts",
-            'export const v = [window.location, localStorage.getItem("k"), globalThis.document];\n',
+            'export const v = [window.location, localStorage.getItem("k"), globalThis.document, globalThis["localStorage"], globalThis[window], globalThis["ses" + "sionStorage"]];\n',
         )
         rows = architecture.check_sources(self.root, self.manifest["rules"])
         expected = [(p, "client-ts-purity", dep) for p, _, dep in cases] + [
             ("clients/client-ts/src/g.ts", "client-ts-purity", name)
-            for name in ("window", "localStorage", "document")
+            for name in (
+                "window",
+                "localStorage",
+                "document",
+                "localStorage",
+                "window",
+                "sessionStorage",
+            )
         ]
         self.assertCountEqual([(r["path"], r["rule"], r["dependency"]) for r in rows], expected)
 
@@ -327,10 +363,32 @@ const url = "https://example.invalid"; export * from "./allowed";
             'import { DEFAULT_THEME_INPUTS } from "../../../../gui/packages/ui-tokens/src/generated/theme-defaults";\n'
             'import type { JsonValue } from "../../../../gui/packages/client/generated/host-protocol";\n',
         )
+        self.write(
+            "clients/nsh/verification/browser-provider.mjs",
+            'const automation = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
+            'const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));\n',
+        )
         self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
         self.write(
             "clients/nsh/transports/new.ts",
             'import { s } from "../../gui/packages/client/src/side-chat-session";',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_paren.mjs",
+            'export const a = import(("../../gui/scripts/ux-checks.mjs"));\n',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_url.mjs",
+            'export const b = import(new URL("../../gui/scripts/ux-checks.mjs", import.meta.url));\n',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_join.mjs",
+            'const base = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
+            'export const c = require(join(base, "dist/modeBBroker.cjs"));\n',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_unknown.mjs",
+            "export const load = (p) => import(p);\n",
         )
         self.write(
             "clients/nsh/features/side/bad.ts",
@@ -346,6 +404,10 @@ const url = "https://example.invalid"; export * from "./allowed";
             [(r["path"], r["rule"]) for r in rows],
             [
                 ("clients/nsh/transports/new.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_paren.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_url.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_join.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_unknown.mjs", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/transports/localHostTransport.ts", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/features/side/bad.ts", "nsh-feature-isolation"),
                 ("clients/nsh/features/side/bad.ts", "nsh-no-new-gui-runtime-imports"),
