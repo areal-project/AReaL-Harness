@@ -1,6 +1,6 @@
 # AReaL Harness NSH Design System (`DESIGN.md`)
 
-本文件定义 `clients/nsh`（macOS 原生桌面客户端，钉定 `longbridge/nsh @ 0.11.1`）的视觉与交互设计规范，将 AReaL 共享令牌（[tokens.json](../gui/packages/ui-tokens/tokens.json) → [theme.json](theme.json) → [tokens.ts](ui-kit/tokens.ts)）映射到 NSH 原生组件原语（[design.ts](ui-kit/design.ts)、[SurfacePrimitives.tsx](ui-kit/SurfacePrimitives.tsx)、[Workbench.tsx](ui-kit/Workbench.tsx)）。
+本文件定义 `clients/nsh`（macOS 原生桌面客户端，钉定 `longbridge/nsh @ 0.11.1`）的视觉与交互设计规范，将 AReaL 共享令牌（[tokens.json](../../packages/ui-tokens/tokens.json) → [theme.json](theme.json) → [tokens.ts](ui-kit/tokens.ts)）映射到 NSH 原生组件原语（[design.ts](ui-kit/design.ts)、[SurfacePrimitives.tsx](ui-kit/SurfacePrimitives.tsx)、[Workbench.tsx](ui-kit/Workbench.tsx)）。
 
 视觉工艺对标 Codex Desktop：**清晰的阅读层级、克制的信息密度、低干扰的状态提示与原生 macOS 质感**。
 

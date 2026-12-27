@@ -1,12 +1,12 @@
 # Token 来源与使用
 
-`R-TOKEN-015` GUI 的基础值只有一个可编辑来源。写样式时按用途选变量，不写字面量；变量清单、默认值与用途见生成的 [Token 速查](../../clients/gui/packages/ui-tokens/src/generated/tokens.md)。用途怎样选见[基础表达角色](roles.md)。
+`R-TOKEN-015` GUI 的基础值只有一个可编辑来源。写样式时按用途选变量，不写字面量；变量清单、默认值与用途见生成的 [Token 速查](../../packages/ui-tokens/src/generated/tokens.md)。用途怎样选见[基础表达角色](roles.md)。
 
 ## 每类值在哪里改
 
 | 值 | 唯一可编辑位置 | 说明 |
 | --- | --- | --- |
-| 字号、行高、间距、控件高度、圆角、阴影、动效、层级、状态色 | [tokens.json](../../clients/gui/packages/ui-tokens/tokens.json) 的 `foundation` | 生成 `foundation.css` 与 Tailwind 映射；明暗不同的值写在 `$extensions.build.areal.ui.dark` |
+| 字号、行高、间距、控件高度、圆角、阴影、动效、层级、状态色 | [tokens.json](../../packages/ui-tokens/tokens.json) 的 `foundation` | 生成 `foundation.css` 与 Tailwind 映射；明暗不同的值写在 `$extensions.build.areal.ui.dark` |
 | 浏览器焦点宽度与偏移 | [focus.css](../tokens/focus.css) | GUI 与本地 Web 共用，见 [D-002](../decisions/002-shared-semantics.md) |
 | 产品专用主题别名（工作流图、终端色、轨迹色等） | [styles.css](../../clients/gui/renderer/src/styles.css) 的 `@theme` 与 `.dark` | 只放 @areal/ui-web 未定义的变量 |
 

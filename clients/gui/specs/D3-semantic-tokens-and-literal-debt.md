@@ -2,8 +2,8 @@
 
 ## 1. 背景与当前问题
 
-- [tokens.json](../packages/ui-tokens/tokens.json) 只声明了约 72 个叶子 Token：foundation 约 67 个（字号、间距、圆角、阴影、动效、层级，以及少量状态色），theme 只有 4 个输入（background、foreground、accent、contrast）。
-- 实际的颜色语义层在 [theme.ts](../packages/ui-tokens/src/theme.ts) 的 `paletteVariables` 里**以代码形式在运行时派生**，共 49 个 `--color-*` 变量。存在的问题：
+- [tokens.json](../../../packages/ui-tokens/tokens.json) 只声明了约 72 个叶子 Token：foundation 约 67 个（字号、间距、圆角、阴影、动效、层级，以及少量状态色），theme 只有 4 个输入（background、foreground、accent、contrast）。
+- 实际的颜色语义层在 [theme.ts](../../../packages/ui-tokens/src/theme.ts) 的 `paletteVariables` 里**以代码形式在运行时派生**，共 49 个 `--color-*` 变量。存在的问题：
   - 语义层和组件层混在一起：既有 `--color-surface`、`--color-border` 这样的语义角色，也有 `--color-history-comment`、`--color-result-card`、`--color-composer-catalog`、`--color-settings-card` 这样绑定具体组件的变量。
   - 派生参数是魔法数，比如 `mix(2100 / 231)`、`69.5 + contrastDelta * 0.15`；还有针对特定参考色的分支，比如 `p.accent === "#3a83f7"`、`p.background === (dark ? "#181818" : "#ffffff")`。注释写的是"Captured Codex user-message roles""observed dark hierarchy"，说明数值来自参考截图，不是来自规则。
   - 这一层不在 `tokens.json` 和 `registry.json` 的视野里：Token 速查、目录生成和审计都看不到这 49 个变量的派生关系。
@@ -38,7 +38,7 @@
 4. 字面量下降：
    - 从 `literal-baseline.json` 中按文件列出字面量，给每处标注"可替换为某 Token / 需要新 Token / 合理例外"。
    - 按 [D2](D2-design-system-adoption.md) 的界面顺序逐个清理；合理例外需要在基线文件中逐条写原因。
-5. 更新 [Token 速查](../packages/ui-tokens/src/generated/tokens.md) 的生成逻辑，让它展示三层关系；同步更新 [基础规则](../design-system/foundations.md) 和 `design/foundations/tokens.md`。
+5. 更新 [Token 速查](../../../packages/ui-tokens/src/generated/tokens.md) 的生成逻辑，让它展示三层关系；同步更新 [基础规则](../design-system/foundations.md) 和 `design/foundations/tokens.md`。
 
 ## 5. 不确定性路径
 

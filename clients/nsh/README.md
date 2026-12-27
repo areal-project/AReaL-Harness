@@ -14,7 +14,7 @@
 ## 分层边界
 
 - `app-shell/`：唯一组合根，装配传输适配与 Feature 入口。
-- `ui-kit/`：对齐 `clients/gui/packages/ui-tokens/tokens.json` 的单一设计原语，禁止导入 Feature 或传输实现。
+- `ui-kit/`：对齐 `packages/ui-tokens/tokens.json` 的单一设计原语，禁止导入 Feature 或传输实现。
 - `features/chat/`：首个垂直切片，消费 `timeline + readingState + editor + availableActions`，经 `areal-nsh-native` 委托纯 Rust 共享状态机 `clients/client-core`。
 - `transports/`：通过原生父连接、窗口票据和 GUI WebSocket 消费 Host 的权威状态。
 - `ext/areal-nsh-native/`：独立 `[workspace]` nshm crate，桥接 `clients/client-core`。

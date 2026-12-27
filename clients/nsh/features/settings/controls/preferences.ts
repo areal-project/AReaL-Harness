@@ -1,4 +1,4 @@
-import { DEFAULT_THEME_INPUTS } from "../../../../gui/packages/ui-tokens/src/generated/theme-defaults";
+import { DEFAULT_THEME_INPUTS } from "../../../../../packages/ui-tokens/src/generated/theme-defaults";
 import type {
   WorkbenchSnapShotSettings,
   WorkbenchSnapShotShortcut,

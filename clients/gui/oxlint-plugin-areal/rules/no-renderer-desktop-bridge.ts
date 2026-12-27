@@ -2,7 +2,7 @@ import { defineRule, type ESTree, type Variable } from "@oxlint/plugins";
 
 const GUI = "/clients/gui/";
 const UI_SOURCE =
-  /^(?:renderer\/|packages\/(?:app|client|remote|remote-client|ui-web|ui-contracts|ui-tokens|harness-ui)\/)/;
+  /^(?:renderer\/|packages\/(?:app|client|remote|remote-client|ui-web|ui-contracts|harness-ui)\/)/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const CONTRACT_ADAPTERS = new Set([
   "renderer/src/desktop-services.ts",
@@ -45,9 +45,8 @@ export default defineRule({
   create(context) {
     const filename = context.filename.replaceAll("\\", "/");
     const guiAt = filename.lastIndexOf(GUI);
-    if (guiAt === -1) return {};
-    const guiPath = filename.slice(guiAt + GUI.length);
-    if (!UI_SOURCE.test(guiPath)) return {};
+    const guiPath = guiAt === -1 ? "" : filename.slice(guiAt + GUI.length);
+    if (!UI_SOURCE.test(guiPath) && !filename.includes("/packages/ui-tokens/")) return {};
     const contractAdapter = CONTRACT_ADAPTERS.has(guiPath);
     const preloadAdapter = guiPath === "renderer/src/desktop-services.ts";
     const aliases = new Set<Variable>();

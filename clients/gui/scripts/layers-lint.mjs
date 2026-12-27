@@ -156,10 +156,13 @@ export async function collectLayersLint({
   root = gui,
   specRoot = resolve(repository, "design/spec"),
 } = {}) {
-  const generated = await readdir(resolve(root, "packages/ui-tokens/src/generated"));
+  const generated = await readdir(resolve(root, "../../packages/ui-tokens/src/generated"));
   let generatedCss = "";
   for (const name of generated.filter((name) => name.endsWith(".css")))
-    generatedCss += await readFile(resolve(root, "packages/ui-tokens/src/generated", name), "utf8");
+    generatedCss += await readFile(
+      resolve(root, "../../packages/ui-tokens/src/generated", name),
+      "utf8",
+    );
   const tokens = definedTokens(generatedCss);
   let rendered = "";
   for (const dir of CSS_ROOTS.slice(1))

@@ -10,7 +10,7 @@ description: 在 AReaL GUI 里新增或修改组件、页面、样式、Token �
 ## 阅读顺序（极简三步）
 
 1. [DESIGN.md](../../../../../../DESIGN.md)：人的审美宪法、UX Writing 5 条铁律与 Taste Log（品味纠偏对）。
-2. 组件清单与 Token：先查 `pnpm --dir clients/gui exec vp run ui-build` 产出的分层版 `packages/harness-ui/dist/llms.txt`（选现有组件）与 [Token 入口](../../../ui-tokens/token-reference.md)（变量名与用途；数值只在 `tokens.json`）。
+2. 组件清单与 Token：先查 `pnpm --dir clients/gui exec vp run ui-build` 产出的分层版 `packages/harness-ui/dist/llms.txt`（选现有组件）与 [Token 入口](../../../../../../packages/ui-tokens/token-reference.md)（变量名与用途；数值只在 `tokens.json`）。
 3. 仅在需要某个组件细节时，读其同目录合同 `src/**/<组件>.md`；需要实时了解当前生效的全部 Lint 护栏与债务时，运行 `pnpm --dir clients/gui run design:health`。
 
 > 不再默认翻阅历史 `design/` 或 `clients/gui/design-system/` 长篇散文，也**不再新增无自动化检查的纸面规则**。文中 `node scripts/…` 都在 `clients/gui` 目录下运行。

@@ -6,7 +6,7 @@ React 19.2.8 控件依赖 `@areal/ui-tokens`、`@areal/ui-contracts`。直接导
 
 ## 使用
 
-普通页面读取本页、[Token 入口](../ui-tokens/token-reference.md)和所选组件的就近合同。先按用户动作选择已有组件，再绑定宿主提供的值与合法动作。设置分组从 SettingsSection、SettingsGroupCard 和 SettingsRow 开始；审批卡从 DecisionCard 开始；局部状态反馈从 FeedbackNotice 开始。组件的 related 是按需参考，不是开工必读清单。
+普通页面读取本页、[Token 入口](../../../../packages/ui-tokens/token-reference.md)和所选组件的就近合同。先按用户动作选择已有组件，再绑定宿主提供的值与合法动作。设置分组从 SettingsSection、SettingsGroupCard 和 SettingsRow 开始；审批卡从 DecisionCard 开始；局部状态反馈从 FeedbackNotice 开始。组件的 related 是按需参考，不是开工必读清单。
 
 ```tsx
 import { Button, Select, Tooltip } from "@areal/ui-web";          // 稳定入口
@@ -16,7 +16,7 @@ import { Command } from "@areal/ui-web/command";
 
 | 要找什么 | 去哪里 |
 | --- | --- |
-| 常用变量叫什么、用在哪 | [Token 入口](../ui-tokens/token-reference.md)（生成）；完整值按需查 [Token 速查](../ui-tokens/src/generated/tokens.md) |
+| 常用变量叫什么、用在哪 | [Token 入口](../../../../packages/ui-tokens/token-reference.md)（生成）；完整值按需查 [Token 速查](../../../../packages/ui-tokens/src/generated/tokens.md) |
 | 有哪些组件、该从哪个入口导入 | 构建产物 `../harness-ui/dist/components.json`、`llms.txt`，或设计站 `design-system.html?ui-library` |
 | 某个组件何时用、状态、键盘、规则 | 组件同目录的 MD 合同 |
 | Agent 怎么改、怎么审 | skill [areal-ui-guide](skills/areal-ui-guide/SKILL.md)、[areal-ui-critique](skills/areal-ui-critique/SKILL.md) |

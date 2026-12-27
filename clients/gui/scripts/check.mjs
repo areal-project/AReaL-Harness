@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const repo = join(root, "../..");
+const sources = ["clients/gui", "packages/ui-tokens"];
 const inCI =
   process.env.GITHUB_ACTIONS === "true" || ![undefined, "", "0", "false"].includes(process.env.CI);
 const base = process.env.AREAL_CHECK_BASE || process.env.AREAL_DESIGN_BASE;
@@ -12,7 +14,7 @@ assert.ok(!inCI || base, "CI requires AREAL_CHECK_BASE or AREAL_DESIGN_BASE");
 
 const git = (args) =>
   execFileSync("git", ["--no-optional-locks", ...args], {
-    cwd: root,
+    cwd: repo,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -34,18 +36,26 @@ const files = [
         "--diff-filter=ACMT",
         revision,
         "--",
-        ".",
+        ...sources,
       ]),
-      git(["ls-files", "--others", "--exclude-standard", "-z", "--", "."]),
+      git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...sources]),
     ]
       .join("\0")
       .split("\0")
       .filter(Boolean),
   ),
 ]
-  .filter((file) => lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile())
+  .filter((file) => lstatSync(join(repo, file), { throwIfNoEntry: false })?.isFile())
   .sort()
-  .map((file) => `./${file}`);
+  // vp 对工作区外的绝对路径不应用格式忽略规则。生成物由 verify:ui 校验。
+  .filter(
+    (file) =>
+      !file.startsWith("packages/ui-tokens/src/generated/") &&
+      file !== "packages/ui-tokens/token-reference.md",
+  )
+  .map((file) =>
+    file.startsWith("clients/gui/") ? "./" + file.slice("clients/gui/".length) : join(repo, file),
+  );
 
 const vp = fileURLToPath(new URL("../node_modules/vite-plus/bin/vp", import.meta.url));
 if (files.length === 0) {

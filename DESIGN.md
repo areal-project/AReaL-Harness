@@ -59,7 +59,7 @@ components:
 本文件是 **人唯一需要感知与维护的设计系统宪法**（视觉北极星、语义角色与品味纠偏记录）。人机协作分工如下：
 
 - **人只关注两处入口**：本文件（审美意图与 Taste Log）与 `areal-ui-guide` / `areal-ui-critique` Skills（教 Agent 怎么用、怎么审）。历史 `design/` 与 `clients/gui/design-system/` 散文仅作存量归档参考，**不再新增无机器检查的纸面规则**。
-- **已沉淀的设计系统全部代码化**：唯一数值源只在 [tokens.json](clients/gui/packages/ui-tokens/tokens.json)，复用件只在 `@areal/ui-web`（[组件目录](clients/gui/packages/ui-web/README.md)），上层 UI 零魔法值与禁穿透由 `pnpm --dir clients/gui verify:design` 确定性 Lint 守门。
+- **已沉淀的设计系统全部代码化**：唯一数值源只在 [tokens.json](packages/ui-tokens/tokens.json)，复用件只在 `@areal/ui-web`（[组件目录](clients/gui/packages/ui-web/README.md)），上层 UI 零魔法值与禁穿透由 `pnpm --dir clients/gui verify:design` 确定性 Lint 守门。
 - **实时现状永不手写**：随时运行 `pnpm --dir clients/gui run design:health` 查看所有生效 Lint 规则、当前存量债与组件毕业进度。
 
 frontmatter 是默认主题的提取快照，供设计工具读取；实现优先使用语义变量和现有组件，不能从本文件复制字面量建立第二套主题。
@@ -76,13 +76,13 @@ frontmatter 是默认主题的提取快照，供设计工具读取；实现优�
 
 ### Neutral
 
-纸白是默认阅读表面。页面、导航、输入、卡片与浮层按自己的语义角色取值；即使当前颜色相同，也保留各自用途。暗色表面与文字见 frontmatter 的暗色快照，完整派生值见[生成主题](clients/gui/packages/ui-tokens/src/generated/themes.css)。
+纸白是默认阅读表面。页面、导航、输入、卡片与浮层按自己的语义角色取值；即使当前颜色相同，也保留各自用途。暗色表面与文字见 frontmatter 的暗色快照，完整派生值见[生成主题](packages/ui-tokens/src/generated/themes.css)。
 
 成功、警告、错误、待确认与已结算采用已有状态角色，并同时提供文字或图标。设置说明、禁用状态与已结算元信息不能相互借用颜色。
 
 ## Typography
 
-系统无衬线承担界面与默认正文；代码、路径和标识使用 `--font-mono`，完整字体回退见[Token 速查](clients/gui/packages/ui-tokens/src/generated/tokens.md)。不宣称识别或复刻 Codex 的专有字体。
+系统无衬线承担界面与默认正文；代码、路径和标识使用 `--font-mono`，完整字体回退见[Token 速查](packages/ui-tokens/src/generated/tokens.md)。不宣称识别或复刻 Codex 的专有字体。
 
 页面标题使用 `--text-page-title`，区块标题使用 `--text-ui-xl`，正文使用 `--text-ui-base`，按钮与紧凑标签使用 `--text-ui-caption`。对话正文、活动行、子代理与过程状态共用 `--text-conversation`、`--conversation-line`、`--conversation-gap`，层级通过颜色与图标表达。
 

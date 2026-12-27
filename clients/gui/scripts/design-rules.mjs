@@ -303,7 +303,7 @@ export async function verifyDesignRules({ root = repository, write = false } = {
         [
           "design",
           "clients/gui/design-system",
-          "clients/gui/packages/ui-tokens/src",
+          "packages/ui-tokens/src",
           "clients/gui/packages/ui-web/src",
           "clients/gui/packages/harness-ui/src",
           "clients/gui/renderer/src",
@@ -313,9 +313,7 @@ export async function verifyDesignRules({ root = repository, write = false } = {
     ...["README.md", "README.en.md", "agent-guide.md", "token-reference.md"].map((path) =>
       resolve(
         root,
-        path === "token-reference.md"
-          ? "clients/gui/packages/ui-tokens"
-          : "clients/gui/packages/ui-web",
+        path === "token-reference.md" ? "packages/ui-tokens" : "clients/gui/packages/ui-web",
         path,
       ),
     ),

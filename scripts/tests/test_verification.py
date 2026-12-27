@@ -1019,6 +1019,14 @@ class VerificationTests(unittest.TestCase):
         service.write_text("export const revision = 1;\n")
         self.doctor("relay-only.json")
 
+    def test_shared_tokens_invalidate_renderer_inputs(self):
+        tokens = self.root / "packages/ui-tokens/tokens.json"
+        tokens.parent.mkdir(parents=True)
+        tokens.write_text("{}")
+        before = verification.gui_inputs(self.root)
+        tokens.write_text('{"contrast": 1}')
+        self.assertNotEqual(before, verification.gui_inputs(self.root))
+
     def test_shared_provider_metadata_invalidates_both_build_inputs(self):
         core_before = verification.source_input_hash(self.root)
         gui_before = verification.gui_inputs(self.root)

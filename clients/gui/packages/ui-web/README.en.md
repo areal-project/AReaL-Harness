@@ -6,7 +6,7 @@ React 19.2.8 controls depend on `@areal/ui-tokens` and `@areal/ui-contracts`. Im
 
 ## Usage
 
-For an ordinary page, read this page, the [Token entry](../ui-tokens/token-reference.md), and the contracts beside the selected components. Select existing components for the user action, then bind host-owned values and permitted actions. Start settings groups with SettingsSection, SettingsGroupCard, and SettingsRow; approval cards with DecisionCard; local feedback with FeedbackNotice. A contract's related links are optional references.
+For an ordinary page, read this page, the [Token entry](../../../../packages/ui-tokens/token-reference.md), and the contracts beside the selected components. Select existing components for the user action, then bind host-owned values and permitted actions. Start settings groups with SettingsSection, SettingsGroupCard, and SettingsRow; approval cards with DecisionCard; local feedback with FeedbackNotice. A contract's related links are optional references.
 
 ```tsx
 import { Button, Select, Tooltip } from "@areal/ui-web";          // stable entry
@@ -16,7 +16,7 @@ import { Command } from "@areal/ui-web/command";
 
 | Looking for | Where |
 | --- | --- |
-| Common variable names and purposes | [Token entry](../ui-tokens/token-reference.md) (generated); use the [full reference](../ui-tokens/src/generated/tokens.md) for values |
+| Common variable names and purposes | [Token entry](../../../../packages/ui-tokens/token-reference.md) (generated); use the [full reference](../../../../packages/ui-tokens/src/generated/tokens.md) for values |
 | Which components exist and which entry exports them | build output `../harness-ui/dist/components.json`, `dist/llms.txt`, or the design site `design-system.html?ui-library` |
 | When to use a component, its states, keyboard and rules | the Markdown contract next to the component |
 | How agents change and review UI | skills [areal-ui-guide](skills/areal-ui-guide/SKILL.md), [areal-ui-critique](skills/areal-ui-critique/SKILL.md) |
@@ -33,7 +33,7 @@ Each production experimental import records its file, symbol, owner and exit con
 
 ## Changing the system
 
-1. Edit foundation values and palette formulas in [tokens.json](../ui-tokens/tokens.json). [src/theme.ts](src/theme.ts) retains the public API and WCAG algorithm; the generator emits the palette implementation. Update a component's Markdown contract together with its implementation.
+1. Edit foundation values and palette formulas in [tokens.json](../../../../packages/ui-tokens/tokens.json). [src/theme.ts](src/theme.ts) retains the public API and WCAG algorithm; the generator emits the palette implementation. Update a component's Markdown contract together with its implementation.
 2. Run `pnpm --filter @areal/ui-tokens generate`, then `build` and `check`. Generated files live in `src/generated`; do not edit them by hand.
 3. From `clients/gui`, run `node scripts/design-system-audit.mjs` and `pnpm typecheck`, then verify the affected screens.
 

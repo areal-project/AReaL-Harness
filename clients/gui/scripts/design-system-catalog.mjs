@@ -104,7 +104,14 @@ export async function verifyDesignCatalog({ write = false, root = guiRoot } = {}
     return source(root, owner.split("#")[0].slice("clients/gui/".length));
   };
   unique(registry.tokenSources, "tokenSources");
-  const tokenSources = await Promise.all(registry.tokenSources.map((path) => source(root, path)));
+  const tokenPrefix = "../../packages/ui-tokens/";
+  const tokenSources = await Promise.all(
+    registry.tokenSources.map((path) =>
+      path.startsWith(tokenPrefix)
+        ? source(resolve(root, tokenPrefix), path.slice(tokenPrefix.length))
+        : source(root, path),
+    ),
+  );
   const sharedFocus = await readFile(
     new URL("../../../design/tokens/focus.css", import.meta.url),
     "utf8",

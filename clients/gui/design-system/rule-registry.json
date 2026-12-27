@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "entryDocuments": [
     "clients/gui/packages/ui-web/README.md",
-    "clients/gui/packages/ui-tokens/token-reference.md"
+    "packages/ui-tokens/token-reference.md"
   ],
   "entryByteLimit": 12288,
   "baseline": {
@@ -2182,7 +2182,7 @@
       "title": "GUI 的基础值只有一个可编辑来源",
       "owner": "design/foundations/tokens.md#token-来源与使用",
       "strength": "default",
-      "textSha256": "6cbbedc5f80083f84d97b8efcb507e342a4b2309f4e7ca7fc6b157ce5ac12445"
+      "textSha256": "60345ab70bb47e86e3258344d905e0106f5708240bdfcd07ab197a1feaa67229"
     },
     {
       "id": "R-TOKEN-018",

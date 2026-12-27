@@ -182,7 +182,7 @@ PUSH_SMOKES = {
 
 
 REUSE_ALLOWED_PREFIXES = tuple(
-    "clients/gui/ clients/client-ts/ clients/nsh/ design/tokens/ docs/".split()
+    "clients/gui/ packages/ui-tokens/ clients/client-ts/ clients/nsh/ design/tokens/ docs/".split()
 )
 REUSE_ALLOWED_EXACT = frozenset(
     "AGENTS.md README.md README.en.md CONTRIBUTING.md CONTRIBUTING.en.md "
@@ -591,6 +591,7 @@ def select_checks(plan, phase, failures):
 PUSH_BUNDLE_PREFIXES = (
     "clients/gui/renderer/",
     "clients/gui/packages/",
+    "packages/ui-tokens/",
     "clients/gui/patches/",
     "schemas/provider-config/",
     "design/tokens/",
@@ -642,6 +643,7 @@ GUI_CHECKS = {
 GUI_ROOTS = (
     "clients/client-ts/",
     "clients/gui/",
+    "packages/ui-tokens/",
     "schemas/",
     "core/sdk-typescript/",
     "runtime/sdk-typescript/",
