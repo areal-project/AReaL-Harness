@@ -24,7 +24,7 @@ pub(super) fn fixture(root: &Path) -> PathBuf {
         fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
     };
     let mut core = json!({"manifestVersion":2,"apiVersion":"areal.core.v1","files":{},
-        "stateVersion":41,"coreBuild":{"stateVersion":41,"apiVersion":"areal.core.v1",
+        "stateVersion":areal_engine::state_version(),"coreBuild":{"stateVersion":areal_engine::state_version(),"apiVersion":"areal.core.v1",
         "inputHash":"a".repeat(64),"sourceRevision":"abc","workingTree":"false"},
         "sourceRevision":"abc","workingTree":false});
     for name in [

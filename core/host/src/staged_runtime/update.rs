@@ -162,7 +162,7 @@ mod tests {
         let core = exe.ancestors().nth(2).unwrap().join("manifest.json");
         let original = base.join("original.json");
         let mut forged = upgrade.verified_core(&exe, "1.2.3").unwrap();
-        assert_eq!(forged["stateVersion"], 41);
+        assert_eq!(forged["stateVersion"], areal_engine::state_version());
         forged["stateVersion"] = json!(99);
         forged["coreBuild"]["stateVersion"] = json!(99);
         fs::rename(&core, &original).unwrap();

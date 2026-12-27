@@ -850,7 +850,7 @@ impl Target {
             "installed executable version mismatch"
         );
         if self.staged.is_some() {
-            self.verify()?;
+            // 暂存清单已在启动探针前验证，apply 还会按原摘要重新验证。
             return Ok(None);
         }
         // 安装目录没有独立的清单签名。只为与目标二进制自报构建一致的清单摘要留下证明。
@@ -905,9 +905,23 @@ fn inventory(
     Ok(())
 }
 
+fn store_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<wire::Error>() {
+        error
+    } else {
+        wire::error("invalidUpdateTarget", error.to_string())
+    }
+}
+
 impl Host {
     fn check_stores(&self, reader: u64, fenced: bool) -> Result<Vec<std::fs::File>> {
-        use std::{fs, io::ErrorKind, os::unix::fs::OpenOptionsExt};
+        use std::{
+            fs,
+            io::{ErrorKind, Read},
+            os::unix::fs::OpenOptionsExt,
+        };
+        // 沿用 Core 离线持久会话的读取上限；超限不能按损坏记录放行。
+        const MAX_BYTES: u64 = 64 << 20;
         #[derive(Deserialize)]
         struct Header {
             version: u64,
@@ -954,16 +968,31 @@ impl Host {
             }
             ensure!(root.canonicalize()? == root, "project Store path changed");
             // 已登记项目由 inventory 持锁。额外发现的离线 Store 只打开原锁，绝不创建或清理文件。
-            if fenced && !registered.contains(&root) {
+            if !registered.contains(&root) {
                 let path = root.join("owner.lock");
-                if !path.try_exists()? && storage::json_records(&root, false)?.is_empty() {
+                if !path.try_exists()? {
+                    ensure!(
+                        storage::json_records(&root, false)?.is_empty(),
+                        wire::error("storageMissing", "offline Store has no owner.lock")
+                    );
                     continue;
                 }
                 let lock = fs::OpenOptions::new()
                     .read(true)
                     .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                     .open(&path)?;
-                fs2::FileExt::try_lock_exclusive(&lock)?;
+                let probe = if fenced {
+                    fs2::FileExt::try_lock_exclusive(&lock)
+                } else {
+                    fs2::FileExt::try_lock_shared(&lock)
+                };
+                if let Err(e) = probe {
+                    ensure!(
+                        e.kind() != ErrorKind::WouldBlock,
+                        wire::error("storageBusy", "offline Store is in use")
+                    );
+                    return Err(e.into());
+                }
                 storage::check_lock_identity(&lock, &path)?;
                 locks.push(lock);
             }
@@ -971,14 +1000,21 @@ impl Host {
                 // 与 Store 的损坏记录隔离一致。只读取顶层版本，正文及嵌套版本不参与判断。
                 let Ok(file) = fs::OpenOptions::new()
                     .read(true)
-                    .custom_flags(libc::O_NONBLOCK)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                     .open(path)
                 else {
                     continue;
                 };
-                if file.metadata()?.is_file()
-                    && let Ok(Header { version }) =
-                        serde_json::from_reader(std::io::BufReader::new(file))
+                let meta = file.metadata()?;
+                if !meta.is_file() {
+                    continue;
+                }
+                ensure!(
+                    meta.len() <= MAX_BYTES,
+                    "project session exceeds read limit"
+                );
+                if let Ok(Header { version }) =
+                    serde_json::from_reader(std::io::BufReader::new(file.take(MAX_BYTES)))
                 {
                     ensure!(
                         version <= reader,
@@ -1227,8 +1263,7 @@ impl Host {
                 let version = target
                     .reader_version()
                     .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
-                self.check_stores(version, false)
-                    .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
+                self.check_stores(version, false).map_err(store_error)?;
                 reader = Some(version);
                 target
             }
@@ -1296,7 +1331,7 @@ impl Host {
                         receipt["message"] = json!(error.to_string());
                         self.save(&input.request_id, &digest, &receipt)?;
                         self.changed();
-                        return Err(wire::error("invalidUpdateTarget", error.to_string()));
+                        return Err(store_error(error));
                     }
                 }
                 // 活动探测让出执行权时仍可进入凭据读取。两种策略都须在预约前复核，

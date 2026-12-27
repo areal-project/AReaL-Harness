@@ -624,6 +624,9 @@ async fn busy_vault_apply(strategy: StopStrategy, during_activity: bool) -> Resu
 async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> {
     use std::fs;
     for case in [
+        "busy",
+        "lockless",
+        "oversize",
         "inactive",
         "registered",
         "disk-registration",
@@ -640,13 +643,8 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
         host.identity.executable_version = env!("CARGO_PKG_VERSION").into();
         storage::open_private(&host.home.join("host.lock"), true)?;
         super::super::lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
-        let manifest = root
-            .join("bin/areal")
-            .canonicalize()?
-            .ancestors()
-            .nth(2)
-            .unwrap()
-            .join("manifest.json");
+        let entry = root.join("bin/areal").canonicalize()?;
+        let manifest = entry.ancestors().nth(2).unwrap().join("manifest.json");
         let mut m: Value = storage::read(&manifest)?;
         if case == "missing" {
             m.as_object_mut().unwrap().remove("stateVersion");
@@ -671,7 +669,16 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
         host.update(request(Action::Prepare, None)).await?;
         let inactive = host.home.join("projects/unloaded/state");
         fs::create_dir_all(&inactive)?;
-        fs::write(inactive.join("owner.lock"), [])?;
+        let owner = inactive.join("owner.lock");
+        let writer = (case != "lockless")
+            .then(|| fs::File::create(&owner))
+            .transpose()?;
+        if case == "busy" {
+            fs2::FileExt::try_lock_exclusive(writer.as_ref().unwrap())?;
+        }
+        if case == "oversize" {
+            fs::File::create(inactive.join("oversize.json"))?.set_len(65 << 20)?;
+        }
         fs::write(inactive.join("bad.json"), b"{")?;
         fs::write(inactive.join(".tmp-sentinel"), b"untouched")?;
         fs::write(
@@ -683,6 +690,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             registration.project_id = "offline".into();
             registration.data_dir = root.join("custom");
             storage::private_dir(&registration.data_dir)?;
+            fs::write(registration.data_dir.join("owner.lock"), [])?;
             storage::private_dir(&host.home.join("host/projects"))?;
             storage::write(&host.home.join("host/projects/offline.json"), &registration)?;
             registration.data_dir
@@ -693,8 +701,8 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
         };
         let version = match case {
             "equal" => 41,
-            "above" | "during-activity" | "missing" => 40,
-            _ => 42,
+            "inactive" | "registered" | "disk-registration" | "unverified" => 42,
+            _ => 40,
         };
         let record = data.join("thread.json");
         fs::write(&record, format!(r#"{{"thread":null,"version":{version}}}"#))?;
@@ -736,9 +744,14 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             let err = result.expect_err(case);
             assert_eq!(
                 err.downcast_ref::<wire::Error>().unwrap().code,
-                "invalidUpdateTarget",
+                match case {
+                    "busy" => "storageBusy",
+                    "lockless" => "storageMissing",
+                    _ => "invalidUpdateTarget",
+                },
                 "{case}"
             );
+            assert_eq!(owner.exists(), case != "lockless");
             assert!(host.receipt(&id)?.is_none() && host.stop.borrow().is_none());
             assert!(!host.home.join("host/stop.json").exists());
             assert_eq!(snapshot(), before);
