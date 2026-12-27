@@ -1,3 +1,4 @@
+import { storedThreadReader } from "./support/smoke-projects.mts";
 import { evaluateFrames } from "./support/frame-wait.mjs";
 import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
 import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
@@ -17,7 +18,7 @@ import { readCoreThread } from "./support/core-observation.mjs";
 import { sendReady } from "./support/journey-fixture.mjs";
 
 import { createRequire } from "node:module";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -235,7 +236,21 @@ const server = createServer(async (req, res) => {
     send({ content: "正在运行，等待下一步指令。" });
     return;
   }
-  if (text.includes("审批写入") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  const marker = "Current authoritative goal: ";
+  const context = msgs.findLast((m) => typeof m.content === "string" && m.content.includes(marker));
+  const view = context && JSON.parse(context.content.split(marker).at(-1));
+  if (view?.goal?.objective === "检查当前项目" && view.goal.report?.status !== "complete") {
+    const args = {
+      expectedRevision: view.revision,
+      status: "complete",
+      summary: "检查完成",
+      evidence: ["定时调用已到达"],
+      remaining: [],
+    };
+    const fn = { name: "goal_update", arguments: JSON.stringify(args) };
+    send({ tool_calls: [{ index: 0, id: randomUUID(), type: "function", function: fn }] });
+    send({}, "tool_calls");
+  } else if (text.includes("审批写入") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
     send({
       tool_calls: [
         {
@@ -423,14 +438,32 @@ async function waitForApplicationStop(records) {
   }
   throw new Error("Application exit did not stop its original service generations and processes");
 }
-async function hostIdentity() {
+async function withHost(read) {
   const host = new HostClient();
   try {
     await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
-    return { hostId: host.hostId, generation: host.generation };
+    return await read(host);
   } finally {
     host.close();
   }
+}
+const hostIdentity = () => withHost(({ hostId, generation }) => ({ hostId, generation }));
+// V2 的 release 和 ifIdle 停机各有独立回执，退出后短期的 stop.json 已移除。
+async function verifyIdleExit({ hostId, generation }) {
+  const directory = join(env.AREAL_HARNESS_SERVICE_HOME, "host/operations");
+  let release, stop;
+  for (const name of await readdir(directory)) {
+    const { receipt, evidence } = JSON.parse(await readFile(join(directory, name), "utf8"));
+    if (receipt.hostId !== hostId || receipt.generation !== generation) continue;
+    if (receipt.state !== "completed") continue;
+    if (receipt.method === "host.release") release = receipt.requestId;
+    if (receipt.strategy === "ifIdle" && evidence?.cleanExit) {
+      stop = receipt.requestId;
+      assert.deepEqual(evidence.cleanExit, { hostId, generation, requestId: stop });
+      assert.ok(receipt.projects.every((item) => item.receipt?.state === "completed"));
+    }
+  }
+  for (const id of [release, stop]) assert.match(id, /^[0-9a-f-]{36}$/);
 }
 async function stopFixtureHost(identity, records) {
   const host = new HostClient();
@@ -456,6 +489,8 @@ async function stopFixtureHost(identity, records) {
   try {
     await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
     assert.deepEqual({ hostId: host.hostId, generation: host.generation }, identity);
+    // GUI 退出时可能已独立停掉空闲项目，后续 cancel 的回执仅覆盖余下服务。
+    const beforeStop = await services();
     const requestId = randomUUID();
     const reference = {
       kind: "stopHost",
@@ -492,9 +527,14 @@ async function stopFixtureHost(identity, records) {
     assert.equal(stop.state, "completed");
     for (const original of records) {
       const item = stop.projects?.find((value) => value.serviceId === original.serviceId);
-      assert.ok(item, `Host stop receipt settled ${original.serviceId}`);
-      assert.equal(item.serviceGeneration, original.generation);
-      assert.equal(item.receipt?.state, "completed");
+      if (item) {
+        assert.equal(item.serviceGeneration, original.generation);
+        assert.equal(item.receipt?.state, "completed");
+      } else {
+        const prior = beforeStop.find((value) => value.serviceId === original.serviceId);
+        assert.equal(prior?.generation, original.generation);
+        assert.equal(prior.state, "stopped", "Missing receipt for a live service");
+      }
       const cleanup = JSON.parse(
         await readFile(
           join(env.AREAL_HARNESS_SERVICE_HOME, "services", original.serviceId, "cleanup.json"),
@@ -782,6 +822,7 @@ try {
         projectId: pid,
         threadId: tid,
         operation: "processOutput",
+        guiOwned: true,
         id,
         maxBytes: 8192,
       });
@@ -1130,11 +1171,12 @@ try {
     await send("检查当前项目");
     const tid = await page.locator("[data-testid=areal-workbench]").getAttribute("data-thread-id");
     assert.ok(tid);
+    const readStoredThread = await withHost(async (host) =>
+      storedThreadReader((await host.listProjects()).projects, pid, workspace, tid),
+    );
     let firstTurn;
     await waitForSnapshot(async () => {
-      const record = JSON.parse(
-        await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-      );
+      const record = await readStoredThread();
       firstTurn = record.thread.turns.at(-1);
       return firstTurn?.status === "completed";
     }, "first send");
@@ -1459,9 +1501,7 @@ try {
           const parentTurnId = current(await state()).turns.at(-1).id;
           finishAgentParent();
           await waitForSnapshot(async () => {
-            const record = JSON.parse(
-              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-            );
+            const record = await readStoredThread();
             return (
               record.thread.turns.find((turn) => turn.id === parentTurnId)?.status === "completed"
             );
@@ -1521,9 +1561,7 @@ try {
             .getByRole("button", { name: "发送", exact: true })
             .click();
           await waitForSnapshot(async () => {
-            const record = JSON.parse(
-              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-            );
+            const record = await readStoredThread();
             const turn = record.thread.turns.at(-1);
             return turn?.id === questionTurnId && turn.status === "completed";
           }, "question resumed");
@@ -1570,9 +1608,7 @@ try {
           finishBackground();
           let settledGoalTurn;
           await waitForSnapshot(async () => {
-            const record = JSON.parse(
-              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-            );
+            const record = await readStoredThread();
             settledGoalTurn = record.thread.turns.find((turn) => turn.id === goalTurnId);
             return (
               record.thread.goals?.goal?.status === "paused" &&
@@ -1655,6 +1691,7 @@ try {
               projectId: pid,
               threadId: tid,
               operation: "processOutput",
+              guiOwned: true,
               id: terminalProcess.id,
               maxBytes: 4096,
             });
@@ -1678,6 +1715,7 @@ try {
                 projectId: pid,
                 threadId: tid,
                 operation: "processOutput",
+                guiOwned: true,
                 id: terminalProcess.id,
                 maxBytes: 4096,
               });
@@ -1783,9 +1821,7 @@ try {
           finishBackground();
           await revealWindow();
           await waitForSnapshot(async (s) => {
-            const record = JSON.parse(
-              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-            );
+            const record = await readStoredThread();
             return (
               project(s)?.state?.connected &&
               record.thread.turns.length === turnCount &&
@@ -1875,9 +1911,7 @@ try {
           await send("适配器重连后继续");
           let continuedTurn;
           await waitForSnapshot(async () => {
-            const record = JSON.parse(
-              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-            );
+            const record = await readStoredThread();
             continuedTurn = record.thread.turns.at(-1);
             return (
               record.thread.turns.length === turnCount + 1 &&
@@ -1889,8 +1923,10 @@ try {
             .locator(`[data-turn-id="${continuedTurn.id}"][data-turn-status="completed"]`)
             .waitFor();
           const publicState = JSON.stringify(await state());
-          assert.ok(!publicState.includes(recoveredAuth.token));
-          assert.ok(!publicState.includes(adapterAuth.token));
+          for (const token of [adapterAuth, recoveredAuth]) {
+            assert.ok(typeof token === "string" && token.length > 0);
+            assert.ok(!publicState.includes(token));
+          }
           checks.push(
             "adapter restart reuses Core history and local capability; no tokens exposed in renderer snapshot",
           );
@@ -1900,20 +1936,13 @@ try {
           assert.ok(beforeQuit.length > 0, "cold reopen starts from a real live GUI service");
           const beforeQuitHost = await hostIdentity();
           const beforeQuitHostRecord = await readFixtureHost(env);
-          const beforeQuitThread = JSON.parse(
-            await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-          ).thread;
+          const beforeQuitThread = (await readStoredThread()).thread;
           assert.equal(beforeQuitThread.turns.length, turnCount + 1);
           const requestsBeforeQuit = received.length;
           // 桌面普通退出先记录 release 请求，等同代 Host 完成 ifIdle 停止后再继续冷启动。
           await input().fill("冷启动保留草稿");
           await quit();
           await waitForApplicationStop(beforeQuit);
-          const release = JSON.parse(
-            await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "release.json"), "utf8"),
-          );
-          assert.equal(release.generation, beforeQuitHost.generation);
-          assert.match(release.stopRequestId, /^[0-9a-f-]{36}$/);
           await waitForSnapshotAfterQuit(
             async () => !(await readFixtureHost(env)),
             "GUI exit removes the completed Host descriptor",
@@ -1927,6 +1956,7 @@ try {
               throw error;
             }
           }, "GUI exit stops the Desktop-owned Host process");
+          await verifyIdleExit(beforeQuitHost);
           await launch();
           await waitForSnapshot(
             (s) => project(s)?.state?.connected,
@@ -1939,9 +1969,7 @@ try {
             "cold reopen starts a new Desktop-owned Host generation",
           );
           await page.locator(`[data-testid="areal-workbench"][data-thread-id="${tid}"]`).waitFor();
-          const reopenedThread = JSON.parse(
-            await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-          ).thread;
+          const reopenedThread = (await readStoredThread()).thread;
           assert.deepEqual(
             reopenedThread.turns.map(({ id, status }) => ({ id, status })),
             beforeQuitThread.turns.map(({ id, status }) => ({ id, status })),
@@ -1967,42 +1995,48 @@ try {
             join(scheduledOwner.cwd, "hello.ts"),
             await readFile(join(workspace, "hello.ts")),
           );
-          const scheduled = await call("manage", {
-            projectId: scheduledOwner.projectId,
-            operation: "taskCreate",
-            mode: "scheduled",
-            objective: "检查当前项目",
-            interactionMode: "interactive",
-            schedule: { at: Math.floor(Date.now() / 1000) + 3 },
-            maxTurns: 1,
-            maxActiveSeconds: 60,
-          });
-          assert.ok(scheduled.id);
-          await hideWindow();
-          const readTask = () =>
-            call("manage", {
-              projectId: scheduledOwner.projectId,
-              operation: "task",
-              taskId: scheduled.id,
+          const schedules = (method, params) =>
+            withHost((host) => {
+              assert.equal(host.generation, reopenedHost.generation);
+              return host.request("schedules." + method, params);
             });
+          const scheduled = await schedules("create", {
+            requestId: randomUUID(),
+            expectedRevision: 0,
+            scopeKind: "project",
+            projectId: scheduledOwner.projectId,
+            title: "检查当前项目",
+            objective: "检查当前项目",
+            schedule: {
+              version: 1,
+              rule: { kind: "once", at: Math.floor(Date.now() / 1000) + 3 },
+              misfire: { kind: "coalesce" },
+              overlap: "skip",
+            },
+          });
+          assert.equal(scheduled.status, "completed");
+          const { taskId } = scheduled;
+          assert.ok(taskId);
+          await hideWindow();
+          const readTask = async () => (await schedules("read", { taskId })).task;
           // 在窗口隐藏期间读取原任务回执，避免重新激活后才执行也被判通过。
           const hidden = await until(readTask, "scheduled run while hidden", {
             timeout: 10000,
-            accept: (task) =>
-              task.runs?.length && !["running", "queued"].includes(task.runs.at(-1).status),
+            accept: (task) => task.runs?.length && task.runs.at(-1).completedAt != null,
           });
           assert.equal(hidden.runs.length, 1);
           await revealWindow();
           await waitForSnapshot((s) => project(s)?.state?.connected, "scheduled task reconnect");
           const task = await readTask();
           assert.equal(task.runs.length, 1);
-          assert.ok(!["running", "queued"].includes(task.runs[0].status));
-          await call("manage", {
-            projectId: scheduledOwner.projectId,
-            operation: "taskCancel",
-            taskId: task.id,
+          assert.equal(task.runs[0].status, "completed");
+          assert.equal(task.runs[0].runId, hidden.runs[0].runId);
+          const deleted = await schedules("delete", {
+            requestId: randomUUID(),
+            taskId,
             expectedRevision: task.revision,
           });
+          assert.equal(deleted.status, "completed");
           await button("定时任务").click();
           await shot("08-tasks");
           checks.push("window close preserves one scheduled execution and its run history");
@@ -2163,13 +2197,8 @@ try {
   } else {
     try {
       const originalServices = (await services()).filter((item) => item.state !== "stopped");
-      const originalHostRecord = await readFixtureHost(env).catch(() => null);
-      const metadata = await readFile(join(scratch, "core/service.json"), "utf8")
-        .then(JSON.parse)
-        .catch((error) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
+      const originalHostRecord = await readFixtureHost(env);
+      const metadata = app?.process();
       let quitFailed = false;
       try {
         await quit();
@@ -2187,9 +2216,10 @@ try {
           if (error.code === "ENOENT") return false;
           throw error;
         });
-      if (descriptorStillPresent) {
-        const remainingHost = await hostIdentity();
-        await stopFixtureHost(remainingHost, originalServices);
+      const stopping = existsSync(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"));
+      if (descriptorStillPresent && !stopping) {
+        const { hostId, generation } = originalHostRecord;
+        await stopFixtureHost({ hostId, generation }, originalServices);
       } else {
         if (originalServices.length > 0) await waitForApplicationStop(originalServices);
         if (originalHostRecord?.pid)
@@ -2203,7 +2233,7 @@ try {
         assert.throws(
           () => process.kill(metadata.pid, 0),
           (error) => error.code === "ESRCH",
-          "the GUI adapter exits with its application",
+          "the original Electron process exits",
         );
       if (!quitFailed)
         checks.push(
