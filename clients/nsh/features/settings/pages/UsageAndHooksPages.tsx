@@ -1,21 +1,21 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, signal } from "nsh";
+import { View, cleanup, signal } from "nsh";
 import { Badge, Button, Input, Select, Textarea } from "nsh-longbridge";
 import type {
   LocalDesktopResourceHook as Hook,
   WorkbenchAnalyticsSummary,
 } from "../../../../gui/packages/client/generated/host-protocol";
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
-import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
+import { tokens } from "../../../ui-kit/desktopTokens";
 import { createHooksController, createUsageController, validateHooks } from "../controls";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import {
   ControllerOperationBar,
   NativeCapabilityBadge,
   buildSettingsContext,
-  formatDurationMs,
   useScopedController,
 } from "./slice5aSupport";
+import { UsageChart, UsageStats } from "./UsageChart";
 
 export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
   const { controller, snapshot, transportAvailable } = useScopedController({
@@ -28,7 +28,6 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
     },
   });
 
-  const selectedDay = signal("");
   const searchQuery = signal("");
   const errorText = signal("");
   const noticeText = signal("");
@@ -39,21 +38,11 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
   });
 
   const summary = () => snapshot().values.summary as WorkbenchAnalyticsSummary | undefined;
-  const dayKeys = () => {
-    const days = summary()?.days ?? {};
-    return Object.keys(days).sort().reverse();
-  };
-  const activeDay = () => {
-    const current = selectedDay();
-    if (current) return current;
-    return summary()?.today || dayKeys()[0] || "";
-  };
-  const details = () => controller().details(activeDay(), searchQuery().trim());
+  const details = () => controller().details(summary()?.today ?? "", searchQuery().trim());
   const opLocked = () => {
     const st = snapshot().operation?.state;
     return st === "pending" || st === "unknown";
   };
-  const palette = () => surfacePalette(colorScheme());
 
   const handleSync = async () => {
     if (!transportAvailable() || opLocked()) return;
@@ -80,6 +69,9 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
         localNotice={noticeText}
       />
 
+      {() => summary()?.error != null ? (
+        <SettingsNotice compact testID="settings.usage.error" tone="warning" message={summary()!.error!} />
+      ) : null}
       <SettingsGroup
         title={props.ctx.copy().usage.summaryGroup}
         action={
@@ -97,107 +89,18 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
               testID="settings.usage.sync"
               variant="default"
               size="xs"
-              disabled={!transportAvailable() || opLocked() || props.ctx.caps().readOnly}
+              disabled={!transportAvailable() || opLocked() || summary()?.syncing || props.ctx.caps().readOnly}
               onPress={() => void handleSync()}
             >
-              {props.ctx.copy().usage.syncNow}
+              {summary()?.syncing ? props.ctx.copy().usage.syncing : props.ctx.copy().usage.syncNow}
             </Button>
           </View>
         }
       >
-        <SettingsRow
-          testID="settings.usage.activeTime"
-          title={props.ctx.copy().usage.activeTime}
-          control={
-            <Badge variant="secondary">
-              {summary() ? formatDurationMs(summary()!.activeMs, props.ctx.locale()) : "—"}
-            </Badge>
-          }
-        />
-        <SettingsRow
-          testID="settings.usage.tokens"
-          divider
-          title={props.ctx.copy().usage.totalTokens}
-          control={
-            <Badge variant="secondary">
-              {summary()?.tokens?.toLocaleString() ?? "—"}
-            </Badge>
-          }
-        />
-        <SettingsRow
-          testID="settings.usage.activeDays"
-          divider
-          title={props.ctx.copy().usage.activeDays}
-          control={<Badge variant="outline">{String(summary()?.activeDays ?? "—")}</Badge>}
-        />
-        <SettingsRow
-          testID="settings.usage.streak"
-          divider
-          title={props.ctx.copy().usage.streak}
-          control={
-            <Badge variant="outline">
-              {summary() ? `${summary()?.streak ?? 0} / ${summary()?.longestStreak ?? 0}` : "—"}
-            </Badge>
-          }
-        />
+        <UsageStats ctx={props.ctx} summary={summary} />
       </SettingsGroup>
 
-      <SettingsGroup title={props.ctx.copy().usage.calendarGroup}>
-        <View
-          testID="settings.usage.calendar"
-          style={{
-            paddingTop: tokens.spacing.md,
-            paddingBottom: tokens.spacing.md,
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: tokens.spacing.xs,
-          }}
-        >
-          {() => {
-            const keys = dayKeys();
-            if (keys.length === 0) {
-              return (
-                <Text style={{ fontSize: tokens.typography.meta, color: palette().muted }}>
-                  {props.ctx.copy().usage.noDayActivity}
-                </Text>
-              );
-            }
-            return keys.slice(0, 28).map((day) => {
-              const entry = summary()?.days[day];
-              const isSelected = activeDay() === day;
-              const high = (entry?.activeMs ?? 0) >= 3600_000;
-              return (
-                <Button
-                  testID={`settings.usage.day.${day}`}
-                  variant={isSelected ? "default" : high ? "secondary" : "outline"}
-                  size="xs"
-                  onPress={() => selectedDay.set(day)}
-                >
-                  {day}
-                </Button>
-              );
-            });
-          }}
-        </View>
-      </SettingsGroup>
-
-      <SettingsGroup title={props.ctx.copy().usage.dayDetailGroup}>
-        {() => {
-          const day = activeDay();
-          const dayData = details().day;
-          if (!day || !dayData) {
-            return <SettingsRow title={props.ctx.copy().usage.noDayActivity} />;
-          }
-          return (
-            <SettingsRow
-              testID="settings.usage.dayDetail"
-              title={day}
-              description={tr("{0} · {1} tokens", formatDurationMs(dayData.activeMs, props.ctx.locale()), dayData.tokens.toLocaleString())}
-              control={<Badge variant="secondary">{tr("{0} skills", dayData.skillCalls)}</Badge>}
-            />
-          );
-        }}
-      </SettingsGroup>
+      <UsageChart ctx={props.ctx} summary={summary} />
 
       <SettingsGroup title={props.ctx.copy().usage.skillsGroup}>
         <SettingsRow

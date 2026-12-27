@@ -31,6 +31,7 @@ export interface Slice5AHostOptions {
   worktreeDeleteBlocked?: boolean;
   worktreeWithActiveItems?: boolean;
   hooksInitialList?: Array<Record<string, unknown>>;
+  usageError?: string;
   native?: SettingsContext["native"];
   initialStorage?: Record<string, string>;
 }
@@ -222,7 +223,7 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
         return { path: "/tmp/areal-diagnostics-fixture.zip", sizeBytes: 4096 };
       }
       if (method === "analytics.read" || method === "analytics.sync") {
-        return clone(fx.Usage.values.summary);
+        return { ...clone(fx.Usage.values.summary), error: options.usageError ?? null };
       }
       if (method === "worktree.read") {
         return clone(worktreeListing);
