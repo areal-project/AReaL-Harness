@@ -4,42 +4,38 @@ import { readFileSync } from "node:fs";
 
 export const TRANSPORTS = ["local", "remote", "loopback"] as const;
 type Obj = Record<string, unknown>;
-type MMap = Record<string, { request: string; result: string }>;
-type Schema = { $defs?: Obj; "x-current"?: Record<string, { methods?: MMap }> };
+type MDef = { request: string; result: string };
+type Schema = { $defs?: Obj; "x-current"?: Record<string, { methods?: Record<string, MDef> }> };
 type Entry = { scenario: string; kind: string; methods: Record<string, string[]>; checks: Obj };
 type SMap = Map<string, Set<string>>;
 type RpcRes = { error?: { code?: string }; result?: Obj };
 const KINDS = new Set(["write-receipt-reread", "query", "event", "denial", "retirement"]);
 const isRet = (k: string) => k === "denial" || k === "retirement";
+const mOf = (s: Schema | undefined, t: string) => s?.["x-current"]?.[t]?.methods ?? {};
+const keys = (a: Obj, b: Obj) => new Set([...Object.keys(a), ...Object.keys(b)]);
 // 仅登记在 host-protocol-conformance.test.mjs 中真实执行并逐方法断言实际效果、原身份与可观测状态的场景。
 const TABLE = `
 archive-import-journal-and-recovery | write-receipt-reread | local:hello plugins.read plugins.importArchive native.receipt web.ticket web.mintSurfaceBootstrap web.redeemSurfaceBootstrap web.revokeSurfaceBootstrap;loopback:hello plugins.importArchive | import,FORBIDDEN,revoke,lost-reply | commandId/method/receipt | plugins.read+revoked grant
-project-skills-write-and-selection | write-receipt-reread | local:worktree.project.add resources.command;loopback:resources.command | add project,skillSave,defaultSelection | projectId+skill revision | catalog+builtin parity
-window-bound-loopback-hello-and-settle | query | local:worktree.project.add web.ticket terminals.settle;loopback:hello | window-bound ticket+settle | hostId,generation,windowEpoch | writeMethods+cleanupConfirmed
+project-skills-write-and-selection | write-receipt-reread | local:worktree.project.add resources.command;loopback:resources.command | add project,skillSave,defaultSelection | commandId/method/projectId+skill revision | catalog+builtin parity
+window-bound-loopback-hello-and-settle | query | local:worktree.project.add web.ticket terminals.settle;loopback:hello | window-bound ticket+settle | commandId/method,hostId,generation,windowEpoch | writeMethods+cleanupConfirmed
 local-status-and-loopback-shell-subscription | event | local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello shell.subscribe shell.unsubscribe | status/shell deltas+bad envelope close | subscriptionId,sequence,generation | upserts+unsubscribe
 remote-manage-command-denial | denial | remote:manage.command | FORBIDDEN on remote | commandId,method | no archive import effect
 remote-relay-utf8-send-and-paged-body | write-receipt-reread | remote:host.describe project.list session.open session.send session.history session.body shell.subscribe shell.unsubscribe subscription.close project.models command.read | Relay 65536B UTF-8 send+paged body | commandId,nativeRequestId,threadId,turnId | Core turn+observe+history parity
 `;
 export const parseManifest = (text: string): Entry[] =>
-  text
-    .trim()
-    .split("\n")
-    .map((l) => {
-      const [scenario, kind, spec, effect, identity, state] = l.split(" | ");
-      const pairs = spec.split(";").map((p) => [p.split(":")[0], p.split(":")[1].split(" ")]);
-      const [methods, checks] = [Object.fromEntries(pairs), { effect, identity, state }];
-      return { scenario, kind, methods, checks };
-    });
+  Array.from(text.trim().split("\n"), (l) => {
+    const [scenario, kind, spec, effect, identity, state] = l.split(" | ");
+    const ps = spec.split(";").map((p) => [p.split(":")[0], p.split(":")[1].split(" ")]);
+    return { scenario, kind, methods: Object.fromEntries(ps), checks: { effect, identity, state } };
+  });
 export const CONFORMANCE_MANIFEST = parseManifest(TABLE);
-const DEF_M = CONFORMANCE_MANIFEST;
 const canon = (v: unknown): string => {
   if (!v || typeof v !== "object") return JSON.stringify(v);
   if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
-  const ks = Object.keys(v as Obj).sort();
-  return `{${ks.map((k) => `${JSON.stringify(k)}:${canon((v as Obj)[k])}`).join(",")}}`;
+  const [o, ks] = [v as Obj, Object.keys(v as Obj).sort()];
+  return `{${ks.map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(",")}}`;
 };
-const walkRefs = (defs: Obj, root: string) => {
-  const seen = new Set<string>();
+const walkRefs = (defs: Obj, root: string, seen = new Set<string>()) => {
   const walk = (n: unknown) => {
     if (!n || typeof n !== "object") return;
     const rv = (n as Obj).$ref;
@@ -47,126 +43,111 @@ const walkRefs = (defs: Obj, root: string) => {
     if (r && !seen.has(r) && seen.add(r) && defs[r]) walk(defs[r]);
     for (const c of Array.isArray(n) ? n : Object.values(n)) walk(c);
   };
-  walk({ $ref: root });
-  return seen;
+  return (walk({ $ref: root }), seen);
 };
-export function validateManifest(head: Schema, manifest = DEF_M, base?: Schema) {
+export function validateManifest(head: Schema, manifest = CONFORMANCE_MANIFEST, base?: Schema) {
   const [errors, seen, byM] = [[] as string[], new Set<string>(), new Map<string, Entry[]>()];
-  for (const e of manifest) {
-    if (!e?.scenario || seen.has(e.scenario)) {
-      errors.push(`invalid scenario: ${e?.scenario}`);
-      continue;
-    }
-    seen.add(e.scenario);
-    if (!KINDS.has(e.kind)) errors.push(`${e.scenario}: invalid kind ${e.kind}`);
+  const err = (m: string) => errors.push(m);
+  manifest.forEach((e) => {
+    const sc = e?.scenario;
+    if (!sc || seen.has(sc)) return err(`invalid scenario: ${sc}`);
+    seen.add(sc);
+    if (!KINDS.has(e.kind)) err(`${sc}: invalid kind ${e.kind}`);
     for (const f of ["effect", "identity", "state"])
-      if (!String(e.checks?.[f] ?? "").trim()) errors.push(`${e.scenario}: missing checks.${f}`);
-    for (const [t, list] of Object.entries(e.methods ?? {})) {
-      const hD = head["x-current"]?.[t]?.methods ?? {};
-      const bD = base?.["x-current"]?.[t]?.methods ?? {};
-      if (!TRANSPORTS.includes(t as (typeof TRANSPORTS)[number]) || !Array.isArray(list))
-        errors.push(`${e.scenario}: bad transport ${t}`);
+      if (!String(e.checks?.[f] ?? "").trim()) err(`${sc}: missing checks.${f}`);
+    const entries = Object.entries(e.methods ?? {});
+    if (!entries.some(([, l]) => Array.isArray(l) && l.length)) err(`${sc}: maps zero methods`);
+    for (const [t, ls] of entries) {
+      const [hD, bD] = [mOf(head, t), mOf(base, t)];
+      if (!TRANSPORTS.includes(t as never) || !Array.isArray(ls)) err(`${sc}: bad transport ${t}`);
       else
-        for (const m of list) {
-          const [k, inH, inB] = [`${t}:${m}`, m in hD, !!base && m in bD];
-          const ok =
-            e.kind === "retirement" ? !inH && (!base || inB) : inH || (e.kind === "denial" && inB);
-          if (!ok) errors.push(`${e.scenario}: stale ${k}`);
+        for (const m of ls) {
+          const [kd, k, inH, inB] = [e.kind, `${t}:${m}`, m in hD, !!base && m in bD];
+          if (!(kd === "retirement" ? !inH && (!base || inB) : inH || (kd === "denial" && inB)))
+            err(`${sc}: stale ${k}`);
           byM.set(k, [...(byM.get(k) ?? []), e]);
         }
     }
-    if (!Object.values(e.methods ?? {}).some((l) => Array.isArray(l) && l.length))
-      errors.push(`${e.scenario}: maps zero methods`);
-  }
+  });
   return { ok: !errors.length, errors, byM };
 }
-export const creditMethod = (exec: SMap, sc: string, spec: string) => {
+export const creditMethod = (ex: SMap, sc: string, spec: string) => {
   for (const p of spec.split(";")) {
     const [t, ms] = p.split(":");
-    for (const m of ms.split(" "))
-      exec.set(`${t}:${m}`, (exec.get(`${t}:${m}`) ?? new Set()).add(sc));
+    for (const m of ms.split(" ")) ex.set(`${t}:${m}`, (ex.get(`${t}:${m}`) ?? new Set()).add(sc));
   }
+  return ex;
 };
-export function verifyDiffMappedConformance(b: Schema, h: Schema, ex?: SMap, m = DEF_M) {
+export function verifyDiffMappedConformance(b: Schema, h: Schema, ex?: SMap, m?: Entry[]) {
   const val = validateManifest(h, m, b);
   const [bD, hD] = [b.$defs ?? {}, h.$defs ?? {}];
-  const allD = new Set([...Object.keys(bD), ...Object.keys(hD)]);
-  const chD = new Set([...allD].filter((n) => canon(bD[n]) !== canon(hD[n])));
+  const chD = new Set([...keys(bD, hD)].filter((n) => canon(bD[n]) !== canon(hD[n])));
   const [changedMethods, removedMethods] = [new Map<string, string[]>(), new Set<string>()];
   const [unmapped, notExecuted] = [[] as string[], [] as string[]];
   for (const t of TRANSPORTS) {
-    const [bM, hM] = [b["x-current"]?.[t]?.methods ?? {}, h["x-current"]?.[t]?.methods ?? {}];
-    for (const name of new Set([...Object.keys(bM), ...Object.keys(hM)])) {
-      const [k, rem] = [`${t}:${name}`, !(name in hM)];
+    const [bM, hM] = [mOf(b, t), mOf(h, t)];
+    for (const name of keys(bM, hM)) {
+      const [k, rem, bm, hm] = [`${t}:${name}`, !(name in hM), bM[name], hM[name]];
       let [pos, rs] = [false, ["method:removed"]];
       if (rem) removedMethods.add(k);
       else {
-        const [req, res] = [walkRefs(hD, hM[name].request), walkRefs(hD, hM[name].result)];
+        const [req, res] = [walkRefs(hD, hm.request), walkRefs(hD, hm.result)];
         rs = [...new Set([...req, ...res])].filter((r) => chD.has(r)).map((r) => `$defs/${r}`);
-        const resCh = !(name in bM) || bM[name].result !== hM[name].result;
-        if (!(name in bM)) rs.push("method:added");
-        else if (canon(bM[name]) !== canon(hM[name]))
-          rs.push(resCh ? "method:result" : "method:entry");
+        const resCh = !bm || bm.result !== hm.result;
+        if (!bm) rs.push("method:added");
+        else if (canon(bm) !== canon(hm)) rs.push(resCh ? "method:result" : "method:entry");
         if (!rs.length) continue;
         pos = resCh || [...res].some((r) => chD.has(r));
       }
       changedMethods.set(k, rs.sort());
       const es = val.byM.get(k) ?? [];
-      const okE = es.filter((e) =>
-        rem ? isRet(e.kind) : pos ? !isRet(e.kind) : e.kind !== "retirement",
-      );
-      if (!okE.length) {
-        const why = !rem && pos && es.length ? [...rs, "denial-only"] : rs;
-        unmapped.push(`${k} (${why.join(", ")})`);
-      } else if (ex && !okE.some((e) => ex.get(k)?.has(e.scenario)))
-        notExecuted.push(
-          `${k} [${okE
-            .map((e) => e.scenario)
-            .sort()
-            .join(", ")}]`,
-        );
+      const allow = (kd: string) => (rem ? isRet(kd) : pos ? !isRet(kd) : kd !== "retirement");
+      const scs = es.filter((e) => allow(e.kind)).map((e) => e.scenario);
+      const why = !rem && pos && es.length ? [...rs, "denial-only"] : rs;
+      if (!scs.length) unmapped.push(`${k} (${why.join(", ")})`);
+      else if (ex && !scs.some((s) => ex.get(k)?.has(s)))
+        notExecuted.push(`${k} [${scs.sort().join(", ")}]`);
     }
   }
-  const msg = [
-    ...val.errors,
-    ...unmapped.map((u) => `unmapped changed method ${u}`),
-    ...notExecuted,
-  ].join("\n");
+  const uMsg = unmapped.map((u) => `unmapped changed method ${u}`);
+  const msg = [...val.errors, ...uMsg, ...notExecuted].join("\n");
   const [ok, changedDefs] = [val.ok && !unmapped.length && !notExecuted.length, [...chD].sort()];
   return { ok, message: msg, changedDefs, changedMethods, removedMethods, unmapped, notExecuted };
 }
-export function assertLiveConformance(head: Schema, exec: SMap, env = process.env) {
-  for (const e of DEF_M)
+export function assertLiveConformance(head: Schema, ex: SMap, env = process.env) {
+  for (const e of CONFORMANCE_MANIFEST)
     for (const [t, ms] of Object.entries(e.methods))
       for (const m of ms)
-        assert.ok(exec.get(`${t}:${m}`)?.has(e.scenario), `${e.scenario} -> ${t}:${m}`);
+        assert.ok(ex.get(`${t}:${m}`)?.has(e.scenario), `${e.scenario} -> ${t}:${m}`);
   const f = env.AREAL_CONFORMANCE_BASE_SCHEMA;
   const ref = env.AREAL_CONFORMANCE_BASE || env.AREAL_DESIGN_BASE || "origin/main";
   let base: Schema;
   try {
     const opts = { encoding: "utf8" as const, maxBuffer: 32 * 1024 * 1024, env };
     const args = ["show", `${ref}:schemas/areal-host-protocol-v1.json`];
-    const p = JSON.parse(f ? readFileSync(f, "utf8") : execFileSync("git", args, opts));
-    if (!p || typeof p !== "object" || !p["x-current"]) throw new Error("missing x-current");
-    base = p as Schema;
+    base = JSON.parse(f ? readFileSync(f, "utf8") : execFileSync("git", args, opts)) as Schema;
+    if (!base?.["x-current"]) throw new Error("missing x-current");
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
     throw new Error(`Unavailable conformance base schema (${f || ref}): ${why}`);
   }
-  const r = verifyDiffMappedConformance(base, head, exec);
-  assert.equal(r.ok, true, r.message);
-  return r;
+  const r = verifyDiffMappedConformance(base, head, ex);
+  return (assert.equal(r.ok, true, r.message), r);
 }
+const okCmd = (r: Obj | undefined, id: string) =>
+  !!id && r?.commandId === id && r?.admissionState === "accepted" && r?.submissionUnknown === false;
 export const assertRemoteHistory = (res: RpcRes, tid: string, turnId: string) => {
   const r = res?.result as { threadId?: string; turns?: { id?: string }[] } | undefined;
   assert.ok(!res?.error && r?.threadId === tid && r?.turns?.some((t) => t.id === turnId));
 };
-export const assertRemoteCommandReceipt = (res: RpcRes, cmdId: string, nid?: string | true) => {
-  const r = res?.result;
-  const g = r?.nativeRequestId;
+export const assertRemoteCommandReceipt = (res: RpcRes, id: string, nid?: string | true) => {
+  const g = res?.result?.nativeRequestId;
   const idOk = nid === true ? typeof g === "string" && !!g : !nid || g === nid;
-  assert.ok(!res?.error && r?.commandId === cmdId && r?.admissionState === "accepted");
-  assert.ok(r?.submissionUnknown === false && idOk);
+  assert.ok(!res?.error && okCmd(res?.result, id) && idOk);
 };
+export function assertNativeMutationReceipt<T = Obj>(r: Obj | undefined, id: string, m: string) {
+  assert.ok(okCmd(r, id) && r?.method === m && r?.receipt != null);
+  return (r as Obj).receipt as T;
+}
 export const assertSurfaceRevoked = (rev: { revoked?: boolean }, redeem: RpcRes) =>
   assert.ok(rev?.revoked === true && redeem?.error?.code === "FORBIDDEN");

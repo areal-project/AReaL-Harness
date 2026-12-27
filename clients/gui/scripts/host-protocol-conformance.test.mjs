@@ -336,6 +336,12 @@ if (!process.env.RC12_TLS_HOME) {
 } else {
   const executedMethods = new Map();
   const c = (sc, spec) => CM.creditMethod(executedMethods, sc, spec);
+  const localWrite = async (local, method, params) => {
+    const commandId = randomUUID();
+    const res = await local.request(method, { ...params, commandId });
+    conforms("#/$defs/NativeMutationReceipt", res);
+    return CM.assertNativeMutationReceipt(res, commandId, method);
+  };
   test("archive imports are journaled only on writable native connections", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
     const { projectId } = await nativeCoreProject(t, fixture);
@@ -388,10 +394,9 @@ if (!process.env.RC12_TLS_HOME) {
       surface: "settings",
       readOnly: true,
     });
+    const rMint = { ...binding, pageOrigin: "http://127.0.0.1:9876", surface: "settings" };
     const { bootstrapGrant: revokedGrant } = await local.request("web.mintSurfaceBootstrap", {
-      ...binding,
-      pageOrigin: "http://127.0.0.1:9876",
-      surface: "settings",
+      ...rMint,
       readOnly: true,
     });
     const ticket = await local.request("web.redeemSurfaceBootstrap", {
@@ -405,15 +410,11 @@ if (!process.env.RC12_TLS_HOME) {
     ]);
     assert.deepEqual(settings.negotiated.scopedSettingsCapabilities.writableOps, []);
     assert.equal((await settings.exchange(request)).error.code, "FORBIDDEN");
-    const sc = "archive-import-journal-and-recovery";
-    c(sc, "local:hello web.ticket web.mintSurfaceBootstrap web.redeemSurfaceBootstrap");
-    c(sc, "loopback:hello");
     const closed = once(settings.ws, "close");
     const revoked = await local.request("web.revokeSurfaceBootstrap", binding);
     await deadline(closed);
     const bad = { ...binding, bootstrapGrant: revokedGrant };
     CM.assertSurfaceRevoked(revoked, await local.request("web.redeemSurfaceBootstrap", bad, false));
-    c(sc, "local:web.revokeSurfaceBootstrap");
     const channels = [local.request];
     for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
       const { rpc, exchange, negotiated } = await loopbackConnection(
@@ -492,7 +493,9 @@ if (!process.env.RC12_TLS_HOME) {
     });
     assert.equal(catalog.revision, lost.expectedRevision + 1);
     assert.ok(catalog.data.some((row) => row.id === recovered.receipt.id));
-    c(sc, "local:plugins.read plugins.importArchive native.receipt;loopback:plugins.importArchive");
+    const aiSpec =
+      "local:hello plugins.read plugins.importArchive native.receipt web.ticket web.mintSurfaceBootstrap web.redeemSurfaceBootstrap web.revokeSurfaceBootstrap;loopback:hello plugins.importArchive";
+    c("archive-import-journal-and-recovery", aiSpec);
 
     // 夹具退出后，运行器必须能删除整个临时目录，包括 Core 封存的插件缓存。
     t.after(async () => {
@@ -511,11 +514,7 @@ if (!process.env.RC12_TLS_HOME) {
     const expectedGeneration = fixture.client.generation;
     const root = join(fixture.evidence.root, "Skills Project");
     await mkdir(root);
-    const { receipt } = await local.request("worktree.project.add", {
-      expectedGeneration,
-      commandId: randomUUID(),
-      root,
-    });
+    const receipt = await localWrite(local, "worktree.project.add", { expectedGeneration, root });
     const project = { scope: "project", projectId: receipt.projectId };
     const query = { expectedGeneration, operation: "skills", ...project };
     const saved = [];
@@ -526,24 +525,22 @@ if (!process.env.RC12_TLS_HOME) {
         operation: "skills",
         ...scope,
       });
-      const write = await local.request("resources.command", {
+      const write = await localWrite(local, "resources.command", {
         expectedGeneration,
         operation: "skillSave",
         ...scope,
-        commandId: randomUUID(),
         expectedRevision: before.revision,
         id,
         name: id,
         description: "Fixture skill",
         content: "Read the project.",
       });
-      assert.equal(write.submissionUnknown, false);
       const after = await local.request("resources.command", {
         expectedGeneration,
         operation: "skills",
         ...scope,
       });
-      assert.equal(after.revision, write.receipt.revision);
+      assert.equal(after.revision, write.revision);
       const { revision, name, description } = after.data.find((row) => row.id === id);
       saved.push({ id, revision, name, description });
     }
@@ -585,11 +582,7 @@ if (!process.env.RC12_TLS_HOME) {
     const expectedGeneration = fixture.client.generation;
     const root = join(fixture.evidence.root, "Window Project");
     await mkdir(root);
-    const { receipt } = await local.request("worktree.project.add", {
-      expectedGeneration,
-      commandId: randomUUID(),
-      root,
-    });
+    const receipt = await localWrite(local, "worktree.project.add", { expectedGeneration, root });
     for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
       const binding = {
         clientInstanceId: randomUUID(),
@@ -613,9 +606,9 @@ if (!process.env.RC12_TLS_HOME) {
         ...binding,
       });
       assert.equal(settled.cleanupConfirmed, true);
-      const wsSc = "window-bound-loopback-hello-and-settle";
-      c(wsSc, "local:worktree.project.add web.ticket terminals.settle;loopback:hello");
     }
+    const wsSc = "window-bound-loopback-hello-and-settle";
+    c(wsSc, "local:worktree.project.add web.ticket terminals.settle;loopback:hello");
   });
 
   test("actual local Host hello, status, status notification and strict envelope match the schema", async (t) => {
@@ -644,8 +637,6 @@ if (!process.env.RC12_TLS_HOME) {
     assert.equal(event.params.subscriptionId, subscription.subscriptionId);
     assert.equal(event.params.sequence, 1);
     assert.notDeepEqual(event.params.status, before);
-    const ls = "local-status-and-loopback-shell-subscription";
-    c(ls, "local:host.status resources.status resources.command host.subscribe");
 
     const endpoint = await local.request("web.endpoint");
     const { rpc, messages, negotiated } = await loopbackConnection(
@@ -704,7 +695,9 @@ if (!process.env.RC12_TLS_HOME) {
       await rpc("shell.unsubscribe", { subscriptionId: subscribed.subscriptionId }),
       { closed: true },
     );
-    c(ls, "local:web.endpoint web.ticket;loopback:hello shell.subscribe shell.unsubscribe");
+    const lsSpec =
+      "local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello shell.subscribe shell.unsubscribe";
+    c("local-status-and-loopback-shell-subscription", lsSpec);
 
     const invalid = await localConnection(t, fixture);
     const request = {
@@ -755,16 +748,13 @@ if (!process.env.RC12_TLS_HOME) {
         false,
       );
       assert.equal(denied.error.code, "FORBIDDEN");
-      const rs = "remote-relay-utf8-send-and-paged-body";
       c("remote-manage-command-denial", "remote:manage.command");
       const described = await remote.rpc({ method: "host.describe", params: {} });
       assert.deepEqual(described.result.methods, remote.active.methods);
-      c(rs, "remote:host.describe");
       const listed = await remote.rpc({ method: "project.list", params: {} });
       const project = listed.result.projects.find((entry) => entry.projectId === native.alias);
       assert.ok(project);
       assert.equal(project.connectionState, "online");
-      c(rs, "remote:project.list");
       const created = await native.core.call("areal/thread/start", {
         requestId: randomUUID(),
         cwd: native.workspace,
@@ -840,7 +830,6 @@ if (!process.env.RC12_TLS_HOME) {
       });
       const turn = thread.turns[0];
       CM.assertRemoteHistory(history, threadId, turn.id);
-      c(rs, "remote:session.history");
       const item = turn.items.find((entry) => entry.type === "userMessage");
       let cursor,
         offset = 0,
@@ -869,7 +858,6 @@ if (!process.env.RC12_TLS_HOME) {
       assert.equal(offset, totalBytes);
       const decoded = JSON.parse(encoded);
       assert.equal(decoded.content.map((part) => part.text ?? "").join(""), text);
-      c(rs, "remote:session.body");
       assert.ok(!remote.active.readMethods?.includes("project.models.page"));
       const catalog = await remoteConnection(t, fixture, relay, native.alias, [
         "gui-read-v1",
@@ -920,7 +908,6 @@ if (!process.env.RC12_TLS_HOME) {
         ).result,
         { closed: true },
       );
-      c(rs, "remote:shell.subscribe session.open subscription.close shell.unsubscribe");
       fixture.evidence.protocolConformance = {
         transport: "real Host/Relay/Noise",
         utf8TextBytes: Buffer.byteLength(text),
@@ -937,7 +924,6 @@ if (!process.env.RC12_TLS_HOME) {
         params: {},
       });
       assert.ok(models.result.models.length > 0);
-      c(rs, "remote:project.models");
       const commandId = randomUUID();
       const submitted = await writer.rpc({
         method: "session.send",
@@ -963,10 +949,11 @@ if (!process.env.RC12_TLS_HOME) {
         const result = await native.core.call("thread/read", { threadId, includeTurns: true });
         return result.thread.turns.length === 2 && result.thread.turns[1].status === "completed";
       }, "shared canonical submission reaches Core and completes");
-      c(rs, "remote:session.send command.read");
+      const allRemote =
+        "remote:host.describe project.list session.open session.send session.history session.body shell.subscribe shell.unsubscribe subscription.close project.models command.read";
+      c("remote-relay-utf8-send-and-paged-body", allRemote);
     },
   );
-
   test("diff-mapped conformance manifest covers schema-changed methods", () => {
     CM.assertLiveConformance(schema, executedMethods);
   });
