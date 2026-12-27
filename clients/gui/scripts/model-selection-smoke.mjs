@@ -532,7 +532,7 @@ async function showModel(name) {
   await page.getByRole("tab", { name: provider, exact: true }).click();
   return page.getByRole("radio", { name, exact: true });
 }
-// macOS 的模型写入使用与 Relay 旅程相同的测试 Host，禁止把临时凭据送入真实钥匙串。
+// macOS 源码测试默认使用文件凭据库，签名包始终验证系统钥匙串。
 const useFileVault =
   process.platform === "darwin" &&
   !process.env.AREAL_GUI_EXECUTABLE &&
@@ -554,7 +554,8 @@ async function startFixtureHost() {
     {
       env: {
         ...hostEnvironment(home, env),
-        HOME: userHome,
+        // Security.framework 通过登录 HOME 查找默认钥匙串。工具用户目录仍由 AREAL_CORE_USER_HOME 隔离。
+        ...(process.platform === "darwin" && !useFileVault ? {} : { HOME: userHome }),
         TMPDIR: scratch,
         AREAL_WEB_UI_ROOT: env.AREAL_WEB_UI_ROOT,
         AREAL_CORE_BIN: coreBinary,
