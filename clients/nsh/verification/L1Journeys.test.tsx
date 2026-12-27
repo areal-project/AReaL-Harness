@@ -56,6 +56,8 @@ export function journeys(cfg: Config) {
         const openMenu = async (menu: string) => {
             const trigger = "id:composer." + menu + "Menu";
             await app.waitUntil(() => app.count(trigger) === 1 && app.enabled(trigger));
+            // 将悬停和点击拆成两个原生事件步骤，先让 hover 引起的重绘落地。
+            await app.hover(trigger);
             await app.press(trigger, { position: { x: 4, y: 10 } });
             await shown("composer." + menu + "Popover");
         };
