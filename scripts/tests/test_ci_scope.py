@@ -99,25 +99,27 @@ class JourneySelection(unittest.TestCase):
 
         def selected(path):
             return set(
-                scope.build_plan(
-                    ["clients/gui/packages/" + path], {"baseRevision": "base"}, manifest
-                )["affectedJourneys"]
+                scope.build_plan([path], {"baseRevision": "base"}, manifest)["affectedJourneys"]
             )
 
         for path in (
-            "ui-web/src/components/button/button.tsx",
-            "ui-web/src/components/button/variants.css",
-            "ui-tokens/src/generated/foundation.css",
+            "clients/gui/packages/ui-web/src/components/button/button.tsx",
+            "clients/gui/packages/ui-web/src/components/button/variants.css",
+            "packages/ui-tokens/src/generated/foundation.css",
         ):
             self.assertTrue(required <= selected(path), path)
-        self.assertTrue(required.isdisjoint(selected("unrelated/src/components/button/button.tsx")))
+        self.assertTrue(
+            required.isdisjoint(
+                selected("clients/gui/packages/unrelated/src/components/button/button.tsx")
+            )
+        )
 
     def test_layout_journey_only_adds_browser_checks(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         checks = ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"]
         for path in (
             "clients/gui/packages/ui-web/src/components/button/button.tsx",
-            "clients/gui/packages/ui-tokens/tokens.json",
+            "packages/ui-tokens/tokens.json",
             "clients/gui/renderer/test-fixtures/cockpit.tsx",
             "clients/gui/design-system/layout-roles-baseline.json",
         ):

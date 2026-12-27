@@ -470,7 +470,7 @@
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui-tokens/src/generated/tokens.md",
+    "path": "packages/ui-tokens/src/generated/tokens.md",
     "role": "consumer",
     "status": "generated"
   },
@@ -580,7 +580,7 @@
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui-tokens/token-reference.md",
+    "path": "packages/ui-tokens/token-reference.md",
     "role": "consumer",
     "status": "generated"
   },

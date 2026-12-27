@@ -39,7 +39,7 @@ DOC_FILES = frozenset(
 )
 
 CARGO_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.MULTILINE)
-NSH_EXTERNAL_VISUAL_PREFIXES = ("design/tokens/", "clients/gui/packages/ui-tokens/")
+NSH_EXTERNAL_VISUAL_PREFIXES = ("design/tokens/", "packages/ui-tokens/")
 NSH_EXTERNAL_VISUAL_EXACT = frozenset({"clients/gui/scripts/sync-nsh-tokens.mjs"})
 NSH_NON_VISUAL_TEST_PREFIXES = ("clients/client-ts/", "clients/nsh/tests/unit/")
 # 仅封闭白名单内已审计零可见文案的纯协议/状态文件与纯单测可跳过重型视觉矩阵；未知模块与含文案文件一律全量跑。
@@ -188,7 +188,7 @@ def build_steps(
         steps.append({"id": "host-release-soak-test", "cmd": ["make", "host-release-soak-test"]})
 
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
-    gui_files = [p for p in changed if p.startswith("clients/gui/")]
+    gui_files = [p for p in changed if p.startswith(("clients/gui/", "packages/ui-tokens/"))]
     nsh_files = [p for p in changed if p.startswith("clients/nsh/")]
     py_files = [
         p
@@ -323,7 +323,28 @@ def build_steps(
                 "cmd": ["node", "clients/gui/scripts/popup-anchor-lint.mjs"],
             }
         )
-        gui_rel = [p.removeprefix("clients/gui/") for p in gui_files if (root / p).is_file()]
+        # vp 不接受 ..，且工作区外不继承 generated 与 Markdown 格式豁免。生成文件由生成器逐字节核对。
+        if any(p.startswith("packages/ui-tokens/") for p in gui_files):
+            steps.append(
+                {
+                    "id": "ui-tokens-check",
+                    "cmd": [
+                        "pnpm",
+                        "--dir",
+                        "clients/gui",
+                        "--filter",
+                        "@areal/ui-tokens",
+                        "check",
+                    ],
+                }
+            )
+        gui_rel = [
+            str(root / p) if p.startswith("packages/ui-tokens/") else p.removeprefix("clients/gui/")
+            for p in gui_files
+            if (root / p).is_file()
+            and not p.startswith("packages/ui-tokens/src/generated/")
+            and p != "packages/ui-tokens/token-reference.md"
+        ]
         if gui_rel:
             steps.append(
                 {
@@ -353,7 +374,7 @@ def build_steps(
                     "clients/gui/packages/ui-web/",
                     "clients/gui/packages/harness-ui/",
                     "clients/gui/packages/ui-contracts/",
-                    "clients/gui/packages/ui-tokens/",
+                    "packages/ui-tokens/",
                 )
             )
             for p in gui_files

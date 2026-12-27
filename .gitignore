@@ -30,3 +30,6 @@ __pycache__/
 out
 .claude/*
 !.claude/skills
+
+/packages/ui-tokens/node_modules/
+/packages/ui-tokens/dist/

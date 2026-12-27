@@ -47,8 +47,8 @@ const contracts = import.meta.glob<string>("../**/*.md", {
 });
 const uiDocuments = import.meta.glob<string>(
   [
-    "../../../packages/ui-tokens/token-reference.md",
-    "../../../packages/ui-tokens/src/generated/tokens.md",
+    "../../../../../packages/ui-tokens/token-reference.md",
+    "../../../../../packages/ui-tokens/src/generated/tokens.md",
     "../../../packages/ui-web/src/**/*.md",
     "../../../packages/harness-ui/src/**/*.md",
     "../../../packages/ui-web/agent-guide.md",

@@ -103,9 +103,6 @@
         "clients/gui/packages/workbench/client/desktop-contract/generated/",
         "clients/gui/packages/runtime-client/core"
       ],
-      "allowedResolvedImports": {
-        "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"]
-      },
       "reason": "NSH feature packages stay physically isolated from shell wiring, transports, and legacy Electron modules."
     },
     {
@@ -144,7 +141,6 @@
       },
       "forbiddenImportSubstrings": ["clients/gui"],
       "allowedResolvedImports": {
-        "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"],
         "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
         "clients/nsh/verification/browser-provider.mjs": [
           "clients/gui/packages/browser-automation/dist/modeBBroker.cjs",

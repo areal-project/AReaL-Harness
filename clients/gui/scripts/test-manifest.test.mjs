@@ -810,6 +810,23 @@ test("cold snapshot builds require workbench in their own dependency closure", a
   assert.throws(() => checkBuildGraph(tasks), /snapshots-build needs workbench-build.*app/);
 });
 
+test("ui-build must build the top-level ui-tokens package", async () => {
+  const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
+  const tasks = structuredClone(buildTasks);
+  const ui = tasks["ui-build"];
+  ui.command = ui.command.replace("pnpm --filter @areal/ui-tokens build && ", "");
+  assert.throws(() => checkBuildGraph(tasks), /Missing build task for @areal\/ui-tokens/);
+});
+
+test("ui-tokens consumers require ui-build in their dependency closure", async () => {
+  const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
+  const sync = { command: "node scripts/sync-nsh-tokens.mjs", dependsOn: ["ui-build"] };
+  const tasks = { ...buildTasks, sync };
+  checkBuildGraph(tasks);
+  sync.dependsOn = [];
+  assert.throws(() => checkBuildGraph(tasks), /sync needs ui-build.*imports @areal\/ui-tokens/);
+});
+
 test("array tasks follow workspace imports through source packages and ignore loose files", async (t) => {
   const { checkBuildGraph } = await import("./support/build-graph.mts");
   const root = await mkdtemp(join(tmpdir(), "areal-build-graph-"));

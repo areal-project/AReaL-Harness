@@ -59,7 +59,7 @@ const owners = await Promise.all(
 );
 const uiSources = await Promise.all(
   ["generated/foundation.css", "generated/tailwind-theme.css", "theme.ts"].map((file) =>
-    readFile(new URL(`../packages/ui-tokens/src/${file}`, import.meta.url), "utf8"),
+    readFile(new URL(`../../../packages/ui-tokens/src/${file}`, import.meta.url), "utf8"),
   ),
 );
 const sharedFocus = await readFile(
@@ -100,7 +100,7 @@ const ownedTokens = new Set(
   ].map((match) => match[1]),
 );
 const themeSource = await readFile(
-  new URL("../packages/ui-tokens/src/generated/themes.css", import.meta.url),
+  new URL("../../../packages/ui-tokens/src/generated/themes.css", import.meta.url),
   "utf8",
 );
 for (const match of themeSource.matchAll(/(--[\w-]+)\s*:/g)) ownedTokens.add(match[1]);

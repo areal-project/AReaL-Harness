@@ -3,10 +3,10 @@ import { readFile, readdir } from "node:fs/promises";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { writeOrCheck } from "../packages/ui-tokens/scripts/foundations.mts";
+import { writeOrCheck } from "../../../packages/ui-tokens/scripts/foundations.mts";
 const root = fileURLToPath(new URL("../packages/ui-web/", import.meta.url));
 const domain = resolve(root, "../harness-ui");
-const tokens = resolve(root, "../ui-tokens");
+const tokens = resolve(root, "../../../../packages/ui-tokens");
 const owner = (path) => (path.startsWith(domain + "/") ? domain : root);
 
 async function files(path) {

@@ -4,10 +4,10 @@
     "renderer/src/styles.css",
     "renderer/src/settings/applicationSettings.ts",
     "renderer/src/settings/applicationPreferences.ts",
-    "packages/ui-tokens/src/generated/foundation.css",
-    "packages/ui-tokens/src/generated/tailwind-theme.css",
-    "packages/ui-tokens/src/theme.ts",
-    "packages/ui-tokens/src/generated/palette.ts"
+    "../../packages/ui-tokens/src/generated/foundation.css",
+    "../../packages/ui-tokens/src/generated/tailwind-theme.css",
+    "../../packages/ui-tokens/src/theme.ts",
+    "../../packages/ui-tokens/src/generated/palette.ts"
   ],
   "tokenGroups": [
     {

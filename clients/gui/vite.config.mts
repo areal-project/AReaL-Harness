@@ -6,7 +6,8 @@ export default defineConfig({
   test: {
     include: [
       "renderer/src/**/*.test.{ts,tsx}",
-      "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.test.{ts,tsx}",
+      "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.test.{ts,tsx}",
+      "../../packages/ui-tokens/src/**/*.test.{ts,tsx}",
       "oxlint-plugin-areal/**/*.test.ts",
     ],
     exclude: ["**/*.browser.test.tsx"],
@@ -25,6 +26,7 @@ export default defineConfig({
           "**/*.{tsx,jsx}",
           "renderer/src/**/*.{ts,js}",
           "packages/*/src/**/*.{ts,js}",
+          "../../packages/*/src/**/*.{ts,js}",
           "app/src/**/*.{ts,js}",
         ],
         rules: { "areal/valid-layout-role": "error" },
@@ -67,14 +69,16 @@ export default defineConfig({
       {
         files: [
           "renderer/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
-          "packages/{app,client,remote,remote-client,ui-web,ui-contracts,ui-tokens,harness-ui}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+          "packages/{app,client,remote,remote-client,ui-web,ui-contracts,harness-ui}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+          "../../packages/ui-tokens/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
         ],
         rules: { "areal/no-renderer-desktop-bridge": "error" },
       },
       {
         files: [
           "renderer/src/**/*.{js,jsx,ts,tsx}",
-          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.{js,jsx,ts,tsx}",
+          "../../packages/ui-tokens/src/**/*.{js,jsx,ts,tsx}",
         ],
         excludeFiles: ["packages/ui-web/src/lib/observe-resize.ts"],
         rules: { "areal/no-raw-resize-observer": "error" },
@@ -83,11 +87,13 @@ export default defineConfig({
         // R-CHECK-023：禁止新增裸 setTimeout/setInterval/requestIdleCallback；受控调度原语放行，存量文件冻结并随改动逐步清零。
         files: [
           "renderer/src/**/*.{js,jsx,ts,tsx}",
-          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.{js,jsx,ts,tsx}",
+          "../../packages/ui-tokens/src/**/*.{js,jsx,ts,tsx}",
         ],
         excludeFiles: [
           "renderer/src/**/*.test.{js,jsx,ts,tsx}",
-          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.test.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.test.{js,jsx,ts,tsx}",
+          "../../packages/ui-tokens/src/**/*.test.{js,jsx,ts,tsx}",
           "renderer/src/design-system/**",
           // 受控调度原语白名单
           "packages/ui-web/src/lib/delayed-visibility.ts",
@@ -163,7 +169,8 @@ export default defineConfig({
         // R-CHECK-019：折叠只由共享组件拥有。
         files: [
           "renderer/src/**/*.{jsx,tsx}",
-          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{jsx,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.{jsx,tsx}",
+          "../../packages/ui-tokens/src/**/*.{jsx,tsx}",
         ],
         excludeFiles: [
           "renderer/src/design-system/**",
@@ -173,19 +180,28 @@ export default defineConfig({
       },
       {
         // R-CHECK-021：悬停提示走共享 Tooltip；过渡只列具体属性。
-        files: ["renderer/src/**/*.{jsx,tsx}", "packages/*/src/**/*.{js,jsx,ts,tsx}"],
+        files: [
+          "renderer/src/**/*.{jsx,tsx}",
+          "packages/*/src/**/*.{js,jsx,ts,tsx}",
+          "../../packages/*/src/**/*.{js,jsx,ts,tsx}",
+        ],
         rules: { "areal/no-native-title": "error", "areal/no-transition-all": "error" },
       },
       {
         // IndexedDB 写/删事务的 onabort/onerror 不得静默 resolve() 吞掉失败。
-        files: ["renderer/src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"],
+        files: [
+          "renderer/src/**/*.{ts,tsx}",
+          "packages/*/src/**/*.{ts,tsx}",
+          "../../packages/*/src/**/*.{ts,tsx}",
+        ],
         rules: { "areal/no-silent-idb-tx-abort": "error" },
       },
       {
         // 禁止新增无法捕获 React 渲染异常的函数式 *ErrorBoundary 空壳；LexicalChatInput.tsx 的存量空壳随逃生舱分支合并清零。
         files: [
           "renderer/src/**/*.{jsx,tsx}",
-          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{jsx,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.{jsx,tsx}",
+          "../../packages/ui-tokens/src/**/*.{jsx,tsx}",
         ],
         excludeFiles: ["renderer/src/LexicalChatInput.tsx"],
         rules: { "areal/no-functional-error-boundary": "error" },
@@ -200,7 +216,8 @@ export default defineConfig({
         // 禁止在条件分支或早返回之后调用 React Hooks（见 6d909f009），同时保留经典 React 正确性检查。
         files: [
           "renderer/src/**/*.{js,jsx,ts,tsx}",
-          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts}/src/**/*.{js,jsx,ts,tsx}",
+          "../../packages/ui-tokens/src/**/*.{js,jsx,ts,tsx}",
         ],
         plugins: ["react"],
         rules: {
@@ -248,39 +265,8 @@ export default defineConfig({
       "ui-build": {
         command:
           "pnpm --filter @areal/ui-tokens build && pnpm --filter @areal/ui-contracts build && pnpm --filter @areal/ui-web build && pnpm --filter @areal/harness-ui build && node scripts/ui-documents.mts",
-        cache: {
-          input: [
-            { pattern: "scripts/ui-documents.mts", base: "workspace" },
-            { pattern: "design-system/registry.json", base: "workspace" },
-            {
-              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/src/**",
-              base: "workspace",
-            },
-            {
-              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/scripts/**",
-              base: "workspace",
-            },
-            {
-              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/skills/**",
-              base: "workspace",
-            },
-            {
-              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/*.json",
-              base: "workspace",
-            },
-            {
-              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/*.md",
-              base: "workspace",
-            },
-            { pattern: "pnpm-lock.yaml", base: "workspace" },
-          ],
-          output: [
-            {
-              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/dist/**",
-              base: "workspace",
-            },
-          ],
-        },
+        // vp 禁止缓存工作区外的输入和产物，不能用旧令牌恢复 UI 构建。
+        cache: false,
       },
       "browser-automation-build": {
         command: "node scripts/build.mjs",

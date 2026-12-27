@@ -49,7 +49,7 @@ export async function collectDesignHealth(root = gui) {
     popupBaseline,
     honestyBaseline,
   ] = await Promise.all([
-    readFile(resolve(root, "packages/ui-tokens/tokens.json"), "utf8"),
+    readFile(resolve(root, "../../packages/ui-tokens/tokens.json"), "utf8"),
     readJson(resolve(root, "design-system/verified-components.json")),
     readJson(resolve(root, "packages/ui-web/experimental-allowlist.json")),
     readJson(resolve(root, "design-system/literal-baseline.json")),

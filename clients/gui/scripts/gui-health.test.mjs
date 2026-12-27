@@ -56,12 +56,12 @@ async function fixture(t) {
     JSON.stringify({
       entryDocuments: [
         "clients/gui/packages/ui-web/README.md",
-        "clients/gui/packages/ui-tokens/token-reference.md",
+        "packages/ui-tokens/token-reference.md",
       ],
     }),
   );
   await put("packages/ui-web/README.md", "# UI\n");
-  await put("packages/ui-tokens/token-reference.md", "# Tokens\n");
+  await put("../../packages/ui-tokens/token-reference.md", "# Tokens\n");
   await put("app/src/main.cjs", "module.exports = {};\n");
   await put("renderer/src/App.tsx", 'import { useState } from "react";\nuseState(1);\n');
   await put(

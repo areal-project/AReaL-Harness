@@ -391,7 +391,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         self.write(
             "clients/nsh/features/settings/controls/preferences.ts",
-            'import { DEFAULT_THEME_INPUTS } from "../../../../gui/packages/ui-tokens/src/generated/theme-defaults";\n'
+            'import { DEFAULT_THEME_INPUTS } from "../../../../../packages/ui-tokens/src/generated/theme-defaults";\n'
             'import type { JsonValue } from "../../../../gui/packages/client/generated/host-protocol";\n',
         )
         self.write(

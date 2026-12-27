@@ -9,8 +9,9 @@ import { verifyDesignCatalog } from "./design-system-catalog.mjs";
 const gui = fileURLToPath(new URL("../", import.meta.url));
 // 只复制目录检查所需文件；变异和生成均在临时目录，不写入产品工作树。
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), "areal-design-contract-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = await mkdtemp(join(tmpdir(), "areal-design-contract-"));
+  const root = join(directory, "clients/gui");
+  t.after(() => rm(directory, { recursive: true, force: true }));
   await cp(join(gui, "design-system"), join(root, "design-system"), { recursive: true });
   const registry = JSON.parse(await readFile(join(root, "design-system/registry.json"), "utf8"));
   const ruleRegistry = JSON.parse(await readFile(join(root, registry.ruleRegistry), "utf8"));

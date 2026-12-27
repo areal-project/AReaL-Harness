@@ -23,6 +23,7 @@ SCOPES = {
         "services/remote-relay/**",
         "services/workbench/**",
         "clients/**",
+        "packages/ui-tokens/**",
         "core/**",
         "runtime/**",
         "schemas/**",
@@ -50,6 +51,7 @@ SCOPES = {
         "design/tokens/**",
         "services/workbench/**",
         "clients/**",
+        "packages/ui-tokens/**",
         "core/**",
         "runtime/**",
         "schemas/**",
@@ -430,7 +432,7 @@ FAST_RENDERER_PREFIXES = (
     "clients/gui/packages/ui-web/",
     "clients/gui/packages/harness-ui/",
     "clients/gui/packages/ui-contracts/",
-    "clients/gui/packages/ui-tokens/",
+    "packages/ui-tokens/",
     "clients/gui/design-system/",
 )
 FAST_RENDERER_EXACT_PATHS = frozenset(
@@ -1305,7 +1307,8 @@ def build_plan(
     affected_journeys = select_journeys(selection, registry)
     # GUI 与共享 client-ts 目录内的改动均属于前端工作区输入，不能借用纯文档或 crate 测试的例外。
     if (trusted_pr or source.get("prComparison")) and any(
-        p.startswith(("clients/gui/", "clients/client-ts/")) for p in selection
+        p.startswith(("clients/gui/", "clients/client-ts/", "packages/ui-tokens/"))
+        for p in selection
     ):
         affected.update(gui=True, health=True, relay=True)
     relay_only = False
@@ -1327,7 +1330,7 @@ def build_plan(
         relay_only = all(p.startswith("services/remote-relay/") for p in selection)
         if all(
             p.startswith(("core/", "clients/"))
-            and not p.startswith(("clients/gui/", "clients/client-ts/"))
+            and not p.startswith(("clients/gui/", "clients/client-ts/", "packages/ui-tokens/"))
             and "/src/" not in p
             for p in selection
         ) and integration_test_crates(root, selection):
@@ -1562,7 +1565,7 @@ def build_plan(
                 "-c",
                 "pnpm --dir clients/gui exec vp test run oxlint-plugin-areal/rules.test.ts && "
                 "pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json "
-                "renderer packages/client packages/remote packages/remote-client packages/ui-web packages/harness-ui packages/ui-contracts packages/ui-tokens",
+                'renderer packages/client packages/remote packages/remote-client packages/ui-web packages/harness-ui packages/ui-contracts "$PWD/packages/ui-tokens"',
             ],
             "gui-portable",
             requires=("node-24.22.1",),

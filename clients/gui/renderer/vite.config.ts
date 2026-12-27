@@ -92,11 +92,15 @@ const designLibraryAssets: Plugin = {
 };
 
 const packages = ["ui-web", "ui-tokens", "ui-contracts", "harness-ui"];
-const packageRoot = new URL("../packages/", import.meta.url);
+const packageRoot = (name: string) =>
+  new URL(
+    (name === "ui-tokens" ? "../../../packages/" : "../packages/") + name + "/",
+    import.meta.url,
+  );
 // 开发态只把 JS 导出指向源文件。样式和生产构建一样消费编译结果，避免宿主扫描组件源码。
 function sourceAliases() {
   return packages.flatMap((name) => {
-    const dir = new URL(name + "/", packageRoot);
+    const dir = packageRoot(name);
     const manifest = JSON.parse(readFileSync(new URL("package.json", dir), "utf8")) as {
       exports: Record<string, string | { default: string }>;
     };
@@ -121,10 +125,11 @@ const uiWatch: Plugin = {
     const gui = fileURLToPath(new URL("../", import.meta.url));
     const run = promisify(execFile);
     let queue = Promise.resolve();
-    server.watcher.add(packages.map((name) => fileURLToPath(new URL(name + "/src/", packageRoot))));
+    const roots = packages.map((name) => fileURLToPath(new URL("src/", packageRoot(name))));
+    server.watcher.add(roots);
     server.watcher.on("change", (path) => {
       if (
-        !path.startsWith(fileURLToPath(packageRoot)) ||
+        !roots.some((root) => path.startsWith(root)) ||
         !/(?:ui-web\/src\/.*\.css|ui-tokens\/src\/generated\/.*\.css|harness-ui\/src\/.*\.(?:css|tsx?))$/.test(
           path,
         )

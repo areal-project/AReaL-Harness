@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderFoundations, writeOrCheck } from "../packages/ui-tokens/scripts/foundations.mts";
+import {
+  renderFoundations,
+  writeOrCheck,
+} from "../../../packages/ui-tokens/scripts/foundations.mts";
 import { parseComponentMetadata } from "./ui-documents.mts";
 
 const tokens = JSON.parse(
-  await readFile(new URL("../packages/ui-tokens/tokens.json", import.meta.url), "utf8"),
+  await readFile(new URL("../../../packages/ui-tokens/tokens.json", import.meta.url), "utf8"),
 );
 test("component contracts require discoverable metadata and a usage and example structure without empty sections", async () => {
   const valid = await readFile(
@@ -144,7 +147,8 @@ test("experimental consumers require exact entries and reject stale allowances",
 });
 
 test("palette role metadata covers actual variables and aliases resolve to known roles", async () => {
-  const { renderTokenReference } = await import("../packages/ui-tokens/scripts/foundations.mts");
+  const { renderTokenReference } =
+    await import("../../../packages/ui-tokens/scripts/foundations.mts");
   const result = renderFoundations(tokens);
   const paletteVariables = () => ({ "--color-background": "#ffffff" });
   const missing = structuredClone(tokens);
@@ -162,7 +166,7 @@ test("palette role metadata covers actual variables and aliases resolve to known
 });
 
 test("palette generation rejects unknown, cyclic, and backwards dependencies", async () => {
-  const { renderPalette } = await import("../packages/ui-tokens/scripts/palette.mts");
+  const { renderPalette } = await import("../../../packages/ui-tokens/scripts/palette.mts");
   const unknown = structuredClone(tokens);
   unknown.palette.semantic["surface-base"].value = { semantic: "missing" };
   assert.throws(() => renderPalette(unknown), /unknown semantic.*missing/);
@@ -182,9 +186,9 @@ test("palette generation rejects unknown, cyclic, and backwards dependencies", a
 });
 
 test("theme source only retains documented color algorithms", async () => {
-  const { verifyThemeSource } = await import("../packages/ui-tokens/scripts/foundations.mts");
+  const { verifyThemeSource } = await import("../../../packages/ui-tokens/scripts/foundations.mts");
   const source = await readFile(
-    new URL("../packages/ui-tokens/src/theme.ts", import.meta.url),
+    new URL("../../../packages/ui-tokens/src/theme.ts", import.meta.url),
     "utf8",
   );
   verifyThemeSource(source);

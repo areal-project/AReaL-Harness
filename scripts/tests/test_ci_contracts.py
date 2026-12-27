@@ -3588,7 +3588,12 @@ class CiContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for package in ("ui-web", "harness-ui", "ui-contracts", "ui-tokens"):
-                path = root / "clients/gui/packages" / package / "dist/index.js"
+                path = (
+                    root
+                    / ("packages" if package == "ui-tokens" else "clients/gui/packages")
+                    / package
+                    / "dist/index.js"
+                )
                 path.parent.mkdir(parents=True)
                 path.write_text("producer")
             ui = preflight.artifacts({"id": "portable:ui"}, root)
@@ -3653,7 +3658,7 @@ class CiContracts(unittest.TestCase):
         boundary_cmd = " ".join(boundary["command"])
         self.assertIn("oxlint-plugin-areal/rules.test.ts", boundary_cmd)
         self.assertIn(
-            "oxlint.renderer-boundary.json renderer packages/client packages/remote packages/remote-client packages/ui-web packages/harness-ui packages/ui-contracts packages/ui-tokens",
+            'oxlint.renderer-boundary.json renderer packages/client packages/remote packages/remote-client packages/ui-web packages/harness-ui packages/ui-contracts "$PWD/packages/ui-tokens"',
             boundary_cmd,
         )
         self.assertEqual(
@@ -3714,7 +3719,7 @@ class CiContracts(unittest.TestCase):
                 "clients/gui/packages/ui-web/dist/index.js": "export const ui = 1;\n",
                 "clients/gui/packages/harness-ui/dist/index.js": "export const ui = 1;\n",
                 "clients/gui/packages/ui-contracts/dist/index.js": "export const ui = 1;\n",
-                "clients/gui/packages/ui-tokens/dist/index.js": "export const ui = 1;\n",
+                "packages/ui-tokens/dist/index.js": "export const ui = 1;\n",
                 "clients/gui/packages/client/dist/node/host-client.cjs": "module.exports = {};\n",
                 "clients/gui/packages/workbench/dist/desktop-contract.js": "export const w = 1;\n",
                 "clients/gui/packages/browser-automation/dist/index.cjs": "module.exports = {};\n",

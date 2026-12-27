@@ -77,4 +77,4 @@ Curated semantic roles from [tokens.json](tokens.json). Business pages should pi
 | `--motion-normal` | 展开、切换、浮层出现等常规过渡时长；减少动效时为 0 |
 | `--layer-dialog` | 对话框层级 |
 
-[Complete generated reference / 完整生成参考](src/generated/tokens.md) · [Consumer entry / 使用者入口](../ui-web/README.md) · [English](../ui-web/README.en.md)
+[Complete generated reference / 完整生成参考](src/generated/tokens.md) · [Consumer entry / 使用者入口](../../clients/gui/packages/ui-web/README.md) · [English](../../clients/gui/packages/ui-web/README.en.md)

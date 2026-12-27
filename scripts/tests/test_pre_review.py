@@ -155,6 +155,15 @@ class PreReviewRoutingTests(unittest.TestCase):
         steps = pre_review.build_steps(ROOT, [])
         self.assertEqual([step["id"] for step in steps], ["public-hygiene"])
 
+    def test_shared_token_sources_and_generated_files_use_their_own_checks(self):
+        source = "packages/ui-tokens/src/theme.ts"
+        generated = "packages/ui-tokens/src/generated/palette.ts"
+        steps = pre_review.build_steps(ROOT, [source, generated], base="HEAD")
+        commands = {step["id"]: step["cmd"] for step in steps}
+        self.assertEqual(commands["ui-tokens-check"][-2:], ["@areal/ui-tokens", "check"])
+        self.assertEqual(commands["gui-vp-check"][-1], str(ROOT / source))
+        self.assertNotIn("--skip-visual", commands["nsh-smoke"])
+
     def test_gui_markdown_only_allows_unmatched_vp_patterns(self):
         steps = pre_review.build_steps(ROOT, ["clients/gui/AGENTS.md"])
         command = next(step["cmd"] for step in steps if step["id"] == "gui-vp-check")
@@ -256,7 +265,7 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertIsNotNone(expected_base)
         for path in (
             "clients/gui/renderer/src/Composer.tsx",
-            "clients/gui/packages/ui-tokens/src/theme.ts",
+            "packages/ui-tokens/src/theme.ts",
         ):
             with self.subTest(path=path):
                 steps = pre_review.build_steps(ROOT, [path], base="HEAD")
@@ -355,7 +364,7 @@ class PreReviewRoutingTests(unittest.TestCase):
         full = [["bash", "clients/nsh/scripts/smoke.sh"]]
         skip = [["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]]
         full_p = (
-            "design/tokens/focus.css clients/gui/packages/ui-tokens/scripts/nsh-export.mts "
+            "design/tokens/focus.css packages/ui-tokens/scripts/nsh-export.mts "
             "clients/gui/scripts/sync-nsh-tokens.mjs clients/nsh/shared/hostRpcError.ts "
             "clients/nsh/transports/unknown.ts clients/client-ts/src/unknown.ts "
             "clients/client-ts/src/task-center-filter/filter.ts "

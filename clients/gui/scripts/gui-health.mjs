@@ -123,7 +123,15 @@ function productionCjsCount(guiRoot, base) {
     : ["ls-files", "--cached", "--deduplicate"];
   const paths = execFileSync(
     "git",
-    [...args, "-z", "--", "clients/gui/app/src", "clients/gui/packages", "schemas"],
+    [
+      ...args,
+      "-z",
+      "--",
+      "clients/gui/app/src",
+      "clients/gui/packages",
+      "packages/ui-tokens",
+      "schemas",
+    ],
     { cwd, encoding: "utf8" },
   );
   return paths
@@ -145,6 +153,8 @@ export async function collectHealth({
   const paths = (
     await Promise.all(["app/src", "renderer/src", "packages"].map((dir) => filesAt(root, dir)))
   ).flat();
+  const tokenDir = "../../packages/ui-tokens/src";
+  if (existsSync(resolve(root, tokenDir))) paths.push(...(await filesAt(root, tokenDir)));
   const files = await Promise.all(
     paths.map(async (path) => {
       const source = await readFile(resolve(root, path), "utf8");
@@ -158,7 +168,14 @@ export async function collectHealth({
           );
         measured = formatted.code;
       }
-      return { path, source, lines: lines(measured) };
+      // 共享包保留原预算键，以便和迁移前的归档直接比较。
+      return {
+        path: path.startsWith(tokenDir + "/")
+          ? relative(resolve(root, "../.."), resolve(root, path)).replaceAll("\\", "/")
+          : path,
+        source,
+        lines: lines(measured),
+      };
     }),
   );
   const main = files.filter(
@@ -463,6 +480,8 @@ async function baseHealth(base, root, nativeSources) {
   const directory = await mkdtemp(join(tmpdir(), "areal-health-base-"));
   try {
     const paths = [gui, design];
+    if (execFileSyncResult(["ls-tree", "--name-only", base, "packages/ui-tokens"], gitRoot))
+      paths.push("packages/ui-tokens");
     const archive = execFileSync("git", ["archive", "--format=tar", base, "--", ...paths], {
       cwd: gitRoot,
       maxBuffer: 1 << 30,

@@ -23,7 +23,12 @@ try {
     vite: "npm:@voidzero-dev/vite-plus-core@1.5.1",
   };
   for (const name of ["ui-contracts", "ui-tokens", "ui-web"]) {
-    pnpm(join(gui, "packages", name), "pack", "--pack-destination", dir);
+    pnpm(
+      join(gui, name === "ui-tokens" ? "../../packages" : "packages", name),
+      "pack",
+      "--pack-destination",
+      dir,
+    );
     const pack = (await readdir(dir)).find(
       (file) => file.startsWith("areal-" + name + "-") && file.endsWith(".tgz"),
     );
