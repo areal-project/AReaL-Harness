@@ -1,3 +1,6 @@
+import {
+  composerReceipt, isConfirmedDefiniteRejection, recoverableSendId,
+} from "../../../../client-ts/src/composer-session/index.ts";
 import { Storage } from "nsh";
 import type {
   RemoteCommandResult,
@@ -76,7 +79,6 @@ type CompactPending = {
 const sideLocks = new Map<string, SidePending>();
 const compactLocks = new Map<string, CompactPending>();
 
-const REJECTED_RECEIPT = Symbol("composer.rejectedReceipt");
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
 
 function notifyKey(key: string, event: SubmissionEvent = { kind: "changed" }) {
@@ -100,76 +102,19 @@ export function scopeKey(host: ShellHostAdapter, p: Pick<Project, "projectId">, 
   if (!auth?.hostId || !auth.principal || !p.projectId) throw Error("Missing authority");
   return JSON.stringify([auth.hostId, auth.principal, p.projectId, threadId]);
 }
-function rejected(message: string) {
-  return Object.assign(Error(message), { submissionUnknown: false, [REJECTED_RECEIPT]: true });
-}
-function isConfirmedDefiniteRejection(error: unknown, commandId: string): boolean {
-  if (!error || typeof error !== "object") return false;
-  const obj = error as Record<PropertyKey, unknown>;
-  if (Object.hasOwn(obj, REJECTED_RECEIPT) && obj[REJECTED_RECEIPT] === true) return true;
-  if (Object.hasOwn(obj, "notDispatched") && obj.notDispatched === true) return true;
-  return (
-    Object.hasOwn(obj, "rpcError") &&
-    obj.rpcError === true &&
-    Object.hasOwn(obj, "submissionUnknown") &&
-    obj.submissionUnknown === false &&
-    Object.hasOwn(obj, "commandId") &&
-    obj.commandId === commandId
-  );
-}
 function settle(key: string, p: Pending, r: RemoteCommandResult) {
-  if (
-    locks.get(key) !== p ||
-    !isPlainObject(r) ||
-    !["commandId", "method", "submissionUnknown", "admissionState"].every((k) =>
-      Object.hasOwn(r, k),
-    ) ||
-    r.commandId !== p.commandId ||
-    r.method !== p.method ||
-    r.submissionUnknown !== false
-  )
-    return;
-  const rawTarget = ownProp(r, "target");
-  const target = rawTarget === undefined || rawTarget === null ? undefined : rawTarget;
-  if (target !== undefined && !isPlainObject(target)) return;
-
-  const targetProjectId = target ? ownProp(target, "projectId") : undefined;
-  if (targetProjectId !== undefined && targetProjectId !== p.projectId) return;
-
-  if (p.method === "session.send") {
-    if (!target || ownProp(target, "expectedConfigRevision") !== p.revision) return;
-  }
-  if (p.method === "session.create") {
-    if (!target || ownProp(target, "requestId") !== p.commandId) return;
-  }
-  if (p.threadId) {
-    if (!target || ownProp(target, "threadId") !== p.threadId) return;
-    const topThreadId = ownProp(r, "threadId");
-    if (topThreadId !== undefined && topThreadId !== p.threadId) return;
-  }
-  if (p.operation) {
-    if (
-      !target ||
-      ownProp(target, "operation") !== p.operation ||
-      ownProp(target, "expectedRevision") !== p.revision
-    )
-      return;
-  }
-  if (r.admissionState === "rejected") {
+  if (locks.get(key) !== p) return;
+  const result = composerReceipt(p, r);
+  if (!result) return;
+  if (result === "rejected") {
     locks.delete(key);
     notifyKey(key);
     const errObj = ownProp(r, "error");
     const errCode = isPlainObject(errObj) && typeof ownProp(errObj, "code") === "string"
       ? String(ownProp(errObj, "code"))
       : "Rejected";
-    throw rejected(errCode);
+    throw Object.assign(Error(errCode), { submissionUnknown: false });
   }
-  const createdThreadId = ownProp(r, "threadId");
-  if (
-    r.admissionState !== "accepted" ||
-    (p.method === "session.create" && (typeof createdThreadId !== "string" || !createdThreadId))
-  )
-    return;
   locks.delete(key);
   notifyKey(key, {
     kind: "accepted",
@@ -245,12 +190,14 @@ export class Submissions {
   }
   async check() {
     const p = locks.get(this.key);
-    if (!p || p.sending) return;
+    if (!p) return;
+    const commandId = recoverableSendId(p);
+    if (!commandId) return;
     if (scopeKey(this.host, this.project, p.threadId) !== this.key)
       throw Error("Authority changed");
     const r = (await this.host.readFrozenReceipt!(
       this.project.projectId,
-      p.commandId,
+      commandId,
     )) as RemoteCommandResult;
     return settle(this.key, p, r);
   }

@@ -1,3 +1,4 @@
+import * as outbox from "@areal/client-ts/composer-session";
 import { useSyncExternalStore } from "react";
 import type { ComposerDraftAttachment } from "../ComposerAttachments.js";
 import { attachmentDrafts } from "../composerDraftAttachments.js";
@@ -5,23 +6,10 @@ import { composerDraftStorage } from "../composerDraftStorage.js";
 import { UiMessageError } from "../i18n/uiMessage.js";
 import type { captureMessageContext } from "../ComposerSubmission.js";
 
-export type OutgoingDraft = {
-  id: string;
-  text: string;
-  files: ComposerDraftAttachment[];
-  steer: boolean;
-  /** 捕获 steer 意图时锁定的目标轮次；等待期间轮次切换时不得误引导后续新轮次。 */
-  expectedTurnId?: string;
-  /** 同一次连续输入中紧跟本地待起轮草稿的 steer 意图，仅允许绑定该首条草稿产出的轮次，绝不作为通配 steer。 */
-  steerTargetDraftId?: string;
-  context: ReturnType<typeof captureMessageContext>;
-  status: "waiting" | "active" | "queued" | "failed" | "unknown";
-  requestId?: string;
-  stopOnAcceptance?: boolean;
-  queueItemId?: string;
-  creationCommandId?: string;
-  reason?: string;
-};
+export type OutgoingDraft = outbox.OutgoingDraft<
+  ComposerDraftAttachment,
+  ReturnType<typeof captureMessageContext>
+>;
 
 // 仅存放本窗口尚未交给服务的输入。每个会话只有队首能登记持久请求身份。
 const rows = new Map<string, readonly OutgoingDraft[]>();
@@ -107,8 +95,7 @@ export function popWaitingDraftById(key: string, id: string): OutgoingDraft | un
 }
 export function takeDraft(key: string) {
   const items = read(key);
-  if (items.some((item) => item.status === "active" || item.status === "unknown")) return;
-  const next = items.find((item) => item.status === "waiting");
+  const next = outbox.nextDraft(items);
   if (!next) return;
   updateDraft(key, next.id, { status: "active" });
   return next;
@@ -131,19 +118,8 @@ export function updateDraft(
 }
 export function retryDraft(key: string, id: string) {
   const items = read(key);
-  const item = items.find((row) => row.id === id && row.status === "failed");
-  if (item)
-    write(key, [
-      ...items.filter((row) => row.id !== id),
-      {
-        ...item,
-        status: "waiting",
-        requestId: undefined,
-        stopOnAcceptance: undefined,
-        queueItemId: undefined,
-        reason: undefined,
-      },
-    ]);
+  const next = outbox.retryFailedDraft(items, id);
+  if (next) write(key, next);
 }
 
 // 建会失败/取消时，仅结算归属该次 creationCommandId 的依赖行，防止残留 waiting 串入下一次新建会话。
@@ -153,33 +129,13 @@ export function failDraftsForCreation(
   reason: string,
   options?: { waitingOnly?: boolean },
 ) {
-  const items = read(key);
-  const matchesStatus = (status: OutgoingDraft["status"]) =>
-    options?.waitingOnly ? status === "waiting" : status === "waiting" || status === "active";
-  const changed = items.some(
-    (item) => item.creationCommandId === creationCommandId && matchesStatus(item.status),
-  );
-  if (!changed) return;
-  write(
-    key,
-    items.map((item) =>
-      item.creationCommandId === creationCommandId && matchesStatus(item.status)
-        ? { ...item, status: "failed", reason }
-        : item,
-    ),
-  );
+  const next = outbox.failedCreationDrafts(read(key), creationCommandId, reason, options);
+  if (next) write(key, next);
 }
 
-// 配置失败时先冻结这一批，释放提交锁也不能让它们在旧权限下运行。
 export function failWaitingDrafts(key: string, reason: string) {
-  const items = read(key);
-  if (items.some((item) => item.status === "waiting"))
-    write(
-      key,
-      items.map((item) =>
-        item.status === "waiting" ? { ...item, status: "failed", reason } : item,
-      ),
-    );
+  const next = outbox.failedWaitingDrafts(read(key), reason);
+  if (next) write(key, next);
 }
 
 // 已移交的工作由本窗口持有。回到该会话时改用新视图的实时准入条件。
@@ -302,25 +258,11 @@ export function markPipelinedStop(key: string, creationCommandId: string, reques
   return composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify(records));
 }
 
-function persistedDraft(requestId: string, job: OutgoingDraft): PersistedDraftRecord {
-  return {
-    requestId,
-    id: job.id,
-    text: job.text,
-    steer: job.steer,
-    ...(job.stopOnAcceptance ? { stopOnAcceptance: true } : {}),
-    ...(job.expectedTurnId ? { expectedTurnId: job.expectedTurnId } : {}),
-    ...(job.steerTargetDraftId ? { steerTargetDraftId: job.steerTargetDraftId } : {}),
-    ...(job.creationCommandId ? { creationCommandId: job.creationCommandId } : {}),
-    context: job.context,
-  };
-}
-
 export function savePipelinedPendingDraft(key: string, requestId: string, job: OutgoingDraft) {
   const existing = listPipelinedPendingDrafts(key).filter(
     (item) => item.requestId !== requestId && item.id !== job.id,
   );
-  const record = persistedDraft(requestId, job);
+  const record = outbox.persistedDraft(requestId, job);
   if (
     !composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify([...existing, record]))
   )
@@ -363,24 +305,15 @@ export function transferPipelinedPendingDrafts(
 
 export function nextUnknownDraftRequestId(key: string): string | null {
   const items = read(key);
-  const inMemory = items.find((item) => item.status === "unknown" && item.requestId);
-  if (inMemory?.requestId) return inMemory.requestId;
-  // 仍在当前进程在途（status === "active"）的管线请求尚未成为 UNKNOWN；仅在刷新重载后无内存 active 记录时进入恢复。
-  const activeRequestIds = new Set(
-    items
-      .filter((item) => item.status === "active" && item.requestId)
-      .map((item) => item.requestId!),
-  );
-  const persisted = listPipelinedPendingDrafts(key).find(
-    (item) => !activeRequestIds.has(item.requestId),
-  );
-  return persisted?.requestId ?? null;
+  return outbox.nextUnknownRequest(items, listPipelinedPendingDrafts(key));
 }
 
 // 提交身份与待核对的内容分开保存，新输入永不复用这个键。文件沿用草稿的重新附加规则。
 export function savePendingDraft(key: string, requestId: string, job: OutgoingDraft) {
   const storageKey = key + ":pending-outbox";
-  if (!composerDraftStorage.setItem(storageKey, JSON.stringify(persistedDraft(requestId, job))))
+  if (
+    !composerDraftStorage.setItem(storageKey, JSON.stringify(outbox.persistedDraft(requestId, job)))
+  )
     throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
   attachmentDrafts.set(storageKey, job.files);
 }
@@ -391,31 +324,15 @@ export function markPendingDraftStopOnAcceptance(
   draftId?: string,
 ) {
   const items = read(key);
-  const matchesActive = (item: OutgoingDraft) =>
-    item.status === "active" &&
-    !item.steer &&
-    !item.stopOnAcceptance &&
-    (commandId
-      ? item.requestId === commandId || (!item.requestId && draftId === item.id)
-      : Boolean(draftId && item.id === draftId));
-  if (items.some(matchesActive)) {
-    write(
-      key,
-      items.map((item) => (matchesActive(item) ? { ...item, stopOnAcceptance: true } : item)),
-    );
-  }
+  const next = outbox.activeDraftStop(items, commandId, draftId);
+  if (next) write(key, next);
   if (!commandId) return;
   const storageKey = key + ":pending-outbox";
   const raw = composerDraftStorage.getItem(storageKey);
   if (raw) {
     try {
       const saved = JSON.parse(raw);
-      if (
-        isPersistedDraftRecord(saved) &&
-        saved.requestId === commandId &&
-        !saved.steer &&
-        !saved.stopOnAcceptance
-      ) {
+      if (isPersistedDraftRecord(saved) && outbox.pendingDraftStop(saved, commandId)) {
         composerDraftStorage.setItem(
           storageKey,
           JSON.stringify({ ...saved, stopOnAcceptance: true }),
@@ -426,9 +343,7 @@ export function markPendingDraftStopOnAcceptance(
     }
   }
   const records = listPipelinedPendingDrafts(key);
-  const target = records.find(
-    (row) => row.requestId === commandId && !row.steer && !row.stopOnAcceptance,
-  );
+  const target = records.find((row) => outbox.pendingDraftStop(row, commandId));
   if (target) {
     target.stopOnAcceptance = true;
     composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify(records));

@@ -10,3 +10,4 @@ export * from "./side-chat-session/side-chat-session.ts";
 export * from "./model-catalog/index.ts";
 export * from "./history-projection/index.ts";
 export * from "./model-selection/index.ts";
+export * from "./composer-session/index.ts";
