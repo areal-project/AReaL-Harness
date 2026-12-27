@@ -42,6 +42,19 @@ class PreReviewRoutingTests(unittest.TestCase):
             self.assertEqual(pre_review.main(["--files", "clients/gui/package.json", "--plan"]), 0)
             self.assertNotIn("scripts/check-changed.py", output.getvalue())
 
+    def test_host_soak_plan_is_json_and_scoped(self):
+        for path in (
+            "scripts/host-release-soak.mjs",
+            "scripts/tests/test_host_release_soak.mjs",
+            "README.md",
+        ):
+            plan = subprocess.check_output(
+                ["make", "--no-print-directory", "pre-review", f"ARGS=--plan --files {path}"],
+                cwd=ROOT,
+            )
+            ids = [step["id"] for step in json.loads(plan)["steps"]]
+            self.assertEqual(ids.count("host-release-soak-test"), int(path != "README.md"))
+
     def test_real_manifest_gate_is_scoped_and_propagates_failure(self):
         for path in (
             "clients/gui/package.json",

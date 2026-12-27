@@ -55,6 +55,7 @@ Side Chat parity 的 P4 使用真实 Shift/方向键与 Enter，读取选区矩�
 | `make verify-harness` | verify 后顺序运行 Runtime、完整 Harness、桌面 API 和 Workgroup smoke |
 | `make verify-native` | macOS 原生后端测试与 Harness 集成 smoke；通用回归由 `make verify` 覆盖 |
 | `make release-soak` | 搬迁打包产物与多代运行时的真实发版浸泡验收（`scripts/release-soak.mjs`） |
+| `make host-release-soak ARGS='--duration-sec 300 --cycles 2 --report /tmp/host-soak.json'` | 按需运行隔离的独立 Host 浸泡。默认两代，每代至少三轮聊天、Side 和调度查询，记录逐进程 RSS（KiB）与 FD、断线 UNKNOWN 和退出清理证据。 `--duration-ms 86400000` (24h), `--warmup 1 --rss-growth-mib 128 --fd-ceiling 128`. |
 | `make packaged-workgroup-smoke` | 源码、搬迁发行包与显式辅助程序覆盖的 Workgroup 验收（`scripts/suites/packaged-workgroup.suite.mjs`） |
 | `make workgroup-smoke` | 独立 Runtime 写入、组合验收、命令期限与失败后结算 |
 | `make git-auth-smoke` | 公开共享服务到真实 Runtime 的 Git 身份、SSH agent 签名、HTTPS push 与认证失败保护 |
