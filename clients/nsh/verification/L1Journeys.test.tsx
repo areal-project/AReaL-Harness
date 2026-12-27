@@ -49,6 +49,7 @@ export function journeys(cfg: Config) {
         };
         const ctl = async (name: string) => {
             await app.screenshot(cfg.wrapper + "/" + name + ".png");
+            if (name === "restart-host") await shown("workspace.offline");
             await app.waitUntil(() => Boolean(app.storage()["l1." + name]), { timeout: 12000 });
             return JSON.parse(app.storage()["l1." + name]);
         };
@@ -171,8 +172,10 @@ export function journeys(cfg: Config) {
             stage = "G5.popovers";
             await shown("composer.contextRing");
             for (const menu of ["model", "effort", "permission", "mode"]) {
+                const trigger = "id:composer." + menu + "Menu";
+                await app.waitUntil(() => app.enabled(trigger));
                 const f = frame("chat.list");
-                await press("composer." + menu + "Menu");
+                await app.press(trigger, { position: { x: 4, y: 10 } });
                 await shown("composer." + menu + "Popover");
                 const g = frame("chat.list");
                 emit({
@@ -182,6 +185,7 @@ export function journeys(cfg: Config) {
                     dy: g.y - f.y,
                     dh: g.height - f.height,
                 });
+                await app.screenshot(cfg.out + "/G5-" + menu + ".png");
                 await app.keyboard.press("Escape");
                 await gone("composer." + menu + "Popover");
             }
@@ -334,8 +338,9 @@ export function journeys(cfg: Config) {
             await shown("settings.session.ctrl.notice");
             stage = "J4.models";
             await press("settings.nav.models");
+            await app.waitUntil(() => app.texts().includes("fixture / fixture"));
             await press("settings.models.default.select");
-
+            await app.waitFor("text:fixture / fixture-alt");
             await app.press("text:fixture / fixture-alt");
             await press("settings.models.setDefault");
             await app.waitUntil(() => !app.enabled("id:settings.models.setDefault"));
@@ -401,7 +406,10 @@ export function journeys(cfg: Config) {
             stage = "J5.reconnect";
             await ctl("restart-host");
             await shown(cold);
-            await press(cold);
+            // 侧栏先到，默认线程的订阅随后才落地。在首个会话恢复前发起导航会与恢复争用。
+            const restored = (reply: string) => app.texts().includes("Reply " + reply);
+            await app.waitUntil(() => restored("followup") || restored("fast-retry"));
+            if (!restored("followup")) await press(cold);
             await text("Reply followup");
             await send("composer", "[post-restart] J5 alive");
             await text("Reply post-restart");
