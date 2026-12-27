@@ -239,6 +239,9 @@ impl Store {
                 && held.dev() == named.dev(),
             "invalid Core Store owner lock"
         );
+        // 锁身份确认后先核对顶层会话头。未来版本必须在创建派生目录或清理临时文件前拒绝，
+        // 损坏的独立会话仍交给启动容错路径隔离，目录内的非会话 JSON 不参与此检查。
+        preflight_session_headers(&root)?;
         std::fs::create_dir_all(root.join("blobs"))?;
         // 独占 Store 后才移除崩溃遗留的原子写临时文件，不能与旧 Core 的写入竞争。
         cleanup_temps(&root)?;
@@ -1178,6 +1181,80 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
     }
 }
 
+fn preflight_session_headers(root: &Path) -> Result<()> {
+    #[derive(Deserialize)]
+    struct VersionHeader {
+        version: u32,
+    }
+    #[derive(Deserialize)]
+    struct ConversationHeader {
+        kind: String,
+    }
+    #[derive(Deserialize)]
+    struct ThreadHeader {
+        #[serde(default)]
+        conversation: Option<ConversationHeader>,
+    }
+    #[derive(Deserialize)]
+    struct SessionHeader {
+        version: u32,
+        thread: ThreadHeader,
+    }
+
+    for entry in std::fs::read_dir(root)? {
+        let path = entry?.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+            continue;
+        }
+        let bytes = std::fs::read(&path)?;
+        let version = serde_json::from_slice::<VersionHeader>(&bytes).ok();
+        if version
+            .as_ref()
+            .is_some_and(|header| header.version > STATE_VERSION)
+        {
+            return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                "unsupported or inconsistent session: {}",
+                path.display()
+            ))));
+        }
+        match serde_json::from_slice::<SessionHeader>(&bytes) {
+            Ok(header) => {
+                if let Some(conversation) = header.thread.conversation
+                    && !matches!(conversation.kind.as_str(), "fork" | "side")
+                {
+                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                        "unsupported conversation kind '{}': {}",
+                        conversation.kind,
+                        path.display()
+                    ))));
+                }
+                if header.version > STATE_VERSION {
+                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                        "unsupported or inconsistent session: {}",
+                        path.display()
+                    ))));
+                }
+            }
+            Err(_) => {
+                // 保持 decode_raw_record 的已有隔离语义：只有能明确识别的未知会话角色才升级为
+                // 致命不兼容，其他损坏记录继续由 load_resilient/load_catalog 原样隔离。
+                if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    && let Some(kind) = raw
+                        .pointer("/thread/conversation/kind")
+                        .and_then(serde_json::Value::as_str)
+                    && !matches!(kind, "fork" | "side")
+                {
+                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                        "unsupported conversation kind '{kind}': {}",
+                        path.display()
+                    ))));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn encode(thread: &Thread) -> Result<Vec<u8>> {
     #[derive(Serialize)]
     struct BorrowedRecord<'a> {
@@ -1564,6 +1641,35 @@ mod tests {
         drop(owner);
         let _replacement = Store::open(directory.path()).unwrap();
         assert!(!pending.exists());
+    }
+
+    #[test]
+    fn future_session_header_is_rejected_before_cleanup() {
+        for (record, reason) in [
+            (
+                serde_json::json!({"version": STATE_VERSION + 1, "thread": false}),
+                "unsupported or inconsistent session",
+            ),
+            (
+                serde_json::json!({"version": STATE_VERSION, "thread": {"conversation": {"kind": "restricted"}}}),
+                "unsupported conversation kind",
+            ),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            let path = root.join(format!("{}.json", uuid::Uuid::new_v4()));
+            let bytes = serde_json::to_vec(&record).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let sentinel = root.join(".tmp-future-session");
+            std::fs::write(&sentinel, b"keep").unwrap();
+
+            let result = Store::open(root);
+            assert!(!root.join("blobs").exists());
+            assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let error = result.err().expect("unsupported header admitted");
+            assert!(error.is::<UnsupportedSessionVersion>() && error.to_string().contains(reason));
+        }
     }
 
     #[test]
