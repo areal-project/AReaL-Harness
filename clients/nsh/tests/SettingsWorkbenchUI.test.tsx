@@ -614,6 +614,36 @@ test("inspecting a stored key is read-only and clears on hide, window blur and p
   expect(app.count(modelId("dirtySwitchDialog"))).toBe(0);
 });
 
+for (const action of ["disable", "replace"]) {
+  for (const pending of [false, true]) {
+    test(action + " clears " + (pending ? "pending" : "visible") + " stored key preview", async () => {
+      const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+      await app.waitFor(modelId("editor.revealKey"));
+      await app.press("id:probe.enableNativeDesktop");
+      if (pending) await app.press("id:probe.armSlowReveal");
+      await app.press(modelId("editor.revealKey"));
+      if (pending) await app.waitUntil(() => app.texts().some(t => t.includes("slow=true")));
+      else await app.waitFor(modelId("keyPreview"));
+      if (action === "disable") await app.press(modelId("editor.enabled"));
+      else await app.type(modelId("editor.apiKey"), "replacement");
+      if (pending) {
+        // 点击回包按钮会触发输入框失焦，先确认输入时已取消显密。
+        if (action === "replace") expect(app.accessibility(modelId("editor.revealKey"))?.disabled).toBe(false);
+        await app.press("id:probe.resolveSlowReveal");
+        await app.waitUntil(() => app.texts().some(t => t.includes("slow=false")));
+      }
+      expect(app.count(modelId("keyPreview"))).toBe(0);
+      if (action === "disable") {
+        await app.press(modelId("editor.enabled"));
+        expect(app.count(modelId("keyPreview"))).toBe(0);
+      } else {
+        expect(app.value(modelId("editor.apiKey"))).toBe("replacement");
+        expect(app.count(modelId("dirtyBadge"))).toBe(1);
+      }
+    });
+  }
+}
+
 test("provider errors appear by the actions and a replacement key blocks stale probes", async () => {
   const app = await providerProbe();
   await app.waitFor(modelId("probe"));

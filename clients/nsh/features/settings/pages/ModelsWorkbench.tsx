@@ -445,6 +445,10 @@ function ProviderTemplatePickerDialog(props: {
   onClose: () => void;
 }) {
   const query = signal("");
+  const close = () => {
+    query.set("");
+    props.onClose();
+  };
 
   return (
     <View>
@@ -466,7 +470,7 @@ function ProviderTemplatePickerDialog(props: {
           <Dialog
             open={true}
             onOpenChange={(ev) => {
-              if (!ev.open) props.onClose();
+              if (!ev.open) close();
             }}
           >
             <DialogContent testID="settings.models.templatePicker">
@@ -500,7 +504,10 @@ function ProviderTemplatePickerDialog(props: {
                         size="md"
                         testID={`settings.models.template.${tpl.id}`}
                         accessibilityLabel={tpl.name}
-                        onPress={() => props.onPick(tpl)}
+                        onPress={() => {
+                          query.set("");
+                          props.onPick(tpl);
+                        }}
                         style={{
                           width: "100%",
                           justifyContent: "space-between",
@@ -544,7 +551,7 @@ function ProviderTemplatePickerDialog(props: {
               </ScrollArea>
 
               <DialogFooter>
-                <Button variant="ghost" size="sm" onPress={props.onClose}>
+                <Button variant="ghost" size="sm" onPress={close}>
                   {tr("Close")}
                 </Button>
               </DialogFooter>
@@ -1155,6 +1162,7 @@ export function ModelsPage(props: {
   };
 
   const load = async (recheck = false) => {
+    hidePreview();
     if (disposed || !props.ctx.host.workbenchRead) return;
     errorText.set("");
     editorError.set("");
@@ -1325,6 +1333,7 @@ export function ModelsPage(props: {
   };
 
   const saveCurrentProvider = async (operation: "save" | "saveAndApply") => {
+    hidePreview();
     const st = currentStatus();
     if (!editor || !st?.revision || !canFullCrud()) return;
     const auth = editor.authentication;
@@ -1478,6 +1487,7 @@ export function ModelsPage(props: {
       | { kind: "template"; tpl: WorkbenchProviderDefinition },
   ) => {
     if (editor?.dirty) {
+      hidePreview();
       stagedSwitchTarget = next;
       pendingSwitchTarget.set(next);
       return;
@@ -1661,7 +1671,10 @@ export function ModelsPage(props: {
                       size="xs"
                       testID="settings.models.resetStorage"
                       disabled={!canFullCrud() || isControllerLocked() || saving() || !st?.revision}
-                      onPress={() => confirmResetStorageOpen.set(true)}
+                      onPress={() => {
+                        hidePreview();
+                        confirmResetStorageOpen.set(true);
+                      }}
                     >
                       {tr("Reset storage…")}
                     </Button>
@@ -1833,7 +1846,10 @@ export function ModelsPage(props: {
               size="sm"
               testID="settings.models.addProvider"
               disabled={!canFullCrud() || isControllerLocked() || !currentStatus()}
-              onPress={() => templatePickerOpen.set(true)}
+              onPress={() => {
+                hidePreview();
+                templatePickerOpen.set(true);
+              }}
               style={{ width: "100%" }}
             >
               <Icon icon={Plus} size={13} class={iconClassFor(colorScheme(), "default")} />
@@ -2107,7 +2123,10 @@ export function ModelsPage(props: {
                                 checked={ed.draft.enabled !== false}
                                 disabled={!writable || locked}
                                 onChange={(e) => {
-                                  if (!e.checked) invalidateDiscovery();
+                                  if (!e.checked) {
+                                    hidePreview();
+                                    invalidateDiscovery();
+                                  }
                                   ed.draft.enabled = e.checked;
                                   bumpEditor();
                                 }}
@@ -2243,6 +2262,7 @@ export function ModelsPage(props: {
                                       }
                                       value={secretInput()}
                                       onChange={(e) => {
+                                        if (revealedKey() || revealingKey()) hidePreview();
                                         ed.credentialsChanged = e.value.length > 0;
                                         secretInput.set(e.value);
                                       }}
@@ -2277,7 +2297,7 @@ export function ModelsPage(props: {
                             </View>
                           </View>
 
-                          {revealedKey() ? (
+                          {!providerDisabled && revealedKey() ? (
                             <View style={{ padding: tokens.spacing.sm, backgroundColor: palette.surfaceElevated, borderRadius: tokens.radius.sm }}>
                               <Text testID="settings.models.keyPreview" style={{ color: palette.text, fontSize: tokens.typography.meta }}>
                                 {revealedKey()}
@@ -2421,7 +2441,8 @@ export function ModelsPage(props: {
                                         invalidateDiscovery();
                                         bumpEditor();
                                       } catch (error) {
-                                        errorText.set(errMsg(error));
+                                        errorText.set("");
+                                        editorError.set(errMsg(error));
                                       }
                                     }}
                                   >
@@ -2513,7 +2534,8 @@ export function ModelsPage(props: {
                               size="xs"
                               testID="settings.models.addModel"
                               disabled={fieldsDisabled}
-                              onPress={() =>
+                              onPress={() => {
+                                hidePreview();
                                 modelEditorTarget.set({
                                   model: {
                                     id: "",
@@ -2521,8 +2543,8 @@ export function ModelsPage(props: {
                                     capabilities: { tools: true, vision: false, reasoning: false },
                                     parameters: {},
                                   },
-                                })
-                              }
+                                });
+                              }}
                             >
                               <Icon icon={Plus} size={12} class={iconClassFor(scheme, "default")} />
                               {tr("Add Model")}
@@ -2620,9 +2642,10 @@ export function ModelsPage(props: {
                                         testID={`settings.models.modelEdit.${m.id}`}
                                         accessibilityLabel={tr("Edit model")}
                                         disabled={fieldsDisabled}
-                                        onPress={() =>
-                                          modelEditorTarget.set({ model: { ...m }, previousId: m.id })
-                                        }
+                                        onPress={() => {
+                                          hidePreview();
+                                          modelEditorTarget.set({ model: { ...m }, previousId: m.id });
+                                        }}
                                       >
                                         <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
                                       </Button>
@@ -2667,6 +2690,7 @@ export function ModelsPage(props: {
                                 testID="settings.models.deleteProvider"
                                 disabled={!writable || locked || saving()}
                                 onPress={() => {
+                                  hidePreview();
                                   stagedDeleteMode = "remove";
                                   confirmDeleteMode.set("remove");
                                 }}
@@ -2822,6 +2846,7 @@ export function ModelsPage(props: {
             <AlertDialogAction
               testID="settings.models.resetStorageConfirm"
               onPress={() => {
+                hidePreview();
                 const st = currentStatus();
                 confirmResetStorageOpen.set(false);
                 if (!st?.revision) return;
