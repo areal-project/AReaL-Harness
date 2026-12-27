@@ -3,13 +3,15 @@ use super::*;
 pub(super) use areal_local_service::retirement::verify_dead_socket;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 
-pub(super) fn check_socket(directory: &Path) -> Result<()> {
+pub(super) fn check_socket(directory: &Path) -> Result<Option<(u64, u64)>> {
     let path = storage::control_socket(directory)?;
     if exists(&path)? {
         storage::check_private_dir(path.parent().context("missing socket parent")?)?;
-        verify_dead_socket(&path, &path.symlink_metadata()?)?;
+        let meta = path.symlink_metadata()?;
+        verify_dead_socket(&path, &meta)?;
+        return Ok(Some((meta.dev(), meta.ino())));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn descriptor_digest(path: &Path) -> Result<String> {
@@ -24,23 +26,58 @@ fn dead(pid: u32) -> bool {
         && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-const RETIRED: &str = "abandoned-host.json";
+const V1: &str = "host.json";
+const AUTH: &str = "auth-binding.json";
+
+// 备份后逐项改名，允许上一次在两次改名之间中断。封存文件绝不参与在线发现。
+fn source(host: &Path, name: &str) -> Result<Option<PathBuf>> {
+    let path = host.join(name);
+    let retired = host.join(format!("abandoned-{name}"));
+    if exists(&retired)? {
+        ensure!(!exists(&path)?, "conflicting Host descriptors");
+        return Ok(Some(retired));
+    }
+    Ok(exists(&path)?.then_some(path))
+}
+
+fn original(home: &Path) -> Result<Option<(PathBuf, crate::HostIdentity)>> {
+    let host = home.join("host");
+    let v1 = source(&host, V1)?;
+    let auth = source(&host, AUTH)?;
+    let Some(descriptor) = v1.as_ref().or(auth.as_ref()) else {
+        return Ok(None);
+    };
+    let mut identity = v1
+        .as_ref()
+        .map(|path| storage::read::<crate::HostIdentity>(path))
+        .transpose()?;
+    if let Some(path) = &auth {
+        let binding: crate::auth_binding::Binding = storage::read(path)?;
+        // 已封存的锁为 0400，中断恢复仍需核验其原始身份。
+        let owner = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(home.join("host.lock"))?;
+        binding.check_owner(&owner)?;
+        if let Some(old) = &identity {
+            ensure!(
+                json!(old) == json!(binding.identity),
+                "conflicting Host generations"
+            );
+        }
+        identity = Some(binding.identity);
+    }
+    Ok(Some((
+        descriptor.clone(),
+        identity.context("missing Host identity")?,
+    )))
+}
 
 pub(super) fn candidate(home: &Path) -> Result<bool> {
     let host = home.join("host");
-    if exists(&host.join(RETIRED))? {
-        ensure!(
-            !exists(&host.join("host.json"))?,
-            "conflicting Host descriptors"
-        );
-        return Ok(true);
-    }
-    // 历史描述符只用于离线证据封存，绝不据此连接或发起停机。
-    if !exists(&host.join("host.json"))? {
-        return Ok(false);
-    }
-    let original: crate::HostIdentity = storage::read(&host.join("host.json"))?;
-    Ok(dead(original.pid))
+    Ok(original(home)?.is_some_and(|(path, id)| {
+        (path != host.join(V1) && path != host.join(AUTH)) || dead(id.pid)
+    }))
 }
 
 #[derive(PartialEq, serde::Serialize)]
@@ -57,17 +94,29 @@ pub(super) struct Abandoned {
     dispatches: Vec<Value>,
     descriptor: PathBuf,
     sha256: String,
+    evidence: std::collections::BTreeMap<PathBuf, String>,
+    #[serde(skip)]
+    socket: Option<(u64, u64)>,
 }
 
 // 仅由持有原 host.lock 和 lifecycle.lock 的切换入口调用，备份完成后再次核验。
 pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
     let host = home.join("host");
-    let path = host.join("host.json");
-    let retired = host.join(RETIRED);
-    let published = exists(&path)?;
-    ensure!(published != exists(&retired)?, "Host descriptor changed");
-    let descriptor = if published { &path } else { &retired };
-    let id: crate::HostIdentity = storage::read(descriptor)?;
+    let (descriptor, id) = original(home)?.context("missing Host descriptor")?;
+    let published = descriptor == host.join(V1) || descriptor == host.join(AUTH);
+    let mut evidence = std::collections::BTreeMap::new();
+    for path in [
+        host.join("service-run.json"),
+        host.join("stop.json"),
+        host.join("lifecycle.json"),
+        host.join("identity.json"),
+        host.join(AUTH),
+        host.join(V1),
+    ] {
+        if exists(&path)? {
+            evidence.insert(path.clone(), descriptor_digest(&path)?);
+        }
+    }
     let stable: String = storage::read(&host.join("identity.json"))?;
     let run: Value = storage::read(&host.join("service-run.json"))?;
     let stop: Value = storage::read(&host.join("stop.json"))?;
@@ -93,7 +142,7 @@ pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
         "unconfirmed abandoned Host"
     );
     lifecycle::verify_abandoned_stop(home, &id, &stop)?;
-    check_socket(&host)?;
+    let socket = check_socket(&host)?;
     let (state, reason, dispatches) = if home == default {
         ensure!(
             published
@@ -124,8 +173,10 @@ pub(super) fn verify(home: &Path, default: &Path) -> Result<Abandoned> {
         state,
         reason,
         dispatches,
-        descriptor: descriptor.clone(),
-        sha256: descriptor_digest(descriptor)?,
+        sha256: descriptor_digest(&descriptor)?,
+        descriptor,
+        evidence,
+        socket,
     })
 }
 
@@ -136,14 +187,20 @@ pub(super) fn retire(audit: &Abandoned, default: &Path) -> Result<()> {
         "abandoned Host changed during backup"
     );
     let host = home.join("host");
-    let path = host.join("host.json");
-    if home != default && exists(&path)? {
-        renameat_with(CWD, path, CWD, host.join(RETIRED), RenameFlags::NOREPLACE)?;
-        File::open(&host)?.sync_all()?;
-        ensure!(
-            descriptor_digest(&host.join(RETIRED))? == audit.sha256,
-            "Host descriptor changed"
-        );
+    if home != default {
+        for name in [AUTH, V1] {
+            let path = host.join(name);
+            let Some(digest) = audit.evidence.get(&path) else {
+                continue;
+            };
+            let retired = host.join(format!("abandoned-{name}"));
+            renameat_with(CWD, path, CWD, &retired, RenameFlags::NOREPLACE)?;
+            File::open(&host)?.sync_all()?;
+            ensure!(
+                descriptor_digest(&retired)? == *digest,
+                "Host descriptor changed"
+            );
+        }
     }
     Ok(())
 }

@@ -266,7 +266,11 @@ async fn abandoned(v1: bool, binding: bool) -> Result<()> {
     if !v1 {
         fs::remove_file(dir.join("host.json"))?;
     }
+    let mut locks = Locks::default();
+    locks.take(home.join("host.lock"), false)?;
+    locks.take(dir.join("lifecycle.lock"), false)?;
     let audit = offline::verify(&home, &roots.default)?;
+    let (snapshot, _) = archive::backup(&roots, std::slice::from_ref(&audit))?;
     let run = dir.join("service-run.json");
     let bytes = fs::read(&run)?;
     let mut changed = bytes.clone();
@@ -275,7 +279,15 @@ async fn abandoned(v1: bool, binding: bool) -> Result<()> {
     assert!(offline::retire(&audit, &roots.default).is_err());
     assert_eq!(dir.join("host.json").exists(), v1);
     assert_eq!(auth.exists(), binding);
+    let manifest = storage::read(&snapshot.join("manifest.json"))?;
+    assert_eq!(archived(&snapshot, &manifest, &run)?, bytes);
     storage::write_bytes(&run, &bytes)?;
+    std::fs::rename(&socket, dir.join("original.sock"))?;
+    drop(std::os::unix::net::UnixListener::bind(&socket)?);
+    assert!(offline::retire(&audit, &roots.default).is_err());
+    std::fs::remove_file(&socket)?;
+    std::fs::rename(dir.join("original.sock"), &socket)?;
+    drop(locks);
     let result = roots.retire().await?;
     let (backup, manifest) = inventory(&result)?;
     assert_eq!(manifest["abandonedHosts"][0]["requestId"], json!(request));
@@ -290,6 +302,7 @@ async fn abandoned(v1: bool, binding: bool) -> Result<()> {
     }
     if binding {
         assert!(!auth.exists());
+        assert!(offline::candidate(&home)?);
         assert_eq!(
             archived(&backup, &manifest, &auth)?,
             fs::read(dir.join("abandoned-auth-binding.json"))?

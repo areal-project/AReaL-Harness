@@ -183,6 +183,7 @@ impl Roots {
         ensure!(children(&self.short)? == homes, "Host inventory changed");
         locks.check()?;
         for audit in &abandoned {
+            locks.check()?;
             offline::retire(audit, &self.default)?;
         }
         // 原锁 inode 留在原处。旧二进制也必须以读写方式打开它，封存后不能再唤醒旧调度器。
