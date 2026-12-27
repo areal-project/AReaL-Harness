@@ -342,6 +342,7 @@ def push_test_command(package, nextest, args=(), pattern=None):
 
 
 FAST_CONTRACTS = {
+    "client-ts-unit",
     "gui-types",
     "gui-design-contracts",
     "gui-health",
@@ -597,6 +598,7 @@ def needs_push_bundle(plan):
 
 
 GUI_CHECKS = {
+    "client-ts-unit",
     "gui-check",
     "gui-types",
     "gui-health",
@@ -611,6 +613,7 @@ GUI_CHECKS = {
     "workbench-core-boundary",
 }
 GUI_ROOTS = (
+    "clients/client-ts/",
     "clients/gui/",
     "schemas/",
     "core/sdk-typescript/",
@@ -742,12 +745,12 @@ def check_input(name, path, crates):
             or path.startswith(RUST_ROOTS)
             or path.startswith(
                 (
+                    "clients/client-ts/",
                     "clients/gui/renderer/src/",
                     "clients/gui/app/src/",
                     "clients/gui/packages/client/src/node/",
                     "clients/gui/packages/workbench/node/",
-                    "clients/nsh/ui-kit/",
-                    "clients/nsh/features/",
+                    "clients/nsh/",
                 )
             )
         )

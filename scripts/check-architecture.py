@@ -85,13 +85,14 @@ def decode_escape(match):
     )
 
 
-def js_imports(source):
+def js_import_entries(source):
     tokens = list(js_tokens(source)) + [("", len(source))] * 3
     for i, (keyword, _) in enumerate(tokens):
         if keyword not in ("import", "export", "require") or tokens[i - 1][0] == ".":
             continue
         j = i + 1
         call = tokens[j][0] == "("
+        type_only = False
         if call:
             if keyword == "export" or tokens[j + 2][0] not in (",", ")"):
                 continue
@@ -101,17 +102,25 @@ def js_imports(source):
         elif keyword == "export" or not tokens[j][0].startswith(('"', "'")):
             # import [type] Default, { … } / * as ns；export [type] { … } / * [as ns]。
             if tokens[j][0] == "type" and tokens[j + 1][0] not in (",", "from"):
+                type_only = True
                 j += 1
+            has_default = False
             if keyword == "import" and re.fullmatch(r"[\w$]+", tokens[j][0]):
+                has_default = True
                 j += 1
                 if tokens[j][0] == ",":
                     j += 1
             if tokens[j][0] == "{":
                 j += 1
+                inner = []
                 while tokens[j][0] not in ("", "}", ";", "{"):
+                    inner.append(tokens[j][0])
                     j += 1
                 if tokens[j][0] != "}":
                     continue
+                if not type_only and not has_default and inner:
+                    parts = [p for p in " ".join(inner).split(",") if p.strip()]
+                    type_only = bool(parts) and all(p.strip().startswith("type ") for p in parts)
                 j += 1
             elif tokens[j][0] == "*":
                 j += 1
@@ -122,7 +131,16 @@ def js_imports(source):
             j += 1
         literal, offset = tokens[j]
         if len(literal) >= 2 and literal[0] in ('"', "'", "`") and literal[-1] == literal[0]:
-            yield source.count("\n", 0, offset) + 1, JS_ESCAPE.sub(decode_escape, literal[1:-1])
+            yield (
+                source.count("\n", 0, offset) + 1,
+                JS_ESCAPE.sub(decode_escape, literal[1:-1]),
+                type_only,
+            )
+
+
+def js_imports(source):
+    for line, specifier, _ in js_import_entries(source):
+        yield line, specifier
 
 
 RUST_USE = re.compile(r"\b(?:use\s+|extern\s+crate\s+)([\w\s:{},*]+);")
@@ -400,33 +418,144 @@ def lifecycle_violations(root):
                 yield violation(LIFECYCLE_RULE, path.relative_to(root), line=line, dependency=call)
 
 
+LOCAL_JS_EXTS = ("", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+def resolve_js_target(root_resolved, path, specifier):
+    if not specifier.startswith("."):
+        return None
+    target = (path.resolve().parent / specifier).resolve()
+    return target if target.is_relative_to(root_resolved) else None
+
+
+def resolve_local_js_file(root_resolved, path, specifier):
+    base = resolve_js_target(root_resolved, path, specifier)
+    if not base:
+        return None
+    for candidate in (
+        *(base.with_name(base.name + ext) for ext in LOCAL_JS_EXTS),
+        *(base / ("index" + ext) for ext in LOCAL_JS_EXTS[1:]),
+    ):
+        if candidate.is_file() and candidate.is_relative_to(root_resolved):
+            return candidate
+    return None
+
+
+def package_matches(specifier, packages):
+    return any(
+        specifier == pkg
+        or specifier.startswith(pkg + "/")
+        or (pkg in ("react", "electron", "nsh") and specifier.startswith(pkg + "-"))
+        or (pkg == "nsh" and specifier == "areal-nsh-native")
+        for pkg in packages
+    )
+
+
+def js_forbidden_globals(source, forbidden):
+    if not forbidden:
+        return
+    tokens = list(js_tokens(source)) + [("", len(source))]
+    for i, (token, pos) in enumerate(tokens[:-1]):
+        if token not in forbidden:
+            continue
+        prev = tokens[i - 1][0] if i > 0 else ""
+        prev2 = tokens[i - 2][0] if i > 1 else ""
+        if (
+            (prev == "." and prev2 != "globalThis")
+            or (tokens[i + 1][0] == ":" and prev in ("{", ",", ";"))
+            or prev in ("type", "interface", "class", "function", "import", "as")
+        ):
+            continue
+        yield source.count("\n", 0, pos) + 1, token
+
+
 def check_sources(root, rules):
+    root_resolved = root.resolve()
+
+    @cache
+    def read_text(path):
+        return path.read_text(errors="replace")
+
     @cache
     def read_js(path):
-        return list(js_imports(path.read_text(errors="replace")))
+        return list(js_import_entries(read_text(path)))
+
+    def js_rule_hits(rule, relative, path, forbidden_globals):
+        for line, specifier, type_only in read_js(path):
+            if rule.get("runtimeOnly") and type_only:
+                continue
+            target = resolve_js_target(root_resolved, path, specifier)
+            resolved = target.relative_to(root_resolved).as_posix() if target else None
+            if resolved and (
+                resolved in rule.get("allowedResolvedImports", {}).get(relative, ())
+                or resolved.startswith(tuple(rule.get("allowedResolvedImportPrefixes", ())))
+                or (
+                    type_only
+                    and resolved.startswith(
+                        tuple(rule.get("allowedTypeOnlyResolvedImportPrefixes", ()))
+                    )
+                )
+            ):
+                continue
+            cands = (specifier, resolved) if resolved else (specifier,)
+            if any(
+                p in c for c in cands for p in rule["forbiddenImportSubstrings"]
+            ) or package_matches(specifier, rule.get("forbiddenPackages", ())):
+                yield line, specifier.strip()
+        yield from js_forbidden_globals(read_text(path), forbidden_globals)
 
     violations = list(lifecycle_violations(root))
     for rule in rules:
         patterns = rule["forbiddenImportSubstrings"]
+        forbidden_globals = set(rule.get("forbiddenGlobals", ()))
+        owner_root = (root_resolved / rule["owner"]).resolve()
         for pattern in rule["appliesTo"]:
             for path in sorted(root.glob(pattern)):
                 if path.suffix not in JS_EXTENSIONS | {".rs"} or not path.is_file():
                     continue
-                relative = str(path.relative_to(root))
+                relative = path.relative_to(root).as_posix()
                 if relative in rule.get("excludedPaths", []) or relative.startswith(
                     tuple(rule.get("excludedPrefixes", []))
                 ):
                     continue
-                imports = (
-                    rust_imports(path.read_text(errors="replace"), patterns)
-                    if path.suffix == ".rs"
-                    else read_js(path)
-                )
-                for line, specifier in imports:
-                    if any(part in specifier for part in patterns):
-                        violations.append(
-                            violation(rule, relative, line=line, dependency=specifier.strip())
-                        )
+                if path.suffix == ".rs":
+                    for line, specifier in rust_imports(read_text(path), patterns):
+                        if any(part in specifier for part in patterns):
+                            violations.append(
+                                violation(rule, relative, line=line, dependency=specifier.strip())
+                            )
+                    continue
+                for line, dep in js_rule_hits(rule, relative, path, forbidden_globals):
+                    violations.append(violation(rule, relative, line=line, dependency=dep))
+                if not rule.get("checkTransitiveImports"):
+                    continue
+                # 追踪跨出 owner 目录的相对导入，阻断经外部模块间接引入的禁用依赖或全局对象。
+                visited = {path.resolve()}
+                queue = [
+                    (line, t)
+                    for line, spec, _ in read_js(path)
+                    if (t := resolve_local_js_file(root_resolved, path, spec))
+                ]
+                while queue:
+                    origin_line, target = queue.pop(0)
+                    if target in visited:
+                        continue
+                    visited.add(target)
+                    target_rel = target.relative_to(root_resolved).as_posix()
+                    if not target.is_relative_to(owner_root):
+                        for _, dep in js_rule_hits(rule, target_rel, target, forbidden_globals):
+                            violations.append(
+                                violation(
+                                    rule,
+                                    relative,
+                                    line=origin_line,
+                                    dependency=f"{target_rel} -> {dep}",
+                                )
+                            )
+                    for _, next_spec, _ in read_js(target):
+                        nxt = resolve_local_js_file(root_resolved, target, next_spec)
+                        if nxt and nxt not in visited:
+                            queue.append((origin_line, nxt))
     return violations
 
 

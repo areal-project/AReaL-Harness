@@ -1766,6 +1766,33 @@ class ChangedChecks(unittest.TestCase):
         )
         self.assertIn("test:composer", selected["deferred"])
 
+    def test_client_ts_only_diff_selects_fast_unit_gui_and_architecture_checks(self):
+        path = "clients/client-ts/src/index.ts"
+        plan = self.plan([path])
+        checks.add_push_tests(ROOT, plan)
+        for phase in ("commit", "contracts", "push"):
+            selected = {item["id"]: item for item in checks.select_checks(plan, phase, {})}
+            self.assertEqual(
+                selected["client-ts-unit"]["command"],
+                ["node", "--test", "clients/client-ts/src/**/*.test.ts"],
+            )
+        pushed = self.push([path])
+        self.assertTrue(
+            {"client-ts-unit", "architecture-boundary", "gui-types", "gui-check"} <= pushed.keys()
+        )
+        self.assertFalse(
+            {"rust-lint", "schema", "portable:bundle", "portable:renderer"} & pushed.keys()
+        )
+        self.assertFalse(any(name.startswith("push-test:") for name in pushed))
+        self.assertIn("clients/client-ts/", checks.GUI_ROOTS)
+        for check_id in ("client-ts-unit", "gui-types", "architecture-boundary"):
+            self.assertTrue(checks.check_input(check_id, path, None))
+        self.assertTrue(
+            checks.check_input(
+                "architecture-boundary", "clients/nsh/transports/localHostTransport.ts", None
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

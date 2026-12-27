@@ -282,3 +282,72 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("client-core-purity", "clients/client-core/Cargo.toml", "reqwest"),
             ],
         )
+
+    def test_client_ts_purity_rejects_forbidden_imports_globals_and_transitives(self):
+        self.write(
+            "clients/client-ts/src/pure.ts",
+            "// window react node:fs\nexport type T = { window: number };\nexport const f = (o: { window: string }) => `${o.window} react`;\n",
+        )
+        self.write(
+            "clients/shared-bad.ts",
+            'import { readFileSync } from "node:fs";\nexport const x = readFileSync;\n',
+        )
+        cases = [
+            ("clients/client-ts/src/a.ts", 'import { useState } from "react";', "react"),
+            ("clients/client-ts/src/b.ts", 'import fs from "node:fs";', "node:fs"),
+            ("clients/client-ts/src/c.ts", 'import { ipcRenderer } from "electron";', "electron"),
+            ("clients/client-ts/src/d.ts", 'import { expect } from "nsh/test";', "nsh/test"),
+            (
+                "clients/client-ts/src/e.ts",
+                'export { x } from "../../shared-bad";',
+                "clients/shared-bad.ts -> node:fs",
+            ),
+        ]
+        for path, source, _ in cases:
+            self.write(path, source)
+        self.write(
+            "clients/client-ts/src/g.ts",
+            'export const v = [window.location, localStorage.getItem("k"), globalThis.document];\n',
+        )
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        expected = [(p, "client-ts-purity", dep) for p, _, dep in cases] + [
+            ("clients/client-ts/src/g.ts", "client-ts-purity", name)
+            for name in ("window", "localStorage", "document")
+        ]
+        self.assertCountEqual([(r["path"], r["rule"], r["dependency"]) for r in rows], expected)
+
+    def test_nsh_relative_gui_runtime_imports_are_ratcheted(self):
+        self.write(
+            "clients/nsh/transports/localHostTransport.ts",
+            'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";\n'
+            'import { CLIENT_TS_LAYER } from "../../client-ts/src/index";\n',
+        )
+        self.write(
+            "clients/nsh/features/settings/controls/preferences.ts",
+            'import { DEFAULT_THEME_INPUTS } from "../../../../gui/packages/ui-tokens/src/generated/theme-defaults";\n'
+            'import type { JsonValue } from "../../../../gui/packages/client/generated/host-protocol";\n',
+        )
+        self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
+        self.write(
+            "clients/nsh/transports/new.ts",
+            'import { s } from "../../gui/packages/client/src/side-chat-session";',
+        )
+        self.write(
+            "clients/nsh/features/side/bad.ts",
+            'import { s } from "../../../gui/packages/client/src/side-chat-session";',
+        )
+        self.write(
+            "clients/nsh/transports/localHostTransport.ts",
+            'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";\n'
+            'import { extra } from "../../gui/packages/client/src/side-chat-session";\n',
+        )
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertCountEqual(
+            [(r["path"], r["rule"]) for r in rows],
+            [
+                ("clients/nsh/transports/new.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/localHostTransport.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/features/side/bad.ts", "nsh-feature-isolation"),
+                ("clients/nsh/features/side/bad.ts", "nsh-no-new-gui-runtime-imports"),
+            ],
+        )
