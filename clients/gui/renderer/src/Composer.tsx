@@ -424,11 +424,17 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           throw new UiMessageError({ id: "chat.submission.retained" });
         const preview = getPendingMessage(key);
         if (job) {
+          const stopRequested = Boolean(preview?.stopRequested);
           savePendingDraft(
             key,
             sendRequestId,
-            preview?.stopRequested ? { ...job, stopOnAcceptance: true } : job,
+            stopRequested ? { ...job, stopOnAcceptance: true } : job,
           );
+          updateDraft(key, job.id, {
+            status: "active",
+            requestId: sendRequestId,
+            ...(stopRequested ? { stopOnAcceptance: true } : {}),
+          });
         }
         persistComposerSend(key, sendRequestId);
         preDispatchPendingId = sendRequestId;

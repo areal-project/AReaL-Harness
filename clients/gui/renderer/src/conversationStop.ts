@@ -39,15 +39,6 @@ const ownerKey = (projectId: string, threadId: string) => `${projectId}:${thread
 const draftKeyFor = (projectId: string, threadId: string) =>
   `areal-gui:draft:${projectId}:${threadId}`;
 
-/** 恢复对账先于实时投影确认已受理轮次时登记目标，直至投影追平或轮次终止。 */
-export function rememberAcceptedTurn(projectId: string, threadId: string, turnId: string) {
-  if (!projectId || !threadId || !turnId) return;
-  const prefix = ownerKey(projectId, threadId);
-  if (recoveredAcceptedTurns.get(prefix) === turnId) return;
-  recoveredAcceptedTurns.set(prefix, turnId);
-  publishStops();
-}
-
 /** 统一投影实时运行轮次与回执/恢复先于投影到达的已受理轮次，确保停止锁、Esc 与清理共用同一目标。 */
 export function effectiveRunningTurn(projectId: string, thread?: Data): Data | undefined {
   if (!thread || thread.persistedHistory || thread.staleHistory) return undefined;
@@ -56,6 +47,8 @@ export function effectiveRunningTurn(projectId: string, thread?: Data): Data | u
   if (projected) return projected;
   if (!projectId || !thread.id) return undefined;
   const pending = getPendingMessage(draftKeyFor(projectId, thread.id));
+  // 当前已有新发起的未回执非引导发送时，未投影的旧恢复目标不得抢占本次发送的 Stop/Esc。
+  if (pending && !pending.accepted && !pending.steer) return undefined;
   if (
     pending?.accepted === true &&
     !pending.steer &&
@@ -245,7 +238,7 @@ export function stopConversationTurn(action: Action, project: Data, thread: Data
         return Promise.resolve();
       }
       const marked = requestPendingMessageStop(key);
-      markPendingDraftStopOnAcceptance(key, pending.commandId);
+      markPendingDraftStopOnAcceptance(key, pending.commandId, pending.draftId);
       if (marked) publishStops();
     }
     return Promise.resolve();

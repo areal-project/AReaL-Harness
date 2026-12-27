@@ -1,6 +1,6 @@
 import { UiMessageError } from "../i18n/uiMessage.js";
 import { composerUploadOwner } from "../ComposerUploadState.js";
-import { savePendingDraft, type OutgoingDraft } from "../composer/outbox.js";
+import { savePendingDraft, updateDraft, type OutgoingDraft } from "../composer/outbox.js";
 import { persistComposerSend } from "../ComposerSubmission.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
 import type { Data } from "../services.js";
@@ -14,7 +14,7 @@ import {
 } from "../resilience/safeStorage.js";
 import { clearComposerSkills } from "../ComposerSkills.js";
 import { clearComposerPlugins } from "../ComposerPlugins.js";
-import { acceptPendingMessage, getPendingMessage } from "../pendingMessage.js";
+import { acceptPendingMessage, getPendingMessage, setPendingMessage } from "../pendingMessage.js";
 import { stopSpecificTurn } from "../conversationStop.js";
 import { recordRendererError } from "../resilience/rendererErrorBuffer.js";
 
@@ -89,15 +89,22 @@ export async function sendFirstDraftTurn(
     captured: first?.context,
     requestId: firstSendRequestId,
     onSendStart: () => {
+      const preview = getPendingMessage(targetKey);
       if (first) {
-        const stopRequested = Boolean(
-          first.stopOnAcceptance || getPendingMessage(targetKey)?.stopRequested,
-        );
+        const stopRequested = Boolean(first.stopOnAcceptance || preview?.stopRequested);
         savePendingDraft(
           targetKey,
           firstSendRequestId,
           stopRequested ? { ...first, stopOnAcceptance: true } : first,
         );
+        updateDraft(targetKey, first.id, {
+          status: "active",
+          requestId: firstSendRequestId,
+          ...(stopRequested ? { stopOnAcceptance: true } : {}),
+        });
+      }
+      if (preview && !preview.accepted) {
+        setPendingMessage(targetKey, { ...preview, commandId: firstSendRequestId });
       }
       persistComposerSend(targetKey, firstSendRequestId);
       onDispatch(firstSendRequestId);

@@ -18,9 +18,12 @@ import {
   enqueueDraft,
   listPipelinedPendingDrafts,
   readRetainedPipelinedDraft,
+  savePendingDraft,
   savePipelinedPendingDraft,
   readOutbox,
 } from "./outbox.js";
+import { LazyBugReportDialog } from "../views/LazyWorkbenchSettings.js";
+import type { PlatformServices } from "../services.js";
 import { acceptSnapShot, pinSnapShot } from "../snapshots/drafts.js";
 import type { ComposerProps } from "./types.js";
 import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
@@ -4812,4 +4815,291 @@ test("R2 P1-1: receipt-bound Stop targets exact turn A, never substitutes B, per
     await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
     expect(stopCalls[0].turnId).toBe("turn-draft-1");
   }
+});
+
+test.each(["click", "escape"] as const)(
+  "R3 P1-1: unprojected recovered A without Stop never preempts %s Stop for a newer active send B",
+  async (trigger) => {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r3-p1a-${trigger}-${crypto.randomUUID()}`;
+    const threadId = `thread-r3-p1a-${trigger}-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveB!: (value: Data) => void;
+    let reqB = "";
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        reqB = String(params.requestId ?? "");
+        return await new Promise<Data>((resolve) => {
+          resolveB = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[], outcomes: Data = {}): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes,
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[], outcomes: Data = {}) => {
+      const project = makeProject(turns, outcomes);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      composerDraftStorage.removeItem(`${draftKey}:pending-outbox`);
+      localStorage.removeItem(`${draftKey}:pending`);
+      releaseSettledStops(
+        projectId,
+        {
+          id: threadId,
+          turns: [
+            { id: "turn-A-stale", status: "completed" },
+            { id: "turn-B-new", status: "interrupted" },
+          ],
+        },
+        {},
+      );
+      root.unmount();
+      host.remove();
+    });
+
+    // 1. 恢复一笔未请求过 Stop 的 send A（回执确认 accepted turn-A-stale），实时投影仍为空 []。
+    const reqA = `req-A-${crypto.randomUUID()}`;
+    localStorage.setItem(`${draftKey}:pending`, reqA);
+    savePendingDraft(draftKey, reqA, {
+      id: "draft-A",
+      text: "send A",
+      files: [],
+      steer: false,
+      status: "unknown",
+      requestId: reqA,
+      context: { skills: [], plugins: [], references: [], comments: [] },
+    });
+    renderView([], {
+      [reqA]: {
+        accepted: true,
+        threadId,
+        turnId: "turn-A-stale",
+        operation: {
+          method: "turn/start",
+          requestId: reqA,
+          target: { kind: "thread", threadId },
+        },
+      },
+    });
+    await vi.waitFor(() => expect(localStorage.getItem(`${draftKey}:pending`)).toBeNull());
+    expect(stopCalls).toHaveLength(0);
+
+    // 2. 仍保持实时投影为空 []，发送新消息 B 并扣住 B 的回执。
+    const inputEl = host.querySelector<HTMLElement>(".lexical-chat-input")!;
+    await userEvent.click(inputEl);
+    await userEvent.keyboard("send B{Enter}");
+    await vi.waitFor(() => expect(resolveB).toBeTypeOf("function"));
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+
+    // 3. 点击 Stop 或按 Esc：绝不得误停旧恢复目标 turn-A-stale，必须把停止意图记在 B 上。
+    if (trigger === "click") {
+      await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    } else {
+      key(inputEl, { key: "Escape" });
+    }
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+    expect(stopCalls).toHaveLength(0);
+    const savedB = JSON.parse(composerDraftStorage.getItem(`${draftKey}:pending-outbox`) ?? "{}");
+    expect(savedB.requestId).toBe(reqB);
+    expect(savedB.stopOnAcceptance).toBe(true);
+
+    // 4. B 回执到达后，仅中断 turn-B-new。
+    resolveB({ turnId: "turn-B-new", commandId: reqB });
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-B-new");
+  },
+);
+
+test("R3 P1-2: multi-tab Stop in sender A never mutates sender B's stored :pending-outbox record", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  const projectId = `proj-r3-p1b-${crypto.randomUUID()}`;
+  const threadId = `thread-r3-p1b-${crypto.randomUUID()}`;
+  const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+  let reqA = "";
+  const stopCalls: Data[] = [];
+  const action = vi.fn(async (name: string, params: Data) => {
+    if (name === "send") {
+      reqA = String(params.requestId ?? "");
+      return await new Promise<Data>(() => {});
+    }
+    if (name === "stop") stopCalls.push(params);
+    return {};
+  }) as unknown as Action;
+  const project: Data = {
+    id: projectId,
+    root: "/workspace",
+    pending: [],
+    profiles: [],
+    outcomes: {},
+    models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+    core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+    configurations: {
+      [threadId]: {
+        revision: 1,
+        model: { providerId: "test", modelId: "m1" },
+        parameters: {},
+        options: { permissionPreset: "autoReview" },
+        permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+      },
+    },
+    state: {
+      connected: true,
+      threads: {
+        [threadId]: { id: threadId, turns: [{ id: "t0", status: "completed", items: [] }] },
+      },
+      queues: { [threadId]: { revision: 1, items: [] } },
+      interactions: {},
+    },
+  };
+  onTestFinished(() => {
+    setPendingMessage(draftKey);
+    markSending(draftKey, false);
+    composerDraftStorage.removeItem(`${draftKey}:pending-outbox`);
+    localStorage.removeItem(`${draftKey}:pending`);
+    releaseSettledStops(projectId, { id: threadId, turns: [] }, {});
+    root.unmount();
+    host.remove();
+  });
+
+  flushSync(() =>
+    root.render(
+      <ApplicationIntlProvider>
+        <Composer
+          project={project}
+          thread={project.state.threads[threadId]}
+          action={action}
+          readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+          onPanel={vi.fn()}
+          onNew={vi.fn()}
+          executionBlocked={false}
+        />
+      </ApplicationIntlProvider>,
+    ),
+  );
+
+  // Tab A 派发 send A，随后同源 Tab B 派发 send B 并接管共享存储中的 :pending-outbox。
+  await userEvent.click(host.querySelector(".lexical-chat-input")!);
+  await userEvent.keyboard("from tab A{Enter}");
+  await vi.waitFor(() => expect(reqA).not.toBe(""));
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+  );
+
+  const reqB = `req-tab-B-${crypto.randomUUID()}`;
+  savePendingDraft(draftKey, reqB, {
+    id: "draft-tab-B",
+    text: "from tab B",
+    files: [],
+    steer: false,
+    status: "active",
+    requestId: reqB,
+    context: { skills: [], plugins: [], references: [], comments: [] },
+  });
+
+  // Tab A 在未收到回执前点击 Stop：只标记 A 自己的内存态，绝不得改写共享存储里属于 Tab B 的记录！
+  await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+  await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+
+  const storedAfterStop = JSON.parse(
+    composerDraftStorage.getItem(`${draftKey}:pending-outbox`) ?? "{}",
+  );
+  expect(storedAfterStop.requestId).toBe(reqB);
+  expect(storedAfterStop.stopOnAcceptance).toBeUndefined();
+  expect(stopCalls).toHaveLength(0);
+});
+
+test("R3 P2: LazyBugReportDialog defers initial mount and preserves unsaved draft across close and reopen", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const services = {
+    call: vi.fn(async () => ({ reports: [] })),
+    snapshot: vi.fn(async () => ({ projects: [] })),
+    subscribe: vi.fn(() => () => {}),
+  } as unknown as PlatformServices;
+  const renderDialog = (open: boolean) => {
+    flushSync(() =>
+      root.render(
+        <ApplicationIntlProvider>
+          <LazyBugReportDialog open={open} onClose={vi.fn()} services={services} />
+        </ApplicationIntlProvider>,
+      ),
+    );
+  };
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+
+  // 初始关闭时不挂载对话框内容（保持懒加载启动收益）。
+  renderDialog(false);
+  expect(document.querySelector("#bug-description")).toBeNull();
+
+  // 首次打开后输入未保存草稿。
+  renderDialog(true);
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLTextAreaElement>("#bug-description")).toBeTruthy(),
+  );
+  const textarea = document.querySelector<HTMLTextAreaElement>("#bug-description")!;
+  await userEvent.click(textarea);
+  await userEvent.type(textarea, "unsaved bug draft text");
+  expect(textarea.value).toBe("unsaved bug draft text");
+
+  // 关闭后再重新打开：未保存草稿必须完整保留。
+  renderDialog(false);
+  renderDialog(true);
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLTextAreaElement>("#bug-description")?.value).toBe(
+      "unsaved bug draft text",
+    ),
+  );
 });
