@@ -7,7 +7,8 @@ import {
   type RowView,
 } from "./projection";
 import { MarkdownDocument } from "areal-nsh-native";
-import type { ReadonlyListSource } from "nsh";
+import { signal, type ReadonlyListSource, type Signal } from "nsh";
+import { createStreamSmoother } from "./streamSmoother";
 import { TextView, type TextViewDocument } from "nsh/base";
 import {
   executionGroupSearchText,
@@ -77,6 +78,9 @@ function turnActivitySearchText(activity: ReturnType<typeof turnActivity>): stri
 
 export class Row {
   readonly key: string;
+  readonly renderKey: string;
+  readonly streaming?: ReturnType<typeof createStreamSmoother>;
+  private display?: Signal<TextViewDocument>;
   private parsed?: TextViewDocument;
   private parser?: MarkdownDocument;
   private cachedSearchable?: string;
@@ -91,14 +95,31 @@ export class Row {
     previous?: Row,
     readonly source?: TimelineItem,
     readonly turn?: TimelineTurn,
+    smooth = false,
+    renderKey?: string,
+    onStreamFrame?: () => void,
   ) {
     this.key = "chat.turn/" + encodeURIComponent(turnId) + "/" + encodeItemSegment(type, itemId);
+    this.renderKey = previous?.renderKey ?? renderKey ?? this.key;
     if (previous?.parser && text.startsWith(previous.text)) {
       this.parser = previous.parser;
-      this.parsed = this.parser.append(text.slice(previous.text.length));
+      const suffix = text.slice(previous.text.length);
+      if (smooth) {
+        const parser = this.parser;
+        const display = previous.display ?? signal(previous.document());
+        this.display = display;
+        this.streaming = previous.streaming ?? createStreamSmoother(
+          (part) => display.set(parser.append(part)), undefined, onStreamFrame,
+        );
+        this.streaming.push(suffix);
+      } else {
+        previous.streaming?.flush();
+        this.parsed = this.parser.append(suffix);
+      }
     }
   }
   document() {
+    if (this.display) return this.display();
     if (!this.parsed) {
       this.parser = new MarkdownDocument();
       this.parsed = this.parser.update(this.text);
@@ -112,6 +133,7 @@ export class Row {
       this.cachedSearchable = this.text;
       return this.cachedSearchable;
     }
+    this.streaming?.flush();
     const doc = this.document();
     try {
       const nativePlain = TextView.plainText(doc);
@@ -128,11 +150,23 @@ export class Row {
 }
 
 export class Rows implements ReadonlyListSource<Row> {
+  static renderKey(row: Row) { return row.renderKey; }
   readonly rows: Row[] = [];
   readonly index = new Map<string, number>();
   readonly generation: number;
-  constructor(snapshot: ReadingSnapshot, previous?: Rows) {
+  readonly threadId: string;
+  private readonly tail?: TimelineTurn;
+  streaming?: Row["streaming"];
+  newReply = false;
+  private serial = 0;
+  constructor(snapshot: ReadingSnapshot, previous?: Rows, smooth = false, onStreamFrame?: () => void) {
+    this.threadId = snapshot.threadId;
+    this.tail = snapshot.turns.at(-1);
+    this.serial = previous?.serial ?? 0;
     this.generation = snapshot.generation ?? 0;
+    const prior = previous?.generation === this.generation && previous.threadId === this.threadId
+      ? previous : undefined;
+    const live = prior?.tail;
     const append = (
       turn: TimelineTurn,
       itemId: string,
@@ -143,13 +177,16 @@ export class Rows implements ReadonlyListSource<Row> {
       attachTurn?: TimelineTurn,
     ) => {
       const text = view.text;
-      const old =
-        previous?.generation === this.generation
-          ? previous.rows[previous.index.get(key) ?? -1]
-          : undefined;
+      const message = type === "agentMessage" || type === "userMessage";
+      const old = prior?.at(prior.index.get(key) ?? -1) ??
+        (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
+      const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
+      if (reply && live && text && old?.text !== text) this.newReply = true;
+      const pace = smooth && reply && turn.status === "inProgress" && turn.items.at(-1) === source;
       this.index.set(key, this.rows.length);
       const reusable =
         old &&
+        old.rowKey === key &&
         old.text === text &&
         old.type === type &&
         (type === "agentMessage" ||
@@ -171,8 +208,12 @@ export class Rows implements ReadonlyListSource<Row> {
               old,
               source,
               attachTurn,
+              pace,
+              message && !old ? "message:" + this.serial++ : undefined,
+              onStreamFrame,
             ),
       );
+      if (pace) this.streaming = this.rows.at(-1)?.streaming;
     };
 
     for (const turn of snapshot.turns) {
@@ -326,7 +367,22 @@ export class Rows implements ReadonlyListSource<Row> {
         );
       }
     }
+    if (previous?.streaming !== this.streaming) previous?.streaming?.flush();
   }
+
+  // 临时 ID 必须已离开原槽位。跨轮 ID 还须有受理回执，不能凭相同文案合并重复发送。
+  private promoted(next: ReadingSnapshot, turn: TimelineTurn, source: TimelineItem, text: string) {
+    const live = this.tail;
+    if (live?.status !== "inProgress") return;
+    if (turn.id !== live.id && (next.receipt?.outcome !== "accepted" ||
+        next.receipt.turnId !== turn.id || next.turns.some(t => t.id === live.id))) return;
+    const item = live.items[turn.items.indexOf(source)];
+    if (item?.type !== source.type || turn.items.some(i => i.id === item.id && i !== source)) return;
+    const key = JSON.stringify([this.threadId, live.id, item.id]);
+    const old = this.at(this.index.get(key) ?? -1);
+    if (old && (source.type === "userMessage" ? text === old.text : text.startsWith(old.text))) return old;
+  }
+
   get length() {
     return this.rows.length;
   }
