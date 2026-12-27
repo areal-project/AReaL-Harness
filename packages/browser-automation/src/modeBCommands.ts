@@ -287,17 +287,19 @@ export class PageCommands {
           check();
           if (typing) {
             safe(typeof value === "string" && value.length <= 4096);
-            const { result } = await input.send("Runtime.callFunctionOn", {
+            const { result, exceptionDetails } = await input.send("Runtime.callFunctionOn", {
               objectId: object.objectId,
+              silent: true,
               functionDeclaration: edit.toString(),
               arguments: [{ value: operation }, { value }, { value: focused }],
               awaitPromise: true,
               returnByValue: true,
             });
-            return classifyTypeOutcome(result.value);
+            return classifyTypeOutcome(exceptionDetails ? undefined : result.value);
           }
-          const { result } = await input.send("Runtime.callFunctionOn", {
+          const { result, exceptionDetails } = await input.send("Runtime.callFunctionOn", {
             objectId: object.objectId,
+            silent: true,
             functionDeclaration: `function(op,value){
              if(!this.isConnected||this.matches(":disabled,[readonly]")||/password|secret|token|otp|one.time|credit.card|cc-|cvv/i.test([this.name,this.id,this.autocomplete,this.getAttribute("aria-label")].join(" ")))return false;
              if(op==="select"&&this instanceof HTMLSelectElement&&Array.isArray(value)){
@@ -311,7 +313,7 @@ export class PageCommands {
             arguments: [{ value: operation }, { value }],
             returnByValue: true,
           });
-          safe(result.value === true);
+          safe(!exceptionDetails && result.value === true);
         } finally {
           await input.send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {});
         }

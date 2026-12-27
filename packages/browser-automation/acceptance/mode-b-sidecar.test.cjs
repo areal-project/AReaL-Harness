@@ -865,6 +865,10 @@ test("popup ownership drains only descendants, once, even on cycles", () => {
   assert.deepEqual(graph.take("a"), ["c", "b"]);
   assert.deepEqual(graph.take("a"), []);
   assert.deepEqual(graph.take("x"), ["y"]);
+  graph.own("main", "popup");
+  graph.own("popup", "nested");
+  assert.deepEqual(graph.take("popup"), ["nested"]);
+  assert.deepEqual(graph.take("main"), ["nested"]);
 });
 
 test("popup cleanup retries failed closes, tolerates closed children and isolates sessions", async () => {
@@ -881,11 +885,17 @@ test("popup cleanup retries failed closes, tolerates closed children and isolate
     });
   const [a, b, c, x] = ["a", "b", "c", "x"].map(page);
   policy.manage(a);
+  policy.manage(a);
+  assert.equal(a.listenerCount("popup"), 1);
+  assert.equal(a.listenerCount("close"), 1);
   policy.manage(x);
   a.emit("popup", b);
   b.emit("popup", c);
   a.emit("popup", page("gone"));
   x.emit("popup", page("y"));
+  closed.length = 0;
+  await policy.closePopups(a);
+  assert.deepEqual(closed, ["c", "b"]);
   closed.length = 0;
   a.emit("close");
   assert.deepEqual(closed, ["c", "b"]);
@@ -895,15 +905,14 @@ scenario("type and fill verify the bound editable after page handlers", async (s
   const commands = new PageCommands(side);
   const run = async (html, method = "type", text = "abc") => {
     await page.setContent(html);
-    const { root } = await side.input.send("DOM.getDocument", { depth: 0 });
-    const { nodeId } = await side.input.send("DOM.querySelector", {
-      nodeId: root.nodeId,
-      selector: "#t",
+    const box = await page.locator("#t").boundingBox();
+    const { backendNodeId } = await side.input.send("DOM.getNodeForLocation", {
+      x: Math.floor(box.x + box.width / 2),
+      y: Math.floor(box.y + box.height / 2),
     });
-    const { node } = await side.input.send("DOM.describeNode", { nodeId });
     const action = await commands.bind(
       { method, ref: "t", ...(method === "type" ? { text } : { value: text }) },
-      { side, check() {}, resolve: () => node.backendNodeId, pageId: "p" },
+      { side, check() {}, resolve: () => backendNodeId, pageId: "p" },
     );
     return action.execute();
   };
@@ -926,6 +935,39 @@ scenario("type and fill verify the bound editable after page handlers", async (s
   assert.equal(await page.locator("#t").inputValue(), "abc");
   assert.equal((await run("<div contenteditable id=t>x</div>")).success, true);
   assert.equal(await page.locator("#t").innerText(), "xabc");
+  for (const html of [
+    "<input id=t value=x>",
+    "<textarea id=t>x</textarea>",
+    "<div id=t contenteditable>x</div>",
+  ]) {
+    const target = html.replace("id=t", 'id=t oninput="this.dataset.edit=event.inputType"');
+    assert.equal((await run(target, "fill", "")).success, true);
+    assert.equal(await page.locator("#t").evaluate((e) => e.value ?? e.textContent), "");
+    assert.match(await page.locator("#t").getAttribute("data-edit"), /^delete/);
+  }
+  const email = '<input id=t type=email placeholder="Verification email" value=a>';
+  for (const method of ["type", "fill"]) {
+    const receipt = await run(email, method, "b@c.de");
+    assert.match(receipt.contentItems[0].text, /length_verified/);
+    assert.equal(
+      await page.locator("#t").evaluate((e) => e.value.length),
+      method === "type" ? 7 : 6,
+    );
+  }
+  const otp = "<input id=t autocomplete=one-time-code value=111111 required pattern=222222>";
+  const replaced = await run(otp, "fill", "222222");
+  assert.match(replaced.contentItems[0].text, /length_verified/);
+  assert.equal(await page.locator("#t").evaluate((e) => e.selectionEnd), 6);
+  assert.equal(await page.locator("#t").evaluate((e) => e.validity.valid), true);
+  const blocked = await run(
+    otp.replace("id=t", 'id=t oninput="this.value=this.defaultValue"'),
+    "fill",
+    "222222",
+  );
+  assert.equal(blocked.structuredContent.reason, "type_unchanged");
+  assert.equal((await run("<input id=t type=password>", "fill", "")).success, true);
+  assert.equal((await run('<input id=t type=password oninput="this.blur()">')).success, true);
+  assert.equal((await run("<div id=t contenteditable></div>", "fill", " a  b ")).success, true);
 });
 
 scenario(
@@ -947,7 +989,10 @@ scenario(
         });
         assert(!probe.exceptionDetails);
       }
-      if (args[0] === "Runtime.callFunctionOn") observed.push(result);
+      if (args[0] === "Runtime.callFunctionOn") {
+        assert.equal(args[1].silent, true);
+        observed.push(result);
+      }
       return result;
     };
     for (const attrs of ["type=password", "autocomplete=one-time-code"]) {
@@ -971,6 +1016,20 @@ scenario(
       assert.match(receipt.contentItems[0].text, /length_verified/);
       assert(!JSON.stringify([observed, receipt]).includes("fixture"));
       assert.equal(await page.locator("input").evaluate((e) => e.selectionEnd), 26);
+      delete call.browserApproval;
+      call.arguments.parameters.command = {
+        method: "playwright",
+        action: {
+          name: "locator",
+          selector: "input",
+          operation: "fill",
+          value: "fixture".padEnd(26, "x"),
+        },
+      };
+      call.browserApproval = { plan: await dispatch("areal/browser/prepare") };
+      const filled = await dispatch("item/tool/call");
+      assert.match(filled.contentItems[0].text, /length_verified/);
+      assert(!JSON.stringify([call.browserApproval, observed, filled]).includes("fixture"));
     }
   },
 );

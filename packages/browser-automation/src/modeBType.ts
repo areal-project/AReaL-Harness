@@ -3,6 +3,7 @@ type Evidence = {
   after: number;
   expected: number;
   masked: boolean;
+  cleared?: boolean;
   matches?: boolean;
   unchanged?: boolean;
 };
@@ -11,8 +12,8 @@ export function classifyTypeOutcome(state?: Evidence) {
   if (!state) return "unavailable";
   const { before, after, expected, masked, matches, unchanged } = state;
   if (!masked && matches) return "matched";
+  if (masked && after === expected && (before !== after || state.cleared)) return "length_verified";
   if (masked ? before === after : unchanged) return "unchanged";
-  if (masked && after === expected) return "length_verified";
   return after < expected ? "partial" : "mismatch";
 }
 
@@ -32,13 +33,15 @@ export async function edit(
       ? field instanceof HTMLTextAreaElement ||
         /^(text|search|url|email|tel|password)$/.test(field.type)
       : this.isContentEditable);
+  const hints = () =>
+    ["id", "name", "autocomplete", "placeholder", "aria-label", "aria-labelledby"]
+      .map((key) => this.getAttribute(key))
+      .join(" ");
   const sensitive = () =>
     this.matches("input[type=password i]") ||
     getComputedStyle(this).getPropertyValue("-webkit-text-security") !== "none" ||
     /password|passcode|secret|token|otp|one.?time|verification|credit.?card|cc-|cvv|cvc|credential|authorization|api.?key/i.test(
-      ["id", "name", "autocomplete", "placeholder", "aria-label", "aria-labelledby"]
-        .map((key) => this.getAttribute(key))
-        .join(" "),
+      hints(),
     );
   if (!editable() || (focused && !this.matches(":focus"))) return;
   let masked = sensitive();
@@ -49,7 +52,12 @@ export async function edit(
   const length = () => {
     if (field) {
       // Chromium 的 input 没有 textLength，选区端点会被限制在实际长度。
-      if (field.selectionEnd === null) return;
+      if (field.selectionEnd === null) {
+        // email 不支持选区端点，仅在隔离世界取长度。
+        if (field.type === "email" && !/otp|one.?time|passcode/i.test(hints()))
+          return field.value.length;
+        return;
+      }
       field.setSelectionRange(0x7fffffff, 0x7fffffff);
       return field.selectionEnd;
     }
@@ -58,7 +66,13 @@ export async function edit(
     while (walker.nextNode()) count += (walker.currentNode as Text).length;
     return count;
   };
-  const read = () => (field ? field.value : this.innerText);
+  const read = () => {
+    if (field) return field.value;
+    // Chromium 删除最后一个字符后会留下占位换行。
+    if (this.childNodes.length === 1 && this.firstChild instanceof HTMLBRElement) return "";
+    // 纯文本节点的连续空格会被 innerText 折叠，富文本仍需保留渲染换行。
+    return (this.childElementCount ? this.innerText : this.textContent).replace(/\u00a0/g, " ");
+  };
   if (!field || field instanceof HTMLTextAreaElement) text = text.replace(/\r\n?/g, "\n");
   const append = op === "type";
   const prior = masked ? "" : read();
@@ -75,22 +89,37 @@ export async function edit(
     if (append) selection.collapseToEnd();
   }
   if (!active()) return;
-  document.execCommand("insertText", false, text);
+  let cleared = !append && before === 0;
+  if (!append && before > 0 && (!text || (masked && before === expected))) {
+    document.execCommand("delete");
+    if (text) {
+      // 等长替换只有在确认旧内容已清空后才能按长度验收。
+      await Promise.resolve();
+      if (!this.isConnected) return;
+      const after = length();
+      if (after === undefined) return;
+      if (after !== 0) return { before, after, expected, masked: true };
+      if (!active()) return;
+      cleared = true;
+    }
+  }
+  if (text) document.execCommand("insertText", false, text);
   if (field) this.dispatchEvent(new Event("change", { bubbles: true }));
   await Promise.resolve();
-  if (!active()) return;
+  if (!this.isConnected) return;
   if (masked || sensitive()) {
     const after = length();
-    if (after !== undefined) return { before, after, expected, masked: true };
+    if (after !== undefined) return { before, after, expected, masked: true, cleared };
     return;
   }
   const current = read();
+  const target = field ? text : text.replace(/\u00a0/g, " ");
   return {
     before,
     after: current.length,
     expected,
     masked: false,
-    matches: current === (append ? prior + text : text),
+    matches: current === (append ? prior + target : target),
     unchanged: current === prior,
   };
 }

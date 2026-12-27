@@ -22,14 +22,23 @@ export class TargetOwnershipGraph<T> {
     if (!this.children.has(parent)) this.children.set(parent, new Set());
     this.children.get(parent)!.add(child);
   }
-  take(root: T) {
+  descendants(root: T) {
     const seen = new Set([root]);
     for (const page of seen) {
       for (const child of this.children.get(page) ?? []) seen.add(child);
-      this.children.delete(page);
     }
-    for (const children of this.children.values()) children.delete(root);
     return [...seen].slice(1).reverse();
+  }
+  take(root: T) {
+    const pages = this.descendants(root);
+    // 中间弹窗已关闭时，未关闭的子窗仍由上层页面负责。
+    const children = this.children.get(root);
+    this.children.delete(root);
+    for (const [parent, siblings] of this.children) {
+      if (siblings.delete(root) && children)
+        for (const child of children) if (child !== parent) siblings.add(child);
+    }
+    return pages;
   }
 }
 
@@ -104,6 +113,7 @@ export class NetworkPolicy {
   }
   private readonly watched = new WeakSet<Page>();
   private watch(page: Page) {
+    if (this.watched.has(page)) return;
     this.watched.add(page);
     page.on("popup", (child) => {
       if (this.watched.has(child) || child.isClosed()) return;
@@ -114,11 +124,11 @@ export class NetworkPolicy {
     });
     page.once("close", () => {
       this.managed.delete(page);
-      void this.closePopups(page);
+      void bestEffort(this.ownership.take(page));
     });
   }
   closePopups(page?: Page) {
     const roots = page ? [page] : [...this.managed];
-    return bestEffort(roots.flatMap((root) => this.ownership.take(root)));
+    return bestEffort(roots.flatMap((root) => this.ownership.descendants(root)));
   }
 }
