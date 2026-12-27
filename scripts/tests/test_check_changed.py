@@ -1281,6 +1281,35 @@ class ChangedChecks(unittest.TestCase):
                     self.assertNotIn("push-check:rust-tests", selected)
                     self.assertFalse(any(n.startswith("push-test:") for n in selected))
 
+    def test_gui_push_verifies_local_core_and_mixed_inputs_always_build(self):
+        gui = "clients/gui/renderer/src/ConversationComposer.tsx"
+        selected = self.push([gui])
+        self.assertEqual(
+            selected["push-build:core"]["command"],
+            ["python3", "scripts/verification.py", "ensure-smoke-core"],
+        )
+        for script in ("test:queue", "test:model-selection-core"):
+            self.assertIn("push-build:core", selected["push-smoke:" + script]["dependsOn"])
+        for path in (
+            "core/host/src/server.rs",
+            "core/fixture.bin",
+            "runtime/other.sh",
+            "schemas/extra.yaml",
+            "Cargo.toml",
+            "Cargo.lock",
+            "clients/gui/native/src/lib.rs",
+            "clients/gui/packages/workbench/assets/file.json",
+        ):
+            with self.subTest(path=path):
+                mixed = self.push([gui, path])
+                self.assertEqual(mixed["push-build:core"]["command"], ["make", "build"])
+                self.assertIn("push-smoke:test:queue", mixed)
+        plan = self.plan([gui])
+        plan["safetyPaths"] = [gui, "core/removed.rs"]
+        checks.add_push_smokes(plan)
+        build = next(item for item in plan["items"] if item["id"] == "push-build:core")
+        self.assertEqual(build["command"], ["make", "build"])
+
     def test_push_focused_web_smokes_use_local_dependencies(self):
         for path, script in (
             ("renderer/src/ComposerQueue.tsx", "test:queue"),

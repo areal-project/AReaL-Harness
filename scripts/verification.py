@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
-from package import source_input_hash, private_shell_info
+from package import UNKNOWN_NOGIT_HASH, source_input_hash, private_shell_info
 from install import TARGETS, verify_bundle
 
 
@@ -171,6 +171,36 @@ def check_files(directory, receipt):
     for name, path in real_artifacts(directory):
         if digest(path) != receipt["files"].get(name):
             raise ValueError(f"artifact changed since build/deployment: {path}")
+
+
+def ensure_smoke_core(root):
+    directory = root / "target/debug"
+    expected = source_input_hash(root)
+
+    def verify():
+        receipt = json.loads((directory / RECEIPT).read_text())
+        if (
+            expected == UNKNOWN_NOGIT_HASH
+            or not isinstance(receipt, dict)
+            or receipt.get("inputHash") != expected
+            or not isinstance(receipt.get("files"), dict)
+        ):
+            raise ValueError("invalid or stale Core receipt")
+        check_files(directory, receipt)
+        # GUI 提交可以改变 HEAD。保留原构建身份，同时核对二进制内嵌的实际输入。
+        info = json.loads(
+            subprocess.check_output([str(directory / "areal"), "build-info"], timeout=15)
+        )
+        if not isinstance(info, dict) or info.get("inputHash") != expected:
+            raise ValueError("Core build-info differs from checkout inputs")
+
+    try:
+        verify()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        subprocess.check_call(["make", "build"], cwd=root)
+        verify()
+        return {"reused": False, "inputHash": expected}
+    return {"reused": True, "inputHash": expected}
 
 
 def deploy(args):
@@ -354,6 +384,7 @@ def main():
     parser.add_argument("--root", type=Path, default=ROOT)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("gui-inputs")
+    commands.add_parser("ensure-smoke-core")
     snapshot = commands.add_parser("snapshot-renderer")
     snapshot.add_argument("--source-dir", type=Path, required=True)
     snapshot.add_argument("--output-dir", type=Path, required=True)
@@ -372,6 +403,8 @@ def main():
     try:
         if args.command == "gui-inputs":
             result = {"inputHash": gui_inputs(args.root)}
+        elif args.command == "ensure-smoke-core":
+            result = ensure_smoke_core(args.root)
         elif args.command == "snapshot-renderer":
             result = snapshot_renderer(args)
         elif args.command == "record-core":

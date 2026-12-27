@@ -196,9 +196,20 @@ def add_push_smokes(plan):
         if not paths:
             continue
         if build not in items:
+            # 保留构建依赖，执行时才校验本地产物。重命名的旧路径也必须是纯 GUI 输入。
+            gui_only = (
+                plan.get("selectionMode") == "diff"
+                and not plan.get("selectionFallback")
+                and all(
+                    path.startswith("clients/gui/") and not is_source_input_path(path)
+                    for path in set(plan["paths"]).union(plan.get("safetyPaths", ()))
+                )
+            )
             items[build] = dict(
                 id=build,
-                command=["make", "build"],
+                command=["python3", "scripts/verification.py", "ensure-smoke-core"]
+                if gui_only
+                else ["make", "build"],
                 phase="push",
                 group="local",
                 dependsOn=[],
@@ -891,6 +902,7 @@ PUSH_SCRIPTS = (
     "scripts/ci-preflight.py",
     "scripts/check-journeys.py",
     "scripts/package.py",
+    "scripts/verification.py",
     "scripts/check-fault-isolation-gates.py",
 )
 PUSH_RECEIPT_TTL = 24 * 60 * 60

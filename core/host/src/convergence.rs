@@ -5,7 +5,6 @@ mod offline;
 use crate::{Client, ProjectRegistration, StopStrategy, lifecycle};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
-use fs2::FileExt;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -393,7 +392,7 @@ impl Locks {
             meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0,
             "unsafe lifecycle lock"
         );
-        file.try_lock_exclusive().context("lifecycle lock busy")?;
+        storage::try_lock_exclusive_handoff(&file).context("lifecycle lock busy")?;
         storage::check_lock_identity(&file, &path)?;
         self.0.push((path, file));
         Ok(self.0.len() - 1)

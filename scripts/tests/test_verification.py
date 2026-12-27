@@ -96,6 +96,61 @@ class VerificationTests(unittest.TestCase):
             },
         )
 
+    def test_smoke_core_reuses_only_verified_artifacts_across_gui_commits(self):
+        gui = self.root / "clients/gui/renderer/input.ts"
+        gui.write_text("new GUI")
+        subprocess.run(["git", "add", str(gui)], cwd=self.root, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=f@example.invalid",
+                "commit",
+                "-qm",
+                "GUI",
+            ],
+            cwd=self.root,
+            check=True,
+        )
+        self.assertTrue(self.cli("ensure-smoke-core")["reused"])
+        runtime = self.source / "areal-runtime"
+        runtime.write_text("replaced")
+        with patch.object(verification.subprocess, "check_call") as build:
+            with self.assertRaisesRegex(ValueError, "artifact changed"):
+                verification.ensure_smoke_core(self.root)
+            build.assert_called_once_with(["make", "build"], cwd=self.root)
+
+    def test_smoke_core_rebuilds_on_missing_stale_or_inconsistent_identity(self):
+        receipt = self.source / verification.RECEIPT
+        original = receipt.read_bytes()
+        binary = self.source / "areal"
+        contents = binary.read_bytes()
+        for reason in ("missing", "malformed", "stale", "embedded"):
+            with self.subTest(reason=reason):
+                if reason == "missing":
+                    receipt.unlink()
+                elif reason == "malformed":
+                    receipt.write_text("[]")
+                elif reason == "stale":
+                    receipt.write_text(json.dumps({**json.loads(original), "inputHash": "stale"}))
+                else:
+                    binary.write_text("#!/bin/sh\necho '{}'\n")
+                    verification.write_json(
+                        receipt, verification.build_receipt(self.root, self.source)
+                    )
+
+                def rebuild(*args, **kwargs):
+                    binary.write_bytes(contents)
+                    receipt.write_bytes(original)
+
+                with patch.object(
+                    verification.subprocess, "check_call", side_effect=rebuild
+                ) as build:
+                    self.assertFalse(verification.ensure_smoke_core(self.root)["reused"])
+                    build.assert_called_once_with(["make", "build"], cwd=self.root)
+
     def test_record_rejects_nonexecutable_artifact_and_preserves_previous_receipt(self):
         previous = (self.source / verification.RECEIPT).read_bytes()
         binary = self.source / "areal"
