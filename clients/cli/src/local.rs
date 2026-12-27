@@ -43,6 +43,28 @@ fn token(path: &std::path::Path) -> Result<String> {
         .context("missing launcher identity")?
         .into())
 }
+fn builtin_profile(
+    instructions: &str,
+    skills: &[Value],
+    read_only: bool,
+    allow_write: bool,
+) -> Value {
+    let connection = allow_write && !read_only;
+    // 权限属于不可变的 Profile 版本。旧会话仍可引用原先的默认版本。
+    let mut digest = Sha256::new();
+    digest.update(format!("{instructions}{skills:?}"));
+    if connection {
+        digest.update(b":connection");
+    } else if read_only {
+        digest.update(b":plan");
+    }
+    json!({
+        "id":"claude-cli", "revision":format!("{:x}", digest.finalize()),
+        "displayName":"Claude CLI client", "instructions":instructions, "skills":skills,
+        "readOnly":read_only, "allowThreadProcesses":false, "allowConnectionProcesses":connection,
+    })
+}
+
 impl Local {
     pub async fn start(args: &Cli) -> Result<Self> {
         if let Some(endpoint) = &args.endpoint {
@@ -167,7 +189,12 @@ impl Local {
             String::new()
         };
         let read_only = args.permission_mode == "plan";
-        let profile = json!({"id":"claude-cli","revision":format!("{:x}",Sha256::digest(format!("{instructions}{skill_refs:?}").as_bytes())),"displayName":"Claude CLI client","instructions":instructions,"skills":skill_refs,"readOnly":read_only,"allowThreadProcesses":false});
+        let profile = builtin_profile(
+            &instructions,
+            &skill_refs,
+            read_only,
+            args.allow_write && args.agent.is_none(),
+        );
         deployment["profiles"]
             .as_array_mut()
             .context("deployment profiles must be an array")?
@@ -430,5 +457,18 @@ impl Local {
             }
         }
         Ok(())
+    }
+}
+
+#[test]
+fn cli_profile_versions_separate_window_process_authority() {
+    let ordinary = builtin_profile("", &[], false, false);
+    let writable = builtin_profile("", &[], false, true);
+    let plan = builtin_profile("", &[], true, true);
+    assert_eq!(writable["allowConnectionProcesses"], true);
+    assert_eq!(writable["allowThreadProcesses"], false);
+    for denied in [ordinary, plan] {
+        assert_eq!(denied["allowConnectionProcesses"], false);
+        assert_ne!(denied["revision"], writable["revision"]);
     }
 }

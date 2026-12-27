@@ -212,6 +212,8 @@ areal-harness service restart --workspace /absolute/path/to/project --json
 
 断线后先重连并检查服务端快照，不要自动重发未确认的提交。若重启后工具结果为 UNKNOWN，检查实际文件和进程，再按 [Core API](../api/core.md) 记录核查；这不会重放工具。共享服务、旧数据迁移和停止命令的详细行为见[本地服务契约](../api/local-service.md)。
 
+用内置 CLI Profile 新建本地 `exec --allow-write` 会话后，可以在桌面客户端打开该会话的交互式终端。终端随窗口连接回收，不能作为线程后台服务运行。`--permission-mode plan` 和未指定 `--allow-write` 的会话保持关闭。显式选择的 Profile 按自身授权执行，恢复旧会话不会自动增加此权限。
+
 ## 6. 常用任务与故障排查
 
 ### 常用任务

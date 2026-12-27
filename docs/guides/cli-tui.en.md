@@ -212,6 +212,8 @@ areal-harness service restart --workspace /absolute/path/to/project --json
 
 After a disconnect, reconnect and inspect the server snapshot before acting; do not automatically resend an unconfirmed submission. If a tool result is UNKNOWN after restart, inspect the actual files and processes and record the inspection as described in the [Core API](../api/core.en.md); this does not replay the tool. See the [local service contract](../api/local-service.en.md) for shared services, old data migration, and stop behavior.
 
+New local `exec --allow-write` sessions using the built-in CLI Profile support interactive terminals in the desktop client. Terminals belong to the window connection and cannot run as background thread services. Plan mode and sessions created without `--allow-write` keep this capability disabled. Explicit Profiles retain their own permissions. Resuming an older session does not grant this capability.
+
 ## 6. Common tasks and troubleshooting
 
 ### Common tasks

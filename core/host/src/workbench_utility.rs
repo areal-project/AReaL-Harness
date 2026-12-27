@@ -10,11 +10,16 @@ fn document(params: &Value) -> Result<&str> {
     ensure!(text.len() <= 1024 * 1024, "LIMIT_EXCEEDED");
     Ok(text)
 }
-fn extensions(text: &[u8]) -> Result<()> {
+pub(super) fn extensions(text: &[u8]) -> Result<Value> {
     ensure!(text.len() <= 1024 * 1024, "LIMIT_EXCEEDED");
     let value: areal_engine::tools::ToolExtensions =
         serde_json::from_slice(text).context("invalid tool extensions JSON")?;
-    value.validate()
+    let document: Value = serde_json::from_slice(text)?;
+    // 空文档只选择 Core 内建默认值。在 Host 再构建一次工具注册表会常驻整套元模式校验器。
+    if !document.as_object().is_some_and(|fields| fields.is_empty()) {
+        value.validate()?;
+    }
+    Ok(document)
 }
 pub(super) fn inputs(options: &Value) -> Result<ConfigInputs> {
     let user_home = options["userHome"]
@@ -359,4 +364,15 @@ async fn feedback_inner(
         areal_trajectory::feedback::Transport { client, headers },
     )
     .await
+}
+
+#[test]
+fn empty_extensions_use_valid_core_defaults_and_nonempty_documents_are_checked() {
+    areal_engine::tools::ToolExtensions::default()
+        .validate()
+        .unwrap();
+    assert_eq!(extensions(b" { } ").unwrap(), json!({}));
+    assert!(extensions(br#"{"policy":{"parallelReadCalls":0}}"#).is_err());
+    assert!(extensions(br#"{"hooks":[],"hooks":[]}"#).is_err());
+    assert!(extensions(br#"{"unknown":true}"#).is_err());
 }
