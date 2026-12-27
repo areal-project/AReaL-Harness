@@ -1,3 +1,8 @@
+import {
+  matchesTaskSearchQuery,
+  matchesTaskStatusFilter,
+  type TaskStatusFilter,
+} from "@areal/client-ts/task-center-filter";
 import { projectLabels } from "../projectLabels.js";
 import {
   Button,
@@ -35,7 +40,7 @@ import { ListFilter, Plus, Search, X } from "lucide-react";
 import { useTaskReadOnly } from "../PlatformReadContext.js";
 import { ScheduleTemplates, type CreationViewState } from "./ScheduleCreationView.js";
 
-type StatusFilter = "all" | "enabled" | "paused";
+type StatusFilter = TaskStatusFilter;
 
 export function TaskList({
   hidden = false,
@@ -158,18 +163,17 @@ export function TaskList({
   };
 
   const visibleRows = scheduledRows.filter((row) => {
-    const isFinished = row.cancelled || finished(row);
-    if (statusFilter === "enabled" && (row.paused || isFinished)) return false;
-    if (statusFilter === "paused" && (!row.paused || isFinished)) return false;
+    if (!matchesTaskStatusFilter(row, statusFilter)) return false;
     if (!query) return true;
     const owner = projects.find((project) => project.id === row.projectId);
     const scopeName =
       row.scopeKind === "global_internal"
         ? t("operations.schedules.globalShort")
         : ((owner && !owner.projectless ? labels.get(owner.id) : owner?.name) ?? "");
-    const text =
-      `${row.title ?? ""} ${row.objectivePreview ?? row.objective ?? ""} ${scopeName} ${describeSchedule(row, t)}`.toLowerCase();
-    return text.includes(query);
+    return matchesTaskSearchQuery(
+      [row.title, row.objectivePreview ?? row.objective, scopeName, describeSchedule(row, t)],
+      query,
+    );
   });
 
   const incompleteRead = projects.some(({ id }) => {

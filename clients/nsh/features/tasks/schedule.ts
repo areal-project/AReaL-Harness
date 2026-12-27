@@ -1,3 +1,4 @@
+import { isTaskModelAvailable } from "../../../client-ts/src/task-center-filter/index.ts";
 import type {
   LocalDesktopProjectlessResult,
   WorkbenchManageInputModelRef,
@@ -114,19 +115,13 @@ export async function taskModels(
     throw Error("Host changed");
   const models: TaskModelOption[] = [];
   for (const row of full?.models ?? catalog.models) {
-    if (
-      !Object.hasOwn(row, "providerId") ||
-      !row.providerId ||
-      !Object.hasOwn(row, "modelId") ||
-      !row.modelId ||
-      row.unavailableReason ||
-      row.availability === "unavailable"
-    )
-      continue;
-    const source = catalog.models.find(
-      (m) => m.providerId === row.providerId && m.modelId === row.modelId,
-    );
-    if ((row.available ?? source?.available) !== true || source?.unavailableReason) continue;
+    const source =
+      Object.hasOwn(row, "providerId") && Object.hasOwn(row, "modelId")
+        ? catalog.models.find(
+            (m) => m.providerId === row.providerId && m.modelId === row.modelId,
+          )
+        : undefined;
+    if (!isTaskModelAvailable(row, source)) continue;
     models.push({
       providerId: row.providerId,
       modelId: row.modelId,
