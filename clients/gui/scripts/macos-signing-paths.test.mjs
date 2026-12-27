@@ -621,66 +621,86 @@ test("slim distribution fails closed without signed media and forbids a bundled 
 });
 
 test("idempotent stapler and startup preflight enforce fast-fail invariants", async (t) => {
-  const { stapleIfNeeded, runStartupPreflight } = await import("./notarize-macos.mjs");
+  const { stapleIfNeeded: st, runStartupPreflight: pf } = await import("./notarize-macos.mjs");
   const { createHash } = await import("node:crypto");
-  const mk = (list, fn) => (b, a) => ({ status: fn(list.push([b, ...a])) });
-  for (const target of ["/tmp/Fixture.app", "/tmp/Fixture.dmg"]) {
-    const skipped = [];
-    const logs = [];
-    const calls = [];
-    const r1 = stapleIfNeeded(
-      target,
-      mk(skipped, () => 0),
+  const mk = (l, fn) => (b, a) => ({ status: fn(l.push([b, ...a])) });
+  for (const tgt of ["/tmp/Fixture.app", "/tmp/Fixture.dmg"]) {
+    const [skip, logs, calls, sigs] = [[], [], [], []];
+    const r1 = st(
+      tgt,
+      mk(skip, () => 0),
       (m) => logs.push(m),
     );
     assert.deepEqual(r1, { stapled: false, skipped: true });
-    assert.deepEqual(skipped, [["/usr/bin/xcrun", "stapler", "validate", target]]);
+    assert.deepEqual(skip, [["/usr/bin/xcrun", "stapler", "validate", tgt]]);
     assert.ok(logs.some((l) => l.includes("already stapled, skipping re-staple")));
-    const r2 = stapleIfNeeded(
-      target,
-      mk(calls, (n) => (n === 1 ? 65 : 0)),
-      () => {},
+    assert.deepEqual(
+      st(
+        tgt,
+        mk(calls, (n) => (n === 1 ? 65 : 0)),
+        () => {},
+      ),
+      { stapled: true, skipped: false },
     );
-    assert.deepEqual(r2, { stapled: true, skipped: false });
     assert.deepEqual(
       calls.map((c) => c[2]),
       ["validate", "staple", "validate"],
     );
+    const onSig = (_, a) => (sigs.push(a[1]), { status: null, signal: "SIGTERM" });
+    assert.throws(() => st(tgt, onSig), /signal/i);
+    assert.deepEqual(sigs, ["validate"]);
+    assert.throws(() => st(tgt, () => ({ status: null, error: new Error("spawn") })), /spawn/);
   }
   const root = await mkdtemp(join(tmpdir(), "areal-preflight-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const id = "A".repeat(40);
   const okExec = (b) =>
-    b.endsWith("/security") ? `${id} "Developer ID Application: Fix (AAAAAAAAAA)"` : "{}";
+    b.endsWith("/security") ? `${id} "Developer ID Application: X (AAAAAAAAAA)"` : "{}";
   const base = { signing: "developer-id", identity: id, listProcesses: () => [], exec: okExec };
-  const procs = () => [{ pid: 99991, comm: "/tmp/gone/bin/areal" }];
-  await assert.rejects(
-    runStartupPreflight({ ...base, env: {}, listProcesses: procs, pathExists: () => false }),
+  const badP = () => [{ pid: 99991, comm: "/tmp/gone/bin/areal" }];
+  const rej = assert.rejects;
+  await rej(
+    pf({ ...base, env: {}, listProcesses: badP, pathExists: () => false }),
     /99991.*parentExists=false.*kill 99991/,
   );
-  await assert.rejects(runStartupPreflight({ ...base, env: {}, exec: () => "" }), /keychain/);
-  await writeFile(join(root, "areal-browser-runtime-v1.json"), '{"schemaVersion":1}');
-  const h = createHash("sha256").update('{"schemaVersion":1}').digest("hex");
-  const pfx = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:`;
-  await writeFile(join(root, "SHA256SUMS.txt"), `${h}  areal-browser-runtime-v1.json\n`);
-  const bad = { AREAL_BROWSER_RUNTIME_DIR: root, AREAL_BROWSER_RUNTIME_PIN: pfx + "b".repeat(64) };
-  await assert.rejects(runStartupPreflight({ ...base, env: bad }), /mismatch/i);
-  const env = {
-    ...bad,
-    AREAL_BROWSER_RUNTIME_PIN: pfx + h,
-    AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL: "https://example.org/d",
-    AREAL_BROWSER_RUNTIME_ARCHIVE_URL: "https://example.org/a",
-  };
-  await assert.rejects(
-    runStartupPreflight({ ...base, env, checkUrl: async () => ({ status: 404 }) }),
-    /HEAD 200/,
+  await rej(pf({ ...base, env: {}, exec: () => "" }), /keychain/);
+  await rej(
+    pf({ ...base, env: {}, desktopBuildPath: join(root, "no.json") }),
+    /desktop-build\.json/,
   );
-  const ok = await runStartupPreflight({
-    ...base,
-    signing: "notarized",
-    profile: "p",
-    env,
-    checkUrl: async () => ({ status: 200 }),
-  });
-  assert.equal(ok.teamId, "AAAAAAAAAA");
+  await pf({ ...base, env: {}, desktopBuild: { browserRuntimeMode: "bundled" } });
+  const [dN, aN, dmg] = [
+    "areal-browser-runtime-v1.json",
+    "AReaL-Browser-Runtime-macos-arm64.dmg",
+    "fake-dmg",
+  ];
+  const aH = createHash("sha256").update(dmg).digest("hex");
+  const dRaw = JSON.stringify({ schemaVersion: 1, archive: { sha256: aH } });
+  const dH = createHash("sha256").update(dRaw).digest("hex");
+  const pfx = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:`;
+  const db = {
+    browserRuntimeMode: "external",
+    browserRuntime: { descriptorSha256: dH, archive: { sha256: aH } },
+  };
+  const P = "AREAL_BROWSER_RUNTIME_";
+  const env = {
+    [P + "DIR"]: root,
+    [P + "PIN"]: pfx + dH,
+    [P + "DESCRIPTOR_URL"]: "https://e.org/d",
+    [P + "ARCHIVE_URL"]: "https://e.org/a",
+  };
+  const go = (x = {}) =>
+    pf({ ...base, env, desktopBuild: db, checkUrl: async () => ({ status: 200 }), ...x });
+  await rej(go(), /descriptor/i);
+  await writeFile(join(root, dN), dRaw);
+  await rej(go(), /archive|dmg/i);
+  await writeFile(join(root, aN), "corrupt");
+  await rej(go(), /mismatch/i);
+  await writeFile(join(root, aN), dmg);
+  await writeFile(join(root, "SHA256SUMS.txt"), `${dH}  ${dN}\n`);
+  await rej(go(), /SHA256SUMS/);
+  await writeFile(join(root, "SHA256SUMS.txt"), `${dH}  ${dN}\n${aH}  ${aN}\n`);
+  await rej(go({ env: { ...env, [P + "PIN"]: pfx + "b".repeat(64) } }), /mismatch/i);
+  await rej(go({ checkUrl: async () => ({ status: 404 }) }), /HEAD 200/);
+  assert.equal((await go({ signing: "notarized", profile: "p" })).teamId, "AAAAAAAAAA");
 });

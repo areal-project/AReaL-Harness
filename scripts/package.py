@@ -13,11 +13,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 UNKNOWN_NOGIT_HASH = "unknown-nogit"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_ZERO64 = "0" * 64
+_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 _PIN_RE = re.compile(r"^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[0-9a-f]{64}$")
-_HTTPS_RE = re.compile(r"^https://[^\s/?#@]+(?:/[^\s?#]*)?$")
 _CORE_RUNTIME_EXTENSIONS = (".py", ".js", ".md", ".txt", ".json", ".sql")
 _EXACT_SOURCE_INPUTS = frozenset(
     {
@@ -180,9 +182,37 @@ def browser_runtime_pin(directory, public_key):
     return base64.b64encode(der).decode() + ":" + hashlib.sha256(raw).hexdigest()
 
 
-def _https_url(url: str) -> str:
-    if not _HTTPS_RE.fullmatch(url):
-        raise ValueError(f"Direct HTTPS URL required: {url}")
+def _hex64(v) -> bool:
+    return isinstance(v, str) and bool(_HEX64_RE.fullmatch(v)) and v != _ZERO64
+
+
+def _validate_pin(pin) -> str:
+    bad = ValueError("Missing or invalid browser runtime pin")
+    if not isinstance(pin, str) or not _PIN_RE.fullmatch(pin):
+        raise bad
+    k, d = pin.split(":", 1)
+    der = base64.b64decode(k, validate=True)
+    if len(der) != 44 or not der.startswith(_SPKI_PREFIX) or not _hex64(d):
+        raise bad
+    if base64.b64encode(der).decode() != k:
+        raise bad
+    return pin
+
+
+def _https_url(url, name: str) -> str:
+    # 报错仅输出字段名，严禁回显可能含票据或凭据的原始 URL。
+    bad = ValueError(f"{name} must be a direct HTTPS URL")
+    if not isinstance(url, str) or not url or any(c in "?#\\" or c.isspace() for c in url):
+        raise bad
+    u = urlsplit(url)
+    try:
+        p = u.port
+    except ValueError:
+        raise bad from None
+    if u.scheme != "https" or not u.hostname or "@" in u.netloc or u.netloc.endswith(":"):
+        raise bad
+    if p is not None and not 1 <= p <= 65535:
+        raise bad
     return url
 
 
@@ -191,55 +221,60 @@ def load_browser_runtime_config(root=None, config_path=None):
     path = Path(config_path) if config_path else base / "schemas/browser-runtime-pin.json"
     if not path.is_file():
         return None
-    cfg = json.loads(path.read_text(encoding="utf-8"))
-    pin, desc, arch = (
-        cfg.get("pin", ""),
-        cfg.get("descriptorSha256", ""),
-        cfg.get("archiveSha256", ""),
-    )
-    meta = (cfg.get("schemaVersion"), cfg.get("platform"), cfg.get("arch"))
-    if meta != (1, "darwin", "arm64") or not (_PIN_RE.fullmatch(pin) and _HEX64_RE.fullmatch(desc)):
+    c = json.loads(path.read_text(encoding="utf-8"))
+    sv = c.get("schemaVersion") if isinstance(c, dict) else None
+    if type(sv) is not int or (sv, c.get("platform"), c.get("arch")) != (1, "darwin", "arm64"):
         raise ValueError("Invalid browser runtime pin config")
-    if not _HEX64_RE.fullmatch(arch) or pin.split(":")[1] != desc:
+    pin = _validate_pin(c.get("pin"))
+    d, a = c.get("descriptorSha256"), c.get("archiveSha256")
+    if not (_hex64(d) and _hex64(a)) or pin.split(":")[1] != d:
         raise ValueError("Invalid browser runtime pin config")
-    _https_url(cfg.get("descriptorUrl", ""))
-    _https_url(cfg.get("archiveUrl", ""))
-    return cfg
+    _https_url(c.get("descriptorUrl"), "descriptorUrl")
+    _https_url(c.get("archiveUrl"), "archiveUrl")
+    return c
 
 
-def resolve_browser_runtime_env(root=None, env=None, config_path=None):
+def resolve_browser_runtime_env(root=None, env=None, config_path=None, require_urls=True):
     g = (os.environ if env is None else env).get
     cfg = load_browser_runtime_config(root=root, config_path=config_path)
-    rdir, pkey = g("AREAL_BROWSER_RUNTIME_DIR"), g("AREAL_BROWSER_PUBLIC_KEY_FILE")
-    pin = g("AREAL_BROWSER_RUNTIME_PIN") or (
-        browser_runtime_pin(rdir, pkey) if rdir and pkey else (cfg["pin"] if cfg else None)
-    )
-    if not pin or not _PIN_RE.fullmatch(pin):
-        raise ValueError("Missing or invalid browser runtime pin")
-    pfx = "AREAL_BROWSER_RUNTIME_"
-    mirror, desc, arch = g(pfx + "MIRROR"), g(pfx + "DESCRIPTOR_URL"), g(pfx + "ARCHIVE_URL")
-    out = {pfx + "PIN": pin}
-    if mirror:
-        if desc or arch:
-            raise ValueError("Choose either mirror or descriptor/archive URLs")
-        out[pfx + "MIRROR"] = _https_url(mirror)
-    elif desc or arch:
-        if not (desc and arch):
-            raise ValueError("Both descriptor and archive URLs are required")
-        out[pfx + "DESCRIPTOR_URL"], out[pfx + "ARCHIVE_URL"] = _https_url(desc), _https_url(arch)
-    elif cfg:
-        out[pfx + "DESCRIPTOR_URL"], out[pfx + "ARCHIVE_URL"] = (
-            cfg["descriptorUrl"],
-            cfg["archiveUrl"],
-        )
+    p = "AREAL_BROWSER_RUNTIME_"
+    rdir, pkey, epin = g(p + "DIR"), g("AREAL_BROWSER_PUBLIC_KEY_FILE"), g(p + "PIN")
+    if bool(rdir) ^ bool(pkey):
+        raise ValueError("AREAL_BROWSER_RUNTIME_DIR and AREAL_BROWSER_PUBLIC_KEY_FILE required")
+    if rdir and pkey:
+        try:
+            pin = browser_runtime_pin(rdir, pkey)
+        except OSError as err:
+            raise ValueError("Missing browser runtime media") from err
+        if epin is not None and epin != pin:
+            raise ValueError("AREAL_BROWSER_RUNTIME_PIN mismatch")
+        if cfg and pin == cfg["pin"]:
+            d = json.loads((Path(rdir) / "areal-browser-runtime-v1.json").read_text())
+            if d["archive"]["sha256"] != cfg["archiveSha256"]:
+                raise ValueError("Config archiveSha256 mismatch")
     else:
-        raise ValueError("Missing browser runtime download URLs")
+        pin = epin if epin is not None else (cfg["pin"] if cfg else None)
+    pin = _validate_pin(pin)
+    m, d, a = g(p + "MIRROR"), g(p + "DESCRIPTOR_URL"), g(p + "ARCHIVE_URL")
+    out = {p + "PIN": pin}
+    if m:
+        if d or a:
+            raise ValueError("Choose either mirror or descriptor/archive URLs")
+        out[p + "MIRROR"] = _https_url(m, p + "MIRROR")
+    elif d or a:
+        if not (d and a):
+            raise ValueError("Both descriptor and archive URLs are required")
+        out[p + "DESCRIPTOR_URL"] = _https_url(d, p + "DESCRIPTOR_URL")
+        out[p + "ARCHIVE_URL"] = _https_url(a, p + "ARCHIVE_URL")
+    elif cfg and pin == cfg["pin"]:
+        out[p + "DESCRIPTOR_URL"], out[p + "ARCHIVE_URL"] = cfg["descriptorUrl"], cfg["archiveUrl"]
+    elif require_urls:
+        raise ValueError("Browser runtime download URLs required for this pin")
     return out
 
 
 def check_browser_runtime_pin(binary, pin):
-    if not _PIN_RE.fullmatch(pin):
-        raise ValueError("Invalid AREAL_BROWSER_RUNTIME_PIN")
+    _validate_pin(pin)
     # 不能对已验收二进制追加信任数据。缓存命中时同样要求实际 Host 含有本次固定值。
     with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
         if image.find(pin.encode()) < 0:
@@ -287,10 +322,8 @@ def main():
     runtime_dir = os.environ.get("AREAL_BROWSER_RUNTIME_DIR")
     public_key = os.environ.get("AREAL_BROWSER_PUBLIC_KEY_FILE")
     if args.browser_runtime_pin or args.browser_runtime_env:
-        if args.browser_runtime_pin and (bool(runtime_dir) ^ bool(public_key)):
-            parser.error("AREAL_BROWSER_RUNTIME_DIR and AREAL_BROWSER_PUBLIC_KEY_FILE required")
         try:
-            res = resolve_browser_runtime_env(root=root)
+            res = resolve_browser_runtime_env(root=root, require_urls=args.browser_runtime_env)
         except ValueError as err:
             parser.error(str(err))
         out = (

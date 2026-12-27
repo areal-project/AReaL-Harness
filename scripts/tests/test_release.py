@@ -67,34 +67,84 @@ class ReleaseTests(unittest.TestCase):
             package.check_browser_runtime(binary, self.root, public),
             hashlib.sha256(descriptor.read_bytes()).hexdigest(),
         )
+        # P1-2 & P1-5: 显式 pin 与介质冲突、配置 archiveSha256 漂移均须拦截。
+        P, pk = "AREAL_BROWSER_RUNTIME_", "AREAL_BROWSER_PUBLIC_KEY_FILE"
+        me, mp = (
+            {P + "DIR": str(self.root), pk: str(public)},
+            package.browser_runtime_pin(self.root, public),
+        )
+        ov = f"MCowBQYDK2VwAyEA{'A' * 43}=:{'f' * 64}"
+        with self.assertRaises(ValueError):
+            package.resolve_browser_runtime_env(
+                root=ROOT, env={**me, P + "PIN": ov, P + "MIRROR": "https://m.example/r"}
+            )
+        c = package.load_browser_runtime_config(ROOT)
+        bf = self.root / "drift.json"
+        bf.write_text(
+            json.dumps(
+                {**c, "pin": mp, "descriptorSha256": mp.split(":")[1], "archiveSha256": "b" * 64}
+            )
+        )
+        with self.assertRaises(ValueError):
+            package.resolve_browser_runtime_env(root=ROOT, env=me, config_path=bf)
         data["archive"]["sha256"] = "0" * 64
         descriptor.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")))
         with self.assertRaisesRegex(ValueError, "Incompatible"):
             package.check_browser_runtime(binary, self.root, public)
 
     def test_browser_runtime_pin_config_fallback_and_env_override(self):
-        cfg = package.load_browser_runtime_config(ROOT)
-        self.assertIsNotNone(cfg)
-        self.assertEqual(cfg["pin"].split(":")[1], cfg["descriptorSha256"])
-        got = package.resolve_browser_runtime_env(root=ROOT, env={})
-        self.assertEqual(got["AREAL_BROWSER_RUNTIME_PIN"], cfg["pin"])
-        self.assertEqual(got["AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL"], cfg["descriptorUrl"])
-        override = {
-            "AREAL_BROWSER_RUNTIME_PIN": f"MCowBQYDK2VwAyEA{'A' * 43}=:{'f' * 64}",
-            "AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL": "https://example.org/desc",
-            "AREAL_BROWSER_RUNTIME_ARCHIVE_URL": "https://example.org/archive",
+        c, P, R = (
+            package.load_browser_runtime_config(ROOT),
+            "AREAL_BROWSER_RUNTIME_",
+            package.resolve_browser_runtime_env,
+        )
+        self.assertEqual(c["pin"].split(":")[1], c["descriptorSha256"])
+        self.assertEqual(R(root=ROOT, env={})[P + "DESCRIPTOR_URL"], c["descriptorUrl"])
+        ov = f"MCowBQYDK2VwAyEA{'A' * 43}=:{'f' * 64}"
+        full = {
+            P + "PIN": ov,
+            P + "DESCRIPTOR_URL": "https://a.example/d",
+            P + "ARCHIVE_URL": "https://a.example/a",
         }
-        self.assertEqual(package.resolve_browser_runtime_env(root=ROOT, env=override), override)
-        for flag, want in (
-            ("--browser-runtime-pin", cfg["pin"]),
-            ("--browser-runtime-env", f"AREAL_BROWSER_RUNTIME_PIN={cfg['pin']}"),
+        self.assertEqual(R(root=ROOT, env=full), full)
+        m_env = {P + "MIRROR": "https://m.example/r"}
+        self.assertEqual(R(root=ROOT, env=m_env), {P + "PIN": c["pin"], **m_env})
+        pk = "AREAL_BROWSER_PUBLIC_KEY_FILE"
+        for bad in (
+            {P + "PIN": ov},
+            {P + "DIR": "/no"},
+            {pk: "/no/k"},
+            {P + "DIR": "/no", pk: "/no/k"},
         ):
-            out = subprocess.check_output(
-                [sys.executable, str(ROOT / "scripts/package.py"), flag],
-                env={"PATH": os.environ["PATH"]},
-                text=True,
-            )
-            self.assertIn(want, out)
+            with self.assertRaises(ValueError):
+                R(root=ROOT, env=bad)
+        cmd = [sys.executable, str(ROOT / "scripts/package.py")]
+
+        def cli(fl, **e):
+            env = {"PATH": os.environ["PATH"], **e}
+            return subprocess.run([*cmd, fl], env=env, capture_output=True, text=True)
+
+        for fl in ("--browser-runtime-pin", "--browser-runtime-env"):
+            self.assertNotEqual(cli(fl, **{P + "DIR": "/no"}).returncode, 0)
+            self.assertIn(c["pin"], cli(fl).stdout)
+        leak = cli(
+            "--browser-runtime-env", **{P + "MIRROR": "https://bad.example/m?ticket=FAKE_SECRET"}
+        )
+        self.assertNotEqual(leak.returncode, 0)
+        self.assertNotIn("FAKE_SECRET", leak.stdout + leak.stderr)
+        bf, z = self.root / "bad.json", "0" * 64
+        zp = f"MCowBQYDK2VwAyEA{'A' * 43}=:{z}"
+        for p in (
+            {"schemaVersion": True},
+            {"descriptorUrl": "https://example.org:invalid/desc"},
+            {"archiveUrl": "https://example.org:99999/arch"},
+            {"archiveSha256": z},
+            {"pin": c["pin"].replace("AlE=:", "AlF=:")},
+            {"pin": zp, "descriptorSha256": z},
+        ):
+            bf.write_text(json.dumps({**c, **p}))
+            with self.assertRaises(ValueError):
+                package.load_browser_runtime_config(config_path=bf)
         wf = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertLess(
             wf.index("scripts/package.py --browser-runtime-env"), wf.index("make release\n")

@@ -8,8 +8,10 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import {
   runtimeDownloadSources,
+  applyRuntimeBuildEnv,
   loadBrowserRuntimePinConfig,
   resolveBrowserRuntimePin,
+  readRuntimeContract,
   signBrowserTools,
   runtimeName,
   runtimeRoot,
@@ -29,7 +31,7 @@ import { dmgPayload } from "./macos-dmg.mjs";
 import { prepareBrowserAssets } from "./release-assets.mjs";
 import { verifyChannelRuntime } from "./release-channels.mjs";
 
-test("runtime downloads use one mirror or two complete, direct HTTPS URLs", () => {
+test("runtime downloads use one mirror or two complete, direct HTTPS URLs", async (t) => {
   const mirror = "https://example.org/releases";
   const descriptor = "https://cdn.example.org/files/metadata";
   const archive = "https://assets.example.org/objects/archive";
@@ -42,15 +44,43 @@ test("runtime downloads use one mirror or two complete, direct HTTPS URLs", () =
     mirror,
   ]);
   assert.deepEqual(runtimeDownloadSources(pair, true), [descriptor, archive]);
-  const repoConfig = loadBrowserRuntimePinConfig();
-  assert.ok(repoConfig, "repo browser-runtime-pin.json must exist");
-  assert.deepEqual(runtimeDownloadSources({}, true), [
-    repoConfig.descriptorUrl,
-    repoConfig.archiveUrl,
+  const c = loadBrowserRuntimePinConfig();
+  assert.ok(c, "repo browser-runtime-pin.json must exist");
+  assert.deepEqual(runtimeDownloadSources({}, true), [c.descriptorUrl, c.archiveUrl]);
+  assert.equal(resolveBrowserRuntimePin({}), c.pin);
+  const p = "AREAL_BROWSER_RUNTIME_";
+  const ov = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:${"a".repeat(64)}`;
+  assert.equal(resolveBrowserRuntimePin({ [p + "PIN"]: ov }), ov);
+  assert.throws(() => runtimeDownloadSources({ [p + "PIN"]: ov }, true));
+  assert.throws(() => resolveBrowserRuntimePin({ [p + "DIR"]: "/nonexistent/dir" }));
+  assert.deepEqual(runtimeDownloadSources({ [p + "PIN"]: c.pin, [p + "MIRROR"]: mirror }, true), [
+    mirror,
   ]);
-  assert.equal(resolveBrowserRuntimePin({}), repoConfig.pin);
-  const overridePin = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:${"a".repeat(64)}`;
-  assert.equal(resolveBrowserRuntimePin({ AREAL_BROWSER_RUNTIME_PIN: overridePin }), overridePin);
+  const env = { PATH: process.env.PATH, [p + "PIN"]: c.pin };
+  assert.deepEqual(applyRuntimeBuildEnv(env, true), [c.descriptorUrl, c.archiveUrl]);
+  const js = `console.log(process.env.${p}DESCRIPTOR_URL+'|'+process.env.${p}ARCHIVE_URL)`;
+  assert.equal(
+    execFileSync(process.execPath, ["-e", js], { env, encoding: "utf8" }).trim(),
+    `${c.descriptorUrl}|${c.archiveUrl}`,
+  );
+  const pkgSrc = await readFile(join(import.meta.dirname, "package.mjs"), "utf8");
+  assert.match(pkgSrc, /applyRuntimeBuildEnv\(process\.env, release\)/);
+  const tmp = await mkdtemp(join(tmpdir(), "areal-pin-cfg-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const z = "0".repeat(64);
+  const zPin = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:${z}`;
+  for (const patch of [
+    { schemaVersion: true },
+    { descriptorUrl: "https://example.org:invalid/desc" },
+    { archiveUrl: "https://example.org:99999/arch" },
+    { archiveSha256: z },
+    { pin: c.pin.replace("AlE=:", "AlF=:") },
+    { pin: zPin, descriptorSha256: z },
+  ]) {
+    const f = join(tmp, "bad.json");
+    await writeFile(f, JSON.stringify({ ...c, ...patch }));
+    assert.throws(() => loadBrowserRuntimePinConfig(f));
+  }
   assert.throws(() => runtimeDownloadSources({}, true, { configPath: null }));
   assert.throws(() =>
     runtimeDownloadSources({ ...pair, AREAL_BROWSER_RUNTIME_MIRROR: mirror }, false),
@@ -243,6 +273,23 @@ test("slim assets and channel require the same verified public runtime", async (
     }),
   );
   assert.deepEqual(await prepareBrowserAssets(dir, dir), metadata);
+  const k64 = pub.export({ type: "spki", format: "der" }).toString("base64");
+  const badP = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:${"b".repeat(64)}`;
+  const mEnv = { AREAL_BROWSER_RUNTIME_DIR: dir, AREAL_BROWSER_PUBLIC_KEY_FILE: keyPath };
+  assert.throws(() => resolveBrowserRuntimePin({ ...mEnv, AREAL_BROWSER_RUNTIME_PIN: badP }));
+  const drift = join(dir, "drift.json");
+  const c = loadBrowserRuntimePinConfig();
+  const dSha = contract.descriptorSha256;
+  await writeFile(
+    drift,
+    JSON.stringify({
+      ...c,
+      pin: `${k64}:${dSha}`,
+      descriptorSha256: dSha,
+      archiveSha256: "b".repeat(64),
+    }),
+  );
+  await assert.rejects(readRuntimeContract(dir, false, { configPath: drift }), /archiveSha256/);
   metadata.artifacts = await Promise.all(
     [runtimeArchive, descriptorName].map(async (name) => {
       const bytes = await readFile(join(dir, name));

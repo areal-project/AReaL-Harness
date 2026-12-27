@@ -20,7 +20,7 @@ import {
   signBrowserTools,
   stageBrowser,
   readRuntimeContract,
-  runtimeDownloadSources,
+  applyRuntimeBuildEnv,
 } from "./browser-runtime.mts";
 import { DESKTOP_ASAR_UNPACK, stageCoreApp, verifyMainArchive } from "./stage-app.mjs";
 import { buildMacOSDmg } from "./macos-dmg.mjs";
@@ -153,7 +153,7 @@ if (browserRuntime) {
 } else {
   assert.ok(!process.env.AREAL_BROWSER_RUNTIME_PIN, "Build pin requires verified runtime media");
 }
-const runtimeSources = runtimeDownloadSources(process.env, release);
+const runtimeSources = applyRuntimeBuildEnv(process.env, release);
 if (release) {
   assert.equal(coreProfile, "release", "GUI release requires --core-profile release");
   assert.equal(
