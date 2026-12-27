@@ -1082,7 +1082,7 @@ async fn handoff_start_waits_for_the_original_host_lock_before_publishing_a_gene
             ));
             tokio::task::yield_now().await;
             assert!(!starting.is_finished());
-            assert!(!home.join("host/host.json").exists());
+            assert!(!home.join("host/auth-binding.json").exists());
             drop(lease);
             let client = loop {
                 if let Ok(client) = Client::connect_at(home.clone()).await {
@@ -1173,14 +1173,14 @@ async fn authenticated_registry_receipts_survive_restart_without_activation() {
         let mapping=home.join("workspaces").join(format!("{}.json",storage::digest(registration.workspace.as_os_str().as_encoded_bytes())));assert_eq!(storage::read::<PathBuf>(&mapping).unwrap(),registration.data_dir);
 
         let stop_id=uuid::Uuid::new_v4().to_string();let stop=client.stop(&stop_id,&identity.generation,StopStrategy::IfIdle).await.unwrap();assert_eq!(stop["state"],"completed");assert!(matches!(task.await.unwrap().unwrap(),HostExit::Stopped));
-        assert!(!home.join("host/host.json").exists());
+        assert!(!home.join("host/auth-binding.json").exists());
         assert!(!home.join("host/stop.json").exists());
         let stopped_record=std::fs::read(wire::operation_path(&home,&stop_id)).unwrap();
         match run_local_mode(RunOptions {home:home.clone(),bin_dir:bin.clone()},true,false).await.unwrap() {
             HostExit::Stopped => {},
             HostExit::AlreadyRunning => panic!("stopped Host retained its exclusive lock"),
         }
-        assert!(!home.join("host/host.json").exists());
+        assert!(!home.join("host/auth-binding.json").exists());
         assert_eq!(std::fs::read(wire::operation_path(&home,&stop_id)).unwrap(),stopped_record);
         let offline=crate::offline_service_status(&home).unwrap();
         assert_eq!(offline["state"],"stopped");
@@ -3458,21 +3458,26 @@ async fn desktop_owned_host_clears_stale_discovery_and_exits_past_prior_generati
             }
             let host_id = uuid::Uuid::new_v4().to_string();
             storage::write(&home.join("host/identity.json"), &host_id).unwrap();
-            // 模拟上代 Host 被 SIGKILL 遗留的旧 host.json（不同 pid 与 generation）。
+            // 模拟上代 Host 被 SIGKILL 遗留的认证绑定（不同 pid 与 generation）。
             let stale_generation = uuid::Uuid::new_v4().to_string();
+            let stale = HostIdentity {
+                version: VERSION,
+                host_id: host_id.clone(),
+                generation: stale_generation.clone(),
+                socket_path: storage::control_socket(&home.join("host")).unwrap(),
+                auth_file: home.join("host/auth.json"),
+                pid: 1,
+                executable_version: "0.1.0".into(),
+                executable_digest: None,
+            };
+            let lock = storage::open_private(&home.join("host.lock"), true).unwrap();
+            storage::write(&stale.auth_file, &"previous").unwrap();
             storage::write(
-                &home.join("host/host.json"),
-                &json!({
-                    "version": VERSION,
-                    "hostId": host_id,
-                    "generation": stale_generation,
-                    "socketPath": storage::control_socket(&home.join("host")).unwrap(),
-                    "authFile": home.join("host/auth.json"),
-                    "pid": 1,
-                    "executableVersion": "0.1.0"
-                }),
+                &home.join("host/auth-binding.json"),
+                &crate::auth_binding::Binding::new(&stale, &lock, "previous").unwrap(),
             )
             .unwrap();
+            drop(lock);
 
             let workspace = root.path().join("workspace");
             std::fs::create_dir(&workspace).unwrap();
@@ -3597,7 +3602,7 @@ async fn desktop_owned_host_clears_stale_discovery_and_exits_past_prior_generati
                             let text = format!("{err:#}");
                             assert!(
                                 !text.contains("identity changed"),
-                                "stale host.json must be cleared before binding socket: {text}"
+                                "stale auth-binding.json must be cleared before binding socket: {text}"
                             );
                         }
                     }

@@ -1,3 +1,4 @@
+import { readFixtureHost } from "./application-cleanup.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
@@ -298,9 +299,7 @@ try {
   assert.ok(registration.dataDir.startsWith(env.AREAL_CORE_HOME + "/"));
   assert.equal(descriptor.dataDir, registration.dataDir);
   assert.equal(descriptor.workspace, workspace);
-  const hostInfo = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-  );
+  const hostInfo = await readFixtureHost(env);
   assert.equal(descriptor.owner.hostId, hostInfo.hostId);
   processes.push(
     { kind: "host", pid: hostInfo.pid },
@@ -537,9 +536,10 @@ try {
   }
   if (!host) {
     try {
-      await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"));
-      host = new HostClient();
-      await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+      if (await readFixtureHost(env)) {
+        host = new HostClient();
+        await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+      }
     } catch (e) {
       if (e.code !== "ENOENT") errors.push(e.stack);
       host = null;
@@ -562,9 +562,7 @@ try {
             { kind: "core", pid: p.service.corePid },
             { kind: "service", pid: p.service.hostPid },
           );
-      const info = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-      );
+      const info = await readFixtureHost(env);
       processes.push({ kind: "host", pid: info.pid });
       const result = await host.stop(randomUUID(), host.generation, "cancel");
       assert.equal(result.state, "completed");

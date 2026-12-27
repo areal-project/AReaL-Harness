@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { readFixtureHost } from "../clients/gui/scripts/application-cleanup.mjs";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { connect } from "./core-ws-client.mjs";
 
@@ -168,7 +169,7 @@ try {
   model.closeAllConnections();
   model.close();
   // 停止回执早于 Host 写完退出记录，须等隔离目录对应的进程退出后再删除。
-  const { pid, generation } = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+  const { pid, generation } = await readFixtureHost(env);
   assert.ok(Number.isSafeInteger(pid) && pid > 0);
   await run(["host", "stop", "--expected-generation", generation, "--cancel", "--json"]);
   const deadline = Date.now() + 20000;

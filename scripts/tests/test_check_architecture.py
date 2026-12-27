@@ -64,7 +64,7 @@ class ArchitectureTests(unittest.TestCase):
         self.write(
             node + "host-client.ts",
             """
-            const path = join(home, "host", "host.json");
+            const path = join(home, "host", "auth-binding.json");
             await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
             await writeFile(join(profile, "project-pending.json"), bytes);
         """,
@@ -125,7 +125,7 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_host_lifecycle_does_not_taint_types_labels_or_read_only_flags(self):
         source = """
-        const p: string = join(home, "host", "host.json");
+        const p: string = join(home, "host", "auth-binding.json");
         const n = 0, q: string = resolve(home, "host", "update.json");
         const flags: number = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
         const readFlags = flags | constants.O_CLOEXEC;

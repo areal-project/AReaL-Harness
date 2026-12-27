@@ -827,10 +827,10 @@ mod tests {
             .unwrap();
             assert_eq!(stop["state"], "completed");
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-            while home.join("host/host.json").exists() {
+            while home.join("host/auth-binding.json").exists() {
                 assert!(
                     tokio::time::Instant::now() < deadline,
-                    "Host descriptor remains after completed stop"
+                    "Host binding remains after completed stop"
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
@@ -878,7 +878,7 @@ mod tests {
             .unwrap();
             assert_eq!(final_stop["state"], "completed");
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-            while home.join("host/host.json").exists() {
+            while home.join("host/auth-binding.json").exists() {
                 assert!(
                     tokio::time::Instant::now() < deadline,
                     "final Host stop is not complete"

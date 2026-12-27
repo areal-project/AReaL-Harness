@@ -342,12 +342,13 @@ export async function seedHostCopy({ from, home, binary }, { registerProject, be
         if (previousHome === undefined) delete process.env.HOME;
         else process.env.HOME = previousHome;
       }
-      const descriptor = JSON.parse((await readOnly(join(destination, "host/host.json"))).bytes);
+      const bindingPath = join(destination, "host/auth-binding.json");
+      const { identity: descriptor } = JSON.parse((await readOnly(bindingPath)).bytes);
       evidence.host = {
         pid: descriptor.pid,
         hostId: descriptor.hostId,
         generation: descriptor.generation,
-        descriptor: join(destination, "host/host.json"),
+        descriptor: bindingPath,
         home: destination,
         binary: resolve(binary),
         leftRunning: true,

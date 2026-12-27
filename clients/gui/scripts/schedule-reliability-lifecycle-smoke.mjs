@@ -233,7 +233,7 @@ const identity = {
 let app, page, child, failure, primaryId;
 let stoppedMetadata,
   hostStopped = false;
-const descriptorPath = join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json");
+const descriptorPath = join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json");
 async function until(read, label, timeout = 60000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -294,7 +294,7 @@ async function launch({ reconnectStopped = false } = {}) {
 }
 async function stopFixture() {
   const metadata = await readFile(descriptorPath, "utf8")
-    .then(JSON.parse)
+    .then((data) => JSON.parse(data).identity)
     .catch((error) => {
       if (error.code !== "ENOENT" || !stoppedMetadata) throw error;
       return null;
@@ -373,7 +373,7 @@ async function stopFixture() {
   });
 }
 async function quit(stopHost = false) {
-  const metadata = JSON.parse(await readFile(descriptorPath, "utf8"));
+  const metadata = JSON.parse(await readFile(descriptorPath, "utf8")).identity;
   if (stopHost) {
     await app.evaluate(({ Menu }) => {
       globalThis.responses = [1];

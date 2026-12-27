@@ -415,7 +415,7 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
             .success()
     );
     crate::wait_released(&home, generation).await.unwrap();
-    assert!(!home.join("host/host.json").exists());
+    assert!(!home.join("host/auth-binding.json").exists());
 }
 
 #[test]

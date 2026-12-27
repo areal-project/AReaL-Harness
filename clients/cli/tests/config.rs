@@ -228,7 +228,7 @@ fn exec_rejects_missing_launch_input_before_starting_host() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("missing-scratch"), "{stderr}");
-    assert!(!temp.path().join("home/host/host.json").exists());
+    assert!(!temp.path().join("home/host/auth-binding.json").exists());
     assert!(!temp.path().join("home/services").exists());
     let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["is_error"], true);
@@ -566,7 +566,7 @@ fn offline_binding_is_evidence_not_a_live_credential() {
                 assert!(text.contains(expected) && text.contains(key), "{text}");
             }
         }
-        assert!(!host.join("host.json").exists());
+        assert!(!host.join("auth-binding.json").exists());
         assert_eq!(fs::read_to_string(home.join("config.toml")).unwrap(), cfg);
     };
     check("missing_env", &[], &[]);

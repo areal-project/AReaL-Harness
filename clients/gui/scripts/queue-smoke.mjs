@@ -1,6 +1,7 @@
 import { makeTempDir } from "./support/temp.mjs";
 import { readDesktopSnapshot } from "./support/desktop-fixture.mjs";
 import {
+  readFixtureHost,
   assertApplicationStopped,
   cleanupSyntheticHostKeychain,
   settleFixtureHostAfterQuit,
@@ -700,13 +701,7 @@ try {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-  const home = env.AREAL_HARNESS_SERVICE_HOME;
-  const originalHost = await readFile(join(home, "host/host.json"), "utf8")
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+  const originalHost = await readFixtureHost(env);
   try {
     await quit();
   } catch (error) {

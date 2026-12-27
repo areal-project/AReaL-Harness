@@ -412,7 +412,7 @@ if (command === "doctor") {
     // 首次启动时 Host 尚未发布描述文件；只等待不存在，权限和协议错误仍立即失败。
     await until(async () => {
       try {
-        await access(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "host.json"));
+        await access(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "auth-binding.json"));
         return true;
       } catch (error) {
         if (error.code === "ENOENT") return false;

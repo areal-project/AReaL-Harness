@@ -9,7 +9,11 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeTempDir } from "./support/temp.mjs";
 import { applicationFixture } from "./application-fixture.mjs";
-import { assertApplicationStopped, stopAndAssertFixtureHost } from "./application-cleanup.mjs";
+import {
+  readFixtureHost,
+  assertApplicationStopped,
+  stopAndAssertFixtureHost,
+} from "./application-cleanup.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
@@ -101,15 +105,10 @@ const until = async (fn, label, timeout = 60000) => {
 const events = async () =>
   (await readFile(eventsPath, "utf8").catch(() => "")).split("\n").filter(Boolean).map(JSON.parse);
 const readHost = async () => {
-  try {
-    const { pid, hostId, generation } = JSON.parse(
-      await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-    );
-    return { pid, hostId, generation };
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  }
+  const identity = await readFixtureHost(env);
+  if (!identity) return null;
+  const { pid, hostId, generation } = identity;
+  return { pid, hostId, generation };
 };
 async function observeHost() {
   const descriptor = await readHost();

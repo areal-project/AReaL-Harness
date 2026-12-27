@@ -274,19 +274,21 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     .unwrap();
     let (child, client) = start_host(&root).await;
     let generation = &client.identity().generation;
-    assert!(home.join("host/auth-binding.json").is_file());
-    assert!(home.join("host/host.json").is_file());
+    let binding: Value = storage::read(&home.join("host/auth-binding.json")).unwrap();
+    assert_eq!(binding["identity"]["generation"], *generation);
     let marker: Value = storage::read(&home.join("host/cutover-v2.json")).unwrap();
     assert_eq!(marker["phase"], "committed");
     assert_eq!(marker["empty"], true);
     assert!(!home.join("workbench/backend-launch.json").exists());
+    // 原位注入旧代，避免替换发布者持有的 inode。P0.1b 移除双写后可删除还原步骤。
     let path = home.join("host/host.json");
-    let old = std::fs::read(&path).unwrap();
-    // 只替换隔离夹具的描述内容，保留 V1 发布者持有的 inode，退出时仍检验同一个文件。
-    std::fs::write(&path, b"{}").unwrap();
+    let mut stale = binding["identity"].clone();
+    stale["generation"] = json!(uuid::Uuid::new_v4());
+    std::fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
     let current = Client::connect_at(home.clone()).await.unwrap();
-    std::fs::write(&path, &old).unwrap();
+    assert_eq!(&current.identity().generation, generation);
     let mut socket = connect(&current).await;
+    std::fs::write(&path, serde_json::to_vec(&binding["identity"]).unwrap()).unwrap();
     let config = home.join("config.toml");
     let prior = std::fs::read(&config).unwrap();
     std::fs::write(&config, "[broken").unwrap();

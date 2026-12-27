@@ -102,12 +102,12 @@ async function readJsonOptional(filePath) {
   }
 }
 
-async function readHostIdentity(serviceHome) {
+export async function readHostIdentity(serviceHome) {
   const binding = await readJsonOptional(join(serviceHome, "host/auth-binding.json"));
   if (binding?.identity?.hostId && binding?.identity?.generation) {
     return binding.identity;
   }
-  return readJsonOptional(join(serviceHome, "host/host.json"));
+  return null;
 }
 
 async function unlockTree(dir) {

@@ -156,7 +156,7 @@ def main():
                 ]
             ).stdout
         )
-        host = json.loads((root / "home/host/host.json").read_text())
+        host = json.loads((root / "home/host/auth-binding.json").read_text())["identity"]
         assert service["state"] == "ready", service
         original = {key: service[key] for key in ["serviceId", "generation", "hostPid", "corePid"]}
         config_before = config.read_bytes()
