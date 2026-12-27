@@ -14,6 +14,14 @@ spec.loader.exec_module(scope)
 
 
 class JourneySelection(unittest.TestCase):
+    def test_uds_contracts_are_in_the_native_macos_plan(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        path = "clients/client-transport/src/uds_blocking.rs"
+        plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
+        cmd = "cargo test --locked -p areal-client-transport --no-default-features --features uds"
+        checks = [i for i in plan["items"] if i["command"] == cmd.split()]
+        self.assertEqual([(i["group"], i["platforms"]) for i in checks], [("native", ["darwin"])])
+
     def test_single_file_diff_requires_journey_checks(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         browser = {

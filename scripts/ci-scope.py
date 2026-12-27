@@ -603,6 +603,8 @@ def impact(paths):
                 ".githooks/",
                 "clients/cli/",
                 "clients/tui/",
+                "clients/client-core/",
+                "clients/client-transport/",
                 "upstream/",
                 "design/tokens/",
             )
@@ -1776,6 +1778,12 @@ def build_plan(
                 platforms=("linux",),
             )
         add("native-core-build", ["make", "build"], "native", platforms=("darwin",))
+        add(
+            "native-client-uds",
+            "cargo test --locked -p areal-client-transport --no-default-features --features uds".split(),
+            "native",
+            platforms=("darwin",),
+        )
         for name, command in (
             ("native-backend", ["cargo", "test", "--locked", "-p", "areal-runtime-exec-native"]),
             (

@@ -1,6 +1,9 @@
 //! 通过同包 CLI 调用 areal_host::lifecycle::execute。开发宿主只附着，普通退出只解绑。
 use super::*;
+use sha2::{Digest, Sha256};
 use std::{
+    fs,
+    path::Path,
     process::{Command, Stdio},
     sync::{
         Mutex,
@@ -226,7 +229,7 @@ mod tests {
 
     fn check_isolation() -> Result<()> {
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME")?).canonicalize()?;
-        if !home.starts_with("/private/tmp") || !private(&home.metadata()?) {
+        if !home.starts_with("/private/tmp") || !uds_blocking::is_private(&home.metadata()?) {
             return Err("Private temporary home required".into());
         }
         for name in [

@@ -59,7 +59,7 @@
       "owner": "clients/client-transport",
       "appliesTo": ["clients/client-transport/**/*.rs"],
       "forbiddenImportSubstrings": ["areal_host::", "areal_cli::", "areal_tui::"],
-      "allowedRustCrateDeps": ["areal-protocol", "serde_json", "tokio"],
+      "allowedRustCrateDeps": ["areal-protocol", "libc", "serde", "serde_json", "sha2", "tempfile", "tokio"],
       "reason": "Client transports use protocol values and own I/O without depending on client shells or Host services."
     },
     {

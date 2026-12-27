@@ -212,6 +212,16 @@ class PreReviewRoutingTests(unittest.TestCase):
             ["rustfmt", "--edition", "2024", "--check", "core/host/src/service_run.rs"],
         )
 
+    def test_uds_checks_on_macos_only(self):
+        path = "clients/client-transport/src/uds_blocking.rs"
+        args = "--locked -p areal-client-transport --no-default-features --features uds".split()
+        for platform in ("darwin", "linux"):
+            with patch.object(pre_review.sys, "platform", platform):
+                commands = [s["cmd"] for s in pre_review.build_steps(ROOT, [path])]
+            lint = ["cargo", "clippy", *args, "--tests", "--", "-D", "warnings"]
+            for command in (["cargo", "test", *args], lint):
+                self.assertEqual(commands.count(command), int(platform == "darwin"))
+
     def test_standalone_workspace_crates_are_excluded_from_root_clippy(self):
         self.assertIsNone(
             pre_review.crate_name_for_path(ROOT, "clients/nsh/ext/areal-nsh-native/src/lib.rs")

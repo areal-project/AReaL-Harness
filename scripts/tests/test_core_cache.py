@@ -402,7 +402,14 @@ def _resolve_include_expr(expr: str, rs_file: Path, root: Path) -> str | None:
 
 def discover_non_test_embedded_assets(root: Path) -> dict[str, set[str]]:
     """扫描核心 Rust 源码树中的全部非测试 include_str!/include_bytes! 资产（含宏展开）。"""
-    scan_roots = ("core", "runtime", "clients/cli", "clients/tui", "clients/client-core")
+    scan_roots = (
+        "core",
+        "runtime",
+        "clients/cli",
+        "clients/tui",
+        "clients/client-core",
+        "clients/client-transport",
+    )
     discovered: dict[str, set[str]] = {}
 
     for prefix in scan_roots:
@@ -640,6 +647,7 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "core/sub/AGENTS.md": "ignored nested agent doc\n",
                 "runtime/host-tools/bash.lock.json": '{"version":"5.3.20","minimumMacOSVersion":"15.0"}\n',
                 "runtime/AGENTS.md": "ignored runtime agent doc\n",
+                "clients/client-transport/clippy.toml": 'msrv = "1.100.0"\n',
                 "clients/cli/src/main.rs": "fn main() {}\n",
                 "clients/cli/assets/help.txt": "help\n",
                 "clients/tui/src/lib.rs": "pub fn t() {}\n",
@@ -691,6 +699,7 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "runtime/host-tools/bash.lock.json",
                 "clients/cli/assets/help.txt",
                 "clients/client-core/clippy.toml",
+                "clients/client-transport/clippy.toml",
                 "clients/gui/packages/workbench/assets/desktop-profile.json",
                 "core/host/assets/builtin-skills/x/agents/openai.yaml",
                 "clients/gui/packages/workbench/assets/builtin-skills/x/agents/openai.yaml",

@@ -329,6 +329,7 @@ verify-harness: ## 全部常规与原生集成验收（容量测试单独运行�
 verify-native: build ## macOS 原生后端与 Harness 集成验收（通用回归由 Linux CI 执行）
 	AREAL_TEST_BIN_DIR="$(CURDIR)/target/debug" cargo test --locked -p areal-engine --features native-tests --test provider_replay $(CARGO_TEST_ARGS)
 	cargo test --locked -p areal-app-server --test side_workspace_read $(call test_args,--ignored)
+	cargo test --locked -p areal-client-transport --no-default-features --features uds $(CARGO_TEST_ARGS)
 	cargo test --locked -p areal-runtime-exec-native $(CARGO_TEST_ARGS)
 	cargo test --locked -p areal-runtime --features native-tests --test native_transport $(CARGO_TEST_ARGS)
 	$(MAKE) -j4 launcher-test runtime-smoke harness-smoke release-soak packaged-workgroup-smoke workgroup-smoke
