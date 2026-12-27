@@ -338,8 +338,19 @@ export function journeys(cfg: Config) {
             await shown("settings.session.ctrl.notice");
             stage = "J4.models";
             await press("settings.nav.models");
-            await app.waitUntil(() => app.texts().includes("fixture / fixture"));
-            await press("settings.models.default.select");
+            const select = "settings.models.default.select";
+            await app.waitUntil(
+                () =>
+                    app.texts().includes("fixture / fixture") &&
+                    app.texts().includes("fixture-alt") &&
+                    app.enabled("id:" + select),
+            );
+            await app.window("native-settings").screenshot(cfg.out + "/J4-models.png");
+            // Select 的 testID 在外层。点击下拉箭头，避开随编辑器数据刷新重建的文本。
+            const trigger = frame(select);
+            await app.press("id:" + select, {
+                position: { x: trigger.width - 14, y: trigger.height / 2 },
+            });
             await app.waitFor("text:fixture / fixture-alt");
             await app.press("text:fixture / fixture-alt");
             await press("settings.models.setDefault");
