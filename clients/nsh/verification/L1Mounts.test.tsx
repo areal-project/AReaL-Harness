@@ -1,0 +1,43 @@
+import { open, test } from "nsh/test";
+test("G4 stream mount work", async () => {
+    const app = await open("./L1Stream.tsx", { platform: "macos", width: 1280, height: 860 });
+    await app.waitFor("id:composer.interrupt");
+    await app.waitFor("id:composer.busyMode");
+    const before = app.workCounts();
+    await app.press("id:append");
+    await app.waitUntil(() => app.texts().some((t) => t.endsWith(" tick")));
+    const after = app.workCounts();
+    console.log(
+        "L1_EVENT " +
+            JSON.stringify({
+                name: "G4.mounts",
+                before,
+                after,
+                mountItems: after.mountItems - before.mountItems,
+            }),
+    );
+});
+
+// 原生 AppKit 不提供 workCounts。另用同一 ChatFeature、足够滚动的长会话和真实的增量补丁。
+test("G6 reading away from the bottom", async () => {
+    const app = await open("./L1Stream.tsx", { platform: "macos", width: 960, height: 720 });
+    await app.waitFor("id:composer.busyMode");
+    await app.scroll("id:chat.list", -2400);
+    await app.waitFor("id:chat.jumpToBottom");
+    const list = app.layout("id:chat.list")!;
+    const first = () => {
+        for (let n = 1; n <= 12; n++) {
+            const selector = "id:chat.turn/turn-c-" + n + "/a-c-1" + (n === 1 ? "" : "-" + n);
+            const f = app.layout(selector);
+            if (f && !f.hidden && f.y >= list.y && f.y < list.y + list.height) return selector;
+        }
+        throw Error("no visible reading anchor");
+    };
+    const id = first();
+    const before = app.layout(id)!;
+    await app.press("id:append");
+    const after = app.layout(id)!;
+    if (!after || Math.abs(after.y - before.y) > 2 || !app.count("id:chat.jumpToBottom"))
+        throw Error("G6 anchor moved");
+    console.log("L1_EVENT " + JSON.stringify({ name: "G6.scroll", id, dy: after.y - before.y }));
+});
