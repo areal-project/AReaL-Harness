@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { reconcileReviewSubmission } from "../reviewComments.js";
 import type { Data } from "../services.js";
 import { dataItems } from "../data-shapes.js";
-import { stopConversationTurn } from "../conversationStop.js";
+import { rememberAcceptedTurn, stopSpecificTurn } from "../conversationStop.js";
 import { recoveredComposerOutcome } from "./recoveredComposerOutcome.js";
 import type { ComposerContext } from "./types.js";
 import type { ComposerSession } from "./useComposerSession.js";
@@ -77,26 +77,26 @@ export function useComposerRecovery(
     const wasConfigure = safeReadString(`${key}:pending-configure`) === unknown;
     safeRemoveItem(`${key}:pending-configure`);
 
+    if (
+      outcome.accepted === true &&
+      outcome.threadId === thread.id &&
+      outcome.operation?.method === "turn/start" &&
+      typeof outcome.turnId === "string" &&
+      outcome.turnId
+    ) {
+      const acceptedTurnId = outcome.turnId;
+      if (!dataItems(thread.turns).some((item: Data) => item.id === acceptedTurnId)) {
+        rememberAcceptedTurn(project.id, thread.id, acceptedTurnId);
+      }
+      // 派发后或建会时已请求停止，仅精确中断原发送产出的 acceptedTurnId，绝不借道通用运行轮选择误停后续轮次。
+      if (queued?.stopOnAcceptance) {
+        void stopSpecificTurn(action, project, thread, acceptedTurnId).catch(
+          session.showDeliveryNotice,
+        );
+      }
+    }
     if (queued) {
       forgetPendingDraft(key, unknown);
-      // 建会时已请求停止，只有原发送的权威回执能指定要中断的轮次。
-      if (
-        queued.stopOnAcceptance &&
-        outcome.accepted === true &&
-        outcome.threadId === thread.id &&
-        outcome.operation?.method === "turn/start" &&
-        typeof outcome.turnId === "string" &&
-        outcome.turnId
-      ) {
-        const acceptedTurnId = outcome.turnId;
-        const turns = dataItems(thread.turns);
-        void stopConversationTurn(action, project, {
-          ...thread,
-          turns: turns.some((item: Data) => item.id === acceptedTurnId)
-            ? turns
-            : [...turns, { id: acceptedTurnId, status: "inProgress" }],
-        }).catch(session.showDeliveryNotice);
-      }
       updateDraft(
         key,
         queued.id,

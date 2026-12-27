@@ -4,6 +4,7 @@ import { createHostCommandLifecycle, settleHostCommand } from "./host-command-li
 
 import {
   stopConversationTurn,
+  stopSpecificTurn,
   releaseSettledStops,
   turnStoppingSnapshot,
 } from "./conversationStop.js";
@@ -561,5 +562,79 @@ describe("Host stop receipts and manual retry", () => {
     await stopConversationTurn(action, project, thread).catch(() => {});
     expect(writes).toHaveLength(2);
     expect(writes[1].commandId).not.toBe(s1);
+  });
+
+  it("retains a recovered accepted turn Stop lock (no pendingMessage) across UNKNOWN updates, cleanup/remount, and projection T", async () => {
+    const { action, project, thread, threadId, turnId, ids, escape, writes, reconcile } =
+      await stopRoute("SUBMISSION_UNKNOWN");
+    // 先清理 stopRoute 初始化时对 turnId(0) 预发的停止，确保测试从干净空投影 + 无 pendingMessage 状态起步。
+    await stopConversationTurn(action, project, thread).catch(() => {});
+    releaseSettledStops(
+      project.id,
+      { ...thread, turns: [{ id: turnId(0), status: "interrupted" }] },
+      {},
+    );
+    writes.length = 0;
+    ids.length = 0;
+    project.outcomes = {};
+
+    const targetTurnId = turnId(1);
+    const draftKey = `areal-gui:draft:${project.id}:${threadId}`;
+    // 模拟 send 返回 UNKNOWN 后清除了 pendingMessage，恢复对账确认已受理 T，但 live thread.turns 仍为空。
+    setPendingMessage(draftKey);
+    thread.turns = [];
+    onTestFinished(() => {
+      releaseSettledStops(
+        project.id,
+        { ...thread, turns: [{ id: targetTurnId, status: "interrupted" }] },
+        {},
+      );
+    });
+
+    // 恢复路径直接针对 T 发起 Stop S1（此时无 pendingMessage、实时投影仍为空）。
+    await expect(stopSpecificTurn(action, project, thread, targetTurnId)).rejects.toMatchObject({
+      submissionUnknown: true,
+      requestId: ids[0],
+    });
+    const s1 = ids[0];
+    expect(s1).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      method: "turn.stop",
+      params: { threadId, expectedTurnId: targetTurnId },
+      commandId: s1,
+    });
+
+    // 在 live thread.turns 仍为空期间发布 unknown/pending/notFound 更新并执行清理与 Esc 重挂：绝不得删掉 S1！
+    for (const state of ["unknown", "pending", "notFound"]) {
+      await reconcile(state);
+      releaseSettledStops(project.id, thread, project.outcomes);
+      escape();
+      expect(turnStoppingSnapshot(project, threadId, undefined)).toBe(true);
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        submissionUnknown: true,
+        requestId: s1,
+      });
+      expect(writes).toHaveLength(1);
+      expect(ids).toEqual([s1]);
+    }
+
+    // 实时投影追上 T(inProgress) 后再次点击 Stop / Esc：必须复用同一个 S1，全程只有 1 个 Stop 命令 ID。
+    thread.turns = [{ id: targetTurnId, status: "inProgress" }];
+    releaseSettledStops(project.id, thread, project.outcomes);
+    expect(turnStoppingSnapshot(project, threadId, thread.turns[0])).toBe(true);
+    escape();
+    await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+      submissionUnknown: true,
+      requestId: s1,
+    });
+    expect(writes).toHaveLength(1);
+    expect(ids).toEqual([s1]);
+
+    // 收到原请求拒绝回执后才解锁。
+    await reconcile("rejected");
+    releaseSettledStops(project.id, thread, project.outcomes);
+    project.outcomes = {};
+    expect(turnStoppingSnapshot(project, threadId, thread.turns[0])).toBe(false);
   });
 });

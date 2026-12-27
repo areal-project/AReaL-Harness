@@ -29,7 +29,7 @@ import {
   setPendingMessage,
   userMessageIds,
 } from "./pendingMessage.js";
-import { stopConversationTurn, turnStoppingSnapshot } from "./conversationStop.js";
+import { stopSpecificTurn, turnStoppingSnapshot } from "./conversationStop.js";
 import { runningCompaction } from "./conversationEvents.js";
 import { parseSideSlashCommand } from "./sideSlashCommand.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
@@ -422,14 +422,20 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         controller?.signal.throwIfAborted();
         if (!job && draftVersion() !== submittedDraftVersion)
           throw new UiMessageError({ id: "chat.submission.retained" });
-        if (job) savePendingDraft(key, sendRequestId, job);
+        const preview = getPendingMessage(key);
+        if (job) {
+          savePendingDraft(
+            key,
+            sendRequestId,
+            preview?.stopRequested ? { ...job, stopOnAcceptance: true } : job,
+          );
+        }
         persistComposerSend(key, sendRequestId);
         preDispatchPendingId = sendRequestId;
         preDispatchKeyKind = "send";
         safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         sendStarted = true;
         cancelTimeout?.();
-        const preview = getPendingMessage(key);
         if (ownsPreview && preview)
           setPendingMessage(key, {
             ...preview,
@@ -516,7 +522,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         });
         // 派发后至首回执之间已请求停止：立即对匹配回执产出的确切轮次发起中断，不波及其他轮次。
         if (stopRequested && acceptedTurnId) {
-          void stopConversationTurn(action, project, session.threadRef.current).catch(
+          void stopSpecificTurn(action, project, session.threadRef.current, acceptedTurnId).catch(
             (cause: unknown) => {
               if (!wasReported(cause) && isCurrent()) setDeliveryNotice(presentError(t, cause));
             },

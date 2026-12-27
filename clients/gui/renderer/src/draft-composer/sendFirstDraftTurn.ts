@@ -14,7 +14,9 @@ import {
 } from "../resilience/safeStorage.js";
 import { clearComposerSkills } from "../ComposerSkills.js";
 import { clearComposerPlugins } from "../ComposerPlugins.js";
-import { acceptPendingMessage } from "../pendingMessage.js";
+import { acceptPendingMessage, getPendingMessage } from "../pendingMessage.js";
+import { stopSpecificTurn } from "../conversationStop.js";
+import { recordRendererError } from "../resilience/rendererErrorBuffer.js";
 
 export async function sendFirstDraftTurn(
   { action, readAction }: Pick<DraftComposerProps, "action" | "readAction">,
@@ -87,7 +89,16 @@ export async function sendFirstDraftTurn(
     captured: first?.context,
     requestId: firstSendRequestId,
     onSendStart: () => {
-      if (first) savePendingDraft(targetKey, firstSendRequestId, first);
+      if (first) {
+        const stopRequested = Boolean(
+          first.stopOnAcceptance || getPendingMessage(targetKey)?.stopRequested,
+        );
+        savePendingDraft(
+          targetKey,
+          firstSendRequestId,
+          stopRequested ? { ...first, stopOnAcceptance: true } : first,
+        );
+      }
       persistComposerSend(targetKey, firstSendRequestId);
       onDispatch(firstSendRequestId);
     },
@@ -116,10 +127,26 @@ export async function sendFirstDraftTurn(
     clearComposerSkills(targetKey);
     clearComposerPlugins(targetKey);
   }
+  const stopRequested = Boolean(getPendingMessage(targetKey)?.stopRequested);
   acceptPendingMessage(targetKey, {
     commandId: sent.commandId ?? firstSendRequestId,
     operationId: sent.operationId,
     turnId: sent.turnId,
     queueItemId: sent.queueItemId,
   });
+  // 两步 Draft->Active 首发等待回执期间已请求停止：仅精确中断本次回执产出的轮次。
+  if (!sent.queued && stopRequested && typeof sent.turnId === "string" && sent.turnId) {
+    void stopSpecificTurn(
+      action,
+      owner,
+      owner.state?.threads?.[threadId] ?? { id: threadId, turns: [] },
+      sent.turnId,
+    ).catch((cause: unknown) => {
+      recordRendererError({
+        source: "session-observation",
+        scope: "draft.sendFirstTurn.stop",
+        cause,
+      });
+    });
+  }
 }

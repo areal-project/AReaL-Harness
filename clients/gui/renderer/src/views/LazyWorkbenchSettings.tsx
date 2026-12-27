@@ -11,6 +11,21 @@ export function preloadWorkbenchSettings() {
 const Content = lazy(() =>
   loadWorkbenchSettings().then((module) => ({ default: module.WorkbenchSettings })),
 );
+const BugReportContent = lazy(() =>
+  loadWorkbenchSettings().then((module) => ({ default: module.BugReportDialog })),
+);
+export function LazyBugReportDialog(
+  props: ComponentProps<typeof import("./WorkbenchSettings.js").BugReportDialog>,
+) {
+  if (!props.open) return null;
+  return (
+    <ErrorBoundary level="panel" scope="bugReport.lazy">
+      <Suspense fallback={null}>
+        <BugReportContent {...props} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
 export function WorkbenchSettings(
   props: ComponentProps<typeof import("./WorkbenchSettings.js").WorkbenchSettings>,
 ) {

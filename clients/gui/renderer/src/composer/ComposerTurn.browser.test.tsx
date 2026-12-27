@@ -10,7 +10,10 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
-import { getPendingMessage } from "../pendingMessage.js";
+import { getPendingMessage, setPendingMessage } from "../pendingMessage.js";
+import { markSending } from "./sending.js";
+import { sendFirstDraftTurn } from "../draft-composer/sendFirstDraftTurn.js";
+import { composerInput } from "../ComposerAttachments.js";
 import {
   enqueueDraft,
   listPipelinedPendingDrafts,
@@ -25,7 +28,11 @@ import { attachmentDrafts } from "../composerDraftAttachments.js";
 import { nextDraftKey } from "../draft-composer/firstTurn.js";
 import { DraftComposer } from "../DraftComposer.js";
 import { Composer } from "../Composer.js";
-import { releaseSettledStops } from "../conversationStop.js";
+import {
+  releaseSettledStops,
+  stopConversationTurn,
+  turnStoppingSnapshot,
+} from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
 import {
   PersistentChatPromptEditor,
@@ -4412,4 +4419,397 @@ test("P2-2: archived implicit model pinned to prior defaultModelRevision is neve
   expect(modelTrigger.textContent).not.toContain("Model B");
   expect(modelTrigger.textContent).not.toContain("today-default-b");
   expect(modelTrigger.textContent).toContain("历史默认模型未知");
+});
+
+test("R2 P1-1: receipt-bound Stop targets exact turn A, never substitutes B, persists across reload, and honors two-step Draft -> Active handoff", async () => {
+  // (a) Direct acceptance with [A(completed), B(inProgress)] -> 0 Stop calls, never B.
+  {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r2-p1a-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1a-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveSend!: (value: Data) => void;
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        return await new Promise<Data>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[]): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes: {},
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[]) => {
+      const project = makeProject(turns);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      releaseSettledStops(projectId, { id: threadId, turns: [] }, {});
+      root.unmount();
+      host.remove();
+    });
+
+    renderView([{ id: "t0", status: "completed", items: [] }]);
+    await userEvent.click(host.querySelector(".lexical-chat-input")!);
+    await userEvent.keyboard("send A{Enter}");
+    await vi.waitFor(() => expect(resolveSend).toBeTypeOf("function"));
+
+    // 点击 Stop（派发后回执前）
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+    await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+
+    // 在 A 回执到达前，live projection 已经进入 [A(completed), B(inProgress)]
+    renderView([
+      { id: "turn-A", status: "completed", items: [] },
+      { id: "turn-B", status: "inProgress", items: [] },
+    ]);
+    resolveSend({ turnId: "turn-A", commandId: "cmd-A" });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stopCalls).toHaveLength(0);
+  }
+
+  // (b) Direct acceptance with [B(inProgress)] only (A absent) -> stops A itself, NEVER B.
+  {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r2-p1b-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1b-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveSend!: (value: Data) => void;
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        return await new Promise<Data>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[]): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes: {},
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[]) => {
+      const project = makeProject(turns);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      releaseSettledStops(
+        projectId,
+        { id: threadId, turns: [{ id: "turn-A", status: "interrupted" }] },
+        {},
+      );
+      root.unmount();
+      host.remove();
+    });
+
+    renderView([{ id: "t0", status: "completed", items: [] }]);
+    await userEvent.click(host.querySelector(".lexical-chat-input")!);
+    await userEvent.keyboard("send A absent{Enter}");
+    await vi.waitFor(() => expect(resolveSend).toBeTypeOf("function"));
+
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+    await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+
+    // live projection 仅有 B(inProgress)，A 不在列表中
+    renderView([{ id: "turn-B", status: "inProgress", items: [] }]);
+    resolveSend({ turnId: "turn-A", commandId: "cmd-A-absent" });
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-A");
+  }
+
+  // (c) Reload-while-held persists stopOnAcceptance immediately into :pending-outbox;
+  // recovered acceptance with [A(completed), B(inProgress)] -> 0 Stop calls, never B;
+  // recovered acceptance with empty turns -> stops exact A.
+  {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r2-p1c-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1c-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let sentRequestId = "";
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        sentRequestId = String(params.requestId ?? "");
+        return await new Promise<Data>(() => {});
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[], outcomes: Data = {}): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes,
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[], outcomes: Data = {}) => {
+      const project = makeProject(turns, outcomes);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      composerDraftStorage.removeItem(`${draftKey}:pending-outbox`);
+      localStorage.removeItem(`${draftKey}:pending`);
+      releaseSettledStops(
+        projectId,
+        { id: threadId, turns: [{ id: "turn-A-rec", status: "interrupted" }] },
+        {},
+      );
+      root.unmount();
+      host.remove();
+    });
+
+    renderView([{ id: "t0", status: "completed", items: [] }]);
+    await userEvent.click(host.querySelector(".lexical-chat-input")!);
+    await userEvent.keyboard("reload while held{Enter}");
+    await vi.waitFor(() => expect(sentRequestId).not.toBe(""));
+
+    // 点击 Stop 后，即使 send Promise 仍在挂起，:pending-outbox 也必须立即持久化 stopOnAcceptance: true
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+    await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+    const persistedRaw = composerDraftStorage.getItem(`${draftKey}:pending-outbox`);
+    expect(persistedRaw).toBeTruthy();
+    const persisted = JSON.parse(persistedRaw!);
+    expect(persisted.stopOnAcceptance).toBe(true);
+
+    // 模拟页面重载（清空内存态但保留持久化 :pending 与 :pending-outbox），恢复到 [A(completed), B(inProgress)] -> 0 次 Stop，不误杀 B
+    const savedPendingOutbox = persistedRaw!;
+    flushSync(() => root.render(<></>));
+    setPendingMessage(draftKey);
+    markSending(draftKey, false);
+    const recoveredOutcome = {
+      [sentRequestId]: {
+        accepted: true,
+        threadId,
+        turnId: "turn-A-rec",
+        operation: {
+          method: "turn/start",
+          requestId: sentRequestId,
+          target: { kind: "thread", threadId },
+        },
+      },
+    };
+    renderView(
+      [
+        { id: "turn-A-rec", status: "completed", items: [] },
+        { id: "turn-B-rec", status: "inProgress", items: [] },
+      ],
+      recoveredOutcome,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stopCalls).toHaveLength(0);
+
+    // 再次恢复到空投影 []：必须精确停止 turn-A-rec
+    flushSync(() => root.render(<></>));
+    localStorage.setItem(`${draftKey}:pending`, sentRequestId);
+    composerDraftStorage.setItem(`${draftKey}:pending-outbox`, savedPendingOutbox);
+    renderView([], recoveredOutcome);
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-A-rec");
+  }
+
+  // (d) Two-step Draft -> Active first-send handoff (sendFirstDraftTurn) honors Stop/Esc.
+  {
+    const projectId = `proj-r2-p1d-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1d-${crypto.randomUUID()}`;
+    const targetKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveSend!: (value: Data) => void;
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        return await new Promise<Data>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const owner: Data = {
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      outcomes: {},
+      core: { instanceId: "core-1", connectionGeneration: 1 },
+      state: { connected: true, threads: { [threadId]: { id: threadId, turns: [] } } },
+    };
+    setPendingMessage(targetKey, {
+      draftId: "draft-first-1",
+      text: "two-step first turn",
+      files: [],
+      previousUserIds: [],
+    });
+    onTestFinished(() => {
+      setPendingMessage(targetKey);
+      composerDraftStorage.removeItem(`${targetKey}:pending-outbox`);
+      localStorage.removeItem(`${targetKey}:pending`);
+      releaseSettledStops(
+        projectId,
+        { id: threadId, turns: [{ id: "turn-draft-1", status: "interrupted" }] },
+        {},
+      );
+    });
+
+    const firstDraft = {
+      id: "draft-first-1",
+      text: "two-step first turn",
+      files: [],
+      steer: false,
+      status: "active" as const,
+      context: { skills: [], plugins: [], references: [], comments: [] },
+    };
+    const sendPromise = sendFirstDraftTurn(
+      { action, readAction: vi.fn(async () => ({ projects: [owner] })) as unknown as Action },
+      {
+        owner,
+        first: firstDraft,
+        threadId,
+        value: "two-step first turn",
+        files: [],
+        submittedInput: composerInput("two-step first turn", []),
+        targetKey,
+        t: (id: string) => id,
+        goalMode: false,
+        onDispatch: vi.fn(),
+      },
+    );
+    await vi.waitFor(() => expect(resolveSend).toBeTypeOf("function"));
+
+    // 在两步交接等待首个 turn.start 回执期间触发 Stop/Esc（共用 stopConversationTurn）
+    await stopConversationTurn(action, owner, { id: threadId, turns: [] });
+    expect(turnStoppingSnapshot(owner, threadId)).toBe(true);
+    const saved = JSON.parse(composerDraftStorage.getItem(`${targetKey}:pending-outbox`) ?? "{}");
+    expect(saved.stopOnAcceptance).toBe(true);
+
+    resolveSend({ turnId: "turn-draft-1", commandId: "cmd-draft-1" });
+    await sendPromise;
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-draft-1");
+  }
 });

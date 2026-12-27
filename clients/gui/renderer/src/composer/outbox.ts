@@ -384,6 +384,43 @@ export function savePendingDraft(key: string, requestId: string, job: OutgoingDr
     throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
   attachmentDrafts.set(storageKey, job.files);
 }
+/** 在派发后等待回执期间立即持久化 stopOnAcceptance，防止刷新重载后丢失该次发送的停止意图。 */
+export function markPendingDraftStopOnAcceptance(key: string, commandId?: string) {
+  const items = read(key);
+  if (items.some((item) => item.status === "active" && !item.steer && !item.stopOnAcceptance)) {
+    write(
+      key,
+      items.map((item) =>
+        item.status === "active" && !item.steer ? { ...item, stopOnAcceptance: true } : item,
+      ),
+    );
+  }
+  const storageKey = key + ":pending-outbox";
+  const raw = composerDraftStorage.getItem(storageKey);
+  if (raw) {
+    try {
+      const saved = JSON.parse(raw);
+      if (isPersistedDraftRecord(saved) && !saved.steer && !saved.stopOnAcceptance) {
+        composerDraftStorage.setItem(
+          storageKey,
+          JSON.stringify({ ...saved, stopOnAcceptance: true }),
+        );
+      }
+    } catch {
+      // 存储损坏时跳过，不影响原提交身份核对。
+    }
+  }
+  if (commandId) {
+    const records = listPipelinedPendingDrafts(key);
+    const target = records.find(
+      (row) => row.requestId === commandId && !row.steer && !row.stopOnAcceptance,
+    );
+    if (target) {
+      target.stopOnAcceptance = true;
+      composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify(records));
+    }
+  }
+}
 export function forgetPendingDraft(key: string, requestId?: string) {
   const storageKey = key + ":pending-outbox";
   composerDraftStorage.removeItem(storageKey);

@@ -72,6 +72,7 @@ import {
   stageThreadDraft,
 } from "./Composer.js";
 import { recordComposerConfigHandoff } from "./composer/handoffConfig.js";
+import { stopSpecificTurn } from "./conversationStop.js";
 import { useBrowserDraftPreparation } from "./draft-composer/useBrowserDraftPreparation.js";
 import { renderDraftComposerSurface } from "./draft-composer/DraftComposerSurface.js";
 import { useDraftEditor, type DraftEditor } from "./draft-composer/useDraftEditor.js";
@@ -1394,12 +1395,29 @@ export function DraftComposer(props: DraftComposerProps) {
           forgetPipelinedPendingDraft(key, creationTracker.firstSendRequestId);
           forgetPipelinedPendingDraft(targetKey, creationTracker.firstSendRequestId);
         }
+        const stopRequested = Boolean(
+          creationTracker.stopRequested || getPendingMessage(targetKey)?.stopRequested,
+        );
         acceptPendingMessage(targetKey, {
           commandId: sent?.commandId ?? creationTracker.firstSendRequestId,
           operationId: sent?.operationId,
           turnId: sent?.turnId,
           queueItemId: sent?.queueItemId,
         });
+        if (!sent?.queued && stopRequested && typeof sent?.turnId === "string" && sent.turnId) {
+          void stopSpecificTurn(
+            props.action,
+            owner,
+            owner.state?.threads?.[result.threadId] ?? { id: result.threadId, turns: [] },
+            sent.turnId,
+          ).catch((cause: unknown) => {
+            recordRendererError({
+              source: "session-observation",
+              scope: "draft.pipelinedFirstTurn.stop",
+              cause,
+            });
+          });
+        }
       } else {
         await sendFirstDraftTurn(props, {
           first,
@@ -1425,6 +1443,7 @@ export function DraftComposer(props: DraftComposerProps) {
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
       }
     } catch (e) {
+      const targetStopRequested = Boolean(targetKey && getPendingMessage(targetKey)?.stopRequested);
       if (targetKey) setPendingMessage(targetKey);
 
       const failure = e as RecoveryFailure;
@@ -1442,7 +1461,10 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       if (first && targetKey) {
         if (requestId) {
-          first = { ...first, stopOnAcceptance: creationTracker.stopRequested };
+          first = {
+            ...first,
+            stopOnAcceptance: Boolean(creationTracker.stopRequested || targetStopRequested),
+          };
           savePendingDraft(targetKey, requestId, first);
         } else forgetPendingDraft(targetKey);
         if (
