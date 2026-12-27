@@ -39,6 +39,32 @@ DOC_FILES = frozenset(
 )
 
 CARGO_PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"', re.MULTILINE)
+NSH_VISUAL_EXTENSIONS = (".tsx", ".css", ".swift", ".rs", ".patch")
+NSH_VISUAL_PREFIXES = tuple(
+    "clients/nsh/ui-kit/ clients/nsh/components/ clients/nsh/tests/visual/ "
+    "clients/nsh/ext/ clients/nsh/patches/ clients/nsh/verification/ "
+    "design/tokens/ clients/gui/packages/ui-tokens/".split()
+)
+NSH_VISUAL_EXACT_PATHS = frozenset(
+    "clients/nsh/theme.json clients/nsh/nsh.json clients/nsh/nsh.lock "
+    "clients/nsh/rust-toolchain.toml clients/nsh/scripts/nsh.sh clients/nsh/scripts/nsh-cargo "
+    "clients/nsh/features/chat/composerLook.ts clients/gui/scripts/sync-nsh-tokens.mjs".split()
+)
+NSH_VISUAL_NAME_RE = re.compile(r"(?:tokens?|theme|visual|layout|style)", re.IGNORECASE)
+
+
+def needs_nsh_visual(changed: list[str]) -> bool:
+    """判断变更是否触及 NSH UI/视觉/主题/布局/原生渲染路径，决定是否运行重型 macOS 视觉矩阵。"""
+    for path in changed:
+        if path in NSH_VISUAL_EXACT_PATHS or path.startswith(NSH_VISUAL_PREFIXES):
+            return True
+        if not path.startswith("clients/nsh/") or path.lower().endswith(".md"):
+            continue
+        if path.lower().endswith(NSH_VISUAL_EXTENSIONS):
+            return True
+        if NSH_VISUAL_NAME_RE.search(path.removeprefix("clients/nsh/")):
+            return True
+    return False
 
 
 def _git_lines(root: Path, *args: str) -> list[str]:
@@ -347,7 +373,10 @@ def build_steps(
         )
 
     if nsh_files and (root / "clients/nsh/scripts/smoke.sh").is_file():
-        steps.append({"id": "nsh-smoke", "cmd": ["bash", "clients/nsh/scripts/smoke.sh"]})
+        smoke_cmd = ["bash", "clients/nsh/scripts/smoke.sh"]
+        if os.environ.get("AREAL_NSH_FULL_VISUAL") != "1" and not needs_nsh_visual(changed):
+            smoke_cmd.append("--skip-visual")
+        steps.append({"id": "nsh-smoke", "cmd": smoke_cmd})
 
     if py_files:
         steps.append(
