@@ -104,9 +104,16 @@ impl Manifest {
         }
         Ok(())
     }
-    fn validate(&self, resources: &Path) -> Result<()> {
-        let core: serde_json::Value =
-            serde_json::from_slice(&fs::read(resources.join("areal-core/manifest.json"))?)?;
+    fn validate(&self, resources: &Path) -> Result<serde_json::Value> {
+        // 解析的必须是签名清单锁定的同一份字节，不能在校验后再读一次取版本。
+        let path = Path::new("areal-core/manifest.json");
+        let bytes = fs::read(resources.join(path))?;
+        ensure!(
+            matches!(self.files.get(path), Some(Entry::File { sha256, .. })
+            if *sha256 == storage::digest(&bytes)),
+            "Core manifest digest mismatch"
+        );
+        let core: serde_json::Value = serde_json::from_slice(&bytes)?;
         let files = core["files"].as_object().context("missing Core manifest")?;
         ensure!(
             core["apiVersion"] == "areal.core.v1",
@@ -180,11 +187,15 @@ impl Manifest {
             );
         }
         crate::local_relay::verify_runtime(&resources.join("areal-relay"))?;
-        Ok(())
+        Ok(core)
     }
 }
 
 pub(super) fn verify(root: &Path, entry: &Candidate) -> Result<()> {
+    verified_core(root, entry).map(drop)
+}
+
+pub(super) fn verified_core(root: &Path, entry: &Candidate) -> Result<serde_json::Value> {
     ensure!(root.canonicalize()? == root, "invalid runtime root");
     let manifest_path = root.join("manifest.json");
     ensure!(

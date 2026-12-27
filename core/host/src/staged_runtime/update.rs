@@ -105,6 +105,9 @@ impl Upgrade {
         self.cache.join(&self.candidate.digest).join(EXE)
     }
     pub(crate) fn verify(&self, exe: &Path, version: &str) -> Result<()> {
+        self.verified_core(exe, version).map(drop)
+    }
+    pub(crate) fn verified_core(&self, exe: &Path, version: &str) -> Result<Value> {
         self.candidate.validate(&self.channel)?;
         storage::check_private_dir(&self.cache)?;
         ensure!(
@@ -116,7 +119,7 @@ impl Upgrade {
             "staged target changed"
         );
         check_revocation(&self.cache, &self.candidate)?;
-        bundle::verify(&self.cache.join(&self.candidate.digest), &self.candidate)
+        bundle::verified_core(&self.cache.join(&self.candidate.digest), &self.candidate)
     }
     pub(crate) fn selection(&self) -> (&str, &str) {
         (&self.channel, &self.candidate.digest)
@@ -155,6 +158,18 @@ mod tests {
             candidate,
         };
         let exe = upgrade.executable();
+        upgrade.verify(&exe, "1.2.3").unwrap();
+        let core = exe.ancestors().nth(2).unwrap().join("manifest.json");
+        let original = base.join("original.json");
+        let mut forged = upgrade.verified_core(&exe, "1.2.3").unwrap();
+        assert_eq!(forged["stateVersion"], 41);
+        forged["stateVersion"] = json!(99);
+        forged["coreBuild"]["stateVersion"] = json!(99);
+        fs::rename(&core, &original).unwrap();
+        storage::write(&core, &forged).unwrap();
+        fs::set_permissions(&core, fs::metadata(&original).unwrap().permissions()).unwrap();
+        assert!(upgrade.verified_core(&exe, "1.2.3").is_err());
+        fs::rename(original, core).unwrap();
         upgrade.verify(&exe, "1.2.3").unwrap();
         assert!(upgrade.verify(&exe, "1.2.4").is_err());
         assert!(

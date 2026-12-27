@@ -729,8 +729,11 @@ impl Target {
         self.bundle.join("bin/areal")
     }
     fn verify(&self) -> Result<()> {
+        self.verified_manifest().map(drop)
+    }
+    fn verified_manifest(&self) -> Result<Value> {
         if let Some(staged) = &self.staged {
-            return staged.verify(&self.executable(), &self.version);
+            return staged.verified_core(&self.executable(), &self.version);
         }
         ensure!(
             (self.homebrew || self.entry.is_symlink())
@@ -758,6 +761,14 @@ impl Target {
                 && manifest["platform"] == platform,
             "manifest version or platform mismatch"
         );
+        self.check_manifest(&manifest)?;
+        let expected = manifest["files"]
+            .as_object()
+            .context("missing bundle inventory")?;
+        self.check_files(expected)?;
+        Ok(manifest)
+    }
+    fn check_manifest(&self, manifest: &Value) -> Result<()> {
         if manifest["manifestVersion"] == 2 {
             let identity = &manifest["coreBuild"];
             ensure!(
@@ -771,10 +782,12 @@ impl Target {
                     && (identity["workingTree"] == "true") == (manifest["workingTree"] == true),
                 "Core build identity does not match manifest"
             );
+        } else {
+            ensure!(self.staged.is_none(), "missing signed Core build identity");
         }
-        let expected = manifest["files"]
-            .as_object()
-            .context("missing bundle inventory")?;
+        Ok(())
+    }
+    fn check_files(&self, expected: &serde_json::Map<String, Value>) -> Result<()> {
         for required in [
             "bin/areal",
             "libexec/areal/areal-runtime",
@@ -816,7 +829,17 @@ impl Target {
         }
         Ok(())
     }
-    async fn check_program(&self) -> Result<()> {
+    fn reader_version(&self) -> Result<u64> {
+        let manifest = self.verified_manifest()?;
+        if self.staged.is_some() {
+            self.check_manifest(&manifest)?;
+        }
+        manifest["stateVersion"]
+            .as_u64()
+            .filter(|v| (1..=u64::from(u32::MAX)).contains(v))
+            .context("missing or invalid target stateVersion")
+    }
+    async fn check_program(&self) -> Result<Option<String>> {
         let mut command = TrustedCommand::persistent(&self.executable())?;
         command.arg("--version");
         let output = command.output(Duration::from_secs(30)).await?;
@@ -826,7 +849,21 @@ impl Target {
                     == Some(self.version.as_str()),
             "installed executable version mismatch"
         );
-        self.verify()
+        if self.staged.is_some() {
+            self.verify()?;
+            return Ok(None);
+        }
+        // 安装目录没有独立的清单签名。只为与目标二进制自报构建一致的清单摘要留下证明。
+        let mut command = TrustedCommand::persistent(&self.executable())?;
+        command.arg("build-info");
+        let info = command.output(Duration::from_secs(30)).await?;
+        let manifest = self.verified_manifest()?;
+        let verified = info.status.success()
+            && serde_json::from_slice::<Value>(&info.stdout).is_ok_and(|build| {
+                build["stateVersion"] == manifest["stateVersion"]
+                    && (manifest["manifestVersion"] == 1 || build == manifest["coreBuild"])
+            });
+        Ok(verified.then(|| self.manifest_digest.clone()))
     }
 }
 
@@ -869,6 +906,90 @@ fn inventory(
 }
 
 impl Host {
+    fn check_stores(&self, reader: u64, fenced: bool) -> Result<Vec<std::fs::File>> {
+        use std::{fs, io::ErrorKind, os::unix::fs::OpenOptionsExt};
+        #[derive(Deserialize)]
+        struct Header {
+            version: u64,
+        }
+
+        // slots 包含导入和休眠登记。另查磁盘上的直接登记、工作区绑定和未加载的默认目录。
+        let registered: BTreeSet<_> = self
+            .registrations()
+            .into_iter()
+            .map(|r| r.data_dir)
+            .collect();
+        let mut roots = registered.clone();
+        for path in storage::json_records(&self.home.join("host/projects"), false)? {
+            roots.insert(storage::read::<crate::ProjectRegistration>(&path)?.data_dir);
+        }
+        for path in storage::json_records(&self.home.join("workspaces"), false)? {
+            roots.insert(storage::read::<PathBuf>(&path)?);
+        }
+        roots.insert(self.home.join("state"));
+        let mut parents = BTreeSet::from([
+            self.home.join("projects"),
+            self.home.join("instances"),
+            self.home.join("workbench/native"),
+        ]);
+        parents.extend(self.registry.power_sources()?.into_values());
+        for parent in parents {
+            let entries = match fs::read_dir(&parent) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            for entry in entries {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    roots.insert(entry.path().join("state"));
+                }
+            }
+        }
+        let mut locks = Vec::new();
+        for root in roots {
+            ensure!(root.is_absolute(), "invalid project Store root");
+            if !root.try_exists()? {
+                continue;
+            }
+            ensure!(root.canonicalize()? == root, "project Store path changed");
+            // 已登记项目由 inventory 持锁。额外发现的离线 Store 只打开原锁，绝不创建或清理文件。
+            if fenced && !registered.contains(&root) {
+                let path = root.join("owner.lock");
+                if !path.try_exists()? && storage::json_records(&root, false)?.is_empty() {
+                    continue;
+                }
+                let lock = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(&path)?;
+                fs2::FileExt::try_lock_exclusive(&lock)?;
+                storage::check_lock_identity(&lock, &path)?;
+                locks.push(lock);
+            }
+            for path in storage::json_records(&root, false)? {
+                // 与 Store 的损坏记录隔离一致。只读取顶层版本，正文及嵌套版本不参与判断。
+                let Ok(file) = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path)
+                else {
+                    continue;
+                };
+                if file.metadata()?.is_file()
+                    && let Ok(Header { version }) =
+                        serde_json::from_reader(std::io::BufReader::new(file))
+                {
+                    ensure!(
+                        version <= reader,
+                        "project session version {version} exceeds target stateVersion {reader}"
+                    );
+                }
+            }
+        }
+        Ok(locks)
+    }
+
     pub(super) fn update_status(&self) -> Result<Value> {
         let pending = match pending(&self.home) {
             Ok(Some(pending)) => pending,
@@ -1029,6 +1150,8 @@ impl Host {
         );
         let _active = matches!(input.action, Action::Apply).then(|| self.stop_admission.begin());
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"method":"host.update","hostId":self.identity.host_id,"generation":self.identity.generation,"targetVersion":input.target_version,"action":input.action,"state":"acceptedPending"});
+        let mut verified_build = None;
+        let mut reader = None;
         let target = match input.action {
             Action::Prepare => {
                 ensure!(
@@ -1064,7 +1187,7 @@ impl Host {
                         .verify()
                         .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
                 }
-                target
+                verified_build = target
                     .check_program()
                     .await
                     .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
@@ -1095,9 +1218,18 @@ impl Host {
                     )
                 );
                 let target: Target = serde_json::from_value(prepared.evidence["target"].clone())?;
-                target
-                    .verify()
+                ensure!(
+                    target.version == input.target_version
+                        && (target.staged.is_some()
+                            || prepared.evidence["verifiedBuild"] == target.manifest_digest),
+                    wire::error("invalidUpdateTarget", "missing verified target build-info")
+                );
+                let version = target
+                    .reader_version()
                     .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
+                self.check_stores(version, false)
+                    .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
+                reader = Some(version);
                 target
             }
         };
@@ -1118,7 +1250,7 @@ impl Host {
             &Operation {
                 digest: digest.clone(),
                 receipt: receipt.clone(),
-                evidence: json!({"target":target,"stopDispatch":"notStarted"}),
+                evidence: json!({"target":target,"stopDispatch":"notStarted","verifiedBuild":verified_build}),
             },
         )?;
         match input.action {
@@ -1155,6 +1287,16 @@ impl Host {
                         self.save(&input.request_id, &digest, &receipt)?;
                         self.changed();
                         return Ok(receipt);
+                    }
+                    // activity 会让出执行权，预约停止前重新枚举期间写入或新登记的项目。
+                    if let Err(error) =
+                        self.check_stores(reader.context("missing target version")?, false)
+                    {
+                        receipt["state"] = json!("blocked");
+                        receipt["message"] = json!(error.to_string());
+                        self.save(&input.request_id, &digest, &receipt)?;
+                        self.changed();
+                        return Err(wire::error("invalidUpdateTarget", error.to_string()));
                     }
                 }
                 // 活动探测让出执行权时仍可进入凭据读取。两种策略都须在预约前复核，
@@ -1552,7 +1694,14 @@ impl Host {
                 && target.version == record.receipt["targetVersion"],
             "preparation changed"
         );
-        let transition = handoff::Transition::prepare(self, &id, &target, managed)?;
+        let transition = match handoff::Transition::prepare(self, &id, &target, managed) {
+            Err(e) if e.is::<wire::Error>() => {
+                record.receipt["state"] = json!("blocked");
+                record.receipt["message"] = json!(format!("Original stop retained: {e}"));
+                return self.save(&id, &record.digest, &record.receipt);
+            }
+            other => other?,
+        };
         record.evidence["upgradeTransition"] = json!(transition);
         self.write_operation(&id, &record)?;
         let lock = self.recovery.lease.upgrade().context("missing Host lock")?;
@@ -1769,7 +1918,7 @@ mod tests {
             std::fs::write(path, name).unwrap();
             files.insert(name.into(), json!(storage::digest(name.as_bytes())));
         }
-        std::fs::write(bundle.join("manifest.json"), serde_json::to_vec(&json!({"manifestVersion":1,"productVersion":"areal 9.0.0","platform":if cfg!(target_os="macos") {"darwin/arm64"} else {"linux/x86_64"},"files":files})).unwrap()).unwrap();
+        std::fs::write(bundle.join("manifest.json"), serde_json::to_vec(&json!({"manifestVersion":1,"stateVersion":41,"productVersion":"areal 9.0.0","platform":if cfg!(target_os="macos") {"darwin/arm64"} else {"linux/x86_64"},"files":files})).unwrap()).unwrap();
     }
 
     #[test]

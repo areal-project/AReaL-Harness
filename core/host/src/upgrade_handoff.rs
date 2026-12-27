@@ -72,7 +72,10 @@ impl Transition {
         host.hold_exit()?;
         let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
         storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
-        target.verify()?;
+        let offline = target
+            .reader_version()
+            .and_then(|v| host.check_stores(v, true))
+            .map_err(|e| wire::error("invalidUpdateTarget", e.to_string()))?;
         let (channel, digest) = target.selection();
         let permitted_successor_digest = storage::file_digest(&target.executable())?;
         let selection_revision = target
@@ -82,6 +85,7 @@ impl Transition {
                 crate::staged_runtime::commit_upgrade(&host.home, channel, &target.version, digest)
             })
             .transpose()?;
+        host.stop_admission.fences.borrow_mut().extend(offline);
         Ok(Self {
             original_request_id: id.into(),
             home_id: home_id(&host.home)?,
@@ -103,7 +107,7 @@ impl Transition {
         executable: &Path,
         version: &str,
         managed: bool,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         ensure!(
             self.pid == std::process::id()
                 && self.managed == managed
@@ -126,7 +130,7 @@ impl Transition {
                 revision,
             )?;
         }
-        target.verify()
+        target.reader_version()
     }
     pub(super) fn exec(&self, home: &Path, target: &Target, lock: &File) -> Result<()> {
         self.check(
@@ -154,7 +158,7 @@ impl Transition {
         target: &Target,
         exe: &Path,
     ) -> Result<()> {
-        self.check(
+        let reader = self.check(
             &host.home,
             target,
             exe,
@@ -181,6 +185,12 @@ impl Transition {
                     == Some(&self.permitted_successor_digest),
             "stale upgrade transition"
         );
+        // exec 只继承 Host 锁。重新取得项目锁，持有至完成回执落盘。
+        let _projects = host
+            .inventory()?
+            .context("missing inventory")?
+            .hold_all(&host.home)?;
+        let _offline = host.check_stores(reader, true)?;
         // 原操作的同一次原子替换同时撤销 nonce、提交新代和回执，崩溃后不靠版本补认。
         op.evidence
             .as_object_mut()
@@ -380,6 +390,21 @@ mod tests {
                 "acceptedPending"
             );
             assert!(areal_local_service::inventory::load(&home)?.latched());
+            // exec 后旧代项目锁已经释放，后继必须在原回执提交前重新验证。
+            host.slots.borrow_mut().clear();
+            let state = home.join("instances/offline/state");
+            fs::create_dir_all(&state)?;
+            fs::write(state.join("owner.lock"), [])?;
+            let session = state.join("late.json");
+            fs::write(&session, br#"{"version":42}"#)?;
+            let err = host.settle_update_start(Some(&transition)).unwrap_err();
+            assert!(err.to_string().contains("42"), "{err}");
+            assert_eq!(
+                host.receipt("apply")?.unwrap().receipt["state"],
+                "acceptedPending"
+            );
+            assert!(areal_local_service::inventory::load(&home)?.latched());
+            fs::write(&session, br#"{"version":41}"#)?;
             host.settle_update_start(Some(&transition))?;
             assert!(!areal_local_service::inventory::load(&home)?.latched());
             assert!(transition.consume(&host, &mut op, &target, &exe).is_err());
@@ -435,6 +460,19 @@ mod tests {
                 apply_request_id: Some("apply".into()),
             },
         )?;
+        if case == "committed" {
+            let selector = home.join("runtime-selector.json");
+            let before = fs::read(&selector).ok();
+            let state = home.join("projects/inactive/state");
+            fs::create_dir_all(&state)?;
+            fs::write(state.join("owner.lock"), [])?;
+            let session = state.join("late.json");
+            fs::write(&session, br#"{"version":42}"#)?;
+            let err = Transition::prepare(&host, "apply", &target, managed).unwrap_err();
+            assert!(err.to_string().contains("42"), "{err}");
+            assert_eq!(fs::read(&selector).ok(), before);
+            fs::write(&session, br#"{"version":40}"#)?;
+        }
         let transition = Transition::prepare(&host, "apply", &target, managed)?;
         if case == "committed" {
             std::process::exit(0)
