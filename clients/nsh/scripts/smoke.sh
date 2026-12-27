@@ -7,12 +7,14 @@ NSH_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 MANIFEST_ONLY=0
 REQUIRE_NSH=0
+SKIP_VISUAL=0
 for arg in "$@"; do
   case "$arg" in
     --manifest-only) MANIFEST_ONLY=1 ;;
     --require-nsh) REQUIRE_NSH=1 ;;
+    --skip-visual) SKIP_VISUAL=1 ;;
     -h|--help)
-      echo "Usage: bash clients/nsh/scripts/smoke.sh [--manifest-only] [--require-nsh]"
+      echo "Usage: bash clients/nsh/scripts/smoke.sh [--manifest-only] [--require-nsh] [--skip-visual]"
       exit 0
       ;;
     *)
@@ -25,6 +27,13 @@ done
 if [ "$MANIFEST_ONLY" -eq 1 ] && [ "$REQUIRE_NSH" -eq 1 ]; then
   echo "[nsh-smoke] --manifest-only conflicts with --require-nsh" >&2
   exit 2
+fi
+if [ "$SKIP_VISUAL" -eq 1 ] && [ "$REQUIRE_NSH" -eq 1 ]; then
+  echo "[nsh-smoke] --skip-visual conflicts with --require-nsh" >&2
+  exit 2
+fi
+if [ "${AREAL_NSH_FULL_VISUAL:-0}" = "1" ]; then
+  SKIP_VISUAL=0
 fi
 
 python3 - "$NSH_DIR/nsh.json" <<'PY'
@@ -79,11 +88,23 @@ run_nsh_clean() {
   log_file="$(mktemp "${TMPDIR:-/tmp}/areal-nsh-smoke.XXXXXX")"
   trap 'rm -f "$log_file"' RETURN
   set +e
-  local -a command=(scripts/nsh.sh "$subcmd" .)
-  if [[ "$REQUIRE_NSH" == 1 && "$subcmd" == test && "$(uname -sm)" == "Darwin arm64" ]]; then
-    command=(python3 verification/cold-start.py test)
+  if [[ "$subcmd" == test && "$SKIP_VISUAL" == 1 && "${AREAL_NSH_FULL_VISUAL:-0}" != 1 ]]; then
+    # 仅非 UI 改动跳过重型 macOS 视觉渲染矩阵；始终运行原生单测与全部无头测试。
+    (
+      cd "$NSH_DIR"
+      shopt -s nullglob
+      headless_tests=(*.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx)
+      (( ${#headless_tests[@]} > 0 )) || { echo "[nsh-smoke] no headless test files matched" >&2; exit 1; }
+      CI=1 NO_COLOR=1 TERM=dumb cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml &&
+        CI=1 NO_COLOR=1 TERM=dumb scripts/nsh.sh test "${headless_tests[@]}"
+    ) >"$log_file" 2>&1
+  else
+    local -a command=(scripts/nsh.sh "$subcmd" .)
+    if [[ "$REQUIRE_NSH" == 1 && "$subcmd" == test && "$(uname -sm)" == "Darwin arm64" ]]; then
+      command=(python3 verification/cold-start.py test)
+    fi
+    (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb "${command[@]}" >"$log_file" 2>&1)
   fi
-  (cd "$NSH_DIR" && CI=1 NO_COLOR=1 TERM=dumb "${command[@]}" >"$log_file" 2>&1)
   local status=$?
   set -e
   # 剥离 TTY 进度条回车覆盖帧，避免刷屏截断真实编译或单测报错。
@@ -108,6 +129,10 @@ node --experimental-transform-types --test "$NSH_DIR/tests/localHostTransport.te
 
 echo "[nsh-smoke] running nsh check ."
 run_nsh_clean check
-echo "[nsh-smoke] running nsh test ."
+if [ "$SKIP_VISUAL" -eq 1 ]; then
+  echo "[nsh-smoke] running nsh test (headless/unit only; visual matrices skipped, set AREAL_NSH_FULL_VISUAL=1 to force)"
+else
+  echo "[nsh-smoke] running nsh test ."
+fi
 run_nsh_clean test
 echo "[nsh-smoke] passed"

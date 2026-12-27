@@ -148,6 +148,7 @@ fi
 "$node" --input-type=module - "$address" > "$stage/config.json" <<'JS'
 const [publicOrigin] = process.argv.slice(2);
 console.log(JSON.stringify({publicOrigin, listen:'127.0.0.1:18443', trustedLocalTlsProxy:true,
+  maxConnectionsPerIp:32, requestsPerSecondPerIp:50,
   dataDir:'/var/lib/areal-relay/state',allowedClientOrigins:[publicOrigin],allowedAppOrigins:['capacitor://localhost']}));
 JS
 cat > "$stage/service" <<UNIT

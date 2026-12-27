@@ -181,6 +181,29 @@ PUSH_SMOKES = {
 }
 
 
+CORE_BUILD_PREFIXES = ("core/", "runtime/", "schemas/", "upstream/", ".cargo/", "rust-toolchain")
+CORE_BUILD_EXACT_PATHS = frozenset(
+    "Makefile clippy.toml .clippy.toml rustfmt.toml .rustfmt.toml scripts/package.py".split()
+)
+
+
+def can_reuse_smoke_core(plan):
+    # 未触及任何 Rust/Cargo/schema/构建输入或未知回退路径时复用已验 Core；重命名旧路径一并纳入检查。
+    all_paths = set(plan["paths"]).union(plan.get("safetyPaths", ()))
+    return (
+        plan.get("selectionMode") == "diff"
+        and not plan.get("selectionFallback")
+        and not plan.get("fallbackPaths")
+        and bool(all_paths)
+        and not any(
+            is_source_input_path(path)
+            or path.startswith(CORE_BUILD_PREFIXES)
+            or path in CORE_BUILD_EXACT_PATHS
+            for path in all_paths
+        )
+    )
+
+
 def add_push_smokes(plan):
     # 远端 Web 冒烟绑定 Linux 构建。本地复用其命令、浏览器与运行时要求，另建当前平台的依赖链。
     items = {item["id"]: item for item in plan["items"]}
@@ -196,19 +219,10 @@ def add_push_smokes(plan):
         if not paths:
             continue
         if build not in items:
-            # 保留构建依赖，执行时才校验本地产物。重命名的旧路径也必须是纯 GUI 输入。
-            gui_only = (
-                plan.get("selectionMode") == "diff"
-                and not plan.get("selectionFallback")
-                and all(
-                    path.startswith("clients/gui/") and not is_source_input_path(path)
-                    for path in set(plan["paths"]).union(plan.get("safetyPaths", ()))
-                )
-            )
             items[build] = dict(
                 id=build,
                 command=["python3", "scripts/verification.py", "ensure-smoke-core"]
-                if gui_only
+                if can_reuse_smoke_core(plan)
                 else ["make", "build"],
                 phase="push",
                 group="local",

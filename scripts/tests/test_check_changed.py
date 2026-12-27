@@ -1477,6 +1477,28 @@ class ChangedChecks(unittest.TestCase):
         build = next(item for item in plan["items"] if item["id"] == "push-build:core")
         self.assertEqual(build["command"], ["make", "build"])
 
+    def test_zero_rust_cross_client_ts_diff_reuses_smoke_core_and_rust_still_builds(self):
+        gui = "clients/gui/renderer/src/ConversationComposer.tsx"
+        ts_diff = [
+            "clients/client-ts/src/model.ts",
+            gui,
+            "clients/nsh/features/chat/projection.ts",
+            "docs/features.md",
+        ]
+        selected = self.push(ts_diff)
+        self.assertEqual(
+            selected["push-build:core"]["command"],
+            ["python3", "scripts/verification.py", "ensure-smoke-core"],
+        )
+        for path in (
+            "clients/nsh/ext/areal-nsh-native/src/lib.rs",
+            "clients/cli/src/main.rs",
+            "unmapped/new-driver.ts",
+        ):
+            with self.subTest(path=path):
+                mixed = self.push([*ts_diff, path])
+                self.assertEqual(mixed["push-build:core"]["command"], ["make", "build"])
+
     def test_push_focused_web_smokes_use_local_dependencies(self):
         for path, script in (
             ("renderer/src/ComposerQueue.tsx", "test:queue"),

@@ -14,6 +14,7 @@
     "./model-selection": "./src/model-selection/index.ts",
     "./side-chat-session": "./src/side-chat-session/side-chat-session.ts",
     "./composer-session": "./src/composer-session/index.ts",
+    "./task-center-filter": "./src/task-center-filter/index.ts",
     "./transport": "./src/host-errors/transport.ts",
     "./host-protocol": "./generated/host-protocol.ts"
   }

@@ -145,7 +145,7 @@ def slot_lock(directory):
 def build_receipt(root, directory):
     if platform.system() == "Darwin":
         private_shell_info(root, directory)
-    return {
+    receipt = {
         "schemaVersion": 1,
         "sourceRoot": str(root),
         "sourceRevision": subprocess.check_output(
@@ -154,6 +154,9 @@ def build_receipt(root, directory):
         "inputHash": source_input_hash(root),
         "files": {name: digest(path) for name, path in real_artifacts(directory)},
     }
+    if directory.name in {"debug", "release", "release-local"}:
+        receipt["profile"] = directory.name
+    return receipt
 
 
 def real_artifacts(directory):
@@ -173,34 +176,95 @@ def check_files(directory, receipt):
             raise ValueError(f"artifact changed since build/deployment: {path}")
 
 
+def _common_worktree_root(root):
+    try:
+        raw = subprocess.check_output(
+            ["git", "--no-optional-locks", "rev-parse", "--git-common-dir"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not raw:
+        return None
+    common = Path(raw)
+    common = common.resolve() if common.is_absolute() else (root / common).resolve()
+    return common.parent if common.name == ".git" and common.parent != root.resolve() else None
+
+
+def _stage_verified_core(source, destination, receipt, receipt_extra):
+    # doctor 与 real_artifacts 拒绝软链；经临时目录原子复制为真实文件，校验后再落盘回执。
+    if destination.is_symlink() or (
+        platform.system() == "Darwin" and (destination / "shells").is_symlink()
+    ):
+        raise ValueError(f"destination must be a real directory: {destination}")
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".deploy-", dir=destination) as temporary:
+        staging = Path(temporary)
+        for name in artifact_files():
+            if (destination / name).is_symlink():
+                raise ValueError(f"destination must be a real file: {destination / name}")
+            (staging / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / name, staging / name)
+        check_files(staging, receipt)
+        check_files(source, receipt)
+        for name in artifact_files():
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists() or digest(target) != receipt["files"][name]:
+                os.replace(staging / name, target)
+        write_json(staging / RECEIPT, {**receipt, **receipt_extra})
+        os.replace(staging / RECEIPT, destination / RECEIPT)
+
+
 def ensure_smoke_core(root):
     directory = root / "target/debug"
     expected = source_input_hash(root)
 
-    def verify():
-        receipt = json.loads((directory / RECEIPT).read_text())
+    def verify(candidate):
+        if candidate.is_symlink():
+            raise ValueError(f"Core artifact directory must not be a symlink: {candidate}")
+        receipt = json.loads((candidate / RECEIPT).read_text())
         if (
             expected == UNKNOWN_NOGIT_HASH
             or not isinstance(receipt, dict)
             or receipt.get("inputHash") != expected
+            or receipt.get("profile") not in (None, "debug")
             or not isinstance(receipt.get("files"), dict)
         ):
             raise ValueError("invalid or stale Core receipt")
-        check_files(directory, receipt)
-        # GUI 提交可以改变 HEAD。保留原构建身份，同时核对二进制内嵌的实际输入。
+        check_files(candidate, receipt)
+        if platform.system() == "Darwin":
+            private_shell_info(root, candidate)
+        # 非 Rust 提交可以改变 HEAD。保留原构建身份，同时核对二进制内嵌的实际输入。
         info = json.loads(
-            subprocess.check_output([str(directory / "areal"), "build-info"], timeout=15)
+            subprocess.check_output([str(candidate / "areal"), "build-info"], timeout=15)
         )
         if not isinstance(info, dict) or info.get("inputHash") != expected:
             raise ValueError("Core build-info differs from checkout inputs")
+        return receipt
 
     try:
-        verify()
+        verify(directory)
+        return {"reused": True, "inputHash": expected}
     except (OSError, ValueError, subprocess.SubprocessError):
-        subprocess.check_call(["make", "build"], cwd=root)
-        verify()
-        return {"reused": False, "inputHash": expected}
-    return {"reused": True, "inputHash": expected}
+        pass
+    if (common_root := _common_worktree_root(root)) is not None:
+        common_dir = (common_root / "target/debug").resolve()
+        if common_dir != directory.resolve():
+            try:
+                receipt = verify(common_dir)
+                _stage_verified_core(
+                    common_dir, directory, receipt, {"reusedFrom": str(common_dir)}
+                )
+                verify(directory)
+                return {"reused": True, "reusedFrom": str(common_dir), "inputHash": expected}
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+    subprocess.check_call(["make", "build"], cwd=root)
+    verify(directory)
+    return {"reused": False, "inputHash": expected}
 
 
 def deploy(args):
@@ -229,24 +293,9 @@ def deploy(args):
         occupied = cleanup.busy(destination, observations)
         if occupied:
             raise ValueError(f"test slot is in use by PIDs {sorted(occupied)}")
-        with tempfile.TemporaryDirectory(prefix=".deploy-", dir=destination) as temporary:
-            staging = Path(temporary)
-            if platform.system() == "Darwin" and (destination / "shells").is_symlink():
-                raise ValueError("Runtime shells must be a real bundle directory")
-            for name in artifact_files():
-                target = destination / name
-                if target.is_symlink():
-                    raise ValueError(f"destination must be a real file: {target}")
-                (staging / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source / name, staging / name)
-            check_files(staging, receipt)
-            check_files(source, receipt)
-            for name in artifact_files():
-                target = destination / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not target.exists() or digest(target) != receipt["files"][name]:
-                    os.replace(staging / name, target)
-            write_json(destination / RECEIPT, {**receipt, "deploymentDirectory": str(destination)})
+        _stage_verified_core(
+            source, destination, receipt, {"deploymentDirectory": str(destination)}
+        )
         write_json(
             args.evidence,
             {**receipt, "binaryDirectory": str(destination), "authorization": "unknown"},

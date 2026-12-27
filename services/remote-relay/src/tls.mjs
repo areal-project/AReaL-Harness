@@ -1,13 +1,15 @@
 import { createServer } from 'node:https';
 import { request } from 'node:http';
 import { CertificateManager, startChallengeServer } from './certificates.mjs';
+import { ipLimits, canonicalIp } from './relay.mjs';
+import { ceilings } from './config.mjs';
 import { identifierFor } from './csr.mjs';
 
 const quietLogger = { info() {}, error() {} };
 
 export async function startTlsProxy({ publicOrigin, upstreamHost = '127.0.0.1', upstreamPort,
   host = '0.0.0.0', port = 443, dataDir, acmeHttpPort = 80, directoryUrl, cert, key,
-  logger = quietLogger }) {
+  limits = ceilings, logger = quietLogger }) {
   const origin = new URL(publicOrigin);
   if (origin.protocol !== 'https:' || origin.origin !== publicOrigin) throw new Error('TLS requires an HTTPS public origin');
   if (!['127.0.0.1', '::1', 'localhost'].includes(upstreamHost)) throw new Error('TLS upstream must be loopback');
@@ -48,9 +50,17 @@ export async function startTlsProxy({ publicOrigin, upstreamHost = '127.0.0.1', 
       return true;
     })().finally(() => { renewal = undefined; });
   };
+  const clients = ipLimits(limits);
+  const admit = req => {
+    const ip = clients.peer(req);
+    return ip && ++ip.requests <= limits.requestsPerSecondPerIp;
+  };
   const upstream = req => {
+    const headers = { ...req.headers, 'x-real-ip': canonicalIp(req.socket.remoteAddress) };
+    delete headers.forwarded;
+    delete headers['x-forwarded-for'];
     const outgoing = request({ hostname: upstreamHost, port: upstreamPort, method: req.method,
-      path: req.url, headers: req.headers, agent: false });
+      path: req.url, headers, agent: false });
     requests.add(outgoing);
     outgoing.once('close', () => requests.delete(outgoing));
     outgoing.on('socket', track);
@@ -63,7 +73,8 @@ export async function startTlsProxy({ publicOrigin, upstreamHost = '127.0.0.1', 
     } else {
       material = { cert, key };
     }
-    server = createServer({ cert: material.cert, key: material.key }, (req, res) => {
+    server = createServer({ cert: material.cert, key: material.key, handshakeTimeout: 10000 }, (req, res) => {
+      if (!admit(req)) { res.writeHead(429, { connection: 'close' }); res.end(); return; }
       if (req.headers.host !== origin.host) {
         res.writeHead(421, { connection: 'close' }); res.end(); return;
       }
@@ -81,8 +92,12 @@ export async function startTlsProxy({ publicOrigin, upstreamHost = '127.0.0.1', 
       req.on('aborted', () => outgoing.destroy());
       req.pipe(outgoing);
     });
-    server.on('connection', track);
+    server.prependListener('connection', socket => {
+      if (!clients.connect(socket)) { socket.destroy(); return; }
+      track(socket);
+    });
     server.on('upgrade', (req, socket, head) => {
+      if (!admit(req)) { socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n'); return; }
       if (req.headers.host !== origin.host) {
         socket.end('HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\n\r\n'); return;
       }
@@ -108,6 +123,7 @@ export async function startTlsProxy({ publicOrigin, upstreamHost = '127.0.0.1', 
       });
       outgoing.end();
     });
+    server.maxConnections = limits.maxConnections ?? ceilings.maxConnections;
     server.headersTimeout = 10_000;
     server.requestTimeout = 30_000;
     await new Promise((resolve, reject) => {

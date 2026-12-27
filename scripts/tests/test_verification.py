@@ -151,6 +151,113 @@ class VerificationTests(unittest.TestCase):
                     self.assertFalse(verification.ensure_smoke_core(self.root)["reused"])
                     build.assert_called_once_with(["make", "build"], cwd=self.root)
 
+    def test_smoke_core_reuses_verified_common_worktree_and_fails_closed_on_mismatch(self):
+        linked = Path(self.temp.name) / "linked child"
+        subprocess.run(
+            ["git", "worktree", "add", "-q", "--detach", str(linked)], cwd=self.root, check=True
+        )
+        inputs = ["Cargo.toml"] + (
+            ["runtime/host-tools/bash.lock.json", "scripts/prepare-runtime-shell.py"]
+            if verification.platform.system() == "Darwin"
+            else []
+        )
+        for rel in inputs:
+            (linked / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.root / rel, linked / rel)
+        (linked / "clients/client-ts/src").mkdir(parents=True)
+        (linked / "clients/client-ts/src/model.ts").write_text("export const x = 1;\n")
+        with patch.object(verification.subprocess, "check_call") as build:
+            result = verification.ensure_smoke_core(linked)
+        build.assert_not_called()
+        self.assertTrue(result["reused"])
+        self.assertEqual(result["reusedFrom"], str(self.source.resolve()))
+        self.assertFalse((linked / "target/debug/areal").is_symlink())
+        receipt_path = self.source / verification.RECEIPT
+        orig = receipt_path.read_bytes()
+        for case in ("rust-drift", "wrong-profile"):
+            shutil.rmtree(linked / "target", ignore_errors=True)
+            try:
+                if case == "rust-drift":
+                    (linked / "Cargo.toml").write_text("[workspace]\n# changed\n")
+                else:
+                    receipt_path.write_text(json.dumps({**json.loads(orig), "profile": "release"}))
+                with patch.object(
+                    verification.subprocess, "check_call", side_effect=RuntimeError("built")
+                ) as build:
+                    with self.assertRaisesRegex(RuntimeError, "built"):
+                        verification.ensure_smoke_core(linked)
+                    build.assert_called_once_with(["make", "build"], cwd=linked)
+            finally:
+                (linked / "Cargo.toml").write_text("[workspace]\n")
+                receipt_path.write_bytes(orig)
+
+    def test_nsh_smoke_visual_scope_skips_matrices_for_non_ui_ts_and_runs_for_ui(self):
+        pre_spec = importlib.util.spec_from_file_location(
+            "pre_review", ROOT / "scripts/pre-review.py"
+        )
+        pre_review = importlib.util.module_from_spec(pre_spec)
+        pre_spec.loader.exec_module(pre_review)
+
+        def smoke_cmd(paths):
+            return next(
+                s["cmd"] for s in pre_review.build_steps(ROOT, paths) if s["id"] == "nsh-smoke"
+            )
+
+        non_ui = [
+            "clients/nsh/features/chat/projection.ts",
+            "clients/nsh/transports/localHostTransport.ts",
+        ]
+        self.assertEqual(
+            smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
+        )
+        with patch.dict("os.environ", {"AREAL_NSH_FULL_VISUAL": "1"}):
+            self.assertEqual(smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh"])
+        for path in (
+            "clients/nsh/features/chat/ChatFeature.tsx "
+            "clients/nsh/theme.json clients/nsh/ui-kit/tokens.ts "
+            "clients/nsh/tests/visual/composerFixtures.ts "
+            "clients/nsh/ext/areal-nsh-native/src/lib.rs"
+        ).split():
+            self.assertEqual(smoke_cmd([path]), ["bash", "clients/nsh/scripts/smoke.sh"], path)
+        fake = Path(self.temp.name) / "nsh-fixture"
+        for sub in ("scripts", "tests", "ext/areal-nsh-native", "bin"):
+            (fake / sub).mkdir(parents=True)
+        for rel in ("scripts/smoke.sh", "nsh.json"):
+            shutil.copy2(ROOT / "clients/nsh" / rel, fake / rel)
+        (fake / "tests/localHostTransport.test.mjs").write_text(
+            "import test from 'node:test'; test('ok', () => {});\n"
+        )
+        (fake / "tests/Sample.test.ts").write_text("")
+        log = fake / "calls.log"
+        for rel in ("bin/nsh", "bin/cargo", "scripts/nsh.sh"):
+            p = fake / rel
+            p.write_text(f'#!/bin/sh\necho "{p.name} $*" >> "{log}"\n')
+            p.chmod(0o755)
+        env = {
+            "PATH": f"{fake / 'bin'}:{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
+        }
+        for flag, extra, full in (
+            (["--skip-visual"], {}, False),
+            (["--skip-visual"], {"AREAL_NSH_FULL_VISUAL": "1"}, True),
+            ([], {}, True),
+        ):
+            log.unlink(missing_ok=True)
+            proc = subprocess.run(
+                ["bash", str(fake / "scripts/smoke.sh"), *flag],
+                env={**env, **extra},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            recorded = log.read_text()
+            self.assertIn("nsh.sh check .", recorded)
+            self.assertEqual("nsh.sh test ." in recorded, full)
+            if not full:
+                self.assertIn(
+                    "cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml", recorded
+                )
+                self.assertIn("nsh.sh test tests/Sample.test.ts", recorded)
+
     def test_record_rejects_nonexecutable_artifact_and_preserves_previous_receipt(self):
         previous = (self.source / verification.RECEIPT).read_bytes()
         binary = self.source / "areal"

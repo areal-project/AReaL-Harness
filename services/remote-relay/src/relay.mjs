@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket } from 'ws';
+import { isIP, SocketAddress } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { hash } from './store.mjs';
 import { isPushRequest } from './push.mjs';
@@ -7,12 +8,78 @@ export function bucket(count, bytes = Infinity) {
   let start = Date.now(); let n = 0; let size = 0;
   return amount => { if (Date.now() - start >= 1000) { start = Date.now(); n = 0; size = 0; } return ++n <= count && (size += amount) <= bytes; };
 }
+export function canonicalIp(value) {
+  if (isIP(value) === 4) return value;
+  if (isIP(value) !== 6 || value.includes('%')) return;
+  return new SocketAddress({ address: value, family: 'ipv6' }).address.replace(/^::ffff:/, '');
+}
+
+export function ipLimits(config) {
+  const entries = new Map();
+  const bindings = new WeakMap();
+  let start = Date.now();
+  let requests = 0, enrollments = 0, upgrades = 0;
+  // 单地址和全局计数必须使用同一窗口，避免跨窗口突发耗尽全局名额。
+  function refresh() {
+    const now = Date.now();
+    if (now - start < 1000) return;
+    start = now;
+    requests = upgrades = enrollments = 0;
+    for (const [address, entry] of entries) {
+      if (!entry.connections && !entry.pending) entries.delete(address);
+      else entry.requests = entry.upgrades = entry.enrollments = 0;
+    }
+  }
+  function trusted(socket) {
+    return config.trustedLocalTlsProxy && !socket.encrypted && ['127.0.0.1', '::1'].includes(canonicalIp(socket.remoteAddress));
+  }
+  function key(socket) {
+    // 独立的明文控制端口和 TLS 入口不共用地址配额。
+    return config.localTls && socket.localPort !== config.listenPort ? 'control' : canonicalIp(socket.remoteAddress);
+  }
+  function connect(socket, address = key(socket)) {
+    if (!address || socket.destroyed) return;
+    refresh();
+    const bound = bindings.get(socket);
+    if (bound) return bound.address === address ? bound : undefined;
+    let entry = entries.get(address);
+    if (!entry) {
+      if (entries.size >= 1024) return;
+      entry = { address, connections: 0, pending: 0, requests: 0, upgrades: 0, enrollments: 0 };
+      entries.set(address, entry);
+    }
+    if (entry.connections >= config.maxConnectionsPerIp) return;
+    entry.connections++;
+    bindings.set(socket, entry);
+    socket.once('close', () => {
+      entry.connections--;
+      if (!entry.connections && !entry.pending && !entry.requests && !entry.upgrades) entries.delete(address);
+    });
+    return entry;
+  }
+  function peer({ socket, headers }) {
+    refresh();
+    // TLS 握手前已计入底层 TCP，不能再向包装后的 TLSSocket 收取连接名额。
+    if (socket.encrypted) return entries.get(canonicalIp(socket.remoteAddress));
+    if (!trusted(socket) || headers['x-real-ip'] === undefined) return connect(socket);
+    const ip = canonicalIp(headers['x-real-ip']);
+    return ip && connect(socket, 'proxy:' + ip);
+  }
+  function request(ip, enroll) {
+    return ++ip.requests <= config.requestsPerSecondPerIp &&
+      (!enroll || ++ip.enrollments <= config.enrollPerSecondPerIp) &&
+      ++requests <= 200 && (!enroll || ++enrollments <= config.enrollPerSecond);
+  }
+  function upgrade(ip) {
+    return ++ip.upgrades <= config.upgradePerSecondPerIp && ++upgrades <= config.upgradePerSecond;
+  }
+  return { connect, peer, trusted, request, upgrade, get size() { return entries.size; } };
+}
 const fields = (value, names) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(k => names.includes(k));
 const roomShape = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-export function attachRelay(server, config, store, log, push) {
+export function attachRelay(server, config, store, log, push, limits = ipLimits(config)) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: config.maxFrameBytes, perMessageDeflate: false, maxFragments: 128, maxBufferedChunks: 128, clientTracking: false });
   const peers = new Set(); const hosts = new Map(); let pending = 0;
-  const upgrades = bucket(config.upgradePerSecond);
   function emit(peer, message) {
     if (!peer?.alive || peer.ws.readyState !== WebSocket.OPEN) return false;
     const text = JSON.stringify(message); const size = Buffer.byteLength(text);
@@ -20,10 +87,13 @@ export function attachRelay(server, config, store, log, push) {
     peer.ws.send(text, error => { if (error) drop(peer, 'UNAVAILABLE'); });
     return true;
   }
+  function finishPending(peer) {
+    peer.ip.pending--; pending--; clearTimeout(peer.timer);
+  }
   function detach(peer) {
     if (!peer.alive) return;
-    peer.alive = false; peers.delete(peer); clearTimeout(peer.timer);
-    if (!peer.role) pending--;
+    peer.alive = false; peers.delete(peer);
+    if (!peer.role) finishPending(peer);
     if (peer.role === 'host') {
       if (hosts.get(peer.room) === peer) hosts.delete(peer.room);
       for (const client of [...peer.channels.values()]) drop(client, 'UNAVAILABLE', true);
@@ -46,14 +116,16 @@ export function attachRelay(server, config, store, log, push) {
   }
   server.on('upgrade', (req, socket, head) => {
     const origin = req.headers.origin;
+    const ip = limits.peer(req);
     if (req.url !== '/remote/socket' || req.headers.host !== config.publicHost ||
         (origin !== undefined && !config.allowedClientOrigins.includes(origin) && !config.allowedAppOrigins.includes(origin)) ||
-        peers.size >= config.maxConnections || pending >= config.maxPending || !upgrades(0)) {
+        !ip || ip.pending >= config.maxPendingPerIp ||
+        peers.size >= config.maxConnections || pending >= config.maxPending || !limits.upgrade(ip)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy()); return;
     }
     wss.handleUpgrade(req, socket, head, ws => {
-      const peer = { id: randomUUID(), ws, origin, pushCapable: req.headers['x-areal-relay-capabilities'] === 'push', alive: true, lastPong: Date.now(), lastPing: Date.now(), channels: new Map(), budget: bucket(config.framesPerSecond, config.bytesPerSecond) };
-      peers.add(peer); pending++;
+      const peer = { ip, id: randomUUID(), ws, origin, pushCapable: req.headers['x-areal-relay-capabilities'] === 'push', alive: true, lastPong: Date.now(), lastPing: Date.now(), channels: new Map(), budget: bucket(config.framesPerSecond, config.bytesPerSecond) };
+      peers.add(peer); ip.pending++; pending++;
       peer.timer = setTimeout(() => drop(peer, 'TIMEOUT'), config.handshakeTimeoutMs); peer.timer.unref();
       ws.on('error', () => drop(peer, 'INVALID_FRAME'));
       ws.on('close', () => detach(peer));
@@ -73,13 +145,13 @@ export function attachRelay(server, config, store, log, push) {
             if (!previous && hosts.size >= config.maxHosts) return drop(peer, 'CAPACITY_EXCEEDED');
             if (previous) drop(previous, 'REPLACED');
             peer.role = 'host'; peer.room = message.room; hosts.set(peer.room, peer);
-            pending--; clearTimeout(peer.timer); emit(peer, { type: 'ready', ...(peer.pushCapable ? { push: Boolean(push) } : {}), limits: { framesPerSecond: config.framesPerSecond, bytesPerSecond: config.bytesPerSecond, maxFrameBytes: config.maxFrameBytes, heartbeatIntervalMs: Math.min(15000, config.idleTimeoutMs / 3) } });
+            finishPending(peer); emit(peer, { type: 'ready', ...(peer.pushCapable ? { push: Boolean(push) } : {}), limits: { framesPerSecond: config.framesPerSecond, bytesPerSecond: config.bytesPerSecond, maxFrameBytes: config.maxFrameBytes, heartbeatIntervalMs: Math.min(15000, config.idleTimeoutMs / 3) } });
           } else if (message.role === 'client') {
             const host = hosts.get(message.room); const registration = store.room(message.room);
             if ((config.localTls && !req.socket.encrypted) || message.capability !== undefined || (!config.allowedClientOrigins.includes(peer.origin) && !config.allowedAppOrigins.includes(peer.origin)) || !host?.alive || !registration) return drop(peer, 'UNAVAILABLE');
             if (host.channels.size >= Math.min(registration.max_channels, config.maxChannelsPerHost)) return drop(peer, 'CAPACITY_EXCEEDED');
             peer.role = 'client'; peer.host = host; peer.room = message.room; peer.channel = randomUUID();
-            host.channels.set(peer.channel, peer); pending--; clearTimeout(peer.timer);
+            host.channels.set(peer.channel, peer); finishPending(peer);
             if (!emit(peer, { type: 'ready', channel: peer.channel })) return;
             emit(host, { type: 'open', channel: peer.channel });
           } else drop(peer, 'UNAVAILABLE');

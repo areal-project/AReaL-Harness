@@ -1,3 +1,4 @@
+import { groupScheduledTasks } from "../../../client-ts/src/task-center-filter/index.ts";
 import { hasSchedules } from "./hostSchedules";
 import { isOlderManagementHost } from "../../shared/managementHost";
 import type { ShellHostAdapter } from "../chat/types";
@@ -78,28 +79,7 @@ export function localizedTaskTemplates(locale: "en" | "zh-CN" = "zh-CN") {
 }
 
 export function taskGroups(tasks: readonly NativeTaskRecord[], query = "") {
-  const groups: {
-    enabled: NativeTaskRecord[];
-    paused: NativeTaskRecord[];
-    finished: NativeTaskRecord[];
-  } = { enabled: [], paused: [], finished: [] };
-  const terminal = (status?: string) => ["completed", "failed", "cancelled"].includes(status ?? "");
-  for (const task of tasks) {
-    if (
-      (task.mode && task.mode !== "scheduled") ||
-      ![task.scheduleTitle, task.objective].join(" ").toLowerCase().includes(query.trim().toLowerCase())
-    )
-      continue;
-    const missed =
-      task.lastTriggerDecision?.outcome.kind === "missedWindow" &&
-      !(task.hasUnsettledWork ?? task.runs?.some((r) => !terminal(r.status)));
-    const finished =
-      task.cancelled ||
-      (task.nextRunAt == null &&
-        (terminal((task.latestRun ?? task.runs?.at(-1))?.status) || missed));
-    groups[finished ? "finished" : task.paused ? "paused" : "enabled"].push(task);
-  }
-  return groups;
+  return groupScheduledTasks(tasks, query);
 }
 
 export type TaskCatalogPage = Awaited<ReturnType<typeof loadNativeTasksCatalog>> & {
