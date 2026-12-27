@@ -16,6 +16,19 @@ const blocked = (message) => Object.assign(new Error(message), { code: "LIFECYCL
 /** @param {string[]} args */
 const processList = (args) =>
   execute("/bin/ps", ["-ww", ...args], psOptions).then(({ stdout }) => stdout);
+// ps 仅在退出码为 1 且无错误输出时证明目标进程已退出。
+/** @param {unknown} error */
+function processExited(error) {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === 1 &&
+    "stderr" in error &&
+    typeof error.stderr === "string" &&
+    !error.stderr.trim()
+  );
+}
 /** @param {Parameters<typeof assertPackageUsersReleased>[0] & {backend?:InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>,offline?:boolean}} options */
 async function releasePackageForInstall({ backend, offline = false, ...options }) {
   const target = backend?.desktopOwner.target;
@@ -186,13 +199,7 @@ async function isProvablyUnrelatedPsLine(
       "pid=,ppid=,uid=,stat=,lstart=,comm=",
     ]);
   } catch (error) {
-    // 仅当 ps 明确以退出码 1 且无错误输出表示该 PID 已退出时才放行，其他查询异常一律保守阻断。
-    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-    const stderr =
-      error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string"
-        ? error.stderr.trim()
-        : "";
-    return code === 1 && !stderr;
+    return processExited(error);
   }
   const detailLine = detailStdout
     .split("\n")
@@ -287,8 +294,10 @@ async function assertPackageUsersReleased(options = {}) {
     (child) => child.pid > 0 && !current.has(child.pid) && !paths.get(child.executable),
   );
   const framework = join(bundle, "Contents/Frameworks/Squirrel.framework");
+  const target = nativeRecheck.getStore();
   const shipIt =
-    nativeRecheck.getStore() === executable &&
+    target &&
+    (await canonical(target)) === actual &&
     (await canonical(join(framework, "Resources/ShipIt")));
   const pids = unknown.map((child) => child.pid);
   if (shipIt)
@@ -349,6 +358,12 @@ async function assertPackageUsersReleased(options = {}) {
   const blockers = [];
   for (const child of running) {
     const path = paths.get(child.executable);
+    // 同时检查原始路径，防止包内指向外部的链接被当作无关应用跳过。
+    if (
+      current.has(child.pid) ||
+      (!path?.startsWith(bundle + "/") && !child.executable.startsWith(bundle + "/"))
+    )
+      continue;
     if (basename(child.executable) === "ShipIt" || (path && basename(path) === "ShipIt")) {
       const actual = kernel[child.pid];
       if (
@@ -363,13 +378,16 @@ async function assertPackageUsersReleased(options = {}) {
         (await canonical(actual)) === shipIt
       ) {
         const args = ["-p", String(child.pid), "-o", "pid=,ppid=,uid=,lstart=,comm="];
-        const after = processes(await processList(args))[0];
-        if (sameProcess(after, child) && after?.executable === child.executable) continue;
+        try {
+          const after = processes(await processList(args))[0];
+          if (sameProcess(after, child) && after?.executable === child.executable) continue;
+        } catch (error) {
+          if (processExited(error)) continue;
+        }
       }
       blockers.push(child);
       continue;
     }
-    if (current.has(child.pid) || !path?.startsWith(bundle + "/")) continue;
     const database = reporters.get(path);
     if (database && (await ownsReporter(child, database))) continue;
     blockers.push(child);
