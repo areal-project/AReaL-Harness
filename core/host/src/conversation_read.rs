@@ -876,6 +876,9 @@ impl ConversationReader {
     pub(super) fn project(&self) -> &str {
         &self.identity.project_id
     }
+    pub(super) fn thread(&self) -> &str {
+        &self.identity.thread_id
+    }
     pub(super) fn generation(&self) -> &str {
         &self.identity.service_generation
     }

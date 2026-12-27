@@ -393,7 +393,17 @@ pub(super) async fn gateway(
     host: &Rc<Host>,
     connection: &str,
     method: &str,
+    p: Value,
+) -> Result<Value> {
+    gateway_with_watch(host, connection, method, p, None).await
+}
+
+pub(super) async fn gateway_with_watch(
+    host: &Rc<Host>,
+    connection: &str,
+    method: &str,
     mut p: Value,
+    watch: Option<&mut super::session_commands::CreateWatch>,
 ) -> Result<Value> {
     let source = source(host)?;
     let wb = &host.gateway.workbench;
@@ -483,7 +493,10 @@ pub(super) async fn gateway(
         if matches!(op, "start" | "create" | "send" | "close" | "recover") {
             wire::request_id(p["requestId"].as_str().context("INVALID_PARAMS")?)?;
         }
-        return wb.side_owners.command(host, &source, connection, &p).await;
+        return wb
+            .side_owners
+            .command(host, &source, connection, &p, watch)
+            .await;
     }
     if matches!(
         method,

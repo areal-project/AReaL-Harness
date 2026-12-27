@@ -1397,7 +1397,22 @@ pub(super) fn take_side_watch(
     Ok(input.service_generation)
 }
 
+pub(super) struct CreateWatch {
+    pub alias: Option<String>,
+    pub generation: String,
+    pub project: Option<String>,
+}
+
 pub(super) async fn side(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
+    side_with_watch(host, source, request, None).await
+}
+
+pub(super) async fn side_with_watch(
+    host: &Rc<Host>,
+    source: &str,
+    request: &Value,
+    watch: Option<&mut CreateWatch>,
+) -> Result<Value> {
     let obj = request.as_object().context("INVALID_PARAMS")?;
     if let Some(req_id) = obj.get("requestId") {
         identifier(Some(req_id))?;
@@ -1422,6 +1437,13 @@ pub(super) async fn side(host: &Rc<Host>, source: &str, request: &Value) -> Resu
     let is_mutation =
         matches!(operation, "start" | "send" | "create" | "close") && operation == "create";
     let scope = resolve_project_scope(host, source, request, is_mutation, true).await?;
+    // 使用此次写入已解析的执行项目，不能用逻辑项目代际或在提交后重新解析归属。
+    if let Some(watch) = watch {
+        watch.alias = Some(scope.alias.clone());
+        if host.ready_generation(&scope.canonical_id).as_ref() == Some(&watch.generation) {
+            watch.project = Some(scope.canonical_id.clone());
+        }
+    }
     let caps = core_capabilities(host, &scope.canonical_id).await?;
     if !has_method(&caps, "areal/side/start") {
         return Err(crate::wire::error(

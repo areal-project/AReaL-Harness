@@ -156,7 +156,10 @@ async function openLoopback(t, ticket, expectedGeneration, capabilities) {
     assert.deepEqual(negotiated.capabilities, ["surface-v2"]);
     assert.deepEqual(negotiated.negotiatedCapabilities, ["gui-read-v1", "gui-write-v1"]);
   } else {
-    assert.deepEqual(negotiated.negotiatedCapabilities, capabilities);
+    const offers = capabilities.includes("gui-write-v1")
+      ? capabilities
+      : capabilities.filter((c) => c !== "sideCreateWatchV1");
+    assert.deepEqual(negotiated.negotiatedCapabilities, offers);
   }
   assert.equal(negotiated.generation, expectedGeneration);
   return { rpc, exchange, messages, negotiated, ws };
@@ -365,13 +368,20 @@ if (!process.env.RC12_TLS_HOME) {
     const ordinary = await connectSide();
     const method = "side.create";
     const watched = { ...params, watch: true, serviceGeneration: service.generation };
-    const deny = async (ws, input) => {
+    const query = { view: "side", sourceThreadId: thread.id, includeArchived: true, limit: 30 };
+    const count = async () => (await core.call("areal/conversation/list", query)).data.length;
+    const readChild = async (threadId) =>
+      (await core.call("thread/read", { threadId, includeTurns: true })).thread;
+    const recover = (requestId) =>
+      opted.rpc("side.recover", { ...params, requestId, method: "areal/side/create" });
+    const request = (params, id = randomUUID()) => ({ version: 1, id, method, params });
+    const deny = async (ws, input, code = "INVALID_PARAMS") => {
       const requestId = randomUUID();
       const p = { ...input, requestId, firstInput: { text: "must not start" } };
       const res = ws
         ? await ws.exchange({ version: 1, id: randomUUID(), method, params: p })
         : await local.request(method, p, false);
-      assert.equal(res.error?.code, "INVALID_PARAMS");
+      assert.equal(res.error?.code, code);
       assert.deepEqual((await core.call("areal/request/read", { requestId })).data, []);
       assert.deepEqual(
         (
@@ -387,6 +397,35 @@ if (!process.env.RC12_TLS_HOME) {
       return requestId;
     };
     await deny(null, { ...watched, expectedGeneration: "stale" });
+    const readOnly = await loopbackConnection(t, local, expectedGeneration, "areal-ui://app", [
+      "gui-read-v1",
+      "sideCreateWatchV1",
+    ]);
+    await deny(readOnly, watched, "FORBIDDEN");
+    const windowInstanceId = randomUUID();
+    const binding = { expectedGeneration, windowInstanceId, committedDocumentGeneration: 1 };
+    const pageOrigin = "http://127.0.0.1:9876";
+    const mint = { ...binding, pageOrigin, surface: "settings", readOnly: true };
+    const ticket = async () => {
+      const { bootstrapGrant } = await local.request("web.mintSurfaceBootstrap", mint);
+      return local.request("web.redeemSurfaceBootstrap", { ...binding, bootstrapGrant });
+    };
+    const caps = ["gui-read-v1", "gui-write-v1", "surface-v2"];
+    const scoped = await openLoopback(t, await ticket(), expectedGeneration, caps);
+    await deny(scoped, watched, "FORBIDDEN");
+    const { websocketUrl, scopedWsTicket } = await ticket();
+    const extra = new WebSocket(websocketUrl, { origin: pageOrigin });
+    t.after(() => extra.terminate());
+    await once(extra, "open");
+    const capabilities = [...caps, "sideCreateWatchV1"];
+    const offer = {
+      protocolVersions: [1],
+      capabilities,
+      ticket: scopedWsTicket,
+      expectedGeneration,
+    };
+    extra.send(JSON.stringify({ version: 1, id: "offer", method: "hello", params: offer }));
+    await deadline(once(extra, "close"));
     const udsId = await deny(null, watched);
     const wsId = await deny(ordinary, watched);
     const opted = await connectSide("sideCreateWatchV1");
@@ -409,39 +448,95 @@ if (!process.env.RC12_TLS_HOME) {
       await create(null, params, udsId),
       await create(ordinary, params, wsId),
       await create(opted, { ...params, watch: false }, optedId),
-      await create(opted, watched),
     ];
-    assert.equal(children[3].watchError.code, "READ_FAILED");
+    const huge = await opted.exchange({
+      version: 1,
+      id: "x".repeat(opted.negotiated.limits.maxFrameBytes - 512),
+      method,
+      params: { ...watched, requestId: randomUUID() },
+    });
+    assert.deepEqual(huge.result?.watchError, { code: "READ_FAILED" });
+    assert.equal(huge.result.watch, undefined);
+    assert.deepEqual((await readChild(huge.result.threadId)).turns, []);
+    children.push(huge.result);
     const stale = await create(opted, { ...watched, serviceGeneration: expectedGeneration });
     assert.equal(stale.watchError.code, "STALE_GENERATION");
     const context = { projectId, serviceGeneration: service.generation };
+    const open = async (ws, threadId, method = "session.watch") => {
+      const opened = await ws.exchange({
+        version: 1,
+        id: randomUUID(),
+        method,
+        context,
+        params: { threadId, view: "conversation" },
+      });
+      assert.equal(opened.error, undefined);
+      conforms("#/$defs/ConversationOpenResult", opened.result);
+      assert.equal(opened.result.threadId, threadId);
+      return opened.result.subscriptionId;
+    };
+    const close = async (ws, subscriptionId) => {
+      const closed = await ws.exchange({
+        version: 1,
+        id: randomUUID(),
+        method: "subscription.close",
+        context,
+        params: { subscriptionId },
+      });
+      assert.equal(closed.error, undefined);
+      assert.equal(closed.result.closed, true);
+    };
     for (const ws of [ordinary, opted]) {
+      const main = await open(ws, thread.id, "session.open");
       const subscriptions = new Set();
-      for (const { threadId } of children) {
-        const opened = await ws.exchange({
-          version: 1,
-          id: randomUUID(),
-          method: "session.watch",
-          context,
-          params: { threadId, view: "conversation" },
-        });
-        assert.equal(opened.error, undefined);
-        conforms("#/$defs/ConversationOpenResult", opened.result);
-        assert.equal(opened.result.threadId, threadId);
-        subscriptions.add(opened.result.subscriptionId);
+      for (const { threadId } of children.slice(0, ws === opted ? 3 : 4)) {
+        subscriptions.add(await open(ws, threadId));
       }
-      assert.equal(subscriptions.size, 4);
-      for (const subscriptionId of subscriptions) {
-        const closed = await ws.exchange({
-          version: 1,
-          id: randomUUID(),
-          method: "subscription.close",
-          context,
-          params: { subscriptionId },
-        });
-        assert.equal(closed.error, undefined);
+      if (ws === opted) {
+        const child = await create(ws, watched);
+        assert.equal(child.watch?.threadId, child.threadId);
+        assert.equal(child.watchError, undefined);
+        const retry = request({ ...watched, requestId: child.requestId });
+        assert.equal((await opted.exchange(retry)).error?.code, "COMMAND_FAILED");
+        const recovered = await recover(child.requestId);
+        assert.equal(recovered.threadId, child.threadId);
+        assert.equal(recovered.confirmed, true);
+        subscriptions.add(child.watch.subscriptionId);
+        const fifth = await create(ws, watched);
+        assert.deepEqual(fifth.watchError, { code: "MAX_WATCHED" });
+        assert.equal(fifth.watch, undefined);
+        assert.equal(await count(), 7);
       }
+      subscriptions.add(main);
+      assert.equal(subscriptions.size, 5);
+      for (const subscriptionId of subscriptions) await close(ws, subscriptionId);
     }
+    const main = await open(opted, thread.id, "session.open");
+    const requestId = randomUUID();
+    const concurrent = { ...watched, requestId, firstInput: { text: "one turn" } };
+    for (const id of ["first", "duplicate"]) {
+      opted.ws.send(JSON.stringify(request(concurrent, id)));
+    }
+    const replies = [];
+    while (replies.length < 2) {
+      const frame = JSON.parse((await deadline(opted.messages.next())).value[0].toString());
+      if (frame.id) replies.push(frame);
+    }
+    assert.equal(new Set(replies.map((r) => r.id)).size, 2);
+    assert.equal(replies.filter((r) => r.error).length, 1);
+    const receipt = replies.find((r) => r.result).result;
+    assert.equal(receipt.watch?.threadId, receipt.threadId, receipt.watchError?.code);
+    const created = await readChild(receipt.threadId);
+    assert.equal(created.turns.length, 1);
+    assert.equal(created.turns[0].id, receipt.turnId);
+    assert.equal((await recover(requestId)).threadId, receipt.threadId);
+    assert.equal(await count(), 8);
+    await close(opted, receipt.watch.subscriptionId);
+    const slots = new Set();
+    for (const child of children) slots.add(await open(opted, child.threadId));
+    assert.equal(slots.size, 4);
+    await close(opted, main);
+    for (const id of slots) await close(opted, id);
     c("side-create-watch", "local:side.create;loopback:hello side.create");
   });
 

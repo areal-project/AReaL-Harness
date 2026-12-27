@@ -1036,7 +1036,7 @@ pub(super) fn desktop_command_negotiated<'a>(
                 host.gateway
                     .workbench
                     .side_owners
-                    .command(host, &source, connection, &params.request)
+                    .command(host, &source, connection, &params.request, None)
                     .await
             }
             "workspace" => {

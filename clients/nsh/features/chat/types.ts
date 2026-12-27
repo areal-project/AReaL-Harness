@@ -103,6 +103,7 @@ export type SideDesktopRequest =
   | {
       operation: "create";
       projectId: string;
+      executionProjectId?: string;
       sourceThreadId: string;
       requestId: string;
       firstInput?: { text: string };
@@ -579,7 +580,7 @@ export type ShellHostAdapter = ChatHostAdapter & {
     subscriptionId: string,
     listener: (eventJson: string) => void,
   ): () => void;
-  sideCommand?<T>(params: SideCommandParams): Promise<T>;
+  sideCommand?<T>(params: SideCommandParams, holdWatch?: (release: () => void) => void): Promise<T>;
   sideCapabilities?(projectId: string, serviceGeneration?: string): Promise<SideCapabilities>;
   restartHostWhenIdle?(): Promise<string>;
   onHostStopState?(listener: (state: string) => void): () => void;

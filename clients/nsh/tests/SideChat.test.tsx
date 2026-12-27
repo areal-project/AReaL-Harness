@@ -74,6 +74,7 @@ function createFakeHostSocket(options?: {
   writeMethods?: string[];
   methods?: string[];
   sideExecutableV2?: boolean;
+  createWatch?: boolean;
   persisted?: boolean;
   generation?: string;
   connectionId?: string;
@@ -149,6 +150,7 @@ function createFakeHostSocket(options?: {
             "gui-read-v1",
             "gui-write-v1",
             "sessionOpenAutoV1",
+            ...(options?.createWatch ? ["sideCreateWatchV1"] : []),
             ...(options?.persisted ? ["persistedHistoryV1"] : []),
             "conversationTextAppendV1",
           ],
@@ -2539,6 +2541,155 @@ test("R2 [P1-7a] close preserves original requestId and retries via recover (nev
   expect(snap.executableThreads).toEqual([]);
   await ctrl.dispose();
 });
+
+function nestedWatch(projectId = "proj-1") {
+  return {
+    connectionId: "conn-1", gatewayGeneration: "gw-1", subscriptionId: "nested",
+    projectId, serviceGeneration: "svc-1", threadId: "child", sequence: 1,
+    view: "conversation", snapshot: { thread: { id: "child", turns: [],
+      conversation: { kind: "side", policy: { kind: "sideExecutableV2" } } },
+      history: { view: "own", complete: true } },
+  };
+}
+
+test("side.create worktree receipt and release both use the execution project", async () => {
+  const fake = createFakeHostSocket({
+    createWatch: true, sideExecutableV2: true,
+    onRpc(frame, reply) {
+      if (frame.method === "project.models" && (frame.context as { projectId: string }).projectId === "tree") {
+        reply({ projectId: "tree", serviceGeneration: "svc-tree", models: [], features: { sideExecutableV2: true } });
+        return true;
+      }
+      if (frame.method !== "side.create") return;
+      reply({ requestId: UUID_1, threadId: "child", watch: { ...nestedWatch("tree"), serviceGeneration: "svc-tree" } });
+      return true;
+    },
+  });
+  const host = createOrdinaryHostWsAdapter(() => makeTicket(), async () => fake.socket);
+  try {
+    await host.subscribeShell(() => {});
+    const request = { operation: "create" as const, projectId: "proj-1", executionProjectId: "tree",
+      sourceThreadId: "main-thread", requestId: UUID_1 };
+    await host.sideCommand!({ projectId: "proj-1", serviceGeneration: "svc-tree", request }, release => release());
+    const closed = fake.sent.filter(f => f.method === "subscription.close");
+    expect(closed.map(f => f.params)).toEqual([{ subscriptionId: "nested" }]);
+    expect(closed[0].context).toEqual({ projectId: "tree", serviceGeneration: "svc-tree" });
+  } finally {
+    host.close();
+  }
+});
+
+for (const mode of ["selected", "late", "unselected", "switch", "disconnect", "malformed",
+  "MAX_WATCHED", "STALE_GENERATION", "replay", "overflow", "invalidation", "install-failure", "empty-id"]) {
+  test(`side.create nested watch ${mode} retains main and settles one child`, async () => {
+    let release!: () => void;
+    const watchError = mode === "MAX_WATCHED" || mode === "STALE_GENERATION";
+    const evicted = mode === "overflow" || mode === "invalidation";
+    const fake = createFakeHostSocket({
+      createWatch: true, sideExecutableV2: true,
+      onRpc(frame, reply) {
+        if (frame.method !== "side.create") return;
+        const { requestId } = frame.params as { requestId: string };
+        const watch = mode === "malformed" ? { subscriptionId: "nested" }
+          : mode === "empty-id" ? { subscriptionId: "" } : nestedWatch();
+        release = () => reply({ requestId, threadId: "child",
+          ...(watchError ? { watchError: { code: mode } } : { watch }) });
+        return true;
+      },
+    });
+    const next = createFakeHostSocket({ generation: "gw-2", connectionId: "conn-2" });
+    let current = fake;
+    const host = createOrdinaryHostWsAdapter(() => makeTicket(current === fake ? "gw-1" : "gw-2"),
+      async () => current.socket, { rpcTimeoutMs: 100 });
+    const replay: number[] = [];
+    let bound = false, reentrant = false;
+    const listen = host.onWatchedSessionEvent!;
+    host.onWatchedSessionEvent = (id, listener) => {
+      const off = listen(id, raw => {
+        if (!bound) reentrant = true;
+        replay.push(JSON.parse(raw).identity.sequence);
+        listener(raw);
+      });
+      bound = true;
+      return off;
+    };
+    const ctrl = new SideChatController({
+      host, store: createSideChatStore(mode, createMemorySideStorage()),
+      projectId: "proj-1", sourceThreadId: "main-thread", serviceGeneration: "svc-1", onChange() {},
+    });
+    if (mode === "install-failure") {
+      const watch = host.watchThread!;
+      host.watchThread = async (...args) => {
+        const opened = await watch(...args);
+        return { ...opened, identity: { ...opened.identity, sequence: -1 } };
+      };
+    }
+    if (evicted || mode === "replay") {
+      const watch = host.watchThread!;
+      host.watchThread = async (...args) => {
+        const { snapshot, ...identity } = nestedWatch();
+        const event = mode === "invalidation" ? "session.invalidated" : "session.updated";
+        for (let i = 0; i < (mode === "overflow" ? 65 : 2); i++) {
+          fake.push({ version: 1, method: event, params: { ...identity, event, sequence: i + 2,
+            patch: { turns: [] } } });
+        }
+        // 同一连接上等下一帧响应，确保所有推送已在接管前处理。
+        await host.sideCommand!({ projectId: "proj-1", request: { operation: "list",
+          projectId: "proj-1", sourceThreadId: "main-thread" } });
+        return watch(...args);
+      };
+    }
+    try {
+      await host.subscribeShell(() => {});
+      await host.openThread("proj-1", "main-thread");
+      await ctrl.init();
+      const start = Date.now(), creating = ctrl.createExecutableSide();
+      await flushMicrotasks();
+      const create = fake.sent.find(f => f.method === "side.create");
+      expect((create?.params as { watch?: boolean })?.watch).toBe(true);
+      expect(ctrl.snapshot().activeSideId).toBe("");
+      if (mode === "late") await creating;
+      if (mode === "unselected") await ctrl.dispose();
+      if (mode === "switch") await ctrl.selectSideThread("another");
+      if (mode === "disconnect") {
+        fake.closeFromServer();
+        await creating;
+        current = next;
+        await host.subscribeShell(() => {});
+        await host.openThread("proj-1", "main-thread");
+      }
+      release();
+      await creating;
+      await flushMicrotasks();
+      expect(fake.sent.filter(f => f.method === "side.create").length).toBe(1);
+      expect(fake.sent.filter(f => f.method === "session.watch").map(f => f.params)).toEqual(
+        watchError || evicted || mode === "switch"
+          ? [{ threadId: mode === "switch" ? "another" : "child", view: "conversation" }] : []);
+      const closed = fake.sent.filter(f => f.method === "subscription.close");
+      expect(closed.map(f => f.params)).toEqual(evicted ||
+        ["late", "unselected", "switch", "malformed", "install-failure"].includes(mode) ? [{ subscriptionId: "nested" }] : []);
+      if (closed.length) expect(closed[0].context).toEqual({ projectId: "proj-1", serviceGeneration: "svc-1" });
+      expect(next.sent.some(f => f.method === "subscription.close")).toBe(false);
+      const state = ctrl.snapshot();
+      if (mode === "selected" || mode === "replay") expect([state.activePolicy, state.watchSubscriptionId])
+        .toEqual(["sideExecutableV2", "nested"]);
+      if (mode === "install-failure") expect(state.watchState).toBe("stale");
+      if (mode === "switch") expect(state.activeSideId).toBe("another");
+      if (watchError || evicted) expect([state.activeSideId, state.watchSubscriptionId, !!state.pendingEntry, state.recoveryPhase])
+        .toEqual(["child", "sub-side-1", false, "idle"]);
+      if (["late", "malformed", "empty-id", "disconnect"].includes(mode)) {
+        expect(state.pendingEntry?.requestId).toBe((create?.params as { requestId: string }).requestId);
+        expect(state.recoveryPhase).toBe("unconfirmed");
+      }
+      expect(replay).toEqual(mode === "replay" ? [2, 3] : []);
+      expect(reentrant).toBe(false);
+      console.log(`create ${mode} ${Date.now() - start}ms`);
+    } finally {
+      await ctrl.dispose();
+      host.close();
+    }
+  });
+}
 
 test("V2 create keeps one pending slot until its own receipt identifies a watchable child", async () => {
   let original = "";

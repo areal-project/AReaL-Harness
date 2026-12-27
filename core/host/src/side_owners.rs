@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 
 #[derive(Clone)]
 struct SideEntry {
+    execution: Option<String>,
     request_id: String,
     project_id: String,
     source_thread_id: String,
@@ -77,12 +78,24 @@ impl SideWindowOwners {
             .clone()
     }
 
+    pub(super) fn owns(&self, connection: &str, request: &Value, thread: &str) -> bool {
+        self.owners.borrow().get(connection).is_some_and(|owner| {
+            !owner.closing.get()
+                && owner.entries.borrow().iter().any(|e| {
+                    request.as_str() == Some(e.request_id.as_str())
+                        && e.thread_id.as_deref() == Some(thread)
+                        && e.close_request_id.is_none()
+                })
+        })
+    }
+
     pub(super) async fn command(
         &self,
         host: &Rc<Host>,
         source: &str,
         connection: &str,
         params: &Value,
+        mut watch: Option<&mut session_commands::CreateWatch>,
     ) -> Result<Value> {
         ensure!(!connection.is_empty(), "INVALID_PARAMS");
         let object = params.as_object().context("INVALID_PARAMS")?;
@@ -122,6 +135,7 @@ impl SideWindowOwners {
         let thread_id = params.get("threadId").and_then(Value::as_str);
 
         let create = operation == "create";
+        let mut inserted = false;
         let mut tracked_id: Option<String> = None;
 
         if create {
@@ -136,11 +150,15 @@ impl SideWindowOwners {
             let mut entries = owner.entries.borrow_mut();
             if let Some(existing) = entries.iter().find(|item| item.request_id == req_id) {
                 ensure!(
-                    existing.project_id == proj_id && existing.source_thread_id == src_id,
+                    existing.project_id == proj_id
+                        && existing.source_thread_id == src_id
+                        && (existing.thread_id.is_some() || owner.inflight.get() == 0),
                     "COMMAND_CONFLICT"
                 );
             } else {
+                inserted = true;
                 entries.push(SideEntry {
+                    execution: None,
                     request_id: req_id.to_owned(),
                     project_id: proj_id.to_owned(),
                     source_thread_id: src_id.to_owned(),
@@ -164,7 +182,8 @@ impl SideWindowOwners {
             let mut entries = owner.entries.borrow_mut();
             if thread_id.is_some()
                 && let Some(entry) = entries.iter_mut().find(|item| {
-                    Some(item.project_id.as_str()) == project_id
+                    (Some(item.project_id.as_str()) == project_id
+                        || project_id.is_some() && item.execution.as_deref() == project_id)
                         && item.thread_id.as_deref() == thread_id
                 })
             {
@@ -192,7 +211,8 @@ impl SideWindowOwners {
             None
         };
 
-        let result = session_commands::side(host, source, params).await;
+        let result =
+            session_commands::side_with_watch(host, source, params, watch.as_deref_mut()).await;
         match result {
             Ok(value) => {
                 if let Some(entry_key) = tracked_id.as_deref() {
@@ -224,6 +244,9 @@ impl SideWindowOwners {
                             && let Some(entry) =
                                 entries.iter_mut().find(|item| item.request_id == entry_key)
                         {
+                            if let Some(watch) = watch {
+                                entry.execution = watch.alias.clone();
+                            }
                             entry.thread_id = Some(tid.to_owned());
                         }
                         if (operation == "close"
@@ -241,7 +264,7 @@ impl SideWindowOwners {
                     && is_definite_rejection(&error)
                 {
                     let mut entries = owner.entries.borrow_mut();
-                    if create {
+                    if inserted {
                         entries.retain(|item| item.request_id != entry_key);
                     } else if operation == "close"
                         && let Some(entry) =

@@ -4903,6 +4903,120 @@ async fn native_core() -> (Fixture, Box<dyn Fn()>, tokio::sync::mpsc::Receiver<V
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn side_watch_fences_execution_owner_across_read() {
+    tokio::task::LocalSet::new().run_until(async {
+        for case in ["worktree", "replacement", "disconnect", "supersede", "close"] {
+            let (mut f, close, _events) = native_core().await;
+            let root = named_browser_project(&mut f, "logical").await;
+            browser_project_with_tools(&mut f, "main", true).await;
+            let h = &f.host;
+            let service = h.slots.borrow()["main"].service.clone().unwrap();
+            let stop_main = h.schedules.connections.connect_test_core(h.clone(), "main", service).await.unwrap();
+            let home = super::super::library_store::source_home(h,"host").unwrap();
+            storage::private_dir(&home).unwrap();
+            let tree=h.slots.borrow()["project"].registration.workspace.clone();
+            storage::write(&home.join("projects.json"),&json!([{"id":"logical","root":root},
+                {"id":"project","root":tree,"logicalProjectId":"logical"}])).unwrap();
+            super::super::session_commands::record_thread_owner(&home,"project","source");
+            let replace=|project:&str| h.slots.borrow_mut().get_mut(project).unwrap().service.as_mut().unwrap().identity.generation="other".into();
+            replace("logical");
+            let ticket=f.local_ticket(ELECTRON_ORIGIN).unwrap();
+            let mut ws=connect(&ticket,ELECTRON_ORIGIN).await;
+            let mut msg=hello(&ticket);
+            msg["params"]["capabilities"]=json!(["gui-read-v1","gui-write-v1","sideCreateWatchV1"]);
+            write(&mut ws,msg).await;
+            let conn=read(&mut ws).await["result"]["connectionId"].as_str().unwrap().to_owned();
+            let session = |id:&str,method:&str,thread:&str| json!({"version":1,"id":id,"method":method,
+                "context":{"projectId":"main","serviceGeneration":"service"},"params":{"threadId":thread,"view":"conversation"}});
+            write(&mut ws,session("main","session.open","primary")).await;
+            let main=read(&mut ws).await;
+            assert_eq!(main["result"]["threadId"],"primary","{main}");
+            let (pause,mut paused)=oneshot::channel();
+            h.loopback.pause_side_watch.replace(Some(pause));
+            let request=uuid::Uuid::new_v4();
+            let mut params=json!({"projectId":"logical","sourceThreadId":"source","expectedGeneration":ticket.generation,
+                "requestId":request,"watch":true,"serviceGeneration":"service"});
+            if case=="worktree" {params["executionProjectId"]=json!("project");}
+            write(&mut ws,json!({"version":1,"id":"create","method":"side.create","params":params})).await;
+            let mut resume=tokio::select! {
+                r=&mut paused=>r.unwrap(),
+                early=read(&mut ws)=>panic!("{case}: {early}"),
+            };
+            assert!(h.gateway.workbench.side_owners.owns(&conn,&json!(request),"side-exec"));
+            match case {
+                "replacement"=>replace("project"),
+                "disconnect"=>{
+                    drop(ws);
+                    tokio::time::timeout(Duration::from_secs(2),resume.closed()).await.unwrap();
+                    tokio::time::timeout(Duration::from_secs(2),async {
+                        loop {
+                            let (_,journal)=h.journal.native_snapshot("project").unwrap();
+                            let outcomes=journal["outcomes"].as_object().unwrap();
+                            if outcomes.values().any(|row| row["method"]=="areal/side/close" &&
+                                row["threadId"]=="side-exec" && row["accepted"]==true) {
+                                assert_eq!(outcomes.values().filter(|row| row["method"]=="areal/side/create").count(),1);
+                                let receipt=&outcomes[&request.to_string()];
+                                assert_eq!(receipt["accepted"],true);
+                                assert_eq!(receipt["threadId"],"side-exec");
+                                break;
+                            }
+                            tokio::task::yield_now().await;
+                        }
+                    }).await.unwrap();
+                    assert!(!h.gateway.workbench.side_owners.owns(&conn,&json!(request),"side-exec"));
+                    stop_main();
+                    close();
+                    continue;
+                }
+                "supersede"=>{
+                    write(&mut ws,json!({"version":1,"id":"new","method":"session.watch","context":{"projectId":"project","serviceGeneration":"service"},"params":{"threadId":"side-exec","view":"conversation"}})).await;
+                    tokio::time::timeout(Duration::from_secs(2),resume.closed()).await.unwrap();
+                }
+                "close"=>{
+                    write(&mut ws,json!({"version":1,"id":"close","method":"side.close","params":{"expectedGeneration":ticket.generation,"projectId":"project","threadId":"side-exec","requestId":uuid::Uuid::new_v4()}})).await;
+                    let closed=read(&mut ws).await;
+                    assert_eq!(closed["result"]["cleanupConfirmed"],true,"{closed}");
+                }
+                _=>{}
+            }
+            let _=resume.send(());
+            let reply=read(&mut ws).await;
+            assert_eq!(reply["id"],"create","{reply}");
+            let r=&reply["result"];
+            assert_eq!(r["requestId"],request.to_string(),"{reply}");
+            assert_eq!(r["threadId"],"side-exec");
+            match case {
+                "worktree"=>assert_eq!(r["watch"]["projectId"],"project","{reply}"),
+                "replacement"=>assert_eq!(r["watchError"]["code"],"STALE_GENERATION"),
+                _=>assert_eq!(r["watchError"]["code"],"SUPERSEDED"),
+            }
+            let release = |project:&str,sub:&Value| json!({"version":1,"id":"release","method":"subscription.close",
+                "context":{"projectId":project,"serviceGeneration":"service"},"params":{"subscriptionId":sub}});
+            if case=="supersede" || case=="worktree" {
+                let opened=if case=="supersede" {
+                    let new=read(&mut ws).await;
+                    assert_eq!(new["id"],"new","{new}");
+                    new["result"].clone()
+                } else {r["watch"].clone()};
+                assert_eq!(opened["threadId"],"side-exec","{opened}");
+                write(&mut ws,release("project",&opened["subscriptionId"])).await;
+                assert_eq!(read(&mut ws).await["result"]["closed"],true);
+            }
+            for i in 0..4 {
+                let id=format!("slot-{i}");
+                write(&mut ws,session(&id,"session.watch",&id)).await;
+                let slot=read(&mut ws).await;
+                assert_eq!(slot["result"]["threadId"],id,"{case}: {slot}");
+            }
+            write(&mut ws,release("main",&main["result"]["subscriptionId"])).await;
+            assert_eq!(read(&mut ws).await["result"]["closed"],true);
+            stop_main();
+            close();
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_creation_keeps_core_receipt_when_view_disconnects_during_start() {
     tokio::task::LocalSet::new()
         .run_until(async {
