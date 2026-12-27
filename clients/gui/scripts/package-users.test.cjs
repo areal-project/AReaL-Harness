@@ -69,23 +69,19 @@ async function fixture(t, scenario = "main") {
   const uid = process.getuid?.() ?? 0,
     pid = 2147483001;
   const started = "Fri Oct 30 12:00:00 2026";
-  const row = (path, time = started, user = uid) =>
-    pid +
-    " " +
-    (scenario.startsWith("child") ? process.pid : 1) +
-    " " +
-    user +
-    " " +
-    time +
-    " " +
-    path +
-    "\n";
+  const row = (
+    path,
+    time = started,
+    user = uid,
+    parent = scenario.startsWith("child") ? process.pid : 1,
+  ) => pid + " " + parent + " " + user + " " + time + " " + path + "\n";
   let command = helper + " --monitor-self --database=" + database + " --annotation=prod=AReaL";
   if (scenario === "duplicate") command += " --database=" + database;
   if (scenario === "quoted") command = helper + ' --database="' + database + '"';
   if (scenario === "missing") command = helper + " --monitor-self";
   const lookups = [];
   const holder = {};
+  const holderRow = (time) => row(holder.executable, time, holder.uid, holder.parent);
   let scans = 0;
   const original = childProcess.execFile;
   const fake = () => {};
@@ -138,7 +134,7 @@ async function fixture(t, scenario = "main") {
     }
     if (args.includes("-axo")) {
       scans++;
-      if (holder.executable) return { stdout: row(holder.executable) };
+      if (holder.executable) return { stdout: holderRow() };
       return {
         stdout:
           scenario === "unparsed"
@@ -167,7 +163,8 @@ async function fixture(t, scenario = "main") {
         stderr: "",
       };
     }
-    if (holder.executable) return { stdout: row(holder.executable, holder.started) };
+    if (holder.executable && holder.psError) throw holder.psError;
+    if (holder.executable) return { stdout: holderRow(holder.started) };
     if (args.at(-1).endsWith("args="))
       return { stdout: row(command, started, scenario === "uid" ? uid + 1 : uid), stderr: "" };
     return {
@@ -209,26 +206,54 @@ async function fixture(t, scenario = "main") {
   };
 }
 
-for (const scenario of ["own", "early", "foreign", "spoof", "unknown", "reused", "cli", "gui"]) {
+for (const scenario of [
+  "own",
+  "early",
+  "foreign",
+  "misplaced",
+  "escape",
+  "spoof",
+  "unknown",
+  "reused",
+  "cli",
+  "gui",
+  "uid",
+  "parent",
+  "exited",
+  "denied",
+  "ps failure",
+  "alias",
+]) {
   test("native package recheck with ShipIt: " + scenario, async (t) => {
     const f = await fixture(t);
     const framework = "Contents/Frameworks/Squirrel.framework";
     const local = join(f.bundle, framework);
     const shipIt = join(local, "Resources/ShipIt");
     const foreign = join(dirname(f.bundle), "Other.app", framework, "Resources/ShipIt");
+    const misplaced = join(f.bundle, "Contents/Resources/ShipIt");
     const actual = join(local, "Versions/A/Resources/ShipIt");
     for (const file of [actual, foreign]) {
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, "fixture");
     }
-    await symlink("Versions/A/Resources", join(local, "Resources"));
-    const occupant = { foreign, cli: f.cli, gui: f.executable }[scenario] ?? shipIt;
+    await symlink(
+      scenario === "escape" ? dirname(foreign) : "Versions/A/Resources",
+      join(local, "Resources"),
+    );
+    if (scenario === "misplaced") await writeFile(misplaced, "fixture");
+    const occupant = { foreign, misplaced, cli: f.cli, gui: f.executable }[scenario] ?? shipIt;
     const recheck = await f.release(false);
     f.holder.executable = occupant;
     f.holder.kernel =
       scenario === "unknown" ? null : scenario === "spoof" ? foreign : await realpath(occupant);
     if (scenario === "reused") f.holder.started = "Fri Oct 30 12:00:01 2026";
-    await assert.rejects(f.run(), { code: "LIFECYCLE_BLOCKED" });
+    if (scenario === "uid") f.holder.uid = process.getuid() + 1;
+    if (scenario === "parent") f.holder.parent = process.pid;
+    if (scenario === "exited") f.holder.psError = { code: 1, stderr: "" };
+    if (scenario === "denied") f.holder.psError = { code: 1, stderr: "permission denied" };
+    if (scenario === "ps failure") f.holder.psError = { code: "EACCES", stderr: "" };
+    if (scenario === "foreign") await f.run();
+    else await assert.rejects(f.run(), { code: "LIFECYCLE_BLOCKED" });
     if (scenario !== "early") f.holder.executable = "";
     const path = require.resolve("../app/src/update/controller.cjs");
     delete require.cache[path];
@@ -244,19 +269,27 @@ for (const scenario of ["own", "early", "foreign", "spoof", "unknown", "reused",
       downloadUpdate: async () => {},
       quitAndInstall: t.mock.fn(),
     });
+    let blocked;
     const controller = createUpdater({
       updater,
       config: { feedUrl: githubFeedUrl },
       version: "0.1.40",
       arch: "arm64",
-      bundleExecutable: f.executable,
+      bundleExecutable:
+        scenario === "alias"
+          ? join(dirname(f.bundle), "bundle alias.app/Contents/MacOS/AReaL Harness GUI")
+          : f.executable,
       onState() {},
       hasWork: async () => false,
       prepareInstall: async () => ({
         clientQuitPrepared: true,
         packageUsersReleased: true,
         hostStopped: true,
-        recheckPackage: () => recheck(),
+        recheckPackage: () =>
+          recheck().catch((error) => {
+            blocked = error;
+            throw error;
+          }),
       }),
       prepareNativeInstall: native,
     });
@@ -267,9 +300,12 @@ for (const scenario of ["own", "early", "foreign", "spoof", "unknown", "reused",
     await controller.check();
     assert.equal((await controller.download()).status, "ready");
     const result = await controller.install();
-    assert.equal(result.status, scenario === "own" ? "installing" : "error");
+    const allowed = ["own", "foreign", "exited", "alias"].includes(scenario);
+    assert.equal(result.status, allowed ? "installing" : "error");
+    if (!allowed) assert.equal(blocked?.code, "LIFECYCLE_BLOCKED");
     assert.equal(native.mock.callCount(), scenario === "early" ? 0 : 1);
-    assert.equal(updater.quitAndInstall.mock.callCount(), scenario === "own" ? 1 : 0);
+    assert.equal(updater.quitAndInstall.mock.callCount(), allowed ? 1 : 0);
+    if (scenario === "own") await assert.rejects(recheck(), { code: "LIFECYCLE_BLOCKED" });
   });
 }
 
