@@ -123,7 +123,7 @@ function renderOffline(
           removeTerminalTab: vi.fn(),
         } as unknown as Parameters<typeof ConversationWorkspace>[0]["workspacePanels"],
         side: {
-          sideChats: { pendingCreation: vi.fn(), creationError: vi.fn() },
+          sideChats: { cleanup: vi.fn(), pendingCreation: vi.fn(), creationError: vi.fn() },
         } as unknown as Parameters<typeof ConversationWorkspace>[0]["side"],
         fork: {} as Parameters<typeof ConversationWorkspace>[0]["fork"],
         preview: { onLink: vi.fn() } as unknown as Parameters<
@@ -243,7 +243,7 @@ it("hides the composer project bar on non-empty threads during idle hibernation,
             removeTerminalTab: vi.fn(),
           } as unknown as Parameters<typeof ConversationWorkspace>[0]["workspacePanels"],
           side: {
-            sideChats: { pendingCreation: vi.fn(), creationError: vi.fn() },
+            sideChats: { cleanup: vi.fn(), pendingCreation: vi.fn(), creationError: vi.fn() },
           } as unknown as Parameters<typeof ConversationWorkspace>[0]["side"],
           fork: {} as Parameters<typeof ConversationWorkspace>[0]["fork"],
           preview: { onLink: vi.fn() } as unknown as Parameters<
@@ -367,7 +367,7 @@ it("prepareProject does not pass resumeScheduling: true and wakes independently 
             removeTerminalTab: vi.fn(),
           } as unknown as Parameters<typeof ConversationWorkspace>[0]["workspacePanels"],
           side: {
-            sideChats: { pendingCreation: vi.fn(), creationError: vi.fn() },
+            sideChats: { cleanup: vi.fn(), pendingCreation: vi.fn(), creationError: vi.fn() },
           } as unknown as Parameters<typeof ConversationWorkspace>[0]["side"],
           fork: {} as Parameters<typeof ConversationWorkspace>[0]["fork"],
           preview: { onLink: vi.fn() } as unknown as Parameters<
@@ -499,7 +499,7 @@ it("renders the draft Local/Cloud switcher for regular projects and switches to 
             removeTerminalTab: vi.fn(),
           } as unknown as Parameters<typeof ConversationWorkspace>[0]["workspacePanels"],
           side: {
-            sideChats: { pendingCreation: vi.fn(), creationError: vi.fn() },
+            sideChats: { cleanup: vi.fn(), pendingCreation: vi.fn(), creationError: vi.fn() },
           } as unknown as Parameters<typeof ConversationWorkspace>[0]["side"],
           fork: {} as Parameters<typeof ConversationWorkspace>[0]["fork"],
           preview: { onLink: vi.fn() } as unknown as Parameters<
@@ -610,13 +610,17 @@ it("renders Cloud-specific reconnect and Cloud settings actions with structured 
           removeTerminalTab: vi.fn(),
         } as unknown as Parameters<typeof ConversationWorkspace>[0]["workspacePanels"],
         side: {
-          sideChats: { pendingCreation: () => undefined, creationError: () => undefined },
+          sideChats: {
+            cleanup: vi.fn(),
+            pendingCreation: () => undefined,
+            creationError: () => undefined,
+          },
           canStageSelection: false,
           canCreateSide: false,
           addSelectionToChat: vi.fn(),
           openSideSelection: vi.fn(),
           newSide: vi.fn(),
-          createSide: vi.fn(),
+          submitSide: vi.fn(),
         } as unknown as Parameters<typeof ConversationWorkspace>[0]["side"],
         fork: { forkFromTurn: vi.fn() } as unknown as Parameters<
           typeof ConversationWorkspace

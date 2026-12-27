@@ -3,12 +3,7 @@ import { useI18n } from "./i18n/IntlProvider.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useEffect, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
-import {
-  recoveredOutcome,
-  recoveryMessage,
-  type RecoveryFailure,
-  type RecoveryOperation,
-} from "./recoveryPresentation.js";
+import { recoveredOutcome, recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
 import { attachmentDrafts, attachmentErrors } from "./Composer.js";
 import { registerTransientComposer, forgetTransientComposer } from "./composerDraftStorage.js";
 import {
@@ -16,16 +11,24 @@ import {
   conversationSelectionScope,
 } from "./conversationSelectionReference.js";
 
-export type SideChatTab = {
-  id: `side:${string}`;
-  projectId: string;
-  parentId: string;
-  childId: string;
-  ordinal: number;
-  connectionId?: string;
-  closeRequestId?: string;
-  closeError?: string;
-};
+import {
+  awaitingCreation,
+  beginSideSubmit,
+  belongsTo,
+  closeSlot,
+  getWatchableChildId,
+  inspectionId,
+  onCreateResolved,
+  settleSideSlot,
+  type SideSlot,
+  type SideState,
+} from "@areal/client/side-chat-session";
+
+export type SideChatTab = SideSlot & { id: `side:${string}`; parentId: string; childId: string };
+function asTab(slot: SideSlot): SideChatTab {
+  const childId = slot.childId ?? slot.slotId;
+  return { ...slot, id: `side:${childId}`, parentId: slot.parentThreadId, childId };
+}
 export const isSideChatTab = (id: string) => id.startsWith("side:");
 export const sideResourceTab = (childId: string, resource: string) =>
   `side-resource:${childId}:${resource}`;
@@ -41,240 +44,52 @@ export function parseSideResourceTab(
   };
 }
 export type SideResourceBinding = { close: (resource: string) => Promise<void> };
-type PendingCreation = {
-  projectId: string;
-  sourceThreadId: string;
-  requestId: string;
-  operation?: RecoveryOperation;
-};
 
-export function useSideChatTabs(action: Action, projects: Data[], connectionId?: string) {
+const method = "areal/side/create";
+const visible = (s: SideSlot) => s.status !== "closing" && !s.background;
+
+export function useSideChatTabs(
+  action: Action,
+  projects: Data[],
+  connectionId?: string,
+  replaceTab?: (from: SideChatTab, to: SideChatTab) => void,
+) {
   const { t } = useI18n();
-  const [tabs, updateTabs] = useState<SideChatTab[]>([]);
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-  const connectionIdRef = useRef(connectionId);
-  connectionIdRef.current = connectionId;
-  const pending = useRef(new Map<string, PendingCreation>());
-  const [unconfirmed, setUnconfirmed] = useState<Record<string, PendingCreation>>({});
-  const [creationErrors, setCreationErrors] = useState<Record<string, string>>({});
-  const setCreationError = (owner: string, message: string) =>
-    setCreationErrors((current) =>
-      current[owner] === message ? current : { ...current, [owner]: message },
-    );
-  const clearPending = (owner: string) => {
-    pending.current.delete(owner);
-    setUnconfirmed((current) => {
-      if (!current[owner]) return current;
-      const next = { ...current };
-      delete next[owner];
-      return next;
-    });
+  const [state, render] = useState<SideState>([]);
+  const ref = useRef(state);
+  const connection = useRef(connectionId);
+  connection.current = connectionId;
+  const commit = (next: SideState) => {
+    ref.current = next;
+    render(next);
   };
-  const setTabs = (next: SideChatTab[]) => {
-    tabsRef.current = next;
-    updateTabs(next);
-  };
-  const add = (projectId: string, parentId: string, childId: string) => {
-    const existing = tabsRef.current.find(
-      (tab) => tab.projectId === projectId && tab.childId === childId,
-    );
-    if (existing) return existing;
-    let ordinal = 1;
-    const siblings = tabsRef.current.filter(
-      (tab) => tab.projectId === projectId && tab.parentId === parentId,
-    );
-    while (siblings.some((tab) => tab.ordinal === ordinal)) ordinal++;
-    const tab: SideChatTab = {
-      id: `side:${childId}`,
-      projectId,
-      parentId,
-      childId,
-      ordinal,
-      connectionId: connectionIdRef.current,
-    };
-    registerTransientComposer(projectId, childId);
-    setTabs([...tabsRef.current, tab]);
-    return tab;
-  };
-  useEffect(() => {
-    // journal 是恢复的权威；本地只保留响应到达前的身份，缺记录不代表未受理。
-    for (const project of projects) {
-      for (const entry of project.pending ?? []) {
-        if (
-          entry.method !== "areal/side/create" ||
-          !entry.params?.sourceThreadId ||
-          !entry.params.requestId
-        )
-          continue;
-        const owner = `${project.id}:${entry.params.sourceThreadId}`;
-        const request: PendingCreation = {
-          projectId: project.id,
-          sourceThreadId: entry.params.sourceThreadId,
-          requestId: entry.params.requestId,
-          operation: entry.operation,
-        };
-        pending.current.set(owner, request);
-        const operation = request.operation ?? {
-          requestId: request.requestId,
-          method: entry.method,
-          target: { kind: "project" as const },
-        };
-        if (
-          !entry.awaitingResponse &&
-          !recoveredOutcome(project, request.requestId, request.sourceThreadId, operation)
-        )
-          setUnconfirmed((current) =>
-            current[owner]?.requestId === request.requestId
-              ? current
-              : { ...current, [owner]: request },
-          );
-      }
-    }
-    for (const [owner, request] of pending.current) {
-      const project = projects.find((item) => item.id === request.projectId);
-      if (!project) continue;
-      const operation = request.operation ?? {
-        requestId: request.requestId,
-        method: "areal/side/create",
-        target: { kind: "project" as const },
-      };
-      const outcome = recoveredOutcome(
-        project,
-        request.requestId,
-        request.sourceThreadId,
-        operation,
-      );
-      if (!outcome) continue;
-      clearPending(owner);
-      if (outcome.status === "failed" || outcome.accepted === false)
-        setCreationError(
-          owner,
-          recoveryMessage({ message: outcome.message || t("chat.side.unavailable") }),
-        );
-      else if (outcome.threadId) {
-        setCreationError(owner, "");
-        add(request.projectId, request.sourceThreadId, outcome.threadId);
-      }
-    }
-  }, [projects, unconfirmed]);
-  const create = async (
-    projectId: string,
-    sourceThreadId: string,
-    firstText = "",
-  ): Promise<SideChatTab | undefined> => {
-    const owner = `${projectId}:${sourceThreadId}`;
-    const journalEntry = projects
-      .find((project) => project.id === projectId)
-      ?.pending?.find(
-        (entry: Data) =>
-          entry.method === "areal/side/create" &&
-          entry.params?.sourceThreadId === sourceThreadId &&
-          typeof entry.params?.requestId === "string",
-      );
-    if (journalEntry && !pending.current.has(owner))
-      pending.current.set(owner, {
-        projectId,
-        sourceThreadId,
-        requestId: journalEntry.params.requestId,
-        operation: journalEntry.operation,
-      });
-    if (pending.current.has(owner) || journalEntry)
-      return recoverCreation(projectId, sourceThreadId);
-    setCreationError(owner, "");
-    const requestId = crypto.randomUUID();
-    const request = { projectId, sourceThreadId, requestId };
-    pending.current.set(owner, request);
-    try {
-      const result = await action("side", {
-        operation: "create",
-        ...request,
-        ...(firstText ? { firstInput: { text: firstText } } : {}),
-      });
-      if (!result.threadId)
-        throw Object.assign(new Error(t("chat.side.missingIdentity")), {
-          submissionUnknown: true,
-          requestId,
-        });
-      clearPending(owner);
-      return add(projectId, sourceThreadId, result.threadId);
-    } catch (cause) {
-      const failure = cause as RecoveryFailure;
-      if (
-        failure.submissionUnknown ||
-        failure.outcome?.kind === "unconfirmed" ||
-        failure.outcome?.kind === "admitted"
-      ) {
-        const operation =
-          failure.outcome && "operation" in failure.outcome ? failure.outcome.operation : undefined;
-        const original = {
-          ...request,
-          requestId: operation?.requestId ?? failure.requestId ?? requestId,
-          operation,
-        };
-        pending.current.set(owner, original);
-        setUnconfirmed((current) => ({ ...current, [owner]: original }));
-      } else {
-        clearPending(owner);
-        setCreationError(owner, recoveryMessage(failure));
-      }
-      throw cause;
-    }
-  };
-  const recoverCreation = async (projectId: string, sourceThreadId: string) => {
-    const owner = `${projectId}:${sourceThreadId}`;
-    const request = pending.current.get(owner);
-    if (!request) return;
-    try {
-      const result = await action("side", {
-        operation: "recover",
-        method: "areal/side/create",
-        projectId: request.projectId,
-        sourceThreadId: request.sourceThreadId,
-        requestId: request.requestId,
-      });
-      if (!result.confirmed) return;
-      clearPending(owner);
-      if (result.status === "failed" || result.accepted === false) {
-        setCreationError(
-          owner,
-          recoveryMessage({ message: result.message || t("chat.side.unavailable") }),
-        );
-        return;
-      }
-      setCreationError(owner, "");
-      return result.threadId ? add(projectId, sourceThreadId, result.threadId) : undefined;
-    } catch (cause) {
-      setCreationError(owner, recoveryMessage(cause as RecoveryFailure));
-      throw cause;
-    }
-  };
+  const find = (projectId: string, parentThreadId: string) =>
+    ref.current.find((s) => belongsTo(s, { projectId, parentThreadId }) && awaitingCreation(s));
+  const update = (slot: SideSlot, patch: Partial<SideSlot>) =>
+    commit(ref.current.map((s) => (s.slotId === slot.slotId ? { ...s, ...patch } : s)));
   const forget = (tab: SideChatTab) => {
-    forgetTransientComposer(tab.projectId, tab.childId);
-    const key = `areal-gui:draft:${tab.projectId}:${tab.childId}`;
-    attachmentDrafts.delete(key);
-    attachmentErrors.delete(key);
-    clearConversationSelections(conversationSelectionScope(tab.projectId, tab.childId));
-    setTabs(tabsRef.current.filter((item) => item !== tab && item.id !== tab.id));
+    const current = ref.current.find((s) => s.slotId === tab.slotId);
+    if (!current || (current.status === "closing" && tab.status !== "closing")) return;
+    if (current.childId) {
+      const key = `areal-gui:draft:${tab.projectId}:${current.childId}`;
+      forgetTransientComposer(tab.projectId, current.childId);
+      attachmentDrafts.delete(key);
+      attachmentErrors.delete(key);
+      clearConversationSelections(conversationSelectionScope(tab.projectId, current.childId));
+    }
+    commit(ref.current.filter((s) => s !== current));
   };
-  const close = async (tab: SideChatTab) => {
-    const current = tabsRef.current.find((item) => item.id === tab.id);
-    if (!current) return;
+  const closeChild = async (current: SideChatTab) => {
     const project = projects.find((item) => item.id === current.projectId);
     const staleConnection = Boolean(
-      current.connectionId && current.connectionId !== connectionIdRef.current,
+      current.connectionId && current.connectionId !== connection.current,
     );
     const archived = Boolean(project?.state?.threads?.[current.childId]?.desktop?.archived);
     // 仅移除本地标签，不把归档或断线当作清理回执；原连接仍在且已有未确认关闭请求时，继续按原请求核对。
     if (staleConnection || (archived && !current.closeRequestId)) return forget(current);
     let requestId = current.closeRequestId ?? crypto.randomUUID();
-    setTabs(
-      tabsRef.current.map((item) =>
-        item.id === current.id
-          ? { ...item, closeRequestId: requestId, closeError: undefined }
-          : item,
-      ),
-    );
+
+    update(current, { closeRequestId: requestId, closeError: undefined });
     try {
       const result: Data = await action(
         "side",
@@ -302,33 +117,210 @@ export function useSideChatTabs(action: Action, projects: Data[], connectionId?:
       if (isThreadArchived(cause)) return forget(current);
       const failure = cause as Error & { submissionUnknown?: boolean; outcome?: { kind: string } };
       const rejected = failure.outcome?.kind === "rejected";
-      setTabs(
-        tabsRef.current.map((item) =>
-          item.id === current.id
-            ? {
-                ...item,
-                closeRequestId: rejected ? undefined : requestId,
-                closeError: currentErrorText(failure),
-              }
-            : item,
-        ),
+
+      update(current, {
+        closeRequestId: rejected ? undefined : requestId,
+        closeError: currentErrorText(failure),
+      });
+      throw cause;
+    }
+  };
+  const close = async (tab: SideChatTab) => {
+    const slot = ref.current.find((s) => s.slotId === tab.slotId);
+    if (!slot) return;
+    const change = closeSlot(ref.current, slot.slotId);
+    commit(change.state);
+    if (change.effects.length) await closeChild(asTab(slot));
+  };
+  const resolve = (
+    slot: SideSlot,
+    result: Parameters<typeof onCreateResolved>[3],
+    id = inspectionId(slot),
+  ) => {
+    const next = onCreateResolved(ref.current, slot, id, result);
+    if (next.state === ref.current) return;
+    commit(next.state);
+    for (const effect of next.effects) {
+      if (effect.type !== "closeChild") continue;
+      // 晚到的子会话没有可见页签，仍按原连接保留未结算的关闭请求。
+      const closing: SideSlot = { ...slot, status: "closing", childId: effect.childId };
+      commit([...ref.current, closing]);
+      void closeChild(asTab(closing)).catch((cause) =>
+        update(closing, { closeError: currentErrorText(cause) }),
+      );
+    }
+    const child = next.state.find(
+      (s) => s.requestId === id && belongsTo(s, slot) && getWatchableChildId(s),
+    );
+    if (!child) return;
+    const tab = asTab(child);
+    registerTransientComposer(tab.projectId, tab.childId);
+    if (child.slotId === slot.slotId) replaceTab?.(asTab(slot), tab);
+    return tab;
+  };
+  const settle = (slot: SideSlot, result: Data, id = inspectionId(slot)) =>
+    resolve(
+      slot,
+      result.status === "failed" || result.accepted === false
+        ? {
+            kind: "failed",
+            error: recoveryMessage({ message: result.message || t("chat.side.unavailable") }),
+          }
+        : result.threadId
+          ? { kind: "success", childId: result.threadId }
+          : { kind: "unknown" },
+      id,
+    );
+
+  useEffect(() => {
+    for (const project of projects) {
+      for (const entry of project.pending ?? []) {
+        if (entry.method !== method || !entry.params?.sourceThreadId || !entry.params.requestId)
+          continue;
+        const { sourceThreadId: parentThreadId, requestId } = entry.params;
+        const owner = { projectId: project.id, parentThreadId };
+        let slot = find(project.id, parentThreadId);
+        if (!slot && !ref.current.some((s) => belongsTo(s, owner) && s.requestId === requestId)) {
+          const begun = beginSideSubmit(ref.current, {
+            owner,
+            requestId,
+            prompt: "",
+            now: Date.now(),
+            connectionId,
+          });
+          if (!begun.accepted) continue;
+          slot = { ...begun.effects[0].slot, background: true };
+          commit([...ref.current, slot]);
+        }
+        if (slot?.status === "creating" && !entry.awaitingResponse && slot.requestId === requestId)
+          resolve(slot, { kind: "unknown" });
+      }
+      for (const slot of ref.current) {
+        if (slot.projectId !== project.id || !awaitingCreation(slot)) continue;
+        const requestId = inspectionId(slot);
+        const outcome = recoveredOutcome(project, requestId, slot.parentThreadId, {
+          requestId,
+          method,
+          target: { kind: "project" },
+        });
+        if (
+          outcome &&
+          (outcome.threadId || outcome.status === "failed" || outcome.accepted === false)
+        )
+          settle(slot, outcome);
+      }
+    }
+  }, [projects, connectionId]);
+  const recoverCreation = async (projectId: string, parentThreadId: string) => {
+    const slot = find(projectId, parentThreadId);
+    if (!slot) return;
+    const requestId = inspectionId(slot);
+    const result = await action("side", {
+      operation: "recover",
+      method,
+      projectId,
+      sourceThreadId: parentThreadId,
+      requestId,
+    });
+    if (result.confirmed && (!result.requestId || result.requestId === requestId))
+      return settle(slot, result, requestId);
+  };
+  const dispatch = async (slot: SideSlot) => {
+    const { projectId, parentThreadId, requestId, prompt } = slot;
+    try {
+      const result = await action("side", {
+        operation: "create",
+        projectId,
+        sourceThreadId: parentThreadId,
+        requestId,
+        ...(prompt ? { firstInput: { text: prompt } } : {}),
+      });
+      if (result.requestId && result.requestId !== requestId)
+        return resolve(slot, { kind: "unknown", originalRequestId: result.requestId }, requestId);
+      return settle(slot, result, requestId);
+    } catch (cause) {
+      const failure = cause as RecoveryFailure;
+      const outcome = failure.outcome;
+      const unknown =
+        failure.submissionUnknown ||
+        outcome?.kind === "unconfirmed" ||
+        outcome?.kind === "admitted";
+      const originalRequestId =
+        (outcome && "operation" in outcome ? outcome.operation.requestId : undefined) ??
+        failure.requestId;
+      const error = recoveryMessage(failure);
+      resolve(
+        slot,
+        unknown ? { kind: "unknown", originalRequestId, error } : { kind: "failed", error },
+        requestId,
       );
       throw cause;
     }
   };
+  const begin = (
+    projectId: string,
+    parentThreadId: string,
+    prompt: string,
+    retrySlotId?: string,
+  ) => {
+    const change = beginSideSubmit(
+      ref.current,
+      {
+        owner: { projectId, parentThreadId },
+        prompt,
+        requestId: crypto.randomUUID(),
+        now: Date.now(),
+        connectionId,
+      },
+      retrySlotId,
+    );
+    if (!change.accepted) {
+      const prior = find(projectId, parentThreadId);
+      return { accepted: false, tab: prior && visible(prior) ? asTab(prior) : undefined } as const;
+    }
+    const slot = change.effects[0].slot;
+    commit(
+      change.state.filter(
+        (item) => !(item.background && item.status === "failed" && belongsTo(item, slot)),
+      ),
+    );
+    return { accepted: true, tab: asTab(slot), completion: dispatch(slot) } as const;
+  };
+  const getTab = (projectId: string, childId: string) => {
+    const slot = ref.current.find(
+      (s) => visible(s) && s.projectId === projectId && (s.childId ?? s.slotId) === childId,
+    );
+    return slot && asTab(slot);
+  };
+  const cleanup = (projectId: string, parentThreadId: string) =>
+    ref.current.find(
+      (s) =>
+        belongsTo(s, { projectId, parentThreadId }) &&
+        s.status === "closing" &&
+        s.childId &&
+        s.closeError,
+    );
   return {
-    tabs,
-    create,
+    tabs: state.filter(visible).map(asTab),
+    begin,
     close,
     forget,
     recoverCreation,
-    getTab: (projectId: string, childId: string) =>
-      tabsRef.current.find((tab) => tab.projectId === projectId && tab.childId === childId),
-    hasChild: (projectId: string, childId: string) =>
-      tabsRef.current.some((tab) => tab.projectId === projectId && tab.childId === childId),
-    creationError: (projectId: string, parentId: string) =>
-      creationErrors[`${projectId}:${parentId}`],
-    pendingCreation: (projectId: string, parentId: string) =>
-      unconfirmed[`${projectId}:${parentId}`],
+    getTab,
+    settleWatch: (tab: SideChatTab) => commit(settleSideSlot(ref.current, tab.slotId, tab.childId)),
+    hasChild: (projectId: string, childId: string) => !!getTab(projectId, childId),
+    cleanup,
+    inspectCleanup: (slot: SideSlot) => closeChild(asTab(slot)),
+    creationError: (projectId: string, parentThreadId: string) =>
+      cleanup(projectId, parentThreadId)?.closeError ??
+      ref.current.find(
+        (s) => belongsTo(s, { projectId, parentThreadId }) && s.background && s.status === "failed",
+      )?.error,
+    pendingCreation: (projectId: string, parentId: string) => {
+      const slot = find(projectId, parentId);
+      return slot && slot.status !== "creating"
+        ? { ...slot, requestId: inspectionId(slot) }
+        : undefined;
+    },
   };
 }

@@ -80,6 +80,12 @@ export function ColdPanels({ services }: { services: PlatformServices }) {
                 id: "side:v2",
                 projectId: id,
                 parentId: id,
+                parentThreadId: id,
+                slotId: "v2",
+                requestId: "fixture",
+                prompt: "",
+                createdAt: 0,
+                status: "live",
                 childId: panel === "cancel" ? "cancel" : "v2",
                 ordinal: 1,
               }}
@@ -96,6 +102,9 @@ export function ColdPanels({ services }: { services: PlatformServices }) {
               onBackToChat={noop}
               onBinding={noop}
               onInspectClose={noop}
+              onRetry={noop}
+              onRestore={() => false}
+              onLive={noop}
             />
           )
         )}

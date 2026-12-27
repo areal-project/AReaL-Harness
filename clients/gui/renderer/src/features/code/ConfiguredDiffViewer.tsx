@@ -1,9 +1,14 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useI18n } from "../../i18n/IntlProvider.js";
-import { DiffViewer as View, type DiffViewerProps } from "@areal/harness-ui";
+import type { DiffViewerProps } from "@areal/harness-ui";
 import { useCodePreferences } from "../../settings/preferences.js";
 import { useApplicationPreferences } from "../../settings/applicationPreferences.js";
 export type { DiffViewerProps, DiffViewerSelectedLineRange } from "@areal/harness-ui";
+const View = lazy(() =>
+  import("../../components/ai-elements/message-response-renderer.js").then(({ DiffViewer }) => ({
+    default: DiffViewer,
+  })),
+);
 export function DiffViewer(
   props: DiffViewerProps extends infer P
     ? P extends unknown
@@ -24,11 +29,13 @@ export function DiffViewer(
     [t],
   );
   return (
-    <View
-      expandLabels={expandLabels}
-      preferences={preferences}
-      diffMarkers={diffMarkers}
-      {...props}
-    />
+    <Suspense fallback={<div role="status">{t("common.loading")}</div>}>
+      <View
+        expandLabels={expandLabels}
+        preferences={preferences}
+        diffMarkers={diffMarkers}
+        {...props}
+      />
+    </Suspense>
   );
 }

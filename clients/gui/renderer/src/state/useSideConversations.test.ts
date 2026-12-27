@@ -1,8 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
 import { useSideConversations } from "./useSideConversations.js";
 
-const mocks = vi.hoisted(() => ({ add: vi.fn(), reveal: vi.fn() }));
+const mocks = vi.hoisted(() => ({ add: vi.fn(), reveal: vi.fn(), synthetic: false }));
 vi.mock("react", () => ({ useRef: (value: unknown) => ({ current: value }) }));
+vi.mock("../ComposerSubmission.js", () => ({ captureMessageContext: vi.fn() }));
 vi.mock("../Composer.js", () => ({ sending: new Set() }));
 vi.mock("../i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
 vi.mock("../conversationSelectionReference.js", () => ({
@@ -11,11 +12,28 @@ vi.mock("../conversationSelectionReference.js", () => ({
   selectionLimitMessage: () => "limit",
 }));
 vi.mock("../useSideChatTabs.js", () => {
-  const tab = { id: "side:child", projectId: "project", parentId: "parent", childId: "child" };
-  return { useSideChatTabs: () => ({ tabs: [tab], getTab: () => tab, hasChild: () => true }) };
+  const tab = {
+    status: "live",
+    id: "side:child",
+    projectId: "project",
+    parentId: "parent",
+    childId: "child",
+  };
+  return {
+    useSideChatTabs: () => ({
+      tabs: [
+        mocks.synthetic
+          ? { ...tab, status: "creating", id: "side:pending:a", childId: "pending:a" }
+          : tab,
+      ],
+      getTab: () => tab,
+      hasChild: () => true,
+    }),
+  };
 });
 
 it.each([
+  ["pending placeholder", "generation", false],
   ["same generation", "generation", true],
   ["replaced generation", "replacement", false],
   ["missing generation", undefined, false],
@@ -23,6 +41,7 @@ it.each([
   "attaches a selection only to the %s after public read",
   async (_label, generation, accepted) => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    mocks.synthetic = _label === "pending placeholder";
     mocks.add.mockReset().mockReturnValue({ ok: true });
     mocks.reveal.mockReset();
     const project = {
@@ -49,7 +68,7 @@ it.each([
       ],
     }));
     const panels = {
-      view: { panel: "side:child", workspaceView: "side" },
+      view: { panel: mocks.synthetic ? "side:pending:a" : "side:child", workspaceView: "side" },
       revealSide: mocks.reveal,
     };
     const state = useSideConversations(
@@ -71,7 +90,8 @@ it.each([
       contentType: "text",
       text: "quote",
     } as never);
-    await vi.waitFor(() => expect(action).toHaveBeenCalled());
+    if (mocks.synthetic) expect(action).not.toHaveBeenCalled();
+    else await vi.waitFor(() => expect(action).toHaveBeenCalled());
     await new Promise<void>((resolve) => queueMicrotask(resolve));
     expect(mocks.add).toHaveBeenCalledTimes(accepted ? 1 : 0);
     expect(mocks.reveal).toHaveBeenCalledTimes(accepted ? 1 : 0);

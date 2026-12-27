@@ -69,6 +69,11 @@ function render(action: Action, projects: Data[], connection?: string) {
   }
   throw new Error("Hook did not settle");
 }
+function create(view: ReturnType<typeof render>) {
+  const submission = view.begin("project", "parent", "");
+  if (!submission.accepted) throw new Error("not admitted");
+  return submission.completion;
+}
 beforeEach(() => {
   hooks.slots = [];
   hooks.effects = [];
@@ -87,7 +92,7 @@ it("recovers the original conflicting request instead of the new attempted creat
   }) as unknown as Action;
   const projects = [{ id: "project", pending: [], outcomes: {} }];
   let state = render(action, projects);
-  await expect(state.create("project", "parent")).rejects.toThrow("unknown");
+  await expect(create(state)).rejects.toThrow("unknown");
   state = render(action, projects);
   expect(state.pendingCreation("project", "parent")?.requestId).toBe(original);
   await state.recoverCreation("project", "parent");
@@ -111,7 +116,9 @@ it("does not report an existing pending creation as a duplicate failure", async 
   }) as unknown as Action;
   let state = render(action, [project()]);
 
-  await expect(state.create("project", "parent", "new question")).resolves.toBeUndefined();
+  expect(state.begin("project", "parent", "new question").accepted).toBe(false);
+  expect(action).not.toHaveBeenCalled();
+  await expect(state.recoverCreation("project", "parent")).resolves.toBeUndefined();
   expect(action).toHaveBeenCalledTimes(1);
   state = render(action, [project()]);
   expect(state.pendingCreation("project", "parent")?.requestId).toBe(original);
@@ -125,7 +132,7 @@ it("restores pending identity after remount and consumes a background receipt wi
   const owner = project();
   let state = render(action, [owner]);
   expect(state.pendingCreation("project", "parent")?.requestId).toBe(original);
-  await expect(state.create("project", "parent")).resolves.toBeUndefined();
+  await expect(state.recoverCreation("project", "parent")).resolves.toBeUndefined();
   expect(action).toHaveBeenCalledWith("side", {
     operation: "recover",
     method: "areal/side/create",
@@ -203,7 +210,7 @@ it.each(["archived", "stale", "offline", "reply"])(
     const projects = [
       { id: "project", state: { threads: { child1: { desktop: { archived: false } } } } },
     ];
-    const tab = await render(action, projects, "first").create("project", "parent");
+    const tab = await create(render(action, projects, "first"));
     projects[0].state.threads.child1.desktop.archived = reason === "archived";
     const connection = reason === "stale" ? "second" : reason === "offline" ? undefined : "first";
     const current = render(action, projects, connection);
@@ -211,9 +218,7 @@ it.each(["archived", "stale", "offline", "reply"])(
     await current.close(tab!);
     expect(render(action, projects, connection).tabs).toEqual([]);
     expect(action).toHaveBeenCalledTimes(reason === "reply" ? 2 : 1);
-    expect((await render(action, projects, "second").create("project", "parent"))?.childId).toBe(
-      "child2",
-    );
+    expect((await create(render(action, projects, "second")))?.childId).toBe("child2");
   },
 );
 
@@ -223,7 +228,7 @@ it("keeps an unknown close until the original request reports archival", async (
     if (request.operation === "close") throw new Error("offline");
     return { confirmed: true, accepted: false, message: "THREAD_ARCHIVED" };
   }) as unknown as Action;
-  const tab = await render(action, [], "first").create("project", "parent");
+  const tab = await create(render(action, [], "first"));
   await expect(render(action, [], "first").close(tab!)).rejects.toThrow("offline");
   const current = render(action, [], "first");
   expect(current.tabs[0]?.closeRequestId).toBeTruthy();
@@ -251,7 +256,7 @@ it("recovers an unconfirmed close on the live connection even after desktop.arch
   const projects = [
     { id: "project", state: { threads: { child: { desktop: { archived: false } } } } },
   ];
-  const tab = await render(action, projects, "first").create("project", "parent");
+  const tab = await create(render(action, projects, "first"));
   await expect(render(action, projects, "first").close(tab!)).rejects.toThrow(
     "chat.side.closeUnconfirmed",
   );
@@ -280,4 +285,93 @@ it("recovers an unconfirmed close on the live connection even after desktop.arch
     requestId: closeRequestId,
   });
   expect(render(action, projects, "first").tabs).toEqual([]);
+});
+
+it.each(["direct", "snapshot", "recover", "replaced"])(
+  "honors close intent on %s confirmation without reopening",
+  async (route) => {
+    let deliver!: (value: Data) => void;
+    const direct = new Promise<Data>((resolve) => {
+      deliver = resolve;
+    });
+    const action = vi.fn(async (_name: string, request: Data) => {
+      if (request.operation === "create") return direct;
+      if (request.operation === "recover")
+        return { confirmed: true, requestId: request.requestId, threadId: "accepted" };
+      return { cleanupConfirmed: true };
+    }) as unknown as Action;
+    const projects = [{ id: "project", pending: [], outcomes: {} }];
+    let view = render(action, projects, "one");
+    const submit = view.begin("project", "parent", "first");
+    if (!submit.accepted) throw new Error("not admitted");
+    const requestId = submit.tab.requestId;
+    expect(view.begin("project", "parent", "second")).toMatchObject({
+      accepted: false,
+      tab: { prompt: "first", requestId },
+    });
+    await view.close(submit.tab);
+    view.forget(submit.tab);
+    view = render(action, projects, route === "replaced" ? "two" : "one");
+    expect(view.tabs).toHaveLength(0);
+    if (route === "recover") await view.recoverCreation("project", "parent");
+    if (route === "snapshot") {
+      view = render(
+        action,
+        [
+          {
+            id: "project",
+            pending: [],
+            outcomes: {
+              [requestId]: {
+                accepted: true,
+                status: "completed",
+                sourceThreadId: "parent",
+                threadId: "accepted",
+                operation: {
+                  ...operation,
+                  requestId,
+                  target: { kind: "thread", threadId: "accepted" },
+                },
+              },
+            },
+          },
+        ],
+        "one",
+      );
+      expect(view.tabs).toHaveLength(0);
+    }
+    deliver({ threadId: "accepted" });
+    await submit.completion;
+    const closes = vi
+      .mocked(action)
+      .mock.calls.filter(([, params]) => "operation" in params && params.operation === "close");
+    expect(closes).toHaveLength(route === "replaced" ? 0 : 1);
+    if (route !== "replaced")
+      expect(closes[0][1]).toMatchObject({ threadId: "accepted", projectId: "project" });
+    expect(render(action, projects, "one").tabs).toEqual([]);
+  },
+);
+
+it("retains a hidden close request until its own cleanup is confirmed", async () => {
+  const action = vi.fn(async (_name: string, request: Data) => {
+    if (request.operation === "create") return { threadId: "child" };
+    if (request.operation === "close") throw new Error("offline");
+    return { confirmed: true, cleanupConfirmed: true };
+  }) as unknown as Action;
+  const view = render(action, [], "one");
+  const submission = view.begin("project", "parent", "close me");
+  if (!submission.accepted) throw new Error("not admitted");
+  await view.close(submission.tab);
+  view.forget(submission.tab);
+  await submission.completion;
+  const slot = view.cleanup("project", "parent")!;
+  expect(slot.closeRequestId).toBeTruthy();
+  await view.inspectCleanup(slot);
+  expect(vi.mocked(action).mock.calls[2][1]).toMatchObject({
+    method: "areal/side/close",
+    requestId: slot.closeRequestId,
+    threadId: "child",
+  });
+  expect(view.cleanup("project", "parent")).toBeUndefined();
+  expect(render(action, [], "one").tabs).toEqual([]);
 });
