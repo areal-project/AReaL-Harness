@@ -69,7 +69,7 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
         localNotice={noticeText}
       />
 
-      {() => summary()?.error != null ? (
+      {() => summary()?.error?.trim() ? (
         <SettingsNotice compact testID="settings.usage.error" tone="warning" message={summary()!.error!} />
       ) : null}
       <SettingsGroup

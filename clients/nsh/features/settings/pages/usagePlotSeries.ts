@@ -24,3 +24,7 @@ export function buildUsagePlotSeries(summary: UsageDays | undefined, rangeDays: 
     };
   });
 }
+
+export function usageReadoutDay(rows: ReturnType<typeof buildUsagePlotSeries>, hover: number | null, selected: number) {
+  return (hover == null ? undefined : rows[hover]) ?? rows[selected];
+}

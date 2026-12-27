@@ -7,7 +7,7 @@ import { tr } from "../../../shared/i18n";
 import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import { formatDurationMs } from "./slice5aSupport";
-import { buildUsagePlotSeries } from "./usagePlotSeries";
+import { buildUsagePlotSeries, usageReadoutDay } from "./usagePlotSeries";
 
 type UsageProps = { ctx: SharedSettingsPageContext; summary: () => WorkbenchAnalyticsSummary | undefined };
 const palette = () => surfacePalette(colorScheme());
@@ -38,7 +38,8 @@ export function UsageStats(props: UsageProps) {
     const tokens = today()?.tokens ?? 0;
     if (!s.yesterday) return copy().today + " · " + count(tokens);
     const delta = tokens - (s.days[s.yesterday]?.tokens ?? 0);
-    return (delta > 0 ? "+" : "") + count(delta) + " " + copy().vsYesterday;
+    const separator = props.ctx.locale() === "zh-CN" ? "" : " ";
+    return (delta > 0 ? "+" : "") + count(delta) + separator + copy().vsYesterday;
   };
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingVertical: spacing.md }}>
@@ -69,6 +70,10 @@ export function UsageChart(props: UsageProps) {
   const metric = signal<Metric>("tokens");
   const range = signal<14 | 30>(14);
   const series = computed(() => buildUsagePlotSeries(props.summary(), range()));
+  const xFormat = computed(() => {
+    const rows = series();
+    return (i: number) => rows[Math.round(i)]?.label ?? "";
+  });
   const selected = signal("");
   const hovered = signal<number | null>(null);
   const index = () => {
@@ -76,7 +81,7 @@ export function UsageChart(props: UsageProps) {
     return i < 0 ? series().length - 1 : i;
   };
   const readout = () => {
-    const day = series()[hovered() ?? index()];
+    const day = usageReadoutDay(series(), hovered(), index());
     if (!day) return copy().noDayActivity;
     const time = formatDurationMs(Math.round(day.activeMinutes * 60000), props.ctx.locale());
     return [tr("{0} · {1} tokens", day.date, count(day.tokens)), time, tr("{0} skills", count(day.skillCalls))].join(" · ");
@@ -102,7 +107,10 @@ export function UsageChart(props: UsageProps) {
           </ToggleGroup>
           <ToggleGroup size="xs" variant="outline" role="radiogroup" value={[String(range())]} onChange={e => {
             const days = Number(e.value[0]);
-            if (days === 14 || days === 30) range.set(days);
+            if (days === 14 || days === 30) {
+              hovered.set(null);
+              range.set(days);
+            }
           }}>
             <ToggleGroupItem testID="settings.usage.range.14" value="14"
               style={activeStyle(range() === 14)}>14d</ToggleGroupItem>
@@ -117,8 +125,9 @@ export function UsageChart(props: UsageProps) {
               accessibilityLabel={title() + " · " + range() + "d"} accessibilityValue={{ text: readout() }}
               onHoverChange={e => hovered.set(e.index)}>
               <Grid ticks={4} style={{ stroke: hairlineTokens(colorScheme()).resting }} />
-              <PlotAxis placement="left" ticks={4} format={value => axisLabel(value) + (metric() === "activeMinutes" ? "m" : "")} labelStyle={{ ...label(), paddingRight: spacing.sm }} />
-              <PlotAxis placement="bottom" ticks={6} format={i => series()[Math.round(i)]?.label ?? ""}
+              <PlotAxis placement="left" ticks={4} format={metric() === "activeMinutes" ? value => axisLabel(value) + "m" : axisLabel}
+                labelStyle={{ ...label(), paddingRight: spacing.sm }} />
+              <PlotAxis placement="bottom" ticks={6} format={xFormat()}
                 labelStyle={{ ...label(), paddingTop: spacing.xs }} />
               <Bar value={metric()} cornerRadii={{ topLeft: 3, topRight: 3 }} inactiveOpacity={0.5}
                 style={{ fill: palette().focusBorder }} />
