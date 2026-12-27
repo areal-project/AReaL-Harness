@@ -730,7 +730,7 @@ impl Engine {
             "invalid goal policy"
         );
         context::ContextBudget::resolve(&limits, model.as_ref())?;
-        let store = store::Store::open(root)?;
+        let store = store::Store::open_with_limits(root, &limits)?;
         if let Some(runtime) = runtime.as_mut() {
             runtime.workspace = runtime.workspace.canonicalize()?;
             if let Some(scratch) = runtime.command_scratch.as_mut() {

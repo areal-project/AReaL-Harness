@@ -263,6 +263,94 @@ async fn deferred_history_cannot_be_overwritten_and_external_change_never_reache
 }
 
 #[tokio::test]
+async fn future_session_preflight_preserves_cold_and_warm_catalogs() {
+    for mode in [SessionCatalog::MemoryLazy, SessionCatalog::SqliteLazy] {
+        for warm in [false, true] {
+            let (dir, mut threads) = fixture(2, 2048).await;
+            let root = dir.path();
+            if warm {
+                let engine = open(root, mode);
+                assert_eq!(engine.store.loading_metrics()["deferredSessions"], 2);
+                engine.shutdown().await;
+                drop(engine);
+            }
+            threads[1].turns[0].status = TurnStatus::InProgress;
+            let id = &threads[1].id;
+            let path = root.join(format!("{id}.json"));
+            let future = Record {
+                version: STATE_VERSION + 1,
+                thread: threads[1].clone(),
+            };
+            std::fs::write(&path, serde_json::to_vec(&future).unwrap()).unwrap();
+            let corrupt_id = uuid::Uuid::new_v4().to_string();
+            let corrupt = root.join(format!("{corrupt_id}.json"));
+            std::fs::write(&corrupt, b"{corrupt session").unwrap();
+            std::fs::create_dir_all(root.join("desktop")).unwrap();
+            let nested = root.join("desktop/unrelated.json");
+            let metadata = br#"{"version":999999}"#;
+            std::fs::write(&nested, metadata).unwrap();
+            let sentinel = root.join(".tmp-future-session");
+            std::fs::write(&sentinel, b"keep").unwrap();
+            let before = facts(root);
+            let cache = root.join(if mode.is_sqlite() {
+                "catalog/metadata.sqlite3"
+            } else {
+                "catalog/metadata.json"
+            });
+            let cache_before = std::fs::read(&cache).ok();
+            assert_eq!(cache_before.is_some(), warm);
+
+            let error = Engine::open(
+                root,
+                model(),
+                Limits {
+                    session_catalog: mode,
+                    ..Default::default()
+                },
+            )
+            .err()
+            .expect("future session admitted");
+            assert!(error.is::<UnsupportedSessionVersion>() && error.to_string().contains(id));
+            assert_eq!(facts(root), before);
+            assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+            assert_eq!(std::fs::read(&cache).ok(), cache_before);
+            assert_eq!(std::fs::read(&nested).unwrap(), metadata);
+
+            // 仅修正未来版本，保留损坏记录和高版本的嵌套元数据。
+            std::fs::write(&path, encode(&threads[1]).unwrap()).unwrap();
+            let engine = open(root, mode);
+            let expected = if warm {
+                64
+            } else {
+                encode(&threads[0]).unwrap().len()
+            };
+            assert_eq!(
+                engine.store.preflight_bytes,
+                expected + encode(&threads[1]).unwrap().len() + b"{corrupt session".len()
+            );
+            let repaired = engine.read(id, true).await.unwrap();
+            assert_eq!(repaired.turns[0].status, TurnStatus::Interrupted);
+            assert_ne!(
+                crate::outcome::persisted_stop_requested(&repaired.turns[0]),
+                Some(true)
+            );
+            assert!(!sentinel.exists());
+            assert!(engine.store.corrupted_session(&corrupt_id).is_some());
+            assert_eq!(std::fs::read(&corrupt).unwrap(), b"{corrupt session");
+            assert_eq!(
+                engine.store.loading_metrics()["cacheHits"],
+                usize::from(warm)
+            );
+            assert_eq!(
+                engine.store.loading_metrics()["factsParsed"],
+                3 - usize::from(warm)
+            );
+            engine.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn corrupt_cache_is_preserved_rebuilt_and_never_rewrites_facts() {
     for mode in [SessionCatalog::MemoryLazy, SessionCatalog::SqliteLazy] {
         let (root, original) = fixture(2, 512).await;
