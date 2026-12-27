@@ -8,8 +8,10 @@ import type { BrowserProviderEffective } from "../../gui/packages/client/generat
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import {
+  Notifications,
   Scroll,
   Storage,
+  wakeCount,
   Text,
   View,
   batch,
@@ -63,6 +65,7 @@ import { installActions, shellActions } from "./actions";
 import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
 import { WindowFocusGuard, type FocusRequest, type FocusToken } from "../shared/focusGuard";
+import { createDesktopChrome } from "./desktopChrome";
 import { NotificationDispatcher, notificationThreadKey } from "./notifications";
 import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
 import {
@@ -1937,7 +1940,15 @@ export function AppShell(props: AppShellProps) {
   props.manageObserver?.onCloseSlotReady?.((reason, restoreFocus) =>
     leaveWorkspaceSlot(reason, restoreFocus),
   );
+  const desktop = props.demo ? undefined : createDesktopChrome({
+    progress: busy => Window.get("main")?.set({ progress: busy ? { state: "indeterminate" } : null }),
+    badge: count => void Notifications.setBadge(count).catch(() => {}),
+    attention: () => Window.get("main")?.requestAttention({ critical: false }),
+    refresh: async () => { await host.refreshShell?.(); },
+  });
+  effect(() => { void desktop?.wake(wakeCount()); });
   const stopFocus = Window.get("main")?.on("focusChange", ({ focused }) => {
+    if (focused) desktop?.focus();
     if (!focused || !returning) return;
     const run = returning;
     returning = undefined;
@@ -2120,7 +2131,9 @@ export function AppShell(props: AppShellProps) {
           }
           notifications.pruneThreads(validThreads);
           const currentActiveKey = nextActive ? keyOf(nextActive) : null;
-          const windowFocused = Window.get("main")?.state()?.focused ?? true;
+          const focused = Window.get("main")?.state()?.focused;
+          desktop?.update(rows, focused);
+          const windowFocused = focused ?? true;
           for (const group of nextGroups) {
             for (const row of group.rows) {
               if (!row.attention && !row.failed) continue;
@@ -2167,6 +2180,7 @@ export function AppShell(props: AppShellProps) {
     else diagnostic.set(host.authority?.()?.capabilities);
   });
   const stop = props.adapter.onDisconnect?.(() => {
+    desktop?.disconnect();
     const disconnectNav = ++navEpoch;
     cancelPendingCoreJump();
     openedThreadIdentity = null;
@@ -2220,6 +2234,7 @@ export function AppShell(props: AppShellProps) {
     focusGuard.bumpWindowGeneration();
     unsubscribeQuit();
     stopFocus?.();
+    desktop?.dispose();
     disposed = true;
     clearTimeout(retry);
     stop?.();
@@ -3341,6 +3356,7 @@ export function AppShell(props: AppShellProps) {
                     wantedProjectId
                       ? tr("Target project is unavailable for this skill. Re-open the project and try again.")
                       : tr("Select an active project before starting a conversation."),
+                    NATIVE_SETTINGS_WINDOW_ID,
                   );
                   return;
                 }

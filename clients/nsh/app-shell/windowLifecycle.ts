@@ -57,7 +57,8 @@ export function createMainWindowLifecycle(options: MainWindowLifecycleOptions) {
     open.set(true);
   };
 
-  const unbindReopen = options.isMacOS ? options.onReopen(handleReopen) : () => {};
+  // 0.11.1 在 Windows / Linux 的 secondInstance 之前也发送 reopen，只恢复一次。
+  const unbindReopen = options.onReopen(handleReopen);
 
   return {
     open,
