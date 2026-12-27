@@ -940,6 +940,18 @@ def check_nsh_versions(root: Path = ROOT) -> list[str]:
             if found != version:
                 errors.append(f"{smoke_rel}: references `nsh {found}` (expected `nsh {version}`)")
 
+    for fixture in ("Stage4RepairModeProbe.tsx", "Stage4Standalone.test.tsx"):
+        rel = f"clients/nsh/tests/{fixture}"
+        content = _read_text(root, rel, errors)
+        if content is not None:
+            _require_single_match(
+                re.findall(r"""\bnshVersion\s*:\s*["']([^"']+)["']""", content),
+                version,
+                rel,
+                "shellInfo.nshVersion",
+                errors,
+            )
+
     # 4. clients/nsh/nsh.json 与 clients/nsh/nsh.lock 交叉校验
     lock_pins = _check_nsh_manifest_and_lock(root, errors)
 

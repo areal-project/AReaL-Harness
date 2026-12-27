@@ -1,10 +1,11 @@
-"""NSH 0.11.0 先构建再执行 describe，以实际生成的缓存回执核对 CLI 首启。"""
+"""NSH 0.11.1 先构建再执行 describe，以实际生成的缓存回执核对 CLI 首启。"""
 import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -18,20 +19,29 @@ out = Path(tempfile.mkdtemp(prefix="cold-", dir=".nsh")).resolve()
 print(f"cold-start evidence: {out}", flush=True)
 workspace = Path(".nsh/rust-describe")
 lib = ctypes.CDLL("/usr/lib/libproc.dylib")
-children = (ctypes.c_int * 32)()
-buffer = ctypes.create_string_buffer(4096)
+
+
+def child_paths(parent):
+    children = (ctypes.c_int * 32)()
+    buffer = ctypes.create_string_buffer(4096)
+    count = lib.proc_listchildpids(parent, children, ctypes.sizeof(children))
+    for pid in children[:max(0, count)]:
+        if lib.proc_pidpath(pid, buffer, len(buffer)) > 0:
+            yield pid, buffer.value
 
 
 def observe(cli, record, suffix=b"-describe"):
-    # Cargo 落盘后才高频采样，短命进程可能只留下系统日志和 CLI 回执。
+    # build 由包装脚本 exec 到 CLI，而 test . 要保留 shell 继续执行后续视觉测试。
+    nsh = os.fsencode(Path(shutil.which("nsh")).resolve()) if suffix == b"-test" else None
     while cli.poll() is None:
         if not record.exists():
             time.sleep(0.01)
             continue
-        count = lib.proc_listchildpids(cli.pid, children, ctypes.sizeof(children))
-        for pid in children[:max(0, count)]:
-            if lib.proc_pidpath(pid, buffer, len(buffer)) > 0 and buffer.value.endswith(suffix):
-                return dict(pid=pid, path=os.fsdecode(buffer.value), time=time.time_ns())
+        parents = [pid for pid, path in child_paths(cli.pid) if path == nsh] if nsh else [cli.pid]
+        for parent in parents:
+            for pid, path in child_paths(parent):
+                if path.endswith(suffix):
+                    return dict(pid=pid, parent=parent, path=os.fsdecode(path), time=time.time_ns())
         time.sleep(0.001)
 
 
@@ -71,7 +81,7 @@ def run(target, label):
     if direct.returncode:
         raise SystemExit(f"direct execution failed: {record}")
     description = json.loads(raw)
-    if (description != json.loads(receipt["description"]) or description["nsh"] != "0.11.0"
+    if (description != json.loads(receipt["description"]) or description["nsh"] != "0.11.1"
             or not description["sets"]):
         raise SystemExit(f"invalid description: {record}")
 
