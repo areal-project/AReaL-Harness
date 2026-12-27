@@ -2,7 +2,7 @@
 use super::*;
 use crate::model::{Message, Model, ModelEvent, ModelStream};
 
-struct Fixture;
+pub(crate) struct Fixture;
 #[async_trait::async_trait]
 impl Model for Fixture {
     fn name(&self) -> &str {

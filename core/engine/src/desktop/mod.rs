@@ -41,6 +41,8 @@ pub const IDLE_QUEUE_TARGET: &str = "idle";
 pub(crate) struct Desktop {
     plugins: std::sync::RwLock<plugins::Manager>,
     plugin_refresh: Mutex<()>,
+    authority: Mutex<(u64, plugins::Authority)>,
+    authority_io: Arc<Semaphore>,
     discovered_skills: std::sync::Mutex<Option<skills::Discovery>>,
     configured_models: std::sync::RwLock<ConfiguredModels>,
     model_configuration: std::sync::RwLock<()>,
@@ -68,6 +70,8 @@ impl Desktop {
         Ok(Self {
             plugins: Default::default(),
             plugin_refresh: Mutex::new(()),
+            authority: Default::default(),
+            authority_io: Arc::new(Semaphore::new(1)),
             discovered_skills: Default::default(),
             configured_models: Default::default(),
             model_configuration: Default::default(),

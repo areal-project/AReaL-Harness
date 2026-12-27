@@ -567,7 +567,7 @@ impl Engine {
         request: SideCreate,
         can_inherit_browser: bool,
     ) -> Result<(Thread, Option<Turn>)> {
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         self.mutate(move |engine| async move {
             let method = "areal/side/create";
             let hash = digest(&request)?;

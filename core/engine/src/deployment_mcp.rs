@@ -67,7 +67,12 @@ impl Engine {
                     let publish = async {
                         let registry =
                             engine.registry.base.clone().with_mcp(connections.tools())?;
-                        engine.refresh_plugins_with_registry(&registry).await?;
+                        match engine.refresh_plugins_with_registry(&registry).await {
+                            Err(Error::Conflict) => {
+                                engine.refresh_plugins_with_registry(&registry).await?
+                            }
+                            result => result?,
+                        }
                         engine
                             .registry
                             .ready

@@ -867,7 +867,7 @@ impl Engine {
         identity: String,
         request: ConfigureThread,
     ) -> Result<EffectiveConfig> {
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         self.mutate(move |engine| async move {
             let hash = digest(&request)?;
             let request_id = request.request_id.clone();

@@ -1138,10 +1138,16 @@ impl Engine {
     pub async fn wait(&self, thread_id: &str) -> Result<Thread> {
         let cell = self.cell(thread_id).await?;
         let mut settled = cell.settled.subscribe();
-        settled
-            .wait_for(|done| *done)
-            .await
-            .map_err(|_| Error::Closed)?;
-        self.read(thread_id, true).await
+        loop {
+            settled
+                .wait_for(|done| *done)
+                .await
+                .map_err(|_| Error::Closed)?;
+            // 队列可能在通知与快照之间激活下一轮，不能把上一轮的结算通知用于新一轮。
+            let thread = self.read(thread_id, true).await?;
+            if !settled.has_changed().map_err(|_| Error::Closed)? {
+                return Ok(thread);
+            }
+        }
     }
 }

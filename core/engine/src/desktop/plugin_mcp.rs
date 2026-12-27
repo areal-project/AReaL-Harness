@@ -14,6 +14,12 @@ pub(super) struct Generation {
     pub disabled_mcp_servers: BTreeSet<String>,
 }
 impl Generation {
+    fn authorized_digest<'a>(&self, authority: &'a plugins::Authority) -> Option<&'a str> {
+        let (digest, revision, disabled) = authority.packages.get(&self.plugin)?;
+        (*revision == self.configuration_revision && *disabled == self.disabled_mcp_servers)
+            .then_some(digest.as_str())
+    }
+
     fn model_tools(&self) -> impl Iterator<Item = McpTool> + '_ {
         self.tools
             .iter()
@@ -42,8 +48,24 @@ impl Drop for PendingPreparation {
     }
 }
 struct Owned {
-    view: Generation,
+    view: Arc<Generation>,
     connection: Connections,
+}
+// 清理后保留代号，防止旧工具被当作部署工具放行。弱引用不延长连接寿命。
+struct Known {
+    plugin: String,
+    view: std::sync::Weak<Generation>,
+    revoked: bool,
+}
+impl Known {
+    fn revoke(&mut self) {
+        self.revoked = true;
+        if let Some(view) = self.view.upgrade() {
+            for server in &view.servers {
+                server.revoke();
+            }
+        }
+    }
 }
 fn connection_failure_state(error: &anyhow::Error) -> &'static str {
     if error
@@ -81,7 +103,8 @@ pub(crate) struct Manager {
     auth_challenges: std::sync::RwLock<BTreeMap<(String, String, String), String>>,
     wire: std::sync::RwLock<BTreeMap<String, Value>>,
     pub(super) operation: Mutex<()>,
-    known: std::sync::RwLock<BTreeMap<u64, (String, bool)>>,
+    known: std::sync::RwLock<BTreeMap<u64, Known>>,
+    enabled_digests: std::sync::RwLock<BTreeMap<String, String>>,
     watching: std::sync::atomic::AtomicBool,
     preparations: std::sync::atomic::AtomicUsize,
     auth: areal_mcp::AuthManager,
@@ -115,6 +138,7 @@ impl Manager {
             wire: Default::default(),
             operation: Mutex::new(()),
             known: Default::default(),
+            enabled_digests: Default::default(),
             watching: Default::default(),
             preparations: Default::default(),
             auth: areal_mcp::AuthManager::new(root.join("private/mcp-auth"), "plugins")?,
@@ -123,6 +147,38 @@ impl Manager {
             #[cfg(test)]
             publication_checkpoint: Default::default(),
         })
+    }
+    // 先从可调用目录撤代并取消请求。连接所有者仍负责排空和记录清理结果。
+    pub(super) fn fence(&self, authority: &plugins::Authority) {
+        *self.enabled_digests.write().unwrap() = authority
+            .packages
+            .iter()
+            .map(|(id, (digest, _, _))| (id.clone(), digest.clone()))
+            .collect();
+        let mut known = self.known.write().unwrap();
+        for entry in known.values_mut() {
+            if !entry.revoked
+                && entry
+                    .view
+                    .upgrade()
+                    .is_none_or(|g| g.authorized_digest(authority).is_none())
+            {
+                entry.revoke();
+            }
+        }
+        self.live.write().unwrap().retain(|id, g| {
+            if let Some(digest) = g.authorized_digest(authority) {
+                // 正常换包时仅保留已冻结的调用权。
+                return digest == g.digest;
+            }
+            self.server_states.write().unwrap().remove(id);
+            if let Some(state) = self.states.write().unwrap().get_mut(id)
+                && state != "cleanupUnknown"
+            {
+                *state = "disconnected".into();
+            }
+            false
+        });
     }
     pub fn tools(&self) -> Vec<McpTool> {
         self.live
@@ -139,6 +195,7 @@ impl Manager {
         self.live.read().unwrap().values().cloned().collect()
     }
     pub async fn shutdown(&self) -> Result<()> {
+        self.fence(&Default::default());
         let mut owners = self.owners.lock().await;
         let mut failed = false;
         for o in owners.iter_mut() {
@@ -385,13 +442,6 @@ impl Engine {
         }
         Ok(())
     }
-    async fn require_enabled_plugin_server(&self, plugin: &str, server: &str) -> Result<()> {
-        let component = self.plugin_component(plugin).await?;
-        if component.disabled_mcp_servers.contains(server) {
-            return Err(invalid("plugin MCP server disabled or unavailable"));
-        }
-        Ok(())
-    }
     pub(super) async fn retire_plugin_component_connections(&self, plugin: &str) -> Result<()> {
         self.desktop
             .plugin_mcp
@@ -412,51 +462,28 @@ impl Engine {
     ) -> Result<areal_plugins::InstalledComponents> {
         let store = self.plugin_store()?;
         let id = id.to_owned();
-        tokio::task::spawn_blocking(move || store.enabled_component(&id))
-            .await
-            .map_err(invalid)?
-            .map_err(invalid)
+        tokio::time::timeout(
+            Duration::from_millis(500),
+            tokio::task::spawn_blocking(move || store.enabled_component(&id)),
+        )
+        .await
+        .map_err(invalid)?
+        .map_err(invalid)?
+        .map_err(invalid)
     }
     pub(crate) async fn check_plugin_mcp(&self, tool: &McpTool) -> anyhow::Result<()> {
-        let owner = self
+        if !self
             .desktop
             .plugin_mcp
             .known
             .read()
             .unwrap()
-            .get(&tool.generation())
-            .cloned();
-        let Some((plugin, revoked)) = owner else {
-            return Ok(());
-        };
-        anyhow::ensure!(!revoked, "plugin generation revoked");
-        if self
-            .require_enabled_plugin_server(&plugin, tool.server_name())
-            .await
-            .is_err()
+            .contains_key(&tool.generation())
         {
-            self.revoke_plugin_mcp(&plugin).await?;
-            anyhow::bail!("plugin MCP server disabled, unavailable or uninstalled");
+            return Ok(());
         }
-        let revision = self
-            .desktop
-            .plugin_mcp
-            .owners
-            .lock()
-            .await
-            .iter()
-            .find(|o| {
-                o.view
-                    .tools
-                    .iter()
-                    .any(|t| t.generation() == tool.generation())
-            })
-            .map(|o| o.view.configuration_revision);
-        let current = self.plugin_component(&plugin).await?;
-        anyhow::ensure!(
-            revision == Some(current.user_configuration.revision),
-            "plugin configuration generation retired"
-        );
+        self.plugin_server(tool.server_name(), tool.generation())
+            .await?;
         anyhow::ensure!(!tool.is_stale(), "plugin generation is revoked or stale");
         Ok(())
     }
@@ -468,9 +495,9 @@ impl Engine {
             .write()
             .unwrap()
             .remove(id);
-        for (plugin, revoked) in self.desktop.plugin_mcp.known.write().unwrap().values_mut() {
-            if plugin == id {
-                *revoked = true;
+        for entry in self.desktop.plugin_mcp.known.write().unwrap().values_mut() {
+            if entry.plugin == id {
+                entry.revoke();
             }
         }
         let mut owners = self.desktop.plugin_mcp.owners.lock().await;
@@ -524,6 +551,7 @@ impl Engine {
         };
         // 快照与撤代共享发布边界，旧目录不能撤销读取后才发布的新连接。
         let _publication = self.desktop.plugin_refresh.lock().await;
+        drop(self.plugin_authority().await?);
         let current = tokio::task::spawn_blocking(move || store.enabled_components())
             .await
             .map_err(invalid)
@@ -538,11 +566,8 @@ impl Engine {
         self.reconcile_enabled_components(current).await
     }
 
-    pub(super) async fn reconcile_enabled_components(
-        &self,
-        current: Vec<areal_plugins::InstalledComponents>,
-    ) -> Result<()> {
-        #[cfg(test)]
+    #[cfg(test)]
+    pub(super) async fn pause_scan(&self) {
         {
             let gate = self
                 .desktop
@@ -556,6 +581,13 @@ impl Engine {
                 let _ = gate.release.await;
             }
         }
+    }
+    pub(super) async fn reconcile_enabled_components(
+        &self,
+        current: Vec<areal_plugins::InstalledComponents>,
+    ) -> Result<()> {
+        #[cfg(test)]
+        self.pause_scan().await;
         let current: BTreeMap<_, _> = current
             .into_iter()
             .map(|component| (component.id.clone(), component))
@@ -588,7 +620,7 @@ impl Engine {
             } else {
                 self.revoke_plugin_mcp(&owner.plugin).await?;
             }
-            revoked.insert(owner.plugin);
+            revoked.insert(owner.plugin.clone());
         }
         let configuration_retired: Vec<_> = self
             .desktop
@@ -679,7 +711,7 @@ impl Engine {
                         .states
                         .write()
                         .unwrap()
-                        .insert(o.view.plugin, "cleanupUnknown".into());
+                        .insert(o.view.plugin.clone(), "cleanupUnknown".into());
                     return Err(invalid("plugin MCP cleanupUnknown"));
                 }
             } else {
@@ -781,6 +813,7 @@ impl Engine {
         expected_digest: String,
         intent: ConnectionIntent,
     ) -> Result<()> {
+        let epoch = self.plugin_authority().await?.0;
         let component = self.plugin_component(&id).await?;
         if component.digest != expected_digest {
             return Err(Error::Conflict);
@@ -1047,11 +1080,22 @@ impl Engine {
         }
         // 握手不持锁，禁用仍可推进；发布前在同一边界重读当前授权。
         let _publication = self.desktop.plugin_refresh.lock().await;
-        if self.plugin_component(&id).await.map_or(true, |c| {
-            c.digest != expected_digest
-                || c.user_configuration.revision != component.user_configuration.revision
-                || c.disabled_mcp_servers != component.disabled_mcp_servers
-        }) {
+        let authority = self.plugin_authority().await;
+        if authority.as_ref().map_or(true, |current| {
+            current.0 != epoch
+                || current
+                    .1
+                    .packages
+                    .get(&id)
+                    .is_none_or(|(digest, revision, disabled)| {
+                        digest != &expected_digest
+                            || *revision != component.user_configuration.revision
+                            || *disabled != component.disabled_mcp_servers
+                    })
+        }) || (matches!(intent, ConnectionIntent::Trusted)
+            && self.desktop.plugin_mcp.trusted.read().unwrap().get(&id) != Some(&expected_digest))
+        {
+            drop(authority);
             if connection.shutdown().await.is_err() {
                 self.desktop
                     .plugin_mcp
@@ -1073,6 +1117,7 @@ impl Engine {
             .collect();
         combined.extend(tools.clone());
         if self.registry.clone().with_mcp(combined).is_err() {
+            drop(authority);
             if connection.shutdown().await.is_err() {
                 self.desktop
                     .plugin_mcp
@@ -1095,24 +1140,30 @@ impl Engine {
             configs,
             disabled_mcp_servers: component.disabled_mcp_servers,
         };
-        for server in &generation.servers {
-            self.desktop
-                .plugin_mcp
-                .known
-                .write()
-                .unwrap()
-                .insert(server.generation(), (id.clone(), false));
+        let view = Arc::new(generation.clone());
+        let mut owners = self.desktop.plugin_mcp.owners.lock().await;
+        {
+            let mut known = self.desktop.plugin_mcp.known.write().unwrap();
+            for server in &generation.servers {
+                known.insert(
+                    server.generation(),
+                    Known {
+                        plugin: id.clone(),
+                        view: Arc::downgrade(&view),
+                        revoked: false,
+                    },
+                );
+            }
         }
-        self.desktop.plugin_mcp.owners.lock().await.push(Owned {
-            view: generation.clone(),
-            connection,
-        });
+        owners.push(Owned { view, connection });
         self.desktop
             .plugin_mcp
             .live
             .write()
             .unwrap()
             .insert(id.clone(), generation);
+        drop(authority);
+        drop(owners);
         if matches!(intent, ConnectionIntent::Explicit { connect: true }) {
             self.desktop
                 .plugin_mcp
@@ -1371,28 +1422,27 @@ impl Engine {
         &self,
         id: &str,
         generation: u64,
-    ) -> Result<(Generation, areal_mcp::McpServer)> {
-        let found = {
-            let owners = self.desktop.plugin_mcp.owners.lock().await;
-            owners.iter().find_map(|o| {
-                o.view
-                    .servers
-                    .iter()
-                    .find(|s| s.name() == id && s.generation() == generation)
-                    .map(|s| (o.view.clone(), s.clone()))
-            })
-        }
-        .ok_or(Error::NotFound)?;
-        self.require_enabled_plugin_server(&found.0.plugin, id)
-            .await?;
-        let current = self.plugin_component(&found.0.plugin).await?;
-        if current.user_configuration.revision != found.0.configuration_revision {
+    ) -> Result<(Arc<Generation>, areal_mcp::McpServer)> {
+        let current = self.plugin_authority().await?;
+        let manager = &self.desktop.plugin_mcp;
+        let known = manager.known.read().unwrap();
+        let entry = known.get(&generation).ok_or(Error::NotFound)?;
+        let view = entry.view.upgrade().ok_or(Error::NotFound)?;
+        let server = view
+            .servers
+            .iter()
+            .find(|s| s.name() == id && s.generation() == generation)
+            .ok_or(Error::NotFound)?;
+        if view.authorized_digest(&current.1).is_none() || view.disabled_mcp_servers.contains(id) {
             return Err(invalid("plugin configuration generation retired"));
         }
-        if found.1.is_revoked() {
+        if entry.revoked
+            || server.is_revoked()
+            || !manager.trusted.read().unwrap().contains_key(&view.plugin)
+        {
             return Err(invalid("server generation revoked"));
         }
-        Ok(found)
+        Ok((view.clone(), server.clone()))
     }
 }
 fn wire_snapshot(store: &areal_plugins::Store) -> anyhow::Result<BTreeMap<String, Value>> {
@@ -1474,16 +1524,16 @@ impl Engine {
         let frozen: BTreeSet<_> = registry
             .mcp_generations()
             .iter()
-            .filter_map(|generation| known.get(generation).map(|(plugin, _)| plugin.clone()))
+            .filter_map(|generation| known.get(generation).map(|entry| entry.plugin.clone()))
             .collect();
-        let plugins = self.desktop.plugins.read().unwrap();
+        let enabled = self.desktop.plugin_mcp.enabled_digests.read().unwrap();
         self.desktop
             .plugin_mcp
             .trusted
             .read()
             .unwrap()
             .iter()
-            .filter(|(id, _)| plugins.enabled_plugin_ids.contains(*id) && !frozen.contains(*id))
+            .filter(|(id, digest)| enabled.get(*id) == Some(*digest) && !frozen.contains(*id))
             .map(|(id, digest)| TrustedPlugin {
                 id: id.clone(),
                 digest: digest.clone(),
@@ -1522,8 +1572,7 @@ impl Engine {
                     .await
                 {
                     Ok(()) => {}
-                    Err(Error::Conflict) => continue,
-                    Err(error) => return Err(error),
+                    Err(_) => continue,
                 }
                 let mut state = cell.state.lock().await;
                 let Some(active) = state.active.as_mut().filter(|active| {
@@ -1846,3 +1895,6 @@ mod connector_input_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod isolation_tests;
