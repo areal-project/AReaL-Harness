@@ -4,6 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use areal_local_service::{native_process::TrustedCommand, storage};
+use areal_protocol::local::{hello_matches, peer_matches};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
@@ -111,12 +112,7 @@ impl Client {
             &storage::open_private(&home.join("host.lock"), false)?,
             &token,
         )?;
-        ensure!(
-            identity.version == VERSION
-                && identity.auth_file == home.join("host/auth.json")
-                && identity.socket_path == storage::control_socket(&home.join("host"))?,
-            "invalid Host descriptor"
-        );
+        ensure!(identity.version == VERSION, "invalid Host descriptor");
         Ok(Self {
             home,
             identity,
@@ -220,12 +216,14 @@ impl Client {
             }
         })?;
         let stream = UnixStream::connect(&self.identity.socket_path).await?;
+        let peer = stream.peer_cred()?;
         ensure!(
-            stream.peer_cred()?.uid() == unsafe { libc::geteuid() }
-                && stream
-                    .peer_cred()?
-                    .pid()
-                    .is_some_and(|pid| pid as u32 == self.identity.pid),
+            peer_matches(
+                unsafe { libc::geteuid() },
+                self.identity.pid,
+                peer.uid(),
+                peer.pid()
+            ),
             "invalid Host peer"
         );
         let mut connection = BufReader::new(stream);
@@ -253,8 +251,7 @@ impl Client {
             .context("Host closed handshake")?;
         let result = response_result(response, "hello")?;
         ensure!(
-            result["hostId"] == self.identity.host_id
-                && result["generation"] == self.identity.generation,
+            hello_matches(&result, &self.identity.host_id, &self.identity.generation),
             "Host generation changed; reconnect before a new operation"
         );
         Ok((connection, result))

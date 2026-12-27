@@ -1,6 +1,10 @@
 //! 同 UID 和进程绑定的原生父连接。控制令牌和 ownerNonce 始终留在 Rust。
 use std::sync::{Arc, Mutex, mpsc};
 pub(crate) mod lifecycle;
+use areal_protocol::local::{
+    BindingProof, control_socket_path, hello_matches, paths_match, peer_matches,
+};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -81,32 +85,35 @@ fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
     let desc = &binding["identity"];
     let lock = fs::symlink_metadata(home.join("host.lock"))?;
     let token = read(&dir.join("auth.json"))?;
+    let user = unsafe { libc::geteuid() };
+    let proof = BindingProof::deserialize(&binding).map_err(|_| "invalid binding")?;
+    let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     if !lock.is_file()
         || !private(&lock)
-        || binding["bootUUID"] != boot_uuid()?
-        || binding["uid"] != unsafe { libc::geteuid() }
-        || binding["lock"] != json!([lock.dev(), lock.ino()])
-        || binding["tokenDigest"] != format!("{:x}", Sha256::digest(token.as_str().ok_or("auth")?))
+        || !proof.owner_matches(user, (lock.dev(), lock.ino()))
+        || !proof.credentials_match(
+            &boot_uuid()?,
+            &digest(token.as_str().ok_or("auth")?.as_bytes()),
+        )
     {
         return Err("invalid binding".into());
     }
-    let auth = dir.join("auth.json");
-    let mut path = dir.join("control.sock");
-    if path.as_os_str().as_encoded_bytes().len() >= 104 {
-        let fallback = fs::symlink_metadata(format!("/tmp/areal-{}", unsafe { libc::geteuid() }))?;
+    let path = control_socket_path(&dir, user, digest);
+    let parent = path.parent().ok_or("socket directory")?;
+    if parent != dir {
+        let fallback = fs::symlink_metadata(parent)?;
         if !fallback.is_dir() || !private(&fallback) {
             return Err("unsafe socket directory".into());
         }
-        path = PathBuf::from(format!(
-            "/tmp/areal-{}/{:x}.sock",
-            unsafe { libc::geteuid() },
-            Sha256::digest(dir.as_os_str().as_encoded_bytes())
-        ));
     }
     let meta = fs::symlink_metadata(&path)?;
     if desc["version"] != 1
-        || desc["authFile"] != json!(auth)
-        || desc["socketPath"] != json!(path)
+        || !paths_match(
+            &dir,
+            &path,
+            Path::new(field(desc, "socketPath")?),
+            Path::new(field(desc, "authFile")?),
+        )
         || !private(&meta)
         || !meta.file_type().is_socket()
     {
@@ -114,9 +121,7 @@ fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
     }
     let stream = UnixStream::connect(path)?;
     let (mut uid, mut gid) = (0, 0);
-    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0
-        || uid != unsafe { libc::geteuid() }
-    {
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
         return Err("peer".into());
     }
     let mut pid: libc::pid_t = 0;
@@ -130,8 +135,12 @@ fn socket() -> Result<(BufReader<UnixStream>, Value, Value)> {
             &mut len,
         )
     } != 0
-        || pid <= 0
-        || desc["pid"] != pid
+        || !peer_matches(
+            user,
+            u32::deserialize(&desc["pid"]).map_err(|_| "invalid Host peer")?,
+            uid,
+            Some(pid),
+        )
     {
         return Err("invalid Host peer".into());
     }
@@ -174,10 +183,7 @@ fn control_rpc(
     params: Value,
 ) -> Result<Value> {
     let result = control_result(io, method, params)?;
-    if result.is_null()
-        || field(&result, "hostId")? != field(desc, "hostId")?
-        || field(&result, "generation")? != field(desc, "generation")?
-    {
+    if !hello_matches(&result, field(desc, "hostId")?, field(desc, "generation")?) {
         return Err("identity".into());
     }
     Ok(result)
@@ -420,8 +426,7 @@ fn ticket() -> std::result::Result<String, String> {
             json!({"protocolVersions":[1],"authToken":token,
             "capabilities":["nativeDesktopV2","projects","stopOperations","lifecycleV2","browserNativeV1","browserRuntimeV1"]}),
         )?;
-        if hello["generation"] != ep["generation"]
-            || hello["hostId"] != ep["hostId"]
+        if !hello_matches(&hello, field(&ep, "hostId")?, field(&ep, "generation")?)
             || !hello["capabilities"]
                 .as_array()
                 .is_some_and(|c| c.iter().any(|v| v == "nativeDesktopV2"))

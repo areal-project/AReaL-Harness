@@ -2,6 +2,7 @@
 use crate::HostIdentity;
 use anyhow::{Result, ensure};
 use areal_local_service::storage;
+use areal_protocol::local::{BindingProof, paths_match};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
 
@@ -60,21 +61,34 @@ impl Binding {
             token_digest: storage::digest(token.as_bytes()),
         })
     }
-    // 清理历史绑定时允许跨系统重启，认证当前代仍须核对 bootUUID。
+    fn proof(&self) -> BindingProof<'_> {
+        BindingProof {
+            uid: self.uid,
+            lock: self.lock,
+            boot: &self.boot,
+            token_digest: &self.token_digest,
+        }
+    }
     pub fn check_owner(&self, owner: &File) -> Result<()> {
         ensure!(
-            self.uid == unsafe { libc::geteuid() } && self.lock == inode(owner)?,
+            self.proof()
+                .owner_matches(unsafe { libc::geteuid() }, inode(owner)?),
             "Host binding owner changed"
         );
         Ok(())
     }
     pub fn verify(&self, home: &Path, owner: &File, token: &str) -> Result<HostIdentity> {
         self.check_owner(owner)?;
+        let dir = home.join("host");
         ensure!(
-            self.boot == boot()?
-                && self.identity.socket_path == storage::control_socket(&home.join("host"))?
-                && self.identity.auth_file == home.join("host/auth.json")
-                && self.token_digest == storage::digest(token.as_bytes()),
+            self.proof()
+                .credentials_match(&boot()?, &storage::digest(token.as_bytes()))
+                && paths_match(
+                    &dir,
+                    &storage::control_socket(&dir)?,
+                    &self.identity.socket_path,
+                    &self.identity.auth_file
+                ),
             "Host authentication binding changed"
         );
         Ok(self.identity.clone())

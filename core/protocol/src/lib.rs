@@ -5,6 +5,7 @@ pub mod delta;
 pub mod goals;
 #[path = "../generated/host_protocol.rs"]
 pub mod host;
+pub mod local;
 pub mod plugin_runtime;
 pub mod service;
 pub mod submissions;
