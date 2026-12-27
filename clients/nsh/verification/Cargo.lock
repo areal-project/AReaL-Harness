@@ -146,6 +146,7 @@ version = "0.1.0"
 dependencies = [
  "areal-client-core",
  "areal-mode-a",
+ "areal-protocol",
  "base64 0.22.1",
  "core-foundation",
  "futures-channel",

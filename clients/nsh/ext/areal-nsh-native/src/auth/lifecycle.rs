@@ -131,40 +131,8 @@ fn refusal_kind(receipt: &Value) -> String {
 }
 
 fn stop_diagnostic(receipt: &Value) -> Option<String> {
-    let d = &receipt["stopDiagnostic"];
-    let mut result = json!({"stopId":receipt["requestId"]});
-    if matches!(
-        d["category"].as_str(),
-        Some(
-            "activeWork"
-                | "unresolvedStartup"
-                | "missingCleanupProof"
-                | "globalStopPending"
-                // 过渡：到 0.2.0 删。清理旧版停机诊断映射。
-                | "legacyUnknown"
-        )
-    ) && ["blockerRequestId", "generation", "method", "phase"]
-        .iter()
-        .all(|k| field(d, k).is_ok())
-    {
-        for key in [
-            "category",
-            "blockerRequestId",
-            "projectId",
-            "projectLabel",
-            "generation",
-            "method",
-            "phase",
-            "missingProofCategory",
-        ] {
-            if d[key].is_string() {
-                result[key] = d[key].clone();
-            }
-        }
-        Some(result.to_string())
-    } else {
-        None
-    }
+    areal_protocol::local::StopDiagnostic::parse(receipt)
+        .map(|detail| detail.into_value().to_string())
 }
 
 fn restart(request: &str, host: &str, generation: &str) -> Result<String> {
@@ -176,7 +144,7 @@ fn restart(request: &str, host: &str, generation: &str) -> Result<String> {
     {
         return Ok("detached".into());
     }
-    if original["hostId"] != host || original["generation"] != generation {
+    if !hello_matches(&original, host, generation) {
         return Err("Host changed".into());
     }
     let result = lifecycle(&[

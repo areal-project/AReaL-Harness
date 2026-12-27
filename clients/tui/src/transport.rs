@@ -1,4 +1,5 @@
 //! 连接故障只记录本端实际观察到的分类，不能从掉线推断 Turn 的终态或取消者。
+use areal_protocol::local::{WsCloseClass, WsFailure};
 use serde_json::json;
 use std::{
     fmt, fs,
@@ -53,48 +54,35 @@ impl Failure {
 
     pub(super) fn peer_closed(frame: Option<&CloseFrame>) -> Self {
         let close_code = frame.map(|frame| u16::from(frame.code));
-        // 只匹配 Core 明确定义的码与常量对；任意其他 reason 均不进入显示或诊断。
-        let detail = match (close_code, frame.map(|frame| frame.reason.as_str())) {
-            (Some(1013), Some("CORE_SEND_QUEUE_FULL")) => "peer_reported_send_queue_full",
-            (Some(1013), Some("SUBSCRIPTION_LAGGED")) => "peer_reported_subscription_lagged",
-            (Some(1011), Some("SUBSCRIPTION_CLOSED")) => "peer_reported_subscription_closed",
-            (Some(1009), Some("RESPONSE_TOO_LARGE")) => "peer_reported_response_too_large",
-            _ => "close_frame",
-        };
+        let class = WsCloseClass::peer(close_code, frame.map(|frame| frame.reason.as_str()));
         Self {
             close_code,
-            ..Self::new("peer_closed", "read", detail)
+            ..Self::new(class.code, "read", class.detail)
         }
     }
 
     pub(super) fn websocket(operation: &'static str, error: &Error) -> Self {
-        let (family, detail) = match error {
-            Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
-                ("stream_eof", "without_close_handshake")
-            }
-            Error::Io(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                ("stream_eof", "unexpected_eof")
-            }
-            Error::Io(e) => (
-                "websocket_io",
-                match e.kind() {
-                    io::ErrorKind::ConnectionReset => "connection_reset",
-                    io::ErrorKind::ConnectionRefused => "connection_refused",
-                    io::ErrorKind::ConnectionAborted => "connection_aborted",
-                    io::ErrorKind::BrokenPipe => "broken_pipe",
-                    io::ErrorKind::TimedOut => "io_timeout",
-                    _ => "io_error",
-                },
-            ),
-            Error::Capacity(_) => ("frame_capacity", "capacity_exceeded"),
-            Error::WriteBufferFull(_) => ("frame_capacity", "write_buffer_full"),
-            Error::Protocol(_) => ("websocket_protocol", "protocol_violation"),
-            Error::Utf8(_) => ("websocket_protocol", "invalid_utf8"),
-            Error::ConnectionClosed | Error::AlreadyClosed => ("stream_eof", "stream_ended"),
-            Error::Http(_) | Error::HttpFormat(_) => ("websocket_error", "handshake_rejected"),
-            _ => ("websocket_error", "websocket_failure"),
+        let cause = match error {
+            Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => WsFailure::NoHandshake,
+            Error::Io(e) => match e.kind() {
+                io::ErrorKind::UnexpectedEof => WsFailure::UnexpectedEof,
+                io::ErrorKind::ConnectionReset => WsFailure::Reset,
+                io::ErrorKind::ConnectionRefused => WsFailure::Refused,
+                io::ErrorKind::ConnectionAborted => WsFailure::Aborted,
+                io::ErrorKind::BrokenPipe => WsFailure::BrokenPipe,
+                io::ErrorKind::TimedOut => WsFailure::IoTimeout,
+                _ => WsFailure::Io,
+            },
+            Error::Capacity(_) => WsFailure::Capacity,
+            Error::WriteBufferFull(_) => WsFailure::WriteBufferFull,
+            Error::Protocol(_) => WsFailure::Protocol,
+            Error::Utf8(_) => WsFailure::Utf8,
+            Error::ConnectionClosed | Error::AlreadyClosed => WsFailure::Closed,
+            Error::Http(_) | Error::HttpFormat(_) => WsFailure::HandshakeRejected,
+            _ => WsFailure::Other,
         };
-        let mut failure = Self::new(write_code(operation).unwrap_or(family), operation, detail);
+        let class = WsCloseClass::failure(operation, cause);
+        let mut failure = Self::new(class.code, operation, class.detail);
         if let Error::Capacity(CapacityError::MessageTooLong { size, max_size }) = error {
             failure.measurement = Some(Measurement::Message {
                 bytes: *size,
@@ -105,19 +93,8 @@ impl Failure {
     }
 
     pub(super) fn timeout(operation: &'static str) -> Self {
-        if let Some(code) = write_code(operation) {
-            Self::new(code, operation, "write_timeout")
-        } else {
-            Self::new("websocket_error", operation, "connect_timeout")
-        }
-    }
-}
-
-fn write_code(operation: &str) -> Option<&'static str> {
-    match operation {
-        "request" | "rpc_reply" => Some("request_send_failed"),
-        "pong" => Some("pong_send_failed"),
-        _ => None,
+        let class = WsCloseClass::failure(operation, WsFailure::Timeout);
+        Self::new(class.code, operation, class.detail)
     }
 }
 

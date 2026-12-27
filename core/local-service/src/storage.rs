@@ -824,16 +824,8 @@ pub fn private_socket_name(socket: &Path) -> Result<PathBuf> {
 }
 
 pub fn control_socket(directory: &Path) -> Result<PathBuf> {
-    let inline = directory.join("control.sock");
-    if inline.as_os_str().as_encoded_bytes().len() < 104 {
-        return Ok(inline);
-    }
-    let path = PathBuf::from("/tmp")
-        .join(format!("areal-{}", unsafe { libc::geteuid() }))
-        .join(format!(
-            "{}.sock",
-            digest(directory.as_os_str().as_encoded_bytes())
-        ));
+    let path =
+        areal_protocol::local::control_socket_path(directory, unsafe { libc::geteuid() }, digest);
     ensure!(
         path.as_os_str().as_encoded_bytes().len() < 104,
         "service socket path is too long: {}",
