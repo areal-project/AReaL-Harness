@@ -1,4 +1,4 @@
-import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";
+import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
 import historyVectors from "./client-history-contract-vectors.json";
 import commitVectors from "./client-commit-contract-vectors.json";
 import { commitBatch, type Projection } from "../features/chat/commits";

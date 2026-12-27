@@ -154,9 +154,10 @@
     "pkijs": "3.4.1"
   },
   "scripts": {
-    "build": "esbuild client/history-projection.ts client/model-selection.ts client/desktop-contract.ts client/desktop-contract/*.ts client/desktop-contract/generated/*.ts --outdir=dist --format=esm --target=node22"
+    "build": "esbuild client/history-projection.ts client/model-selection.ts --bundle --outdir=dist --format=esm --target=node22 && esbuild client/desktop-contract.ts client/desktop-contract/*.ts client/desktop-contract/generated/*.ts --outdir=dist --format=esm --target=node22"
   },
   "devDependencies": {
+    "@areal/client-ts": "workspace:*",
     "esbuild": "0.25.12"
   },
   "files": [

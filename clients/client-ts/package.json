@@ -9,6 +9,9 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./model-catalog": "./src/model-catalog/index.ts",
+    "./history-projection": "./src/history-projection/index.ts",
+    "./model-selection": "./src/model-selection/index.ts",
     "./side-chat-session": "./src/side-chat-session/side-chat-session.ts",
     "./transport": "./src/host-errors/transport.ts"
   }

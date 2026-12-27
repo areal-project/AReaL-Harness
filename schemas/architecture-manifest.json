@@ -137,8 +137,6 @@
       "forbiddenImportSubstrings": ["clients/gui"],
       "allowedResolvedImports": {
         "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"],
-        "clients/nsh/transports/localHostTransport.ts": ["clients/gui/packages/client/src/model-catalog"],
-        "clients/nsh/tests/Chat.test.tsx": ["clients/gui/packages/client/src/model-catalog"],
         "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
         "clients/nsh/verification/browser-provider.mjs": [
           "clients/gui/packages/browser-automation/dist/modeBBroker.cjs",

@@ -382,7 +382,7 @@ const url = "https://example.invalid"; export * from "./allowed";
     def test_nsh_relative_gui_runtime_imports_are_ratcheted(self):
         self.write(
             "clients/nsh/transports/localHostTransport.ts",
-            'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";\n'
+            'import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";\n'
             'import { CLIENT_TS_LAYER } from "../../client-ts/src/index";\n',
         )
         self.write(
@@ -460,6 +460,10 @@ const url = "https://example.invalid"; export * from "./allowed";
             'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";\n'
             'import { extra } from "../../gui/packages/client/src/side-chat-session";\n',
         )
+        self.write(
+            "clients/nsh/tests/Chat.test.tsx",
+            'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";',
+        )
         rows = architecture.check_sources(self.root, self.manifest["rules"])
         self.assertCountEqual(
             [(r["path"], r["rule"]) for r in rows],
@@ -475,6 +479,8 @@ const url = "https://example.invalid"; export * from "./allowed";
                     "nsh-no-new-gui-runtime-imports",
                 ),
                 ("clients/nsh/transports/localHostTransport.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/localHostTransport.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/tests/Chat.test.tsx", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/features/side/bad.ts", "nsh-feature-isolation"),
                 ("clients/nsh/features/side/bad.ts", "nsh-no-new-gui-runtime-imports"),
             ],

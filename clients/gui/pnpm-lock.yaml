@@ -400,6 +400,9 @@ importers:
         specifier: 3.4.1
         version: 3.4.1
     devDependencies:
+      '@areal/client-ts':
+        specifier: workspace:*
+        version: link:../../../client-ts
       esbuild:
         specifier: 0.25.12
         version: 0.25.12
