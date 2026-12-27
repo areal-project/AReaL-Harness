@@ -169,7 +169,7 @@ gui-manifest-fast: ## 核对真实脚本依赖和 GUI 测试的 CI 平台归属
 		scripts.tests.test_ci_contracts.CiContracts.test_qualified_linux_web_core_suites_move_out_of_macos_smoke_into_required_linux_gate \
 		scripts.tests.test_architecture_journeys.ArchitectureAndJourneys.test_linux_web_core_matrix_selects_headless_real_core_web_journeys_only
 
-pre-review: ## 发审前按本次改动面一键快检（公开卫生、格式、clippy、vp check、copy-budget、ui-honesty、协议与文档）
+pre-review: host-release-soak-test ## 发审前按本次改动面一键快检（公开卫生、格式、clippy、vp check、copy-budget、ui-honesty、协议与文档）
 	python3 scripts/pre-review.py $(ARGS)
 
 release-acceptance-summary: ## 汇总同一候选版本的发布验收矩阵（区分已验证、过期与未验证项）
@@ -233,7 +233,7 @@ integration-boundaries: ## 检查独立构建、发行与产品代码不依赖�
 launcher-test: $(CORE_BUILD_DEP) ## 构建后验证真实 Rust launcher；缺二进制必须失败
 	python3 -m unittest discover -s scripts/launcher-tests
 
-script-test: integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
+script-test: host-release-soak-test integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
 	python3 scripts/check-docs.py
 	node --test scripts/local-service-wait.test.mjs
 	node --test scripts/persisted-state-fixture.test.mjs
@@ -374,6 +374,13 @@ capacity-workgroup: build ## 32 个真实 Runtime 的隔离写入与资源回收
 
 perf: ## 交互式运行 Docker E2E/perf 工作流
 	./scripts/perf interactive
+
+.PHONY: host-release-soak host-release-soak-test
+host-release-soak: $(CORE_BUILD_DEP) ## 隔离独立 Host 多代浸泡，参数通过 ARGS 传递
+	node scripts/host-release-soak.mjs $(ARGS)
+
+host-release-soak-test:
+	node --test scripts/tests/test_host_release_soak.mjs
 
 .PHONY: release-soak packaged-workgroup-smoke desktop-schemas desktop-schema-check package
 release-soak: $(CORE_BUILD_DEP) ## 搬迁打包产物与多代运行时的真实发版浸泡验收

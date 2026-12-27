@@ -57,6 +57,7 @@ After model-turn assertions, the model-selection fixture observes public service
 | `make verify-harness` | verify followed by Runtime, complete Harness, desktop API and Workgroup smoke |
 | `make verify-native` | macOS native backend tests and Harness integration smoke; common checks are covered by `make verify` |
 | `make release-soak` | Relocated packaged bundle and multi-epoch release soak validation (`scripts/release-soak.mjs`) |
+| `make host-release-soak ARGS='--duration-sec 300 --cycles 2 --report /tmp/host-soak.json'` | Run the isolated detached Host soak on demand. Each generation runs at least three rounds of chat, Side and schedule queries. The report records per-process RSS (KiB), FD counts, UNKNOWN on disconnect and shutdown checks. `--duration-ms 86400000` (24h), `--warmup 1 --rss-growth-mib 128 --fd-ceiling 128`. |
 | `make packaged-workgroup-smoke` | Source, relocated packaged bundle, and explicit helper override Workgroup check (`scripts/suites/packaged-workgroup.suite.mjs`) |
 | `make workgroup-smoke` | Private Runtime writes, combined verification, command deadlines and failure settlement |
 | `make git-auth-smoke` | Public shared-service to real Runtime Git identity, SSH-agent signing, HTTPS push and failed-authentication protection |
