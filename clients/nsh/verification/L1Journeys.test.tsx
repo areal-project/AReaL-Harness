@@ -73,6 +73,10 @@ export function journeys(cfg: Config) {
         };
         const openMenu = async (menu: string) => {
             const id = "composer." + menu + "Menu";
+            // Escape 会把焦点还给输入框。先点短会话的空白区域，避免按钮按下时才因失焦重绘。
+            // 列表没有 onPress，零位移拖动在列表中点发送原生按下和松开。
+            await app.drag("id:chat.list", { x: 0, y: 0 });
+            await app.waitUntil(() => app.viewStyle("id:composer.card")?.borderWidths?.[0] === 0.5);
             await paintTrigger(id);
             await app.press("id:" + id);
             await shown("composer." + menu + "Popover");
