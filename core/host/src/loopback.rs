@@ -1188,6 +1188,11 @@ async fn connection(
     let mut stream_tick =
         tokio::time::interval(Duration::from_millis(if interactive { 8 } else { 50 }));
     stream_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let side_watch = writer.is_some()
+        && device_id.is_none()
+        && !cookie
+        && desktop.as_ref().is_some_and(|t| t.local_desktop(&host))
+        && hello.capabilities.iter().any(|v| v == "sideCreateWatchV1");
     let result = protocol::LoopbackHelloResult {
         scoped_settings_capabilities: None,
         version: VERSION.into(),
@@ -1231,6 +1236,10 @@ async fn connection(
             if writer.is_some() {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value2);
+            }
+            if side_watch {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value19);
             }
             if capabilities_v1 {
                 capabilities
@@ -1494,10 +1503,19 @@ async fn connection(
                                 ensure!(raw["version"]==VERSION && raw["id"].as_str().is_some_and(|id|!id.is_empty()) && raw.get("context").is_none() && raw.get("commandId").is_none(),"INVALID_PARAMS");
                                 ensure!(writable && device_id.is_none() && !cookie && desktop.as_ref().is_some_and(|ticket|ticket.local_desktop(&host)),"FORBIDDEN");
                                 let mut params=raw["params"].clone();
+                                let watch=super::session_commands::take_side_watch(method,&mut params,side_watch)?;
                                 host.generation(params["expectedGeneration"].as_str().context("INVALID_PARAMS")?)?;
                                 params.as_object_mut().unwrap().remove("expectedGeneration");
                                 host.admission()?;
-                                Box::pin(super::native_desktop::gateway(&host,&connection_id,method,params)).await
+                                let mut receipt=Box::pin(super::native_desktop::gateway(&host,&connection_id,method,params)).await?;
+                                if let Some(generation)=watch {
+                                    // 尚无可交付的 reader，已提交的创建只能附带订阅失败，不能改写成创建失败。
+                                    let target=raw["params"].get("executionProjectId").unwrap_or(&raw["params"]["projectId"]);
+                                    let current=target.as_str().and_then(|id|host.ready_generation(id));
+                                    let code=if current.as_ref()==Some(&generation) {"READ_FAILED"} else {"STALE_GENERATION"};
+                                    receipt["watchError"]=json!({"code":code});
+                                }
+                                Ok(receipt)
                             }.await;
                             ensure!(alive(),"FORBIDDEN");
                             let reply=match result{

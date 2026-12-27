@@ -1647,7 +1647,11 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 // 仅此入口具有经 peer_cred 和令牌认证的控制连接身份，不能经网关转发。
                 if v2 && NATIVE_METHODS.contains(&request.method.as_str()){
                     let result=if request.version==VERSION && !request.id.is_empty(){
-                        Box::pin(native_desktop::request(&host,&connection.id,&request.method,request.params,&mut shell_events)).await
+                        let mut params=request.params;
+                        match session_commands::take_side_watch(&request.method,&mut params,false) {
+                            Err(e)=>Err(e),
+                            Ok(_)=>Box::pin(native_desktop::request(&host,&connection.id,&request.method,params,&mut shell_events)).await,
+                        }
                     }else{Err(error("invalidRequest","invalid native envelope"))};
                     let response=match result{
                         Ok(value)=>json!({"version":1,"id":request.id,"result":value}),

@@ -101,6 +101,18 @@ def snake(value):
     )
 
 
+def boolean_dependency(value):
+    if value.get("type") == "object":
+        props = value.get("properties", {})
+        for flag, prop in props.items():
+            guard = {"required": [flag], "properties": {flag: {"const": True}}}
+            if prop == {"type": "boolean"} and value.get("if") == guard:
+                for field in props:
+                    if field != flag and value.get("then") == {"required": [field]}:
+                        return flag, field
+    return None
+
+
 def validate_schema(document, root=ROOT):
     core_document = json.loads((root / "schemas/areal-core-v1.json").read_text())
     definitions = document["$defs"]
@@ -179,7 +191,7 @@ def validate_schema(document, root=ROOT):
             raise ValueError(f"{path}: enum must contain distinct values")
         if "const" in value and not isinstance(value["const"], (str, int, float, bool)):
             raise ValueError(f"{path}: unsupported const")
-        if "if" in value or "then" in value:
+        if ("if" in value or "then" in value) and not boolean_dependency(value):
             guard, refinement = value.get("if"), value.get("then")
             properties = value.get("properties", {})
             if not (
@@ -565,6 +577,12 @@ class Emitter:
             return "(" + " & ".join([base, *clauses]) + ")"
         if "if" in value:
             guard = json.dumps(value["if"]["required"][0])
+            if dep := boolean_dependency(value):
+                base = self.ts_type({k: v for k, v in value.items() if k not in {"if", "then"}})
+                field = json.dumps(dep[1])
+                return (
+                    f"({base} & ({{ {guard}?: false; }} | {{ {guard}: true; {field}: unknown; }}))"
+                )
             field, rule = next(iter(value["then"]["properties"].items()))
             base = self.ts_type({k: v for k, v in value.items() if k not in {"if", "then"}})
             return f"({base} & ({{ {guard}?: never; }} | {{ {guard}: unknown; {json.dumps(field)}: {rule['const']}; }}))"
@@ -606,6 +624,18 @@ class Emitter:
 
     def rust_definition(self, name, value):
         derive = "#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]"
+        # 闭合对象的一对互斥字段拆成两个结构体，避免 serde 接受双回执。
+        if (
+            len(value.get("allOf", [])) == 1
+            and value.get("additionalProperties") is False
+            and set(value["allOf"][0]["not"]) == {"required"}
+        ):
+            left, right = value["allOf"][0]["not"]["required"]
+            plain, watched = copy.deepcopy(value), copy.deepcopy(value)
+            for variant, omit in ((plain, left), (watched, right)):
+                del variant["allOf"], variant["properties"][omit]
+            watched.setdefault("required", []).append(left)
+            value = {"oneOf": [plain, watched]}
         if "oneOf" in value or "anyOf" in value:
             variants = value.get("oneOf", value.get("anyOf"))
             lines = [derive, "#[serde(untagged)]", f"pub enum {name} {{"]
@@ -666,6 +696,43 @@ class Emitter:
                 "}",
             ]
         return "\n".join(lines)
+
+    def side_receipt_guard(self):
+        # 仅展开创建回执可达的闭合对象，Core 快照内部仍由 Core 校验。
+        def check(node, x):
+            if "$ref" in node:
+                return check(self.defs[node["$ref"][8:]], x)
+            if node.get("format") == "uuid":
+                uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+                pattern = f"(?:[0-9a-f]{{32}}|{uuid}|urn:uuid:{uuid}|[{{]{uuid}[}}])"
+                return f"isStr({x}) && /^{pattern}$/i.test({x})"
+            if "const" in node:
+                return f"{x} === {json.dumps(node['const'])}"
+            if "enum" in node:
+                return f"typeof {x} === 'string' && {json.dumps(node['enum'])}.includes({x})"
+            if node["type"] == "object":
+                tests = [f"isRec({x})"]
+                props = node.get("properties", {})
+                if node.get("additionalProperties") is False:
+                    tests.append(
+                        f"Object.keys({x}).every(k => {json.dumps(list(props))}.includes(k))"
+                    )
+                for k, prop in props.items():
+                    test = check(prop, f"{x}.{k}")
+                    if k not in node.get("required", []):
+                        test = f'!Object.hasOwn({x}, "{k}") || ({test})'
+                    else:
+                        test = f'Object.hasOwn({x}, "{k}") && ({test})'
+                    tests.append(f"({test})")
+                return " &&\n      ".join(tests)
+            return {
+                "string": f"isStr({x})",
+                "integer": f"isInt({x})",
+                "boolean": f"typeof {x} === 'boolean'",
+            }[node["type"]]
+
+        guard = check(self.defs["LoopbackSideCreateResult"], "v")
+        return _SIDE_RECEIPT.replace("__SHAPE__", guard)
 
     def render(self, document):
         digest = hashlib.sha256(
@@ -748,6 +815,7 @@ class Emitter:
             *ts[3 + len(limits) :],
             "",
             _CLIENT_TS_RECEIPT_HELPERS,
+            self.side_receipt_guard(),
         ]
         rust_output = subprocess.run(
             ["rustfmt", "--edition", "2024", "--emit", "stdout"],
@@ -757,6 +825,21 @@ class Emitter:
             check=True,
         ).stdout
         return rust_output, "\n".join(ts) + "\n", "\n".join(client_ts) + "\n"
+
+
+_SIDE_RECEIPT = """
+type SideCreateExpectation = { requestId: string } & ({ watch?: false } | {
+  watch: true; projectId: string; serviceGeneration: string; expectedGeneration: string; connectionId: string;
+});
+export function validateSideCreateReceipt(v: unknown, expected: SideCreateExpectation): LoopbackSideCreateResult {
+  const fail = () => failUnknown("Invalid side.create receipt.", "RECEIPT_RESULT_INVALID", { commandId: expected.requestId, method: "side.create" });
+  if (!(__SHAPE__) || v.requestId !== expected.requestId) throw fail();
+  const w = v.watch;
+  if (Number(Object.hasOwn(v, "watch")) + Number(Object.hasOwn(v, "watchError")) !== (expected.watch ? 1 : 0)) throw fail();
+  if (w !== undefined && (!expected.watch || !isRec(w) || w.threadId !== v.threadId || w.projectId !== expected.projectId ||
+      w.connectionId !== expected.connectionId || w.serviceGeneration !== expected.serviceGeneration || w.gatewayGeneration !== expected.expectedGeneration)) throw fail();
+  return v as LoopbackSideCreateResult;
+}"""
 
 
 _CLIENT_TS_RECEIPT_HELPERS = """export interface HostReceiptError extends Error { code: "RECEIPT_RESULT_INVALID" | "ADMISSION_RESULT_INVALID"; submissionUnknown: true; outcome: { kind: "unconfirmed" }; recovery: { kind: "queryOriginal" }; commandId?: string; method?: string; }
