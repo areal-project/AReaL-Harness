@@ -106,7 +106,7 @@ pub(super) async fn recover_schedule_preparation(
     using_saved_inputs: bool,
 ) -> Result<()> {
     if matches!(project.source, ProjectSource::Cli) || host.registry.native_owner()?.is_some() {
-        if !host.uses_shared_host_config(inputs)
+        if !host.uses_shared_config(project, inputs)
             || inputs.options.history_only
             || !stopped
             || host.schedules.suppressed(&project.project_id)
@@ -304,6 +304,47 @@ pub(super) fn options(host: &Host, source: &str) -> Result<Value> {
     host.gateway.workbench.utility_options(source)
 }
 
+// 原生工作台和独立 CLI 可共用工作区和配置目录，必须核对工作台登记的项目 ID 和根目录。
+#[derive(Default)]
+pub(super) struct NativeProjects {
+    stamp: Option<crate::file_inputs::Stamp>,
+    roots: BTreeMap<String, PathBuf>,
+}
+
+pub(super) fn native_config_home(host: &Host, project: &ProjectRegistration) -> Option<PathBuf> {
+    if !matches!(project.source, ProjectSource::Cli) {
+        return None;
+    }
+    let owner = host.registry.native_owner().ok()??;
+    let options = host
+        .gateway
+        .workbench
+        .utility_options(&owner)
+        .or_else(|_| options(host, &owner))
+        .ok()?;
+    let config = Path::new(options["configHome"].as_str()?);
+    let path = options["config"].as_str().map(Path::new);
+    if !crate::workbench_owner::shared_config(config, config, path) {
+        return None;
+    }
+    let home = host.home.join("workbench/native");
+    let file = home.join("projects.json");
+    let stamp = crate::file_inputs::stamp(&file).ok()??;
+    let mut cache = host.read_models.native_projects.borrow_mut();
+    if cache.stamp != Some(stamp) {
+        let rows = super::worktree_catalog::saved_projects(&home).ok()?;
+        if crate::file_inputs::stamp(&file).ok()?? != stamp {
+            return None;
+        }
+        cache.roots = rows
+            .iter()
+            .filter_map(|row| Some((row["id"].as_str()?.into(), row["root"].as_str()?.into())))
+            .collect();
+        cache.stamp = Some(stamp);
+    }
+    (cache.roots.get(&project.project_id)? == &project.workspace).then(|| config.to_owned())
+}
+
 pub(super) fn managed(_host: &Host, options: &Value) -> Result<bool> {
     let Some(path) = options["desktopConfig"].as_str() else {
         return Ok(true);
@@ -330,7 +371,7 @@ pub(super) async fn refresh_inputs(
             return Ok(None);
         };
         if !matches!(project.source, ProjectSource::Cli)
-            || !host.uses_shared_host_config(&candidate)
+            || !host.uses_shared_config(project, &candidate)
             || !matches!(
                 candidate.schedule_preparation,
                 Some(SchedulePreparation::Managed { .. })
@@ -490,7 +531,7 @@ pub(super) async fn refresh_saved_configuration(
     }
     let Some(source) = host
         .registry
-        .shared_credential_source(project, host.uses_shared_host_config(inputs))?
+        .shared_credential_source(project, host.uses_shared_config(project, inputs))?
     else {
         return Ok(());
     };

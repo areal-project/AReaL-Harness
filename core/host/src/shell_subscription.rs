@@ -38,6 +38,7 @@ pub(super) struct ReadModels {
     pub(super) read_started: tokio::sync::Notify,
     cached: RefCell<Option<(Value, ShellView)>>,
     online: RefCell<BTreeMap<String, Online>>,
+    pub(super) native_projects: RefCell<super::project_inputs::NativeProjects>,
     /// 按项目缓存 `inputs.json` 是否使用共享配置，由文件元数据印记保证写/改/删立即失效。
     pub(super) shared_config_cache: RefCell<BTreeMap<(String, bool), (SharedConfigStamp, bool)>>,
     persisted_capacity: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>,

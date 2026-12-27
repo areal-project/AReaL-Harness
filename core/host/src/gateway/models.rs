@@ -235,10 +235,10 @@ impl Session {
                 credential_names: vec![],
                 options: Default::default(),
             });
-        let source = self
-            .host
-            .registry
-            .shared_credential_source(&registration, self.host.uses_shared_host_config(&inputs))?;
+        let source = self.host.registry.shared_credential_source(
+            &registration,
+            self.host.uses_shared_config(&registration, &inputs),
+        )?;
         // 目录只用凭据来源元数据；不解锁钥匙串，也不把“保存过”当成当前可用。
         let credentials = self.host.gateway.workbench.project_environment_credentials(
             &registration,
