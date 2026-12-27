@@ -16,6 +16,42 @@ export function permits(raw: string, ports: readonly number[], socket = false) {
   }
 }
 
+export class TargetOwnershipGraph<T> {
+  private readonly children = new Map<T, Set<T>>();
+  own(parent: T, child: T) {
+    if (!this.children.has(parent)) this.children.set(parent, new Set());
+    this.children.get(parent)!.add(child);
+  }
+  take(root: T) {
+    const seen = new Set([root]);
+    for (const page of seen) {
+      for (const child of this.children.get(page) ?? []) seen.add(child);
+      this.children.delete(page);
+    }
+    for (const children of this.children.values()) children.delete(root);
+    return [...seen].slice(1).reverse();
+  }
+}
+
+async function bestEffort(pages: Page[]) {
+  if (!pages.length) return;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.all(
+        pages.map(async (page) => {
+          if (!page.isClosed()) await page.close().catch(() => {});
+        }),
+      ),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 1000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Playwright 路由只回调首跳。管道拦截覆盖 Chromium 自动继续的每一跳。
 export class NetworkPolicy {
   private readonly paused = new Map<string, string>();
@@ -60,17 +96,29 @@ export class NetworkPolicy {
       if (!allowed) return route.abort("blockedbyclient");
       return route.continue();
     });
-    context.on("page", (page) => {
-      void page
-        .opener()
-        .then((opener) => {
-          if (opener) return page.close();
-        })
-        .catch(() => {});
-    });
   }
+  private readonly ownership = new TargetOwnershipGraph<Page>();
   manage(page: Page) {
     this.managed.add(page);
-    page.once("close", () => this.managed.delete(page));
+    this.watch(page);
+  }
+  private readonly watched = new WeakSet<Page>();
+  private watch(page: Page) {
+    this.watched.add(page);
+    page.on("popup", (child) => {
+      if (this.watched.has(child) || child.isClosed()) return;
+      this.ownership.own(page, child);
+      this.watch(child);
+      // 弹窗仍立即拦截。若关闭失败，保留归属，在父页面退出时重试。
+      void bestEffort([child]);
+    });
+    page.once("close", () => {
+      this.managed.delete(page);
+      void this.closePopups(page);
+    });
+  }
+  closePopups(page?: Page) {
+    const roots = page ? [page] : [...this.managed];
+    return bestEffort(roots.flatMap((root) => this.ownership.take(root)));
   }
 }

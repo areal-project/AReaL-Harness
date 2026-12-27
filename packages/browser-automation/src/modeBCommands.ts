@@ -3,10 +3,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserAction } from "./host-tool-types.js";
 import type { Dialog } from "playwright-core";
 import { browserCommandSchema, type BrowserCommand } from "./upstream/schema/commands.js";
-import { failure, success } from "./host-tool.js";
+import { classifyTypeOutcome, edit } from "./modeBType.js";
+import { failure, success, unconfirmed } from "./host-tool.js";
 import { interruptCapture } from "./modeBCapture.js";
 import type { ModeBSidecar } from "./modeBSidecar.js";
 
+export { classifyTypeOutcome };
 const refused = new Set(["evaluate", "recordingStart", "recordingStatus", "recordingCancel"]);
 export const methods = browserCommandSchema.options
   .map((option) => option.shape.method.value)
@@ -155,15 +157,21 @@ export class PageCommands {
       check();
       return { ...hit, ...p };
     };
-    const bind = async (key: string, id: number) => {
-      const { quads } = await input.send("DOM.getContentQuads", { backendNodeId: id });
+    const bind = async (key: string, id?: number, nodeId?: number) => {
+      const { quads } = await input.send("DOM.getContentQuads", { backendNodeId: id, nodeId });
       for (const q of quads.slice(0, 64)) {
         const point = { x: (q[0] + q[2] + q[4] + q[6]) / 4, y: (q[1] + q[3] + q[5] + q[7]) / 4 };
         const hit = await at(point).catch(() => undefined);
-        if (hit?.backendNodeId === id) {
-          refs.set(key, hit);
-          return hit;
+        if (!hit || (id !== undefined && hit.backendNodeId !== id)) continue;
+        if (nodeId !== undefined) {
+          // 用节点身份核对命中目标，避免 describeNode 取回表单的 value 属性。
+          const { nodeIds } = await input.send("DOM.pushNodesByBackendIdsToFrontend", {
+            backendNodeIds: [hit.backendNodeId],
+          });
+          if (nodeIds[0] !== nodeId) continue;
         }
+        refs.set(key, hit);
+        return hit;
       }
       throw Error("target_unavailable");
     };
@@ -216,9 +224,17 @@ export class PageCommands {
       count = nodeIds.length;
       if (!["count", "waitFor", "isVisible"].includes(locator.operation)) {
         safe(count === 1);
-        const { node } = await input.send("DOM.describeNode", { nodeId: nodeIds[0] });
-        point = await bind("main", node.backendNodeId);
+        point = await bind("main", undefined, nodeIds[0]);
       }
+    }
+    const focused = command.method === "type" && !command.ref;
+    if (focused) {
+      const { root } = await input.send("DOM.getDocument", { depth: 0 });
+      const { nodeId } = await input.send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector: ":focus",
+      });
+      if (nodeId) point = await bind("main", undefined, nodeId);
     }
     const selected = point;
     const signature = createHash("sha256")
@@ -227,13 +243,18 @@ export class PageCommands {
     const execute = async () => {
       check();
       const done = (value: unknown = {}) => success({ pageId, ok: true, value });
-      const operate = async (run: () => Promise<unknown>) => {
-        await side.agentInput(async () => {
+      const operate = async (run: () => Promise<void | ReturnType<typeof classifyTypeOutcome>>) => {
+        const outcome = await side.agentInput(async () => {
           check();
-          await run();
+          return run();
         });
         check();
-        return done({ dispatch: "confirmed" });
+        if (typeof outcome !== "string") return done({ dispatch: "confirmed" });
+        if (outcome === "matched" || outcome === "length_verified")
+          return done({ dispatch: "confirmed", outcome });
+        const result = unconfirmed(method, "type_" + outcome);
+        result.contentItems[0].text = "Text entry: " + outcome + ". " + result.contentItems[0].text;
+        return result;
       };
       const key = (value: string) => {
         safe(allowedKey.test(value));
@@ -249,6 +270,8 @@ export class PageCommands {
         await page.mouse.wheel(dx, dy);
       };
       const field = async (operation: string, value: unknown) => {
+        const typing = operation === "fill" || operation === "type";
+        if (typing && !selected) return classifyTypeOutcome();
         if (!selected) throw Error("target_unavailable");
         const { frameTree } = await input.send("Page.getFrameTree");
         const { executionContextId } = await input.send("Page.createIsolatedWorld", {
@@ -262,6 +285,17 @@ export class PageCommands {
         if (!object.objectId) throw Error("target_unavailable");
         try {
           check();
+          if (typing) {
+            safe(typeof value === "string" && value.length <= 4096);
+            const { result } = await input.send("Runtime.callFunctionOn", {
+              objectId: object.objectId,
+              functionDeclaration: edit.toString(),
+              arguments: [{ value: operation }, { value }, { value: focused }],
+              awaitPromise: true,
+              returnByValue: true,
+            });
+            return classifyTypeOutcome(result.value);
+          }
           const { result } = await input.send("Runtime.callFunctionOn", {
             objectId: object.objectId,
             functionDeclaration: `function(op,value){
@@ -271,9 +305,6 @@ export class PageCommands {
                for(const o of this.options)o.selected=value.includes(o.value);
              }else if(op==="check"&&this instanceof HTMLInputElement&&this.type==="checkbox"&&typeof value==="boolean"){
                if(this.checked!==value)this.click();return this.checked===value;
-             }else if((op==="fill"||op==="type")&&typeof value==="string"&&value.length<=4096&&
-               (this instanceof HTMLTextAreaElement||this instanceof HTMLInputElement&&["text","search","url","email","tel"].includes(this.type))){
-                this.focus();this.value=op==="type"?this.value+value:value;
              }else return false;
              this.dispatchEvent(new Event("input",{bubbles:true}));this.dispatchEvent(new Event("change",{bubbles:true}));return true;
            }`,

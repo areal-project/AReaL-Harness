@@ -842,3 +842,158 @@ if (process.env.MODE_B_RUNTIME) {
     },
   );
 }
+
+const { classifyTypeOutcome, PageCommands } = require("../dist/modeBCommands.cjs");
+const { NetworkPolicy, TargetOwnershipGraph } = require("../dist/modeBPolicy.cjs");
+test("type evidence distinguishes matches, no-ops, filters and masked length changes", () => {
+  const classify = (patch) => classifyTypeOutcome({ before: 2, after: 5, expected: 5, ...patch });
+  assert.equal(classify({ matches: true }), "matched");
+  assert.equal(classify({ unchanged: true, after: 2 }), "unchanged");
+  assert.equal(classify({ after: 4 }), "partial");
+  assert.equal(classify({ matches: false }), "mismatch");
+  assert.equal(classify({ masked: true }), "length_verified");
+  assert.equal(classify({ masked: true, before: 5 }), "unchanged");
+  assert.equal(classifyTypeOutcome(undefined), "unavailable");
+});
+
+test("popup ownership drains only descendants, once, even on cycles", () => {
+  const graph = new TargetOwnershipGraph();
+  graph.own("a", "b");
+  graph.own("b", "c");
+  graph.own("c", "a");
+  graph.own("x", "y");
+  assert.deepEqual(graph.take("a"), ["c", "b"]);
+  assert.deepEqual(graph.take("a"), []);
+  assert.deepEqual(graph.take("x"), ["y"]);
+});
+
+test("popup cleanup retries failed closes, tolerates closed children and isolates sessions", async () => {
+  const { EventEmitter } = require("node:events");
+  const policy = new NetworkPolicy(async () => [443]);
+  const closed = [];
+  const page = (name) =>
+    Object.assign(new EventEmitter(), {
+      isClosed: () => name === "gone",
+      close: async () => {
+        closed.push(name);
+        throw Error("failed");
+      },
+    });
+  const [a, b, c, x] = ["a", "b", "c", "x"].map(page);
+  policy.manage(a);
+  policy.manage(x);
+  a.emit("popup", b);
+  b.emit("popup", c);
+  a.emit("popup", page("gone"));
+  x.emit("popup", page("y"));
+  closed.length = 0;
+  a.emit("close");
+  assert.deepEqual(closed, ["c", "b"]);
+});
+
+scenario("type and fill verify the bound editable after page handlers", async (side, page) => {
+  const commands = new PageCommands(side);
+  const run = async (html, method = "type", text = "abc") => {
+    await page.setContent(html);
+    const { root } = await side.input.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await side.input.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: "#t",
+    });
+    const { node } = await side.input.send("DOM.describeNode", { nodeId });
+    const action = await commands.bind(
+      { method, ref: "t", ...(method === "type" ? { text } : { value: text }) },
+      { side, check() {}, resolve: () => node.backendNodeId, pageId: "p" },
+    );
+    return action.execute();
+  };
+  assert.equal((await run("<input id=t value=x>")).success, true);
+  assert.equal(await page.locator("#t").inputValue(), "xabc");
+  for (const [html, reason] of [
+    ["<input id=t maxlength=2>", "partial"],
+    ["<input id=t oninput=\"this.value=''\">", "unchanged"],
+    ["<textarea id=t oninput=\"this.value='xyz'\"></textarea>", "mismatch"],
+    ["<input id=t readonly>", "unavailable"],
+    ["<input id=t disabled>", "unavailable"],
+    ['<input id=t onfocus="this.blur()">', "unavailable"],
+  ]) {
+    const receipt = await run(html);
+    assert.equal(receipt.success, false);
+    assert.equal(receipt.structuredContent.reason, "type_" + reason);
+    assert.notEqual(receipt.structuredContent.dispatch, "not_sent");
+  }
+  assert.equal((await run("<textarea id=t>x</textarea>", "fill")).success, true);
+  assert.equal(await page.locator("#t").inputValue(), "abc");
+  assert.equal((await run("<div contenteditable id=t>x</div>")).success, true);
+  assert.equal(await page.locator("#t").innerText(), "xabc");
+});
+
+scenario(
+  "focused password and OTP never expose plaintext to plans, evidence or receipts",
+  async (side, page) => {
+    const { BrowserTools } = require("../dist/modeBTools.cjs");
+    const tools = new BrowserTools(side);
+    const fence = { page: { pageId: "p", target: { threadId: "t" } } };
+    const original = side.input.send.bind(side.input);
+    const observed = [];
+    side.input.send = async (...args) => {
+      const result = await original(...args);
+      if (args[0] === "Page.createIsolatedWorld") {
+        const probe = await original("Runtime.evaluate", {
+          contextId: result.executionContextId,
+          expression: `Object.defineProperty(HTMLInputElement.prototype, "value", {
+            configurable: true, get() { throw Error("sensitive read"); }
+          }); void 0`,
+        });
+        assert(!probe.exceptionDetails);
+      }
+      if (args[0] === "Runtime.callFunctionOn") observed.push(result);
+      return result;
+    };
+    for (const attrs of ["type=password", "autocomplete=one-time-code"]) {
+      await page.setContent("<input " + attrs + ">");
+      await page.locator("input").fill("prior-fixture");
+      const call = {
+        arguments: {
+          operation: "command",
+          parameters: {
+            pageId: "p",
+            command: { method: "type", text: "added-fixture" },
+          },
+        },
+      };
+      const dispatch = (method) => tools.dispatch(method, call, fence, () => true);
+      const plan = await dispatch("areal/browser/prepare");
+      assert(!JSON.stringify(plan).includes("added-fixture"));
+      call.browserApproval = { plan };
+      const receipt = await dispatch("item/tool/call");
+      assert.equal(receipt.success, true);
+      assert.match(receipt.contentItems[0].text, /length_verified/);
+      assert(!JSON.stringify([observed, receipt]).includes("fixture"));
+      assert.equal(await page.locator("input").evaluate((e) => e.selectionEnd), 26);
+    }
+  },
+);
+
+scenario(
+  "managed popups close without affecting unrelated openers in the same context",
+  async (_, page) => {
+    const context = page.context();
+    const policy = new NetworkPolicy(async () => [443]);
+    await policy.install(context);
+    policy.manage(page);
+    const other = await context.newPage();
+    const open = async (opener) => {
+      const popup = opener.waitForEvent("popup");
+      await opener.evaluate(() => {
+        window.open("about:blank");
+      });
+      return popup;
+    };
+    const unrelated = await open(other);
+    const owned = await open(page);
+    if (!owned.isClosed()) await owned.waitForEvent("close");
+    await policy.closePopups();
+    assert(!unrelated.isClosed());
+  },
+);
