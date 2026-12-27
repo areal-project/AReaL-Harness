@@ -128,6 +128,29 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
     }
     Ok(targets.into_values().collect())
 }
+// 修订号包含原始路径。只在两条路径稳定指向同一份已保存文件时，才采用 Core 启动路径的修订号。
+fn alias_revision(host: &Host, project: &str, catalog: &Value) -> Option<String> {
+    use crate::file_inputs::stamp;
+    use areal_config::models;
+    let saved = std::path::Path::new(catalog["path"].as_str()?);
+    let launch = super::schedule_connection::inputs(host, project).ok()?;
+    let mut inputs = crate::launch::config_inputs(&host.home, &launch, &BTreeMap::new());
+    let path = models::config_path(&inputs).ok()?;
+    if path == saved || path.canonicalize().ok()? != saved.canonicalize().ok()? {
+        return None;
+    }
+    let before = stamp(saved).ok()??;
+    if stamp(&path).ok()?? != before {
+        return None;
+    }
+    let core = models::read(&inputs, &[]).ok()?;
+    inputs.config_file = Some(saved.to_owned());
+    (models::read(&inputs, &[]).ok()?.revision == catalog["revision"]
+        && stamp(&path).ok()?? == before
+        && stamp(saved).ok()?? == before)
+        .then_some(core.revision)
+}
+
 fn stamp(host: &Host, source: &str, snapshot: &Value) -> Result<Value> {
     Ok(
         json!({"source":source,"catalog":snapshot,"credentials":host.registry.vault.provider_stamp(source)?,
@@ -338,7 +361,9 @@ impl Providers {
                     &project.id,
                     source,
                     command,
-                    revision,
+                    alias_revision(host, &project.id, &saved)
+                        .as_deref()
+                        .unwrap_or(revision),
                 )?;
                 recorded += 1;
             }
@@ -566,8 +591,11 @@ impl Providers {
                         reusable_proof(checked, &target.id, project_execution)
                     })
             });
+            let matches_revision = |value: &Value| {
+                value == &revision || alias_revision(host, &target.id, &snapshot).is_some_and(|alias| value == &alias)
+            };
             let applied = proof.is_some_and(|proof| {
-                proof["applied"]["revision"] == revision
+                matches_revision(&proof["applied"]["revision"])
                     && credentials_ready(proof, &snapshot, &errors)
             });
             let kind = if applied {
@@ -593,10 +621,11 @@ impl Providers {
                     .as_ref()
                     .or_else(|| proof.and_then(|proof| proof.get("modelApplication")));
                 if let Some(state) = state
-                    && state["revision"] == revision
+                    && matches_revision(&state["revision"])
                     && matches!(state["kind"].as_str(), Some("unknown" | "deferred" | "failed"))
                 {
                     application = state.clone();
+                    application["revision"] = json!(revision);
                 }
             }
             json!({"projectId":target.alias,"root":target.root,"connected":target.identity.is_some(),

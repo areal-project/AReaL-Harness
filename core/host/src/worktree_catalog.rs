@@ -266,9 +266,8 @@ impl Isolation {
 }
 
 fn source_projects(host: &Host, source: &str, home: &Path) -> Result<Vec<Value>> {
-    with_cli_projects(host, source, saved_projects(home)?)
-}
-fn with_cli_projects(host: &Host, source: &str, mut saved: Vec<Value>) -> Result<Vec<Value>> {
+    // CLI 登记只补充可见列表。写回 projects.json 会把独立项目误授予工作台。
+    let mut saved = saved_projects(home)?;
     if source == "host" || host.registry.native_owner()?.as_deref() == Some(source) {
         for slot in host.slots.borrow().values() {
             if !matches!(slot.registration.source, ProjectSource::Cli) {
@@ -1758,7 +1757,6 @@ async fn register_target(
     let mut projects = load_projects(home)?;
     // 跨过注册和启动的等待后，按最新目录复核归属，幂等重试不改写目录。
     if !check_target(&projects.rows)? {
-        projects.rows = with_cli_projects(host, source, projects.rows)?;
         if let Some(row) = projects
             .rows
             .iter_mut()
@@ -2432,6 +2430,58 @@ fn safe_parents(path: &Path) -> Result<()> {
             Err(error) => return Err(error.into()),
         }
     }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) async fn register_test_worktree(
+    host: &Rc<Host>,
+    source: &str,
+    logical: &str,
+    launch: LaunchInputs,
+) -> Result<()> {
+    let home = super::library_store::source_home(host, source)?;
+    let parent = ProjectRegistration {
+        project_id: logical.into(),
+        workspace: launch.workspace.clone(),
+        data_dir: super::project_inputs::directory(host, logical).join("state"),
+        source: ProjectSource::Cli,
+        default_binding: true,
+    };
+    storage::private_dir(&host.home.join("host/projects"))?;
+    host.commit_registration(parent.clone(), false)?;
+    crate::launch::write_initial(&host.home, &parent, &launch)?;
+    let root = host.home.join("checkout");
+    storage::private_dir(&root)?;
+    let alias = &storage::digest(root.to_string_lossy().as_bytes())[..24];
+    let project = stable_id(&format!("{source}:{alias}"));
+    let data = super::project_inputs::directory(host, &project).join("state");
+    let id = uuid::Uuid::new_v4().to_string();
+    // 模拟启动回执已落盘、连接随后断开。重试仍须登记目标，不能连带接管其他 CLI。
+    let input = Ensure {
+        request_id: stable_id(&format!("{id}:ensure")),
+        expected_generation: host.identity.generation.clone(),
+        project_id: project.clone(),
+        launch_inputs: Some(target_launch_inputs(launch, &root, &data, &home, alias)?),
+        credentials: BTreeMap::new(),
+        no_auto_restart: false,
+        resume_scheduling: false,
+    };
+    let (digest, _) = host.accepted(&input.request_id, "project.ensure", &input, &project)?;
+    host.finish_mutation(&input.request_id, &digest, Ok(json!({})))?;
+    let mut value = json!({"requestId":id,"record":{"directory":root}});
+    let err = register_target(host, source, logical, &home, &mut value, &id)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<crate::wire::Error>().map(|e| e.code),
+        Some("scheduleHostUnavailable"),
+        "{err:#}"
+    );
+    assert_eq!(value["executionProjectId"], project);
+    assert!(saved_projects(&home)?.iter().any(|row| row["id"] == project
+        && row["logicalProjectId"] == logical
+        && row["worktreeRequestId"] == id));
     Ok(())
 }
 

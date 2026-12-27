@@ -2293,13 +2293,17 @@ impl Host {
         }
         result
     }
-    fn uses_shared_host_config(&self, inputs: &LaunchInputs) -> bool {
+    fn uses_shared_config(&self, project: &ProjectRegistration, inputs: &LaunchInputs) -> bool {
+        let native = (inputs.config_home != self.home)
+            .then(|| project_inputs::native_config_home(self, project))
+            .flatten();
+        let home = native.as_deref().unwrap_or(&self.home);
         [
             inputs.config_path.as_deref(),
             inputs.options.config.as_deref(),
         ]
         .into_iter()
-        .all(|path| crate::workbench_owner::shared_config(&self.home, &inputs.config_home, path))
+        .all(|path| crate::workbench_owner::shared_config(home, &inputs.config_home, path))
     }
     fn project_uses_shared_config(&self, registration: &ProjectRegistration) -> bool {
         use std::os::unix::fs::MetadataExt;
@@ -2367,7 +2371,15 @@ impl Host {
                         && inputs.options.config.as_deref().is_none_or(|p| p == shared),
                 ))
             }
-            Ok(Some(inputs)) => Ok(Some(self.uses_shared_host_config(&inputs))),
+            // 分目录的归属还受工作台目录变更影响，不能只按 inputs.json 缓存。
+            Ok(Some(inputs)) if inputs.config_home != self.home => {
+                self.read_models
+                    .shared_config_cache
+                    .borrow_mut()
+                    .remove(&key);
+                return self.uses_shared_config(registration, &inputs);
+            }
+            Ok(Some(inputs)) => Ok(Some(self.uses_shared_config(registration, &inputs))),
             Ok(None) => Ok(None),
             Err(_) => Err(()),
         };
@@ -3559,12 +3571,12 @@ impl Host {
                 ),
             },
         };
-        let uses_shared_host_config = self.uses_shared_host_config(&inputs);
-        if uses_shared_host_config && self.home.join("config.toml").exists() {
+        let uses_shared_host_config = self.uses_shared_config(&registration, &inputs);
+        if uses_shared_host_config && inputs.config_home.join("config.toml").exists() {
             let (config, _) = areal_config::load_service_config(&areal_config::ConfigInputs {
                 cwd: inputs.cwd.clone(),
                 homedir: inputs.homedir.clone(),
-                config_file: Some(self.home.join("config.toml")),
+                config_file: Some(inputs.config_home.join("config.toml")),
                 overrides: areal_config::ConfigOverrides {
                     data_dir: Some(registration.data_dir.clone()),
                     ..Default::default()

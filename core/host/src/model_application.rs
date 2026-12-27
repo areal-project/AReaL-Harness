@@ -144,9 +144,10 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         .registration
         .clone();
     let mut launch = inputs(host, &session.project_id)?;
-    let source = host
-        .registry
-        .shared_credential_source(&registration, host.uses_shared_host_config(&launch))?;
+    let source = host.registry.shared_credential_source(
+        &registration,
+        host.uses_shared_config(&registration, &launch),
+    )?;
     let credentials = host.gateway.workbench.project_environment_credentials(
         &registration,
         source.as_deref(),

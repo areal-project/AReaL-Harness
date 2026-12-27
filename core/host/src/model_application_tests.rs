@@ -1,5 +1,6 @@
 use super::*;
 use tokio::net::TcpListener;
+use tokio::task::LocalSet;
 
 struct Call {
     request: Value,
@@ -56,12 +57,24 @@ impl Fixture {
             profile: source.profile,
             legacy_project_id: "logical".into(),
         };
+        let path = directory.join(".areal/config.toml");
+        storage::private_dir(path.parent().unwrap()).unwrap();
+        std::fs::write(&path,"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
+        let fixture = Self::connected(root, base, path).await;
+        assert!(
+            desired(&fixture.host, &fixture.session).unwrap().is_some(),
+            "fixture must have a committed credential source"
+        );
+        fixture
+    }
+
+    async fn connected(root: tempfile::TempDir, base: Host, path: PathBuf) -> Self {
         let registration = base.slots.borrow()["project"].registration.clone();
         let launch = LaunchInputs {
             workspace: registration.workspace.clone(),
             cwd: registration.workspace.clone(),
-            config_home: directory.join(".areal"),
-            homedir: Some(directory.clone()),
+            config_home: path.parent().unwrap().to_owned(),
+            homedir: Some(root.path().canonicalize().unwrap()),
             config_path: None,
             deployment_path: None,
             schedule_preparation: None,
@@ -76,9 +89,6 @@ impl Fixture {
             .join("inputs.json");
         storage::private_dir(launch_path.parent().unwrap()).unwrap();
         storage::write(&launch_path, &launch).unwrap();
-        let path = directory.join(".areal/config.toml");
-        storage::private_dir(path.parent().unwrap()).unwrap();
-        std::fs::write(&path,"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
         let host = Rc::new(base);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service = Service {
@@ -143,10 +153,6 @@ impl Fixture {
         assert!(
             session.current(&host),
             "fixture must install a current execution connection"
-        );
-        assert!(
-            desired(&host, &session).unwrap().is_some(),
-            "fixture must have a committed credential source"
         );
         let runner = tokio::task::spawn_local(run(host.clone(), session.clone())).abort_handle();
         Self {
@@ -625,4 +631,208 @@ async fn setup_r1_hot_apply_propagates_vault_error() {
             );
         })
         .await;
+}
+
+enum SaveCase {
+    ProjectWithKey,
+    ProjectlessNoAuth,
+    SameHome,
+    ExternalCli,
+    ExternalAfterWorktree,
+    WorkbenchAlias,
+    LaunchAlias,
+}
+
+async fn native_save(case: SaveCase) -> Result<()> {
+    use crate::server::{provider_catalog::Providers, workbench_utility};
+    let split = !matches!(case, SaveCase::SameHome);
+    let projectless = matches!(case, SaveCase::ProjectlessNoAuth);
+    let external = matches!(
+        case,
+        SaveCase::ExternalCli | SaveCase::ExternalAfterWorktree
+    );
+    let root = tempfile::tempdir()?;
+    let mut base = crate::server::schedules::tests::fixture(root.path());
+    Rc::get_mut(&mut base.registry).unwrap().vault =
+        crate::vault::Vault::isolated_files(&base.home);
+    let source = base.identity.host_id.clone();
+    storage::write(&base.home.join("host/identity.json"), &source)?;
+    let native = base.home.join("workbench/native");
+    storage::private_dir(&native)?;
+    let config = if split {
+        root.path().canonicalize()?.join("config")
+    } else {
+        base.home.clone()
+    };
+    storage::private_dir(&config)?;
+    let alias = config.with_file_name("config-alias");
+    let mut options = json!({"home":native,"configHome":config});
+    let mut launch_home = config.clone();
+    if matches!(case, SaveCase::WorkbenchAlias | SaveCase::LaunchAlias) {
+        std::os::unix::fs::symlink(&config, &alias)?;
+        if matches!(case, SaveCase::WorkbenchAlias) {
+            options["configHome"] = json!(alias);
+        } else {
+            launch_home = alias;
+        }
+    }
+    base.gateway
+        .workbench
+        .set_test_source_and_options(&source, options.clone());
+    let keyed = external || matches!(case, SaveCase::ProjectWithKey);
+    let registration = base.slots.borrow()["project"].registration.clone();
+    let id = if external { "other-project" } else { "project" };
+    let row = json!({"id":id,"root":registration.workspace,"projectless":projectless});
+    storage::write(&native.join("projects.json"), &json!([row]))?;
+    let mut f = Fixture::connected(root, base, launch_home.join("config.toml")).await;
+    f.runner.abort();
+    if matches!(case, SaveCase::ExternalAfterWorktree) {
+        assert!(desired(&f.host, &f.session)?.is_none());
+        Box::pin(crate::server::worktree_catalog::register_test_worktree(
+            &f.host,
+            &source,
+            id,
+            inputs(&f.host, "project")?,
+        ))
+        .await?;
+    }
+    let initial = workbench_utility::models_catalog(&f.host, &source, &options)?;
+    let config_inputs =
+        crate::launch::config_inputs(&f.host.home, &inputs(&f.host, "project")?, &BTreeMap::new());
+    let before = areal_config::models::read(&config_inputs, &[])?;
+    let command = uuid::Uuid::new_v4().to_string();
+    let mut request = json!({"operation":"save","expectedRevision":initial["revision"],
+        "authentication":if keyed {"apiKey"} else {"none"},
+        "provider":{"name":"Example","baseUrl":"https://example.invalid/v1","protocol":"responses",
+            "enabled":true,"models":[{"id":"fresh","enabled":true}]}});
+    if keyed {
+        request["apiKey"] = json!("synthetic-test-value");
+    }
+    let providers = Rc::new(Providers::default());
+    let saved = providers
+        .write(&f.host, &source, &command, &request)
+        .await?;
+    let journal = f.host.journal.native_snapshot(&scope("project"))?.1;
+    let intent = &journal["outcomes"][&command];
+    let target = desired(&f.host, &f.session)?;
+    if external {
+        assert!(intent.is_null(), "external CLI received a model intent");
+        assert!(target.is_none());
+        assert!(
+            !crate::server::worktree_catalog::saved_projects(&native)?
+                .iter()
+                .any(|row| row["id"] == registration.project_id)
+        );
+        pass(&f.host, &f.session).await?;
+        assert!(f.calls.try_recv().is_err());
+        return Ok(());
+    }
+    // Core 以启动时的文件路径计算修订号，目录别名指向相同文件也会有不同版本。
+    let core = areal_config::models::read(&config_inputs, &[])?;
+    let aliased = matches!(case, SaveCase::WorkbenchAlias | SaveCase::LaunchAlias);
+    assert_eq!(saved["revision"] != core.revision, aliased);
+    assert_eq!(intent["params"]["targetRevision"], core.revision);
+    let target = target.context("missing background model binding")?;
+    assert_eq!(target.source, source);
+    assert_eq!(target.stamp["intent"], command);
+    assert_eq!(target.document.revision, core.revision);
+    assert_eq!(saved["data"][0]["models"][0]["id"], "fresh");
+    assert_eq!(saved["projects"][0]["connected"], true);
+    // 保存后的目录检查和后台应用各自读取当前代际。
+    let old = f.proof(&before.revision, 0);
+    f.call("areal/server/modelConfiguration/read")
+        .await
+        .reply(old.clone());
+    let (host, session) = (f.host.clone(), f.session.clone());
+    let job = tokio::task::spawn_local(async move { pass(&host, &session).await });
+    f.call("areal/server/modelConfiguration/read")
+        .await
+        .reply(old);
+    f.call("areal/server/status")
+        .await
+        .reply(json!({"restartSafe":true}));
+    let apply = f.call("areal/server/modelConfiguration/apply").await;
+    let params = &apply.request["params"];
+    assert_eq!(params["expectedGeneration"], "generation");
+    assert_eq!(params["targetRevision"], core.revision);
+    let mut proof = f.proof(&target.document.revision, 1);
+    if keyed {
+        let provider = &saved["data"][0];
+        assert_eq!(
+            params["credentials"][provider["apiKeyEnv"].as_str().unwrap()],
+            request["apiKey"]
+        );
+        proof["credentialStates"][provider["id"].as_str().unwrap()] = json!("available");
+    } else {
+        assert_eq!(params["credentials"], json!({}));
+    }
+    let id = params["requestId"].clone();
+    apply.reply(proof.clone());
+    let read = f.call("areal/server/modelConfiguration/read").await;
+    assert_eq!(read.request["params"]["requestId"], id);
+    proof["operation"] = json!({"requestId":id,"state":"applied","result":proof});
+    read.reply(proof);
+    job.await??;
+    assert_eq!(
+        f.session.model_application.read(),
+        json!({"kind":"applied","revision":core.revision})
+    );
+    if aliased {
+        providers.recheck(&f.host, &source)?;
+        let read = f.call("areal/server/modelConfiguration/read").await;
+        let mut changes = f.host.changes.subscribe();
+        read.reply(f.proof(&core.revision, 1));
+        tokio::time::timeout(Duration::from_secs(5), changes.changed()).await??;
+        let status = providers.read(&f.host, &source)?;
+        assert_eq!(status["projects"][0]["applied"], true);
+        assert_eq!(status["revision"], saved["revision"]);
+    }
+    if split {
+        storage::write(&native.join("projects.json"), &json!([]))?;
+        assert!(!f.host.project_uses_shared_config(&registration));
+        assert!(desired(&f.host, &f.session)?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_split_projectless_no_auth() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::ProjectlessNoAuth))
+        .await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_split_project_with_key() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::ProjectWithKey))
+        .await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_same_home() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::SameHome))
+        .await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_excludes_external_cli_in_same_workspace() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::ExternalCli))
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_excludes_external_cli_after_worktree_registration() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::ExternalAfterWorktree))
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_accepts_config_directory_alias_on_either_side() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::WorkbenchAlias))
+        .await?;
+    LocalSet::new()
+        .run_until(native_save(SaveCase::LaunchAlias))
+        .await
 }
