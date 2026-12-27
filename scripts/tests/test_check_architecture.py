@@ -254,6 +254,7 @@ const url = "https://example.invalid"; export * from "./allowed";
             "clients/client-core",
             "vendor/reqwest",
             "runtime/exec-native",
+            "clients/client-transport",
         ]
         self.write(
             "Cargo.toml",
@@ -261,10 +262,11 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         deps = [
             "[target.'cfg(unix)'.dependencies]\nup.workspace = true",
-            '[dev-dependencies]\nnative = { package = "exec-native", path = "../../runtime/exec-native" }',
+            '[dev-dependencies]\nnative = { package = "exec-native", path = "../../runtime/exec-native" }\ntransport = { package = "client-transport", path = "../../clients/client-transport" }',
             '[dependencies]\nhttp = { package = "reqwest", path = "../../vendor/reqwest", optional = true }',
             "",
             "",
+            "[dependencies]\nup.workspace = true",
         ]
         for path, dependencies in zip(members, deps, strict=True):
             name = "areal-client-core" if path == "clients/client-core" else Path(path).name
@@ -280,6 +282,8 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("runtime-product-boundary", "runtime/lower/Cargo.toml", "upper"),
                 ("core-runtime-authority-boundary", "core/upper/Cargo.toml", "exec-native"),
                 ("client-core-purity", "clients/client-core/Cargo.toml", "reqwest"),
+                ("core-runtime-authority-boundary", "core/upper/Cargo.toml", "client-transport"),
+                ("client-transport-boundary", "clients/client-transport/Cargo.toml", "upper"),
             ],
         )
 

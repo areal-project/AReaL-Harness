@@ -634,7 +634,14 @@ GUI_ROOTS = (
     "runtime/sdk-typescript/",
     "design/",
 )
-RUST_ROOTS = ("core/", "runtime/", "clients/cli/", "clients/tui/", "clients/client-core/")
+RUST_ROOTS = (
+    "core/",
+    "runtime/",
+    "clients/cli/",
+    "clients/tui/",
+    "clients/client-core/",
+    "clients/client-transport/",
+)
 RUST_EXTERNAL_ROOTS = (
     "upstream/schemas/",
     "docs/guides/programmatic-tools",

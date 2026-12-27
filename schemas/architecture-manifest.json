@@ -55,6 +55,14 @@
       "reason": "Runtime enforces execution facts and permissions; it does not choose product workflows."
     },
     {
+      "id": "client-transport-boundary",
+      "owner": "clients/client-transport",
+      "appliesTo": ["clients/client-transport/**/*.rs"],
+      "forbiddenImportSubstrings": ["areal_host::", "areal_cli::", "areal_tui::"],
+      "allowedRustCrateDeps": ["areal-protocol", "serde_json", "tokio"],
+      "reason": "Client transports use protocol values and own I/O without depending on client shells or Host services."
+    },
+    {
       "id": "client-core-purity",
       "owner": "clients/client-core",
       "appliesTo": ["clients/client-core/**/*.rs"],

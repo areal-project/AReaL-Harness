@@ -1,19 +1,16 @@
 use crate::transport::{Diagnostics, Failure};
 use anyhow::{Context, Result};
-use areal_protocol::{delta::try_coalesce_delta_event, notification};
+use areal_client_transport::ws_coalescer::{CoalescingEventChannel, EventReceiver};
+use areal_protocol::notification;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
-    sync::{
-        Arc, Mutex as StdMutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{Notify, mpsc},
+    sync::mpsc,
 };
 use tokio_tungstenite::{
     WebSocketStream,
@@ -23,118 +20,6 @@ use tokio_tungstenite::{
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const EVENT_QUEUE_CAPACITY: usize = 256;
-
-struct EventInner {
-    capacity: usize,
-    sender_alive: AtomicBool,
-    state: StdMutex<(VecDeque<Value>, bool)>,
-    item_ready: Notify,
-    space_ready: Notify,
-}
-
-struct EventSender {
-    inner: Arc<EventInner>,
-}
-
-impl Drop for EventSender {
-    fn drop(&mut self) {
-        self.inner.sender_alive.store(false, Ordering::Release);
-        let _guard = self.inner.state.lock().unwrap();
-        self.inner.item_ready.notify_waiters();
-    }
-}
-
-impl EventSender {
-    fn max_capacity(&self) -> usize {
-        self.inner.capacity
-    }
-
-    fn try_send(&self, value: Value) -> Result<(), mpsc::error::TrySendError<Value>> {
-        let mut state = self.inner.state.lock().unwrap();
-        if !state.1 {
-            return Err(mpsc::error::TrySendError::Closed(value));
-        }
-        // 主循环尚未消费时，将同一条目的连续流式增量在队尾原地合并，防止终端刷新或调度抖动冲爆队列。
-        if let Some(tail) = state.0.back_mut()
-            && try_coalesce_delta_event(tail, &value)
-        {
-            return Ok(());
-        }
-        if state.0.len() >= self.inner.capacity {
-            return Err(mpsc::error::TrySendError::Full(value));
-        }
-        state.0.push_back(value);
-        drop(state);
-        self.inner.item_ready.notify_one();
-        Ok(())
-    }
-
-    async fn send(&self, mut value: Value) -> Result<(), Value> {
-        loop {
-            let notified = self.inner.space_ready.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            match self.try_send(value) {
-                Ok(()) => return Ok(()),
-                Err(mpsc::error::TrySendError::Closed(v)) => return Err(v),
-                Err(mpsc::error::TrySendError::Full(v)) => value = v,
-            }
-            notified.await;
-        }
-    }
-}
-
-pub(crate) struct EventReceiver {
-    inner: Arc<EventInner>,
-}
-
-impl Drop for EventReceiver {
-    fn drop(&mut self) {
-        let mut state = self.inner.state.lock().unwrap();
-        state.1 = false;
-        state.0.clear();
-        drop(state);
-        self.inner.space_ready.notify_waiters();
-    }
-}
-
-impl EventReceiver {
-    async fn recv(&mut self) -> Option<Value> {
-        loop {
-            let notified = self.inner.item_ready.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
-                let mut state = self.inner.state.lock().unwrap();
-                if let Some(item) = state.0.pop_front() {
-                    drop(state);
-                    self.inner.space_ready.notify_one();
-                    return Some(item);
-                }
-                if !self.inner.sender_alive.load(Ordering::Acquire) {
-                    return None;
-                }
-            }
-            notified.await;
-        }
-    }
-}
-
-fn event_channel(capacity: usize) -> (EventSender, EventReceiver) {
-    let inner = Arc::new(EventInner {
-        capacity,
-        sender_alive: AtomicBool::new(true),
-        state: StdMutex::new((VecDeque::with_capacity(capacity.min(64)), true)),
-        item_ready: Notify::new(),
-        space_ready: Notify::new(),
-    });
-    (
-        EventSender {
-            inner: inner.clone(),
-        },
-        EventReceiver { inner },
-    )
-}
 
 pub(crate) enum EventSource {
     Coalescing(EventReceiver),
@@ -154,7 +39,7 @@ impl EventSource {
     #[cfg(test)]
     pub(super) fn max_capacity(&self) -> usize {
         match self {
-            Self::Coalescing(rx) => rx.inner.capacity,
+            Self::Coalescing(rx) => rx.max_capacity(),
             Self::Plain(rx) => rx.max_capacity(),
         }
     }
@@ -248,7 +133,7 @@ impl Client {
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let (tx, mut requests) = mpsc::channel::<Value>(64);
-        let (events, rx) = event_channel(EVENT_QUEUE_CAPACITY);
+        let (events, rx) = CoalescingEventChannel::bounded(EVENT_QUEUE_CAPACITY);
         let end = Arc::<OnceLock<Failure>>::default();
         let observed = end.clone();
         tokio::spawn(async move {

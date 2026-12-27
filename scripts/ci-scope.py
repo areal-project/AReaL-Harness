@@ -152,7 +152,7 @@ CI_PLATFORMS = {
 }
 
 # 按金丝雀实测结果拆分按二进制过滤的双 nextest 归档（控制单包体积 < 350 MB），
-# 并对 areal-engine 采用 hash:1/4..4/4 均匀打散慢测试，覆盖除 areal-runtime-exec-native 外的全部 20 个可移植 crate。
+# 并对 areal-engine 采用 hash:1/4..4/4 均匀打散慢测试，覆盖除 areal-runtime-exec-native 外的全部可移植 crate。
 RUST_TEST_SHARDS = [
     {
         "shard": "engine-1",
@@ -200,6 +200,7 @@ RUST_TEST_SHARDS = [
             "areal-config",
             "areal-protocol",
             "areal-client-core",
+            "areal-client-transport",
             "areal-plugins",
             "areal-mcp",
             "areal-trajectory",
