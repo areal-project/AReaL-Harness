@@ -1,3 +1,4 @@
+import { isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
 import { finishUpload } from "../drafts";
 import type {
   RemoteCommandResult,
@@ -170,18 +171,7 @@ export class WorktreeStarter {
       this.cancelCommandId = undefined;
       return this.adopt(result.receipt);
     } catch (error) {
-      const failure = error as Record<string, unknown> | null;
-      if (
-        failure &&
-        typeof failure === "object" &&
-        ((Object.hasOwn(failure, "notDispatched") && failure.notDispatched === true) ||
-          (Object.hasOwn(failure, "rpcError") &&
-            failure.rpcError === true &&
-            Object.hasOwn(failure, "submissionUnknown") &&
-            failure.submissionUnknown === false &&
-            Object.hasOwn(failure, "commandId") &&
-            failure.commandId === commandId))
-      ) {
+      if (isConfirmedDefiniteRejection(error, commandId)) {
         this.cancelCommandId = undefined;
       }
       throw error;

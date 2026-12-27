@@ -1,10 +1,10 @@
+import { specificStopTarget, unprojectedStopTarget } from "@areal/client-ts/composer-session";
 import { hasUnknownSubmission } from "@areal/client";
 import { useSyncExternalStore } from "react";
 import { markPendingDraftStopOnAcceptance } from "./composer/outbox.js";
 import { dataItems } from "./data-shapes.js";
 import {
   getPendingMessage,
-  pendingMessageProjected,
   requestPendingMessageStop,
   subscribePendingMessages,
 } from "./pendingMessage.js";
@@ -47,23 +47,12 @@ export function effectiveRunningTurn(projectId: string, thread?: Data): Data | u
   if (projected) return projected;
   if (!projectId || !thread.id) return undefined;
   const pending = getPendingMessage(draftKeyFor(projectId, thread.id));
-  // 当前已有新发起的未回执非引导发送时，未投影的旧恢复目标不得抢占本次发送的 Stop/Esc。
-  if (pending && !pending.accepted && !pending.steer) return undefined;
-  if (
-    pending?.accepted === true &&
-    !pending.steer &&
-    typeof pending.turnId === "string" &&
-    pending.turnId &&
-    !pendingMessageProjected(thread.turns, pending) &&
-    !turns.some((item: Data) => item.id === pending.turnId)
-  ) {
-    return { id: pending.turnId, status: "inProgress" };
-  }
-  const recovered = recoveredAcceptedTurns.get(ownerKey(projectId, thread.id));
-  if (recovered && !turns.some((item: Data) => item.id === recovered)) {
-    return { id: recovered, status: "inProgress" };
-  }
-  return undefined;
+  const id = unprojectedStopTarget(
+    turns,
+    pending,
+    recoveredAcceptedTurns.get(ownerKey(projectId, thread.id)),
+  );
+  if (id) return { id, status: "inProgress" };
 }
 
 export function hasStoppablePendingSend(projectId: string, threadId: string): boolean {
@@ -195,14 +184,14 @@ export function stopSpecificTurn(
 ): Promise<void> {
   if (!targetTurnId || !project.id || !thread.id) return Promise.resolve();
   const turns = dataItems(thread.turns);
-  const projected = turns.find((item: Data) => item.id === targetTurnId);
-  if (projected && projected.status !== "inProgress") return Promise.resolve();
+  const target = specificStopTarget(turns, targetTurnId);
+  if (!target) return Promise.resolve();
   const prefix = ownerKey(project.id, thread.id);
   const key = prefix + targetTurnId;
   const existing = currentStop(project.id, thread.id, targetTurnId, project.outcomes);
   if (existing) return existing.promise;
   if (hasPendingStopRequest(project, thread.id, targetTurnId)) return Promise.resolve();
-  if (!projected && !turns.some((item: Data) => item.status === "inProgress")) {
+  if (target.remember) {
     recoveredAcceptedTurns.set(prefix, targetTurnId);
   }
   const requestId = crypto.randomUUID();
@@ -223,7 +212,12 @@ export function stopSpecificTurn(
       }
       throw cause;
     });
-  stops.set(key, { requestId, promise, turnId: targetTurnId, awaitingProjection: !projected });
+  stops.set(key, {
+    requestId,
+    promise,
+    turnId: target.turnId,
+    awaitingProjection: target.awaitingProjection,
+  });
   publishStops();
   return promise;
 }

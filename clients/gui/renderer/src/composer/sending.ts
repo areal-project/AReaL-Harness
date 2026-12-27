@@ -1,3 +1,4 @@
+import { recoverableSendId } from "@areal/client-ts/composer-session";
 import { sending } from "../composerDraftAttachments.js";
 
 // 持久身份在派发前写入。只有当前进程仍在等待同一请求时，才不把它当作未知回执。
@@ -7,6 +8,9 @@ export function trackLocalSend(key: string, requestId: string) {
 }
 export function isLocalSend(key: string, requestId: string | null) {
   return requestId !== null && localRequests.get(key) === requestId;
+}
+export function unknownSendId(key: string, commandId: string | null) {
+  return recoverableSendId({ commandId, sending: isLocalSend(key, commandId) });
 }
 
 const sendListeners = new Set<() => void>();

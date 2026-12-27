@@ -1429,3 +1429,21 @@ test("permission label follows effective restrictions without granting a preset"
   expect(displayedPermission({ options: { approvalTools: ["exec"] } })).toBe("custom");
   expect(displayedPermission({ options: { approvalTools: ["*"] } })).toBe("custom");
 });
+
+test("a previous rejection cannot settle a different send", async () => {
+  const threadId = "foreign-rejection";
+  let previous: unknown;
+  let current = "";
+  const composer = new Composer(adapter({
+    composerSend: async (_: unknown, commandId: string) => {
+      current = commandId;
+      if (previous) throw previous;
+      return { commandId, method: "session.send", submissionUnknown: false,
+        target: { threadId, expectedConfigRevision: 2 }, admissionState: "rejected" };
+    },
+  }), { ...owner, threadId });
+  previous = await composer.send(2, { text: "A", draftRevision: 1 }).catch((error) => error);
+  expect(composer.submissions.pending).toBe(undefined);
+  await fails(() => composer.send(2, { text: "B", draftRevision: 2 }), "Rejected");
+  expect(composer.submissions.pending?.commandId).toBe(current);
+});

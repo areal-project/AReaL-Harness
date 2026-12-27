@@ -1,3 +1,4 @@
+import { composerControls } from "@areal/client-ts/composer-session";
 import { nextUnknownDraftRequestId, updateDraft, useOutbox } from "./outbox.js";
 import { useReadOnly, useConversationSubmitReadOnly } from "../PlatformReadContext.js";
 import { uploadComposerFiles } from "../ComposerUploads.js";
@@ -38,7 +39,7 @@ import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.j
 import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
 import type { ComposerContext } from "./types.js";
 import { useComposerDraft, useComposerDraftRestoration } from "./useComposerDraft.js";
-import { isLocalSend, markSending, subscribeSending } from "./sending.js";
+import { isLocalSend, markSending, subscribeSending, unknownSendId } from "./sending.js";
 import { resolveComposerConfig } from "./handoffConfig.js";
 
 export function useComposerSession({
@@ -84,12 +85,8 @@ export function useComposerSession({
     persistentEditor,
   );
   const { api, input } = draft;
-  const readUnknown = () => {
-    const requestId = safeReadString(`${key}:pending`);
-    if (requestId) return isLocalSend(key, requestId) ? null : requestId;
-    const pipelined = nextUnknownDraftRequestId(key);
-    return pipelined && !isLocalSend(key, pipelined) ? pipelined : null;
-  };
+  const readUnknown = () =>
+    unknownSendId(key, safeReadString(`${key}:pending`) || nextUnknownDraftRequestId(key));
   const [storedUnknown, setUnknown] = useState(readUnknown);
   const unknown = storedUnknown ?? configuration.unknownId ?? null;
   const [compactingLocally, setCompactingLocally] = useState(false);
@@ -202,13 +199,14 @@ export function useComposerSession({
   const desktopUnsupported =
     conversationSubmitReadOnly ||
     (!readOnly && project.desktopCapabilities?.currentCommands === false);
-  // 首条发送或已受理但回合尚未投影时，直接进入停止态，避免发送按钮先闪成置灰发送再切停止。
-  const startingTurn = Boolean(
-    !running &&
-    !compacting &&
-    !queueEditor.edit &&
-    ((activeDraft && !activeDraft.steer) || projectionPending),
-  );
+  const { startingTurn, selectorsLocked } = composerControls({
+    activeDraft,
+    projectionPending,
+    compacting,
+    running,
+    editing: !!queueEditor.edit,
+    cached: thread.persistedHistory === true || thread.staleHistory === true,
+  });
   const stop = () => {
     if (executionBlocked) return;
     if (running || startingTurn) {
@@ -392,14 +390,7 @@ export function useComposerSession({
       outgoing?.firstTurn && !unknown ? baseDisabled || queueEditor.locked : draftDisabled,
     editorDisabled,
     controlsDisabled,
-    selectorsLocked:
-      !!activeDraft ||
-      projectionPending ||
-      compacting ||
-      !!running ||
-      !!queueEditor.edit ||
-      thread.persistedHistory === true ||
-      thread.staleHistory === true,
+    selectorsLocked,
     disabled,
     compatibilityDescription,
     desktopUnsupported,
