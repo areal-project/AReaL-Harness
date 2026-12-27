@@ -107,7 +107,7 @@ async function main() {
     schemaVersion: 1,
     runId,
     startedAt: new Date().toISOString(),
-    surface: "web-workbench (headless GuiSourceSession + real Host/Core/Runtime)",
+    surface: "web-workbench (Host V2 native parent + real Host/Core/Runtime)",
     notVerified: ["desktop-shell", "mobile-remote", "packaged-app", "real-provider"],
     origin: session.origin,
     hostId: session.hostId,

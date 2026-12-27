@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   computeLinearSlope,
@@ -178,4 +179,15 @@ test("renderSoakMarkdown formats resource summary and cycle table", () => {
   assert.match(md, /GUI 长任务稳定性巡检报告（soak-test）/);
   assert.match(md, /cycle-01/);
   assert.match(md, /electron-bg-residency/);
+});
+
+test("long-task-soak uses Host V2 native desktop parent without retired desktop-source export", async () => {
+  const source = await readFile(new URL("./long-task-soak.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /@areal\/client\/desktop-source/);
+  assert.doesNotMatch(source, /\bGuiSourceSession\b/);
+  assert.doesNotMatch(source, /desktop\.core\.subscribe/);
+  assert.doesNotMatch(source, /packages\/workbench\/assets\/desktop-profile\.json/);
+  assert.match(source, /new HostClient\(\{\s*nativeDesktop:\s*true\s*\}\)/);
+  assert.match(source, /host\.shellSettings\.read/);
+  assert.match(source, /host\.sessionEnv\.replace/);
 });

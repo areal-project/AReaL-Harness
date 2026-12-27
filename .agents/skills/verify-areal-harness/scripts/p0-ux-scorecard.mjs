@@ -156,7 +156,7 @@ async function main() {
     scope:
       mode === "desktop"
         ? "Source Electron Desktop+Host+Core+Runtime + Chromium shared Workbench UI; local deterministic SSE model; not packaged .app, real LLM provider, or mobile"
-        : "Headless GuiSourceSession (no Electron) + real Host+Core+Runtime + Chromium shared Workbench UI; local deterministic SSE model; not desktop shell, packaged .app, real LLM provider, or mobile",
+        : "Headless Host V2 native parent (no Electron) + real Host+Core+Runtime + Chromium shared Workbench UI; local deterministic SSE model; not desktop shell, packaged .app, real LLM provider, or mobile",
     overallStatus: "failed",
     doctor: null,
     dimensions: {
