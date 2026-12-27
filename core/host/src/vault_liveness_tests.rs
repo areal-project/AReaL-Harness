@@ -663,3 +663,85 @@ async fn blocked_write(handoff: bool) {
         "Keychain 写屏障阻塞了其他已认证连接的状态和原回执读取"
     );
 }
+
+#[tokio::test]
+#[ignore = "make fault-matrix supplies the matching CLI, Runtime and Node dependencies"]
+async fn live_chat_and_side_under_contention() -> Result<()> {
+    tokio::task::LocalSet::new()
+        .run_until(contended_vault())
+        .await
+}
+
+async fn contended_vault() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let base = root.path().canonicalize()?;
+    let home = base.join("home");
+    let bin_dir = PathBuf::from(std::env::var("AREAL_TEST_BIN_DIR")?);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let options = RunOptions {
+        home: home.clone(),
+        bin_dir,
+    };
+    let mut task = tokio::task::spawn_local(
+        tests::SETUP_VAULT.scope(home, PUBLISHED.scope(tx, run_local(options))),
+    );
+    let host = tokio::select! {
+        result = &mut task => { result??; anyhow::bail!("Host exited before publication") },
+        Some(host) = rx.recv() => host,
+    };
+    let vault = &host.registry.vault;
+    let generation = &host.identity.generation;
+    let source = host
+        .registry
+        .native_owner()?
+        .context("missing native owner")?;
+    let slot = |name: &str| crate::vault::Slot::ProviderCredential {
+        source_id: source.clone(),
+        reference: format!("AREAL_CREDENTIAL_{name}"),
+    };
+    let replace = json!({
+        "requestId": uuid::Uuid::new_v4(), "expectedGeneration": generation,
+        "slot": slot("b"), "expectedRevision": 0, "value": "synthetic-b"
+    });
+    vault
+        .dispatch_async("vault.replace", replace, generation, &host.registry)
+        .await?;
+    let lock = vault.hold_slot_for_test(&slot("a")).await;
+    let mut blocked = Box::pin(vault.dispatch_async(
+        "vault.read",
+        json!({"slot":slot("a")}),
+        generation,
+        &host.registry,
+    ));
+    assert!(futures_util::poll!(&mut blocked).is_pending());
+    // 只由本测试释放 A。B 必须先完成两次真实模型请求，超时仅用于终止死锁。
+    let mut node = tokio::process::Command::new("node");
+    node.args(["../../scripts/fault-process.mjs", "vault"])
+        .arg(base)
+        .arg(generation)
+        .kill_on_drop(true);
+    let result = tokio::time::timeout(Duration::from_secs(60), node.output()).await;
+    let pending = futures_util::poll!(&mut blocked).is_pending();
+    drop(lock);
+    if pending {
+        blocked.await?;
+    }
+    let client = crate::Client::connect_at(host.home.clone()).await?;
+    let stop = client
+        .stop(
+            &uuid::Uuid::new_v4().to_string(),
+            generation,
+            crate::StopStrategy::Cancel,
+        )
+        .await?;
+    assert_eq!(stop["state"], "completed");
+    task.await??;
+    let output = result??;
+    ensure!(
+        output.status.success() && output.stdout.ends_with(b"PASS vault\n"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    ensure!(pending, "slot A was not blocked through Side completion");
+    Ok(())
+}

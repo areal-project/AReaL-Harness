@@ -722,6 +722,19 @@ jobs:
           esac
           echo "$expected_sha  $ARCHIVE_FILE" | sha256sum -c -
           echo "canary: shard-verify elapsed=$(( $(date +%s) - t0 ))s"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: matrix.shard == 'engine-1' || matrix.shard == 'host'
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Run deterministic fault matrix (${{ matrix.archive }})
+        if: matrix.shard == 'engine-1' || matrix.shard == 'host'
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          FILE: ${{ matrix.archive_file }}
+        run: |
+          if [ "$ARCHIVE" = host ]; then npm ci --ignore-scripts; fi
+          node scripts/fault-matrix.mjs "$ARCHIVE" "$FILE"
       - name: Run zero-compile Rust test shard ${{ matrix.shard }}
         env:
           NO_PROXY: 127.0.0.1,localhost
