@@ -46107,6 +46107,8 @@ pub enum WorkbenchPluginsReadResult {
     Variant3(Box<WorkbenchLocalMcpList>),
 }
 
+pub type WorkbenchPrivateWorktreeProjectAddResult = serde_json::Value;
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum WorkbenchProviderApplication {

@@ -13,6 +13,7 @@ import { relayFixture } from "./remote-relay-fixture.mjs";
 import { runWithIsolatedCA, until } from "./remote-native-push-fixture.mjs";
 import { createIdentity, identityId, secureChannel } from "../packages/remote/src/channel.mjs";
 import { createRemoteWire } from "../packages/remote/src/wire.mjs";
+import * as CM from "./host-protocol-conformance-manifest.mts";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const Ajv2020 = createRequire(import.meta.url)("ajv/dist/2020.js").default;
@@ -86,7 +87,7 @@ async function localConnection(t, fixture) {
     return line.done ? undefined : JSON.parse(line.value);
   };
   const send = (request) => socket.write(`${JSON.stringify(request)}\n`);
-  const request = async (method, params = {}) => {
+  const request = async (method, params = {}, expectOk = true) => {
     const value = { version: 1, id: randomUUID(), method, params };
     conforms(methodRef("local", method, "request"), value);
     send(value);
@@ -100,6 +101,7 @@ async function localConnection(t, fixture) {
       }
       conforms("#/$defs/LocalResponse", response);
       if (response.id !== value.id) continue;
+      if (!expectOk) return response;
       assert.equal(response.error, undefined);
       conforms(methodRef("local", method, "result"), response.result);
       return response.result;
@@ -157,7 +159,7 @@ async function openLoopback(t, ticket, expectedGeneration, capabilities) {
     assert.deepEqual(negotiated.negotiatedCapabilities, capabilities);
   }
   assert.equal(negotiated.generation, expectedGeneration);
-  return { rpc, exchange, messages, negotiated };
+  return { rpc, exchange, messages, negotiated, ws };
 }
 async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   const invite = new URLSearchParams(
@@ -332,6 +334,14 @@ if (!process.env.RC12_TLS_HOME) {
     await runWithIsolatedCA(import.meta.filename);
   });
 } else {
+  const executedMethods = new Map();
+  const c = (sc, spec) => CM.creditMethod(executedMethods, sc, spec);
+  const localWrite = async (local, method, params) => {
+    const commandId = randomUUID();
+    const res = await local.request(method, { ...params, commandId });
+    conforms("#/$defs/NativeMutationReceipt", res);
+    return CM.assertNativeMutationReceipt(res, commandId, method);
+  };
   test("archive imports are journaled only on writable native connections", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
     const { projectId } = await nativeCoreProject(t, fixture);
@@ -384,6 +394,11 @@ if (!process.env.RC12_TLS_HOME) {
       surface: "settings",
       readOnly: true,
     });
+    const rMint = { ...binding, pageOrigin: "http://127.0.0.1:9876", surface: "settings" };
+    const { bootstrapGrant: revokedGrant } = await local.request("web.mintSurfaceBootstrap", {
+      ...rMint,
+      readOnly: true,
+    });
     const ticket = await local.request("web.redeemSurfaceBootstrap", {
       ...binding,
       bootstrapGrant,
@@ -395,7 +410,11 @@ if (!process.env.RC12_TLS_HOME) {
     ]);
     assert.deepEqual(settings.negotiated.scopedSettingsCapabilities.writableOps, []);
     assert.equal((await settings.exchange(request)).error.code, "FORBIDDEN");
-    await local.request("web.revokeSurfaceBootstrap", binding);
+    const closed = once(settings.ws, "close");
+    const revoked = await local.request("web.revokeSurfaceBootstrap", binding);
+    await deadline(closed);
+    const bad = { ...binding, bootstrapGrant: revokedGrant };
+    CM.assertSurfaceRevoked(revoked, await local.request("web.redeemSurfaceBootstrap", bad, false));
     const channels = [local.request];
     for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
       const { rpc, exchange, negotiated } = await loopbackConnection(
@@ -474,6 +493,9 @@ if (!process.env.RC12_TLS_HOME) {
     });
     assert.equal(catalog.revision, lost.expectedRevision + 1);
     assert.ok(catalog.data.some((row) => row.id === recovered.receipt.id));
+    const aiSpec =
+      "local:hello plugins.read plugins.importArchive native.receipt web.ticket web.mintSurfaceBootstrap web.redeemSurfaceBootstrap web.revokeSurfaceBootstrap;loopback:hello plugins.importArchive";
+    c("archive-import-journal-and-recovery", aiSpec);
 
     // 夹具退出后，运行器必须能删除整个临时目录，包括 Core 封存的插件缓存。
     t.after(async () => {
@@ -492,11 +514,7 @@ if (!process.env.RC12_TLS_HOME) {
     const expectedGeneration = fixture.client.generation;
     const root = join(fixture.evidence.root, "Skills Project");
     await mkdir(root);
-    const { receipt } = await local.request("worktree.project.add", {
-      expectedGeneration,
-      commandId: randomUUID(),
-      root,
-    });
+    const receipt = await localWrite(local, "worktree.project.add", { expectedGeneration, root });
     const project = { scope: "project", projectId: receipt.projectId };
     const query = { expectedGeneration, operation: "skills", ...project };
     const saved = [];
@@ -507,24 +525,22 @@ if (!process.env.RC12_TLS_HOME) {
         operation: "skills",
         ...scope,
       });
-      const write = await local.request("resources.command", {
+      const write = await localWrite(local, "resources.command", {
         expectedGeneration,
         operation: "skillSave",
         ...scope,
-        commandId: randomUUID(),
         expectedRevision: before.revision,
         id,
         name: id,
         description: "Fixture skill",
         content: "Read the project.",
       });
-      assert.equal(write.submissionUnknown, false);
       const after = await local.request("resources.command", {
         expectedGeneration,
         operation: "skills",
         ...scope,
       });
-      assert.equal(after.revision, write.receipt.revision);
+      assert.equal(after.revision, write.revision);
       const { revision, name, description } = after.data.find((row) => row.id === id);
       saved.push({ id, revision, name, description });
     }
@@ -549,6 +565,7 @@ if (!process.env.RC12_TLS_HOME) {
       return defaultSelection;
     };
     const selected = await readSelection(local.request);
+    c("project-skills-write-and-selection", "local:worktree.project.add resources.command");
     for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
       const { rpc } = await loopbackConnection(t, local, expectedGeneration, origin, [
         "gui-read-v1",
@@ -556,6 +573,7 @@ if (!process.env.RC12_TLS_HOME) {
       ]);
       assert.deepEqual(await readSelection(rpc), selected);
     }
+    c("project-skills-write-and-selection", "loopback:resources.command");
   });
 
   test("writable window-bound loopback hello matches the schema for both native origins", async (t) => {
@@ -564,11 +582,7 @@ if (!process.env.RC12_TLS_HOME) {
     const expectedGeneration = fixture.client.generation;
     const root = join(fixture.evidence.root, "Window Project");
     await mkdir(root);
-    const { receipt } = await local.request("worktree.project.add", {
-      expectedGeneration,
-      commandId: randomUUID(),
-      root,
-    });
+    const receipt = await localWrite(local, "worktree.project.add", { expectedGeneration, root });
     for (const origin of ["areal-nsh://app", "areal-ui://app"]) {
       const binding = {
         clientInstanceId: randomUUID(),
@@ -593,6 +607,8 @@ if (!process.env.RC12_TLS_HOME) {
       });
       assert.equal(settled.cleanupConfirmed, true);
     }
+    const wsSc = "window-bound-loopback-hello-and-settle";
+    c(wsSc, "local:worktree.project.add web.ticket terminals.settle;loopback:hello");
   });
 
   test("actual local Host hello, status, status notification and strict envelope match the schema", async (t) => {
@@ -679,6 +695,9 @@ if (!process.env.RC12_TLS_HOME) {
       await rpc("shell.unsubscribe", { subscriptionId: subscribed.subscriptionId }),
       { closed: true },
     );
+    const lsSpec =
+      "local:host.status resources.status resources.command host.subscribe web.endpoint web.ticket;loopback:hello shell.subscribe shell.unsubscribe";
+    c("local-status-and-loopback-shell-subscription", lsSpec);
 
     const invalid = await localConnection(t, fixture);
     const request = {
@@ -729,6 +748,7 @@ if (!process.env.RC12_TLS_HOME) {
         false,
       );
       assert.equal(denied.error.code, "FORBIDDEN");
+      c("remote-manage-command-denial", "remote:manage.command");
       const described = await remote.rpc({ method: "host.describe", params: {} });
       assert.deepEqual(described.result.methods, remote.active.methods);
       const listed = await remote.rpc({ method: "project.list", params: {} });
@@ -790,13 +810,14 @@ if (!process.env.RC12_TLS_HOME) {
         false,
       );
       assert.equal(tooLong.error?.code, "INVALID_PARAMS");
+      const firstCommandId = randomUUID();
       const sent = await remote.rpc({
         method: "session.send",
         params: { ...params, text },
         context,
-        commandId: randomUUID(),
+        commandId: firstCommandId,
       });
-      assert.equal(sent.result?.admissionState, "accepted");
+      CM.assertRemoteCommandReceipt(sent, firstCommandId, true);
       let thread;
       await until(async () => {
         thread = (await native.core.call("thread/read", { threadId, includeTurns: true })).thread;
@@ -807,8 +828,8 @@ if (!process.env.RC12_TLS_HOME) {
         params: { threadId, limit: 100 },
         context: readContext,
       });
-      assert.equal(history.error, undefined);
       const turn = thread.turns[0];
+      CM.assertRemoteHistory(history, threadId, turn.id);
       const item = turn.items.find((entry) => entry.type === "userMessage");
       let cursor,
         offset = 0,
@@ -915,20 +936,25 @@ if (!process.env.RC12_TLS_HOME) {
         params: { ...params, text: "shared canonical identity" },
         commandId,
       });
-      assert.equal(submitted.result.admissionState, "accepted");
+      CM.assertRemoteCommandReceipt(submitted, commandId, true);
       for (const projectId of [native.projectId, native.alias]) {
         const receipt = await writer.rpc({
           method: "command.read",
           context: { projectId },
           params: { commandId },
         });
-        assert.equal(receipt.result.admissionState, "accepted");
-        assert.equal(receipt.result.nativeRequestId, submitted.result.nativeRequestId);
+        CM.assertRemoteCommandReceipt(receipt, commandId, submitted.result.nativeRequestId);
       }
       await until(async () => {
         const result = await native.core.call("thread/read", { threadId, includeTurns: true });
         return result.thread.turns.length === 2 && result.thread.turns[1].status === "completed";
       }, "shared canonical submission reaches Core and completes");
+      const allRemote =
+        "remote:host.describe project.list session.open session.send session.history session.body shell.subscribe shell.unsubscribe subscription.close project.models command.read";
+      c("remote-relay-utf8-send-and-paged-body", allRemote);
     },
   );
+  test("diff-mapped conformance manifest covers schema-changed methods", () => {
+    CM.assertLiveConformance(schema, executedMethods);
+  });
 }
