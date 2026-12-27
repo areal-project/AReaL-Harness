@@ -1,3 +1,4 @@
+import { LOWERCASE_UUID_PATTERN } from "@areal/client-ts";
 import { currentTranslate } from "./errors/currentErrorText.js";
 import type { DesktopError } from "./services.js";
 import type { Data } from "./services.js";
@@ -52,7 +53,7 @@ export function isIndependentCreation(
   return (
     entry.method === "areal/thread/start" &&
     typeof requestId === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(requestId) &&
+    LOWERCASE_UUID_PATTERN.test(requestId) &&
     !ownRequestIds.includes(requestId) &&
     !entry.params?.threadId &&
     !entry.params?.taskId &&

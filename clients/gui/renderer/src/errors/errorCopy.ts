@@ -1,7 +1,8 @@
-import { isUnsettledOutcomeKind } from "../services.js";
+import { errorCode, field, receiptErrorCode, safeDiagnostic } from "@areal/client-ts";
 import type { MessageId } from "../i18n/messages.js";
 import { UiMessageError, type Translate } from "../i18n/uiMessage.js";
 
+export { errorCode, safeDiagnostic };
 export type ErrorAction = "retry" | "refresh" | "reconnect" | "openSettings" | "none";
 type Entry = {
   /** 用户文案；省略时用 errors.<码>。 */
@@ -164,33 +165,6 @@ export type PresentedError = {
   code?: string;
 };
 
-function field(value: unknown, key: string): unknown {
-  return value && typeof value === "object" && key in value
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
-}
-
-function receiptErrorCode(cause: unknown, commandKind?: unknown) {
-  if (
-    commandKind === "unknown" ||
-    [cause, field(cause, "error")].some(
-      (candidate) =>
-        field(candidate, "submissionUnknown") === true ||
-        field(candidate, "code") === "outcomeUnknown" ||
-        isUnsettledOutcomeKind(field(field(candidate, "outcome"), "kind")),
-    )
-  )
-    return "SUBMISSION_UNKNOWN";
-}
-
-export function errorCode(cause: unknown): string | undefined {
-  for (const candidate of [cause, field(cause, "error")]) {
-    const code = field(candidate, "code") ?? field(candidate, "clientCode");
-    if (typeof code === "string" && code) return code;
-  }
-  return receiptErrorCode(cause);
-}
-
 function registered(code: string | undefined): Entry | undefined {
   return code && Object.hasOwn(ERROR_CODES, code)
     ? (ERROR_CODES as Record<string, Entry>)[code]
@@ -202,21 +176,6 @@ export function rawText(cause: unknown) {
   const message = field(cause, "message") ?? field(field(cause, "error"), "message");
   if (typeof message === "string") return message;
   if (typeof cause === "string") return cause;
-}
-
-// 不尝试截取凭据值，带认证材料的整段内容都不可进入展示或剪贴板。
-export function safeDiagnostic(text: string) {
-  if (
-    /(?:bearer|basic)\s+\S+|(?:authorization|cookie|password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|session[-_ ]?id|signature|[?&]sig|credential|ticket|密码|令牌|密钥)["']?\s*[:=]\s*\S|[a-z]+:\/\/[^\s/]+@|\b(?:sk-|gh[pousr]_|xox[baprs]-|eyJ)[\w.-]{6,}|-----BEGIN [^\n]*PRIVATE KEY/i.test(
-      text,
-    ) ||
-    /\b(?:auth\.json|vault-sealed|vault-master\.lock|id_rsa|id_ed25519)\b|\.(?:pem|key|netrc)\b|[?&](?:key|auth)=/i.test(
-      text,
-    ) ||
-    /(?:AIza|AKIA)[\w-]+/.test(text)
-  )
-    return undefined;
-  return text;
 }
 
 export function technicalCode(text: string) {

@@ -7,7 +7,6 @@ await build({
   outdir: "dist/node",
   outExtension: { ".js": ".cjs" },
   bundle: true,
-  packages: "external",
   platform: "node",
   target: "node22",
   format: "cjs",

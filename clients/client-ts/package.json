@@ -8,6 +8,7 @@
     "test": "node --test \"src/**/*.test.ts\""
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./transport": "./src/host-errors/transport.ts"
   }
 }

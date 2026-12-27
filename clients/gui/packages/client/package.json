@@ -22,6 +22,7 @@
     "./host-uuid": "./src/host-uuid.ts"
   },
   "devDependencies": {
+    "@areal/client-ts": "workspace:*",
     "@types/node": "24.10.1",
     "esbuild": "0.25.12"
   }

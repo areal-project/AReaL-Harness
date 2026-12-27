@@ -21,6 +21,20 @@ const { HostClient, readHostBootstrap, beginSessionLoad, sessionLoadTiming } = a
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`
 );
 
+test("a local refusal and a lost Host write have distinct dispatch evidence", async (t) => {
+  const client = new NativeHostClient();
+  await assert.rejects(client.request("host.stop", {}), { notDispatched: true });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let writes = 0;
+  client.socket = { write: () => writes++, destroy() {} };
+  const pending = client.request("host.stop", { requestId: "original" });
+  const read = client.request("host.operation", { requestId: "original" });
+  t.mock.timers.tick(30000);
+  await assert.rejects(pending, { transportCode: "HOST_REQUEST_TIMEOUT", submissionUnknown: true });
+  await assert.rejects(read, (e) => !("submissionUnknown" in e) && !("notDispatched" in e));
+  assert.equal(writes, 2);
+});
+
 test("native desktop negotiated frames accept fragmented history while ordinary Host frames stay bounded", () => {
   const result = "x".repeat(1024 * 1024 + 256);
   const bytes = Buffer.from(JSON.stringify({ version: 1, id: "large", result }) + "\n");

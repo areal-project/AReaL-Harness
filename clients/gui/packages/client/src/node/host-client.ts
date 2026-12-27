@@ -1,3 +1,4 @@
+import * as rpc from "@areal/client-ts/transport";
 import { randomUUID, createHash, createHmac } from "node:crypto";
 import type {
   LocalMethodMap,
@@ -237,7 +238,10 @@ export class HostClient {
   readonly maxFrame: number;
   pending = new Map<
     string,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error, code?: rpc.TransportCode) => void;
+    }
   >();
   socket?: import("node:net").Socket;
   bytes = Buffer.alloc(0);
@@ -318,7 +322,7 @@ export class HostClient {
     });
     socket.on("close", () => {
       if (this.socket === socket)
-        this.fail(new Error("Host connection closed; mutation outcome may be unknown"));
+        this.failTransport("HOST_CONNECTION_CLOSED", "Host connection closed");
     });
     if (connection.closed) throw new Error("Host client closed");
     const hello = await this.request("hello", {
@@ -469,14 +473,17 @@ export class HostClient {
       }
     }
   }
-  fail(error: Error) {
+  failTransport(code: rpc.TransportCode, message: string) {
+    this.fail(new Error(message + "; mutation outcome may be unknown"), code);
+  }
+  fail(error: Error, code?: rpc.TransportCode) {
     this.#intentKey = "";
     this.#gatewaySubscription = null;
     const closed = this.shellClosed;
     this.shellEvent = null;
     this.shellClosed = null;
     closed?.();
-    for (const request of this.pending.values()) request.reject(error);
+    for (const request of this.pending.values()) request.reject(error, code);
     this.pending.clear();
     this.socket?.destroy();
   }
@@ -485,16 +492,20 @@ export class HostClient {
     params: unknown,
   ): Promise<LocalMethodMap[M]["result"]> {
     const socket = this.socket;
-    if (!socket || socket.destroyed) return Promise.reject(new Error("Host is disconnected"));
+    if (!socket || socket.destroyed)
+      return Promise.reject(
+        rpc.transportError("HOST_CONNECTION_CLOSED", "Host is disconnected", "beforeSend"),
+      );
+    const phase = rpc.sentPhase(method, params);
     const id = randomUUID();
     const bytes = Buffer.from(JSON.stringify({ version: 1, id, method, params }) + "\n");
     if (bytes.length > this.maxFrame)
-      return Promise.reject(new Error("Host request exceeds 1 MiB"));
+      return Promise.reject(rpc.preDispatchError("Host request exceeds 1 MiB"));
     return new Promise((resolve, reject) => {
       // Cloud 沙箱冷启动或休眠唤醒可能超过 30 秒，避免过早断开 Host 控制连接。
       const timeoutMs = method === "cloud.session" ? 150000 : 30000;
       const timeout = setTimeout(
-        () => this.fail(new Error("Host request timed out; mutation outcome may be unknown")),
+        () => this.failTransport("HOST_REQUEST_TIMEOUT", "Host request timed out"),
         timeoutMs,
       );
       this.pending.set(id, {
@@ -513,9 +524,9 @@ export class HostClient {
           }
           resolve(value as LocalMethodMap[M]["result"]);
         },
-        reject: (error) => {
+        reject: (error, code) => {
           clearTimeout(timeout);
-          reject(error);
+          reject(code ? rpc.transportError(code, error.message, phase) : error);
         },
       });
       socket.write(bytes, (error) => {
@@ -650,7 +661,7 @@ export class HostClient {
   }
   close() {
     this.#connection.closed = true;
-    this.fail(new Error("Host client disconnected; mutation outcome may be unknown"));
+    this.failTransport("HOST_CONNECTION_CLOSED", "Host client disconnected");
     this.socket = undefined;
     this.bytes = Buffer.alloc(0);
   }
