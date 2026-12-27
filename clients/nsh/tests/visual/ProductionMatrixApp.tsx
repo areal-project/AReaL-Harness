@@ -88,7 +88,7 @@ function createMemoryStorage() {
   };
 }
 
-function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
+export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
   const isDiagnostic = scenario === "side-diagnostic";
   const baseAuthority = {
     hostId: "prod-visual-host",

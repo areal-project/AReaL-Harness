@@ -1,5 +1,8 @@
 import { statusText, tr } from "../shared/i18n";
-import { Text, View, colorScheme, effect, signal } from "nsh";
+import { Overlay, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
+import { Toast, ToastStack } from "nsh/base";
+import { createWindowToastRouter, type Notice, type NoticeWindow } from "./windowToastRouter";
+import { SurfaceButton } from "./SurfacePrimitives";
 import {
   Command,
   CommandDialog,
@@ -70,9 +73,45 @@ export function Palette(props: {
     </CommandDialog>
   );
 }
-const notice = signal<{ message: string | (() => string) } | null>(null);
+const router = createWindowToastRouter();
+export const notify = router.notify;
 
-export function Notices(props?: { topOffset?: number }) {
+function noticeText({ message }: Notice) {
+  return typeof message === "string" ? statusText(message) : message();
+}
+
+export function Notices(props?: { topOffset?: number; windowId?: NoticeWindow }) {
+  const id = props?.windowId ?? "main";
+  const notice = signal<Notice | null>(null);
+  cleanup(router.register(id, next => notice.set(next)));
+  // Longbridge 只绘制全局首个 Toaster，设置窗需在本窗根节点挂载独立的原生 Toast。
+  if (id === "native-settings") {
+    const dismiss = () => notice.set(null);
+    effect(() => {
+      if (!notice()) return;
+      const timer = setTimeout(dismiss, 5000);
+      cleanup(() => clearTimeout(timer));
+    });
+    return () => {
+      const current = notice();
+      if (!current) return null;
+      const text = noticeText(current);
+      return (
+        <Overlay style={{ top: 52, right: tokens.spacing.lg }}>
+          <ToastStack placement="topRight" style={{ width: 356 }} onCancel={dismiss}>
+            <Toast testID="settings.notice" accessibilityLabel={text} transitionStatus="present"
+              onDismissRequest={dismiss} style={{ ...floatingMaterialStyle(colorScheme()),
+                borderRadius: tokens.radius.sm, padding: tokens.spacing.md, flexDirection: "row",
+                alignItems: "center", gap: tokens.spacing.sm }}>
+              <Text style={{ flex: 1, color: surfacePalette(colorScheme()).text }}>{text}</Text>
+              <SurfaceButton testID="settings.notice.close" label={tr("Close")} variant="ghost"
+                compact onPress={dismiss} />
+            </Toast>
+          </ToastStack>
+        </Overlay>
+      );
+    };
+  }
   const clear = ({ id }: { id: string }) => {
     if (id === "workbench") notice.set(null);
   };
@@ -83,8 +122,7 @@ export function Notices(props?: { topOffset?: number }) {
   effect(() => {
     const current = notice();
     if (!current) return;
-    const text =
-      typeof current.message === "string" ? statusText(current.message) : current.message();
+    const text = noticeText(current);
     // 同一 id 原位更新，关闭或超时后切换语言不会重放旧消息。
     void toast(text, {
       id: "workbench",
@@ -107,9 +145,6 @@ export function Notices(props?: { topOffset?: number }) {
       />
     </ThemeScope>
   );
-}
-export function notify(message: string | (() => string)) {
-  notice.set({ message });
 }
 
 type RowAction = { label: string; disabled?: boolean; onSelect: () => void };

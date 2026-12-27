@@ -73,6 +73,8 @@ import { CloudPage, TrajectoryPage } from "./pages/CloudAndTrajectoryPages";
 import { LabsPage, MobilePage } from "./pages/MobileAndLabsPages";
 import { DiagnosticsPage, SnapShotsPage } from "./pages/DiagnosticsAndSnapshotsPages";
 
+import { Notices } from "../../ui-kit/Workbench";
+
 export const NATIVE_SETTINGS_WINDOW_ID = "native-settings";
 
 /** 设置窗口顶部原生标题栏安全高度（pt），保证侧栏搜索框与右侧页头永不被交通灯或顶栏裁切。 */
@@ -682,6 +684,7 @@ export function NativeSettingsWindow(props: NativeSettingsWindowProps) {
         onEscape={props.onClose}
         onWindowBlur={subscribeWindowBlur}
       />
+      <Notices windowId={NATIVE_SETTINGS_WINDOW_ID} />
     </Window>
   );
 }
