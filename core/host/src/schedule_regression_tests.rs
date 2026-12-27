@@ -76,13 +76,13 @@ fn rejected_create_receipt_and_clock_isolation() -> Result<()> {
     let run = result["runId"].as_str().unwrap();
     let attempt = host
         .schedules
-        .store
+        .store()?
         .borrow_mut()
         .dispatch(run, now())?
         .unwrap();
     host.schedule_rpc("local","schedules.stop",&json!({"requestId":Uuid::new_v4(),"taskId":cancelling,"expectedRevision":2,"expectedRunId":run}))?;
     {
-        let mut s = host.schedules.store.borrow_mut();
+        let mut s = host.schedules.store()?.borrow_mut();
         assert_eq!(
             attempt_state(&s, &attempt)?,
             Some(("cancelling".into(), true))
@@ -204,7 +204,7 @@ async fn agent_schedule_preserves_provenance_and_model_without_binding() -> Resu
     )?;
     let run = result["result"]["runId"].as_str().unwrap();
     let attempt = {
-        let mut s = host.schedules.store.borrow_mut();
+        let mut s = host.schedules.store()?.borrow_mut();
         assert!(s.db.query_row("SELECT delivery_mode='new_thread' AND bound_thread_id IS NULL AND source_thread_id=? FROM scheduled_tasks WHERE task_id=?",params![source,id.as_str()],|r|r.get::<_,bool>(0))?);
         s.dispatch_to(run, now(), Some(("service", "g1")))?.unwrap()
     };
@@ -338,7 +338,7 @@ async fn stopped_project_cutover_and_blocked_recovery_keep_original_generation()
     let result = action(&host, "runNow", "daily", 1)?;
     let run = result["runId"].as_str().unwrap();
     host.schedules
-        .store
+        .store()?
         .borrow_mut()
         .dispatch_to(run, now(), Some((&service_id, &generation)))?
         .unwrap();
@@ -363,7 +363,7 @@ async fn stopped_project_cutover_and_blocked_recovery_keep_original_generation()
         &service_id,
         "successor"
     )?);
-    host.schedules.store.replace(restarted);
+    host.schedules.store()?.replace(restarted);
     host.schedules.suppress("project", true)?;
     let lock = storage::open_private(&r.data_dir.join("service.lock"), false)?;
     lock.try_lock_exclusive()?;
@@ -400,7 +400,7 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
     assert_eq!(tasks["tasks"][0]["taskId"], "good");
     assert_eq!(tasks["tasks"][0]["title"], "Daily review");
     assert_eq!(tasks["tasks"][0]["nextRunAt"], 1060);
-    let s = host.schedules.store.borrow();
+    let s = host.schedules.store()?.borrow();
     assert_eq!(
         s.db.query_row(
             "SELECT last_decided_through_s FROM schedule_watermarks WHERE task_id='good'",
@@ -474,15 +474,16 @@ async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> 
         let run = manual["runId"].as_str().unwrap();
         let attempt = host
             .schedules
-            .store
+            .store()?
             .borrow_mut()
             .dispatch_to(run, now(), Some((&old, "old-generation")))?
             .unwrap();
         if held {
-            host.schedules
-                .store
-                .borrow_mut()
-                .observe(&attempt, Observation::ThreadBusy, now())?;
+            host.schedules.store()?.borrow_mut().observe(
+                &attempt,
+                Observation::ThreadBusy,
+                now(),
+            )?;
         } else {
             host.schedule_rpc("local","schedules.stop",&json!({"requestId":Uuid::new_v4(),"taskId":id,"expectedRunId":run,"expectedRevision":2}))?;
         }
@@ -509,7 +510,7 @@ async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> 
     );
     core.shutdown().await;
     drop(core);
-    let cancel: String = host.schedules.store.borrow().db.query_row(
+    let cancel: String = host.schedules.store()?.borrow().db.query_row(
         "SELECT cancel_request_id FROM active_runs WHERE run_id=?",
         [&lost.run],
         |row| row.get(0),
@@ -544,7 +545,7 @@ async fn relocated_schedule_preserves_completed_import_and_frozen_attempts() -> 
         host.refresh_schedule_registrations()?;
         host.import_schedules(std::slice::from_ref(&new))?;
         assert!(!host.schedules.import_blocked("project"));
-        let mut s = host.schedules.store.borrow_mut();
+        let mut s = host.schedules.store()?.borrow_mut();
         assert_eq!(
             s.db.query_row("SELECT count(*) FROM scheduled_tasks", [], |row| row
                 .get::<_, i64>(0))?,

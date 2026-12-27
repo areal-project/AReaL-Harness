@@ -201,7 +201,7 @@ impl AuthEpochFence {
 #[derive(Clone)]
 pub(crate) struct BotGatewayService {
     store: GatewayConfigStore,
-    http: GatewayHttpClient,
+    http: Option<GatewayHttpClient>,
     stream: GatewayStreamController,
     events: broadcast::Sender<Value>,
     session_epoch: Arc<AtomicU64>,
@@ -212,7 +212,7 @@ pub(crate) struct BotGatewayService {
 
 impl BotGatewayService {
     pub(crate) fn load(store: GatewayConfigStore) -> Result<Self> {
-        let http = GatewayHttpClient::new()?;
+        let http = GatewayHttpClient::new().ok();
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let stream = GatewayStreamController::new(events.clone());
         let service = Self {
@@ -229,6 +229,11 @@ impl BotGatewayService {
         Ok(service)
     }
 
+    fn http(&self) -> Result<&GatewayHttpClient> {
+        self.http
+            .as_ref()
+            .ok_or_else(|| super::error("botsUnavailable", "Bot HTTP client unavailable"))
+    }
     fn begin_command(&self) -> InFlightCommandGuard {
         self.in_flight_commands.fetch_add(1, Ordering::AcqRel);
         InFlightCommandGuard(self.in_flight_commands.clone())
@@ -255,6 +260,7 @@ impl BotGatewayService {
     pub(crate) fn active_session_with_owner(
         &self,
     ) -> Result<Option<(String, String, String, u64)>> {
+        self.http()?;
         let _guard = self.state_lock.lock().unwrap();
         let resolved = self.store.resolve()?;
         let epoch = self.current_epoch();
@@ -294,6 +300,7 @@ impl BotGatewayService {
 
     /// Returns `(effective_gateway_url, source, signed_in)` for hosted Relay discovery and registry.
     pub(crate) fn relay_gateway_info(&self) -> Result<(Option<String>, &'static str, bool)> {
+        self.http()?;
         let resolved = self.store.resolve()?;
         let signed_in = resolved.gateway_url.is_some() && resolved.session_token.is_some();
         Ok((resolved.gateway_url, resolved.gateway_url_source, signed_in))
@@ -308,6 +315,9 @@ impl BotGatewayService {
     }
 
     fn ensure_stream_synced(&self) {
+        if self.http.is_none() {
+            return;
+        }
         let Ok(resolved) = self.store.resolve() else {
             return;
         };
@@ -461,7 +471,7 @@ impl BotGatewayService {
             None => None,
         };
         Ok(self
-            .http
+            .http()?
             .probe(&effective_url, effective_token.as_deref())
             .await)
     }
@@ -568,7 +578,7 @@ impl BotGatewayService {
         };
 
         // 请求头构造可能因凭据含换行而失败；在真正开始发送前，同一命令仍可安全重试。
-        let built = self.http.build_request(
+        let built = self.http()?.build_request(
             Method::POST,
             &base_url,
             path,
@@ -580,7 +590,7 @@ impl BotGatewayService {
         if let Some(flag) = dispatched {
             flag.store(true, Ordering::Release);
         }
-        let resp = match self.http.execute(built).await {
+        let resp = match self.http()?.execute(built).await {
             Ok(resp) => resp,
             Err(err) => return Ok(unknown_transport_receipt(err.0, None)),
         };
@@ -698,7 +708,7 @@ impl BotGatewayService {
 
         if let (Some(url), Some(tok)) = (base_url, old_session) {
             let _ = self
-                .http
+                .http()?
                 .request(
                     Method::POST,
                     &url,
@@ -742,7 +752,7 @@ impl BotGatewayService {
             }));
         }
         match self
-            .http
+            .http()?
             .request(
                 Method::GET,
                 &base_url,
@@ -837,7 +847,7 @@ impl BotGatewayService {
                 "body": Value::Null,
             }));
         };
-        let built = self.http.build_request(
+        let built = self.http()?.build_request(
             method.clone(),
             &base_url,
             &path,
@@ -849,7 +859,7 @@ impl BotGatewayService {
         if let Some(flag) = dispatched {
             flag.store(true, Ordering::Release);
         }
-        match self.http.execute(built).await {
+        match self.http()?.execute(built).await {
             Ok(resp) => {
                 if resp.status == 401 && resp.code.as_deref() == Some("unauthorized") {
                     self.handle_session_expired(req_epoch);
@@ -1048,6 +1058,9 @@ pub(crate) struct Bots {
 }
 
 impl Bots {
+    pub(super) fn unavailable(&self) -> bool {
+        self.service.http.is_none()
+    }
     #[cfg(test)]
     pub(crate) fn hold_command(&self) -> impl Drop + use<> {
         self.service.begin_command()
@@ -1092,6 +1105,7 @@ impl Bots {
 
 /// Host 网关入口（Loopback / Web / GUI）：读直接返回，写按 `commandId` 幂等受理并返回标准回执信封；远端传输中断时透出未知态。
 pub(super) async fn gateway(host: &Host, method: &str, request: &Value) -> Result<Value> {
+    host.bots.service.http()?;
     let params = &request["params"];
     if method == "bots.read" {
         ensure!(request.get("commandId").is_none(), "INVALID_PARAMS");
@@ -1113,6 +1127,7 @@ pub(super) async fn gateway(host: &Host, method: &str, request: &Value) -> Resul
 }
 
 pub(super) async fn request(host: &Host, method: &str, params: &Value) -> Result<Value> {
+    host.bots.service.http()?;
     dispatch(&host.bots.service, method, params).await
 }
 

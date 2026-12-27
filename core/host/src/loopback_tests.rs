@@ -1,6 +1,8 @@
 use super::*;
 #[path = "alias_isolation_tests.rs"]
 mod alias_isolation_tests;
+#[path = "domain_isolation_tests.rs"]
+mod domain_isolation_tests;
 #[path = "scoped_surface_tests.rs"]
 mod scoped_surface_tests;
 #[path = "stop_relaunch_tests.rs"]
@@ -2974,6 +2976,8 @@ async fn serve_browser_core(stream: TcpStream, tools: bool, workspace: PathBuf) 
             "thread/read" if tools => {
                 json!({"thread":{"id":req["params"]["threadId"],"sessionId":"session","cwd":workspace}})
             }
+            "areal/task/host/ready" if tools => json!({}),
+            "areal/side/start" if tools => json!({"turn":{"id":"side-turn"}}),
             "areal/turn/start" | "areal/turn/submit" if tools => {
                 if req["params"]["requestId"] == "reject" {
                     let error = json!({"code":-32009,"data":{"outcome":{"kind":"rejected"}}});

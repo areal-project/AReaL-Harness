@@ -72,7 +72,7 @@ fn test_activation_ignores_ambient_profiles() -> Result<()> {
         );
         let lock = storage::open_private(&f.home.join("host.lock"), true)?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
-        activate(&f.home, &lock)?;
+        activate(&f.home, &lock, false)?;
         let done: Value = storage::read(&f.home.join(DONE))?;
         assert_eq!(done["source"]["root"], json!(f.root));
         // 过渡：到 0.2.0 删。隔离目录不得出现在 V1 迁移回执中。
@@ -513,7 +513,7 @@ fn crash_resume() -> Result<()> {
             assert!(manifest::load(&f.home).is_err());
             assert!(manifest::recover(&f.home).is_err());
             check_inventory(&f.home)?;
-            activate(&f.home, &lock)?;
+            activate(&f.home, &lock, false)?;
         }
         f.verify().with_context(|| format!("resume {point}"))?;
         if tracked {
@@ -1094,7 +1094,7 @@ fn startup_ignores_three_dead_imports() -> Result<()> {
     }
     let lock = storage::open_private(&f.home.join("host.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
-    activate(&f.home, &lock)?;
+    activate(&f.home, &lock, false)?;
     let done: Value = storage::read(&f.home.join(DONE))?;
     assert_eq!(done["source"]["root"], json!(f.root));
     let ghosts = done["skippedImportIds"].as_array().unwrap();
@@ -1174,14 +1174,14 @@ fn startup_repairs_corrupt_schedules_before_first_cutover() -> Result<()> {
     let lock = storage::open_private(&f.home.join("host.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
     let contender = storage::open_private(&f.home.join("host.lock"), false)?;
-    assert!(activate(&f.home, &contender).is_err());
+    assert!(activate(&f.home, &contender, true).is_err());
     assert_eq!(storage::read::<Value>(&db)?, json!("bad"));
     let lease = storage::open_private(&f.r.data_dir.join("owner.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lease)?;
-    assert!(activate(&f.home, &lock).is_err());
+    assert!(activate(&f.home, &lock, true).is_err());
     assert_eq!(storage::read::<Value>(&db)?, json!("bad"));
     drop(lease);
-    activate(&f.home, &lock)?;
+    activate(&f.home, &lock, true)?;
     let db = Connection::open(db)?;
     let metadata: String = db.query_row(
         "SELECT value FROM meta WHERE key='schedulesRecovery'",
@@ -1210,7 +1210,7 @@ fn startup_repairs_valid_header_corruption_before_planning() -> Result<()> {
     fs::write(&db, &corrupt)?;
     let lock = storage::open_private(&f.home.join("host.lock"), true)?;
     fs2::FileExt::try_lock_exclusive(&lock)?;
-    activate(&f.home, &lock)?;
+    activate(&f.home, &lock, true)?;
     let metadata: String = Connection::open(&db)?.query_row(
         "SELECT value FROM meta WHERE key='schedulesRecovery'",
         [],

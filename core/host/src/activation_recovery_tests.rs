@@ -265,7 +265,8 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
             "schedule" => {
                 // 模拟首次启动前只有旧停调文件。
                 host.schedules
-                    .store
+                    .store()
+                    .unwrap()
                     .borrow()
                     .db
                     .execute("DELETE FROM meta WHERE key='controls'", [])

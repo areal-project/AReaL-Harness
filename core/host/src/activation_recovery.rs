@@ -199,6 +199,7 @@ impl Host {
             || r["hostId"] != self.identity.host_id
             || r["generation"] == self.identity.generation
             || !ReceiptState::is(r, ReceiptState::AdmissionUnknown)
+            || self.schedules.store().is_err()
             || self.schedules.pending_request(project, id)
             || r.as_object().is_none_or(|fields| {
                 fields.keys().any(|key| {

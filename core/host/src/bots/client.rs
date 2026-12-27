@@ -59,8 +59,17 @@ impl GatewayHttpClient {
     pub(crate) fn new() -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .build()?;
+            .connect_timeout(Duration::from_secs(10));
+        #[cfg(test)]
+        let client = if crate::server::INVALID_BOT_HTTP
+            .try_with(|v| *v)
+            .unwrap_or(false)
+        {
+            client.user_agent("invalid\nheader")
+        } else {
+            client
+        };
+        let client = client.build()?;
         Ok(Self { client })
     }
 

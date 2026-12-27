@@ -110,7 +110,7 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     if !activity.complete || !activity.projects.iter().all(crate::activity::idle_allowed) {
         return Ok("activityUnknownOrBusy");
     }
-    let (seq, demand) = host.schedules.store.borrow().demand()?;
+    let (seq, demand) = host.schedules.demand()?;
     if demand {
         return Ok("enabledSchedule");
     }
@@ -120,7 +120,7 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
     storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
     host.inventory()?;
-    if seq != host.schedules.store.borrow().demand()?.0
+    if seq != host.schedules.demand()?.0
         || epoch != *host.changes.borrow()
         || host.has_external_clients()
         || host.stop_admission.release.borrow().as_ref() != Some(&request_id)
@@ -501,24 +501,26 @@ mod tests {
         Rc::get_mut(&mut host).unwrap().stop_admission.managed = false;
         // 调度需求由 Host 库给出。读不到序号时不能把未知需求当作空库。
         host.schedules
-            .store
+            .store()
+            .unwrap()
             .borrow()
             .db
             .execute_batch("SAVEPOINT unreadable_demand; DELETE FROM meta WHERE key='global_seq';")
             .unwrap();
-        assert!(host.schedules.store.borrow().demand().is_err());
+        assert!(host.schedules.store().unwrap().borrow().demand().is_err());
         assert_eq!(
             try_release(&host).await.unwrap(),
             "backgroundConnectionOrService"
         );
         assert!(host.stop.borrow().is_none());
         host.schedules
-            .store
+            .store()
+            .unwrap()
             .borrow()
             .db
             .execute_batch("ROLLBACK TO unreadable_demand; RELEASE unreadable_demand;")
             .unwrap();
-        assert!(!host.schedules.store.borrow().demand().unwrap().1);
+        assert!(!host.schedules.store().unwrap().borrow().demand().unwrap().1);
         host.slots.borrow_mut().clear();
         for withdraw in [true, false] {
             host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();

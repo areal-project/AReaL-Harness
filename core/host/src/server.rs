@@ -681,6 +681,8 @@ pub(crate) fn prepare_stop_pointer(
 
 #[cfg(test)]
 tokio::task_local! {
+    static PUBLISHED: tokio::sync::mpsc::UnboundedSender<Rc<Host>>;
+    static INVALID_BOT_HTTP: bool;
     pub(crate) static BEFORE_CUTOVER: Rc<Notify>;
 }
 
@@ -724,7 +726,7 @@ async fn run_local_mode_inner(
     {
         std::future::pending::<()>().await;
     }
-    healed_this_boot.schedules = crate::workbench_cutover::activate(&home, &lock)?;
+    healed_this_boot.schedules = crate::workbench_cutover::activate(&home, &lock, false)?;
     let quarantined = crate::workbench_cutover::quarantined(&home)?;
     let controlled = transition.is_some();
     if !controlled {
@@ -864,14 +866,7 @@ async fn run_local_mode_inner(
     };
     let (changes, _) = watch::channel(0);
     let host = Rc::new(Host {
-        schedules: match schedules::Schedules::load(&home) {
-            Err(error) if crate::schedule_store::ScheduleStore::corrupt(&error) => {
-                lifecycle_v2::offline::recover_schedules(&home, &lock)?;
-                healed_this_boot.schedules = true;
-                schedules::Schedules::load(&home)?
-            }
-            result => result?,
-        },
+        schedules: schedules::Schedules::after_cutover(&home)?,
         bots: bots::Bots::load(&home)?,
         home,
         bin: options.bin_dir.canonicalize()?,
@@ -959,6 +954,7 @@ async fn run_local_mode_inner(
         }
     }
     let registrations = host.registrations();
+    healed_this_boot.schedules |= host.schedules.store().is_err();
     host.import_schedules(&registrations)?;
     host.isolate_deleted()?;
     plugins::import(&host, &registrations);
@@ -994,6 +990,12 @@ async fn run_local_mode_inner(
                 continue;
             }
         };
+        if host.schedules.store().is_err()
+            && (record.evidence["schedulingIntentPending"] == true
+                || record.evidence["origin"] == "schedule")
+        {
+            continue;
+        }
         if record.evidence["schedulingIntentPending"] == true {
             host.apply_scheduling_intent(
                 record.receipt["requestId"]
@@ -1073,6 +1075,8 @@ async fn run_local_mode_inner(
             true,
         );
     }
+    #[cfg(test)]
+    let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());
     let gateway = gateway_owner::run(host.clone());
@@ -2128,6 +2132,7 @@ impl Host {
             || (method == "project.ensure"
                 && serde_json::to_value(params)?["resumeScheduling"] == true)
         {
+            self.schedules.store()?;
             json!({"schedulingIntentPending":true,"scheduleActivationSuppressed":method=="project.stop"})
         } else {
             Value::Null

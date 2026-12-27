@@ -704,7 +704,7 @@ pub(super) fn require_core_task(host: &Host, project: &str, params: &Value) -> R
         return Ok(());
     };
     // 过渡：到 0.2.0 删，旧 ID 仅用于阻止迁移前的迟到控制请求。
-    let scheduled=host.schedules.store.borrow().db.query_row(
+    let scheduled=host.schedules.store()?.borrow().db.query_row(
       "SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE logical_project_id=?1 AND
        (task_id=?2 OR task_id IN (SELECT new_id FROM migration_id_map WHERE kind='task' AND legacy_id=?2)))",
       [project,id],|row|row.get::<_,bool>(0))?;
