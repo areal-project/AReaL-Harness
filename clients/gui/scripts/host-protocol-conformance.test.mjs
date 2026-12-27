@@ -13,6 +13,7 @@ import { relayFixture } from "./remote-relay-fixture.mjs";
 import { runWithIsolatedCA, until } from "./remote-native-push-fixture.mjs";
 import { createIdentity, identityId, secureChannel } from "../packages/remote/src/channel.mjs";
 import { createRemoteWire } from "../packages/remote/src/wire.mjs";
+import { assertLiveConformance } from "./host-protocol-conformance-manifest.mts";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const Ajv2020 = createRequire(import.meta.url)("ajv/dist/2020.js").default;
@@ -332,6 +333,7 @@ if (!process.env.RC12_TLS_HOME) {
     await runWithIsolatedCA(import.meta.filename);
   });
 } else {
+  const executedScenarios = new Set();
   test("archive imports are journaled only on writable native connections", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
     const { projectId } = await nativeCoreProject(t, fixture);
@@ -484,6 +486,7 @@ if (!process.env.RC12_TLS_HOME) {
         assert.ok((await stat(directory)).mode & 0o200, directory);
       }
     });
+    executedScenarios.add("archive-import-journal-and-recovery");
   });
 
   test("project skill writes and default selection conform on Unix and both native origins", async (t) => {
@@ -556,6 +559,7 @@ if (!process.env.RC12_TLS_HOME) {
       ]);
       assert.deepEqual(await readSelection(rpc), selected);
     }
+    executedScenarios.add("project-skills-write-and-selection");
   });
 
   test("writable window-bound loopback hello matches the schema for both native origins", async (t) => {
@@ -593,6 +597,7 @@ if (!process.env.RC12_TLS_HOME) {
       });
       assert.equal(settled.cleanupConfirmed, true);
     }
+    executedScenarios.add("window-bound-loopback-hello-and-settle");
   });
 
   test("actual local Host hello, status, status notification and strict envelope match the schema", async (t) => {
@@ -695,6 +700,7 @@ if (!process.env.RC12_TLS_HOME) {
       undefined,
       "actual Host closes an invalid envelope connection",
     );
+    executedScenarios.add("local-status-and-loopback-shell-subscription");
   });
 
   test(
@@ -929,6 +935,11 @@ if (!process.env.RC12_TLS_HOME) {
         const result = await native.core.call("thread/read", { threadId, includeTurns: true });
         return result.thread.turns.length === 2 && result.thread.turns[1].status === "completed";
       }, "shared canonical submission reaches Core and completes");
+      executedScenarios.add("remote-relay-utf8-send-and-paged-body");
     },
   );
+
+  test("diff-mapped conformance manifest covers schema-changed methods", () => {
+    assertLiveConformance(schema, executedScenarios);
+  });
 }

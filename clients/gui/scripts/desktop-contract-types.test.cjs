@@ -2,20 +2,21 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { resolve, join } = require("node:path");
-const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
+const { lstatSync, mkdtempSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { execFileSync, spawnSync } = require("node:child_process");
 // 暂存快照只有源码和已安装的依赖，在快照中构建本次待验证的解码器。
 const { createRequire } = require("node:module");
 const gui = resolve(__dirname, "..");
 const workbenchRequire = createRequire(join(gui, "packages/workbench/package.json"));
-execFileSync(
-  process.execPath,
-  [join(gui, "node_modules/vite-plus/bin/vp"), "run", "workbench-build"],
-  {
-    cwd: gui,
-  },
-);
+// pnpm v11 的 .pnpm-workspace-state-v1.json 记录绝对 patches 路径；暂存快照符号链接复用依赖时跳过路径漂移误报。
+const [cmd, args] = lstatSync(join(gui, "node_modules")).isSymbolicLink()
+  ? [
+      "pnpm",
+      ["--config.verify-deps-before-run=false", "--dir", "packages/workbench", "run", "build"],
+    ]
+  : [process.execPath, [join(gui, "node_modules/vite-plus/bin/vp"), "run", "workbench-build"]];
+execFileSync(cmd, args, { cwd: gui });
 const { commandDefinitions, validateCommandResponse } = workbenchRequire(
   "@areal/workbench/desktop-contract",
 );

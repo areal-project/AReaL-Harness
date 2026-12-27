@@ -1093,6 +1093,7 @@ export type WorkbenchWorktreeSettings = { "worktreeRoot": string; "branchPrefix"
 export type WorkbenchWorktreeValue = WorkbenchWorktreeOperation | WorkbenchWorktreeSettings | { "state": "missing"; } | { "projectId": string; "root": string; "threadId"?: string; "requestId"?: string; } | { "environments": Array<WorkbenchEnvironment>; "environmentRevision": number; } | { "settings": WorkbenchWorktreeSettings; "defaultRoot": string; "revision"?: number; "projects"?: Array<{ [key: string]: unknown; }>; "worktrees": Array<{ [key: string]: unknown; }>; "branches"?: Array<string>; "environments"?: Array<WorkbenchEnvironment>; "environmentRevision"?: number; } | { "requestId": string; "kind": "setup" | "cleanup" | "action"; "script": string; "status": "running" | "unknown" | "succeeded" | "failed" | "cancelled"; [key: string]: unknown; } | null;
 export type WorktreeDisplay = { "state": string; "directory": string; "checkoutRoot": string; "branch": string; "base": string; "sourceRoot": string; "requestId": string; "automatic": boolean; };
 // Private transport projections remain JSON values; their finite owning schemas and runtime Core decoders enforce the full contract.
+export type WorkbenchPrivateWorktreeProjectAddResult = JsonValue;
 
 export interface LocalMethodMap {
   "analytics.read": { request: NativeAnalyticsReadRequest; result: WorkbenchAnalyticsReadResult };

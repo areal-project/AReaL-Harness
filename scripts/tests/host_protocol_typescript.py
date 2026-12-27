@@ -30,9 +30,17 @@ class HostProtocolTypeScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copyfile(ROOT / GEN.OUTPUTS[1], root / "host-protocol.d.ts")
+            shutil.copyfile(ROOT / GEN.OUTPUTS[2], root / "client-host-protocol.ts")
             (
                 root / "consumer.ts"
             ).write_text("""import type { LocalHelloParams, RemoteProjectListResult, RemoteSessionControlParams, RemoteSessionCreateParams, RemoteSessionSendParams, WorkbenchManagedServerResult } from './host-protocol';
+import { remoteMethodLane, validateAdmissionReceipt, validateDesktopCommandReceipt, validateNativeMutationReceipt, type RemoteSessionCreateParams as ClientCreateParams } from './client-host-protocol';
+const _lane = remoteMethodLane('session.send');
+const _desktop = validateDesktopCommandReceipt({ requestId: 'a', accepted: true }, 'a', 'desktop.command');
+const _admission = validateAdmissionReceipt({ threadId: 't', requestId: 'a' }, { requestId: 'a', threadId: 't' });
+const _native = validateNativeMutationReceipt({ commandId: 'a', method: 'plugins.importArchive', submissionUnknown: false, admissionState: 'accepted' });
+// @ts-expect-error generated client-ts preserves mutual exclusion on RemoteSessionCreateParams.
+const _clientDupModel: ClientCreateParams = {model:null, firstMessage:{text:'hello', model:null}};
 type ServerResource = WorkbenchManagedServerResult['resources'][number];
 const preparing: ServerResource = {kind:'taskPreparation',state:'running',count:2,futureExtension:true};
 const named: ServerResource = {kind:'taskPreparation',state:'running',preparationId:'00000000-0000-4000-a000-000000000000',count:1};

@@ -238,6 +238,7 @@ script-test: integration-boundaries check-public-hygiene ## 无需产品二进�
 	node --test scripts/local-service-wait.test.mjs
 	node --test scripts/persisted-state-fixture.test.mjs
 	node --test clients/gui/scripts/smoke-deadline.test.mjs
+	node --test clients/gui/scripts/host-protocol-conformance-manifest.test.mjs
 	python3 -m unittest discover -s scripts/tests
 	python3 tests/perf/perf.py self-test
 
@@ -391,6 +392,9 @@ host-protocol-fast: ## 秒级检查 A0 协议生成物一致性与桌面契约�
 	diff -qr core/host/assets/builtin-skills clients/gui/packages/workbench/assets/builtin-skills
 	test -f core/host/assets/desktop-profile.json
 	python3 scripts/generate-host-protocol.py --check
+	python3 clients/gui/scripts/generate-management-contracts.py --check
+	python3 -m unittest scripts.tests.test_host_protocol_schema.HostProtocolSchemaTests.test_opacity_redaction_and_exclusions_negative_vectors
+	node --test clients/client-ts/src/host-protocol/receipts.test.ts
 	cd clients/gui && node scripts/desktop-contract-types.test.cjs
 
 host-protocol-static: ## 检查 A0 协议生成物、TS 类型与桌面 IPC 冻结反例（不重编 Rust，CI 复用 Rust 单测分片）

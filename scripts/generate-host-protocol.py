@@ -15,6 +15,7 @@ SCHEMA = Path("schemas/areal-host-protocol-v1.json")
 OUTPUTS = (
     Path("core/protocol/generated/host_protocol.rs"),
     Path("clients/gui/packages/client/generated/host-protocol.d.ts"),
+    Path("clients/client-ts/generated/host-protocol.ts"),
 )
 ANNOTATIONS = {
     "description",
@@ -488,6 +489,11 @@ class Emitter:
 
         for value in self.defs.values():
             collect(value)
+        for transport in ("local", "remote", "loopback"):
+            for entry in document["x-current"][transport]["methods"].values():
+                for kind in ("request", "result"):
+                    if entry[kind].startswith("#/$defs/WorkbenchPrivate"):
+                        self.private_aliases.add(entry[kind][8:])
         for name in self.private_aliases:
             self.defs[name] = {"x-opaque": True}
 
@@ -706,28 +712,47 @@ class Emitter:
             + "\n\n".join(rust[name] for name in sorted(rust))
             + "\n"
         )
-        ts = [
-            header,
-            "export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };",
-            "",
-        ]
-        ts += [f"export declare const {key}: {value};" for key, value in sorted(limits.items())]
-        ts += [
+        ts_types = [
             f"export type {name} = {self.ts_type(value)};"
             for name, value in sorted(document["$defs"].items())
             if not name.startswith("WorkbenchPrivate")
         ]
-        ts += [
+        ts_types += [
             "// Private transport projections remain JSON values; their finite owning schemas and runtime Core decoders enforce the full contract."
         ]
-        ts += [f"export type {name} = JsonValue;" for name in sorted(self.private_aliases)]
+        ts_types += [f"export type {name} = JsonValue;" for name in sorted(self.private_aliases)]
         for transport in ("local", "remote", "loopback"):
-            ts += ["", f"export interface {pascal(transport)}MethodMap {{"]
+            ts_types += ["", f"export interface {pascal(transport)}MethodMap {{"]
             for method, entry in sorted(document["x-current"][transport]["methods"].items()):
-                ts.append(
+                ts_types.append(
                     f"  {json.dumps(method)}: {{ request: {entry['request'][8:]}; result: {entry['result'][8:]} }};"
                 )
-            ts.append("}")
+            ts_types.append("}")
+        lane_entries = ",\n".join(
+            f"  {json.dumps(m)}: {json.dumps(e['x-lane'])}"
+            for m, e in sorted(document["x-current"]["remote"]["methods"].items())
+        )
+        json_type = "export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };"
+        ts = [
+            header,
+            json_type,
+            "",
+            *(f"export declare const {k}: {v};" for k, v in sorted(limits.items())),
+            *ts_types,
+        ]
+        client_ts = [
+            header,
+            json_type,
+            "",
+            f"export const HOST_PROTOCOL_SCHEMA_SHA256 = {json.dumps(digest)} as const;",
+            *(f"export const {k} = {v} as const;" for k, v in sorted(limits.items())),
+            'export type RemoteMethodLane = "control" | "query" | "mutation";',
+            f"export const REMOTE_METHOD_LANES = {{\n{lane_entries}\n}} as const satisfies Record<keyof RemoteMethodMap, RemoteMethodLane>;",
+            "export const remoteMethodLane = (m: string): RemoteMethodLane | undefined => Object.hasOwn(REMOTE_METHOD_LANES, m) ? REMOTE_METHOD_LANES[m as keyof RemoteMethodMap] : undefined;",
+            *ts_types,
+            "",
+            _CLIENT_TS_RECEIPT_HELPERS,
+        ]
         rust_output = subprocess.run(
             ["rustfmt", "--edition", "2024", "--emit", "stdout"],
             input=rust_output,
@@ -735,7 +760,68 @@ class Emitter:
             capture_output=True,
             check=True,
         ).stdout
-        return rust_output, "\n".join(ts) + "\n"
+        return rust_output, "\n".join(ts) + "\n", "\n".join(client_ts) + "\n"
+
+
+_CLIENT_TS_RECEIPT_HELPERS = """export interface HostReceiptError extends Error { code: "RECEIPT_RESULT_INVALID" | "ADMISSION_RESULT_INVALID"; submissionUnknown: true; outcome: { kind: "unconfirmed" }; recovery: { kind: "queryOriginal" }; commandId?: string; method?: string; }
+export interface VerifiedDesktopCommandReceipt<T = Record<string, unknown>> { commandId: string; method: string; admissionState: "accepted"; submissionUnknown: false; receipt: T; }
+export interface AdmissionReceipt extends Record<string, unknown> { thread?: Record<string, unknown> & { id: string }; turn?: (Record<string, unknown> & { id: string }) | null; threadId?: string; turnId?: string; requestId?: string; commandId?: string; queueItemId?: string | null; queueRevision?: number; configRevision?: number; accepted?: boolean; cleanupConfirmed?: boolean; }
+export interface TaskCreateSummary extends Record<string, unknown> { id: string; revision: number; objective: string; mode: string; paused: boolean; cancelled: boolean; runs: unknown[]; }
+const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isStr = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+const hasBody = (o: Record<string, unknown>, skip: string[] = []) => Object.keys(o).some((k) => k !== "requestId" && k !== "commandId" && !skip.includes(k));
+const failUnknown = (msg: string, code: HostReceiptError["code"], extra?: { commandId?: string; method?: string }): HostReceiptError => Object.assign(new Error(msg), { code, submissionUnknown: true as const, outcome: { kind: "unconfirmed" as const }, recovery: { kind: "queryOriginal" as const }, ...extra });
+
+// 保留 null/非字符串/冲突 ID，禁止静默忽略伪造或冲突的命令身份。
+export const declaredReceiptCommandIds = (raw: Record<string, unknown>, receipt?: Record<string, unknown>): unknown[] =>
+  [own(raw, "commandId"), own(raw, "requestId"), receipt ? own(receipt, "commandId") : undefined, receipt ? own(receipt, "requestId") : undefined].filter((v) => v !== undefined);
+// 校验 Core `summary(task)` 真实摘要：允许无回显 ID 的真实摘要，拒绝空壳回执。
+export const isTaskCreateSummary = (v: unknown): v is TaskCreateSummary =>
+  isRec(v) && isStr(own(v, "id")) && isInt(own(v, "revision")) && isStr(own(v, "objective")) && typeof own(v, "mode") === "string" && (own(v, "mode") as string).length > 0 && typeof own(v, "paused") === "boolean" && typeof own(v, "cancelled") === "boolean" && Array.isArray(own(v, "runs"));
+export function validateDesktopCommandReceipt<T = Record<string, unknown>>(raw: unknown, commandId: string, method: string, preparedParams?: Record<string, unknown>): VerifiedDesktopCommandReceipt<T> {
+  const fail = (m: string) => failUnknown(m, "RECEIPT_RESULT_INVALID", { commandId, method });
+  if (!isRec(raw) || own(raw, "submissionUnknown") === true || own(raw, "accepted") === false) throw fail("Desktop write outcome unknown.");
+  const rec = own(raw, "receipt");
+  if (rec !== undefined && !isRec(rec)) throw fail("Desktop write receipt is not an object.");
+  const ids = declaredReceiptCommandIds(raw, rec);
+  if (ids.some((v) => v !== commandId)) throw fail("Desktop write acknowledgement does not match commandId.");
+  const req = isRec(preparedParams) ? own(preparedParams, "request") : undefined;
+  if (isRec(preparedParams) && own(preparedParams, "command") === "manage" && isRec(req) && own(req, "operation") === "taskCreate") {
+    const c = rec ?? raw;
+    if (!isTaskCreateSummary(c)) throw fail("Desktop taskCreate response lacks valid task summary.");
+    return { commandId, method, admissionState: "accepted", submissionUnknown: false, receipt: c as T };
+  }
+  if (!ids.length || !(own(raw, "accepted") === true || (rec !== undefined && hasBody(rec)) || hasBody(raw, ["submissionUnknown", "receipt"]))) throw fail("Desktop write lacks authoritative receipt body.");
+  return { commandId, method, admissionState: "accepted", submissionUnknown: false, receipt: (rec ?? raw) as T };
+}
+export function validateAdmissionReceipt(v: unknown, expected?: { requestId?: string; threadId?: string }): AdmissionReceipt {
+  const fail = (m: string) => failUnknown(m, "ADMISSION_RESULT_INVALID", expected?.requestId !== undefined ? { commandId: expected.requestId } : undefined);
+  if (!isRec(v) || own(v, "submissionUnknown") === true || own(v, "accepted") === false) throw fail("Core admission outcome unconfirmed.");
+  const hasId = (x: unknown) => isRec(x) && typeof own(x, "id") === "string" && (own(x, "id") as string).length > 0;
+  for (const k of ["threadId", "turnId", "requestId", "commandId"]) if (own(v, k) !== undefined && typeof own(v, k) !== "string") throw fail(`Invalid ${k}.`);
+  const qid = own(v, "queueItemId"), thread = own(v, "thread"), turn = own(v, "turn");
+  if ((qid !== undefined && qid !== null && typeof qid !== "string") || (thread !== undefined && !hasId(thread)) || (turn !== undefined && turn !== null && !hasId(turn))) throw fail("Invalid admission field.");
+  for (const k of ["queueRevision", "configRevision"]) if (own(v, k) !== undefined && !isInt(own(v, k))) throw fail(`Invalid ${k}.`);
+  for (const k of ["accepted", "cleanupConfirmed"]) if (own(v, k) !== undefined && typeof own(v, k) !== "boolean") throw fail(`Invalid ${k}.`);
+  const tid = own(v, "threadId") as string | undefined, ntid = thread ? (own(thread as Record<string, unknown>, "id") as string) : undefined;
+  const rid = own(v, "requestId") as string | undefined, cid = own(v, "commandId") as string | undefined;
+  if ((tid !== undefined && ntid !== undefined && tid !== ntid) || (rid !== undefined && cid !== undefined && rid !== cid)) throw fail("Conflicting receipt IDs.");
+  if (expected?.requestId !== undefined && (rid !== expected.requestId || (cid !== undefined && cid !== expected.requestId))) throw fail("requestId mismatch.");
+  if (expected?.threadId !== undefined && (tid ?? ntid) !== expected.threadId) throw fail("threadId mismatch.");
+  if (!["threadId", "turnId", "thread", "turn", "queueItemId", "queueRevision", "configRevision", "accepted", "cleanupConfirmed"].some((k) => own(v, k) !== undefined)) throw fail("Admission receipt lacks substantive outcome fields.");
+  return v as AdmissionReceipt;
+}
+export function validateNativeMutationReceipt(v: unknown, expected?: { commandId?: string; method?: string }): NativeMutationReceipt {
+  const fail = (m: string) => failUnknown(m, "RECEIPT_RESULT_INVALID", expected);
+  if (!isRec(v)) throw fail("Native mutation receipt is not an object.");
+  const cid = own(v, "commandId"), method = own(v, "method"), rec = own(v, "receipt");
+  if (typeof cid !== "string" || !cid || typeof method !== "string" || !method || own(v, "submissionUnknown") !== false || own(v, "admissionState") !== "accepted") throw fail("Native mutation receipt incomplete.");
+  if ((expected?.commandId !== undefined && cid !== expected.commandId) || (expected?.method !== undefined && method !== expected.method)) throw fail("Native mutation receipt identity mismatch.");
+  if (rec !== undefined && (!isRec(rec) || declaredReceiptCommandIds(v, rec).some((id) => id !== cid) || !hasBody(rec))) throw fail("Native mutation receipt payload invalid or empty.");
+  return v as unknown as NativeMutationReceipt;
+}"""
 
 
 def generate(root=ROOT, check=False):

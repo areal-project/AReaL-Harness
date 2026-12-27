@@ -310,6 +310,52 @@ class HostProtocolSchemaTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     GEN.validate_schema(changed)
 
+    def test_opacity_redaction_and_exclusions_negative_vectors(self):
+        em = GEN.Emitter(self.schema)
+        rs, dts, cts = em.render(self.schema)
+        defs = self.schema["$defs"]
+        self.assertTrue(em.private_aliases)
+        for n in em.private_aliases:
+            self.assertIn(f"pub type {n} = serde_json::Value;", rs)
+            self.assertIn(f"export type {n} = JsonValue;", dts)
+            self.assertIn(f"export type {n} = JsonValue;", cts)
+            self.assertNotIn(f"pub struct {n} {{", rs)
+        for n in defs:
+            if n.startswith("WorkbenchPrivate") and n not in em.private_aliases:
+                self.assertNotIn(f"export type {n} =", cts)
+        leak = copy.deepcopy(self.schema)
+        leak["$defs"]["PublicLeak"] = {"$ref": "urn:areal:core-protocol:v1#/requests/thread~1read"}
+        with self.assertRaisesRegex(ValueError, "private-only"):
+            GEN.validate_schema(leak)
+        sens = [n for n, d in defs.items() if d.get("x-sensitive") and d.get("type") == "object"]
+        self.assertTrue(sens)
+        for n in sens:
+            if not n.startswith("WorkbenchPrivate"):
+                self.assertIn(f'formatter.write_str("{n}([REDACTED])")', rs)
+                pat = rf"#\[derive\([^]]*Debug[^]]*\)\]\s*(?:#\[[^\n]+\]\s*)*pub struct {n}\b"
+                self.assertNotRegex(rs, pat)
+        s = {"type": "string"}
+        b = {"type": "object", "properties": {"x": s}, "required": ["x"]}
+        cases = (
+            ({"a": s, "b": s}, {"required": ["a", "b"]}, ["a"]),
+            ({"a": s}, {"required": ["a", "a"]}, []),
+            (
+                {"a": s, "b": b},
+                {"required": ["a", "b"], "properties": {"b": {"required": ["x"]}}},
+                [],
+            ),
+        )
+        for props, excl, req in cases:
+            bad = copy.deepcopy(self.schema)
+            node = {"type": "object", "properties": props, "allOf": [{"not": excl}]}
+            if req:
+                node["required"] = req
+            bad["$defs"]["BadExclusion"] = node
+            with self.assertRaises(ValueError):
+                GEN.validate_schema(bad)
+        self.assertIn('"permissionPreset"?: never;', dts)
+        self.assertIn('"permissionPreset"?: never;', cts)
+
     def test_examples_and_boundary_semantics_with_standard_json_schema_validator(self):
         script = r"""
 const assert = require('node:assert/strict');
