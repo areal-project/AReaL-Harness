@@ -59,7 +59,24 @@ async function mount(theme = "light") {
     reads: { watch, readWatched: read },
   } as unknown as PlatformServices;
   let publish!: (thread: Data) => void;
+  let deliverReceipt!: () => void;
+  let layout!: ReturnType<typeof useWorkspacePanels>["view"];
   function Harness() {
+    const [outcomes, setOutcomes] = useState<Data>({});
+    deliverReceipt = () =>
+      setOutcomes({
+        older: {
+          accepted: true,
+          status: "completed",
+          sourceThreadId: "parent",
+          threadId: "child",
+          operation: {
+            method: "areal/side/create",
+            requestId: "older",
+            target: { kind: "thread", threadId: "child" },
+          },
+        },
+      });
     const [child, setChild] = useState<Data>();
     publish = setChild;
     const thread = { id: "parent", turns: [] };
@@ -68,7 +85,7 @@ async function mount(theme = "light") {
       id: projectId,
       root: "/workspace",
       pending: [],
-      outcomes: {},
+      outcomes,
       models: [{ ...model, available: true }],
       configurations: {
         parent: { model, revision: 1, options: { permissionPreset: "autoReview" } },
@@ -91,6 +108,7 @@ async function mount(theme = "light") {
       sideConnectionId: "conn",
     } as unknown as Snapshot;
     const panels = useWorkspacePanels();
+    layout = panels.view;
     useLayoutEffect(
       () => panels.commitOwner(projectId + ":parent", []),
       [panels.view.panel, panels.view.panelTabs],
@@ -207,6 +225,9 @@ async function mount(theme = "light") {
   await userEvent.click(input);
   return {
     key,
+    deliverReceipt: () => deliverReceipt(),
+    layout: () => layout,
+    tabs: () => Array.from(host.querySelectorAll<HTMLElement>('[data-side-pane-tab-id^="side:"]')),
     create,
     recover,
     read,
@@ -268,6 +289,7 @@ test.each(["light", "dark"])(
     expect(h.watch).toHaveBeenCalledWith(expect.objectContaining({ threadId: "child" }));
     if (theme === "dark") {
       await vi.waitFor(() => expect(h.pane()?.querySelector('[role="alert"]')).toBeTruthy());
+      expect(h.pane()?.querySelector('.side-chat-echo [role="status"]')).toBeNull();
       await h.shot("read-error");
       await userEvent.click(h.pane()!.querySelector<HTMLElement>('[role="alert"] button')!);
       await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(2));
@@ -360,4 +382,52 @@ test.each(["file", "quote", "empty"])("restores only an empty main draft (%s)", 
     expect(h.pane()?.innerText).toContain("Summarize the test plan");
   }
   expect(h.calls).toHaveLength(1);
+});
+
+test.each([
+  ["", "inspect"],
+  ["", "snapshot"],
+  ["New question", "snapshot"],
+  ["New question", "inspect"],
+])("keeps both tab identities reachable for conflict '%s' via %s", async (prompt, route) => {
+  const h = await mount();
+  await userEvent.keyboard("/side" + (prompt ? " " + prompt : "") + "{Enter}");
+  await vi.waitFor(() => expect(h.calls).toHaveLength(1));
+  const pending = "side:pending:" + h.calls[0].requestId;
+  h.create.resolve({ requestId: "older" });
+  await vi.waitFor(() => expect(h.find("side-inspect")).toBeTruthy());
+  expect(h.layout().panelTabs).toEqual([pending]);
+  h.live("Earlier question");
+  const blanks: number[] = [];
+  let raf = 0;
+  function sample() {
+    if (!h.pane()?.innerText.trim()) blanks.push(performance.now());
+    raf = requestAnimationFrame(sample);
+  }
+  sample();
+  onTestFinished(() => cancelAnimationFrame(raf));
+  if (route === "inspect") {
+    await userEvent.click(h.find("side-inspect"));
+    expect(h.calls[1]).toMatchObject({ operation: "recover", requestId: "older" });
+    h.recover.resolve({ confirmed: true, requestId: "older", threadId: "child" });
+  } else h.deliverReceipt();
+  const expected = prompt ? [pending, "side:child"] : ["side:child"];
+  await vi.waitFor(() => expect(h.layout().panelTabs).toEqual(expected));
+  expect(h.tabs().map((tab) => tab.dataset.sidePaneTabId)).toEqual(expected);
+  if (prompt && route === "snapshot") {
+    expect(h.layout().panel).toBe(pending);
+    expect(h.pane()?.innerText).toContain(prompt);
+    await userEvent.click(h.tabs()[1].querySelector<HTMLElement>('[role="tab"]')!);
+  }
+  await vi.waitFor(() => expect(h.pane()?.innerText).toContain("Earlier question"));
+  expect(h.layout().panel).toBe("side:child");
+  expect(h.pane()?.querySelectorAll(".user-bubble")).toHaveLength(1);
+  if (prompt) {
+    await userEvent.click(h.tabs()[0].querySelector<HTMLElement>('[role="tab"]')!);
+    await vi.waitFor(() => expect(h.find("side-restore")).toBeTruthy());
+    expect(h.pane()?.innerText).toContain(prompt);
+  }
+  await new Promise(requestAnimationFrame);
+  expect(blanks).toEqual([]);
+  expect(h.calls).toHaveLength(route === "inspect" ? 2 : 1);
 });

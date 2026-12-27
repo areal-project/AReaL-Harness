@@ -112,11 +112,13 @@ for (const state of [creating, unknown]) {
   test("close during " + state[0].status + " waits for the exact receipt and closes once", () => {
     const hidden = closeSlot(state, id);
     assert.equal(hidden.state[0].status, "closing");
+    assert.equal(hidden.state[0].unconfirmed, state === unknown);
     assert.deepEqual(hidden.effects, []);
     assert.equal(selectSidePaneView(hidden.state[0]).echo, "");
     assert.equal(closeSlot(hidden.state, id).state, hidden.state);
     const waiting = resolve(hidden.state, uncertain);
     assert.equal(waiting.state[0].status, "closing");
+    assert.equal(waiting.state[0].unconfirmed, true);
     assert.deepEqual(resolve(waiting.state, failure), { state: [], effects: [] });
     const accepted = resolve(waiting.state, success);
     assert.deepEqual(accepted, { state: [], effects: [close] });
@@ -205,3 +207,16 @@ for (const text of ["", " ", "new draft"]) {
     }
   }
 }
+
+test("empty conflict replaces the placeholder with only the earlier receipt", () => {
+  const attempt = beginSideSubmit([], { ...input, prompt: "" });
+  const conflict = resolve(attempt.state, { kind: "unknown", originalRequestId: "older" }).state;
+  const recovered = onCreateResolved(conflict, owner, "older", success);
+  assert.deepEqual(recovered.effects, []);
+  assert.equal(recovered.state.length, 1);
+  const [child] = recovered.state;
+  assert.equal(child.requestId, "older");
+  assert.equal(child.slotId, "child");
+  assert.equal(getWatchableChildId(child), "child");
+  assert.equal(child.prompt, "");
+});

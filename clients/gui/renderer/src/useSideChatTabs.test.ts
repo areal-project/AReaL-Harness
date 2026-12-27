@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type { Action, Data } from "./services.js";
+import { useWorkspacePanels } from "./state/useWorkspacePanels.js";
 import { useSideChatTabs } from "./useSideChatTabs.js";
 
 // 无 DOM 的 hook 调度器让回执推送与请求响应可以按指定顺序交错。
@@ -10,6 +11,7 @@ const hooks = vi.hoisted(() => ({
   effects: [] as (() => void)[],
 }));
 vi.mock("react", () => ({
+  useMemo: (factory: () => unknown) => factory(),
   useRef: (value: unknown) => {
     const index = hooks.cursor++;
     return (hooks.slots[index] ??= { current: value });
@@ -35,6 +37,7 @@ vi.mock("react", () => ({
     }
   },
 }));
+vi.mock("./terminal/terminalWorkspace.js", () => ({ isTerminalTab: () => false }));
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
 vi.mock("./Composer.js", () => ({ attachmentDrafts: new Map(), attachmentErrors: new Map() }));
 vi.mock("./composerDraftStorage.js", () => ({
@@ -56,10 +59,19 @@ const pending = {
 };
 const project = (): Data => ({ id: "project", pending: [pending], outcomes: {} });
 function RenderSideChatTabs(action: Action, projects: Data[], connection?: string) {
-  return useSideChatTabs(action, projects, connection);
+  const panels = useWorkspacePanels();
+  const side = useSideChatTabs(
+    action,
+    projects,
+    connection,
+    panels.replaceSideTab,
+    panels.surfaceSideTab,
+  );
+  panels.commitOwner("project:parent", []);
+  return { ...side, panels };
 }
 function render(action: Action, projects: Data[], connection?: string) {
-  let result: ReturnType<typeof useSideChatTabs>;
+  let result: ReturnType<typeof RenderSideChatTabs>;
   for (let turn = 0; turn < 10; turn++) {
     hooks.cursor = 0;
     hooks.dirty = false;
@@ -157,6 +169,8 @@ it("restores pending identity after remount and consumes a background receipt wi
   state = render(action, [settled]);
   expect(state.pendingCreation("project", "parent")).toBeUndefined();
   expect(state.tabs.map((tab) => tab.childId)).toEqual(["child"]);
+  expect(state.panels.view.panelTabs).toEqual(["side:child"]);
+  expect(state.panels.view.panel).toBe("");
   expect(action).toHaveBeenCalledTimes(1);
 });
 
@@ -313,6 +327,7 @@ it.each(["direct", "snapshot", "recover", "replaced"])(
     view.forget(submit.tab);
     view = render(action, projects, route === "replaced" ? "two" : "one");
     expect(view.tabs).toHaveLength(0);
+    expect(view.pendingCreation("project", "parent")).toBeUndefined();
     if (route === "recover") await view.recoverCreation("project", "parent");
     if (route === "snapshot") {
       view = render(
@@ -342,6 +357,7 @@ it.each(["direct", "snapshot", "recover", "replaced"])(
     }
     deliver({ threadId: "accepted" });
     await submit.completion;
+    render(action, projects, route === "replaced" ? "two" : "one");
     const closes = vi
       .mocked(action)
       .mock.calls.filter(([, params]) => "operation" in params && params.operation === "close");
@@ -364,6 +380,8 @@ it("retains a hidden close request until its own cleanup is confirmed", async ()
   await view.close(submission.tab);
   view.forget(submission.tab);
   await submission.completion;
+  render(action, [], "one");
+  await vi.waitFor(() => expect(view.cleanup("project", "parent")).toBeDefined());
   const slot = view.cleanup("project", "parent")!;
   expect(slot.closeRequestId).toBeTruthy();
   await view.inspectCleanup(slot);
@@ -374,4 +392,101 @@ it("retains a hidden close request until its own cleanup is confirmed", async ()
   });
   expect(view.cleanup("project", "parent")).toBeUndefined();
   expect(render(action, [], "one").tabs).toEqual([]);
+});
+
+function receipt(requestId: string, sourceThreadId: string, threadId: string) {
+  return {
+    accepted: true,
+    status: "completed",
+    sourceThreadId,
+    threadId,
+    operation: { ...operation, requestId, target: { kind: "thread", threadId } },
+  };
+}
+
+it.each(["", "new question", "dismissed"])(
+  "projects a conflict receipt onto the owning tab strip (%s)",
+  async (prompt) => {
+    const action = vi.fn(async () => ({ requestId: original })) as unknown as Action;
+    const projects = [{ id: "project", pending: [], outcomes: {} }];
+    let view = render(action, projects);
+    const attempt = view.begin("project", "parent", prompt);
+    if (!attempt.accepted) throw new Error("not admitted");
+    view.panels.revealSide(attempt.tab, false);
+    await attempt.completion;
+    view = render(action, projects);
+    if (prompt === "dismissed") {
+      await view.close(attempt.tab);
+      view.panels.removeSide(attempt.tab);
+      expect(view.pendingCreation("project", "parent")?.requestId).toBe(original);
+    }
+    const settled = [
+      { ...projects[0], outcomes: { [original]: receipt(original, "parent", "older") } },
+    ];
+    view = render(action, settled);
+    const retain = prompt === "new question";
+    const expected = retain ? [attempt.tab.id, "side:older"] : ["side:older"];
+    expect(view.tabs.map((tab) => tab.id)).toEqual(expected);
+    expect(view.panels.view.panelTabs).toEqual(expected);
+    expect(view.panels.view.panel).toBe(
+      retain ? attempt.tab.id : prompt ? "launcher" : "side:older",
+    );
+    expect(render(action, [...settled]).panels.view.panelTabs).toEqual(expected);
+    expect(action).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("only offers inspection after an in-flight hidden request becomes unknown", async () => {
+  let deliver!: (value: Data) => void;
+  const action = vi.fn(
+    () =>
+      new Promise<Data>((resolve) => {
+        deliver = resolve;
+      }),
+  ) as unknown as Action;
+  const view = render(action, []);
+  const attempt = view.begin("project", "parent", "first");
+  if (!attempt.accepted) throw new Error("not admitted");
+  await view.close(attempt.tab);
+  expect(view.pendingCreation("project", "parent")).toBeUndefined();
+  deliver({});
+  await attempt.completion;
+  expect(view.pendingCreation("project", "parent")?.requestId).toBe(attempt.tab.requestId);
+  expect(view.begin("project", "parent", "second").accepted).toBe(false);
+});
+
+it("serializes late child cleanup from a single multi-owner snapshot without replay", async () => {
+  const closes: string[] = [];
+  let finish!: () => void;
+  const action = vi.fn(async (_name: string, request: Data) => {
+    if (request.operation === "create") return {};
+    closes.push(request.threadId);
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return { cleanupConfirmed: true };
+  }) as unknown as Action;
+  const outcomes: Data = {};
+  const view = render(action, []);
+  for (const parent of ["one", "two"]) {
+    const attempt = view.begin("project", parent, "first");
+    if (!attempt.accepted) throw new Error("not admitted");
+    await view.close(attempt.tab);
+    await attempt.completion;
+    const id = attempt.tab.requestId;
+    outcomes[id] = receipt(id, parent, "child-" + parent);
+  }
+  const settled = [{ id: "project", pending: [], outcomes }];
+  render(action, settled);
+  render(action, [...settled]);
+  expect(closes).toEqual(["child-one"]);
+  finish();
+  await vi.waitFor(() => {
+    expect(render(action, settled).tabs).toEqual([]);
+    expect(closes).toEqual(["child-one", "child-two"]);
+  });
+  finish();
+  await vi.mocked(action).mock.results.at(-1)?.value;
+  expect(render(action, [...settled]).tabs).toEqual([]);
+  expect(action).toHaveBeenCalledTimes(4);
 });

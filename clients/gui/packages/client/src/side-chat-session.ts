@@ -10,6 +10,7 @@ export type SideSlot = SideOwner & {
   childId?: string;
   error?: string;
   conflictOriginalRequestId?: string;
+  unconfirmed?: boolean;
   closeRequestId?: string;
   closeError?: string;
   background?: boolean;
@@ -98,6 +99,7 @@ export function onCreateResolved(
     return replace({
       ...slot,
       status: closing ? "closing" : "unknown",
+      ...(closing && { unconfirmed: true }),
       error: result.error,
       conflictOriginalRequestId:
         original && original !== slot.requestId ? original : slot.conflictOriginalRequestId,
@@ -149,7 +151,11 @@ export function closeSlot(state: SideState, slotId: string): Change {
   if (!slot || slot.status === "closing") return { state, effects: [] };
   if (awaitingCreation(slot))
     return {
-      state: state.map((item) => (item === slot ? { ...slot, status: "closing" } : item)),
+      state: state.map((item) =>
+        item === slot
+          ? { ...slot, status: "closing", unconfirmed: slot.status === "unknown" }
+          : item,
+      ),
       effects: [],
     };
   const childId = getWatchableChildId(slot);

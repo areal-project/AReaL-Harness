@@ -53,6 +53,7 @@ export function useSideChatTabs(
   projects: Data[],
   connectionId?: string,
   replaceTab?: (from: SideChatTab, to: SideChatTab) => void,
+  onSurfaceTab?: (tab: SideChatTab) => void,
 ) {
   const { t } = useI18n();
   const [state, render] = useState<SideState>([]);
@@ -79,7 +80,10 @@ export function useSideChatTabs(
     }
     commit(ref.current.filter((s) => s !== current));
   };
-  const closeChild = async (current: SideChatTab) => {
+  const closeChild = async (
+    current: SideChatTab,
+    mode: "interactive" | "background" = "interactive",
+  ) => {
     const project = projects.find((item) => item.id === current.projectId);
     const staleConnection = Boolean(
       current.connectionId && current.connectionId !== connection.current,
@@ -120,9 +124,9 @@ export function useSideChatTabs(
 
       update(current, {
         closeRequestId: rejected ? undefined : requestId,
-        closeError: currentErrorText(failure),
+        closeError: currentErrorText(failure) || t("chat.side.closeUnconfirmed"),
       });
-      throw cause;
+      if (mode === "interactive") throw cause;
     }
   };
   const close = async (tab: SideChatTab) => {
@@ -139,23 +143,22 @@ export function useSideChatTabs(
   ) => {
     const next = onCreateResolved(ref.current, slot, id, result);
     if (next.state === ref.current) return;
-    commit(next.state);
-    for (const effect of next.effects) {
-      if (effect.type !== "closeChild") continue;
-      // 晚到的子会话没有可见页签，仍按原连接保留未结算的关闭请求。
-      const closing: SideSlot = { ...slot, status: "closing", childId: effect.childId };
-      commit([...ref.current, closing]);
-      void closeChild(asTab(closing)).catch((cause) =>
-        update(closing, { closeError: currentErrorText(cause) }),
-      );
+    const [effect] = next.effects;
+    if (effect?.type === "closeChild") {
+      // 只登记晚到的关闭意图。快照可能一次确认多个子会话，不能在遍历中发起请求。
+      commit([...next.state, { ...slot, status: "closing", childId: effect.childId }]);
+      return;
     }
+    commit(next.state);
     const child = next.state.find(
       (s) => s.requestId === id && belongsTo(s, slot) && getWatchableChildId(s),
     );
     if (!child) return;
     const tab = asTab(child);
     registerTransientComposer(tab.projectId, tab.childId);
-    if (child.slotId === slot.slotId) replaceTab?.(asTab(slot), tab);
+    if (child.slotId === slot.slotId || !next.state.some((s) => s.slotId === slot.slotId))
+      replaceTab?.(asTab(slot), tab);
+    else onSurfaceTab?.(tab);
     return tab;
   };
   const settle = (slot: SideSlot, result: Data, id = inspectionId(slot)) =>
@@ -192,7 +195,12 @@ export function useSideChatTabs(
           slot = { ...begun.effects[0].slot, background: true };
           commit([...ref.current, slot]);
         }
-        if (slot?.status === "creating" && !entry.awaitingResponse && slot.requestId === requestId)
+        if (
+          slot &&
+          (slot.status === "creating" || (slot.status === "closing" && !slot.unconfirmed)) &&
+          !entry.awaitingResponse &&
+          slot.requestId === requestId
+        )
           resolve(slot, { kind: "unknown" });
       }
       for (const slot of ref.current) {
@@ -211,6 +219,12 @@ export function useSideChatTabs(
       }
     }
   }, [projects, connectionId]);
+  useEffect(() => {
+    // 每次只清理一个已确认的子会话。未结算的关闭留待手动核对，不阻塞下一项。
+    const next = ref.current.find((s) => s.status === "closing" && s.childId && !s.closeError);
+    if (!next || next.closeRequestId) return;
+    void closeChild(asTab(next), "background");
+  }, [state]);
   const recoverCreation = async (projectId: string, parentThreadId: string) => {
     const slot = find(projectId, parentThreadId);
     if (!slot) return;
@@ -318,7 +332,7 @@ export function useSideChatTabs(
       )?.error,
     pendingCreation: (projectId: string, parentId: string) => {
       const slot = find(projectId, parentId);
-      return slot && slot.status !== "creating"
+      return slot && (slot.status === "unknown" || slot.unconfirmed)
         ? { ...slot, requestId: inspectionId(slot) }
         : undefined;
     },

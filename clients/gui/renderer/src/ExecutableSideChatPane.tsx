@@ -68,7 +68,16 @@ type PaneProps = {
   onLive: () => void;
 };
 
-function Echo({ tab, dark, project, onRestore, onRetry, onNew, onInspectClose }: PaneProps) {
+function Echo({
+  tab,
+  dark,
+  project,
+  onRestore,
+  onRetry,
+  onNew,
+  onInspectClose,
+  readError,
+}: PaneProps & { readError?: string }) {
   const { t } = useI18n();
   const [blocked, setBlocked] = useState(false);
   const failed = tab.status === "failed";
@@ -128,9 +137,11 @@ function Echo({ tab, dark, project, onRestore, onRetry, onNew, onInspectClose }:
               }
             />
           ) : (
-            <p className="text-foreground-subtle" role="status">
-              {t("chat.side.preparing")}
-            </p>
+            !readError && (
+              <p className="text-foreground-subtle" role="status">
+                {t("chat.side.preparing")}
+              </p>
+            )
           )}
           {blocked && failed && (
             <p data-testid="side-restore-blocked" role="status">
@@ -642,7 +653,7 @@ function ChildPane(props: PaneProps) {
       {resource || annotation ? (
         <div className="side-chat-resource">{renderResource()}</div>
       ) : !view.live && (!thread || owned) ? (
-        <Echo key={props.tab.requestId} {...props} />
+        <Echo key={props.tab.requestId} {...props} readError={view.readError} />
       ) : owned ? (
         <>
           <div className="side-chat-transcript">

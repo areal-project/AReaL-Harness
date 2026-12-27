@@ -39,6 +39,7 @@ export function useSideConversations(
     snapshot.projects,
     snapshot.sideConnectionId,
     workspacePanels.replaceSideTab,
+    workspacePanels.surfaceSideTab,
   );
   const coreGeneration = serviceGeneration(project?.core);
   const sideSource = useRef({ owner: panelOwner, instanceId: coreGeneration });

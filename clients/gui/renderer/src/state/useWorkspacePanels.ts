@@ -72,21 +72,26 @@ export function useWorkspacePanels() {
         setPanel((current) => (current === id ? tab.id : current));
       }
     };
-    const replaceSideTab = (previous: SideChatTab, promoted: SideChatTab) => {
-      const owner = `${previous.projectId}:${previous.parentId}`;
-      const swap = (id: string) => (id === previous.id ? promoted.id : id);
-      const view = panelViews.current.get(owner);
-      if (view) {
-        panelViews.current.set(owner, {
-          ...view,
-          tabs: [...new Set(view.tabs.map(swap))],
-          panel: swap(view.panel),
-          lastPanel: view.lastPanel ? swap(view.lastPanel) : view.lastPanel,
-        });
-      }
+    const surfaceSideTab = (promoted: SideChatTab, previous?: SideChatTab) => {
+      const owner = `${promoted.projectId}:${promoted.parentId}`;
+      // 快照恢复可能没有可替换的标签。只登记到原会话，不抢焦点或展开已收起的面板。
+      const swap = (id: string) => (id === previous?.id ? promoted.id : id);
+      const insert = (tabs: string[]) => [...new Set([...tabs.map(swap), promoted.id])];
+      const view = panelViews.current.get(owner) ?? {
+        panel: "",
+        tabs: [],
+        filesOpen: false,
+        revealedFile: "",
+      };
+      panelViews.current.set(owner, {
+        ...view,
+        tabs: insert(view.tabs),
+        panel: swap(view.panel),
+        lastPanel: view.lastPanel ? swap(view.lastPanel) : view.lastPanel,
+      });
       if (activePanelOwner.current === owner) {
-        setPanelTabs((tabs) => (tabs.includes(previous.id) ? [...new Set(tabs.map(swap))] : tabs));
-        setPanel((current) => (current === previous.id ? promoted.id : current));
+        setPanelTabs(insert);
+        setPanel(swap);
       }
     };
     const removeSide = (tab: SideChatTab) => {
@@ -167,7 +172,9 @@ export function useWorkspacePanels() {
           isTerminalTab(current) || current === "terminal" ? "launcher" : current,
         ),
       revealSide,
-      replaceSideTab,
+      surfaceSideTab,
+      replaceSideTab: (previous: SideChatTab, promoted: SideChatTab) =>
+        surfaceSideTab(promoted, previous),
       openSideResource,
       removeSideResource,
       removeSide,
