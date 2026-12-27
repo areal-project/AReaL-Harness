@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import ledger from "./escape-ledger.json" with { type: "json" };
@@ -92,9 +92,20 @@ for (const [idx, row] of ledger.entries()) {
   assert(row.rootCause.startsWith("clients/nsh/" + patch.file + ":"));
 }
 const head = await git("rev-parse", "HEAD");
-const temp = await mkdtemp("/tmp/nsh-mut-"),
+const temp = await realpath(await mkdtemp("/tmp/nsh-mut-")),
   tree = join(temp, "tree");
 const cwd = join(tree, "clients/nsh");
+const runnerEnv = {
+  ...process.env,
+  PWD: cwd,
+  NODE_PATH: join(repo, "node_modules"),
+  AREAL_TEST_BIN_DIR: resolve(process.env.AREAL_TEST_BIN_DIR ?? join(repo, "target/debug")),
+  AREAL_CORE_HOME: join(temp, "core"),
+  AREAL_HARNESS_HOME: join(temp, "home"),
+  AREAL_HARNESS_SERVICE_HOME: join(temp, "service"),
+  AREAL_GUI_USER_DATA: join(temp, "gui"),
+};
+delete runnerEnv.AREAL_NSH_TICKET_FILE;
 const score = { head, baseline: [], mutations: [], total: patches.length, killed: 0 };
 const save = () =>
   writeFile(join(out, "mutation-scorecard.json"), JSON.stringify(score, null, 2) + "\n");
@@ -118,13 +129,12 @@ async function fixtureProbe(dir, filter) {
   const wrapper = await mkdtemp(join(cwd, ".nsh/l1/fixture-"));
   const config = { wrapper, out: dir, cold: "", thread: "", plugin: "" };
   const env = {
-    ...process.env,
+    ...runnerEnv,
     AREAL_CORE_HOME: join(wrapper, "core"),
     AREAL_HARNESS_HOME: join(wrapper, "home"),
     AREAL_HARNESS_SERVICE_HOME: join(wrapper, "service"),
     AREAL_GUI_USER_DATA: join(wrapper, "gui"),
   };
-  delete env.AREAL_NSH_TICKET_FILE;
   try {
     const file = join(wrapper, "fixture.test.tsx");
     await writeFile(
@@ -162,11 +172,7 @@ async function probe(name) {
     ["verification/l1-real-host.mjs", "--out", dir, "--check-open-baselines"],
     {
       cwd,
-      env: {
-        ...process.env,
-        AREAL_TEST_BIN_DIR: resolve(process.env.AREAL_TEST_BIN_DIR ?? join(repo, "target/debug")),
-        NODE_PATH: join(repo, "node_modules"),
-      },
+      env: runnerEnv,
       maxBuffer: 4 * 1024 * 1024,
     },
   ).catch((e) => e);
@@ -185,9 +191,18 @@ try {
   for (const flags of [[], ["--target", "macos", "--headless"]]) {
     const warm = join(cwd, "verification/l1-warm.test.tsx");
     try {
-      await writeFile(warm, 'import { test } from "nsh/test"; test("warm up",()=>{});');
+      // 空测试只做链接。离线挂载真实 Composer，让新工作树也完成首次字体、布局与窗口初始化。
+      await writeFile(
+        warm,
+        `import { open, test } from "nsh/test";
+        test("warm up", async () => {
+          const app = await open("./L1Stream.tsx", { platform: "macos", width: 1280, height: 860 });
+          await app.waitFor("id:composer.busyMode");
+        });`,
+      );
       await exec("scripts/nsh.sh", ["test", ...flags, "verification/l1-warm.test.tsx"], {
         cwd,
+        env: runnerEnv,
         maxBuffer: 4 * 1024 * 1024,
       });
     } finally {
