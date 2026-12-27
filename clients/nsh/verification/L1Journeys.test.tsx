@@ -167,10 +167,7 @@ export function journeys(cfg: Config) {
             await press(cold);
             await text("Auto review");
             await text("Reply seed");
-            await send("composer", "[followup] J2 live");
-            await text("Reply followup");
-            await gone("composer.interrupt");
-            await mark("J2");
+            // 先在空闲的订阅上测菜单，避免发送回执和浮层同时改动焦点。
             stage = "G5.popovers";
             await shown("composer.contextRing");
             for (const menu of ["model", "effort", "permission", "mode"]) {
@@ -188,6 +185,11 @@ export function journeys(cfg: Config) {
                 await app.keyboard.press("Escape");
                 await gone("composer." + menu + "Popover");
             }
+            stage = "J2.followup";
+            await send("composer", "[followup] J2 live");
+            await text("Reply followup");
+            await gone("composer.interrupt");
+            await mark("J2");
             stage = "J1.new";
             await press("sidebar.newConversation");
             await send("draft.composer", "[slow-stream] J1 first");
