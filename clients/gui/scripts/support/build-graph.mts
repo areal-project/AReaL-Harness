@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import config from "../../vite.config.mts";
@@ -37,9 +37,14 @@ export function checkBuildGraph(tasks = buildTasks, gui = guiRoot) {
       scan(name, "renderer/src");
     }
   }
-  for (const entry of readdirSync(join(gui, "packages"), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const cwd = "packages/" + entry.name;
+  const packageRoots = ["packages"];
+  if (existsSync(join(gui, "../../packages"))) packageRoots.push("../../packages");
+  const packageDirs = packageRoots.flatMap((root) =>
+    readdirSync(join(gui, root), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(root, entry.name)),
+  );
+  for (const cwd of packageDirs) {
     const pkg = JSON.parse(read(cwd + "/package.json"));
     const owner = pkg.scripts?.build
       ? Object.keys(tasks).find(

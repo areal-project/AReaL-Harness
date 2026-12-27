@@ -46,6 +46,7 @@ ENTRY_GLOBS = (
 )
 # 仍校验文件存在性的额外清单文件（不赋予可执行入口资格）。
 MANIFEST_REF_GLOBS = (
+    "packages/*/package.json",
     "clients/gui/packages/*/package.json",
     "clients/gui/scripts/test-manifest.json",
 )
