@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { attachRelay, bucket } from './relay.mjs';
+import { attachRelay, ipLimits } from './relay.mjs';
 import { createPush } from './push.mjs';
 
 export async function serve(config, store, pushOptions, logger, tls) {
   if (Boolean(config.localTls) !== Boolean(tls)) throw new Error('CONFIG_LOCAL_TLS');
   const push = config.apns ? createPush(config.apns, pushOptions) : undefined;
-  const enrollBudget = bucket(config.enrollPerSecond); const requestBudget = bucket(200);
+  const limits = ipLimits(config);
   const log = entry => { const record = { time: new Date().toISOString(), ...entry }; if (logger) logger(record); else console.log(JSON.stringify(record)); };
   const headerTimers = new Map();
   const options = { maxHeaderSize: 8192, requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 5000 };
@@ -20,12 +20,14 @@ export async function serve(config, store, pushOptions, logger, tls) {
     res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'no-referrer');
     res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
     if (!config.development && !config.local) res.setHeader('strict-transport-security', 'max-age=31536000');
+    const ip = limits.peer(req);
     if (req.headers.host !== config.publicHost) return reply(421, { error: 'UNAVAILABLE' });
-    if (!requestBudget(0)) return reply(429, { error: 'LIMIT_EXCEEDED' });
+    const enroll = req.method === 'POST' && req.url === '/enroll' && !config.local;
+    if (!ip) res.setHeader('connection', 'close');
+    if (!ip || !limits.request(ip, enroll)) return reply(429, { error: 'LIMIT_EXCEEDED' });
     if (req.method === 'GET' && req.url === '/healthz') return reply(200, { ok: true });
     if (req.method === 'POST' && req.url === '/enroll') {
       if (config.local) return reply(403, { error: 'UNAVAILABLE' });
-      if (!enrollBudget(0)) return reply(429, { error: 'LIMIT_EXCEEDED' });
       if (req.headers.origin !== undefined || req.headers['content-type'] !== 'application/json') return reply(403, { error: 'UNAVAILABLE' });
       if (+req.headers['content-length'] > 1024) { reply(413, { error: 'LIMIT_EXCEEDED' }); req.resume(); return; }
       try {
@@ -56,7 +58,8 @@ export async function serve(config, store, pushOptions, logger, tls) {
         (socket.localAddress !== config.localAddress || !config.localPeers.check(socket.remoteAddress))) {
       socket.destroy(); return;
     }
-    if (sockets.size >= config.maxConnections) { socket.destroy(); return; }
+    // 代理入口已在边缘限制 TCP；后端收到完整请求头后再绑定唯一地址。
+    if ((!limits.trusted(socket) && !limits.connect(socket)) || sockets.size >= config.maxConnections) { socket.destroy(); return; }
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
   };
@@ -68,7 +71,7 @@ export async function serve(config, store, pushOptions, logger, tls) {
     listener.maxRequestsPerSocket = 100;
     listener.on('clientError', (_error, socket) => socket.destroy());
   }
-  const stopRelay = attachRelay(server, config, store, log, push);
+  const stopRelay = attachRelay(server, config, store, log, push, limits);
   loopbackServer?.on('upgrade', (...args) => server.emit('upgrade', ...args));
   const listen = (listener, port, host) => new Promise((resolve, reject) => {
     listener.once('error', reject);
