@@ -53,9 +53,7 @@ NSH_NON_VISUAL_EXACT = frozenset(
         "clients/client-ts/src/composer-session/receipt.ts clients/client-ts/src/composer-session/recovery.ts "
         "clients/client-ts/src/composer-session/session.ts clients/client-ts/src/host-errors/index.ts "
         "clients/client-ts/src/host-errors/transport.ts clients/client-ts/src/model-catalog/index.ts "
-        "clients/client-ts/src/model-selection/index.ts clients/client-ts/src/side-chat-session/side-chat-session.ts "
-        "clients/client-ts/src/task-center-filter/filter.ts clients/client-ts/src/task-center-filter/index.ts "
-        "clients/client-ts/src/task-center-filter/predicates.ts"
+        "clients/client-ts/src/model-selection/index.ts clients/client-ts/src/side-chat-session/side-chat-session.ts"
     ).split()
 )
 
@@ -387,11 +385,9 @@ def build_steps(
         )
 
     nsh_force_full = os.environ.get("AREAL_NSH_FULL_VISUAL") == "1"
-    # 空 git diff 遵循基础契约仅跑 public-hygiene；显式强制全量视觉或空的显式 scoped_files 范围均 fail-closed 跑完整 nsh-smoke。
     if (
         nsh_files
         or any(p.startswith("clients/client-ts/") or _is_nsh_external_visual(p) for p in changed)
-        or (not changed and (nsh_force_full or scoped_files))
     ) and (root / "clients/nsh/scripts/smoke.sh").is_file():
         smoke_cmd = ["bash", "clients/nsh/scripts/smoke.sh"]
         if not nsh_force_full and not needs_nsh_visual(changed):
@@ -442,6 +438,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.files is None:
             base = base or detect_default_base(ROOT)
             changed = collect_changed_files(ROOT, base)
+            if not changed:
+                raise RuntimeError(
+                    "no changed files detected against base ref; pass --base <ref> or --files <paths>"
+                )
         else:
             raw_files = [p.strip() for p in args.files]
             if not raw_files or any(not p for p in raw_files):

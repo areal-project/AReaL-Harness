@@ -237,22 +237,121 @@ class VerificationTests(unittest.TestCase):
             verification._stage_verified_core(self.source, dst, json.loads(orig), {})
         after = sorted(str(p.relative_to(third)) for p in third.rglob("*"))
         self.assertEqual(((third / "debug/areal").read_bytes(), after), (b"sentinel", before))
-        # CARGO_TARGET_DIR 重定向不得把暖 target/debug 重贴新配方；CARGO_BUILD_RUSTC 变更必须拒绝。
+        # CARGO_TARGET_DIR 重定向（含尾随/前导空白如 "target " 及空值/显式默认名）不得把暖 target/debug 重贴新配方；CARGO_BUILD_RUSTC 变更必须拒绝。
         rp, w_env = receipt_path, {**clean, "AREAL_DEFAULT_BOT_GATEWAY_URL": "https://w.invalid"}
         with patch.dict(os.environ, w_env, clear=True):
             verification.write_json(rp, verification.build_receipt(self.root, self.source))
         warm, alt_t = rp.read_bytes(), str(Path(self.temp.name) / "alt-t")
-        with patch.dict(os.environ, {**clean, "CARGO_TARGET_DIR": alt_t}, clear=True):
-            err = self.cli("record-core", "--profile", "debug", passed=False)["error"]
-            self.assertIn("Cargo output directory", err)
-            self.assertEqual(rp.read_bytes(), warm)
-            with patch.object(verification.subprocess, "check_call") as build:
-                with self.assertRaisesRegex(ValueError, "Cargo output directory"):
-                    verification.ensure_smoke_core(self.root)
-                build.assert_not_called()
+        for bad_target in (alt_t, "target ", " target", "   ", "", "target"):
+            with self.subTest(bad_target=bad_target):
+                with patch.dict(os.environ, {**clean, "CARGO_TARGET_DIR": bad_target}, clear=True):
+                    err = self.cli("record-core", "--profile", "debug", passed=False)["error"]
+                    self.assertRegex(err, "Cargo output directory|CARGO_TARGET_DIR")
+                    self.assertEqual(rp.read_bytes(), warm)
+                    with patch.object(verification.subprocess, "check_call") as build:
+                        with self.assertRaisesRegex(
+                            ValueError, "Cargo output directory|CARGO_TARGET_DIR"
+                        ):
+                            verification.ensure_smoke_core(self.root)
+                        build.assert_not_called()
         with patch.dict(os.environ, clean, clear=True):
             self.assertIn("build recipe", " ".join(self.doctor("w.json", False)["errors"]).lower())
             verification.write_json(rp, verification.build_receipt(self.root, self.source))
+        # 祖先目录 .cargo/config.toml 或 CARGO_HOME/config.toml 变化必须在洁净进程环境下改变配方并拒绝复用/诊断。
+        cfg_parent = Path(self.temp.name) / "cfg-parent"
+        cfg_primary = cfg_parent / "primary"
+        cfg_linked_parent = Path(self.temp.name) / "cfg-other"
+        cfg_linked = cfg_linked_parent / "linked"
+        cfg_home = Path(self.temp.name) / "cfg-home"
+        cfg_home_other = Path(self.temp.name) / "cfg-home-other"
+        cfg_home.mkdir()
+        cfg_home_other.mkdir()
+        cfg_primary.mkdir(parents=True)
+        cfg_linked_parent.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(cfg_primary)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(cfg_primary),
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "fixture",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "add", "-q", "--detach", str(cfg_linked)],
+            cwd=cfg_primary,
+            check=True,
+        )
+        for dest in (cfg_primary, cfg_linked):
+            (dest / "Cargo.toml").write_text("[workspace]\n")
+            if verification.platform.system() == "Darwin":
+                for name in [
+                    "runtime/host-tools/bash.lock.json",
+                    "scripts/prepare-runtime-shell.py",
+                ]:
+                    dst = dest / name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / name, dst)
+        cfg_src = cfg_primary / "target/debug"
+        cfg_src.mkdir(parents=True)
+        cfg_expected = verification.source_input_hash(cfg_primary)
+        for name in verification.components():
+            text = json.dumps({"inputHash": cfg_expected}) if name == "areal" else "{}"
+            (cfg_src / name).write_text(f"#!{sys.executable}\nprint({text!r})\n")
+            (cfg_src / name).chmod(0o755)
+        if verification.platform.system() == "Darwin":
+            shutil.copytree(self.source / "shells", cfg_src / "shells")
+        clean_isolated = {**clean, "CARGO_HOME": str(cfg_home)}
+        for cfg_case, cfg_toml in (
+            ("ancestor-env", '[env]\nAREAL_DEFAULT_BOT_GATEWAY_URL = "https://fixture.invalid"\n'),
+            ("ancestor-rustflags", '[build]\nrustflags = ["-C", "opt-level=1"]\n'),
+        ):
+            with self.subTest(cfg_case=cfg_case):
+                shutil.rmtree(cfg_linked / "target", ignore_errors=True)
+                cfg_file = cfg_parent / ".cargo/config.toml"
+                cfg_file.parent.mkdir(parents=True, exist_ok=True)
+                cfg_file.write_text(cfg_toml)
+                try:
+                    with patch.dict(os.environ, clean_isolated, clear=True):
+                        r_prod = verification.build_recipe(cfg_primary, "debug")
+                        r_cons = verification.build_recipe(cfg_linked, "debug")
+                        self.assertNotEqual(r_prod, r_cons)
+                        verification.write_json(
+                            cfg_src / verification.RECEIPT,
+                            verification.build_receipt(cfg_primary, cfg_src),
+                        )
+                        with patch.object(
+                            verification.subprocess,
+                            "check_call",
+                            side_effect=RuntimeError("rebuilt-cfg"),
+                        ) as build:
+                            with self.assertRaisesRegex(RuntimeError, "rebuilt-cfg"):
+                                verification.ensure_smoke_core(cfg_linked)
+                            build.assert_called_once_with(["make", "build"], cwd=cfg_linked)
+                finally:
+                    cfg_file.unlink(missing_ok=True)
+                with patch.dict(os.environ, clean_isolated, clear=True):
+                    with self.assertRaisesRegex(ValueError, "build recipe"):
+                        verification.verify_build_recipe(
+                            cfg_primary,
+                            json.loads((cfg_src / verification.RECEIPT).read_text()),
+                            "debug",
+                            strict=False,
+                        )
+        (cfg_home / "config.toml").write_text("[profile.dev]\ndebug = 0\n")
+        with patch.dict(os.environ, clean_isolated, clear=True):
+            r_home_a = verification.build_recipe(cfg_primary, "debug")
+        with patch.dict(os.environ, {**clean, "CARGO_HOME": str(cfg_home_other)}, clear=True):
+            r_home_b = verification.build_recipe(cfg_primary, "debug")
+        self.assertNotEqual(r_home_a, r_home_b)
         alt = Path(self.temp.name) / "alt-rustc"
         alt.write_text("#!/bin/sh\necho 'rustc 1.99.0-alt (deadbeef 2026-01-01)'\n")
         alt.chmod(0o755)
@@ -262,6 +361,85 @@ class VerificationTests(unittest.TestCase):
             with chk as b, self.assertRaisesRegex(RuntimeError, "b"):
                 verification.ensure_smoke_core(self.root)
             b.assert_called_once_with(["make", "build"], cwd=self.root)
+
+    def test_ci_linux_web_core_doctor_accepts_canonical_prebuilt_and_keeps_strict_fail_closed(self):
+        tc_path = self.root / "rust-toolchain.toml"
+        tc_path.write_text('[toolchain]\nchannel = "1.100.0"\n')
+        cfg_home = Path(self.temp.name) / "ci-cargo-home"
+        cfg_home.mkdir()
+        ci_base = {
+            "CI": "true",
+            "CARGO_HOME": str(cfg_home),
+            "CARGO_INCREMENTAL": "0",
+            "CARGO_PROFILE_DEV_DEBUG": "0",
+            "CARGO_PROFILE_TEST_DEBUG": "0",
+        }
+        producer_env = {
+            **ci_base,
+            "RUSTC_WRAPPER": "sccache",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "clang",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "-C link-arg=-fuse-ld=mold",
+        }
+        fake_rustc = "rustc 1.100.0 (0ef1bc386 2026-11-09)\nhost: x86_64-unknown-linux-gnu"
+        with (
+            patch.object(verification.platform, "system", return_value="Linux"),
+            patch.object(verification.platform, "machine", return_value="x86_64"),
+        ):
+            with (
+                patch.dict(os.environ, producer_env, clear=True),
+                patch.object(verification.subprocess, "check_output", return_value=fake_rustc),
+            ):
+                prod_recipe = verification.build_recipe(self.root, "debug")
+            receipt = {"buildRecipe": prod_recipe}
+            # 下游 web-core-* runner 无 rustc 且无链接器变量，但同处 CI 规范环境，doctor (strict=False) 应通过。
+            with (
+                patch.dict(os.environ, ci_base, clear=True),
+                patch.object(
+                    verification.subprocess,
+                    "check_output",
+                    side_effect=FileNotFoundError("no rustc"),
+                ),
+            ):
+                verification.verify_build_recipe(self.root, receipt, "debug", strict=False)
+                # 跨 worktree 复用（strict=True 或带 reusedFrom）绝不走 CI 放行。
+                with self.assertRaisesRegex(ValueError, "build recipe"):
+                    verification.verify_build_recipe(self.root, receipt, "debug", strict=True)
+                with self.assertRaisesRegex(ValueError, "build recipe"):
+                    verification.verify_build_recipe(
+                        self.root, {**receipt, "reusedFrom": "/other"}, "debug", strict=False
+                    )
+                # 消费端出现非规范 RUSTFLAGS 或 option_env! 漂移仍必须拒绝。
+                for extra in (
+                    {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://drift.invalid"},
+                    {"RUSTFLAGS": "-C opt-level=1"},
+                ):
+                    with patch.dict(os.environ, {**ci_base, **extra}, clear=True):
+                        with self.assertRaisesRegex(ValueError, "build recipe"):
+                            verification.verify_build_recipe(
+                                self.root, receipt, "debug", strict=False
+                            )
+            # 生产端若带了自定义 gateway 或 RUSTFLAGS，即使在 CI 下 doctor 也必须拒绝。
+            for bad_prod in (
+                {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://custom.invalid"},
+                {"RUSTFLAGS": "-C opt-level=1"},
+            ):
+                with (
+                    patch.dict(os.environ, {**producer_env, **bad_prod}, clear=True),
+                    patch.object(verification.subprocess, "check_output", return_value=fake_rustc),
+                ):
+                    bad_receipt = {"buildRecipe": verification.build_recipe(self.root, "debug")}
+                with (
+                    patch.dict(os.environ, ci_base, clear=True),
+                    patch.object(
+                        verification.subprocess,
+                        "check_output",
+                        side_effect=FileNotFoundError("no rustc"),
+                    ),
+                ):
+                    with self.assertRaisesRegex(ValueError, "build recipe"):
+                        verification.verify_build_recipe(
+                            self.root, bad_receipt, "debug", strict=False
+                        )
 
     def test_nsh_smoke_visual_scope_skips_matrices_for_non_ui_ts_and_runs_for_ui(self):
         pre_spec = importlib.util.spec_from_file_location(
@@ -278,7 +456,7 @@ class VerificationTests(unittest.TestCase):
         clean = {k: v for k, v in os.environ.items() if k != "AREAL_NSH_FULL_VISUAL"}
         non_ui = (
             "clients/nsh/transports/hostStopMonitor.ts clients/nsh/shared/scopedOperationLedger.ts "
-            "clients/client-ts/src/task-center-filter/predicates.ts "
+            "clients/client-ts/src/command-identity/index.ts "
             "clients/client-ts/src/command-identity/index.test.ts clients/nsh/tests/unit/a.test.ts"
         ).split()
         with patch.dict(os.environ, clean, clear=True):
@@ -287,7 +465,11 @@ class VerificationTests(unittest.TestCase):
             )
             for path in (
                 "clients/nsh/shared/hostRpcError.ts clients/nsh/transports/unknown.ts "
-                "clients/client-ts/src/unknown.ts clients/nsh/transports/localHostTransport.ts "
+                "clients/client-ts/src/unknown.ts "
+                "clients/client-ts/src/task-center-filter/filter.ts "
+                "clients/client-ts/src/task-center-filter/predicates.ts "
+                "clients/client-ts/src/task-center-filter/index.ts "
+                "clients/nsh/transports/localHostTransport.ts "
                 "clients/nsh/features/browser/address.ts clients/nsh/features/browser/viewport.ts "
                 "clients/nsh/features/chat/projection.ts clients/nsh/assets/preview.png "
                 "clients/nsh/shared/i18n.ts clients/nsh/features/chat/ChatFeature.tsx "

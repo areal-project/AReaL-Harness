@@ -117,7 +117,46 @@ def valid_cached_build(build, identity):
         return False
 
 
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT_FILES = ("bash", "sh", "COPYING", "corresponding-source.tar.gz", "build.json")
+
+
+def _assert_no_symlink_ancestors(path, stop_at=None):
+    # 逐级检查目标目录分量，禁止经由软链把构建产物写入外部目录树。
+    raw = Path(path)
+    if stop_at is not None:
+        stop = Path(stop_at)
+        base = stop.resolve()
+        rel = (
+            raw.relative_to(stop)
+            if raw.is_relative_to(stop)
+            else (raw.relative_to(base) if raw.is_relative_to(base) else None)
+        )
+        if rel is not None:
+            cur = base
+            for part in rel.parts:
+                if (cur := cur / part).is_symlink():
+                    raise ValueError(
+                        f"Runtime shell output path must not traverse a symlink: {cur}"
+                    )
+            return
+    skip = {Path("/var"), Path("/tmp"), Path("/etc")} if platform.system() == "Darwin" else set()
+    for p in (raw, *raw.parents):
+        if p not in skip and p.is_symlink():
+            raise ValueError(f"Runtime shell output path must not traverse a symlink: {p}")
+
+
+def _assert_no_symlink_output(output, root):
+    _assert_no_symlink_ancestors(output, root)
+    for name in OUTPUT_FILES:
+        if (output / name).is_symlink():
+            raise ValueError(
+                f"Runtime shell output path must not traverse a symlink: {output / name}"
+            )
+
+
 def prepare(root, output):
+    _assert_no_symlink_output(output, root)
     lock_path = root / "runtime/host-tools/bash.lock.json"
     lock = json.loads(lock_path.read_text())
     identity = build_identity(root)
@@ -256,18 +295,24 @@ def prepare(root, output):
     print(f"Private Runtime shell: {output}", flush=True)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--profile", choices=["debug", "release", "release-local"], default="debug")
     parser.add_argument("--cache-key", action="store_true", help="输出当前原生工具链的精确缓存键")
-    arguments = parser.parse_args()
-    if platform.system() != "Darwin":
-        return
-    root = Path(__file__).resolve().parents[1]
+    arguments = parser.parse_args(argv)
+    root = arguments.root.resolve()
     if arguments.cache_key:
+        if platform.system() != "Darwin":
+            return
         print(cache_key(build_identity(root)))
         return
-    prepare(root, root / "target" / arguments.profile / "shells")
+    # 强制构建路径（make build/release）首行即校验输出目标，避免在写入 shells 或启动 Cargo 后才发现软链。
+    target_dir = root / "target" / arguments.profile
+    _assert_no_symlink_ancestors(target_dir, root)
+    if platform.system() != "Darwin":
+        return
+    prepare(root, target_dir / "shells")
 
 
 if __name__ == "__main__":

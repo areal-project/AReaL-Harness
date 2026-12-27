@@ -334,9 +334,13 @@ class PreReviewRoutingTests(unittest.TestCase):
         full_p = (
             "design/tokens/focus.css clients/gui/packages/ui-tokens/scripts/nsh-export.mts "
             "clients/gui/scripts/sync-nsh-tokens.mjs clients/nsh/shared/hostRpcError.ts "
-            "clients/nsh/transports/unknown.ts clients/client-ts/src/unknown.ts"
+            "clients/nsh/transports/unknown.ts clients/client-ts/src/unknown.ts "
+            "clients/client-ts/src/task-center-filter/filter.ts "
+            "clients/client-ts/src/task-center-filter/predicates.ts "
+            "clients/client-ts/src/task-center-filter/index.ts"
         ).split()
         skip_p = (
+            "clients/client-ts/src/command-identity/index.ts "
             "clients/client-ts/src/command-identity/index.test.ts "
             "clients/nsh/tests/unit/sample.test.ts clients/nsh/shared/scopedOperationLedger.ts"
         ).split()
@@ -347,19 +351,16 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertTrue(pre_review.needs_nsh_visual([]))
         p1 = patch.object(pre_review, "collect_changed_files", return_value=[])
         p2 = patch.object(pre_review, "_git_lines", return_value=[])
-        base_ids = ["public-hygiene", "check-changed-push"]
-        full_ids = ["public-hygiene", "nsh-smoke", "check-changed-push"]
         with p1, p2:
-            for env, ids in (({}, base_ids), ({"AREAL_NSH_FULL_VISUAL": "1"}, full_ids)):
-                with patch.dict(os.environ, env), redirect_stdout(io.StringIO()) as out:
-                    self.assertEqual(pre_review.main(["--plan", "--base", "HEAD"]), 0)
-                steps = json.loads(out.getvalue())["steps"]
-                self.assertEqual([s["id"] for s in steps], ids)
-                if env:
-                    self.assertEqual([s["cmd"] for s in steps if s["id"] == "nsh-smoke"], full)
-        sc = pre_review.build_steps(ROOT, [], scoped_files=True)
-        self.assertEqual([s["cmd"] for s in sc if s["id"] == "nsh-smoke"], full)
-        for bad in (["--files"], ["--files", "   "], ["--base", "refs/heads/no-nsh"]):
+            for env in ({}, {"AREAL_NSH_FULL_VISUAL": "1"}):
+                with patch.dict(os.environ, env):
+                    self.assertEqual(pre_review.main(["--plan", "--base", "HEAD"]), 2)
+        for bad in (
+            ["--files"],
+            ["--files", ""],
+            ["--files", "   "],
+            ["--base", "refs/heads/no-nsh"],
+        ):
             self.assertEqual(pre_review.main(["--plan", *bad]), 2)
         with patch.object(pre_review, "detect_default_base", return_value=None):
             self.assertEqual(pre_review.main(["--plan"]), 2)
