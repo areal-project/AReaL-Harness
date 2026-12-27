@@ -91,10 +91,20 @@ while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
                 reply["result"].update(codec="jpeg", viewport={"width":800,"height":600,"scale":2})
                 with open(os.path.join(m["scratch"], "hybrid-pulls"), "a") as pulls:
                     pulls.write(request["params"]["streamId"] + "\n")
+                hold = os.path.join(m["scratch"], "hold-hybrid")
+                if os.path.exists(hold):
+                    os.rename(hold, hold + "-pending")
+                    client.settimeout(2)
+                    assert client.recv(1) == b""
         else:
             assert request["method"] == "browser.session.open"
             reply["result"] = {"confirmed": True}
-        client.sendall((json.dumps(reply) + "\n").encode())
+        try:
+            client.sendall((json.dumps(reply) + "\n").encode())
+        except (BrokenPipeError, ConnectionResetError):
+            # 撤权会取消在途拉帧，断开的客户端不能带走提供方和其他订阅。
+            if request["method"] != "frame" or request["params"].get("codec") != "hybrid":
+                raise
         if os.path.exists(probe) and mode=="disconnect": sys.exit(3)
 "#
             } else {

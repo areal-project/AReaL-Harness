@@ -1670,15 +1670,31 @@ async fn capabilities_cache_collapses_sends_never_caches_error_and_refreshes_on_
             );
             send_b["context"]["serviceGeneration"] = json!("core-generation-next");
 
+            let host = f.host.clone();
+            let joined = host.gateway.capabilities_cache.waiter_joined.notified();
             let mut fut_a = Fixture::dispatch(f.session("a"), send_a);
             let mut fut_b = Fixture::dispatch(f.session("b"), send_b);
             let held_caps = f.call("areal/capabilities").await;
             caps_fetches += 1;
-            // 让第二个并发请求先进入单飞等待，确认不会发出第二个 areal/capabilities RPC。
-            tokio::task::yield_now().await;
+            tokio::time::timeout(Duration::from_secs(5), joined)
+                .await
+                .expect("second send did not join the capabilities flight");
             assert!(f.calls.try_recv().is_err());
             held_caps.reply(caps.clone());
 
+            // 两个发送都已越过能力查询。同一线程有未决提交时日志会拒绝第二笔，
+            // 因此暂扣第二个观察请求，等第一笔结算后再返回最新快照。
+            let observe = async |call: CoreCall| {
+                let (mut snap, owner, _) = engine
+                    .snapshot_and_subscribe_with_ownership(&thread, None)
+                    .await
+                    .unwrap();
+                snap.desktop.get_or_insert_with(Default::default);
+                call.reply(json!({"thread": snap, "ownership": owner}));
+            };
+            let first = f.call("areal/thread/observe").await;
+            let mut second = Some(f.call("areal/thread/observe").await);
+            observe(first).await;
             let mut done_a = None;
             let mut done_b = None;
             while done_a.is_none() || done_b.is_none() {
@@ -1689,14 +1705,6 @@ async fn capabilities_cache_collapses_sends_never_caches_error_and_refreshes_on_
                         let call = call.unwrap().unwrap();
                         match call.request["method"].as_str().unwrap() {
                             "areal/capabilities" => panic!("single-flight failed: duplicate areal/capabilities on same generation"),
-                            "areal/thread/observe" => {
-                                let (mut snap, owner, _) = engine
-                                    .snapshot_and_subscribe_with_ownership(&thread, None)
-                                    .await
-                                    .unwrap();
-                                snap.desktop.get_or_insert_with(Default::default);
-                                call.reply(json!({"thread": snap, "ownership": owner}));
-                            }
                             "thread/read" => call.reply(json!({"thread":{"id":thread,"sessionId":thread,"cwd":root,"desktop":{"configuration":{"options":{}}}}})),
                             "areal/task/list" => call.reply(json!({"data":[],"nextCursor":null,"hasMore":false})),
                             "areal/turn/submit" => {
@@ -1709,6 +1717,9 @@ async fn capabilities_cache_collapses_sends_never_caches_error_and_refreshes_on_
                             other => panic!("unexpected rpc {other}"),
                         }
                     }
+                }
+                if (done_a.is_some() || done_b.is_some()) && let Some(call) = second.take() {
+                    observe(call).await;
                 }
             }
             assert_eq!(done_a.unwrap()["admissionState"], "accepted");
