@@ -419,6 +419,27 @@ async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result
             .get::<_, i64>(0))?,
         1
     );
+    drop(s);
+    let home = host.home.clone();
+    drop(host);
+    // 手工重置后，旧台账中已执行过的任务不能再次进入调度库。
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
+    crate::workbench_cutover::activate(&home, &lock, false)?;
+    drop(lock);
+    areal_local_service::inventory::initialize(&home, &[(json!(r), false)])?;
+    std::fs::write(home.join("host/schedules.db"), b"broken")?;
+    let status = crate::offline_status(&home, None)?;
+    crate::repair(
+        &home,
+        "db",
+        status["scopes"]["db"]["sha256"].as_str().unwrap(),
+        true,
+    )?;
+    let restarted = fixture(tmp.path());
+    restarted.cutover(&r)?;
+    let list = restarted.schedule_rpc("local", "schedules.list", &json!({}))?;
+    assert_eq!(list["tasks"], json!([]));
     Ok(())
 }
 

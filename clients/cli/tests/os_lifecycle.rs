@@ -191,24 +191,10 @@ async fn offline_repair_is_digest_checked_and_preserves_the_database_family() ->
     stop(&mut p, &c, StopStrategy::IfIdle).await?;
     let dir = home.join("host");
     let family = ["schedules.db", "schedules.db-wal", "schedules.db-shm"];
-    let corrupt = || -> Result<()> {
-        for name in family {
-            storage::write_bytes(&dir.join(name), name.as_bytes())?;
-        }
-        Ok(())
-    };
-    // 首次损坏自动备份并继续服务。连续第二次损坏才进入离线人工修复路径。
-    corrupt()?;
-    let (mut recovered, client) = start(&home).await?;
-    stop(&mut recovered, &client, StopStrategy::IfIdle).await?;
-    let automatic = fs::read_dir(home.join("recovery"))?
-        .next()
-        .context("missing automatic backup")??
-        .path();
+    // 迁移身份无法验证时首次启动就应拒绝发布，原库仅允许显式离线修复。
     for name in family {
-        assert_eq!(fs::read(automatic.join(name))?, name.as_bytes());
+        storage::write_bytes(&dir.join(name), name.as_bytes())?;
     }
-    corrupt()?;
     let before = Instant::now();
     let mut failed = Process(cli(&home).arg("run").spawn()?);
     loop {
@@ -223,8 +209,11 @@ async fn offline_repair_is_digest_checked_and_preserves_the_database_family() ->
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(before.elapsed() < Duration::from_secs(4));
-    let strikes: Value = storage::read(&dir.join("auto-heal-state.json"))?;
-    assert_eq!(strikes["schedules"], 2);
+    assert!(!dir.join("auth-binding.json").exists());
+    assert!(!storage::control_socket(&dir)?.exists());
+    for name in family {
+        assert_eq!(fs::read(dir.join(name))?, name.as_bytes());
+    }
     let view = cli(&home).args(["status", "--offline"]).output()?;
     let v: Value = serde_json::from_slice(&view.stdout)?;
     let sha = v["scopes"]["db"]["sha256"]
@@ -247,7 +236,7 @@ async fn offline_repair_is_digest_checked_and_preserves_the_database_family() ->
     );
     let report: Value = serde_json::from_slice(&out.stdout)?;
     let backup = Path::new(report["backup"].as_str().unwrap());
-    assert_ne!(backup, automatic);
+    assert_eq!(report["schedulesReset"], true);
     for name in family {
         assert_eq!(fs::read(backup.join(name))?, name.as_bytes());
     }
@@ -486,18 +475,22 @@ async fn wedged_schedule_initializer_is_bounded_and_offline_diagnostics_survive(
     stop(&mut p, &c, StopStrategy::IfIdle).await?;
     let lock = storage::open_private(&home.join("host/schedules.init.lock"), false)?;
     lock.try_lock_exclusive()?;
-    let start = Instant::now();
-    let result = cli(&home).arg("run").output()?;
-    ensure!(
-        !result.status.success() && String::from_utf8_lossy(&result.stderr).contains("budget"),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let before = Instant::now();
+    let (mut p, c) = tokio::time::timeout(Duration::from_secs(4), start(&home)).await??;
     assert!(
-        start.elapsed() < Duration::from_secs(4),
+        before.elapsed() < Duration::from_secs(4),
         "{:?}",
-        start.elapsed()
+        before.elapsed()
     );
+    let view = cli(&home).args(["status", "--json"]).output()?;
+    let status: Value = serde_json::from_slice(&view.stdout)?;
+    assert_eq!(status["degradedDomains"], json!(["schedules"]));
+    let request = id();
+    let refused = c
+        .stop(&request, &c.identity().generation, StopStrategy::IfIdle)
+        .await?;
+    assert_eq!(refused["state"], "blocked", "{refused}");
+    stop(&mut p, &c, StopStrategy::Cancel).await?;
     let view = cli(&home).args(["status", "--offline"]).output()?;
     let v: Value = serde_json::from_slice(&view.stdout)?;
     assert!(v["scopes"]["db"]["sha256"].is_string());

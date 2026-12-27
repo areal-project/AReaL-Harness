@@ -8,6 +8,8 @@ use uuid::Uuid;
 mod cutover;
 #[path = "schedule_runtime.rs"]
 mod runtime;
+#[cfg(test)]
+pub(super) use runtime::cycle;
 pub(super) use runtime::run;
 #[path = "schedule_rpc.rs"]
 mod rpc;
@@ -105,7 +107,16 @@ impl Schedules {
         let result = Self::load_store(home, false);
         // 写连接打开期间若丢失了迁移身份，禁止发布本代 Host。
         crate::workbench_cutover::startup(home)?;
-        Ok(result.unwrap_or_else(|_| Self::new(None, State::default())))
+        Ok(result.unwrap_or_else(|_| {
+            crate::fault_events::record_and_log(
+                "scheduleHostUnavailable",
+                "host.startup",
+                "scheduleStore",
+                "schedules.db",
+                false,
+            );
+            Self::new(None, State::default())
+        }))
     }
     fn load_store(home: &Path, create: bool) -> Result<Self> {
         let path = home.join("host/scheduling.json");
@@ -181,6 +192,9 @@ impl Schedules {
             .is_some_and(|p| p.suppressed == Some(true))
     }
     pub fn import_blocked(&self, id: &str) -> bool {
+        self.store.is_none() || self.known_import_blocked(id)
+    }
+    pub(super) fn known_import_blocked(&self, id: &str) -> bool {
         self.state
             .borrow()
             .projects
@@ -262,11 +276,13 @@ impl Schedules {
         Ok(())
     }
     pub(super) fn has_request(&self, project: &str) -> bool {
-        self.state
-            .borrow()
-            .projects
-            .get(project)
-            .is_some_and(|p| p.request_id.is_some())
+        self.store.is_none()
+            || self
+                .state
+                .borrow()
+                .projects
+                .get(project)
+                .is_some_and(|p| p.request_id.is_some())
     }
     pub(super) fn pending_request(&self, project: &str, id: &str) -> bool {
         self.state
@@ -436,6 +452,18 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
 pub(super) mod tests {
     use super::*;
     use crate::ProjectSource;
+
+    #[test]
+    fn unavailable_schedules_block_retirement_and_cold_import() {
+        let schedules = Schedules::new(None, State::default());
+        assert_eq!(
+            (
+                schedules.has_request("project"),
+                schedules.import_blocked("project")
+            ),
+            (true, true)
+        );
+    }
 
     #[test]
     fn offline_schedule_check_never_recreates_or_downgrades_the_store() -> Result<()> {

@@ -124,7 +124,10 @@ impl Host {
     }
 
     pub(in crate::server) fn global_schedule_busy(&self) -> Result<bool> {
-        Ok(!self.schedules.engines.borrow().is_empty() || self.schedules.store()?.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE scope_kind='global_internal')",[],|r|r.get::<_,bool>(0))?)
+        let Some(store) = &self.schedules.store else {
+            return Ok(true);
+        };
+        Ok(!self.schedules.engines.borrow().is_empty() || store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE scope_kind='global_internal')",[],|r|r.get::<_,bool>(0))?)
     }
 
     pub(in crate::server) async fn drain_global_engines(&self) {
@@ -233,7 +236,7 @@ async fn watch_bindings(host: &Host) {
     }
 }
 
-fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
+pub(in crate::server) fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
     host.refresh_schedule_registrations()?;
     let mut store = host.schedules.store()?.borrow_mut();
     let ms = now();

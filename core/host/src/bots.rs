@@ -212,7 +212,17 @@ pub(crate) struct BotGatewayService {
 
 impl BotGatewayService {
     pub(crate) fn load(store: GatewayConfigStore) -> Result<Self> {
-        let http = GatewayHttpClient::new().ok();
+        let http = GatewayHttpClient::new()
+            .inspect_err(|_| {
+                crate::fault_events::record_and_log(
+                    "botsUnavailable",
+                    "host.bots",
+                    "httpClient",
+                    "gateway",
+                    false,
+                );
+            })
+            .ok();
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let stream = GatewayStreamController::new(events.clone());
         let service = Self {

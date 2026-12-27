@@ -3380,7 +3380,7 @@ impl Host {
             ));
         }
         // 交互唤醒可以复用暂停调度的连接，但仍须检查保存的启动输入是否已完成迁移。
-        if (scheduled || live.is_some()) && self.schedules.import_blocked(&input.project_id) {
+        if (scheduled || live.is_some()) && self.schedules.known_import_blocked(&input.project_id) {
             return Err(error(
                 "scheduleImportUnavailable",
                 "legacy scheduling import is unresolved",
@@ -4834,20 +4834,19 @@ impl Host {
                 }
             }
         }
+        // 查询失败必须留在准入之前，否则未结算的停机回执会阻断后续请求。
+        let schedule_busy =
+            matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()?;
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"hostId":self.identity.host_id,"generation":self.identity.generation,"strategy":input.strategy,"state":"acceptedPending","projects":[],"localRelay":{"state":"acceptedPending"}});
-        receipt["preparationPending"] = json!(true);
-        self.save_host_stop(&input.request_id, &digest, &receipt)?;
-        self.gateway.local_relay.quiesce(true);
-        self.changed();
-        if matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()? {
-            receipt
-                .as_object_mut()
-                .unwrap()
-                .remove("preparationPending");
+        if schedule_busy {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
-            receipt["message"] = json!("Host has an active general task");
+            receipt["message"] = json!(if self.schedules.store().is_err() {
+                "Host cannot verify idle state while schedules are unavailable"
+            } else {
+                "Host has an active general task"
+            });
             self.save_host_refusal(
                 &input.request_id,
                 &digest,
@@ -4856,6 +4855,10 @@ impl Host {
             )?;
             return Ok(receipt);
         }
+        receipt["preparationPending"] = json!(true);
+        self.save_host_stop(&input.request_id, &digest, &receipt)?;
+        self.gateway.local_relay.quiesce(true);
+        self.changed();
         if matches!(input.strategy, StopStrategy::IfIdle) && self.browsers().blocks_idle_stop() {
             // 浏览器忙态属于 Host 自身的准入边界，不能伪装成某个项目拒绝，
             // 也不能关闭页面或改变现有 cancel 语义。
