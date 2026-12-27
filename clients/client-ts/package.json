@@ -9,6 +9,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./side-chat-session": "./src/side-chat-session/side-chat-session.ts",
     "./transport": "./src/host-errors/transport.ts"
   }
 }

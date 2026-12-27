@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mts",
-    "test": "pnpm run build && node --test src/side-chat-session.test.ts && node ../../scripts/host-client.test.mjs"
+    "test": "pnpm run build && pnpm --filter @areal/client-ts test && node ../../scripts/host-client.test.mjs"
   },
   "dependencies": {
     "@areal/remote-client": "workspace:*"

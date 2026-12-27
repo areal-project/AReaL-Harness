@@ -2540,6 +2540,71 @@ test("R2 [P1-7a] close preserves original requestId and retries via recover (nev
   await ctrl.dispose();
 });
 
+test("V2 create keeps one pending slot until its own receipt identifies a watchable child", async () => {
+  let original = "";
+  let recovery = 0;
+  const fake = createFakeHostSocket({
+    sideExecutableV2: true,
+    onRpc(frame, reply) {
+      if (frame.method === "side.create") {
+        original = (frame.params as { requestId: string }).requestId;
+        reply({ requestId: UUID_1, threadId: "wrong-child" });
+        return true;
+      }
+      if (frame.method === "side.recover") {
+        recovery++;
+        if (recovery === 1) reply({ confirmed: true, requestId: UUID_2, accepted: false });
+        else if (recovery === 4) reply({ confirmed: true, requestId: original, status: "failed" });
+        else reply({
+          confirmed: true, requestId: original, threadId: recovery === 2 ? "pending:bad" : "real-child",
+        });
+        return true;
+      }
+    },
+  });
+  const host = createOrdinaryHostWsAdapter(() => makeTicket(), async () => fake.socket);
+  const store = createSideChatStore("create-slot", createMemorySideStorage());
+  const ctrl = new SideChatController({
+    host, store, projectId: "proj-1", sourceThreadId: "main-thread", serviceGeneration: "svc-1",
+    onChange() {},
+  });
+  try {
+    await host.subscribeShell(() => {});
+    await ctrl.init();
+    ctrl.setDraft("keep me");
+    const first = ctrl.createExecutableSide();
+    expect(ctrl.snapshot().canCreateExecutable).toBe(false);
+    await Promise.all([first, ctrl.createExecutableSide()]);
+    expect(Boolean(original)).toBe(true);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(ctrl.snapshot().pendingEntry?.requestId).toBe(original);
+      expect(ctrl.snapshot().draft).toBe("keep me");
+      expect(ctrl.snapshot().executableThreads).toEqual([]);
+      expect(fake.sent.some((frame) => frame.method === "session.watch")).toBe(false);
+      await ctrl.createExecutableSide();
+      await ctrl.recoverPending(SIDE_LEDGER_V2_CREATE);
+    }
+    expect(fake.sent.filter((frame) => frame.method === "side.create").length).toBe(1);
+    expect(fake.sent.filter((frame) => frame.method === "side.recover")
+      .map((frame) => (frame.params as { requestId: string }).requestId)).toEqual([original, original, original]);
+    expect(ctrl.snapshot().activeSideId).toBe("real-child");
+    expect(ctrl.snapshot().watchState).toBe("fresh");
+    expect(ctrl.snapshot().canCreateExecutable).toBe(true);
+    expect(await store.loadPending("proj-1", "main-thread", SIDE_LEDGER_V2_CREATE)).toBe(null);
+    ctrl.setDraft("preserve on rejection");
+    await ctrl.createExecutableSide();
+    expect(ctrl.snapshot().pendingEntry?.requestId).toBe(original);
+    await ctrl.recoverPending(SIDE_LEDGER_V2_CREATE);
+    expect(ctrl.snapshot().recoveryPhase).toBe("failed");
+    expect(ctrl.snapshot().draft).toBe("preserve on rejection");
+    expect(ctrl.snapshot().canCreateExecutable).toBe(true);
+    expect(ctrl.snapshot().executableThreads.map((item) => item.threadId)).toEqual(["real-child"]);
+  } finally {
+    await ctrl.dispose();
+    host.close();
+  }
+});
+
 test("R2 [P1-7b] unmounting SidePane during in-flight V2 create still registers V2 handle on cross-panel owner and clears exact v2:create ledger", async () => {
   let releaseCreate!: () => void;
   const store = createSideChatStore("r2-p1-7b", createMemorySideStorage());
