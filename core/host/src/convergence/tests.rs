@@ -194,65 +194,232 @@ fn archived(backup: &Path, manifest: &Value, path: &Path) -> Result<Vec<u8>> {
 
 #[tokio::test]
 async fn historical_dead_host_keeps_unknown_stop_and_raw_evidence() -> Result<()> {
-    let (_temp, roots, home) = fixture()?;
+    abandoned(true, false).await
+}
+
+#[tokio::test]
+async fn abandoned_binding_preserves_unknown_with_or_without_v1() -> Result<()> {
+    abandoned(false, true).await?;
+    abandoned(true, true).await
+}
+
+// P0.1b 保留旧版离线归档证据，随 V1 归档路径一并退役。
+fn publish_abandoned(
+    home: &Path,
+    pid: u32,
+    v1: bool,
+    binding: bool,
+) -> Result<(crate::HostIdentity, Uuid)> {
     let dir = home.join("host");
     storage::private_dir(&dir.join("operations"))?;
     let lock = storage::open_private(&home.join("host.lock"), true)?;
-    let host_id = Uuid::new_v4();
-    let generation = Uuid::new_v4();
+    let id = crate::HostIdentity {
+        version: 1,
+        host_id: Uuid::new_v4().to_string(),
+        generation: Uuid::new_v4().to_string(),
+        socket_path: storage::control_socket(&dir)?,
+        auth_file: dir.join("auth.json"),
+        pid,
+        executable_version: "0.1.30".into(),
+        executable_digest: None,
+    };
     let request = Uuid::new_v4();
-    let socket = storage::control_socket(&dir)?;
-    storage::write(&dir.join("identity.json"), &host_id)?;
+    storage::write(&dir.join("identity.json"), &id.host_id)?;
     storage::write(
         &dir.join("stop.json"),
         &json!({"version":1,"requestId":request,
-        "hostId":host_id,"generation":generation,"state":"admissionUnknown","strategy":"ifIdle","projects":[]}),
+        "hostId":id.host_id,"generation":id.generation,"state":"admissionUnknown","strategy":"ifIdle","projects":[]}),
     )?;
-    // P0.1b 保留旧版离线归档证据，随 V1 归档路径一并退役。
-    let publish = |pid: u32| -> Result<()> {
+    if v1 {
+        storage::write(&dir.join("host.json"), &id)?;
+    }
+    if binding {
+        storage::write(&id.auth_file, &"fixture")?;
         storage::write(
-            &dir.join("host.json"),
-            &json!({"version":1,"hostId":host_id,
-            "generation":generation,"socketPath":socket,"pid":pid,"authFile":dir.join("auth.json"),"executableVersion":"0.1.30"}),
+            &dir.join("auth-binding.json"),
+            &crate::auth_binding::Binding::new(&id, &lock, "fixture")?,
         )?;
-        storage::write(
-            &dir.join("service-run.json"),
-            &json!({"active":true,"managed":false,
-            "pid":pid,"crashes":[],"crashLoopStopped":false}),
-        )
-    };
+    }
+    storage::write(
+        &dir.join("service-run.json"),
+        &json!({"active":true,"managed":false,"pid":pid,"crashes":[],"crashLoopStopped":false}),
+    )?;
+    Ok((id, request))
+}
+
+#[test]
+fn abandoned_binding_rejects_replaced_lock_and_conflicting_generation() -> Result<()> {
+    let (_temp, _, home) = fixture()?;
+    let (mut id, _) = publish_abandoned(&home, i32::MAX as u32, false, true)?;
+    let named = home.join("host.lock");
+    let saved = home.join("original.lock");
+    fs::rename(&named, &saved)?;
+    drop(storage::open_private(&named, true)?);
+    assert_eq!(
+        offline::candidate(&home).unwrap_err().to_string(),
+        "Host binding owner changed"
+    );
+    fs::rename(saved, named)?;
+    assert!(offline::candidate(&home)?);
+    id.generation = Uuid::new_v4().to_string();
+    storage::write(&home.join("host/host.json"), &id)?;
+    assert_eq!(
+        offline::candidate(&home).unwrap_err().to_string(),
+        "conflicting Host generations"
+    );
+    Ok(())
+}
+
+#[test]
+fn interrupted_archival_is_offline_even_with_recycled_pid() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    publish_abandoned(&home, std::process::id(), true, true)?;
+    assert!(!offline::candidate(&home)?);
+    let dir = home.join("host");
+    fs::rename(
+        dir.join("auth-binding.json"),
+        dir.join("abandoned-auth-binding.json"),
+    )?;
+    assert!(offline::candidate(&home)?);
+    assert!(offline::verify(&home, &roots.default).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_archival_rechecks_retired_binding_after_backup() -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    publish_abandoned(&home, i32::MAX as u32, true, true)?;
+    let dir = home.join("host");
+    let auth = dir.join("abandoned-auth-binding.json");
+    fs::rename(dir.join("auth-binding.json"), &auth)?;
+    let mut locks = Locks::default();
+    locks.take(home.join("host.lock"), false)?;
+    locks.take(dir.join("lifecycle.lock"), true)?;
+    let audit = offline::verify(&home, &roots.default)?;
+    let (snapshot, _) = archive::backup(&roots, std::slice::from_ref(&audit))?;
+    let bytes = archived(
+        &snapshot,
+        &storage::read(&snapshot.join("manifest.json"))?,
+        &auth,
+    )?;
+    let mut changed = bytes.clone();
+    changed.push(b' ');
+    storage::write_bytes(&auth, &changed)?;
+    assert_eq!(
+        offline::retire(&audit, &roots.default)
+            .unwrap_err()
+            .to_string(),
+        "abandoned Host changed during backup"
+    );
+    assert!(dir.join("host.json").exists());
+    storage::write_bytes(&auth, &bytes)?;
+    offline::retire(&audit, &roots.default)?;
+    assert!(!dir.join("host.json").exists());
+    let retry = json!(offline::verify(&home, &roots.default)?);
+    for name in ["abandoned-host.json", "abandoned-auth-binding.json"] {
+        let path = dir.join(name);
+        assert_eq!(
+            retry["evidence"][path.to_str().unwrap()],
+            storage::digest(&fs::read(path)?)
+        );
+    }
+    Ok(())
+}
+
+async fn abandoned(v1: bool, binding: bool) -> Result<()> {
+    let (_temp, roots, home) = fixture()?;
+    let dir = home.join("host");
+    let auth = dir.join("auth-binding.json");
+    let publish = |pid| publish_abandoned(&home, pid, v1, binding);
     publish(std::process::id())?;
+    assert_eq!(dir.join("host.json").exists(), v1);
+    assert_eq!(auth.exists(), binding);
+    assert!(!offline::candidate(&home)?);
     assert!(roots.retire().await.is_err());
-    publish(i32::MAX as u32)?;
+    let (id, request) = publish(i32::MAX as u32)?;
+    let crate::HostIdentity {
+        host_id,
+        generation,
+        socket_path: socket,
+        ..
+    } = id;
+    assert!(offline::candidate(&home)?);
+    let lock = storage::open_private(&home.join("host.lock"), false)?;
     lock.try_lock_exclusive()?;
-    assert!(roots.retire().await.is_err());
+    assert_eq!(
+        roots.retire().await.unwrap_err().to_string(),
+        "lifecycle lock busy"
+    );
     drop(lock);
     let listener = std::os::unix::net::UnixListener::bind(&socket)?;
-    assert!(roots.retire().await.is_err());
+    assert_eq!(
+        roots.retire().await.unwrap_err().to_string(),
+        "live or unverifiable socket"
+    );
     drop(listener);
     let lifecycle_lock = storage::open_private(&dir.join("lifecycle.lock"), false)?;
     lifecycle_lock.try_lock_exclusive()?;
-    assert!(roots.retire().await.is_err());
+    assert_eq!(
+        roots.retire().await.unwrap_err().to_string(),
+        "lifecycle lock busy"
+    );
     drop(lifecycle_lock);
     assert!(!roots.receipt().exists());
     let mut pending = json!([{"home":home,"requestId":Uuid::new_v4(),"targetHostId":host_id,
         "targetGeneration":generation,"pid":i32::MAX,"processInstance":format!("{}@fixture",i32::MAX),
         "intent":"stop-host","strategy":"ifIdle"}]);
     storage::write(&dir.join("lifecycle.json"), &pending)?;
-    assert!(roots.retire().await.is_err());
+    assert_eq!(
+        roots.retire().await.unwrap_err().to_string(),
+        "unresolved lifecycle request"
+    );
     pending[0]["requestId"] = json!(request);
     storage::write(&dir.join("lifecycle.json"), &pending)?;
-    let descriptor = fs::read(dir.join("host.json"))?;
+    let descriptor = storage::read_bytes(&dir.join("host.json"))?;
+    let mut locks = Locks::default();
+    locks.take(home.join("host.lock"), false)?;
+    locks.take(dir.join("lifecycle.lock"), false)?;
+    let audit = offline::verify(&home, &roots.default)?;
+    let (snapshot, _) = archive::backup(&roots, std::slice::from_ref(&audit))?;
+    let run = dir.join("service-run.json");
+    let bytes = fs::read(&run)?;
+    let mut changed = bytes.clone();
+    changed.push(b' ');
+    storage::write_bytes(&run, &changed)?;
+    assert!(offline::retire(&audit, &roots.default).is_err());
+    assert_eq!(dir.join("host.json").exists(), v1);
+    assert_eq!(auth.exists(), binding);
+    let manifest = storage::read(&snapshot.join("manifest.json"))?;
+    assert_eq!(archived(&snapshot, &manifest, &run)?, bytes);
+    storage::write_bytes(&run, &bytes)?;
+    std::fs::rename(&socket, dir.join("original.sock"))?;
+    drop(std::os::unix::net::UnixListener::bind(&socket)?);
+    assert!(offline::retire(&audit, &roots.default).is_err());
+    std::fs::remove_file(&socket)?;
+    std::fs::rename(dir.join("original.sock"), &socket)?;
+    drop(locks);
     let result = roots.retire().await?;
     let (backup, manifest) = inventory(&result)?;
     assert_eq!(manifest["abandonedHosts"][0]["requestId"], json!(request));
     assert_eq!(manifest["skippedDeadSockets"], json!([socket]));
     assert!(!dir.join("host.json").exists());
-    assert_eq!(fs::read(dir.join("abandoned-host.json"))?, descriptor);
-    assert_eq!(
-        archived(&backup, &manifest, &dir.join("host.json"))?,
-        descriptor
-    );
+    assert_eq!(manifest["abandonedHosts"][0]["state"], "admissionUnknown");
+    if v1 {
+        let descriptor = descriptor.unwrap();
+        assert_eq!(fs::read(dir.join("abandoned-host.json"))?, descriptor);
+        assert_eq!(
+            archived(&backup, &manifest, &dir.join("host.json"))?,
+            descriptor
+        );
+    }
+    if binding {
+        assert!(!auth.exists());
+        assert!(offline::candidate(&home)?);
+        assert_eq!(
+            archived(&backup, &manifest, &auth)?,
+            fs::read(dir.join("abandoned-auth-binding.json"))?
+        );
+    }
     for name in ["stop.json", "service-run.json", "lifecycle.json"] {
         assert_eq!(
             archived(&backup, &manifest, &dir.join(name))?,

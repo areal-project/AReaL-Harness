@@ -20,7 +20,14 @@ fn same(file: &File, path: &Path) -> Result<()> {
     );
     Ok(())
 }
+#[derive(PartialEq)]
+struct Previous {
+    socket: Option<(u64, u64)>,
+    descriptor: Option<(u64, u64, String)>,
+}
+
 pub(crate) struct Publication {
+    previous: Option<Previous>,
     home: PathBuf,
     root: File,
     lock: File,
@@ -28,7 +35,6 @@ pub(crate) struct Publication {
     socket: PathBuf,
     parent: File,
     bound: Option<(u64, u64)>,
-    descriptor: Option<(u64, u64)>,
     binding: Option<(u64, u64)>,
     armed: bool,
 }
@@ -48,6 +54,7 @@ impl Publication {
         let parent = socket.parent().context("socket parent")?;
         storage::private_dir(parent)?;
         let this = Self {
+            previous: None,
             home: home.into(),
             root: directory(home)?,
             lock: lock.try_clone()?,
@@ -55,7 +62,6 @@ impl Publication {
             parent: directory(parent)?,
             socket,
             bound: None,
-            descriptor: None,
             binding: None,
             armed: true,
         };
@@ -81,12 +87,6 @@ impl Publication {
             ensure!(
                 socket_identity(&self.home.join("host/auth-binding.json"))? == id,
                 "Host authentication displaced"
-            );
-        }
-        if let Some(id) = self.descriptor {
-            ensure!(
-                socket_identity(&self.home.join("host/host.json"))? == id,
-                "Host discovery displaced"
             );
         }
         Ok(())
@@ -140,18 +140,55 @@ impl Publication {
         Ok(Some(id))
     }
 
-    pub(crate) async fn prepare_cutover(&self) -> Result<()> {
-        // 旧代异常退出可能留下绑定。持锁且确认旧端点不再监听后，才可撤下旧代发现信息。
+    fn descriptor(&self) -> Result<Option<(u64, u64, String)>> {
+        let path = self.home.join("host/host.json");
+        let Some(m) = metadata(&path)? else {
+            return Ok(None);
+        };
+        let id: crate::HostIdentity = storage::read(&path)?;
+        ensure!(
+            id.socket_path == self.socket && id.auth_file == self.home.join("host/auth.json"),
+            "foreign Host descriptor"
+        );
+        Ok(Some((
+            m.dev(),
+            m.ino(),
+            storage::digest(&serde_json::to_vec(&id)?),
+        )))
+    }
+
+    pub(crate) async fn prepare_cutover(&mut self) -> Result<()> {
         self.check()?;
-        if metadata(&self.home.join("host/auth-binding.json"))?.is_some() {
-            self.dead().await?;
-            self.check()?;
-            self.clear_previous_binding()?;
+        let path = self.home.join("host/auth-binding.json");
+        let binding = metadata(&path)?.map(|m| (m.dev(), m.ino()));
+        let descriptor = self.descriptor()?;
+        if descriptor.is_some() || binding.is_some() {
+            crate::convergence::check_installed_home_for(&self.home)?;
         }
+        if binding.is_some() {
+            let prior: crate::auth_binding::Binding = storage::read(&path)?;
+            prior.check_owner(&self.lock)?;
+            if let Some((_, _, digest)) = &descriptor {
+                ensure!(
+                    *digest == storage::digest(&serde_json::to_vec(&prior.identity)?),
+                    "conflicting Host generations"
+                );
+            }
+        }
+        let socket = self.dead().await?;
+        self.check()?;
+        ensure!(
+            descriptor == self.descriptor()?
+                && binding == metadata(&path)?.map(|m| (m.dev(), m.ino())),
+            "Host discovery changed"
+        );
+        // 工作台迁移前撤下旧认证。V1 原件要等迁移完成并再次核实原端点后才能删除。
+        self.clear_previous_binding(binding)?;
+        self.previous = Some(Previous { socket, descriptor });
         Ok(())
     }
 
-    fn clear_previous_binding(&self) -> Result<()> {
+    fn clear_previous_binding(&self, binding: Option<(u64, u64)>) -> Result<()> {
         if let Some(auth) = metadata(&self.home.join("host/auth.json"))? {
             ensure!(
                 auth.is_file()
@@ -162,7 +199,8 @@ impl Publication {
         }
         if let Some(meta) = metadata(&self.home.join("host/auth-binding.json"))? {
             ensure!(
-                meta.is_file()
+                Some((meta.dev(), meta.ino())) == binding
+                    && meta.is_file()
                     && meta.uid() == unsafe { libc::geteuid() }
                     && meta.mode() & 0o077 == 0,
                 "invalid previous Host authentication binding"
@@ -174,6 +212,9 @@ impl Publication {
 
     pub async fn bind(&mut self) -> Result<(UnixListener, PathBuf)> {
         self.check()?;
+        if self.previous.is_none() {
+            self.prepare_cutover().await?;
+        }
         let dead = self.dead().await?;
         let path = storage::private_socket_name(&self.socket)?;
         self.check_owner()?;
@@ -192,15 +233,17 @@ impl Publication {
                 "Host socket changed"
             );
             self.check()?;
-            self.clear_previous_binding()?;
-            let descriptor = self.home.join("host/host.json");
-            if let Some(meta) = metadata(&descriptor)? {
-                ensure!(
-                    meta.is_file() && meta.uid() == unsafe { libc::geteuid() },
-                    "invalid previous host discovery file"
-                );
-                fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
-            }
+            let descriptor = self.descriptor()?;
+            ensure!(
+                self.previous
+                    == Some(Previous {
+                        socket: dead,
+                        descriptor: descriptor.clone()
+                    })
+                    && metadata(&self.home.join("host/auth-binding.json"))?.is_none(),
+                "Host discovery changed during cutover"
+            );
+            self.check_owner()?;
             let name = self.socket.file_name().unwrap();
             if let Some(id) = dead {
                 ensure!(
@@ -222,6 +265,14 @@ impl Publication {
                 self.socket.symlink_metadata()?.mode() & 0o777 == 0o600,
                 "invalid published socket mode"
             );
+            if descriptor.is_some() {
+                ensure!(
+                    descriptor == self.descriptor()?,
+                    "Host descriptor displaced"
+                );
+                self.check()?;
+                fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
+            }
             Ok((listener, self.socket.clone()))
         }
         .await;
@@ -234,16 +285,11 @@ impl Publication {
         self.binding = Some(self.write("auth-binding.json", binding)?);
         self.check()
     }
-    pub fn publish(&mut self, identity: &crate::HostIdentity) -> Result<()> {
-        self.descriptor = Some(self.write("host.json", identity)?);
-        self.check()
-    }
     pub fn disarm(&mut self) {
         self.armed = false;
     }
     pub fn cleanup(&mut self) -> Result<()> {
         self.check_owner()?;
-        let descriptor = self.home.join("host/host.json");
         let matches = |path: &Path, expected: Option<(u64, u64)>| -> Result<bool> {
             let Some(id) = expected else { return Ok(false) };
             let Some(m) = metadata(path)? else {
@@ -254,15 +300,10 @@ impl Publication {
         };
         matches(&self.socket, self.bound)?;
         let binding = self.home.join("host/auth-binding.json");
-        matches(&descriptor, self.descriptor)?;
         if matches(&binding, self.binding)? {
             fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
         }
         self.binding = None;
-        if matches(&descriptor, self.descriptor)? {
-            fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
-        }
-        self.descriptor = None;
         self.check_owner()?;
         if matches(&self.socket, self.bound)? {
             fs::unlinkat(
@@ -329,7 +370,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let mut p = owner(dir.path()).await;
             let path = dir.path().join("host/auth-binding.json");
-            storage::write(&path, &"stale").unwrap();
+            publish(&mut p, "stale");
+            p.binding = None;
             if tampered {
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
                 assert!(p.bind().await.is_err());
@@ -345,16 +387,120 @@ mod tests {
     #[tokio::test]
     async fn cutover_keeps_unsafe_binding_and_live_socket() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let p = owner(dir.path()).await;
+        let mut p = owner(dir.path()).await;
         let path = dir.path().join("host/auth-binding.json");
-        storage::write(&path, &"previous")?;
+        publish(&mut p, "previous");
+        p.binding = None;
+        let bytes = std::fs::read(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
         assert!(p.prepare_cutover().await.is_err());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         let _listener = UnixListener::bind(&p.socket)?;
         std::fs::set_permissions(&p.socket, std::fs::Permissions::from_mode(0o600))?;
         assert!(p.prepare_cutover().await.is_err());
-        assert_eq!(storage::read::<String>(&path)?, "previous");
+        assert_eq!(std::fs::read(&path)?, bytes);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pending_spaces_preserve_both_discovery_files() -> Result<()> {
+        // 单独进程隔离 HOME，避免其他并发用例绕开或误触安装版检查。
+        let Some(root) = std::env::var_os("AREAL_TEST_CUTOVER_ROOT") else {
+            let root = tempfile::tempdir_in("/tmp")?;
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .env("AREAL_TEST_CUTOVER_ROOT", root.path())
+                .env("HOME", root.path())
+                .env_remove("AREAL_CORE_USER_HOME")
+                .status()?;
+            assert!(status.success());
+            assert!(root.path().join(".areal/host/auth.json").is_file());
+            return Ok(());
+        };
+        let home = PathBuf::from(root).canonicalize()?.join(".areal");
+        let mut p = owner(&home).await;
+        publish(&mut p, "previous");
+        p.binding = None;
+        let auth = home.join("host/auth-binding.json");
+        let old = home.join("host/host.json");
+        storage::write(
+            &old,
+            &storage::read::<crate::auth_binding::Binding>(&auth)?.identity,
+        )?;
+        let bytes = (std::fs::read(&auth)?, std::fs::read(&old)?);
+        let space = home.join("spaces/old");
+        storage::private_dir(&space)?;
+        let error = p.prepare_cutover().await.unwrap_err();
+        assert!(error.to_string().contains("converge-spaces"));
+        assert_eq!((std::fs::read(&auth)?, std::fs::read(&old)?), bytes);
+        std::fs::remove_dir(space)?;
+        p.prepare_cutover().await?;
+        assert!(!auth.exists() && old.exists());
+        let (_listener, _) = p.bind().await?;
+        assert!(!old.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn conflicting_generations_preserve_both_discovery_files() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut p = owner(root.path()).await;
+        publish(&mut p, "old");
+        p.disarm();
+        drop(p);
+        let auth = root.path().join("host/auth-binding.json");
+        let old = root.path().join("host/host.json");
+        let mut id = storage::read::<crate::auth_binding::Binding>(&auth)?.identity;
+        id.generation = "other".into();
+        storage::write(&old, &id)?;
+        let mut p = owner(root.path()).await;
+        assert!(p.prepare_cutover().await.is_err());
+        assert!(auth.exists() && old.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cutover_preserves_v1_if_socket_or_lock_changes() -> Result<()> {
+        for replace_lock in [false, true] {
+            let root = tempfile::tempdir()?;
+            let mut p = owner(root.path()).await;
+            publish(&mut p, "before");
+            p.binding = None;
+            let path = p.home.join("host/host.json");
+            let binding = p.home.join("host/auth-binding.json");
+            storage::write(
+                &path,
+                &storage::read::<crate::auth_binding::Binding>(&binding)?.identity,
+            )?;
+            let bytes = std::fs::read(&path)?;
+            let live = UnixListener::bind(&p.socket)?;
+            std::fs::set_permissions(&p.socket, std::fs::Permissions::from_mode(0o600))?;
+            assert!(p.prepare_cutover().await.is_err());
+            assert!(binding.exists() && path.exists());
+            drop(live);
+            p.prepare_cutover().await?;
+            assert_eq!(std::fs::read(&path)?, bytes);
+            let replaced = if replace_lock {
+                p.home.join("host.lock")
+            } else {
+                p.socket.clone()
+            };
+            std::fs::rename(&replaced, root.path().join("original"))?;
+            if replace_lock {
+                storage::open_private(&replaced, true)?;
+            } else {
+                drop(UnixListener::bind(&replaced)?);
+                std::fs::set_permissions(&replaced, std::fs::Permissions::from_mode(0o600))?;
+            }
+            let id = socket_identity(&replaced)?;
+            assert!(p.bind().await.is_err());
+            assert_eq!(socket_identity(&replaced)?, id);
+            assert_eq!(std::fs::read(path)?, bytes);
+        }
         Ok(())
     }
 
@@ -379,7 +525,7 @@ mod tests {
         };
         let binding = crate::auth_binding::Binding::new(&identity, &p.lock, generation).unwrap();
         p.authenticate(&binding).unwrap();
-        p.publish(&identity).unwrap();
+        assert!(!p.home.join("host/host.json").exists());
     }
 
     #[tokio::test]
@@ -397,6 +543,14 @@ mod tests {
                 std::fs::remove_file(&old.socket).unwrap();
             }
             let mut new = owner(&home).await;
+            if !replace_home {
+                assert!(new.bind().await.is_err());
+                std::fs::rename(
+                    home.join("host/auth-binding.json"),
+                    home.join("displaced.json"),
+                )
+                .unwrap();
+            }
             let (_listener, socket) = new.bind().await.unwrap();
             publish(&mut new, "new");
             assert!(old.cleanup().is_err());

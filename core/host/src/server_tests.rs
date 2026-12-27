@@ -4337,3 +4337,36 @@ async fn upgrade_v17_startup_releases_only_unowned_corrupt_stop_pointer() {
         })
         .await;
 }
+
+#[test]
+fn epoch_verifies_nested_generation_and_token_under_named_lease() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = schedules::tests::fixture(root.path());
+    let dir = host.home.join("host");
+    let lock = Arc::new(storage::open_private(&host.home.join("host.lock"), true)?);
+    lock.try_lock_exclusive()?;
+    host.recovery = recovery_index::Recovery::new(&lock);
+    host.stop_admission.inventory_required = true;
+    host.identity.socket_path = storage::control_socket(&dir)?;
+    host.identity.auth_file = dir.join("auth.json");
+    host.verify_epoch()?;
+    host.stop_admission.published.set(true);
+    assert!(host.verify_epoch().is_err());
+    let path = dir.join("auth-binding.json");
+    let write =
+        |id, token| storage::write(&path, &crate::auth_binding::Binding::new(id, &lock, token)?);
+    let mut other = host.identity.clone();
+    other.generation = uuid::Uuid::new_v4().to_string();
+    write(&other, &host.token)?;
+    assert!(host.verify_epoch().is_err());
+    let mut repackaged = host.identity.clone();
+    repackaged.executable_version.push_str("-changed");
+    write(&repackaged, &host.token)?;
+    assert!(host.verify_epoch().is_err());
+    write(&host.identity, "wrong")?;
+    assert!(host.verify_epoch().is_err());
+    write(&host.identity, &host.token)?;
+    storage::write(&dir.join("host.json"), &other)?;
+    host.verify_epoch()?;
+    Ok(())
+}

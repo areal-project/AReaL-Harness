@@ -280,15 +280,14 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     assert_eq!(marker["phase"], "committed");
     assert_eq!(marker["empty"], true);
     assert!(!home.join("workbench/backend-launch.json").exists());
-    // 原位注入旧代，避免替换发布者持有的 inode。P0.1b 移除双写后可删除还原步骤。
     let path = home.join("host/host.json");
+    assert!(!path.exists());
     let mut stale = binding["identity"].clone();
     stale["generation"] = json!(uuid::Uuid::new_v4());
-    std::fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
+    storage::write(&path, &stale).unwrap();
     let current = Client::connect_at(home.clone()).await.unwrap();
     assert_eq!(&current.identity().generation, generation);
     let mut socket = connect(&current).await;
-    std::fs::write(&path, serde_json::to_vec(&binding["identity"]).unwrap()).unwrap();
     let config = home.join("config.toml");
     let prior = std::fs::read(&config).unwrap();
     std::fs::write(&config, "[broken").unwrap();
@@ -583,4 +582,73 @@ async fn inventory_circuit_requires_an_intervening_clean_boot() {
             assert_eq!(std::fs::read(&manifest).unwrap(), b"{");
         }
     }
+}
+
+#[tokio::test]
+async fn killed_host_restarts_from_each_discovery_layout() -> anyhow::Result<()> {
+    for (v1, binding, pending) in [
+        (true, false, false),
+        (true, true, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        std::fs::write(root.join("isolated-fixture"), [])?;
+        let host = root.join("home/host");
+        let (mut child, client) = start_host(&root).await;
+        let previous = client.identity();
+        let request = uuid::Uuid::new_v4().to_string();
+        let stop = host.join("stop.json");
+        let operation = host
+            .join("operations")
+            .join(format!("{}.json", storage::digest(request.as_bytes())));
+        if pending {
+            storage::write(
+                &stop,
+                &json!({
+                    "version":1, "method":"host.stop", "requestId":request, "hostId":previous.host_id,
+                    "generation":previous.generation, "state":"admissionUnknown", "strategy":"ifIdle", "projects":[]
+                }),
+            )?;
+            assert!(!operation.exists());
+        }
+        child.kill().await?;
+        let snapshot = storage::read_bytes(&stop)?;
+        assert_eq!(snapshot.is_some(), pending);
+        // 此时锁已释放，拒绝必须来自原代缺少干净退出证明。
+        let error = areal_host::wait_released_for(
+            &root.join("home"),
+            previous.generation.parse()?,
+            &previous.host_id,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "original Host clean exit is unconfirmed");
+        let old = host.join("host.json");
+        let auth = host.join("auth-binding.json");
+        if v1 {
+            storage::write(&old, previous)?;
+        }
+        assert_eq!(old.exists(), v1);
+        assert!(auth.exists());
+        if !binding {
+            std::fs::remove_file(&auth)?;
+        }
+        let (child, next) = start_host(&root).await;
+        assert_eq!(next.identity().host_id, previous.host_id);
+        assert_ne!(next.identity().generation, previous.generation);
+        assert!(!old.exists());
+        let run: Value = storage::read(&host.join("service-run.json"))?;
+        assert_ne!(run["lastCleanExitGeneration"], previous.generation);
+        assert_eq!(run["lastExitKind"], "unmanagedReset");
+        if pending {
+            assert!(next.operation(&request).await?.is_none());
+            assert!(!operation.exists());
+        }
+        assert_eq!(storage::read_bytes(&stop)?, snapshot);
+        stop_host(child, next).await;
+        assert!(!auth.exists() && !previous.socket_path.exists());
+    }
+    Ok(())
 }

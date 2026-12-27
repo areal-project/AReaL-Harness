@@ -60,11 +60,18 @@ impl Binding {
             token_digest: storage::digest(token.as_bytes()),
         })
     }
-    pub fn verify(&self, home: &Path, owner: &File, token: &str) -> Result<HostIdentity> {
+    // 清理历史绑定时允许跨系统重启，认证当前代仍须核对 bootUUID。
+    pub fn check_owner(&self, owner: &File) -> Result<()> {
         ensure!(
-            self.uid == unsafe { libc::geteuid() }
-                && self.boot == boot()?
-                && self.lock == inode(owner)?
+            self.uid == unsafe { libc::geteuid() } && self.lock == inode(owner)?,
+            "Host binding owner changed"
+        );
+        Ok(())
+    }
+    pub fn verify(&self, home: &Path, owner: &File, token: &str) -> Result<HostIdentity> {
+        self.check_owner(owner)?;
+        ensure!(
+            self.boot == boot()?
                 && self.identity.socket_path == storage::control_socket(&home.join("host"))?
                 && self.identity.auth_file == home.join("host/auth.json")
                 && self.token_digest == storage::digest(token.as_bytes()),

@@ -329,6 +329,7 @@ struct Slot {
 struct StopAdmission {
     release: RefCell<Option<String>>,
     inventory_required: bool,
+    published: Cell<bool>,
     fences: RefCell<Vec<std::fs::File>>,
     degraded: RefCell<Vec<String>>,
     managed: bool,
@@ -1037,12 +1038,12 @@ async fn run_local_mode_inner(
             .as_secs()
             .try_into()?,
     );
-    discovery_guard.publish(&host.identity)?;
     discovery_guard.authenticate(&crate::auth_binding::Binding::new(
         &host.identity,
         &lock,
         &host.token,
     )?)?;
+    host.stop_admission.published.set(true);
     host.settle_update_start(transition.as_ref())?;
     if controlled {
         ensure!(
@@ -1175,6 +1176,7 @@ async fn run_local_mode_inner(
     host.registry.vault.close().await;
 
     discovery_guard.cleanup()?;
+    host.stop_admission.published.set(false);
     owner_cleanup?;
     crate::service_run::ServiceRun::finish(
         &discovery_guard,
