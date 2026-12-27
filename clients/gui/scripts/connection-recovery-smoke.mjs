@@ -170,6 +170,7 @@ function traceSocket(socket) {
       method: frame.method,
       id: frame.id,
       commandId: frame.commandId ?? null,
+      hasFirstMessage: frame.method === "session.create" ? !!frame.params?.firstMessage : undefined,
       queriedCommandId: frame.method === "command.read" ? frame.params?.commandId : undefined,
       projectId: frame.context?.projectId ?? frame.params?.projectId ?? null,
       serviceGeneration: frame.context?.serviceGeneration ?? null,
@@ -229,6 +230,10 @@ function traceSocket(socket) {
     if (entry) {
       entry.admissionState = frame.result?.admissionState ?? null;
       entry.errorCode = frame.error?.code ?? frame.result?.error?.code ?? null;
+      if (entry.method === "session.create" && !frame.error) {
+        entry.threadId = frame.result?.threadId;
+        entry.turnId = frame.result?.turnId;
+      }
       if (entry.method === "project.activate" && !frame.error) {
         entry.activation = {
           projectId: frame.result?.projectId,
@@ -368,6 +373,26 @@ async function visibleState() {
       observedFailures: globalThis.connectionJourneyFailures ?? [],
     };
   });
+}
+// 空草稿首条消息随建会一次提交。核对本次动作的所有写入，不能用另一条 send 凑齐证据。
+function firstSubmissionSince(start, projectId, result) {
+  const commands = wire
+    .slice(start)
+    .filter((entry) => entry.method === "session.create" || entry.method === "session.send");
+  targetAssertion(
+    explorationMode ? "exploration-no-replay" : "submission-no-replay",
+    commands.length === 1,
+    "The first message must create one Thread without a separate send",
+  );
+  const [creation] = commands;
+  assert.equal(creation.method, "session.create");
+  assert.equal(creation.projectId, projectId);
+  assert.equal(creation.hasFirstMessage, true);
+  assert.ok(creation.commandId);
+  assert.equal(creation.admissionState, "accepted");
+  assert.equal(creation.threadId, result.threadId);
+  assert.equal(creation.turnId, result.turnId);
+  return creation;
 }
 async function settleTurn(threadId, text, priorTurnIds = []) {
   const options = { binary: coreBin, env, gui, threadId, workspace: scene.project };
@@ -601,7 +626,9 @@ async function exploreRecovery({ projectId, uiProjectId, modelSelection }) {
           "exploration-draft-settlement",
         );
         expectedDraft = "";
-        const sends = wire.slice(wireStart).filter((entry) => entry.method === "session.send");
+        const sends = submissions.length
+          ? wire.slice(wireStart).filter((entry) => entry.method === "session.send")
+          : [firstSubmissionSince(wireStart, projectId, result)];
         targetAssertion(
           "exploration-no-replay",
           sends.length === 1 && sends[0].admissionState === "accepted",
@@ -1159,35 +1186,23 @@ try {
 
     stage = "continuedSubmission";
     await sendReady(page);
+    const beforeFirst = wire.length;
     await page.getByTestId("chat-input").first().press("Enter");
     const threadId = await until(
       () => workbench.getAttribute("data-thread-id"),
       "First send publishes the authoritative Thread identity",
     );
     const continued = await settleTurn(threadId, draft);
-    const firstSubmission = wire.findLast(
-      (entry) =>
-        entry.method === "session.send" &&
-        entry.projectId === projectId &&
-        entry.admissionState === "accepted",
-    );
-    const creation = wire.findLast(
-      (entry) =>
-        entry.method === "session.create" &&
-        entry.projectId === projectId &&
-        entry.admissionState === "accepted",
-    );
-    assert.ok(firstSubmission?.commandId, "The original first-message send command was accepted");
-    assert.ok(creation?.commandId, "The Thread creation command was accepted separately");
+    const creation = firstSubmissionSince(beforeFirst, projectId, continued);
     await page.screenshot({ path: join(out, "continued-submission.png") });
     await pass(
       stage,
       {
         projectId,
         ...continued,
-        requestId: firstSubmission.commandId,
+        requestId: creation.commandId,
         createCommandId: creation.commandId,
-        connectionId: firstSubmission.connectionId,
+        connectionId: creation.connectionId,
       },
       ["continued-submission.png"],
     );

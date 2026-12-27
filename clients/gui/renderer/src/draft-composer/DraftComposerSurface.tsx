@@ -292,14 +292,18 @@ export function renderDraftComposerSurface(
                     <TitleTooltip title={label}>
                       <span className="composer-queue-copy">{label}</span>
                     </TitleTooltip>
-                    {item.status === "unknown" && <small>{t("chat.queue.unknown")}</small>}
+                    {item.status === "unknown" && (
+                      <small className="composer-queue-status">{t("chat.queue.unknown")}</small>
+                    )}
                     {item.status === "failed" && (
                       <TitleTooltip title={item.reason ?? t("chat.queue.failed")}>
-                        <small aria-label={item.reason}>{t("chat.queue.failed")}</small>
+                        <small className="composer-queue-status" aria-label={item.reason}>
+                          {t("chat.queue.failed")}
+                        </small>
                       </TitleTooltip>
                     )}
                     {(item.status === "waiting" || item.status === "failed") && (
-                      <span className="composer-queue-actions">
+                      <span className="composer-queue-actions composer-queue-tail">
                         {item.status === "waiting" && (
                           <Button
                             type="button"

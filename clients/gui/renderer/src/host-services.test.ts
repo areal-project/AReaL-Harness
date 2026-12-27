@@ -6858,3 +6858,171 @@ it("preserves degraded idle turnId on steer receipt when Host starts a new turn"
     disposeHostReadServices(services);
   }
 });
+
+it("follow-up send does not fail when concurrent selectSession(mode: auto) overlaps initial open", async () => {
+  const wire = transport({
+    ...observation,
+    thread: { ...observation.thread, desktop: { configuration: { revision: 1 } } },
+  });
+  let openCalls = 0;
+  const openGates: Array<() => void> = [];
+  const writeCalls: Array<{ method: string; params: unknown }> = [];
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const opened = await wire.factory(lifecycle);
+      return {
+        ...opened,
+        identity: {
+          ...opened.identity,
+          sessionOpenAuto: true,
+          writeMethods: ["session.send"],
+        },
+        transport: {
+          ...opened.transport,
+          request: async (method, params, context) => {
+            if (method === "session.open") {
+              openCalls += 1;
+              await new Promise<void>((resolve) => {
+                openGates.push(resolve);
+              });
+            }
+            return opened.transport.request(method, params, context);
+          },
+          write: async (method: string, params: unknown, _context: unknown, commandId?: string) => {
+            writeCalls.push({ method, params });
+            return {
+              admissionState: "accepted",
+              commandId,
+              method,
+              target: { threadId: "thread" },
+              threadId: "thread",
+              queued: true,
+              receipt: { queueItemId: "q-followup-2" },
+            };
+          },
+        },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    const { call } = await import("./services.js");
+    // 复现 1-RTT 建会后 Composer 子 effect 抢先 drain 追发 "2"（无 mode）与父级导航 selectSession(mode: "auto") 竞态。
+    const sendPromise = call(services, "send", {
+      projectId: "alias",
+      threadId: "thread",
+      text: "2",
+      enqueue: true,
+      requestId: "88888888-8888-4888-8888-888888888888",
+    });
+    await vi.waitFor(() => expect(openCalls).toBeGreaterThanOrEqual(1));
+    const navOpenPromise = services.reads!.selectSession({
+      projectId: "alias",
+      threadId: "thread",
+      mode: "auto",
+    });
+    expect(openCalls).toBe(1);
+    expect(writeCalls).toHaveLength(0);
+    openGates[0]();
+    await navOpenPromise;
+    const receipt = await sendPromise;
+    expect(receipt).toEqual({
+      threadId: "thread",
+      queued: true,
+      queueItemId: "q-followup-2",
+    });
+    expect(openCalls).toBe(1);
+    expect(writeCalls).toHaveLength(1);
+    expect(writeCalls[0]).toMatchObject({
+      method: "session.send",
+      params: expect.objectContaining({
+        threadId: "thread",
+        expectedConfigRevision: 1,
+        text: "2",
+      }),
+    });
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
+it("follow-up send waits for superseding reconnect selectSession on the same thread instead of failing early", async () => {
+  const wire = transport({
+    ...observation,
+    thread: { ...observation.thread, desktop: { configuration: { revision: 1 } } },
+  });
+  let openCalls = 0;
+  const openGates: Array<() => void> = [];
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const opened = await wire.factory(lifecycle);
+      return {
+        ...opened,
+        identity: {
+          ...opened.identity,
+          sessionOpenAuto: true,
+          writeMethods: ["session.send"],
+        },
+        transport: {
+          ...opened.transport,
+          request: async (method, params, context) => {
+            if (method === "session.open") {
+              openCalls += 1;
+              await new Promise<void>((resolve) => {
+                openGates.push(resolve);
+              });
+            }
+            return opened.transport.request(method, params, context);
+          },
+          write: async (
+            method: string,
+            _params: unknown,
+            _context: unknown,
+            commandId?: string,
+          ) => ({
+            admissionState: "accepted",
+            commandId,
+            method,
+            target: { threadId: "thread" },
+            threadId: "thread",
+            queued: true,
+            receipt: { queueItemId: "q-followup-reconnect" },
+          }),
+        },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    const { call } = await import("./services.js");
+    const sendPromise = call(services, "send", {
+      projectId: "alias",
+      threadId: "thread",
+      text: "2",
+      enqueue: true,
+      requestId: "99999999-9999-4999-8999-999999999999",
+    });
+    await vi.waitFor(() => expect(openCalls).toBe(1));
+    // 强制 reconnect 抢占同线程在途 open，原 send 必须等待后继 open 完成而非在 loading 期抛错。
+    const reconnectPromise = services.reads!.selectSession({
+      projectId: "alias",
+      threadId: "thread",
+      reconnect: true,
+    });
+    await vi.waitFor(() => expect(openCalls).toBe(2));
+    // 先释放被抢占的第 1 个 open，此时 session 仍为 loading；再释放第 2 个 open。
+    openGates[0]();
+    await new Promise(setImmediate);
+    openGates[1]();
+    await reconnectPromise;
+    await expect(sendPromise).resolves.toEqual({
+      threadId: "thread",
+      queued: true,
+      queueItemId: "q-followup-reconnect",
+    });
+  } finally {
+    disposeHostReadServices(services);
+  }
+});

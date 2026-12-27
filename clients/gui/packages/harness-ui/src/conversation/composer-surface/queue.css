@@ -1,32 +1,56 @@
-/* 队列占据阅读区下方的独立空间，底边与编辑器共用。 */
+/* 队列与输入区共用同一外框轮廓，单栈与常驻编辑器双栈共享无折角衔接。 */
 .composer-queue {
+  position: relative;
+  z-index: 1;
   background: var(--color-surface-composer);
   border: var(--border-width-default) solid var(--color-border-hairline);
   border-bottom: 0;
   border-radius: var(--radius-composer) var(--radius-composer) 0 0;
   corner-shape: superellipse(1.5);
-  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  box-shadow: var(--shadow-composer);
+  overflow: clip;
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-inline) calc(var(--spacing-inline) / 2);
+  transition: border-color var(--motion-fast) var(--ease-standard);
 }
-.composer-input-stack:has(> .composer-queue) .composer-surface {
+:is(
+    .composer-input-stack:has(> .composer-queue),
+    .composer-input-stack:has(> .composer-queue) ~ .composer-input-stack
+  )
+  .composer-surface {
   border-start-start-radius: 0;
   border-start-end-radius: 0;
 }
-.composer-input-stack:has(.composer-surface:focus-within) > .composer-queue {
+:is(
+    .composer-input-stack:has(.composer-surface:focus-within),
+    .composer-input-stack:has(~ .composer-input-stack .composer-surface:focus-within)
+  )
+  > .composer-queue {
   border-color: var(--color-border-hover);
 }
+:is(
+    .composer-input-stack:has(> .composer-queue),
+    .composer-input-stack:has(> .composer-queue) ~ .composer-input-stack
+  )
+  .composer-surface:focus-within {
+  border-top-color: var(--color-border-hairline);
+}
 .composer-queue-rows {
-  max-height: min(28dvh, calc((var(--spacing-control) + var(--spacing-inline)) * 4));
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-1) / 2);
+  max-height: min(28dvh, calc(var(--spacing-control) * 4 + var(--spacing-inline) * 3 / 2));
   overscroll-behavior: contain;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 .composer-queue-row {
   position: relative;
-  min-height: calc(var(--spacing-control) + var(--spacing-inline));
+  min-height: var(--spacing-control);
   display: flex;
   align-items: center;
-  gap: var(--spacing-inline);
-  border-radius: var(--radius-compact);
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  border-radius: var(--radius-control);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 .composer-queue-row:hover {
   background: var(--color-hover);
@@ -39,6 +63,17 @@
   justify-content: center;
   width: var(--spacing-section);
   flex-shrink: 0;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  line-height: 1;
+}
+.composer-queue-row[data-delivery="failed"] .composer-queue-handle {
+  color: var(--color-status-error);
+  font-weight: var(--font-weight-strong);
+}
+.composer-queue-row[data-delivery="unknown"] .composer-queue-handle {
+  color: var(--color-status-unknown);
+  font-weight: var(--font-weight-strong);
 }
 .composer-queue-index {
   min-width: var(--icon-size-control);
@@ -51,13 +86,26 @@
   color: var(--color-foreground-subtle);
 }
 .composer-queue-copy {
-  font-size: var(--text-ui-base);
-  line-height: var(--line-height-ui);
+  font-size: var(--text-ui-caption);
+  line-height: var(--line-height-ui-sm);
   min-width: 0;
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.composer-queue-status {
+  flex-shrink: 0;
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+  white-space: nowrap;
+}
+.composer-queue-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-1) / 2);
+  flex-shrink: 0;
+  padding-inline-end: calc(var(--spacing-1) / 2);
 }
 .composer-queue-grip {
   position: absolute;

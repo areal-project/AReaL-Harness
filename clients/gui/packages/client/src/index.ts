@@ -237,6 +237,22 @@ function uploadFailure(cause: unknown, submissionUnknown: boolean) {
   return cause;
 }
 
+type SessionOpenMode = "auto" | "live" | "persisted";
+type SessionTarget = {
+  projectId: string;
+  threadId: string;
+  persisted?: boolean;
+  mode?: SessionOpenMode;
+};
+
+type SessionOpening = {
+  mode: SessionOpenMode;
+  generation?: string;
+  selection: number;
+  promise: Promise<void>;
+  successor?: SessionOpening;
+};
+
 export class HostClient {
   #state: HostReadState = { connection: "offline", freshness: "unavailable" };
   // 命令回执用 snapshot 对象身份判断是否换代。能力变化只更新展示，不替换连接身份。
@@ -263,13 +279,8 @@ export class HostClient {
   #abort?: AbortController;
   #timer?: ReturnType<typeof setTimeout>;
   #attempt = 0;
-  #target?: {
-    projectId: string;
-    threadId: string;
-    persisted?: boolean;
-    mode?: "auto" | "live" | "persisted";
-  };
-  #opening?: { key: string; selection: number; promise: Promise<void> };
+  #target?: SessionTarget;
+  #opening?: SessionOpening;
   #sessionCache = new Map<string, { value: SessionRead; expires: number }>();
   #watched = new WatchedSessionSet({
     transport: () => this.#transport,
@@ -999,31 +1010,36 @@ export class HostClient {
   refreshShell(): Promise<ShellRead | null> {
     return this.#subscribeShell(true);
   }
-  #supportsAutoOpen(
-    project: ShellProject | undefined,
-    target:
-      | {
-          projectId: string;
-          threadId: string;
-          persisted?: boolean;
-          mode?: "auto" | "live" | "persisted";
-        }
-      | undefined,
-  ): boolean {
-    if (this.#state.connection !== "ready" || this.#state.identity.sessionOpenAuto !== true) {
-      return false;
-    }
-    return Boolean(target && (target.mode === "auto" || isCloudProject(project, target.projectId)));
+  #sessionOpenMode(project: ShellProject | undefined, target: SessionTarget): SessionOpenMode {
+    if (this.#state.connection !== "ready" || target.mode === "live") return "live";
+    const cloud = isCloudProject(project, target.projectId);
+    if (this.#state.identity.sessionOpenAuto && (target.mode === "auto" || cloud)) return "auto";
+    if (
+      !cloud &&
+      target.persisted &&
+      project?.state !== "ready" &&
+      this.#state.identity.persistedHistory
+    )
+      return "persisted";
+    return "live";
+  }
+  #matchesSession(target: SessionTarget, mode: SessionOpenMode, generation?: string) {
+    const session = this.#reads.session;
+    if (session.state !== "fresh" || this.#state.connection !== "ready") return false;
+    const { value } = session;
+    return (
+      value.projectId === target.projectId &&
+      value.threadId === target.threadId &&
+      value.connectionId === this.#state.identity.connectionId &&
+      value.gatewayGeneration === this.#state.identity.gatewayGeneration &&
+      (mode === "auto" ||
+        (mode === "persisted"
+          ? value.access?.kind === "persisted"
+          : value.access === undefined && value.serviceGeneration === generation))
+    );
   }
   async selectSession(
-    target: {
-      projectId: string;
-      threadId: string;
-      persisted?: boolean;
-      mode?: "auto" | "live" | "persisted";
-      reconnect?: boolean;
-      holdPrevious?: boolean;
-    } | null,
+    target: (SessionTarget & { reconnect?: boolean; holdPrevious?: boolean }) | null,
   ) {
     // 读取方式服从当前项目所有者；Core 已运行时不能再争用其 Store 锁。
     const project = previous(this.#reads.shell)?.snapshot.projects.find(
@@ -1049,23 +1065,20 @@ export class HostClient {
       if (normalizedTarget.persisted && !this.#target.persisted)
         this.#target = { ...this.#target, persisted: true };
       if (normalizedTarget.mode) this.#target = { ...this.#target, mode: normalizedTarget.mode };
-      const session = this.#reads.session;
-      const persistedRead =
-        !isCloudProject(project, normalizedTarget.projectId) &&
-        project?.state !== "ready" &&
-        this.#target.persisted === true;
+      // 提交前省略 mode 的读取也需要就绪项目的实时基线，不能继承导航的 auto 回退。
+      const request = !reconnect && project?.state === "ready" ? normalizedTarget : this.#target;
       if (
         !reconnect &&
-        session.state === "fresh" &&
-        this.#state.connection === "ready" &&
-        session.value.connectionId === this.#state.identity.connectionId &&
-        (normalizedTarget.mode === "auto" ||
-          (session.value.access?.kind === "persisted") === persistedRead)
+        this.#matchesSession(
+          request,
+          this.#sessionOpenMode(project, request),
+          project?.serviceGeneration,
+        )
       ) {
         timing?.mark("cache", true);
         return;
       }
-      return this.#openSession(reconnect);
+      return this.#openSession(reconnect, request);
     }
     this.#retainSession();
     this.#target = normalizedTarget;
@@ -1133,46 +1146,76 @@ export class HostClient {
     }
     if (normalizedTarget && this.#transport) await this.#openSession(reconnect);
   }
-  async #openSession(reconnect = false) {
+  async #openSession(reconnect = false, target = this.#target): Promise<void> {
+    if (!target) return;
+    const startEpoch = this.#epoch;
+    const startUserSelection = this.#userSelection;
+    const sameVisit = () =>
+      this.#epoch === startEpoch && this.#userSelection === startUserSelection;
     const project = previous(this.#reads.shell)?.snapshot.projects.find(
-      (value) => value.projectId === this.#target?.projectId,
+      (value) => value.projectId === target.projectId,
     );
-    const autoOpen = this.#supportsAutoOpen(project, this.#target);
-    // auto 模式下连接、项目与会话唯一去重，避免连接过程中目录从 starting -> ready 换代重复发起打开。
-    const key = JSON.stringify([
-      this.#epoch,
-      this.#target,
-      autoOpen ? "auto" : project?.serviceGeneration,
-    ]);
-    if (!reconnect && this.#opening?.key === key && this.#opening.selection === this.#selection)
-      return this.#opening.promise;
-    // UI 选中与连接恢复可能同时到达；同一连接、项目代次和会话只有一个订阅负责人。
-    const promise = this.#readSession(reconnect);
-    const opening = { key, selection: this.#selection, promise };
-    this.#opening = opening;
-    try {
-      await opening.promise;
-    } finally {
-      if (this.#opening === opening) this.#opening = undefined;
+    const mode = this.#sessionOpenMode(project, target);
+    const generation = mode === "live" ? project?.serviceGeneration : undefined;
+    let opening = this.#opening;
+    // #selection 在换连接、切换会话和实际发起读取时递增。auto 不绑定目录代次，
+    // 与 live 交错时先等在途请求，只有结果满足调用方要求才能共用。
+    if (
+      reconnect ||
+      !opening ||
+      opening.selection !== this.#selection ||
+      (opening.mode === mode
+        ? opening.generation !== generation
+        : opening.mode === "persisted" || mode === "persisted")
+    ) {
+      const previousOpening = opening;
+      const promise = this.#readSession(reconnect, target);
+      opening = { mode, generation, selection: this.#selection, promise };
+      // 后继可能先于旧请求的取消响应结算，保留其结果供同一次选择中的等待者核对。
+      if (previousOpening) previousOpening.successor = opening;
+      this.#opening = opening;
+    }
+    while (sameVisit()) {
+      try {
+        await opening.promise;
+      } catch (error) {
+        // 固定代次的失败不代表 auto 无法找到新代次，反向也不能用 auto 的失败代替实时读取。
+        if (
+          !sameVisit() ||
+          opening.mode === mode ||
+          mode === "persisted" ||
+          opening.mode === "persisted"
+        )
+          throw error;
+      } finally {
+        if (this.#opening === opening) this.#opening = undefined;
+      }
+      if (!sameVisit()) return;
+      // 同一次选择中的强制重连或持久化升级可以接管读取，离开再回来属于另一次选择。
+      if (opening.successor) {
+        opening = opening.successor;
+        continue;
+      }
+      if (mode === "persisted" || (mode === "auto" && opening.mode === mode)) return;
+      if (this.#matchesSession(target, mode, generation)) return;
+      if (mode === "live" && opening.mode === "live")
+        throw Object.assign(new Error("Live session baseline changed"), {
+          code: "RESYNC_REQUIRED",
+        });
+      return this.#openSession(false, target);
     }
   }
-  async #readSession(reconnect = false): Promise<void> {
+  async #readSession(reconnect = false, target = this.#target): Promise<void> {
     const transport = this.#transport,
-      target = this.#target,
       selection = ++this.#selection;
     if (!transport || !target) return;
     const timing = sessionLoadTiming(target.threadId);
     const shell = previous(this.#reads.shell);
     const project = shell?.snapshot.projects.find((p) => p.projectId === target.projectId);
     const cloudTarget = isCloudProject(project, target.projectId);
-    const autoOpen = this.#supportsAutoOpen(project, target);
-    const persisted =
-      !cloudTarget &&
-      !autoOpen &&
-      target.persisted === true &&
-      project?.state !== "ready" &&
-      this.#state.connection === "ready" &&
-      this.#state.identity.persistedHistory === true;
+    const mode = this.#sessionOpenMode(project, target);
+    const autoOpen = mode === "auto";
+    const persisted = mode === "persisted";
     const previousSession = previous(this.#reads.session);
     const samePreviousTarget =
       previousSession?.projectId === target.projectId &&

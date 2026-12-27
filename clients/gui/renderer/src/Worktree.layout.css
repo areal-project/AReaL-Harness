@@ -30,6 +30,10 @@
   order: 2;
   padding-bottom: var(--spacing-field);
 }
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview)
+  .composer-input-stack:has(~ .composer-input-stack) {
+  padding-bottom: 0;
+}
 /* 新建会话预览与正式消息共用阅读起点和停靠几何，避免创建回执到达时跳动。 */
 .conversation-pane.draft-pane:has(.draft-message-preview) {
   padding-top: 0;
@@ -42,4 +46,7 @@
 }
 .draft-pane:has(.draft-message-preview) .composer-input-stack {
   padding-top: var(--spacing-inline);
+}
+.draft-pane:has(.draft-message-preview) .composer-input-stack ~ .composer-input-stack {
+  padding-top: 0;
 }
