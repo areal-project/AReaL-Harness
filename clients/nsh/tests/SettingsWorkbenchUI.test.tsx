@@ -592,3 +592,119 @@ test("A named snippet cannot redirect an edit to a different server", async () =
   expect(app.texts().some((t) => t.includes("must match the server"))).toBe(true);
   expect(app.value("id:settings.mcp.editor.name")).toBe("filesystem");
 });
+
+const modelId = (id: string) => 'id:settings.models.' + id;
+
+test("inspecting a stored key is read-only and clears on hide, window blur and provider switch", async () => {
+  const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+  await app.waitFor(modelId("editor.revealKey"));
+  await app.press("id:probe.enableNativeDesktop");
+  const visible = () => app.texts().includes("fixture-revealed-key-value");
+  for (const action of [modelId("editor.revealKey"), "id:probe.fireWindowBlur", modelId("provider.anthropic")]) {
+    await app.press(modelId("editor.revealKey"));
+    await app.waitUntil(() => app.texts().includes("Hide"));
+    expect(app.count(modelId("dirtyBadge"))).toBe(0);
+    expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
+    expect(visible()).toBe(true);
+    expect(app.texts()).toContain("Key saved in Host vault");
+    await app.press(action);
+    await app.waitUntil(() => !visible());
+  }
+  await app.waitFor(modelId("modelRow.claude-sonnet-4"));
+  expect(app.count(modelId("dirtySwitchDialog"))).toBe(0);
+});
+
+for (const action of ["disable", "replace"]) {
+  for (const pending of [false, true]) {
+    test(action + " clears " + (pending ? "pending" : "visible") + " stored key preview", async () => {
+      const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+      await app.waitFor(modelId("editor.revealKey"));
+      await app.press("id:probe.enableNativeDesktop");
+      if (pending) await app.press("id:probe.armSlowReveal");
+      await app.press(modelId("editor.revealKey"));
+      if (pending) await app.waitUntil(() => app.texts().some(t => t.includes("slow=true")));
+      else await app.waitFor(modelId("keyPreview"));
+      if (action === "disable") await app.press(modelId("editor.enabled"));
+      else await app.type(modelId("editor.apiKey"), "replacement");
+      if (pending) {
+        // 点击回包按钮会触发输入框失焦，先确认输入时已取消显密。
+        if (action === "replace") expect(app.accessibility(modelId("editor.revealKey"))?.disabled).toBe(false);
+        await app.press("id:probe.resolveSlowReveal");
+        await app.waitUntil(() => app.texts().some(t => t.includes("slow=false")));
+      }
+      expect(app.count(modelId("keyPreview"))).toBe(0);
+      if (action === "disable") {
+        await app.press(modelId("editor.enabled"));
+        expect(app.count(modelId("keyPreview"))).toBe(0);
+      } else {
+        expect(app.value(modelId("editor.apiKey"))).toBe("replacement");
+        expect(app.count(modelId("dirtyBadge"))).toBe(1);
+      }
+    });
+  }
+}
+
+test("provider errors appear by the actions and a replacement key blocks stale probes", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("probe"));
+  await app.press("id:fail");
+  for (const op of ["probe", "discover", "save"]) {
+    if (op === "save") {
+      await app.type(modelId("editor.apiKey"), "replacement");
+      expect(app.accessibility(modelId("probe"))?.disabled).toBe(true);
+      expect(app.texts()).toContain("Save changes to test");
+    }
+    await app.press(modelId(op === "save" ? "saveProvider" : op));
+    await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation " + op)));
+    const error = app.layout(modelId("error"))!;
+    expect(error.y).toBeGreaterThan(app.layout(modelId("providerEditorCard"))!.y);
+    expect(error.y).toBeLessThan(app.layout(modelId("editorActions"))!.y);
+  }
+  expect(app.texts()).toContain("replacement received");
+});
+
+test("Host pending status, model capabilities and one-click default follow the selected model", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("modelRow.gpt-5.4-mini"));
+  expect(app.texts()).toContain("Pending apply");
+  expect(app.texts()).toContain("400k ctx");
+  expect(app.count(modelId("modelSearch"))).toBe(0);
+  expect(app.count(modelId("modelDefault.gpt-4.1-mini"))).toBe(0);
+  await app.press(modelId("modelDefault.gpt-5.4-mini"));
+  await app.waitUntil(() => app.texts().includes("default:openai/gpt-5.4-mini"));
+  await app.waitFor(modelId("modelDefault.gpt-5.4"));
+  expect(app.count(modelId("modelDefault.gpt-5.4-mini"))).toBe(0);
+});
+
+test("custom endpoint is localized and pinned ahead of subscriptions and API presets", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("addProvider"));
+  await app.press(modelId("addProvider"));
+  await app.waitFor(modelId("template.custom-compatible"));
+  expect(app.texts()).toContain("Custom OpenAI-Compatible");
+  expect(app.texts().includes("自定义供应商")).toBe(false);
+  const top = (id: string) => app.layout(modelId("template." + id))!.y;
+  expect(top("custom-compatible")).toBeLessThan(top("chatgpt-siwc"));
+  expect(top("chatgpt-siwc")).toBeLessThan(top("openai"));
+  await app.type(modelId("templatePicker.search"), "compatible");
+  await app.waitUntil(() => app.count(modelId("template.chatgpt-siwc")) === 0);
+  expect(app.count(modelId("template.custom-compatible"))).toBe(1);
+});
+
+test("discovery bulk actions affect only filtered matches", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("discover"));
+  await app.press(modelId("discover"));
+  await app.waitFor(modelId("discoveredPanel"));
+  await app.type(modelId("discoverySearch"), "PRO");
+  await app.waitUntil(() => app.count(modelId("discovered.gpt-5.4-nano")) === 0);
+  expect(app.count(modelId("discovered.gpt-5.4-nano"))).toBe(0);
+  await app.press(modelId("toggleDiscovered"));
+  expect(app.texts()).toContain("Add Selected (1)");
+  await app.press(modelId("toggleDiscovered"));
+  expect(app.texts()).toContain("Add Selected (2)");
+  await app.press(modelId("toggleDiscovered"));
+  await app.press(modelId("addDiscovered"));
+  await app.waitFor(modelId("modelRow.gpt-5.4-nano"));
+  expect(app.count(modelId("modelRow.gpt-5.4-pro"))).toBe(0);
+});

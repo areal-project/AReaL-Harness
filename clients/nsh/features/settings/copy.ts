@@ -212,6 +212,18 @@ export interface SettingsCopy {
     defaultModelDesc: string;
     setDefault: string;
     setDefaultApply: string;
+    pendingApply: string;
+    saveOnly: string;
+    applyHint: string;
+    saveToTest: string;
+    storedKey: string;
+    customName: string;
+    customGroup: string;
+    apiGroup: string;
+    modelCount: (count: number) => string;
+    selectAll: string;
+    clear: string;
+    noMatches: string;
     noModels: string;
     projectCheckTitle: string;
     projectCheckFailed: string;
@@ -661,6 +673,18 @@ const EN_COPY: SettingsCopy = {
     defaultModelDesc: "Used for new conversations unless overridden per thread or task.",
     setDefault: "Set default",
     setDefaultApply: "Set & apply",
+    pendingApply: "Pending apply",
+    saveOnly: "Save only",
+    applyHint: "Save only keeps changes for later. Apply updates connected projects now.",
+    saveToTest: "Save changes to test",
+    storedKey: "Key saved in Host vault",
+    customName: "Custom OpenAI-Compatible",
+    customGroup: "Custom endpoint",
+    apiGroup: "API presets",
+    modelCount: count => count === 1 ? "1 model" : count + " models",
+    selectAll: "Select all",
+    clear: "Clear",
+    noMatches: "No matching models.",
     noModels: "No enabled models available.",
     projectCheckTitle: "Project model catalog diagnostic",
     projectCheckFailed: "Project model check returned an error; your selected model was kept.",
@@ -1111,6 +1135,18 @@ const ZH_COPY: SettingsCopy = {
     defaultModelDesc: "新建会话的默认选择，可在具体会话或任务中单独覆盖。",
     setDefault: "设为默认",
     setDefaultApply: "设为默认并应用",
+    pendingApply: "待应用",
+    saveOnly: "仅保存",
+    applyHint: "仅保存可稍后应用。保存并应用会立即更新已连接的项目。",
+    saveToTest: "保存更改后再测试",
+    storedKey: "密钥已保存到 Host 凭据库",
+    customName: "自定义供应商",
+    customGroup: "自定义端点",
+    apiGroup: "API 预设",
+    modelCount: count => count + " 个模型",
+    selectAll: "全选",
+    clear: "清空",
+    noMatches: "没有匹配的模型。",
     noModels: "暂无可用模型。",
     projectCheckTitle: "项目模型目录诊断",
     projectCheckFailed: "项目模型目录检查失败，已保留当前已选模型，不会静默清空。",
