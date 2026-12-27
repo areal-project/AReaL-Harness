@@ -187,7 +187,18 @@ function retainedSidePanels(
   } = props;
   const { project, threadId, snapshot } = session;
   const { panel, workspaceView } = workspacePanels.view;
-  const { sideChats, newSide, openSideResource, removeSideResource, removeSideTab } = side;
+  const {
+    sideChats,
+    newSide,
+    openSideResource,
+    removeSideResource,
+    removeSideTab,
+    retrySideCreation,
+    inspectSideCreation,
+    dismissSideCreation,
+    restoreSideCreationToInput,
+    settleSideCreation,
+  } = side;
 
   const { annotationVisible } = annotation;
   const { pluginsOpen, settingsOpen } = surfaces;
@@ -248,6 +259,11 @@ function retainedSidePanels(
                 .then(() => removeSideTab(tab))
                 .catch((cause) => setError(currentErrorText(cause)));
             }}
+            onRetryCreation={() => retrySideCreation(tab)}
+            onInspectCreation={() => inspectSideCreation(tab)}
+            onDismissCreation={() => dismissSideCreation(tab)}
+            onRestoreCreationToInput={() => restoreSideCreationToInput(tab)}
+            onCreationSettled={() => settleSideCreation(tab)}
           />
         ),
       },

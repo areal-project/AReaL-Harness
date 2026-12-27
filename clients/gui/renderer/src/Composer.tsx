@@ -182,7 +182,22 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         !matchMedia("(max-width: 640px)").matches,
       [],
     );
-    if (!sideCommand && !approvePlan && !draft.creatingGoal && !session.taskManagement) {
+    if (sideCommand && onSide) {
+      if (disabled) return;
+      consumed.current = draft;
+      draft.setAdmissionError("");
+      setDeliveryNotice(null);
+      // 立即清空主输入框且不加 sending 锁，让侧边栏在第一帧打开并接管创建与失败恢复。
+      draft.api.current?.clear();
+      draft.api.current?.focus();
+      draft.setText("");
+      composerDraftStorage.removeItem(key);
+      void Promise.resolve(onSide(sideCommand.text)).catch((cause) => {
+        if (session.activeKeyRef.current === key) session.showDeliveryNotice(cause);
+      });
+      return;
+    }
+    if (!approvePlan && !draft.creatingGoal && !session.taskManagement) {
       let captured: ReturnType<typeof captureMessageContext>;
       try {
         captured = captureMessageContext(project.id, thread.id);
@@ -347,12 +362,6 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     try {
       if (sideCommand && onSide) {
         await onSide(sideCommand.text);
-        if (
-          (draft.ownsSharedEditor()
-            ? draft.api.current?.getMarkdown()
-            : composerDraftStorage.getItem(key)) === value
-        )
-          draft.clearText();
         return;
       }
       if (!job && draft.creatingGoal) {

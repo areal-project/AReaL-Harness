@@ -1323,6 +1323,26 @@ export const commonMessages = {
     "zh-CN": "独立讨论或验证改动，不打断主对话；关闭标签后历史仍会保留。",
     en: "Discuss or verify changes without interrupting the main thread. History stays saved after closing this tab.",
   },
+  "chat.side.preparing": {
+    "zh-CN": "正在准备侧边聊天…",
+    en: "Preparing Side Chat…",
+  },
+  "chat.side.connecting": {
+    "zh-CN": "正在连接侧边聊天…",
+    en: "Connecting Side Chat…",
+  },
+  "chat.side.retryCreation": {
+    "zh-CN": "重试创建",
+    en: "Retry",
+  },
+  "chat.side.restoreToInput": {
+    "zh-CN": "放回输入框",
+    en: "Restore to input",
+  },
+  "chat.side.dismissPending": {
+    "zh-CN": "关闭",
+    en: "Dismiss",
+  },
   "chat.side.unavailable": {
     "zh-CN": "当前会话不支持侧边聊天。",
     en: "Side Chat is unavailable for this conversation.",

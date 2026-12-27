@@ -940,12 +940,24 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
     return null;
   }
 
+  const hasPendingSideTab = Boolean(
+    isActiveView &&
+    project &&
+    session.thread &&
+    thread &&
+    sideChats.tabs?.some(
+      (tab) =>
+        tab.projectId === project.id &&
+        tab.parentId === thread.id &&
+        (tab.creation?.status === "failed" || tab.creation?.status === "awaitingRecovery"),
+    ),
+  );
   const pendingSide =
-    isActiveView && project && session.thread && thread
+    isActiveView && project && session.thread && thread && !hasPendingSideTab
       ? sideChats.pendingCreation(project.id, thread.id)
       : undefined;
   const sideError =
-    isActiveView && project && session.thread && thread
+    isActiveView && project && session.thread && thread && !hasPendingSideTab
       ? sideChats.creationError(project.id, thread.id)
       : undefined;
 

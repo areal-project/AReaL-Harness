@@ -281,3 +281,149 @@ it("recovers an unconfirmed close on the live connection even after desktop.arch
   });
   expect(render(action, projects, "first").tabs).toEqual([]);
 });
+
+it("inserts an optimistic pending tab before side.create resolves and promotes it in place", async () => {
+  let resolveCreate!: (value: Data) => void;
+  const action = vi.fn(
+    () =>
+      new Promise<Data>((resolve) => {
+        resolveCreate = resolve;
+      }),
+  ) as unknown as Action;
+  const projects = [{ id: "project", pending: [], outcomes: {} }];
+  const state = render(action, projects, "conn-1");
+  const creating = state.create("project", "parent", "Explain this race");
+
+  const pendingState = render(action, projects, "conn-1");
+  expect(pendingState.tabs).toHaveLength(1);
+  expect(pendingState.tabs[0]?.id).toMatch(/^side:pending:/);
+  expect(pendingState.tabs[0]?.ordinal).toBe(1);
+  expect(pendingState.tabs[0]?.creation).toMatchObject({
+    status: "creating",
+    initialText: "Explain this race",
+  });
+
+  resolveCreate({ threadId: "child-1", turnId: "turn-1" });
+  const resolved = await creating;
+  const liveState = render(action, projects, "conn-1");
+  expect(resolved?.childId).toBe("child-1");
+  expect(liveState.tabs).toHaveLength(1);
+  expect(liveState.tabs[0]).toMatchObject({
+    id: "side:child-1",
+    childId: "child-1",
+    ordinal: 1,
+    creation: {
+      status: "connecting",
+      initialText: "Explain this race",
+      turnId: "turn-1",
+    },
+  });
+});
+
+it("ignores stale side.create promotion when the pending tab was closed mid-flight", async () => {
+  let resolveCreate!: (value: Data) => void;
+  const action = vi.fn(
+    () =>
+      new Promise<Data>((resolve) => {
+        resolveCreate = resolve;
+      }),
+  ) as unknown as Action;
+  const projects = [{ id: "project", pending: [], outcomes: {} }];
+  const creating = render(action, projects, "conn-1").create("project", "parent", "Cancel me");
+
+  const pendingState = render(action, projects, "conn-1");
+  expect(pendingState.tabs).toHaveLength(1);
+  await pendingState.close(pendingState.tabs[0]!);
+  expect(render(action, projects, "conn-1").tabs).toEqual([]);
+
+  resolveCreate({ threadId: "child-stale" });
+  const result = await creating;
+  expect(result).toBeUndefined();
+  expect(render(action, projects, "conn-1").tabs).toEqual([]);
+  expect(action).toHaveBeenCalledTimes(1);
+});
+
+it("preserves user text on regular side.create failure and retries cleanly on the same slot", async () => {
+  let attempt = 0;
+  const action = vi.fn(async (_name, request) => {
+    attempt++;
+    if (attempt === 1) {
+      throw Object.assign(new Error("Project busy"), { code: "RESOURCE_UNAVAILABLE" });
+    }
+    expect(request.operation).toBe("create");
+    expect(request.firstInput).toEqual({ text: "Retry this question" });
+    return { threadId: "child-retried" };
+  }) as unknown as Action;
+  const projects = [{ id: "project", pending: [], outcomes: {} }];
+
+  await expect(
+    render(action, projects, "conn-1").create("project", "parent", "Retry this question"),
+  ).rejects.toThrow("Project busy");
+
+  const failedState = render(action, projects, "conn-1");
+  expect(failedState.tabs).toHaveLength(1);
+  const failedTab = failedState.tabs[0]!;
+  expect(failedTab.creation).toMatchObject({
+    status: "failed",
+    initialText: "Retry this question",
+  });
+  const firstRequestId = failedTab.creation?.requestId;
+  expect(firstRequestId).toBeTruthy();
+
+  const retried = await failedState.retryCreation(failedTab);
+  expect(retried?.childId).toBe("child-retried");
+  expect((vi.mocked(action).mock.calls[1]?.[1] as Data | undefined)?.requestId).not.toBe(
+    firstRequestId,
+  );
+  const settled = render(action, projects, "conn-1");
+  expect(settled.tabs).toHaveLength(1);
+  expect(settled.tabs[0]?.childId).toBe("child-retried");
+  expect(settled.tabs[0]?.ordinal).toBe(failedTab.ordinal);
+});
+
+it("keeps unconfirmed pending tab without auto-retry on submissionUnknown and promotes on recover", async () => {
+  const action = vi.fn(async (_name, request) => {
+    if (request.operation === "create") {
+      throw Object.assign(new Error("timeout"), {
+        submissionUnknown: true,
+        requestId: original,
+        outcome: { kind: "unconfirmed", operation },
+      });
+    }
+    expect(request).toMatchObject({
+      operation: "recover",
+      method: "areal/side/create",
+      requestId: original,
+    });
+    return { confirmed: true, requestId: original, threadId: "child-recovered" };
+  }) as unknown as Action;
+  const projects = [{ id: "project", pending: [], outcomes: {} }];
+
+  await expect(
+    render(action, projects, "conn-1").create("project", "parent", "Unknown prompt"),
+  ).rejects.toThrow("timeout");
+
+  const unknownState = render(action, projects, "conn-1");
+  expect(unknownState.tabs).toHaveLength(1);
+  expect(unknownState.tabs[0]?.creation).toMatchObject({
+    status: "awaitingRecovery",
+    requestId: original,
+    initialText: "Unknown prompt",
+  });
+
+  // 再次调用 retryCreation 决不能重发新的 create，只能核对原请求。
+  const recovered = await unknownState.recoverCreation("project", "parent");
+  expect(recovered?.childId).toBe("child-recovered");
+  expect(action).toHaveBeenCalledTimes(2);
+  const settled = render(action, projects, "conn-1");
+  expect(settled.tabs).toHaveLength(1);
+  expect(settled.tabs[0]).toMatchObject({
+    id: "side:child-recovered",
+    childId: "child-recovered",
+    creation: {
+      status: "connecting",
+      requestId: original,
+      initialText: "Unknown prompt",
+    },
+  });
+});

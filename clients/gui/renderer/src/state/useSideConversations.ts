@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { errorText } from "../errors/errorCopy.js";
 import { sending } from "../Composer.js";
+import { composerDraftStorage } from "../composerDraftStorage.js";
 import {
   addConversationSelection,
   conversationSelectionScope,
@@ -11,7 +12,7 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import type { RecoveryFailure } from "../recoveryPresentation.js";
 import type { Action, Data, Snapshot } from "../services.js";
 import { executionGeneration, serviceGeneration } from "../serviceGeneration.js";
-import { useSideChatTabs, type SideChatTab } from "../useSideChatTabs.js";
+import { isPendingSideChildId, useSideChatTabs, type SideChatTab } from "../useSideChatTabs.js";
 import { projectExecutionBlocked } from "./projectExecution.js";
 import type { useWorkspacePanels } from "./useWorkspacePanels.js";
 
@@ -30,7 +31,9 @@ export function useSideConversations(
   const { t } = useI18n();
   const { panel, workspaceView } = workspacePanels.view;
   const panelOwner = `${project?.id ?? ""}:${threadId}`;
-  const sideChats = useSideChatTabs(resourceAction, snapshot.projects, snapshot.sideConnectionId);
+  const sideChats = useSideChatTabs(resourceAction, snapshot.projects, snapshot.sideConnectionId, {
+    onTabPromoted: (previous, promoted) => workspacePanels.replaceSideTab?.(previous, promoted),
+  });
   const coreGeneration = serviceGeneration(project?.core);
   const sideSource = useRef({ owner: panelOwner, instanceId: coreGeneration });
   sideSource.current = { owner: panelOwner, instanceId: coreGeneration };
@@ -59,15 +62,73 @@ export function useSideConversations(
     if (!canCreateSide || !project || !thread) throw new Error(t("chat.side.unavailable"));
     rememberPanelTrigger();
     const owner = sideSource.current;
-    const tab = await sideChats.create(project.id, thread.id, text);
-    if (
-      tab &&
-      sideSource.current.owner === owner.owner &&
-      owner.instanceId !== undefined &&
-      sideSource.current.instanceId === owner.instanceId
-    )
-      revealSide(tab);
-    return tab;
+    let openedPending = false;
+    try {
+      const tab = await sideChats.create(project.id, thread.id, text, {
+        onPending: (pendingTab) => {
+          openedPending = true;
+          revealSide(pendingTab);
+        },
+      });
+      if (
+        tab &&
+        !openedPending &&
+        sideSource.current.owner === owner.owner &&
+        owner.instanceId !== undefined &&
+        sideSource.current.instanceId === owner.instanceId
+      )
+        revealSide(tab);
+      return tab;
+    } catch (cause) {
+      // 乐观标签已打开并接管错误或关闭，不再重复抛出污染主输入框。
+      if (openedPending) return undefined;
+      throw cause;
+    }
+  };
+  const retrySideCreation = (tab: SideChatTab) => {
+    void sideChats
+      .retryCreation(tab, {
+        onPending: (pendingTab) => revealSide(pendingTab),
+      })
+      .catch((cause) => {
+        if (!sideChats.hasChild(tab.projectId, tab.childId)) setError(errorText(t, cause));
+      });
+  };
+  const inspectSideCreation = (tab: SideChatTab) => {
+    const owner = sideSource.current;
+    void sideChats
+      .recoverCreation(tab.projectId, tab.parentId)
+      .then((resolved) => {
+        if (
+          resolved &&
+          !isPendingSideChildId(tab.childId) &&
+          sideSource.current.owner === owner.owner &&
+          owner.instanceId !== undefined &&
+          sideSource.current.instanceId === owner.instanceId
+        )
+          revealSide(resolved);
+      })
+      .catch((cause) => setError(errorText(t, cause)));
+  };
+  const dismissSideCreation = (tab: SideChatTab) => {
+    void sideChats
+      .close(tab)
+      .then(() => workspacePanels.removeSide(tab))
+      .catch((cause) => setError(errorText(t, cause)));
+  };
+  const restoreSideCreationToInput = (tab: SideChatTab) => {
+    const initialText = tab.creation?.initialText?.trim();
+    if (!initialText) return;
+    const key = `areal-gui:draft:${tab.projectId}:${tab.parentId}`;
+    const existing = composerDraftStorage.getItem(key) ?? "";
+    // 仅在主输入框为空时安全放回，绝不覆盖用户已经开始输入的新草稿。
+    if (existing.trim()) return;
+    composerDraftStorage.setItem(key, `/side ${initialText}`);
+    window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+    dismissSideCreation(tab);
+  };
+  const settleSideCreation = (tab: SideChatTab) => {
+    sideChats.settleCreation(tab.projectId, tab.childId);
   };
   const newSide = () => {
     if (!project || !thread) return;
@@ -84,7 +145,7 @@ export function useSideConversations(
             revealSide(tab);
         })
       : createSide();
-    void operation.catch(() => {});
+    void operation.catch((cause) => setError(errorText(t, cause)));
   };
   const removeSideTab = (tab: SideChatTab) => {
     sideChats.forget(tab);
@@ -126,7 +187,8 @@ export function useSideConversations(
       sending.has(key) ||
       localStorage.getItem(`${key}:pending`) ||
       localStorage.getItem(`${key}:queue-edit`) ||
-      project.pending?.some((request: Data) => request.params?.threadId === thread.id)
+      (Array.isArray(project.pending) &&
+        project.pending.some((request: Data) => request.params?.threadId === thread.id))
     )
       return;
     const result = addConversationSelection(
@@ -211,7 +273,8 @@ export function useSideConversations(
       const key = `areal-gui:draft:${tab.projectId}:${tab.childId}`;
       if (
         sending.has(key) ||
-        project.pending?.some((request: Data) => request.params?.threadId === tab.childId)
+        (Array.isArray(project.pending) &&
+          project.pending.some((request: Data) => request.params?.threadId === tab.childId))
       )
         return;
       const result = addConversationSelection(
@@ -229,6 +292,11 @@ export function useSideConversations(
     openSideResource,
     removeSideResource,
     createSide,
+    retrySideCreation,
+    inspectSideCreation,
+    dismissSideCreation,
+    restoreSideCreationToInput,
+    settleSideCreation,
     newSide,
     removeSideTab,
     reconcileClosedTabs,

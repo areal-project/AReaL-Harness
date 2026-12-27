@@ -72,6 +72,23 @@ export function useWorkspacePanels() {
         setPanel((current) => (current === id ? tab.id : current));
       }
     };
+    const replaceSideTab = (previous: SideChatTab, promoted: SideChatTab) => {
+      const owner = `${previous.projectId}:${previous.parentId}`;
+      const swap = (id: string) => (id === previous.id ? promoted.id : id);
+      const view = panelViews.current.get(owner);
+      if (view) {
+        panelViews.current.set(owner, {
+          ...view,
+          tabs: [...new Set(view.tabs.map(swap))],
+          panel: swap(view.panel),
+          lastPanel: view.lastPanel ? swap(view.lastPanel) : view.lastPanel,
+        });
+      }
+      if (activePanelOwner.current === owner) {
+        setPanelTabs((tabs) => (tabs.includes(previous.id) ? [...new Set(tabs.map(swap))] : tabs));
+        setPanel((current) => (current === previous.id ? promoted.id : current));
+      }
+    };
     const removeSide = (tab: SideChatTab) => {
       const owner = `${tab.projectId}:${tab.parentId}`;
       const view = panelViews.current.get(owner);
@@ -150,6 +167,7 @@ export function useWorkspacePanels() {
           isTerminalTab(current) || current === "terminal" ? "launcher" : current,
         ),
       revealSide,
+      replaceSideTab,
       openSideResource,
       removeSideResource,
       removeSide,

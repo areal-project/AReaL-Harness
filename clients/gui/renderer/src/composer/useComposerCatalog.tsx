@@ -38,15 +38,11 @@ export function useComposerCatalog(
           description: t("chat.side.newDescription"),
           icon: <SideChatIcon />,
           group: "commands" as const,
-          preserveInputUntilAccepted: true,
           disabled: disabled || !!queueEditor.edit,
-          run: async () => {
-            try {
-              await onSide("");
-            } catch (cause) {
+          run: () => {
+            void Promise.resolve(onSide("")).catch((cause) => {
               session.showDeliveryNotice(cause);
-              throw cause;
-            }
+            });
           },
         }))
       : []),

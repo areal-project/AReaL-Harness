@@ -1,9 +1,37 @@
 import { expect, it, vi } from "vite-plus/test";
 import { useSideConversations } from "./useSideConversations.js";
 
-const mocks = vi.hoisted(() => ({ add: vi.fn(), reveal: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  add: vi.fn(),
+  reveal: vi.fn(),
+  replaceSideTab: vi.fn(),
+  createImpl: undefined as
+    | ((
+        projectId: string,
+        sourceThreadId: string,
+        firstText?: string,
+        options?: {
+          onPending?: (tab: {
+            id: string;
+            projectId: string;
+            parentId: string;
+            childId: string;
+          }) => void;
+        },
+      ) => Promise<unknown>)
+    | undefined,
+  onTabPromoted: undefined as
+    | ((
+        previous: { id: string; projectId: string; parentId: string; childId: string },
+        promoted: { id: string; projectId: string; parentId: string; childId: string },
+      ) => void)
+    | undefined,
+}));
 vi.mock("react", () => ({ useRef: (value: unknown) => ({ current: value }) }));
 vi.mock("../Composer.js", () => ({ sending: new Set() }));
+vi.mock("../composerDraftStorage.js", () => ({
+  composerDraftStorage: { getItem: () => null, setItem() {} },
+}));
 vi.mock("../i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
 vi.mock("../conversationSelectionReference.js", () => ({
   addConversationSelection: mocks.add,
@@ -12,7 +40,36 @@ vi.mock("../conversationSelectionReference.js", () => ({
 }));
 vi.mock("../useSideChatTabs.js", () => {
   const tab = { id: "side:child", projectId: "project", parentId: "parent", childId: "child" };
-  return { useSideChatTabs: () => ({ tabs: [tab], getTab: () => tab, hasChild: () => true }) };
+  return {
+    isPendingSideChildId: (childId: string) => childId.startsWith("pending:"),
+    useSideChatTabs: (
+      _action: unknown,
+      _projects: unknown,
+      _connectionId: unknown,
+      callbacks?: {
+        onTabPromoted?: (
+          previous: { id: string; projectId: string; parentId: string; childId: string },
+          promoted: { id: string; projectId: string; parentId: string; childId: string },
+        ) => void;
+      },
+    ) => {
+      mocks.onTabPromoted = callbacks?.onTabPromoted;
+      return {
+        tabs: [tab],
+        getTab: () => tab,
+        hasChild: () => true,
+        create: (...args: Parameters<NonNullable<typeof mocks.createImpl>>) =>
+          mocks.createImpl ? mocks.createImpl(...args) : Promise.resolve(tab),
+        retryCreation: vi.fn(),
+        recoverCreation: vi.fn(),
+        close: vi.fn(async () => {}),
+        forget: vi.fn(),
+        settleCreation: vi.fn(),
+        pendingCreation: () => undefined,
+        creationError: () => undefined,
+      };
+    },
+  };
 });
 
 it.each([
@@ -77,3 +134,68 @@ it.each([
     expect(mocks.reveal).toHaveBeenCalledTimes(accepted ? 1 : 0);
   },
 );
+
+it("reveals the optimistic pending tab before side.create resolves and forwards promotion via replaceSideTab", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  mocks.reveal.mockReset();
+  mocks.replaceSideTab.mockReset();
+  let resolveCreate!: (value: unknown) => void;
+  const pendingTab = {
+    id: "side:pending:slot-1",
+    projectId: "project",
+    parentId: "parent",
+    childId: "pending:slot-1",
+  };
+  const liveTab = {
+    id: "side:child-live",
+    projectId: "project",
+    parentId: "parent",
+    childId: "child-live",
+  };
+  mocks.createImpl = (_projectId, _sourceThreadId, _firstText, options) => {
+    options?.onPending?.(pendingTab);
+    return new Promise((resolve) => {
+      resolveCreate = resolve;
+    });
+  };
+  const project = {
+    id: "project",
+    core: {
+      instanceId: "generation",
+      serviceGeneration: "generation",
+      features: { sideExecutableV2: true },
+    },
+    state: { connected: true },
+    pending: [],
+  };
+  const panels = {
+    view: { panel: "", workspaceView: "split" },
+    revealSide: mocks.reveal,
+    replaceSideTab: mocks.replaceSideTab,
+  };
+  const state = useSideConversations(
+    project,
+    { id: "parent" },
+    "parent",
+    { projects: [], connection: { state: "ready" } } as never,
+    vi.fn() as never,
+    panels as never,
+    false,
+    false,
+    () => {},
+    () => {},
+  );
+
+  const pendingPromise = state.createSide("Explain now");
+  // Frame 1: revealSide fires synchronously before side.create resolves.
+  expect(mocks.reveal).toHaveBeenCalledTimes(1);
+  expect(mocks.reveal).toHaveBeenCalledWith(pendingTab, false);
+
+  mocks.onTabPromoted?.(pendingTab, liveTab);
+  resolveCreate(liveTab);
+  await pendingPromise;
+  expect(mocks.replaceSideTab).toHaveBeenCalledWith(pendingTab, liveTab);
+  // Promotion swaps in place without redundantly re-revealing.
+  expect(mocks.reveal).toHaveBeenCalledTimes(1);
+  mocks.createImpl = undefined;
+});

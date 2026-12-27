@@ -1,4 +1,7 @@
 import { EmptyState, Button } from "@areal/ui-web";
+import { FeedbackNotice } from "./FeedbackNotice.js";
+import { MessageActions } from "./MessageActions.js";
+import { PendingMessageView, UserMessageBody } from "./UserMessageBody.js";
 import { RuntimePanel } from "./host-browser/RuntimePanel.js";
 import { useBrowserLaunch } from "./host-browser/useBrowserLaunch.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -41,7 +44,11 @@ import { setImageAnnotationEditing, type ImageAnnotationTarget } from "./imageAn
 import { SideChatIcon } from "./interfaceIcons.js";
 import { usePendingMessage } from "./pendingMessage.js";
 import { call, type Action, type Data, type PlatformServices } from "./services.js";
-import type { SideChatTab, SideResourceBinding } from "./useSideChatTabs.js";
+import {
+  isPendingSideChildId,
+  type SideChatTab,
+  type SideResourceBinding,
+} from "./useSideChatTabs.js";
 import "./SideChat.layout.css";
 import "@areal/harness-ui/side-chat.css";
 
@@ -58,6 +65,11 @@ export function ExecutableSideChatPane({
   onBackToChat,
   onBinding,
   onInspectClose,
+  onRetryCreation,
+  onInspectCreation,
+  onDismissCreation,
+  onRestoreCreationToInput,
+  onCreationSettled,
 }: {
   tab: SideChatTab;
   project: Data;
@@ -73,8 +85,32 @@ export function ExecutableSideChatPane({
   onBackToChat: () => void;
   onBinding: (binding: SideResourceBinding | null) => void;
   onInspectClose: () => void;
+  onRetryCreation?: () => void;
+  onInspectCreation?: () => void;
+  onDismissCreation?: () => void;
+  onRestoreCreationToInput?: () => void;
+  onCreationSettled?: () => void;
 }) {
   const { t } = useI18n();
+  const isPending = isPendingSideChildId(tab.childId);
+  const creation = tab.creation;
+  const creationStatus = creation?.status;
+  const creationText = creation?.initialText ?? "";
+  const optimisticPendingMessage = useMemo(
+    () =>
+      creationText.trim()
+        ? {
+            text: creationText,
+            files: [],
+            previousUserIds: [],
+            status:
+              creationStatus === "connecting"
+                ? ("chat.side.connecting" as const)
+                : ("chat.side.preparing" as const),
+          }
+        : undefined,
+    [creationText, creationStatus],
+  );
   const pending = usePendingMessage(`areal-gui:draft:${project.id}:${tab.childId}`);
   const action: Action = useCallback<Action>(
     (name, params) =>
@@ -102,7 +138,7 @@ export function ExecutableSideChatPane({
         : undefined,
     [services.fileOpen, project.id, tab.childId],
   );
-  registerTransientComposer(project.id, tab.childId);
+  if (!isPending) registerTransientComposer(project.id, tab.childId);
   const pane = useRef<HTMLElement>(null);
   const childTranscriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
   const toolJumpEpochRef = useRef(0);
@@ -201,13 +237,14 @@ export function ExecutableSideChatPane({
     };
   }, [project.id, tab.childId, childTranscriptProxy]);
   const owned =
+    !isPending &&
     thread?.id === tab.childId &&
     thread?.conversation?.kind === "side" &&
     thread.conversation.policy?.kind === "sideExecutableV2" &&
     thread.conversation.origin?.sourceThreadId === tab.parentId;
   const readable = !!services.reads?.readWatched || !!project.state?.connected;
   useEffect(() => {
-    if (!active || !readable) return;
+    if (!active || !readable || isPending) return;
     let current = true;
     const target = { projectId: project.id, threadId: tab.childId, parentThreadId: tab.parentId };
     setReadError("");
@@ -222,7 +259,29 @@ export function ExecutableSideChatPane({
       current = false;
       release?.();
     };
-  }, [active, readable, action, services.reads, project.id, tab.childId, tab.parentId, t, retry]);
+  }, [
+    active,
+    readable,
+    isPending,
+    action,
+    services.reads,
+    project.id,
+    tab.childId,
+    tab.parentId,
+    t,
+    retry,
+  ]);
+  const onCreationSettledRef = useRef(onCreationSettled);
+  onCreationSettledRef.current = onCreationSettled;
+  useEffect(() => {
+    if (
+      owned &&
+      creationStatus === "connecting" &&
+      (Boolean(thread?.turns?.length) || !creationText.trim())
+    ) {
+      onCreationSettledRef.current?.();
+    }
+  }, [owned, creationStatus, creationText, thread?.turns?.length]);
   useConversationEscape({
     pane,
     project,
@@ -499,6 +558,7 @@ export function ExecutableSideChatPane({
       className="side-chat-pane"
       data-testid="side-chat-pane"
       data-thread-id={tab.childId}
+      data-side-creation-status={creationStatus}
       aria-label={t("chat.side.numbered", { ordinal: tab.ordinal })}
     >
       {(resource || annotation) && (
@@ -538,18 +598,112 @@ export function ExecutableSideChatPane({
       )}
       {resource || annotation ? (
         <div className="side-chat-resource">{renderResource()}</div>
+      ) : creation?.status === "failed" || creation?.status === "awaitingRecovery" ? (
+        <div className="side-chat-transcript">
+          <div className="messages conversation-loading-body">
+            <div className="message-column">
+              <section className="side-chat-pending-error">
+                {creation.initialText.trim() && (
+                  <div className="user-message">
+                    <div className="user-message-content">
+                      <div className="user-bubble break-words">
+                        <UserMessageBody
+                          theme={dark ? "dark" : "light"}
+                          fileReferenceRoot={project.root}
+                        >
+                          {creation.initialText}
+                        </UserMessageBody>
+                      </div>
+                      <MessageActions text={creation.initialText} />
+                    </div>
+                  </div>
+                )}
+                <FeedbackNotice
+                  layout="stacked"
+                  tone={creation.status === "awaitingRecovery" ? "warning" : "error"}
+                  requestId={
+                    creation.status === "awaitingRecovery" ? creation.requestId : undefined
+                  }
+                  message={creation.message}
+                  detail={creation.detail}
+                  actions={
+                    <>
+                      {creation.status === "failed" && onRetryCreation && (
+                        <Button
+                          data-testid="side-retry-creation"
+                          size="sm"
+                          variant="default"
+                          onClick={onRetryCreation}
+                        >
+                          {t("chat.side.retryCreation")}
+                        </Button>
+                      )}
+                      {creation.status === "failed" &&
+                        creation.initialText.trim() &&
+                        onRestoreCreationToInput && (
+                          <Button
+                            data-testid="side-restore-creation"
+                            size="sm"
+                            variant="outline"
+                            onClick={onRestoreCreationToInput}
+                          >
+                            {t("chat.side.restoreToInput")}
+                          </Button>
+                        )}
+                      {creation.status === "awaitingRecovery" && onInspectCreation && (
+                        <Button
+                          data-testid="side-inspect-creation"
+                          size="sm"
+                          variant="outline"
+                          onClick={onInspectCreation}
+                        >
+                          {t("chat.side.inspectCreation")}
+                        </Button>
+                      )}
+                      {onDismissCreation && (
+                        <Button
+                          data-testid="side-dismiss-creation"
+                          size="sm"
+                          variant="ghost"
+                          onClick={onDismissCreation}
+                        >
+                          {t("chat.side.dismissPending")}
+                        </Button>
+                      )}
+                    </>
+                  }
+                />
+              </section>
+            </div>
+          </div>
+        </div>
       ) : owned ? (
         <>
           <div className="side-chat-transcript">
             {!thread?.turns?.length && !pending ? (
-              <div className="side-chat-empty">
-                <EmptyState
-                  size="compact"
-                  icon={<SideChatIcon size={20} />}
-                  title={t("chat.side.emptyTitle")}
-                  description={t("chat.side.emptyDescription")}
-                />
-              </div>
+              optimisticPendingMessage && creationStatus === "connecting" ? (
+                <div className="conversation-loading" role="status" aria-busy="true">
+                  <div className="messages conversation-loading-body">
+                    <div className="message-column">
+                      <PendingMessageView
+                        message={optimisticPendingMessage}
+                        fileReferenceRoot={project.root}
+                        theme={dark ? "dark" : "light"}
+                        status="chat.side.connecting"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="side-chat-empty">
+                  <EmptyState
+                    size="compact"
+                    icon={<SideChatIcon size={20} />}
+                    title={t("chat.side.emptyTitle")}
+                    description={t("chat.side.emptyDescription")}
+                  />
+                </div>
+              )
             ) : (
               <Messages
                 {...({
@@ -614,6 +768,38 @@ export function ExecutableSideChatPane({
         <p className="notice" role="alert">
           {t("chat.side.ownerMismatch")}
         </p>
+      ) : !readError ? (
+        <div className="side-chat-transcript">
+          {optimisticPendingMessage ? (
+            <div className="conversation-loading" role="status" aria-busy="true">
+              <div className="messages conversation-loading-body">
+                <div className="message-column">
+                  <PendingMessageView
+                    message={optimisticPendingMessage}
+                    fileReferenceRoot={project.root}
+                    theme={dark ? "dark" : "light"}
+                    status={
+                      creationStatus === "connecting"
+                        ? "chat.side.connecting"
+                        : "chat.side.preparing"
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="side-chat-empty" role="status" aria-busy="true">
+              <EmptyState
+                size="compact"
+                icon={<SideChatIcon size={20} />}
+                title={t("chat.side.emptyTitle")}
+                description={t(
+                  creationStatus === "connecting" ? "chat.side.connecting" : "chat.side.preparing",
+                )}
+              />
+            </div>
+          )}
+        </div>
       ) : null}
     </section>
   );
