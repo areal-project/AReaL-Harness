@@ -1,5 +1,6 @@
 import { mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
+import type { WorkbenchAnalyticsSummary } from "../../../gui/packages/client/generated/host-protocol";
 import type { ShellHostAdapter } from "../../features/chat/types";
 import { NativeSettingsView } from "../../features/settings";
 import type {
@@ -31,6 +32,8 @@ export interface Slice5AHostOptions {
   worktreeDeleteBlocked?: boolean;
   worktreeWithActiveItems?: boolean;
   hooksInitialList?: Array<Record<string, unknown>>;
+  usageError?: string;
+  usageSummary?: () => Partial<WorkbenchAnalyticsSummary>;
   native?: SettingsContext["native"];
   initialStorage?: Record<string, string>;
 }
@@ -222,7 +225,7 @@ export function createSettingsSlice5AHost(options: Slice5AHostOptions = {}) {
         return { path: "/tmp/areal-diagnostics-fixture.zip", sizeBytes: 4096 };
       }
       if (method === "analytics.read" || method === "analytics.sync") {
-        return clone(fx.Usage.values.summary);
+        return { ...clone(fx.Usage.values.summary), ...options.usageSummary?.(), error: options.usageError ?? null };
       }
       if (method === "worktree.read") {
         return clone(worktreeListing);

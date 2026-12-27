@@ -336,7 +336,12 @@ export interface SettingsCopy {
     streak: string;
     syncNow: string;
     calendarGroup: string;
-    dayDetailGroup: string;
+    today: string;
+    vsYesterday: string;
+    skillCalls: string;
+    previousDay: string;
+    nextDay: string;
+    syncing: string;
     skillsGroup: string;
     searchPlaceholder: string;
     noDayActivity: string;
@@ -521,7 +526,7 @@ const EN_COPY: SettingsCopy = {
   subtitles: {
     general: "Language, workspace folders, proxy, editor shortcuts, power, and desktop alerts.",
     appearance: "Light/dark independent themes, typography, diff preview, and theme sharing.",
-    usage: "Activity calendar, token summary, skill rankings, and daily inspection.",
+    usage: "Daily trends, totals, and skill rankings.",
     plugins: "Installed plugins, MCP servers, marketplaces, and project skills.",
     snapshots: "Screen capture shortcut, macOS permissions, visual effects, and sound cues.",
     browser: "Built-in Chromium runtime lifecycle, profile data cleanup, and link routing.",
@@ -780,10 +785,15 @@ const EN_COPY: SettingsCopy = {
     activeTime: "Active time",
     totalTokens: "Total tokens",
     activeDays: "Active days",
-    streak: "Current / longest streak",
+    streak: "Streak / best",
     syncNow: "Sync now",
-    calendarGroup: "Activity Calendar",
-    dayDetailGroup: "Selected Day Details",
+    calendarGroup: "Daily activity",
+    today: "Today",
+    vsYesterday: "vs yesterday",
+    skillCalls: "Skill calls",
+    previousDay: "Previous day",
+    nextDay: "Next day",
+    syncing: "Syncing…",
     skillsGroup: "Skills Ranking",
     searchPlaceholder: "Search skills…",
     noDayActivity: "No recorded activity on this day.",
@@ -965,7 +975,7 @@ const ZH_COPY: SettingsCopy = {
   subtitles: {
     general: "语言、目录、网络代理、编辑器快捷键、电源防休眠与桌面通知。",
     appearance: "亮暗独立主题、排版字号、差异预览与主题导入导出。",
-    usage: "用量日历、Token 摘要、技能排行与按日检索。",
+    usage: "查看每日趋势、用量总计与技能排行。",
     plugins: "已安装插件、MCP 服务、市场源与项目技能。",
     snapshots: "截屏快捷键、macOS 权限状态、动效与提示音。",
     browser: "内置浏览器运行时安装清理、配置文件数据清理与链接打开方式。",
@@ -1222,8 +1232,13 @@ const ZH_COPY: SettingsCopy = {
     activeDays: "活跃天数",
     streak: "当前 / 最长连续天数",
     syncNow: "立即同步",
-    calendarGroup: "活跃日历",
-    dayDetailGroup: "选中日期详情",
+    calendarGroup: "每日用量",
+    today: "今天",
+    vsYesterday: "（较昨日）",
+    skillCalls: "技能调用",
+    previousDay: "前一天",
+    nextDay: "后一天",
+    syncing: "同步中…",
     skillsGroup: "技能调用排行",
     searchPlaceholder: "按关键词检索技能…",
     noDayActivity: "当日无活跃记录。",
