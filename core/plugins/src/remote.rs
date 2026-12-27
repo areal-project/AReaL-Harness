@@ -136,7 +136,8 @@ fn http(url: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn git(repo: &Path, args: &[&str]) -> Result<String> {
-    let out = tempfile::tempfile()?;
+    // 后台可能比启动器的临时目录活得更久，Git 输出随本次拉取使用独立暂存目录。
+    let out = tempfile::tempfile_in(repo)?;
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new("git");
     cmd.process_group(0);

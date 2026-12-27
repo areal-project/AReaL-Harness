@@ -2,6 +2,7 @@ import { assertHostProtocolFrame } from "../test-fixtures/host-protocol-frame.js
 import { describe, expect, it, vi } from "vite-plus/test";
 import { HostClient, type ShellRead } from "@areal/client";
 import { call } from "./services.js";
+import { currentErrorText, currentTranslate } from "./errors/currentErrorText.js";
 import {
   chooseHostProject,
   createWorkbenchRoutes,
@@ -849,6 +850,29 @@ describe("trajectory and feedback Host routing", () => {
 });
 
 describe("plugin store Host routing", () => {
+  it("keeps an uncertain plugin write visible and never submits it twice", async () => {
+    const workbench = vi.fn().mockRejectedValue(
+      Object.assign(new Error("Host command failed"), {
+        code: "CORE_UNAVAILABLE",
+        submissionUnknown: true,
+      }),
+    );
+    const client = { writable: () => true, workbench } as unknown as HostClient;
+    const routes = createWorkbenchRoutes(client, undefined, undefined, undefined, () => "source")!;
+    const error = await routes
+      .call("manage", {
+        operation: "pluginConfigure",
+        scope: "user",
+        id: "sample@official",
+        enabled: true,
+        expectedRevision: 3,
+      })
+      .catch((cause: unknown) => cause);
+    expect(workbench).toHaveBeenCalledOnce();
+    expect(error).toMatchObject({ commandId: workbench.mock.calls[0][2], submissionUnknown: true });
+    expect(currentErrorText(error)).toBe(currentTranslate("errors.SUBMISSION_UNKNOWN"));
+  });
+
   it("syncs the default user marketplace only through the negotiated Host command", async () => {
     const request = { operation: "marketplaceSyncDefault", expectedRevision: 3 } as const;
     const receipt = { revision: 4, data: [], marketplaces: [], errors: [] };

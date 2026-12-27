@@ -161,7 +161,7 @@ export function PluginSkillsPage({
       draftGeneration.current++;
     };
   }, [active, project?.id, selected?.key, selected?.revision]);
-  const choices = projects.filter((item) => !item.projectless);
+  const choices = projects.filter((item) => !item.projectless && item.workspaceAvailable !== false);
   const labels = projectLabels(choices, t, projectTitles);
   const owners = [
     { label: t("settings.pluginSkillsPage.personal"), value: "user" },
