@@ -169,8 +169,48 @@ def eval_static_js_str(seq, bindings):
     return None
 
 
+CONTROL_KEYWORDS = frozenset({"if", "for", "while", "switch", "with"})
+
+
+def _after_param_list(words, pairs, close_idx):
+    k = close_idx + 1
+    if k < len(words) and words[k] == ":":
+        k += 1
+        while k < len(words) and words[k] not in ("{", "=>", ";", ""):
+            k = pairs.get(k, k) + 1
+    return words[k] if k < len(words) else ""
+
+
+def _decl_initializer(words, pairs, decl_idx):
+    j = decl_idx + 2
+    if j < len(words) and words[j] == ":":
+        j += 1
+        while j < len(words) and words[j] not in ("=", ";", "", "\n"):
+            j = pairs.get(j, j) + 1
+    if j >= len(words) or words[j] != "=":
+        return None, None
+    start, k, depth = j + 1, j + 1, 0
+    while k < len(words) and words[k]:
+        if depth == 0 and words[k] in (",", ";", ")", "}"):
+            break
+        depth += (words[k] in ("(", "[", "{")) - (words[k] in (")", "]", "}"))
+        k += 1
+    return j, words[start:k]
+
+
+def _identifier_initializers(source, name):
+    words = [tok for tok, _ in js_tokens(source)] + [""] * 4
+    pairs = _balanced_pairs(words)
+    values = []
+    for i, word in enumerate(words[:-3]):
+        if word in ("const", "let", "var") and words[i + 1] == name:
+            _, expr = _decl_initializer(words, pairs, i)
+            values.append(eval_static_js_str(expr, {}) if expr is not None else None)
+    return values
+
+
 def _collect_static_bindings(words, pairs):
-    # 仅折叠全文件唯一声明、不可变且未被同名参数或赋值覆盖的 const 绑定。
+    # 仅折叠全文件唯一声明、不可变且未被同名参数（含方法与箭头函数）或赋值覆盖的 const 绑定。
     const_decls, disqualified = {}, set()
     for i, word in enumerate(words[:-3]):
         if word in ("const", "let", "var"):
@@ -185,36 +225,22 @@ def _collect_static_bindings(words, pairs):
             if word != "const" or nxt in const_decls:
                 disqualified.add(nxt)
                 continue
-            j = i + 2
-            if words[j] == ":":
-                j += 1
-                while j < len(words) and words[j] not in ("=", ";", "", "\n"):
-                    j = pairs.get(j, j) + 1
-            if j >= len(words) or words[j] != "=":
+            eq_idx, expr = _decl_initializer(words, pairs, i)
+            if eq_idx is None:
                 disqualified.add(nxt)
                 continue
-            start, k, depth = j + 1, j + 1, 0
-            while k < len(words) and words[k]:
-                if depth == 0 and words[k] in (",", ";", ")", "}"):
-                    break
-                depth += (words[k] in ("(", "[", "{")) - (words[k] in (")", "]", "}"))
-                k += 1
-            const_decls[nxt] = (j, words[start:k])
-        elif (
-            word == "("
-            and i in pairs
-            and (
-                words[pairs[i] + 1] == "=>"
-                or (
-                    i > 0
-                    and (
-                        words[i - 1] in ("function", "catch")
-                        or (i > 1 and words[i - 2] == "function")
-                    )
+            const_decls[nxt] = (eq_idx, expr)
+        elif word == "(" and i in pairs:
+            following = _after_param_list(words, pairs, pairs[i])
+            if following == "=>" or (
+                following == "{"
+                and i > 0
+                and re.fullmatch(r"[\w$]+", words[i - 1])
+                and words[i - 1] not in CONTROL_KEYWORDS
+            ):
+                disqualified.update(
+                    t for t in words[i + 1 : pairs[i]] if re.fullmatch(r"[\w$]+", t)
                 )
-            )
-        ):
-            disqualified.update(t for t in words[i + 1 : pairs[i]] if re.fullmatch(r"[\w$]+", t))
         elif word == "=>" and i > 0 and re.fullmatch(r"[\w$]+", words[i - 1]):
             disqualified.add(words[i - 1])
     for i, word in enumerate(words[:-2]):
@@ -769,7 +795,22 @@ def check_sources(root, rules):
             if specifier.startswith("<unresolved:"):
                 if rule.get("forbidUnresolvedRuntimeLoads"):
                     unresolved_seen[specifier] = unresolved_seen.get(specifier, 0) + 1
-                    if unresolved_seen[specifier] > allowed_unresolved.get(specifier, 0):
+                    cfg = allowed_unresolved.get(specifier, 0)
+                    max_count = cfg if isinstance(cfg, int) else cfg.get("maxCount", 0)
+                    pinned_ok = True
+                    if isinstance(cfg, dict):
+                        match = re.fullmatch(r"<unresolved:\w+\(([\w$]+)\)>", specifier)
+                        vals = _identifier_initializers(read_text(path), match[1]) if match else []
+                        if "requireAllInitializers" in cfg:
+                            pinned_ok = bool(vals) and all(
+                                v in cfg["requireAllInitializers"] for v in vals
+                            )
+                        if pinned_ok and "allowedStaticInitializers" in cfg:
+                            static_vals = [v for v in vals if v is not None]
+                            pinned_ok = bool(static_vals) and all(
+                                v in cfg["allowedStaticInitializers"] for v in static_vals
+                            )
+                    if not pinned_ok or unresolved_seen[specifier] > max_count:
                         yield line, specifier
                 continue
             if rule.get("runtimeOnly") and type_only:

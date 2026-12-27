@@ -123,9 +123,15 @@
       "forbidUnresolvedRuntimeLoads": true,
       "allowedUnresolvedRuntimeLoads": {
         "clients/nsh/tests/SettingsKitDiscipline.test.ts": {
-          "<unresolved:createRequire(abs)>": 1,
-          "<unresolved:import(moduleSpecifier)>": 1,
-          "<unresolved:import(pathSpecifier)>": 2
+          "<unresolved:createRequire(abs)>": { "maxCount": 1 },
+          "<unresolved:import(moduleSpecifier)>": {
+            "maxCount": 1,
+            "allowedStaticInitializers": ["node:module"]
+          },
+          "<unresolved:import(pathSpecifier)>": {
+            "maxCount": 2,
+            "requireAllInitializers": ["node:path"]
+          }
         }
       },
       "forbiddenImportSubstrings": ["clients/gui"],

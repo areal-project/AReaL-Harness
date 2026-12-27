@@ -346,6 +346,16 @@ const url = "https://example.invalid"; export * from "./allowed";
                 'const key = "localStorage";\nexport function f() { const key = "ok"; return globalThis[key]; }\n',
                 "globalThis[<dynamic>]",
             ),
+            (
+                "clients/client-ts/src/method_shadow_import.ts",
+                'const mod = "./pure.ts";\nexport const obj = { load(mod: string) { return import(mod); } };\n',
+                "<unresolved:import(mod)>",
+            ),
+            (
+                "clients/client-ts/src/method_shadow_global.ts",
+                'const key = "ok";\nexport const obj = { read(key: string) { return globalThis[key]; } };\n',
+                "globalThis[<dynamic>]",
+            ),
         ]
         for path, source, _ in cases:
             self.write(path, source)
@@ -389,7 +399,29 @@ const url = "https://example.invalid"; export * from "./allowed";
             "clients/nsh/tests/localHostTransport.test.mjs",
             'const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");\n',
         )
+        self.write(
+            "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+            'const pathSpecifier = ["node", "path"].join(":");\n'
+            "const a = import(pathSpecifier);\n"
+            'function other() { const pathSpecifier = ["node", "path"].join(":"); return import(pathSpecifier); }\n',
+        )
         self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
+        # 豁免的 pathSpecifier 任一初始化器改指向 GUI 路径时必须立即阻断。
+        self.write(
+            "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+            'const pathSpecifier = "../../gui/scripts/ux-checks.mjs";\n'
+            "const a = import(pathSpecifier);\n"
+            'function other() { const pathSpecifier = ["node", "path"].join(":"); return import(pathSpecifier); }\n',
+        )
+        retargeted = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertTrue(
+            retargeted
+            and all(
+                r["path"] == "clients/nsh/tests/SettingsKitDiscipline.test.ts"
+                and r["rule"] == "nsh-no-new-gui-runtime-imports"
+                for r in retargeted
+            )
+        )
         self.write(
             "clients/nsh/transports/new.ts",
             'import { s } from "../../gui/packages/client/src/side-chat-session";',
