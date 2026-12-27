@@ -229,6 +229,15 @@ function retainedSidePanels(
               projectExecutionBlocked(snapshot.lifecycle, tab.projectId)
             }
             onNew={newSide}
+            onRestore={() => side.restore(tab)}
+            onRetry={() => {
+              try {
+                side.submitSide(tab.prompt, tab);
+              } catch (cause) {
+                setError(currentErrorText(cause));
+              }
+            }}
+            onLive={() => sideChats.settleWatch(tab)}
             onOpenResource={(name) => openSideResource(tab, name)}
             onRemoveResource={(name) => removeSideResource(tab, name)}
             onBackToChat={() => {

@@ -17,7 +17,7 @@ export interface ComposerProps {
   onPanel: (name: string) => void;
   onNew: () => void;
   onOpenTask?: (target: { projectId: string; taskId: string; runId: string }) => void;
-  onSide?: (draft: string) => Promise<void>;
+  onSide?: (draft: string) => { accepted: true };
   conversationReferences?: readonly ConversationReference[];
   onAnnotate?: (target: ImageAnnotationTarget) => void;
   persistentEditor?: PersistentEditorBridge;

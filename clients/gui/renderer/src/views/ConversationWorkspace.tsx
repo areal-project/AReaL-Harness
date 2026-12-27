@@ -850,7 +850,7 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
   const { newTask, choose, leaveProject, open } = navigationCommands;
   const { setWorktreeSettingsTarget, setSettingsTab, setSettingsOpen } = surfaces;
   const { viewRefreshing } = startup;
-  const { sideChats, canCreateSide, newSide, createSide } = side;
+  const { sideChats, canCreateSide, newSide, submitSide } = side;
   const { t } = useI18n();
 
   const thread: NonNullable<typeof session.thread> | undefined = isActiveView
@@ -944,6 +944,8 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
     isActiveView && project && session.thread && thread
       ? sideChats.pendingCreation(project.id, thread.id)
       : undefined;
+  const cleanup =
+    isActiveView && project && thread ? sideChats.cleanup(project.id, thread.id) : undefined;
   const sideError =
     isActiveView && project && session.thread && thread
       ? sideChats.creationError(project.id, thread.id)
@@ -976,9 +978,7 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
           onPanel: showPanel,
           onSide:
             session.thread && (!readOnly || dormantWritable) && canCreateSide
-              ? async (text) => {
-                  await createSide(text);
-                }
+              ? submitSide
               : undefined,
           onNew: () => {
             if (!conversationCreateReadOnly) void newTask();
@@ -1054,11 +1054,11 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
               layout="inline"
               tone={pendingSide ? "warning" : "error"}
               requestId={pendingSide?.requestId}
-              message={sideError || t("chat.side.createUnconfirmed")}
+              message={pendingSide ? t("chat.side.createUnconfirmed") : sideError!}
               actions={
-                pendingSide && (
+                (pendingSide || cleanup) && (
                   <Button variant="ghost" size="sm" onClick={newSide}>
-                    {t("chat.side.inspectCreation")}
+                    {t(pendingSide ? "chat.side.inspectCreation" : "chat.side.inspectClose")}
                   </Button>
                 )
               }

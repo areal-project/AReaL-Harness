@@ -28,6 +28,9 @@ import {
 } from "./app-shell/useBrowserWorkspace.js";
 import { Preview } from "./Preview.js";
 import { GitPane } from "./GitPane.js";
+import { getWatchableChildId, selectSidePaneView } from "@areal/client/side-chat-session";
+import { FeedbackNotice } from "./FeedbackNotice.js";
+import { UserMessageBody } from "./UserMessageBody.js";
 import { WorkspaceFilePane, confirmCloseFiles } from "./WorkspaceFilePane.js";
 import { WorkspaceFileTree } from "./workspace-file-tree/WorkspaceFileTree.js";
 import { AgentConversationPane } from "./AgentConversationPane.js";
@@ -45,20 +48,7 @@ import type { SideChatTab, SideResourceBinding } from "./useSideChatTabs.js";
 import "./SideChat.layout.css";
 import "@areal/harness-ui/side-chat.css";
 
-export function ExecutableSideChatPane({
-  tab,
-  project,
-  services,
-  dark,
-  active,
-  resource,
-  executionBlocked,
-  onNew,
-  onOpenResource,
-  onBackToChat,
-  onBinding,
-  onInspectClose,
-}: {
+type PaneProps = {
   tab: SideChatTab;
   project: Data;
   projects: Data[];
@@ -73,7 +63,127 @@ export function ExecutableSideChatPane({
   onBackToChat: () => void;
   onBinding: (binding: SideResourceBinding | null) => void;
   onInspectClose: () => void;
-}) {
+  onRestore: () => boolean;
+  onRetry: () => void;
+  onLive: () => void;
+};
+
+function Echo({
+  tab,
+  dark,
+  project,
+  onRestore,
+  onRetry,
+  onNew,
+  onInspectClose,
+  readError,
+}: PaneProps & { readError?: string }) {
+  const { t } = useI18n();
+  const [blocked, setBlocked] = useState(false);
+  const failed = tab.status === "failed";
+  const unknown = tab.status === "unknown";
+  return (
+    <div className="side-chat-transcript">
+      <div className="messages conversation-loading-body">
+        <div className="message-column side-chat-echo">
+          {tab.prompt && (
+            <div className="user-message">
+              <div className="user-message-content">
+                <div className="user-bubble break-words">
+                  <UserMessageBody theme={dark ? "dark" : "light"} fileReferenceRoot={project.root}>
+                    {tab.prompt}
+                  </UserMessageBody>
+                </div>
+              </div>
+            </div>
+          )}
+          {failed || unknown ? (
+            <FeedbackNotice
+              layout="stacked"
+              tone={failed ? "error" : "warning"}
+              detail={tab.error}
+              message={t(
+                failed
+                  ? "chat.side.failed"
+                  : tab.conflictOriginalRequestId
+                    ? "chat.side.conflict"
+                    : "chat.side.unknownCreation",
+              )}
+              actions={
+                <>
+                  {failed ? (
+                    <Button variant="default" size="sm" onClick={onRetry}>
+                      {t("chat.side.retryCreation")}
+                    </Button>
+                  ) : (
+                    <Button variant="default" size="sm" data-testid="side-inspect" onClick={onNew}>
+                      {t("chat.side.inspectCreation")}
+                    </Button>
+                  )}
+                  {failed && !!tab.prompt && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="side-restore"
+                      onClick={() => setBlocked(!onRestore())}
+                    >
+                      {t("chat.side.restore")}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" onClick={onInspectClose}>
+                    {t("common.close")}
+                  </Button>
+                </>
+              }
+            />
+          ) : (
+            !readError && (
+              <p className="text-foreground-subtle" role="status">
+                {t("chat.side.preparing")}
+              </p>
+            )
+          )}
+          {blocked && failed && (
+            <p data-testid="side-restore-blocked" role="status">
+              {t("chat.side.blocked")}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ExecutableSideChatPane(props: PaneProps) {
+  const { t } = useI18n();
+  if (getWatchableChildId(props.tab)) return <ChildPane {...props} />;
+  return (
+    <section
+      className="side-chat-pane"
+      data-testid="side-chat-pane"
+      aria-label={t("chat.side.numbered", { ordinal: props.tab.ordinal })}
+    >
+      <Echo key={props.tab.requestId} {...props} />
+    </section>
+  );
+}
+
+function ChildPane(props: PaneProps) {
+  const {
+    tab,
+    project,
+    services,
+    dark,
+    active,
+    resource,
+    executionBlocked,
+    onNew,
+    onOpenResource,
+    onBackToChat,
+    onBinding,
+    onInspectClose,
+  } = props;
+
   const { t } = useI18n();
   const pending = usePendingMessage(`areal-gui:draft:${project.id}:${tab.childId}`);
   const action: Action = useCallback<Action>(
@@ -205,6 +315,10 @@ export function ExecutableSideChatPane({
     thread?.conversation?.kind === "side" &&
     thread.conversation.policy?.kind === "sideExecutableV2" &&
     thread.conversation.origin?.sourceThreadId === tab.parentId;
+  const view = selectSidePaneView(tab, owned ? thread : undefined, readError);
+  useEffect(() => {
+    if (tab.status === "watching" && view.live) props.onLive();
+  }, [tab.status, view.live, props.onLive]);
   const readable = !!services.reads?.readWatched || !!project.state?.connected;
   useEffect(() => {
     if (!active || !readable) return;
@@ -515,9 +629,9 @@ export function ExecutableSideChatPane({
           </Button>
         </div>
       )}
-      {readError && (
+      {view.readError && (
         <div role="alert" className="notice">
-          {readError}
+          {view.readError}
           <Button size="sm" variant="ghost" onClick={() => reload((value) => value + 1)}>
             {t("chat.side.retryRestore")}
           </Button>
@@ -538,6 +652,8 @@ export function ExecutableSideChatPane({
       )}
       {resource || annotation ? (
         <div className="side-chat-resource">{renderResource()}</div>
+      ) : !view.live && (!thread || owned) ? (
+        <Echo key={props.tab.requestId} {...props} readError={view.readError} />
       ) : owned ? (
         <>
           <div className="side-chat-transcript">

@@ -11,6 +11,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./code-viewer": {
+      "types": "./dist/components/code-viewer/code-viewer.d.ts",
+      "default": "./dist/components/code-viewer/code-viewer.js"
+    },
+    "./activity-icons": {
+      "types": "./dist/activity-icons.d.ts",
+      "default": "./dist/activity-icons.js"
+    },
     "./content": {
       "types": "./dist/lib/conversation-content.d.ts",
       "default": "./dist/lib/conversation-content.js"

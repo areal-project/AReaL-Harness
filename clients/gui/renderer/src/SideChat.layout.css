@@ -59,3 +59,8 @@
   min-height: 0;
   flex-direction: column;
 }
+.side-chat-echo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--conversation-gap);
+}

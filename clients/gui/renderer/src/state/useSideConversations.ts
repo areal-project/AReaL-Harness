@@ -1,6 +1,10 @@
+import { canRestoreSidePrompt, getWatchableChildId } from "@areal/client/side-chat-session";
+import { composerDraftStorage } from "../composerDraftStorage.js";
+import { captureMessageContext } from "../ComposerSubmission.js";
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { useRef } from "react";
 import { errorText } from "../errors/errorCopy.js";
-import { sending } from "../Composer.js";
+import { sending, attachmentDrafts } from "../Composer.js";
 import {
   addConversationSelection,
   conversationSelectionScope,
@@ -30,7 +34,13 @@ export function useSideConversations(
   const { t } = useI18n();
   const { panel, workspaceView } = workspacePanels.view;
   const panelOwner = `${project?.id ?? ""}:${threadId}`;
-  const sideChats = useSideChatTabs(resourceAction, snapshot.projects, snapshot.sideConnectionId);
+  const sideChats = useSideChatTabs(
+    resourceAction,
+    snapshot.projects,
+    snapshot.sideConnectionId,
+    workspacePanels.replaceSideTab,
+    workspacePanels.surfaceSideTab,
+  );
   const coreGeneration = serviceGeneration(project?.core);
   const sideSource = useRef({ owner: panelOwner, instanceId: coreGeneration });
   sideSource.current = { owner: panelOwner, instanceId: coreGeneration };
@@ -55,26 +65,27 @@ export function useSideConversations(
     workspacePanels.openSideResource(tab, resource);
   };
   const removeSideResource = workspacePanels.removeSideResource;
-  const createSide = async (text = "") => {
-    if (!canCreateSide || !project || !thread) throw new Error(t("chat.side.unavailable"));
+  const submitSide = (text: string, retry?: SideChatTab) => {
+    if (!canCreateSide || !project || !thread)
+      throw new UiMessageError({ id: "chat.side.unavailable" });
     rememberPanelTrigger();
-    const owner = sideSource.current;
-    const tab = await sideChats.create(project.id, thread.id, text);
-    if (
-      tab &&
-      sideSource.current.owner === owner.owner &&
-      owner.instanceId !== undefined &&
-      sideSource.current.instanceId === owner.instanceId
-    )
-      revealSide(tab);
-    return tab;
+    const result = sideChats.begin(project.id, thread.id, text, retry?.slotId);
+    if (result.tab) revealSide(result.tab);
+    if (!result.accepted) throw new UiMessageError({ id: "chat.side.busy" });
+    // 只有本地接收决定是否消费输入，网络失败交给原标签处理。
+    void result.completion.catch(() => {});
+    return result;
   };
   const newSide = () => {
     if (!project || !thread) return;
-    const owner = sideSource.current;
-    const recovering = sideChats.pendingCreation(project.id, thread.id);
-    const operation = recovering
-      ? sideChats.recoverCreation(project.id, thread.id).then((tab) => {
+    const { id } = project;
+    const cleanup = sideChats.cleanup(id, thread.id);
+    const report = (cause: unknown) => setError(errorText(t, cause));
+    if (sideChats.pendingCreation(id, thread.id)) {
+      const owner = sideSource.current;
+      void sideChats
+        .recoverCreation(id, thread.id)
+        .then((tab) => {
           if (
             tab &&
             sideSource.current.owner === owner.owner &&
@@ -83,8 +94,49 @@ export function useSideConversations(
           )
             revealSide(tab);
         })
-      : createSide();
-    void operation.catch(() => {});
+        .catch(report);
+    } else if (cleanup) void sideChats.inspectCleanup(cleanup).catch(report);
+    else {
+      try {
+        submitSide("");
+      } catch (cause) {
+        report(cause);
+      }
+    }
+  };
+  const restore = (tab: SideChatTab) => {
+    const key = `areal-gui:draft:${tab.projectId}:${tab.parentId}`;
+    if (
+      !canCreateSide ||
+      !workspacePanels.isActiveOwner(panelOwner) ||
+      tab.projectId !== project?.id ||
+      tab.parentId !== threadId ||
+      sideChats.getTab(tab.projectId, tab.childId)?.status !== "failed" ||
+      sending.has(key) ||
+      ["goal", "pending", "queue-edit"].some((suffix) =>
+        composerDraftStorage.getItem(key + ":" + suffix),
+      )
+    )
+      return false;
+    try {
+      if (
+        !canRestoreSidePrompt({
+          text: composerDraftStorage.getItem(key) ?? "",
+          hasFiles: !!attachmentDrafts.get(key)?.length,
+          hasContextSelections: Object.values(
+            captureMessageContext(tab.projectId, tab.parentId),
+          ).some((entries) => entries.length > 0),
+        })
+      )
+        return false;
+      composerDraftStorage.scheduleItem(key, "/side " + tab.prompt);
+      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+      removeSideTab(tab);
+      return true;
+    } catch (cause) {
+      setError(errorText(t, cause));
+      return false;
+    }
   };
   const removeSideTab = (tab: SideChatTab) => {
     sideChats.forget(tab);
@@ -119,6 +171,7 @@ export function useSideConversations(
     snapshot.connection?.state === "ready" &&
     !viewRefreshing &&
     !projectExecutionBlocked(snapshot.lifecycle, project.id);
+  const pending = Array.isArray(project?.pending) ? project.pending : [];
   const addSelectionToChat = (reference: ConversationSelectionReference) => {
     if (!canStageSelection || !project || !thread) return;
     const key = `areal-gui:draft:${project.id}:${thread.id}`;
@@ -126,7 +179,7 @@ export function useSideConversations(
       sending.has(key) ||
       localStorage.getItem(`${key}:pending`) ||
       localStorage.getItem(`${key}:queue-edit`) ||
-      project.pending?.some((request: Data) => request.params?.threadId === thread.id)
+      pending.some((request: Data) => request.params?.threadId === thread.id)
     )
       return;
     const result = addConversationSelection(
@@ -161,7 +214,7 @@ export function useSideConversations(
               tab.parentId === owner.parentId,
           )
         : undefined;
-    if (active?.closeRequestId) return;
+    if (active && (active.closeRequestId || !getWatchableChildId(active))) return;
     void (async () => {
       let tab = active;
       if (tab) {
@@ -204,14 +257,14 @@ export function useSideConversations(
         }
       }
       if (!sourceCurrent()) return;
-      tab ??= await createSide();
+      tab ??= await submitSide("").completion;
       if (!tab) return;
       const current = sideChats.getTab(tab.projectId, tab.childId);
       if (!current || current.closeRequestId || !sourceCurrent()) return;
       const key = `areal-gui:draft:${tab.projectId}:${tab.childId}`;
       if (
         sending.has(key) ||
-        project.pending?.some((request: Data) => request.params?.threadId === tab.childId)
+        pending.some((request: Data) => request.params?.threadId === tab.childId)
       )
         return;
       const result = addConversationSelection(
@@ -228,7 +281,8 @@ export function useSideConversations(
     revealSide,
     openSideResource,
     removeSideResource,
-    createSide,
+    submitSide,
+    restore,
     newSide,
     removeSideTab,
     reconcileClosedTabs,

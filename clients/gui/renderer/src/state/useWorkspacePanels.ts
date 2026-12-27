@@ -72,6 +72,28 @@ export function useWorkspacePanels() {
         setPanel((current) => (current === id ? tab.id : current));
       }
     };
+    const surfaceSideTab = (promoted: SideChatTab, previous?: SideChatTab) => {
+      const owner = `${promoted.projectId}:${promoted.parentId}`;
+      // 快照恢复可能没有可替换的标签。只登记到原会话，不抢焦点或展开已收起的面板。
+      const swap = (id: string) => (id === previous?.id ? promoted.id : id);
+      const insert = (tabs: string[]) => [...new Set([...tabs.map(swap), promoted.id])];
+      const view = panelViews.current.get(owner) ?? {
+        panel: "",
+        tabs: [],
+        filesOpen: false,
+        revealedFile: "",
+      };
+      panelViews.current.set(owner, {
+        ...view,
+        tabs: insert(view.tabs),
+        panel: swap(view.panel),
+        lastPanel: view.lastPanel ? swap(view.lastPanel) : view.lastPanel,
+      });
+      if (activePanelOwner.current === owner) {
+        setPanelTabs(insert);
+        setPanel(swap);
+      }
+    };
     const removeSide = (tab: SideChatTab) => {
       const owner = `${tab.projectId}:${tab.parentId}`;
       const view = panelViews.current.get(owner);
@@ -150,6 +172,9 @@ export function useWorkspacePanels() {
           isTerminalTab(current) || current === "terminal" ? "launcher" : current,
         ),
       revealSide,
+      surfaceSideTab,
+      replaceSideTab: (previous: SideChatTab, promoted: SideChatTab) =>
+        surfaceSideTab(promoted, previous),
       openSideResource,
       removeSideResource,
       removeSide,

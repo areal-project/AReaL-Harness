@@ -1306,6 +1306,25 @@ export const commonMessages = {
   "chat.image.actualSize": { "zh-CN": "实际大小 100%", en: "Actual size 100%" },
   "chat.image.fit": { "zh-CN": "适应窗口", en: "Fit to window" },
   "chat.side.title": { "zh-CN": "侧边聊天", en: "Side chat" },
+  "chat.side.preparing": { "zh-CN": "正在准备侧边聊天…", en: "Preparing side chat…" },
+  "chat.side.busy": {
+    "zh-CN": "上一个问题仍在确认中。新问题已留在输入框。",
+    en: "The previous request is pending. Your new question is still in the input.",
+  },
+  "chat.side.failed": {
+    "zh-CN": "侧边聊天未能创建。问题已保留，可重试或放回输入框。",
+    en: "Couldn’t start side chat. Your question is saved here. Retry or restore it to the input.",
+  },
+  "chat.side.conflict": {
+    "zh-CN": "上一个请求尚未确认。这个问题已保留，请先查看上一次的结果。",
+    en: "A previous request is unresolved. This question is saved here. Check the previous request.",
+  },
+  "chat.side.retryCreation": { "zh-CN": "重试创建", en: "Retry" },
+  "chat.side.restore": { "zh-CN": "放回输入框", en: "Restore to input" },
+  "chat.side.blocked": {
+    "zh-CN": "请先清空主输入框的内容、附件和引用，再恢复问题。",
+    en: "Clear the main input, attachments and references before restoring.",
+  },
   "chat.side.new": { "zh-CN": "新侧边聊天", en: "New side chat" },
   "chat.side.related": { "zh-CN": "相关侧边聊天", en: "Related side chats" },
   "chat.side.numbered": { "zh-CN": "侧边聊天 {ordinal}", en: "Side Chat {ordinal}" },
