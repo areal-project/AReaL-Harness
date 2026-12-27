@@ -183,6 +183,10 @@ def build_steps(
         }
     ]
 
+    soak = {"scripts/host-release-soak.mjs", "scripts/tests/test_host_release_soak.mjs"}
+    if soak.intersection(changed):
+        steps.append({"id": "host-release-soak-test", "cmd": ["make", "host-release-soak-test"]})
+
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
     gui_files = [p for p in changed if p.startswith("clients/gui/")]
     nsh_files = [p for p in changed if p.startswith("clients/nsh/")]

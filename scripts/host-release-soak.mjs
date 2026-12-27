@@ -28,12 +28,22 @@ with open(sys.argv[1], 'r+') as f:
   return result.status === 0;
 }
 
-export function inventory(rows, root, previous) {
-  const owned = new Set([root]);
+async function bestEffort(action) {
+  try {
+    await action();
+  } catch {}
+}
+
+function descendants(rows, owned) {
   for (let size = 0; size !== owned.size;) {
     size = owned.size;
     for (const row of rows) if (owned.has(row.parent)) owned.add(row.pid);
   }
+  return owned;
+}
+
+export function inventory(rows, root, previous) {
+  const owned = descendants(rows, new Set([root]));
   for (const { pid, role } of previous) {
     assert(owned.has(pid) || !rows.some((r) => r.pid === pid), `orphan ${pid}`);
     if (role === "Runtime") assert(owned.has(pid), "missing Runtime sample");
@@ -128,14 +138,8 @@ async function loss(binary, options, { endpoint, authFile }, fixture) {
     for (const socket of sockets) socket.destroy();
   };
   try {
-    const args = [
-      "--endpoint",
-      "ws://" + address,
-      "--auth-file",
-      authFile,
-      "--prompt",
-      fixture.marker,
-    ];
+    const url = "ws://" + address;
+    const args = ["--endpoint", url, "--auth-file", authFile, "--prompt", fixture.marker];
     await assert.rejects(
       run(binary, args, options),
       (e) => e.code > 0 && /turn (outcome|result)( is)? unknown/i.test(e.stderr),
@@ -168,16 +172,8 @@ async function activity(c) {
 }
 
 async function main() {
-  const keys = [
-    "duration-ms",
-    "duration-sec",
-    "cycles",
-    "report",
-    "warmup",
-    "rss-growth-mib",
-    "fd-ceiling",
-    "timeout-ms",
-  ];
+  const keys =
+    "duration-ms duration-sec cycles report warmup rss-growth-mib fd-ceiling timeout-ms".split(" ");
   const { values } = parseArgs({
     options: Object.fromEntries(keys.map((k) => [k, { type: "string" }])),
   });
@@ -261,10 +257,11 @@ endpoint = "http://${endpoint}/v1/chat/completions"
         stdio: "ignore",
       });
       const exited = once(host, "exit").catch(() => [null, "spawn failed"]);
-      let id,
+      let stopArgs,
         service,
         c,
-        rows = [];
+        rows = [],
+        released = false;
       const baseline = new Map(),
         series = [];
       try {
@@ -276,10 +273,11 @@ endpoint = "http://${endpoint}/v1/chat/completions"
           );
           await delay(30);
         }
-        id = json(binding).identity;
+        const id = json(binding).identity;
         assert.equal(id.pid, host.pid);
         const { generation, hostId } = id;
         assert(generation && !generations.some((g) => g.generation === generation));
+        stopArgs = ["host", "stop", "--expected-generation", generation, "--request-id"];
         assert.equal((await cli("host", "status")).generation, generation);
         assert(!lockFree(lock), "live Host has no lock");
         const ready = await cli(
@@ -294,8 +292,8 @@ endpoint = "http://${endpoint}/v1/chat/completions"
           "--config",
           config,
         );
+        assert.deepEqual(ready.service.owner, { kind: "host", generation, hostId });
         service = ready.service;
-        assert.deepEqual(service.owner, { kind: "host", generation, hostId });
         const serviceGeneration = service.generation;
         assert(
           serviceGeneration && !generations.some((g) => g.serviceGeneration === serviceGeneration),
@@ -322,59 +320,59 @@ endpoint = "http://${endpoint}/v1/chat/completions"
           series.push({ ms: elapsed(), rows });
           if (elapsed() < until) await delay(Math.min(10000, duration / 60, until - elapsed()));
         } while (series.length < limits.warmup + 2 || elapsed() < until);
-        if (cycle === 1) await loss(binary, options, service, fixture);
+        if (cycle === 1) {
+          await loss(binary, options, service, fixture);
+          c = await connect(service.endpoint, service.authFile);
+          const deadline = elapsed() + timeout;
+          while ((await c.call("areal/server/status")).activeTurns.length !== 0) {
+            assert(elapsed() < deadline, "disconnected turn still active");
+            await delay(50);
+          }
+          await c.close();
+        }
         rows = inventory(processes(host.pid, service), host.pid, rows);
-        generations.push({ generation, serviceGeneration, hostId, series });
+        const requestId = uuid();
+        const stop = await cli(...stopArgs, requestId);
+        assert.equal(stop.generation, generation);
+        assert.equal(stop.hostId, hostId);
+        assert.equal(stop.requestId, requestId);
+        assert.equal(stop.state, "completed");
+        assert.equal(stop.projects[0].serviceGeneration, serviceGeneration);
+        assert.equal(stop.projects[0].receipt.state, "completed");
+        const outcome = await Promise.race([exited, delay(timeout, null, { ref: false })]);
+        assert.deepEqual(outcome, [0, null]);
+        assert(
+          lockFree(lock) && !fs.existsSync(binding) && !fs.existsSync(id.socketPath),
+          "Host release failed",
+        );
+        const left = processes().filter((r) => rows.some((old) => old.pid === r.pid));
+        assert.deepEqual(left, [], "unreaped descendants");
+        for (const file of ["service.lock", "owner.lock"]) assert(lockFree(data + "/" + file));
+        released = true;
+        const shutdown = {
+          requestId,
+          state: stop.state,
+          lockReleased: true,
+          remaining: left.length,
+        };
+        generations.push({ generation, serviceGeneration, hostId, series, shutdown });
       } finally {
-        c?.socket.terminate();
-        try {
-          if (id) {
-            const request = uuid();
-            const stop = await cli(
-              "host",
-              "stop",
-              "--expected-generation",
-              id.generation,
-              "--request-id",
-              request,
-            );
-            assert.equal(stop.generation, id.generation);
-            assert.equal(stop.hostId, id.hostId);
-            assert.equal(stop.requestId, request);
-            assert.equal(stop.state, "completed");
-            if (service) {
-              assert.equal(stop.projects[0].serviceGeneration, service.generation);
-              assert.equal(stop.projects[0].receipt.state, "completed");
-            }
-            const timer = setTimeout(() => host.kill("SIGKILL"), timeout);
-            try {
-              assert.deepEqual(await exited, [0, null]);
-            } finally {
-              clearTimeout(timer);
-            }
-            assert(
-              lockFree(lock) && !fs.existsSync(binding) && !fs.existsSync(id.socketPath),
-              "Host release failed",
-            );
-            const left = processes().filter((r) => rows.some((old) => old.pid === r.pid));
-            assert.deepEqual(left, [], "unreaped descendants");
-            if (service)
-              for (const file of ["service.lock", "owner.lock"])
-                assert(lockFree(data + "/" + file));
-            const record = generations.at(-1);
-            if (record?.generation === id.generation)
-              record.shutdown = {
-                requestId: request,
-                state: stop.state,
-                lockReleased: true,
-                remaining: left.length,
-              };
+        if (!released && host.pid) {
+          // 先记录已脱离会话的子进程，避免 Host 退出后丢失父子关系。清理失败不能覆盖首败。
+          const owned = new Set([host.pid, service?.hostPid, service?.corePid]);
+          for (const row of rows) owned.add(row.pid);
+          await bestEffort(() => descendants(processes(), owned));
+          await bestEffort(() => c?.socket.terminate());
+          if (stopArgs && host.exitCode === null && !host.signalCode) {
+            const args = [...stopArgs, uuid(), "--cancel", "--json"];
+            const limit = Math.min(timeout, 5000);
+            const cancel = { ...options, timeout: limit, killSignal: "SIGKILL" };
+            await bestEffort(() => run(binary, args, cancel));
           }
-        } finally {
-          if (host.pid && host.exitCode === null && !host.signalCode) {
-            host.kill("SIGKILL");
-            await exited;
-          }
+          if (host.exitCode !== null || host.signalCode) owned.delete(host.pid);
+          for (const pid of owned)
+            if (pid > 1) await bestEffort(() => process.kill(pid, "SIGKILL"));
+          await bestEffort(() => Promise.race([exited, delay(5000, null, { ref: false })]));
         }
       }
     }
@@ -394,9 +392,9 @@ endpoint = "http://${endpoint}/v1/chat/completions"
       fs.writeFileSync(values.report, JSON.stringify({ ...report, generations }) + "\n");
     console.log(JSON.stringify({ ...report, rounds: generations.map((g) => g.series.length) }));
   } finally {
-    model.close();
-    model.closeAllConnections();
-    fs.rmSync(root, { recursive: true, force: true });
+    await bestEffort(() => model.close());
+    await bestEffort(() => model.closeAllConnections());
+    await bestEffort(() => fs.rmSync(root, { recursive: true, force: true }));
   }
 }
 

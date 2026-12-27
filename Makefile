@@ -169,8 +169,8 @@ gui-manifest-fast: ## 核对真实脚本依赖和 GUI 测试的 CI 平台归属
 		scripts.tests.test_ci_contracts.CiContracts.test_qualified_linux_web_core_suites_move_out_of_macos_smoke_into_required_linux_gate \
 		scripts.tests.test_architecture_journeys.ArchitectureAndJourneys.test_linux_web_core_matrix_selects_headless_real_core_web_journeys_only
 
-pre-review: host-release-soak-test ## 发审前按本次改动面一键快检（公开卫生、格式、clippy、vp check、copy-budget、ui-honesty、协议与文档）
-	python3 scripts/pre-review.py $(ARGS)
+pre-review: ## 发审前按本次改动面一键快检（公开卫生、格式、clippy、vp check、copy-budget、ui-honesty、协议与文档）
+	@python3 scripts/pre-review.py $(ARGS)
 
 release-acceptance-summary: ## 汇总同一候选版本的发布验收矩阵（区分已验证、过期与未验证项）
 	python3 scripts/release-acceptance-summary.py $(ARGS)
