@@ -26,6 +26,7 @@ import type {
   BrowserTarget,
   SessionCapabilities,
 } from "../../gui/packages/client/generated/host-protocol";
+import { validateSideCreateReceipt } from "../../client-ts/generated/host-protocol.ts";
 import { SessionBridge } from "areal-nsh-native";
 import { sessionActions } from "../features/chat/actions";
 import { connect } from "websocket";
@@ -340,6 +341,7 @@ export function createOrdinaryHostWsAdapter(
   const disconnectListeners = new Set<() => void>();
   // 旁聊独立槽：按 subscriptionId 路由 session.watch 事件，绝不触碰主对话 selected/live/reader。
   const watched = new Map<string, OpenSessionResult["identity"]>();
+  const staged = new Map<string, { open: OpenResult; events: string[]; adopted: boolean }>();
   const watchedListeners = new Map<string, Set<(event: string) => void>>();
   const watchGenerations = new Map<string, number>();
   const watchedPolicyByThread = new Map<string, SidePolicyKind>();
@@ -595,8 +597,8 @@ export function createOrdinaryHostWsAdapter(
           if (method === "shell.subscribe" && established) {
             timedOutShellSubscribes.add(id);
             scheduleShellRecovery(shellRecoveryDelayMs);
-          } else if (method === "session.watch" && established) {
-            const ctx = isPlainRecord(extra.context) ? extra.context : undefined;
+          } else if ((method === "session.watch" || (method === "side.create" && params.watch)) && established) {
+            const ctx = isPlainRecord(extra.context) ? extra.context : params;
             timedOutWatchRequests.set(id, {
               projectId: typeof ctx?.projectId === "string" ? ctx.projectId : "",
               serviceGeneration:
@@ -613,6 +615,32 @@ export function createOrdinaryHostWsAdapter(
           method, phase,
           resolve(value) {
             done();
+            if (method === "side.create" && params.watch) {
+              try {
+                const { watch } = validateSideCreateReceipt(value, {
+                  requestId: String(params.requestId), watch: true, projectId: String(params.projectId),
+                  serviceGeneration: String(params.serviceGeneration), expectedGeneration: connGen,
+                  connectionId: connId,
+                });
+                if (watch) {
+                  const open = watch as OpenResult;
+                  if (open.subscriptionId === live?.subscriptionId || watched.has(open.subscriptionId) ||
+                    !isPlainRecord(open.snapshot.thread) || open.snapshot.thread.id !== open.threadId) throw Error("Foreign watched session snapshot");
+                  // 先接管事件，再唤醒仍需清账、恢复草稿的控制器。
+                  staged.set(open.subscriptionId, { open, events: [], adopted: false });
+                  watched.set(open.subscriptionId, open);
+                }
+              } catch (error) {
+                const w = isPlainRecord(value) && isPlainRecord(value.watch) ? value.watch : undefined;
+                if (typeof w?.subscriptionId === "string" && w.subscriptionId !== live?.subscriptionId &&
+                    !watched.has(w.subscriptionId)) {
+                  void rpc("subscription.close", { subscriptionId: w.subscriptionId },
+                    { context: { projectId: w.projectId, serviceGeneration: w.serviceGeneration } }).catch(() => {});
+                }
+                reject(error);
+                return;
+              }
+            }
             // 同一连接也可能重开同一线程。迟到的回执不得覆盖新订阅或已刷新的版本。
             if (
               owner && owner === live && owner.sessionCapabilities === previous &&
@@ -669,6 +697,7 @@ export function createOrdinaryHostWsAdapter(
               timedOutWatchRequests.delete(frame.id);
               // 迟到的 session.watch 成功响应若已由 Host 写入 watched，立即定向释放该旁槽，绝不碰主对话 live。
               if (!frame.error && isPlainRecord(frame.result)) {
+                if (isPlainRecord(frame.result.watch)) frame.result = frame.result.watch;
                 const subId =
                   typeof frame.result.subscriptionId === "string"
                     ? frame.result.subscriptionId
@@ -747,7 +776,15 @@ export function createOrdinaryHostWsAdapter(
                 const { event: name, patch, view, error, ...identity } = event;
                 const json = JSON.stringify({ event: name, patch, view, error, identity });
                 const subs = watchedListeners.get(event.subscriptionId);
-                if (subs) {
+                const waiting = staged.get(event.subscriptionId);
+                if (waiting) {
+                  if (!waiting.adopted && (waiting.events.length >= 64 || name === "session.invalidated")) {
+                    staged.delete(event.subscriptionId);
+                    watched.delete(event.subscriptionId);
+                    void rpc("subscription.close", { subscriptionId: event.subscriptionId },
+                      { context: { projectId: event.projectId, serviceGeneration: event.serviceGeneration } }).catch(() => {});
+                  } else waiting.events.push(json);
+                } else if (subs) {
                   for (const listener of subs) listener(json);
                 }
                 continue;
@@ -783,6 +820,7 @@ export function createOrdinaryHostWsAdapter(
           current = undefined;
           socket = undefined;
           selected = live = shell = authority = undefined;
+          staged.clear();
           watched.clear();
           watchedListeners.clear();
           watchGenerations.clear();
@@ -801,7 +839,7 @@ export function createOrdinaryHostWsAdapter(
     try {
       const capabilities = [
         "gui-read-v1",
-        "gui-write-v1",
+        "gui-write-v1", "sideCreateWatchV1",
         "persistedHistoryV1",
         "sessionOpenAutoV1",
         "activationErrorV1",
@@ -2426,9 +2464,13 @@ export function createOrdinaryHostWsAdapter(
       const watchKey = JSON.stringify([projectId, threadId]);
       const token = (watchGenerations.get(watchKey) ?? 0) + 1;
       watchGenerations.set(watchKey, token);
+      const held = [...staged.values()].find(({ open, adopted }) => !adopted &&
+        open.projectId === projectId && open.threadId === threadId && open.serviceGeneration === resolvedGeneration);
+      if (held) held.adopted = true;
       // 同一目标重订前先释放旧 watch 槽，避免重复占用 Host MAX_WATCHED 配额。
       for (const [oldSubId, entry] of watched) {
-        if (entry.projectId === projectId && entry.threadId === threadId) {
+        if (entry.projectId === projectId && entry.threadId === threadId && oldSubId !== held?.open.subscriptionId) {
+          staged.delete(oldSubId);
           watched.delete(oldSubId);
           watchedListeners.delete(oldSubId);
           void active
@@ -2445,7 +2487,7 @@ export function createOrdinaryHostWsAdapter(
             .catch(() => {});
         }
       }
-      const { snapshot, access, ...identity } = await active.rpc<OpenResult>(
+      const { snapshot, access, ...identity } = held?.open ?? await active.rpc<OpenResult>(
         "session.watch",
         { threadId, view: "conversation" },
         { context: { projectId, serviceGeneration: resolvedGeneration } },
@@ -2496,6 +2538,7 @@ export function createOrdinaryHostWsAdapter(
       return { snapshot, writable: active.writable, access: access ?? { kind: "live" }, identity };
     },
     async unwatchThread(target) {
+      staged.delete(target.subscriptionId);
       const existing = watched.get(target.subscriptionId);
       watched.delete(target.subscriptionId);
       watchedListeners.delete(target.subscriptionId);
@@ -2528,6 +2571,9 @@ export function createOrdinaryHostWsAdapter(
         watchedListeners.set(subscriptionId, subs);
       }
       subs.add(listener);
+      const held = staged.get(subscriptionId);
+      staged.delete(subscriptionId);
+      for (const event of held?.events ?? []) listener(event);
       return () => {
         const currentSubs = watchedListeners.get(subscriptionId);
         if (!currentSubs) return;
@@ -2538,7 +2584,7 @@ export function createOrdinaryHostWsAdapter(
     sideCapabilities(projectId, serviceGeneration) {
       return readSideCapabilities(projectId, serviceGeneration);
     },
-    async sideCommand<T>(params: SideCommandParams): Promise<T> {
+    async sideCommand<T>(params: SideCommandParams, holdWatch?: (release: () => void) => void): Promise<T> {
       const active = await ready().catch((err) => {
         throw preDispatchError(err instanceof Error ? err.message : String(err));
       });
@@ -2591,10 +2637,24 @@ export function createOrdinaryHostWsAdapter(
         throw preDispatchError("Host disconnected");
       }
       const {operation, ...input} = wireParams.request;
+      const watch = operation === "create" && holdWatch && resolvedGen &&
+        active.negotiatedCapabilities.includes("sideCreateWatchV1") && active.methods.includes("subscription.close");
       const result = wireParams.command === "reconcile"
         ? await active.rpc<T>("desktop.command", wireParams)
-        : await active.native.read<T>(`side.${operation}`, {...input,projectId:params.projectId});
+        : await active.native.read<T>(`side.${operation}`, {...input,projectId:params.projectId,
+          ...(watch ? { watch: true, serviceGeneration: resolvedGen } : {}) });
       if (closed || socket !== active.ws) throw Error("Host disconnected");
+      if (watch && isPlainRecord(result) && isPlainRecord(result.watch)) {
+        const id = String(result.watch.subscriptionId);
+        holdWatch(() => {
+          const entry = staged.get(id);
+          if (!entry || entry.adopted || active.ws !== socket) return;
+          staged.delete(id);
+          watched.delete(id);
+          void active.rpc("subscription.close", { subscriptionId: id },
+            { context: { projectId: params.projectId, serviceGeneration: resolvedGen } }).catch(() => {});
+        });
+      }
       if (
         wireParams.command === "reconcile" &&
         typeof req?.requestId === "string" &&

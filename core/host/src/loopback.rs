@@ -306,6 +306,8 @@ pub(super) struct Loopback {
     native: RefCell<BTreeMap<String, NativeChild>>,
     #[cfg(test)]
     pause_after_enqueue: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
+    #[cfg(test)]
+    pause_side_watch: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     tickets: RefCell<BTreeMap<String, Ticket>>,
     browser: RefCell<Option<crate::browser_auth::BrowserAuth>>,
     ui_root: RefCell<Option<Rc<BTreeMap<String, Bytes>>>>,
@@ -1372,7 +1374,10 @@ async fn connection(
         AbortOnDropHandle<Result<(super::conversation_read::ConversationReader, Value)>>,
     );
     let mut pending_open: Option<PendingOpen> = None;
+    type Creation = (Value, Result<Value>, super::session_commands::CreateWatch);
+    let mut creates = JoinSet::<Option<Creation>>::new();
     struct PendingWatch {
+        created: Option<(Value, String)>,
         id: String,
         project: String,
         thread: String,
@@ -1426,14 +1431,80 @@ async fn connection(
                 ensure!(alive(), "authentication failed");
                 send(&mut socket, &response).await?;
             }
+            Some(done) = creates.join_next(), if !creates.is_empty() => {
+                let (raw, result, watch) = done?.context("FORBIDDEN")?;
+                ensure!(alive(), "FORBIDDEN");
+                let id = raw["id"].as_str().unwrap().to_owned();
+                let mut receipt = match result {
+                    Ok(receipt) => receipt,
+                    Err(e) => {
+                        send(&mut socket,&json!({"version":VERSION,"id":id,"error":loopback_error_with_host(Some(&host),&raw,&e)})).await?;
+                        continue;
+                    }
+                };
+                let thread = receipt["threadId"].as_str().context("INVALID_RESPONSE")?.to_owned();
+                let code = if let Some(project) = watch.project.filter(|p| host.ready_generation(p).as_ref()==Some(&watch.generation)) {
+                    if !host.gateway.workbench.side_owners.owns(&connection_id,&receipt["requestId"],&thread)
+                        || pending_watches.iter().any(|w|w.project==project && w.thread==thread)
+                        || watched.iter().any(|w|w.project()==project && w.thread()==thread) {
+                        "SUPERSEDED"
+                    } else if watched.len()+pending_watches.len()>=MAX_WATCHED {
+                        "MAX_WATCHED"
+                    } else {
+                        let (h,p,g,t,c)=(host.clone(),project.clone(),watch.generation.clone(),thread.clone(),cancel.clone());
+                        pending_watches.push(PendingWatch {
+                            id, project, thread, created:Some((receipt,watch.generation)),
+                            handle: AbortOnDropHandle::new(tokio::task::spawn_local(async move {
+                                let result=revocable(&c, super::conversation_read::ConversationReader::open_auto(
+                                    &h,&p,Some(&g),&t,super::conversation_read::OpenMode::Live,false,false,
+                                    &super::cloud_sessions::CloudActivationAuth::DesktopLocal,
+                                )).await.context("FORBIDDEN")?;
+                                #[cfg(test)]
+                                if let Some(pause)=h.loopback.pause_side_watch.take() {
+                                    let (release,wait)=oneshot::channel();
+                                    let _=pause.send(release);
+                                    let _=wait.await;
+                                }
+                                result
+                            })),
+                        });
+                        continue;
+                    }
+                } else { "STALE_GENERATION" };
+                receipt["watchError"]=json!({"code":code});
+                send(&mut socket,&json!({"version":VERSION,"id":id,"result":receipt})).await?;
+            }
             (index, completed) = async {
                 let handles = pending_watches.iter_mut().map(|watch| &mut watch.handle);
                 let (completed, index, _) = futures_util::future::select_all(handles).await;
                 (index, completed)
             }, if !pending_watches.is_empty() => {
-                let PendingWatch { id, project, .. } = pending_watches.swap_remove(index);
-                let result = completed.context("Host watch task failed")?;
+                let PendingWatch { id, project, thread, created, .. } = pending_watches.swap_remove(index);
+                let result = completed.context("Host watch task failed").and_then(|r|r);
                 ensure!(alive(), "authentication failed");
+                if let Some((receipt,generation))=created {
+                    let mut reply=json!({"version":VERSION,"id":id,"result":receipt});
+                    let code=if host.ready_generation(&project).as_ref()!=Some(&generation) {
+                        "STALE_GENERATION"
+                    } else if !host.gateway.workbench.side_owners.owns(&connection_id,&reply["result"]["requestId"],&thread) {
+                        "SUPERSEDED"
+                    } else {
+                        if let Ok((mut active,value))=result && active.current(&host) {
+                            reply["result"]["watch"]=keys(&host,&connection_id,value);
+                            if serde_json::to_vec(&reply)?.len()<=wire::MAX_FRAME {
+                                active.set_text_append(conversation_text_append);
+                                watched.push(active);
+                                send(&mut socket,&reply).await?;
+                                continue;
+                            }
+                            reply["result"].as_object_mut().unwrap().remove("watch");
+                        }
+                        "READ_FAILED"
+                    };
+                    reply["result"]["watchError"]=json!({"code":code});
+                    send(&mut socket,&reply).await?;
+                    continue;
+                }
                 let response = match result {
                     Ok((mut active, value)) if active.current(&host) => {
                         active.set_text_append(conversation_text_append);
@@ -1507,19 +1578,28 @@ async fn connection(
                                 host.generation(params["expectedGeneration"].as_str().context("INVALID_PARAMS")?)?;
                                 params.as_object_mut().unwrap().remove("expectedGeneration");
                                 host.admission()?;
-                                let mut receipt=Box::pin(super::native_desktop::gateway(&host,&connection_id,method,params)).await?;
                                 if let Some(generation)=watch {
-                                    // 尚无可交付的 reader，已提交的创建只能附带订阅失败，不能改写成创建失败。
-                                    let target=raw["params"].get("executionProjectId").unwrap_or(&raw["params"]["projectId"]);
-                                    let current=target.as_str().and_then(|id|host.ready_generation(id));
-                                    let code=if current.as_ref()==Some(&generation) {"READ_FAILED"} else {"STALE_GENERATION"};
-                                    receipt["watchError"]=json!({"code":code});
+                                    ensure!(creates.len()+commands.len()+usize::from(command.is_some())<MAX_PENDING_COMMANDS,"CAPACITY_EXCEEDED");
+                                    let (h,conn,c,request,ticket)=(host.clone(),connection_id.clone(),cancel.clone(),raw.clone(),desktop.clone().unwrap());
+                                    creates.spawn_local(async move {
+                                        revocable(&c,async move {
+                                            let mut watch=super::session_commands::CreateWatch { generation, project:None, alias:None };
+                                            let result=async {
+                                                ensure!(ticket.local_desktop(&h) && ticket.bound(&h,&conn),"FORBIDDEN");
+                                                h.admission()?;
+                                                Box::pin(super::native_desktop::gateway_with_watch(&h,&conn,"side.create",params,Some(&mut watch))).await
+                                            }.await;
+                                            (request,result,watch)
+                                        }).await
+                                    });
+                                    return Ok(None);
                                 }
-                                Ok(receipt)
+                                Box::pin(super::native_desktop::gateway(&host,&connection_id,method,params)).await.map(Some)
                             }.await;
                             ensure!(alive(),"FORBIDDEN");
                             let reply=match result{
-                                Ok(result)=>json!({"version":VERSION,"id":raw["id"],"result":result}),
+                                Ok(None)=>continue,
+                                Ok(Some(result))=>json!({"version":VERSION,"id":raw["id"],"result":result}),
                                 Err(e)=>json!({"version":VERSION,"id":raw["id"],"error":loopback_error_with_host(Some(&host),&raw,&e)}),
                             };
                             send(&mut socket,&reply).await?;
@@ -1687,9 +1767,14 @@ async fn connection(
                                     // 同一目标只保留最后一次在途读取。移出时立即取消旧任务并释放名额。
                                     if watching {
                                         if let Some(index) = pending_watches.iter().position(|watch| watch.project == context.project_id && watch.thread == thread_id) {
-                                            let PendingWatch { id, project, .. } = pending_watches.swap_remove(index);
-                                            let cancelled = read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), "session.watch", Some(&project));
-                                            send(&mut socket, &json!({"version":VERSION,"id":id,"error":cancelled})).await?;
+                                            let PendingWatch { id, project, created, .. } = pending_watches.swap_remove(index);
+                                            if let Some((mut receipt,_))=created {
+                                                receipt["watchError"]=json!({"code":"SUPERSEDED"});
+                                                send(&mut socket,&json!({"version":VERSION,"id":id,"result":receipt})).await?;
+                                            } else {
+                                                let cancelled = read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), "session.watch", Some(&project));
+                                                send(&mut socket, &json!({"version":VERSION,"id":id,"error":cancelled})).await?;
+                                            }
                                         } else if watched.len() + pending_watches.len() >= MAX_WATCHED {
                                             let limit = wire::error("LIMIT_EXCEEDED","close another watched conversation first");
                                             send(&mut socket, &json!({"version":VERSION,"id":input.id,"error":read_error_for_host(Some(&host), &limit, "session.watch", Some(&context.project_id))})).await?;
@@ -1723,7 +1808,7 @@ async fn connection(
                                     // 附加观察独立占用配额，等待项目锁时仍允许主会话切换和设备撤权。
                                     if let Some(thread) = watch_thread {
                                         pending_watches.push(PendingWatch {
-                                            id: input.id,
+                                            created: None, id: input.id,
                                             project: context.project_id,
                                             thread,
                                             handle: AbortOnDropHandle::new(tokio::task::spawn_local(open)),

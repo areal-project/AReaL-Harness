@@ -2043,9 +2043,11 @@ export class SideChatController {
       this.pendingByLedger.set(SIDE_LEDGER_V2_CREATE, journalEntry);
       this.emit();
 
+      let releaseWatch: (() => void) | undefined;
       try {
         const result = await this.host.sideCommand<SideStartResult>(
           this.sideParams(createRequest, pinnedGeneration),
+          release => { releaseWatch = release; },
         );
         if (this.pendingByLedger.get(SIDE_LEDGER_V2_CREATE)?.requestId !== requestId) return;
         const outcome = resolveExecutableCreate(this.createOwner, slot, result);
@@ -2106,6 +2108,8 @@ export class SideChatController {
             error: error instanceof Error ? error.message : String(error),
           });
         }
+      } finally {
+        releaseWatch?.();
       }
     } finally {
       this.activeCreate = undefined;

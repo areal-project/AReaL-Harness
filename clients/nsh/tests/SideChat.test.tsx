@@ -74,6 +74,7 @@ function createFakeHostSocket(options?: {
   writeMethods?: string[];
   methods?: string[];
   sideExecutableV2?: boolean;
+  createWatch?: boolean;
   persisted?: boolean;
   generation?: string;
   connectionId?: string;
@@ -149,6 +150,7 @@ function createFakeHostSocket(options?: {
             "gui-read-v1",
             "gui-write-v1",
             "sessionOpenAutoV1",
+            ...(options?.createWatch ? ["sideCreateWatchV1"] : []),
             ...(options?.persisted ? ["persistedHistoryV1"] : []),
             "conversationTextAppendV1",
           ],
@@ -2539,6 +2541,60 @@ test("R2 [P1-7a] close preserves original requestId and retries via recover (nev
   expect(snap.executableThreads).toEqual([]);
   await ctrl.dispose();
 });
+
+for (const mode of ["selected", "late", "unselected"]) {
+  test(`side.create nested watch ${mode} retains main and settles one child`, async () => {
+    let release!: () => void;
+    const fake = createFakeHostSocket({
+      createWatch: true, sideExecutableV2: true,
+      onRpc(frame, reply) {
+        if (frame.method !== "side.create") return;
+        const { requestId } = frame.params as { requestId: string };
+        release = () => reply({ requestId, threadId: "child", watch: {
+          connectionId: "conn-1", gatewayGeneration: "gw-1", subscriptionId: "nested",
+          projectId: "proj-1", serviceGeneration: "svc-1", threadId: "child", sequence: 1,
+          view: "conversation", snapshot: { thread: { id: "child", turns: [],
+            conversation: { kind: "side", policy: { kind: "sideExecutableV2" } } },
+            history: { view: "own", complete: true } },
+        } });
+        return true;
+      },
+    });
+    const host = createOrdinaryHostWsAdapter(() => makeTicket(), async () => fake.socket,
+      { rpcTimeoutMs: 100 });
+    const ctrl = new SideChatController({
+      host, store: createSideChatStore(mode, createMemorySideStorage()),
+      projectId: "proj-1", sourceThreadId: "main-thread", serviceGeneration: "svc-1", onChange() {},
+    });
+    try {
+      await host.subscribeShell(() => {});
+      await host.openThread("proj-1", "main-thread");
+      await ctrl.init();
+      const start = Date.now(), creating = ctrl.createExecutableSide();
+      await flushMicrotasks();
+      const create = fake.sent.find(f => f.method === "side.create");
+      expect((create?.params as { watch?: boolean })?.watch).toBe(true);
+      expect(ctrl.snapshot().activeSideId).toBe("");
+      if (mode === "late") await creating;
+      if (mode === "unselected") await ctrl.dispose();
+      release();
+      await creating;
+      await flushMicrotasks();
+      expect(fake.sent.filter(f => f.method === "side.create").length).toBe(1);
+      expect(fake.sent.some(f => f.method === "session.watch")).toBe(false);
+      expect(fake.sent.filter(f => f.method === "subscription.close")
+        .map(f => (f.params as { subscriptionId: string }).subscriptionId))
+        .toEqual(mode === "selected" ? [] : ["nested"]);
+      if (mode === "selected") expect([ctrl.snapshot().activePolicy, ctrl.snapshot().watchSubscriptionId])
+        .toEqual(["sideExecutableV2", "nested"]);
+      if (mode === "late") expect(Boolean(ctrl.snapshot().pendingEntry)).toBe(true);
+      console.log(`create ${mode} ${Date.now() - start}ms`);
+    } finally {
+      await ctrl.dispose();
+      host.close();
+    }
+  });
+}
 
 test("V2 create keeps one pending slot until its own receipt identifies a watchable child", async () => {
   let original = "";
