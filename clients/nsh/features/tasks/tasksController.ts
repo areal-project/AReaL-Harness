@@ -1,8 +1,4 @@
-import {
-  effectiveTaskStatus as resolveEffectiveTaskStatus,
-  normalizeTaskRunStatus,
-  sortTasksByRecentActivity,
-} from "../../../client-ts/src/task-center-filter/index.ts";
+import { effectiveTaskStatus as resolveEffectiveTaskStatus, normalizeTaskRunStatus, sortTasksByRecentActivity } from "../../../client-ts/src/task-center-filter/index.ts";
 import { hasSchedules, scheduleApi, scheduleOutcome, scheduleRow, scheduleTitle, submitSchedule } from "./hostSchedules";
 export { watchSchedules } from "./hostSchedules";
 import { isOlderManagementHost } from "../../shared/managementHost";

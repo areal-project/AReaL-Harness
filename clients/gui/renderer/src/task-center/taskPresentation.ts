@@ -1,26 +1,34 @@
+import { dataItems } from "../data-shapes.js";
 import {
   filterActionableScheduleWarnings,
-  formatRunDuration,
   hasActiveRun,
   isActiveScheduledTask,
   isFinishedScheduledTask as finished,
-  isTaskStopping as stopping,
   isTerminalRun as terminal,
   projectHasActiveSchedules,
 } from "@areal/client-ts/task-center-filter";
 import type { Data } from "../services.js";
 import type { Translate } from "../i18n/IntlProvider.js";
 import { taskUserState } from "../state/userStates.js";
+import { hasUnsettledWorkers } from "../ScheduledTasks.js";
 
 export {
   filterActionableScheduleWarnings,
   finished,
-  formatRunDuration,
   hasActiveRun,
   isActiveScheduledTask,
   projectHasActiveSchedules,
   terminal,
 };
+// Task flags acknowledge durable control intent. Run and worker facts describe
+// whether execution has actually stopped; a receipt alone cannot settle it.
+const stopping = (task: Data) =>
+  task.cancelled &&
+  (task.hasUnsettledWork ??
+    dataItems(task.runs).some(
+      (run: Data) =>
+        hasUnsettledWorkers(run) || (!terminal(run) && (task.cancelled || run.status !== "paused")),
+    ));
 export type RunStatusTone = "success" | "running" | "info" | "warning" | "danger" | "neutral";
 
 /** 所有运行状态统一映射为本地化文案与语义色，避免向界面透出原始枚举名。 */
@@ -214,4 +222,27 @@ export function displayTaskTitle(task: Data, maxChars = 56): string {
     return firstLine.slice(0, sentenceBreak).trim();
   }
   return `${firstLine.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/** 根据运行起止时间戳计算紧凑耗时文本（如 2m 14s、42s）；未结算时返回空串。 */
+export function formatRunDuration(
+  scheduledAt: number | null | undefined,
+  completedAt: number | null | undefined,
+): string {
+  if (
+    typeof scheduledAt !== "number" ||
+    typeof completedAt !== "number" ||
+    !Number.isFinite(scheduledAt) ||
+    !Number.isFinite(completedAt) ||
+    completedAt < scheduledAt
+  ) {
+    return "";
+  }
+  const totalSeconds = Math.round(completedAt - scheduledAt);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }

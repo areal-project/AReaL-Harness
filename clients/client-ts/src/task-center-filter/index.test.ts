@@ -1,9 +1,8 @@
 import {
-  canRetryScheduledRun, effectiveTaskStatus, filterActionableScheduleWarnings,
-  findScheduleProject, formatRunDuration, formatScheduleWarningText, groupScheduledTasks,
-  hasActiveRun, hasUnsettledWorkers, isActiveScheduledTask, isFinishedScheduledTask,
-  isMissedOnceTask, isScheduleTargetProject, isSettledRun, isTaskDeletionPending,
-  isTaskModelAvailable, isTaskStopping, isTerminalRun, isVisibleScheduledTask,
+  effectiveTaskStatus, filterActionableScheduleWarnings, findScheduleProject,
+  groupScheduledTasks, hasActiveRun, hasUnsettledWorkers, isActiveScheduledTask,
+  isFinishedScheduledTask, isMissedOnceTask, isScheduleTargetProject, isSettledRun,
+  isTaskDeletionPending, isTaskModelAvailable, isTerminalRun, isVisibleScheduledTask,
   matchesTaskSearchQuery, matchesTaskStatusFilter, normalizeTaskRunStatus,
   projectHasActiveSchedules, scheduleProjectId, sortTasksByRecentActivity,
 } from "./index.ts";
@@ -12,7 +11,7 @@ const test = (name: string, run: () => void) => { try { run(); } catch (cause) {
 const eq = (a: unknown, b: unknown) => { if (!Object.is(a, b)) throw Error(`expected ${String(b)}, got ${String(a)}`); };
 const deq = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(`expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 
-test("settlement, terminal, active run, stopping and deletion-pending predicates", () => {
+test("settlement, terminal, active run and deletion-pending predicates", () => {
   eq(hasUnsettledWorkers({ workers: [{ settled: true }] }), false);
   eq(hasUnsettledWorkers({ workers: [{ settled: false }] }), true);
   eq(hasUnsettledWorkers({ workers: {} }), true);
@@ -29,11 +28,9 @@ test("settlement, terminal, active run, stopping and deletion-pending predicates
   eq(isTaskDeletionPending({ deletedAt: 10, hasUnsettledWork: false, runs: [{ status: "running" }] }), false);
   eq(isVisibleScheduledTask({ mode: "scheduled", deletedAt: 10, runs: [{ status: "completed" }] }), false);
   eq(isVisibleScheduledTask({ mode: "scheduled", deletedAt: 10, runs: [{ status: "running" }] }), true);
-  eq(isTaskStopping({ cancelled: true, runs: [{ status: "running" }] }), true);
-  eq(isTaskStopping({ cancelled: true, hasUnsettledWork: false, runs: [{ status: "running" }] }), false);
 });
 
-test("missed-once, finished, active scheduled task and run retry predicates", () => {
+test("missed-once, finished and active scheduled task predicates", () => {
   const missed = { mode: "scheduled", projectId: "p1", lastTriggerDecision: { outcome: { kind: "missedWindow" } }, runs: [{ status: "paused" }] };
   eq(isMissedOnceTask(missed), false);
   eq(isFinishedScheduledTask(missed), false);
@@ -45,10 +42,6 @@ test("missed-once, finished, active scheduled task and run retry predicates", ()
   eq(isActiveScheduledTask({ mode: "scheduled", deleteRequested: true, nextRunAt: 200 }), false);
   eq(isActiveScheduledTask({ mode: "scheduled", nextRunAt: null, runs: [{ status: "running" }] }), true);
   eq(isActiveScheduledTask({ mode: "scheduled", nextRunAt: null, runs: [{ status: "missed" }] }), false);
-  eq(canRetryScheduledRun({ mode: "scheduled" }, { status: "blocked" }), true);
-  eq(canRetryScheduledRun({ mode: "scheduled" }, { status: "paused", reasonPreview: "stopRequested" }), false);
-  eq(canRetryScheduledRun({ mode: "scheduled" }, { status: "blocked", reason: "resumeRequested" }), false);
-  eq(canRetryScheduledRun({ cancelled: true }, { status: "blocked" }), false);
 });
 
 test("project target availability, alias matching and actionable warning filtering", () => {
@@ -81,7 +74,7 @@ test("project target availability, alias matching and actionable warning filteri
   );
 });
 
-test("filtering, grouping, model availability, sorting, status and formatting", () => {
+test("filtering, grouping, model availability, sorting and status", () => {
   const active = { id: "1", mode: "scheduled", objective: "Audit repo", nextRunAt: 100 };
   const paused = { id: "2", mode: "scheduled", objective: "Audit repo", paused: true, nextRunAt: 200 };
   const finished = { id: "3", mode: "scheduled", objective: "Audit repo", latestRun: { status: "completed", scheduledAt: 300 } };
@@ -91,6 +84,11 @@ test("filtering, grouping, model availability, sorting, status and formatting", 
   eq(matchesTaskStatusFilter(finished, "paused"), false);
   eq(matchesTaskSearchQuery(["Daily", "Audit repo"], "  REPO "), true);
   eq(matchesTaskSearchQuery(["Daily", "Other"], "repo"), false);
+  eq(matchesTaskSearchQuery(["Daily", "Audit", "", "Once"], "audit"), true);
+  eq(matchesTaskSearchQuery(["Daily", "Audit", "", "Once"], "audit  once"), true);
+  eq(matchesTaskSearchQuery(["Daily", "Audit", "", "Once"], "audit once"), false);
+  eq(groupScheduledTasks([{ id: "n1", mode: "scheduled", scheduleTitle: "Daily", objective: "Audit" }], "daily audit").enabled.length, 1);
+  eq(groupScheduledTasks([{ id: "n1", mode: "scheduled", scheduleTitle: "Daily", objective: "Audit" }], "daily  audit").enabled.length, 0);
   const grouped = groupScheduledTasks([active, { id: "4", mode: "foreground", objective: "Audit repo" }, paused, finished, { ...active, cancelled: true }], "repo");
   deq([grouped.enabled.length, grouped.paused.length, grouped.finished.length], [1, 1, 2]);
   deq(sortTasksByRecentActivity([active, paused, finished]).map((t) => t.id), ["3", "2", "1"]);
@@ -104,9 +102,4 @@ test("filtering, grouping, model availability, sorting, status and formatting", 
   eq(effectiveTaskStatus({ cancelled: true, activeRun: { status: "running" } }), "cancelled");
   eq(effectiveTaskStatus({ paused: false, enabled: false }), "paused");
   eq(effectiveTaskStatus({ paused: false, enabled: true, activeRun: { status: "running" } }), "running");
-  eq(formatScheduleWarningText("dstGapSkipped", "zh-CN"), "夏令时跳过的当地时间不会执行。");
-  eq(formatScheduleWarningText("dstFoldEarlier", "en").includes("earlier instant"), true);
-  eq(formatScheduleWarningText("constructor", "en"), "Some trigger times are adjusted by schedule rules.");
-  eq(formatRunDuration(1000, 4900), "1h 5m");
-  eq(formatRunDuration(1000, 900), "");
 });

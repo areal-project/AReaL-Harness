@@ -1,11 +1,7 @@
 // 定时任务状态、结算、可用性与项目级告警过滤的纯谓词（零 UI/宿主/Node 依赖）。
 
 export type TaskWorkerLike = { settled?: boolean | null };
-export type TaskRunLike = {
-  id?: string; status?: string | null; workers?: unknown;
-  reason?: string | null; reasonPreview?: string | null;
-  scheduledAt?: number | null; startedAt?: number | null; completedAt?: number | null;
-};
+export type TaskRunLike = { id?: string; status?: string | null; workers?: unknown; scheduledAt?: number | null };
 export type TaskFilterRecord = {
   id?: string; projectId?: string; mode?: string | null;
   paused?: boolean | null; enabled?: boolean | null; cancelled?: boolean | null;
@@ -65,23 +61,11 @@ export const isMissedOnceTask = (task: TaskFilterRecord): boolean =>
   !(task.hasUnsettledWork ?? runList(task.runs).some((run) => !isTerminalRun(run)));
 export const isFinishedScheduledTask = (task: TaskFilterRecord): boolean =>
   (isTerminalRun(task.latestRun ?? runList(task.runs).at(-1)) || isMissedOnceTask(task)) && task.nextRunAt == null;
-export const isTaskStopping = (task: TaskFilterRecord): boolean =>
-  Boolean(task.cancelled && (task.hasUnsettledWork ?? runList(task.runs).some(
-    (run) => hasUnsettledWorkers(run) || (!isTerminalRun(run) && (task.cancelled || run.status !== "paused")),
-  )));
 
 /** 仅存在未来自动触发时间或在途运行、且未暂停/未取消/未删除的定时任务会受项目调度暂停影响。 */
 export const isActiveScheduledTask = (task: TaskFilterRecord): boolean =>
   task.mode === "scheduled" && task.deletedAt == null && !task.deleteRequested && !task.cancelled && !task.paused &&
   (task.nextRunAt != null || hasActiveRun(task));
-
-/** 判断一次定时运行当前是否允许发起重试（兼容目录的 reasonPreview 与详情的 reason）。 */
-export function canRetryScheduledRun(task?: TaskFilterRecord, run?: TaskRunLike): boolean {
-  if (!task || !run || task.deletedAt != null || task.cancelled) return false;
-  if (run.status !== "blocked" && run.status !== "paused") return false;
-  const reason = run.reasonPreview ?? run.reason;
-  return reason !== "stopRequested" && reason !== "resumeRequested";
-}
 
 export const scheduleProjectId = (project: Pick<ScheduleProjectLike, "id" | "hostProjectId">): string =>
   project.hostProjectId ?? project.id ?? "";
@@ -93,10 +77,7 @@ export const isScheduleTargetProject = (project: ScheduleProjectLike): boolean =
   !(project.id ?? "").startsWith("cloud-session:") && !scheduleProjectId(project).startsWith("cloud-session:");
 export const projectHasActiveSchedules = (
   project: Pick<ScheduleProjectLike, "id" | "hostProjectId">, tasks: readonly TaskFilterRecord[],
-): boolean => {
-  const hostId = scheduleProjectId(project);
-  return tasks.some((t) => isActiveScheduledTask(t) && (t.projectId === project.id || t.projectId === hostId));
-};
+): boolean => tasks.some((t) => isActiveScheduledTask(t) && (t.projectId === project.id || t.projectId === scheduleProjectId(project)));
 export const isScheduleSuppressedWarning = (reason: string | null | undefined): boolean =>
   reason === "suppressed" || reason === "scheduling_suppressed";
 
@@ -116,11 +97,7 @@ export function filterActionableScheduleWarnings<W extends ScheduleWarningLike>(
 export function isTaskModelAvailable<T extends TaskAvailabilityModelLike>(
   row: T, catalogMatch?: TaskAvailabilityModelLike | null,
 ): row is T & { providerId: string; modelId: string } {
-  if (
-    !Object.hasOwn(row, "providerId") || !row.providerId ||
-    !Object.hasOwn(row, "modelId") || !row.modelId ||
-    row.unavailableReason || row.availability === "unavailable"
-  )
-    return false;
+  if (!Object.hasOwn(row, "providerId") || !row.providerId || !Object.hasOwn(row, "modelId") || !row.modelId) return false;
+  if (row.unavailableReason || row.availability === "unavailable") return false;
   return (row.available ?? catalogMatch?.available) === true && !catalogMatch?.unavailableReason;
 }
