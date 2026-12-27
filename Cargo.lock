@@ -182,6 +182,7 @@ name = "areal-cli"
 version = "0.1.39"
 dependencies = [
  "anyhow",
+ "areal-client-transport",
  "areal-config",
  "areal-engine",
  "areal-host",
@@ -214,6 +215,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "areal-client-transport"
+version = "0.1.39"
+dependencies = [
+ "areal-protocol",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -612,6 +622,7 @@ name = "areal-tui"
 version = "0.1.39"
 dependencies = [
  "anyhow",
+ "areal-client-transport",
  "areal-host",
  "areal-local-service",
  "areal-protocol",
