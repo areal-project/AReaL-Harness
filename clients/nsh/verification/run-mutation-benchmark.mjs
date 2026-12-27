@@ -98,9 +98,53 @@ const cwd = join(tree, "clients/nsh");
 const score = { head, baseline: [], mutations: [], total: patches.length, killed: 0 };
 const save = () =>
   writeFile(join(out, "mutation-scorecard.json"), JSON.stringify(score, null, 2) + "\n");
+// 这两项的边界输入属于独立原生用例。仅在注入对应故障时筛选，避免将其他旅程的异常归给它们。
+const fixtureTests = new Map([
+  ["M2", "J4 trajectory row labels"],
+  ["M4", "J4 remote peer approval"],
+]);
+async function fixtureProbe(dir, filter) {
+  const wrapper = await mkdtemp(join(cwd, ".nsh/l1/fixture-"));
+  const config = { wrapper, out: dir, cold: "", thread: "", plugin: "" };
+  const env = {
+    ...process.env,
+    AREAL_CORE_HOME: join(wrapper, "core"),
+    AREAL_HARNESS_HOME: join(wrapper, "home"),
+    AREAL_HARNESS_SERVICE_HOME: join(wrapper, "service"),
+    AREAL_GUI_USER_DATA: join(wrapper, "gui"),
+  };
+  delete env.AREAL_NSH_TICKET_FILE;
+  try {
+    const file = join(wrapper, "fixture.test.tsx");
+    await writeFile(
+      file,
+      `import { journeys } from "../../../verification/L1Journeys.test.tsx"; journeys(${JSON.stringify(config)});`,
+    );
+    const result = await exec(
+      "scripts/nsh.sh",
+      ["test", "--target", "macos", "--headless", "--filter", filter, file],
+      { cwd, env, maxBuffer: 4 * 1024 * 1024 },
+    ).catch((e) => e);
+    const log = result.stdout + "\n" + result.stderr;
+    await writeFile(join(dir, "probe.log"), log);
+    const events = log
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("L1_EVENT "))
+      .map((line) => JSON.parse(line.slice(9)));
+    assert.equal(events.length, 1, filter + " needs exactly one result");
+    assert(log.includes(filter));
+    const code = result.code ?? 0;
+    const report = { filter, status: code === 0 ? "PASS" : "FAIL", ...events[0] };
+    await writeFile(join(dir, "fixture-report.json"), JSON.stringify(report, null, 2) + "\n");
+    return { report, code };
+  } finally {
+    await rm(wrapper, { recursive: true, force: true });
+  }
+}
 async function probe(name) {
   const dir = join(out, name);
   await mkdir(dir, { recursive: true });
+  if (fixtureTests.has(name)) return fixtureProbe(dir, fixtureTests.get(name));
   await rm(join(dir, "run-1/l1-report.json"), { force: true });
   const result = await exec(
     process.execPath,
@@ -163,6 +207,7 @@ try {
         const row = {
           id: p.id,
           expected: p.killer,
+          filter: report.filter ?? null,
           actual: report.killer,
           verdict: killed ? "KILLED" : code === 0 ? "SURVIVED" : "INVALID",
           evidence: report.error,
