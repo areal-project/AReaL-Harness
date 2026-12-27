@@ -7,7 +7,7 @@ export { hostRpcError, isNotDispatchedError, preDispatchError, type PreDispatchR
 import { hostStopMonitor } from "./hostStopMonitor";
 import { isOlderManagementHost } from "../shared/managementHost";
 import { settingsRoute, type SettingsTransport, type LocalSettingsCall } from "../features/settings/controls/wire";
-import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";
+import { readModelCatalog } from "../../client-ts/src/model-catalog/index.ts";
 import {
   Viewport,
   type PendingBrowserCommand,
