@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "platform": "darwin",
+  "arch": "arm64",
+  "pin": "MCowBQYDK2VwAyEAi31EUoHWI+JBX9MTV8zInnYMyuAy+TkyHagioEv8AlE=:636a420fe28fe54601315db3d1783f9eb2d3a0fded62f9b7afd2804db42c383b",
+  "descriptorSha256": "636a420fe28fe54601315db3d1783f9eb2d3a0fded62f9b7afd2804db42c383b",
+  "archiveSha256": "83774607040ef47f1178e66c334b10e496889aedd917bc6a0dfed917b81c1abc",
+  "descriptorUrl": "https://mdn.alipayobjects.com/asap_serivce/afts/file/r3TjR6bXG8EAAAAAS1AAAAgAepxXAQFr",
+  "archiveUrl": "https://mdn.alipayobjects.com/asap_serivce/afts/file/pDE8QaoBjw4AAAAAjAAAAAgAepxXAQFr"
+}

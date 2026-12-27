@@ -374,6 +374,8 @@ function call(bin, args) {
     }
     if (args[1] === 'wait') return {stdout: JSON.stringify({status: 'Accepted'})};
     if (args[1] === 'log') fs.writeFileSync(args.at(-1), JSON.stringify({jobId: id, sha256: global.receiptDigest, status: 'Accepted'}));
+    if (args[0] === 'stapler' && args[1] === 'staple' && process.env.RESUME_STAPLED === '1')
+      return { status: 73, stdout: '', stderr: 'Error 73 EX_CANTCREAT' };
     return {stdout: '{}'};
   }
   if (bin.endsWith('/plutil')) return { stdout: JSON.stringify({ CFBundleIdentifier: process.env.RUNTIME_MODE ? 'org.areal.harness.browser' : 'org.areal.harness.gui', CFBundleShortVersionString: '1.0.0' }) };
@@ -406,10 +408,68 @@ Module.registerHooks({ load(url, context, next) {
     );
     const helper = join(root, "AReaL Browser Runtime.app");
     await mkdir(join(helper, "Contents/Resources/areal-browser"), { recursive: true });
+    const { createHash } = await import("node:crypto");
+    const runtimeDir = join(root, "formal-runtime");
+    await mkdir(runtimeDir, { recursive: true });
+    const formalDmg = "formal-runtime-dmg";
+    const formalArchiveHash = createHash("sha256").update(formalDmg).digest("hex");
+    const formalDescRaw = JSON.stringify({
+      schemaVersion: 1,
+      archive: { sha256: formalArchiveHash },
+    });
+    const formalDescHash = createHash("sha256").update(formalDescRaw).digest("hex");
+    await writeFile(join(runtimeDir, "areal-browser-runtime-v1.json"), formalDescRaw);
+    await writeFile(join(runtimeDir, "AReaL-Browser-Runtime-macos-arm64.dmg"), formalDmg);
+    const cleanRuntimeEnv = { ...process.env };
+    for (const k of ["DIR", "PIN", "MIRROR", "DESCRIPTOR_URL", "ARCHIVE_URL"]) {
+      delete cleanRuntimeEnv[`AREAL_BROWSER_RUNTIME_${k}`];
+    }
     for (const mode of ["local-app", "local", "formal", "runtime"]) {
       const runtime = mode === "runtime";
       const local = mode !== "formal" && !runtime;
       const appOnly = mode === "local-app";
+      if (mode === "formal") {
+        // 正式 notarized external 必须拒绝缺失 browserRuntime 契约的 desktop-build.json。
+        const badFormalOut = join(root, "formal-missing-contract");
+        const badFormal = spawnSync(
+          process.execPath,
+          [
+            "--require",
+            preload,
+            new URL("./notarize-macos.mjs", import.meta.url).pathname,
+            "--app",
+            app,
+            "--output",
+            badFormalOut,
+            "--identity",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "--skip-tests",
+            "--keychain-profile",
+            "fixture",
+          ],
+          {
+            encoding: "utf8",
+            env: {
+              ...cleanRuntimeEnv,
+              RUNTIME_MODE: "",
+              MODE_CALLS: join(root, "formal-missing-calls"),
+              LOCAL_MODE: "0",
+            },
+          },
+        );
+        assert.notEqual(badFormal.status, 0);
+        assert.match(badFormal.stderr, /browserRuntime contract/i);
+        await writeFile(
+          join(app, "Contents/Resources/desktop-build.json"),
+          JSON.stringify({
+            browserRuntimeMode: "external",
+            browserRuntime: {
+              descriptorSha256: formalDescHash,
+              archive: { sha256: formalArchiveHash },
+            },
+          }),
+        );
+      }
       const output = join(root, mode);
       const calls = join(root, `${mode}-calls`);
       const result = spawnSync(
@@ -434,7 +494,8 @@ Module.registerHooks({ load(url, context, next) {
         {
           encoding: "utf8",
           env: {
-            ...process.env,
+            ...cleanRuntimeEnv,
+            ...(mode === "formal" ? { AREAL_BROWSER_RUNTIME_DIR: runtimeDir } : {}),
             RUNTIME_MODE: runtime ? "1" : "",
             MODE_CALLS: calls,
             LOCAL_MODE: local ? "1" : "0",
@@ -493,7 +554,10 @@ Module.registerHooks({ load(url, context, next) {
                 "--output",
                 output,
               ],
-              { encoding: "utf8", env: { ...process.env, RUNTIME_MODE: "1", MODE_CALLS: calls } },
+              {
+                encoding: "utf8",
+                env: { ...process.env, RUNTIME_MODE: "1", RESUME_STAPLED: "1", MODE_CALLS: calls },
+              },
             );
           const statePath = join(output, "notarization.json");
           state.phase = "finalizing";
@@ -505,9 +569,11 @@ Module.registerHooks({ load(url, context, next) {
           await writeFile(statePath, JSON.stringify(state));
           const recovered = resume();
           assert.equal(recovered.status, 0, recovered.stderr);
+          assert.match(recovered.stderr, /already stapled, skipping re-staple/);
           assert.equal(JSON.parse(await readFile(statePath, "utf8")).phase, "complete");
           const all = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
           assert.equal(all.filter((args) => args[2] === "submit").length, 2);
+          assert.ok(!all.some((args) => args[1] === "stapler" && args[2] === "staple"));
         }
         assert.ok(commands.some(([bin, action]) => bin.endsWith("/xcrun") && action === "stapler"));
         assert.ok(commands.some(([bin]) => bin.endsWith("/spctl")));
@@ -611,4 +677,149 @@ test("slim distribution fails closed without signed media and forbids a bundled 
         : /Slim distribution requires signed browser runtime/,
     );
   }
+});
+
+test("idempotent stapler and startup preflight enforce fast-fail invariants", async (t) => {
+  const { stapleIfNeeded: st, runStartupPreflight: pf } = await import("./notarize-macos.mjs");
+  const { createHash } = await import("node:crypto");
+  const mk = (l, fn) => (b, a) => ({ status: fn(l.push([b, ...a])) });
+  for (const tgt of ["/tmp/Fixture.app", "/tmp/Fixture.dmg"]) {
+    const [skip, logs, calls, sigs] = [[], [], [], []];
+    const r1 = st(
+      tgt,
+      mk(skip, () => 0),
+      (m) => logs.push(m),
+    );
+    assert.deepEqual(r1, { stapled: false, skipped: true });
+    assert.deepEqual(skip, [["/usr/bin/xcrun", "stapler", "validate", tgt]]);
+    assert.ok(logs.some((l) => l.includes("already stapled, skipping re-staple")));
+    assert.deepEqual(
+      st(
+        tgt,
+        mk(calls, (n) => (n === 1 ? 65 : 0)),
+        () => {},
+      ),
+      { stapled: true, skipped: false },
+    );
+    assert.deepEqual(
+      calls.map((c) => c[2]),
+      ["validate", "staple", "validate"],
+    );
+    const onSig = (_, a) => (sigs.push(a[1]), { status: null, signal: "SIGTERM" });
+    assert.throws(() => st(tgt, onSig), /signal/i);
+    assert.deepEqual(sigs, ["validate"]);
+    assert.throws(() => st(tgt, () => ({ status: null, error: new Error("spawn") })), /spawn/);
+  }
+  const root = await mkdtemp(join(tmpdir(), "areal-preflight-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const id = "A".repeat(40);
+  const okExec = (b) =>
+    b.endsWith("/security") ? `${id} "Developer ID Application: X (AAAAAAAAAA)"` : "{}";
+  const base = { signing: "developer-id", identity: id, listProcesses: () => [], exec: okExec };
+  const badP = () => [{ pid: 99991, comm: "/tmp/gone/bin/areal" }];
+  const rej = assert.rejects;
+  await rej(
+    pf({ ...base, env: {}, listProcesses: badP, pathExists: () => false }),
+    /99991.*parentExists=false.*kill 99991/,
+  );
+  await rej(pf({ ...base, env: {}, exec: () => "" }), /keychain/);
+  await rej(
+    pf({ ...base, env: {}, desktopBuildPath: join(root, "no.json") }),
+    /desktop-build\.json/,
+  );
+  await pf({ ...base, env: {}, desktopBuild: { browserRuntimeMode: "bundled" } });
+  await pf({ ...base, env: {}, desktopBuild: { browserRuntimeMode: "external" } });
+  await pf({
+    ...base,
+    signing: "notarized",
+    profile: "p",
+    env: {},
+    desktopBuild: { browserRuntimeMode: "bundled" },
+  });
+  const corruptDir = await mkdtemp(join(tmpdir(), "areal-preflight-corrupt-"));
+  t.after(() => rm(corruptDir, { recursive: true, force: true }));
+  const [dN, aN, dmg] = [
+    "areal-browser-runtime-v1.json",
+    "AReaL-Browser-Runtime-macos-arm64.dmg",
+    "fake-dmg",
+  ];
+  await writeFile(join(corruptDir, dN), "{}");
+  await writeFile(join(corruptDir, aN), "corrupt-dmg");
+  // P1-4: notarized external 模式严禁跳过缺失/空 browserRuntime 契约或损坏 DMG 校验。
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: {},
+      desktopBuild: { browserRuntimeMode: "external" },
+    }),
+    /browserRuntime contract/i,
+  );
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: { AREAL_BROWSER_RUNTIME_DIR: corruptDir },
+      desktopBuild: { browserRuntimeMode: "external", browserRuntime: {} },
+    }),
+    /browserRuntime contract/i,
+  );
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: { AREAL_BROWSER_RUNTIME_DIR: corruptDir },
+      desktopBuild: {
+        browserRuntimeMode: "external",
+        browserRuntime: { descriptorSha256: "0".repeat(64), archive: { sha256: "0".repeat(64) } },
+      },
+    }),
+    /browserRuntime contract/i,
+  );
+  const aH = createHash("sha256").update(dmg).digest("hex");
+  const dRaw = JSON.stringify({ schemaVersion: 1, archive: { sha256: aH } });
+  const dH = createHash("sha256").update(dRaw).digest("hex");
+  const pfx = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:`;
+  const db = {
+    browserRuntimeMode: "external",
+    browserRuntime: { descriptorSha256: dH, archive: { sha256: aH } },
+  };
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: { AREAL_BROWSER_RUNTIME_PIN: pfx + dH },
+      desktopBuild: { browserRuntimeMode: "external" },
+    }),
+    /browserRuntime contract/i,
+  );
+  await rej(
+    pf({ ...base, signing: "notarized", profile: "p", env: {}, desktopBuild: db }),
+    /AREAL_BROWSER_RUNTIME_DIR/,
+  );
+  const P = "AREAL_BROWSER_RUNTIME_";
+  const env = {
+    [P + "DIR"]: root,
+    [P + "PIN"]: pfx + dH,
+    [P + "DESCRIPTOR_URL"]: "https://e.org/d",
+    [P + "ARCHIVE_URL"]: "https://e.org/a",
+  };
+  const go = (x = {}) =>
+    pf({ ...base, env, desktopBuild: db, checkUrl: async () => ({ status: 200 }), ...x });
+  await rej(go(), /descriptor/i);
+  await writeFile(join(root, dN), dRaw);
+  await rej(go(), /archive|dmg/i);
+  await writeFile(join(root, aN), "corrupt");
+  await rej(go(), /mismatch/i);
+  await writeFile(join(root, aN), dmg);
+  await writeFile(join(root, "SHA256SUMS.txt"), `${dH}  ${dN}\n`);
+  await rej(go(), /SHA256SUMS/);
+  await writeFile(join(root, "SHA256SUMS.txt"), `${dH}  ${dN}\n${aH}  ${aN}\n`);
+  await rej(go({ env: { ...env, [P + "PIN"]: pfx + "b".repeat(64) } }), /mismatch/i);
+  await rej(go({ checkUrl: async () => ({ status: 404 }) }), /HEAD 200/);
+  assert.equal((await go({ signing: "notarized", profile: "p" })).teamId, "AAAAAAAAAA");
 });
