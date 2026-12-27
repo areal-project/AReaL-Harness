@@ -100,9 +100,6 @@
   color: var(--color-foreground-subtle);
   white-space: nowrap;
 }
-.composer-queue-row[data-delivery="failed"] .composer-queue-status {
-  color: var(--color-status-error);
-}
 .composer-queue-tail {
   display: inline-flex;
   align-items: center;

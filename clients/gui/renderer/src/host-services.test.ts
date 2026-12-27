@@ -6922,14 +6922,9 @@ it("follow-up send does not fail when concurrent selectSession(mode: auto) overl
       threadId: "thread",
       mode: "auto",
     });
-    await Promise.resolve();
-    // 先释放第一个 open，再释放可能被抢占发起的第二个 open；send 必须等到会话基线就绪并成功排队。
-    openGates[0]?.();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    while (openGates.length > 0) {
-      openGates.shift()?.();
-      await Promise.resolve();
-    }
+    expect(openCalls).toBe(1);
+    expect(writeCalls).toHaveLength(0);
+    openGates[0]();
     await navOpenPromise;
     const receipt = await sendPromise;
     expect(receipt).toEqual({
@@ -7019,7 +7014,7 @@ it("follow-up send waits for superseding reconnect selectSession on the same thr
     await vi.waitFor(() => expect(openCalls).toBe(2));
     // 先释放被抢占的第 1 个 open，此时 session 仍为 loading；再释放第 2 个 open。
     openGates[0]();
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await new Promise(setImmediate);
     openGates[1]();
     await reconnectPromise;
     await expect(sendPromise).resolves.toEqual({

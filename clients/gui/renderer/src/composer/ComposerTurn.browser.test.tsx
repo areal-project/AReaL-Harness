@@ -1,5 +1,6 @@
 import "@areal/harness-ui/surfaces.css";
 import type {} from "@vitest/browser-playwright";
+import { colorContrastRatio } from "@areal/ui-tokens/theme";
 import { HostClient } from "@areal/client";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -3156,6 +3157,18 @@ test("persistent editor queue capsule shares a flush seamless shell with compose
       </ApplicationIntlProvider>
     );
   }
+  // 浏览器负责解析 color-mix 并合成半透明悬停背景，避免把 CSS 字符串当作最终像素。
+  const context = document.createElement("canvas").getContext("2d")!;
+  const pixel = (...colors: string[]) => {
+    context.clearRect(0, 0, 1, 1);
+    for (const color of colors) {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+    expect(alpha).toBe(255);
+    return "#" + [r, g, b].map((value) => value.toString(16).padStart(2, "0")).join("");
+  };
   for (const width of [768, 360]) {
     host.style.width = `${width}px`;
     flushSync(() => root.render(<PersistentCapsuleHarness />));
@@ -3178,9 +3191,34 @@ test("persistent editor queue capsule shares a flush seamless shell with compose
     expect(queueStyle.borderBottomWidth).toBe("0px");
     expect(queue.scrollWidth).toBeLessThanOrEqual(queue.clientWidth + 1);
     expect(surface.scrollWidth).toBeLessThanOrEqual(surface.clientWidth + 1);
+    const failed = queue.querySelector<HTMLElement>('[data-delivery="failed"]')!;
+    const status = failed.querySelector<HTMLElement>(".composer-queue-status")!;
+    const marker = failed.querySelector<HTMLElement>(".composer-queue-handle")!;
+    expect(marker.textContent).toBe("!");
+    expect(status.textContent).toBe("未发出");
+    for (const theme of ["light", "dark"]) {
+      host.className = `aui-root ${theme}`;
+      await userEvent.hover(failed);
+      await Promise.all(failed.getAnimations().map((animation) => animation.finished));
+      const background = pixel(queueStyle.backgroundColor);
+      const hover = pixel(background, getComputedStyle(failed).backgroundColor);
+      expect(hover).not.toBe(background);
+      const markerStyle = getComputedStyle(marker);
+      expect(pixel(markerStyle.color)).toBe(
+        pixel(markerStyle.getPropertyValue("--color-status-error")),
+      );
+      for (const surfaceColor of [background, hover]) {
+        const label = pixel(surfaceColor, getComputedStyle(status).color);
+        expect(
+          colorContrastRatio(label, surfaceColor),
+          `${theme} ${label} on ${surfaceColor}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
     // 聚焦输入框时，队列外框边框颜色与输入框保持联动一致。
     const inputEl = host.querySelector<HTMLElement>(".lexical-chat-input")!;
     await userEvent.click(inputEl);
+    expect(surface.matches(":focus-within")).toBe(true);
     await vi.waitFor(() =>
       expect(getComputedStyle(queue).borderTopColor).toBe(
         getComputedStyle(surface).borderLeftColor,

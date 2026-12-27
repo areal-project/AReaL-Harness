@@ -480,6 +480,190 @@ test("concurrent selection of the same conversation shares one subscription", as
   assert.equal(frames.filter((frame) => frame.method === "subscription.close").length, 0);
 });
 
+async function controlledSessionOpens(t, initialProject = project) {
+  const opens = [];
+  let currentProject = initialProject;
+  let connection = 0;
+  const client = new HostClient({
+    origin,
+    transport: async () => {
+      const owner = { connectionId: `connection-${++connection}`, gatewayGeneration: generation };
+      return {
+        identity: { ...owner, hostId, hostGeneration: generation, sessionOpenAuto: true },
+        transport: {
+          close() {},
+          async request(method, params, context) {
+            if (method === "shell.subscribe")
+              return {
+                ...owner,
+                subscriptionId: "shell",
+                sequence: 0,
+                snapshot: { projects: [currentProject], navigation: [] },
+              };
+            if (method !== "session.open") return { closed: true };
+            const { resolve, reject, promise } = Promise.withResolvers();
+            const subscriptionId = `open-${opens.length}`;
+            opens.push({
+              params,
+              context,
+              reject,
+              reply: (extra) =>
+                resolve({
+                  ...owner,
+                  subscriptionId,
+                  sequence: 0,
+                  projectId: currentProject.projectId,
+                  serviceGeneration: currentProject.serviceGeneration,
+                  threadId: params.threadId,
+                  view: "conversation",
+                  snapshot: nativeObservation(params.threadId),
+                  ...extra,
+                }),
+            });
+            return promise;
+          },
+        },
+      };
+    },
+  });
+  t.after(() => client.close());
+  await client.retry();
+  return {
+    client,
+    opens,
+    target: { projectId: initialProject.projectId, threadId: "thread" },
+    refresh: (next) => {
+      currentProject = next;
+      return client.refreshShell();
+    },
+  };
+}
+
+for (const fallback of ["persisted", "different generation", "live"]) {
+  test(`live selection checks the auto baseline before sharing it: ${fallback}`, async (t) => {
+    const { client, opens, target } = await controlledSessionOpens(t);
+    const auto = client.selectSession({ ...target, mode: "auto" });
+    let liveSettled = false;
+    const live = client.selectSession({ ...target, mode: "live" }).then(() => {
+      liveSettled = true;
+    });
+    assert.equal(opens.length, 1);
+    assert.equal(opens[0].params.mode, "auto");
+    opens[0].reply(
+      fallback === "persisted"
+        ? { access: { kind: "persisted", readOnly: true, snapshotId: "history" } }
+        : fallback === "different generation"
+          ? { serviceGeneration: "core-2" }
+          : {},
+    );
+    await new Promise(setImmediate);
+    if (fallback !== "live") {
+      assert.equal(liveSettled, false);
+      assert.equal(opens.length, 2);
+      assert.equal(opens[1].params.mode, undefined);
+      assert.equal(opens[1].context.serviceGeneration, "core-1");
+      opens[1].reply();
+    }
+    await Promise.all([auto, live]);
+    const session = client.readsSnapshot().session;
+    assert.equal(session.state, "fresh");
+    assert.equal(session.value.access, undefined);
+    assert.equal(session.value.serviceGeneration, "core-1");
+    assert.equal(session.value.subscriptionId, fallback === "live" ? "open-0" : "open-1");
+    assert.equal(opens.length, fallback === "live" ? 1 : 2);
+  });
+}
+
+test("auto selection recovers from a pinned read rejected by the next generation", async (t) => {
+  const { client, opens, target } = await controlledSessionOpens(t);
+  const live = client.selectSession({ ...target, mode: "live" });
+  const auto = client.selectSession({ ...target, mode: "auto" });
+  const results = Promise.allSettled([live, auto]);
+  assert.equal(opens[0].context.serviceGeneration, "core-1");
+  assert.equal(opens[0].params.mode, undefined);
+  opens[0].reject({ code: "scheduleHostUnavailable" });
+  await new Promise(setImmediate);
+  assert.equal(opens.length, 2);
+  assert.equal(opens[1].params.mode, "auto");
+  opens[1].reply({ serviceGeneration: "core-2" });
+  assert.deepEqual(
+    (await results).map((result) => result.status),
+    ["rejected", "fulfilled"],
+  );
+  assert.equal(client.readsSnapshot().session.value.serviceGeneration, "core-2");
+});
+
+for (const cloud of [false, true]) {
+  for (const reconnect of [false, true]) {
+    test(`ready shell keeps one auto open (cloud=${cloud}, reconnect=${reconnect})`, async (t) => {
+      const ready = cloud
+        ? { ...project, kind: "cloud", projectId: "cloud-session:src:ready" }
+        : project;
+      const { client, opens, target, refresh } = await controlledSessionOpens(t, {
+        ...ready,
+        state: "starting",
+        serviceGeneration: undefined,
+      });
+      const first = client.selectSession({ ...target, mode: "auto", reconnect });
+      await refresh(ready);
+      assert.equal(client.readsSnapshot().shell.value.snapshot.projects[0].state, "ready");
+      const joined = client.selectSession({ ...target, mode: "auto" });
+      assert.equal(opens.length, 1);
+      assert.equal(opens[0].params.mode, "auto");
+      assert.equal(opens[0].params.reconnect, reconnect || undefined);
+      opens[0].reply();
+      await Promise.all([first, joined]);
+      assert.equal(client.readsSnapshot().session.value.subscriptionId, "open-0");
+    });
+  }
+}
+
+for (const failureFirst of [false, true]) {
+  test(`same-visit reconnect propagates its failure (failure first=${failureFirst})`, async (t) => {
+    const { client, opens, target } = await controlledSessionOpens(t);
+    const first = client.selectSession(target);
+    const next = client.selectSession({ ...target, reconnect: true });
+    const results = Promise.allSettled([first, next]);
+    const cancel = () => opens[0].reject({ code: "RESYNC_REQUIRED" });
+    const fail = () => opens[1].reject({ code: "RESOURCE_BUSY" });
+    if (failureFirst) fail();
+    else cancel();
+    await new Promise(setImmediate);
+    if (failureFirst) cancel();
+    else fail();
+    for (const result of await results)
+      assert.deepEqual(result, { status: "rejected", reason: { code: "RESOURCE_BUSY" } });
+  });
+}
+
+for (const boundary of ["navigation", "reconnect"]) {
+  test(`cancelled selection cannot follow the next visit across ${boundary}`, async (t) => {
+    const { client, opens, target } = await controlledSessionOpens(t);
+    let settled = false;
+    const first = client.selectSession(target).then(() => {
+      settled = true;
+    });
+    let next;
+    if (boundary === "navigation") {
+      const other = client.selectSession({ ...target, threadId: "other" });
+      next = client.selectSession(target);
+      opens[1].reject({ code: "RESYNC_REQUIRED" });
+      await other;
+    } else {
+      next = client.retry();
+      await new Promise(setImmediate);
+    }
+    assert.equal(opens.length, boundary === "navigation" ? 3 : 2);
+    opens[0].reject({ code: "RESYNC_REQUIRED" });
+    await new Promise(setImmediate);
+    assert.equal(settled, true);
+    await first;
+    opens.at(-1).reject({ code: "RESOURCE_BUSY" });
+    if (boundary === "navigation") await assert.rejects(next, { code: "RESOURCE_BUSY" });
+    else await next;
+  });
+}
+
 test("reselecting a fresh conversation keeps the baseline visible and records a cache hit", async (t) => {
   const { client, frames } = await readServer(t);
   const target = { projectId: project.projectId, threadId: "thread" };
