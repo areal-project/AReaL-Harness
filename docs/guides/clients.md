@@ -79,6 +79,22 @@ areal host operation UUID --json
 
 `session/prompt` 结果的 `usage` 报告本轮输入、输出、总量和已知缓存计数。缓存读取已计入输入。`usage_update` 表示上下文占用。HTTP MCP 仅支持空头列表或单个 `Authorization: Bearer …`，其他请求头返回 `-32602`。
 
+### OpenClaw `acpx`
+
+搭配 [OpenClaw `acpx`](https://github.com/openclaw/acpx) 使用时，可通过 `acpx --agent 'areal-harness acp' exec '...'` 单次调用，或在 `~/.acpxrc.json` 中配置持久短名：
+
+```json
+{
+  "agents": {
+    "areal": {
+      "argv": ["areal-harness", "acp"]
+    }
+  }
+}
+```
+
+保存后即可运行 `acpx areal exec '...'` 或 `acpx areal -s <session> '...'`。若同时定义了共享 `["areal-harness", "acp"]` 的受限别名，请按 `acpx` 的共享命令规则保持环境设置一致。
+
 ## Web 操作与外观
 
 Web 采用中性灰工作台布局：240px 可收起侧栏、任务标题与视图标签、居中会话内容，以及圆角输入框。浅色和深色外观对齐 AReaL Harness 的工作台；默认跟随系统，也可在侧栏底部「设置 → 外观」切换，偏好保存在当前浏览器。窄屏使用可关闭的任务导航抽屉。
