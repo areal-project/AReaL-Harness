@@ -1002,6 +1002,9 @@ export class SideChatController {
         this.bridge.onTransportLost("Host disconnected");
       }
       this.emit({
+        ...(this.activeCreate && this.pendingByLedger.has(SIDE_LEDGER_V2_CREATE)
+          ? { recoveryPhase: "unconfirmed" as const, recoveryMessage: "Executable side-chat create unconfirmed; original requestId preserved." }
+          : {}),
         watchState: this.state.activeSideId ? "stale" : "idle",
         watchSubscriptionId: null,
         activePolicy: this.state.activeSideId ? "unknown" : "sideReadOnlyV1",
@@ -1343,11 +1346,16 @@ export class SideChatController {
         return;
       }
       this.activeWatch = opened.identity;
-      this.bridge.installSession(
-        JSON.stringify(opened.identity),
-        JSON.stringify(opened.access),
-        JSON.stringify(opened.snapshot),
-      );
+      try {
+        this.bridge.installSession(
+          JSON.stringify(opened.identity),
+          JSON.stringify(opened.access),
+          JSON.stringify(opened.snapshot),
+        );
+      } catch (error) {
+        await this.unwatchActive();
+        throw error;
+      }
       const parsed = readTurnsFromBridge(this.bridge);
       const historyState = JSON.parse(this.bridge.historyStateJson) as {
         subscriptionGeneration: number;

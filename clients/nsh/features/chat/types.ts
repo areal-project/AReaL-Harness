@@ -103,6 +103,7 @@ export type SideDesktopRequest =
   | {
       operation: "create";
       projectId: string;
+      executionProjectId?: string;
       sourceThreadId: string;
       requestId: string;
       firstInput?: { text: string };

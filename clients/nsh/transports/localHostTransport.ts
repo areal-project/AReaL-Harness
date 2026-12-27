@@ -273,6 +273,10 @@ export type LocalTicket = {
 type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
 type Fields = Record<string, unknown>;
+function executionProject(params?: Fields) {
+  const id = params?.executionProjectId;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
 type OpenResult = OpenSessionResult["identity"] & {
   sessionCapabilities?: SessionCapabilities;
   snapshot: OpenSessionResult["snapshot"];
@@ -582,6 +586,7 @@ export function createOrdinaryHostWsAdapter(
     }
     function rpc<T>(method: string, params: Fields, extra: Fields = {}): Promise<T> {
       const id = String(++sequence);
+      const execution = method === "side.create" ? executionProject(params) : undefined;
       const owner =
         (method === "session.send" || method === "command.read") &&
         isPlainRecord(extra.context) &&
@@ -600,7 +605,7 @@ export function createOrdinaryHostWsAdapter(
           } else if ((method === "session.watch" || (method === "side.create" && params.watch)) && established) {
             const ctx = isPlainRecord(extra.context) ? extra.context : params;
             timedOutWatchRequests.set(id, {
-              projectId: typeof ctx?.projectId === "string" ? ctx.projectId : "",
+              projectId: execution ?? (typeof ctx?.projectId === "string" ? ctx.projectId : ""),
               serviceGeneration:
                 typeof ctx?.serviceGeneration === "string" ? ctx.serviceGeneration : "",
             });
@@ -618,7 +623,7 @@ export function createOrdinaryHostWsAdapter(
             if (method === "side.create" && params.watch) {
               try {
                 const { watch } = validateSideCreateReceipt(value, {
-                  requestId: String(params.requestId), watch: true, projectId: String(params.projectId),
+                  requestId: String(params.requestId), watch: true, projectId: execution ?? String(params.projectId),
                   serviceGeneration: String(params.serviceGeneration), expectedGeneration: connGen,
                   connectionId: connId,
                 });
@@ -632,10 +637,13 @@ export function createOrdinaryHostWsAdapter(
                 }
               } catch (error) {
                 const w = isPlainRecord(value) && isPlainRecord(value.watch) ? value.watch : undefined;
-                if (typeof w?.subscriptionId === "string" && w.subscriptionId !== live?.subscriptionId &&
+                if (typeof w?.subscriptionId === "string" && w.subscriptionId.length > 0 && w.subscriptionId !== live?.subscriptionId &&
                     !watched.has(w.subscriptionId)) {
                   void rpc("subscription.close", { subscriptionId: w.subscriptionId },
-                    { context: { projectId: w.projectId, serviceGeneration: w.serviceGeneration } }).catch(() => {});
+                    { context: {
+                      projectId: (typeof w.projectId === "string" && w.projectId) || execution || params.projectId,
+                      serviceGeneration: (typeof w.serviceGeneration === "string" && w.serviceGeneration) || params.serviceGeneration,
+                    } }).catch(() => {});
                 }
                 reject(error);
                 return;
@@ -2572,8 +2580,15 @@ export function createOrdinaryHostWsAdapter(
       }
       subs.add(listener);
       const held = staged.get(subscriptionId);
-      staged.delete(subscriptionId);
-      for (const event of held?.events ?? []) listener(event);
+      // 绑定退订句柄后再依序回放；期间到达的新事件仍入同一队列。
+      if (held) void Promise.resolve().then(() => {
+        if (staged.get(subscriptionId) !== held) return;
+        staged.delete(subscriptionId);
+        for (const event of held.events) {
+          if (!watchedListeners.get(subscriptionId)?.has(listener)) break;
+          listener(event);
+        }
+      });
       return () => {
         const currentSubs = watchedListeners.get(subscriptionId);
         if (!currentSubs) return;
@@ -2598,9 +2613,10 @@ export function createOrdinaryHostWsAdapter(
         : undefined;
       const op = typeof req?.operation === "string" ? req.operation : "";
       const recoverMethod = typeof req?.method === "string" ? req.method : undefined;
+      const target = (op === "create" ? executionProject(req) : undefined) ?? params?.projectId;
       const resolvedGen =
-        typeof params?.projectId === "string"
-          ? resolveServiceGeneration(params.projectId, params.serviceGeneration)
+        typeof target === "string"
+          ? resolveServiceGeneration(target, params.serviceGeneration)
           : undefined;
       const targetPolicy =
         op === "send" &&
@@ -2616,15 +2632,15 @@ export function createOrdinaryHostWsAdapter(
         (op === "recover" &&
           (recoverMethod === "areal/side/create" || recoverMethod === "areal/side/close"));
       let sideExecutableV2 =
-        typeof params?.projectId === "string" && resolvedGen
-          ? cachedSideExecutableV2(params.projectId, resolvedGen)
+        typeof target === "string" && resolvedGen
+          ? cachedSideExecutableV2(target, resolvedGen)
           : undefined;
       if (
         requiresExecutable &&
         sideExecutableV2 === undefined &&
-        typeof params?.projectId === "string"
+        typeof target === "string"
       ) {
-        const caps = await readSideCapabilities(params.projectId, resolvedGen);
+        const caps = await readSideCapabilities(target, resolvedGen);
         sideExecutableV2 = caps.sideExecutableV2;
       }
       const wireParams = validateSideDesktopCommand(params, {
@@ -2652,7 +2668,7 @@ export function createOrdinaryHostWsAdapter(
           staged.delete(id);
           watched.delete(id);
           void active.rpc("subscription.close", { subscriptionId: id },
-            { context: { projectId: params.projectId, serviceGeneration: resolvedGen } }).catch(() => {});
+            { context: { projectId: entry.open.projectId, serviceGeneration: entry.open.serviceGeneration } }).catch(() => {});
         });
       }
       if (
@@ -2703,6 +2719,7 @@ export function createOrdinaryHostWsAdapter(
       origin = null;
       selected = undefined;
       live = shell = authority = shellListener = undefined;
+      staged.clear();
       watched.clear();
       watchedListeners.clear();
       watchGenerations.clear();

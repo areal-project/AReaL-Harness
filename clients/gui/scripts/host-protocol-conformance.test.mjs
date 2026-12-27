@@ -462,35 +462,42 @@ if (!process.env.RC12_TLS_HOME) {
     const stale = await create(opted, { ...watched, serviceGeneration: expectedGeneration });
     assert.equal(stale.watchError.code, "STALE_GENERATION");
     const context = { projectId, serviceGeneration: service.generation };
-    for (const ws of [ordinary, opted]) {
-      const subscriptions = new Set();
-      const main = await ws.exchange({
+    const open = async (ws, threadId, method = "session.watch") => {
+      const opened = await ws.exchange({
         version: 1,
         id: randomUUID(),
-        method: "session.open",
+        method,
         context,
-        params: { threadId: thread.id, view: "conversation" },
+        params: { threadId, view: "conversation" },
       });
-      assert.equal(main.result.threadId, thread.id);
+      assert.equal(opened.error, undefined);
+      conforms("#/$defs/ConversationOpenResult", opened.result);
+      assert.equal(opened.result.threadId, threadId);
+      return opened.result.subscriptionId;
+    };
+    const close = async (ws, subscriptionId) => {
+      const closed = await ws.exchange({
+        version: 1,
+        id: randomUUID(),
+        method: "subscription.close",
+        context,
+        params: { subscriptionId },
+      });
+      assert.equal(closed.error, undefined);
+      assert.equal(closed.result.closed, true);
+    };
+    for (const ws of [ordinary, opted]) {
+      const main = await open(ws, thread.id, "session.open");
+      const subscriptions = new Set();
       for (const { threadId } of children.slice(0, ws === opted ? 3 : 4)) {
-        const opened = await ws.exchange({
-          version: 1,
-          id: randomUUID(),
-          method: "session.watch",
-          context,
-          params: { threadId, view: "conversation" },
-        });
-        assert.equal(opened.error, undefined);
-        conforms("#/$defs/ConversationOpenResult", opened.result);
-        assert.equal(opened.result.threadId, threadId);
-        subscriptions.add(opened.result.subscriptionId);
+        subscriptions.add(await open(ws, threadId));
       }
       if (ws === opted) {
         const child = await create(ws, watched);
         assert.equal(child.watch?.threadId, child.threadId);
         assert.equal(child.watchError, undefined);
-        const retry = request({ ...params, requestId: child.requestId });
-        assert.ok((await opted.exchange(retry)).error);
+        const retry = request({ ...watched, requestId: child.requestId });
+        assert.equal((await opted.exchange(retry)).error?.code, "COMMAND_FAILED");
         const recovered = await recover(child.requestId);
         assert.equal(recovered.threadId, child.threadId);
         assert.equal(recovered.confirmed, true);
@@ -500,20 +507,11 @@ if (!process.env.RC12_TLS_HOME) {
         assert.equal(fifth.watch, undefined);
         assert.equal(await count(), 7);
       }
-      subscriptions.add(main.result.subscriptionId);
+      subscriptions.add(main);
       assert.equal(subscriptions.size, 5);
-      for (const subscriptionId of subscriptions) {
-        const closed = await ws.exchange({
-          version: 1,
-          id: randomUUID(),
-          method: "subscription.close",
-          context,
-          params: { subscriptionId },
-        });
-        assert.equal(closed.error, undefined);
-        assert.equal(closed.result.closed, true);
-      }
+      for (const subscriptionId of subscriptions) await close(ws, subscriptionId);
     }
+    const main = await open(opted, thread.id, "session.open");
     const requestId = randomUUID();
     const concurrent = { ...watched, requestId, firstInput: { text: "one turn" } };
     for (const id of ["first", "duplicate"]) {
@@ -533,6 +531,12 @@ if (!process.env.RC12_TLS_HOME) {
     assert.equal(created.turns[0].id, receipt.turnId);
     assert.equal((await recover(requestId)).threadId, receipt.threadId);
     assert.equal(await count(), 8);
+    await close(opted, receipt.watch.subscriptionId);
+    const slots = new Set();
+    for (const child of children) slots.add(await open(opted, child.threadId));
+    assert.equal(slots.size, 4);
+    await close(opted, main);
+    for (const id of slots) await close(opted, id);
     c("side-create-watch", "local:side.create;loopback:hello side.create");
   });
 
