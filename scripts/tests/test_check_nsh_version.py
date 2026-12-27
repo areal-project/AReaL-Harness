@@ -23,6 +23,8 @@ TRACKED_FILES = (
     "clients/nsh/scripts/smoke.sh",
     "clients/nsh/scripts/nsh.sh",
     "clients/nsh/scripts/nsh-cargo",
+    "clients/nsh/tests/Stage4RepairModeProbe.tsx",
+    "clients/nsh/tests/Stage4Standalone.test.tsx",
     "clients/nsh/ext/areal-nsh-native/Cargo.toml",
     "clients/nsh/ext/areal-nsh-native/Cargo.lock",
     "clients/nsh/verification/Cargo.toml",
@@ -78,6 +80,13 @@ class CheckNshVersionTests(unittest.TestCase):
         stale_sha = "0" * 64
 
         cases = [
+            (
+                "clients/nsh/tests/Stage4RepairModeProbe.tsx",
+                ver,
+                stale_ver,
+                "Stage4RepairModeProbe",
+            ),
+            ("clients/nsh/tests/Stage4Standalone.test.tsx", ver, stale_ver, "Stage4Standalone"),
             (".github/workflows/nsh.yml", ver, stale_ver, "scripts/check-nsh-macos.sh"),
             (".github/workflows/nsh.yml", sha, stale_sha, "scripts/check-nsh-macos.sh"),
             ("scripts/check-nsh-macos.sh", sha, stale_sha, "scripts/check-nsh-macos.sh"),

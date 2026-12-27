@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../clients/nsh"
 if [[ "${1:-}" == --local ]]; then
   archive="${NSH_ARCHIVE:?Set NSH_ARCHIVE to the absolute path of nsh-macos-arm64.tar.gz}"
-  echo "0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c  $archive" | shasum -a 256 -c -
+  echo "d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd  $archive" | shasum -a 256 -c -
   dest="$(mktemp -d "$TMPDIR/nsh.XXXXXX")"
   tar -xzf "$archive" -C "$dest"
   test -x "$dest/nsh/bin/nsh"
@@ -17,13 +17,11 @@ fi
   node scripts/sync-nsh-tokens.mjs --check
 )
 rustup show
-[[ "$(nsh --version)" == "nsh 0.11.0 ("* ]]
+[[ "$(nsh --version)" == "nsh 0.11.1 ("* ]]
 scripts/nsh.sh build . -o .nsh/live-app
 bash scripts/smoke.sh
 scripts/nsh.sh build-macos-backend
 ../gui/node_modules/.bin/tsc --noEmit -p tsconfig.json
-for workspace in .nsh/rust-describe .nsh/rust; do
-  scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
-done
+bash verification/verify.sh verify-graph
 git diff --exit-code -- nsh.lock
 bash verification/verify.sh rust-tests

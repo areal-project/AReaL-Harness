@@ -9,11 +9,14 @@ case "${1:-all}" in
     bash verification/verify.sh cold-start
     bash scripts/smoke.sh --require-nsh
     ../gui/node_modules/.bin/tsc --project tsconfig.json --noEmit
+    bash verification/verify.sh verify-graph
+    bash verification/verify.sh rust
+    bash verification/verify.sh host
+    ;;
+  verify-graph)
     for workspace in .nsh/rust-describe .nsh/rust; do
       scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
     done
-    bash verification/verify.sh rust
-    bash verification/verify.sh host
     ;;
   mutations) shift; exec node verification/run-mutation-benchmark.mjs "$@" ;;
   l1) shift; exec node verification/l1-real-host.mjs "$@" ;;
@@ -42,7 +45,7 @@ if any(p["name"]=="nsh-host-verification" for p in packages):
     locked=next(p for p in json.load(open("nsh.lock"))["packages"] if p["name"]=="nsh-longbridge")
     rev=dep["rev"]
     source="git+https://github.com/"+dep["github"]+"?rev="+rev
-    retargeted=(Path(".nsh") / f"nsh-longbridge-{rev[:12]}-0.11.0" / "Cargo.toml").resolve()
+    retargeted=(Path(".nsh") / f"nsh-longbridge-{rev[:12]}-0.11.1" / "Cargo.toml").resolve()
     lb=[p for p in packages if p["name"]=="nsh-longbridge"]
     ok_lb=(
         len(lb)==1
@@ -55,7 +58,7 @@ if any(p["name"]=="nsh-host-verification" for p in packages):
     if locked["commit"]!=rev or locked["source"]!=source or not ok_lb:
         sys.exit("inconsistent Longbridge graph")
 print(cores)
-if cores != [("0.11.0","registry+https://github.com/rust-lang/crates.io-index")]:
+if cores != [("0.11.1","registry+https://github.com/rust-lang/crates.io-index")]:
     sys.exit("unexpected nsh-core graph")'
       cargo build --locked --manifest-path "$manifest"
       cargo test --locked --manifest-path "$manifest"
@@ -130,5 +133,5 @@ PY
     pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
       --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
     ;;
-  *) echo "expected all, l1, mutations, cold-start, release, rust, rust-tests, host, browser, target, attach or media" >&2; exit 2 ;;
+  *) echo "expected all, verify-graph, l1, mutations, cold-start, release, rust, rust-tests, host, browser, target, attach or media" >&2; exit 2 ;;
 esac

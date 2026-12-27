@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "${1:-}" == prepare-longbridge ]]; then
   # nsh-longbridge 锁定提交仍声明 nsh-core/nsh-base 0.10；与 nsh 0.11 CLI 的 write_retargeted 一致，
-  # 为独立 verification 工作区生成重定向清单，保持单一 0.11.0 依赖图。
+  # 为独立 verification 工作区生成重定向清单，保持单一 0.11.1 依赖图。
   # 复用本地缓存或已生成目录前校验完整源树摘要，避免被篡改的源码按固定提交静默复用。
-  python3 - "$PWD" "0.11.0" <<'PY'
+  python3 - "$PWD" "0.11.1" <<'PY'
 import hashlib, json, os, re, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
 
@@ -202,11 +202,11 @@ if [[ "$(uname)" == Darwin ]]; then
     trap - RETURN
   }
 
-  crate=nsh-platform-macos-0.11.0
+  crate=nsh-platform-macos-0.11.1
   patch="$PWD/patches/$crate.patch"
   digest=$(shasum -a 256 "$patch" | cut -d' ' -f1)
   export NSH_MACOS_SOURCE="$PWD/.nsh/$crate-$digest"
-  unpack_crate nsh-platform-macos 0.11.0 bf871d70af90339be4b008449a386ed380cac71a38fa83e9e1435fa89bf9eea5 "$NSH_MACOS_SOURCE" "$patch"
+  unpack_crate nsh-platform-macos 0.11.1 0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03 "$NSH_MACOS_SOURCE" "$patch"
 
   export CARGO="$PWD/scripts/nsh-cargo"
 fi
@@ -221,7 +221,7 @@ from pathlib import Path
 packages = json.load(sys.stdin)["packages"]
 cores = [(p["version"], p["source"]) for p in packages if p["name"] == "nsh-core"]
 platform = [Path(p["manifest_path"]).parent for p in packages if p["name"] == "nsh-platform-macos"]
-if cores != [("0.11.0", "registry+https://github.com/rust-lang/crates.io-index")] or platform != [Path(os.environ["NSH_MACOS_SOURCE"])]:
+if cores != [("0.11.1", "registry+https://github.com/rust-lang/crates.io-index")] or platform != [Path(os.environ["NSH_MACOS_SOURCE"])]:
     sys.exit(f"unexpected CLI dependencies: {cores}, {platform}")
 print(cores, platform)'
   exit
