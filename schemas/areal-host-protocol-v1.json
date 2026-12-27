@@ -12876,6 +12876,9 @@
         },
         {
           "$ref": "#/$defs/NativeOriginalReceipt"
+        },
+        {
+          "$ref": "#/$defs/NativeSideCreateResult"
         }
       ]
     },
@@ -13989,7 +13992,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Writable native desktop clients may offer sideCreateWatchV1 for side.create."
         },
         "ticket": {
           "type": "string"
@@ -14142,7 +14145,8 @@
               "sessionWatchPersistedV1",
               "surfaceV2",
               "sessionCapabilitiesV1",
-              "modelsCatalogV1"
+              "modelsCatalogV1",
+              "sideCreateWatchV1"
             ]
           }
         },
@@ -14521,6 +14525,9 @@
         },
         {
           "$ref": "#/$defs/NativeOriginalReceipt"
+        },
+        {
+          "$ref": "#/$defs/LoopbackSideCreateResult"
         }
       ]
     },
@@ -65393,6 +65400,14 @@
             "text"
           ],
           "additionalProperties": false
+        },
+        "watch": {
+          "type": "boolean"
+        },
+        "serviceGeneration": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Project service generation for the watch, independent of expectedGeneration (Host)."
         }
       },
       "required": [
@@ -65401,7 +65416,22 @@
         "requestId",
         "sourceThreadId"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "watch"
+        ],
+        "properties": {
+          "watch": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "serviceGeneration"
+        ]
+      }
     },
     "NativeSideCreateRequest": {
       "type": "object",
@@ -65439,6 +65469,100 @@
             "projectId": "project",
             "requestId": "01234567-89ab-cdef-0123-456789abcdef",
             "sourceThreadId": "thread"
+          }
+        }
+      ]
+    },
+    "NativeSideCreateResult": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "threadId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+          "threadId": "child"
+        }
+      ]
+    },
+    "LoopbackSideCreateResult": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "watch": {
+          "$ref": "#/$defs/ConversationOpenResult"
+        },
+        "watchError": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "MAX_WATCHED",
+                "SUPERSEDED",
+                "STALE_GENERATION",
+                "READ_FAILED"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "requestId",
+        "threadId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+          "threadId": "child"
+        },
+        {
+          "requestId": "01234567-89ab-cdef-0123-456789abcdef",
+          "threadId": "child",
+          "watchError": {
+            "code": "MAX_WATCHED"
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "watch",
+              "watchError"
+            ]
           }
         }
       ]
@@ -68313,7 +68437,7 @@
         },
         "side.create": {
           "request": "#/$defs/NativeSideCreateRequest",
-          "result": "#/$defs/NativeDomainResult",
+          "result": "#/$defs/NativeSideCreateResult",
           "source": "core/host/src/native_desktop.rs",
           "capability": "nativeDesktopV2"
         },
@@ -69386,7 +69510,7 @@
         },
         "side.create": {
           "request": "#/$defs/NativeSideCreateRequest",
-          "result": "#/$defs/NativeDomainResult",
+          "result": "#/$defs/LoopbackSideCreateResult",
           "source": "core/host/src/native_desktop.rs",
           "capability": "nativeDesktopV2"
         },

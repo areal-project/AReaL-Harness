@@ -342,6 +342,109 @@ if (!process.env.RC12_TLS_HOME) {
     conforms("#/$defs/NativeMutationReceipt", res);
     return CM.assertNativeMutationReceipt(res, commandId, method);
   };
+  test("side.create rejects unsupported watches before admission and preserves ordinary creates", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true });
+    const { core, service, projectId, workspace } = await nativeCoreProject(t, fixture);
+    const local = await localConnection(t, fixture);
+    const expectedGeneration = fixture.client.generation;
+    const { thread } = await core.call("areal/thread/start", {
+      requestId: randomUUID(),
+      cwd: workspace,
+      agentProfile: { id: "fixture", revision: "v1" },
+    });
+    const params = { expectedGeneration, projectId, sourceThreadId: thread.id };
+    const connectSide = (...offers) =>
+      loopbackConnection(
+        t,
+        local,
+        expectedGeneration,
+        "areal-nsh://app",
+        ["gui-read-v1", "gui-write-v1", ...offers],
+        { clientInstanceId: randomUUID(), windowEpoch: 1, projectId },
+      );
+    const ordinary = await connectSide();
+    const method = "side.create";
+    const watched = { ...params, watch: true, serviceGeneration: service.generation };
+    const deny = async (ws, input) => {
+      const requestId = randomUUID();
+      const p = { ...input, requestId, firstInput: { text: "must not start" } };
+      const res = ws
+        ? await ws.exchange({ version: 1, id: randomUUID(), method, params: p })
+        : await local.request(method, p, false);
+      assert.equal(res.error?.code, "INVALID_PARAMS");
+      assert.deepEqual((await core.call("areal/request/read", { requestId })).data, []);
+      assert.deepEqual(
+        (
+          await core.call("areal/conversation/list", {
+            view: "side",
+            sourceThreadId: thread.id,
+            includeArchived: true,
+            limit: 30,
+          })
+        ).data,
+        [],
+      );
+      return requestId;
+    };
+    await deny(null, { ...watched, expectedGeneration: "stale" });
+    const udsId = await deny(null, watched);
+    const wsId = await deny(ordinary, watched);
+    const opted = await connectSide("sideCreateWatchV1");
+    await deny(opted, { ...watched, operation: "create" });
+    const optedId = await deny(opted, { ...params, watch: true });
+    const create = async (ws, input, requestId = randomUUID()) => {
+      const p = { ...input, requestId };
+      const result = ws ? await ws.rpc(method, p) : await local.request(method, p);
+      const { threadId } = result;
+      assert.equal(result.requestId, requestId);
+      const read = await core.call("thread/read", { threadId, includeTurns: true });
+      assert.equal(read.thread.id, threadId);
+      assert.equal(read.thread.conversation.origin.sourceThreadId, thread.id);
+      assert.deepEqual(read.thread.turns, []);
+      if (!input.watch) assert.deepEqual(result, { requestId, threadId });
+      return result;
+    };
+    // 拒绝未占用原请求身份，也没有在连接中留下 reader。
+    const children = [
+      await create(null, params, udsId),
+      await create(ordinary, params, wsId),
+      await create(opted, { ...params, watch: false }, optedId),
+      await create(opted, watched),
+    ];
+    assert.equal(children[3].watchError.code, "READ_FAILED");
+    const stale = await create(opted, { ...watched, serviceGeneration: expectedGeneration });
+    assert.equal(stale.watchError.code, "STALE_GENERATION");
+    const context = { projectId, serviceGeneration: service.generation };
+    for (const ws of [ordinary, opted]) {
+      const subscriptions = new Set();
+      for (const { threadId } of children) {
+        const opened = await ws.exchange({
+          version: 1,
+          id: randomUUID(),
+          method: "session.watch",
+          context,
+          params: { threadId, view: "conversation" },
+        });
+        assert.equal(opened.error, undefined);
+        conforms("#/$defs/ConversationOpenResult", opened.result);
+        assert.equal(opened.result.threadId, threadId);
+        subscriptions.add(opened.result.subscriptionId);
+      }
+      assert.equal(subscriptions.size, 4);
+      for (const subscriptionId of subscriptions) {
+        const closed = await ws.exchange({
+          version: 1,
+          id: randomUUID(),
+          method: "subscription.close",
+          context,
+          params: { subscriptionId },
+        });
+        assert.equal(closed.error, undefined);
+      }
+    }
+    c("side-create-watch", "local:side.create;loopback:hello side.create");
+  });
+
   test("archive imports are journaled only on writable native connections", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
     const { projectId } = await nativeCoreProject(t, fixture);

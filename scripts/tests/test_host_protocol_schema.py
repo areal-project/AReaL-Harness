@@ -384,6 +384,20 @@ for (const transport of ['local','remote','loopback']) {
     validate(entry.request, request, false);
   }
 }
+const createRef = schema['x-current'].loopback.methods['side.create'].result;
+const create = schema.$defs.NativeSideCreateRequest.examples[0].params;
+const sideParams = '#/$defs/NativeSideCreateParams';
+validate(sideParams, { ...create, watch: false });
+validate(sideParams, { ...create, watch: true, serviceGeneration: 'service' });
+for (const patch of [{ watch: true }, { watch: true, serviceGeneration: '' }, { watch: 1 }])
+  validate(sideParams, { ...create, ...patch }, false);
+const watch = schema.$defs.ConversationOpenResult.examples[0];
+const child = { requestId: create.requestId, threadId: watch.threadId };
+const watchError = { code: 'MAX_WATCHED' };
+for (const result of [child, { ...child, watch }, { ...child, turnId: 'first', watchError }]) validate(createRef, result);
+for (const result of [{}, { ...child, watch, watchError }, { ...child, watch: {} }, { ...child, threadId: '' },
+  { ...child, requestId: 'invalid' }, { ...child, watchError: { code: 'other' } }, { ...child, extra: true }])
+  validate(createRef, result, false);
 const catalog = { revision: 1, data: [], customDeployment: false };
 const skill = { id: 'fixture', revision: 'harness-1', name: 'Fixture', description: '' };
 const builtin = { id: 'openai-skill-creator', revision: 'builtin-1' };

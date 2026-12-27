@@ -1370,6 +1370,33 @@ async fn dismiss_recovery(host: &Rc<Host>, source: &str, request: &Value) -> Res
     }))
 }
 
+// 订阅意图只属于本连接，不能进入 Side owner、Core 摘要或恢复请求。
+pub(super) fn take_side_watch(
+    method: &str,
+    params: &mut Value,
+    negotiated: bool,
+) -> Result<Option<String>> {
+    if method != "side.create"
+        || (params.get("watch").is_none() && params.get("serviceGeneration").is_none())
+    {
+        return Ok(None);
+    }
+    let input: areal_protocol::host::NativeSideCreateParams =
+        serde::Deserialize::deserialize(&*params).context("INVALID_PARAMS")?;
+    let obj = params.as_object_mut().context("INVALID_PARAMS")?;
+    obj.remove("watch");
+    optional_identifier(obj.get("serviceGeneration"))?;
+    obj.remove("serviceGeneration");
+    if input.watch != Some(true) {
+        return Ok(None);
+    }
+    ensure!(
+        negotiated && input.service_generation.is_some(),
+        "INVALID_PARAMS"
+    );
+    Ok(input.service_generation)
+}
+
 pub(super) async fn side(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
     let obj = request.as_object().context("INVALID_PARAMS")?;
     if let Some(req_id) = obj.get("requestId") {
