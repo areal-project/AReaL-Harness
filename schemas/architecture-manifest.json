@@ -16,6 +16,11 @@
         "clients/gui/app"
       ],
       "allowedResolvedImportPrefixes": ["clients/gui/app/assets/"],
+      "allowedImports": {
+        "clients/gui/renderer/src/uncheckedCollections.test.tsx": [
+          "@areal/workbench/desktop-contract/conversation-history"
+        ]
+      },
       "reason": "Renderer must use PlatformServices; native capabilities belong to the shell."
     },
     {
@@ -116,7 +121,13 @@
       "excludedPaths": [],
       "runtimeOnly": true,
       "forbidUnresolvedRuntimeLoads": true,
-      "allowedUnresolvedRuntimeLoadPaths": ["clients/nsh/tests/SettingsKitDiscipline.test.ts"],
+      "allowedUnresolvedRuntimeLoads": {
+        "clients/nsh/tests/SettingsKitDiscipline.test.ts": {
+          "<unresolved:createRequire(abs)>": 1,
+          "<unresolved:import(moduleSpecifier)>": 1,
+          "<unresolved:import(pathSpecifier)>": 2
+        }
+      },
       "forbiddenImportSubstrings": ["clients/gui"],
       "allowedResolvedImports": {
         "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"],

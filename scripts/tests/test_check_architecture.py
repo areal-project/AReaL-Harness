@@ -286,7 +286,7 @@ const url = "https://example.invalid"; export * from "./allowed";
     def test_client_ts_purity_rejects_forbidden_imports_globals_and_transitives(self):
         self.write(
             "clients/client-ts/src/pure.ts",
-            '// window react node:fs\nexport type T = { window: number };\nexport const f = (o: { window: string; localStorage: string }) => `${o.window} ${o["localStorage"]} react`;\n',
+            '// window react node:fs\nexport type T = { window: number };\nexport const f = (o?: { window: string; localStorage: string }) => `${o?.window} ${o?.localStorage} ${o?.["localStorage"]} react`;\n',
         )
         self.write(
             "clients/shared-bad.ts",
@@ -331,12 +331,27 @@ const url = "https://example.invalid"; export * from "./allowed";
                 'import { readFile } from "fs/promises";\nexport { readFile };\n',
                 "fs/promises",
             ),
+            (
+                "clients/client-ts/src/mutable_import.ts",
+                'let mod = "./pure.ts";\nmod = "node:fs";\nexport const p = import(mod);\n',
+                "<unresolved:import(mod)>",
+            ),
+            (
+                "clients/client-ts/src/shadow_outer_safe.ts",
+                'const key = "ok";\nexport function f() { const key = "localStorage"; return globalThis[key]; }\n',
+                "globalThis[<dynamic>]",
+            ),
+            (
+                "clients/client-ts/src/shadow_inner_safe.ts",
+                'const key = "localStorage";\nexport function f() { const key = "ok"; return globalThis[key]; }\n',
+                "globalThis[<dynamic>]",
+            ),
         ]
         for path, source, _ in cases:
             self.write(path, source)
         self.write(
             "clients/client-ts/src/g.ts",
-            'export const v = [window.location, localStorage.getItem("k"), globalThis.document, globalThis["localStorage"], globalThis[window], globalThis["ses" + "sionStorage"]];\n',
+            'export const v = [window.location, localStorage.getItem("k"), globalThis.document, globalThis["localStorage"], globalThis?.["localStorage"], globalThis?.localStorage, globalThis[window], globalThis["ses" + "sionStorage"]];\n',
         )
         rows = architecture.check_sources(self.root, self.manifest["rules"])
         expected = [(p, "client-ts-purity", dep) for p, _, dep in cases] + [
@@ -345,6 +360,8 @@ const url = "https://example.invalid"; export * from "./allowed";
                 "window",
                 "localStorage",
                 "document",
+                "localStorage",
+                "localStorage",
                 "localStorage",
                 "window",
                 "sessionStorage",
@@ -367,6 +384,10 @@ const url = "https://example.invalid"; export * from "./allowed";
             "clients/nsh/verification/browser-provider.mjs",
             'const automation = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
             'const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));\n',
+        )
+        self.write(
+            "clients/nsh/tests/localHostTransport.test.mjs",
+            'const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");\n',
         )
         self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
         self.write(
@@ -391,6 +412,14 @@ const url = "https://example.invalid"; export * from "./allowed";
             "export const load = (p) => import(p);\n",
         )
         self.write(
+            "clients/nsh/transports/dyn_chain.mjs",
+            'export const reg = createRequire(import.meta.url)("../../gui/scripts/host-protocol-schema-registry.cjs");\n',
+        )
+        self.write(
+            "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+            "const req = nodeMod.createRequire(abs);\nexport const extra = (target: string) => import(target);\n",
+        )
+        self.write(
             "clients/nsh/features/side/bad.ts",
             'import { s } from "../../../gui/packages/client/src/side-chat-session";',
         )
@@ -408,6 +437,11 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("clients/nsh/transports/dyn_url.mjs", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/transports/dyn_join.mjs", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/transports/dyn_unknown.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_chain.mjs", "nsh-no-new-gui-runtime-imports"),
+                (
+                    "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+                    "nsh-no-new-gui-runtime-imports",
+                ),
                 ("clients/nsh/transports/localHostTransport.ts", "nsh-no-new-gui-runtime-imports"),
                 ("clients/nsh/features/side/bad.ts", "nsh-feature-isolation"),
                 ("clients/nsh/features/side/bad.ts", "nsh-no-new-gui-runtime-imports"),

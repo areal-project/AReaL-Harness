@@ -170,28 +170,65 @@ def eval_static_js_str(seq, bindings):
 
 
 def _collect_static_bindings(words, pairs):
-    decls = []
+    # 仅折叠全文件唯一声明、不可变且未被同名参数或赋值覆盖的 const 绑定。
+    const_decls, disqualified = {}, set()
     for i, word in enumerate(words[:-3]):
-        if word not in ("const", "let", "var"):
-            continue
-        name = words[i + 1]
-        if not re.fullmatch(r"[\w$]+", name):
-            continue
-        j = i + 2
-        if words[j] == ":":
-            j += 1
-            while j < len(words) and words[j] not in ("=", ";", "", "\n"):
-                j = pairs.get(j, j) + 1
-        if j >= len(words) or words[j] != "=":
-            continue
-        start = j + 1
-        k, depth = start, 0
-        while k < len(words) and words[k]:
-            if depth == 0 and words[k] in (",", ";", ")", "}"):
-                break
-            depth += (words[k] in ("(", "[", "{")) - (words[k] in (")", "]", "}"))
-            k += 1
-        decls.append((name, words[start:k]))
+        if word in ("const", "let", "var"):
+            nxt = words[i + 1]
+            if nxt in ("{", "[") and i + 1 in pairs:
+                disqualified.update(
+                    t for t in words[i + 2 : pairs[i + 1]] if re.fullmatch(r"[\w$]+", t)
+                )
+                continue
+            if not re.fullmatch(r"[\w$]+", nxt):
+                continue
+            if word != "const" or nxt in const_decls:
+                disqualified.add(nxt)
+                continue
+            j = i + 2
+            if words[j] == ":":
+                j += 1
+                while j < len(words) and words[j] not in ("=", ";", "", "\n"):
+                    j = pairs.get(j, j) + 1
+            if j >= len(words) or words[j] != "=":
+                disqualified.add(nxt)
+                continue
+            start, k, depth = j + 1, j + 1, 0
+            while k < len(words) and words[k]:
+                if depth == 0 and words[k] in (",", ";", ")", "}"):
+                    break
+                depth += (words[k] in ("(", "[", "{")) - (words[k] in (")", "]", "}"))
+                k += 1
+            const_decls[nxt] = (j, words[start:k])
+        elif (
+            word == "("
+            and i in pairs
+            and (
+                words[pairs[i] + 1] == "=>"
+                or (
+                    i > 0
+                    and (
+                        words[i - 1] in ("function", "catch")
+                        or (i > 1 and words[i - 2] == "function")
+                    )
+                )
+            )
+        ):
+            disqualified.update(t for t in words[i + 1 : pairs[i]] if re.fullmatch(r"[\w$]+", t))
+        elif word == "=>" and i > 0 and re.fullmatch(r"[\w$]+", words[i - 1]):
+            disqualified.add(words[i - 1])
+    for i, word in enumerate(words[:-2]):
+        if (
+            word == "="
+            and words[i + 1] != "="
+            and (i == 0 or words[i - 1] not in ("=", "!", "<", ">"))
+        ):
+            target = words[i - 1]
+            if target in ("+", "-", "*", "/", "%", "&", "|", "^") and i >= 2:
+                target = words[i - 2]
+            if re.fullmatch(r"[\w$]+", target) and const_decls.get(target, (-1,))[0] != i:
+                disqualified.add(target)
+    decls = [(n, expr) for n, (_, expr) in const_decls.items() if n not in disqualified]
     bindings = {}
     for _ in range(3):
         changed = False
@@ -215,9 +252,7 @@ def js_import_entries(source):
         if keyword not in ("import", "export", "require", "createRequire"):
             continue
         prev = words[i - 1] if i > 0 else ""
-        if prev == "." and keyword != "createRequire":
-            continue
-        if prev == "function":
+        if (prev == "." and keyword != "createRequire") or prev == "function":
             continue
         j = i + 1
         call = words[j] == "("
@@ -230,10 +265,27 @@ def js_import_entries(source):
             first_arg = _split_top_level(words[j + 1 : pairs[j]], ",")[0]
             evaluated = eval_static_js_str(first_arg, bindings)
             line = source.count("\n", 0, tokens[j + 1][1] if j + 1 < len(tokens) else kw_offset) + 1
-            if evaluated is not None:
-                yield line, evaluated, False
-            else:
-                yield line, f"<unresolved:{keyword}>", False
+            yield (
+                line,
+                evaluated
+                if evaluated is not None
+                else f"<unresolved:{keyword}({''.join(first_arg)})>",
+                False,
+            )
+            if keyword == "createRequire":
+                end = pairs[j]
+                c = end + 3 if words[end + 1 : end + 3] == ["?", "."] else end + 1
+                if c < len(words) and words[c] == "(" and c in pairs:
+                    chain_arg = _split_top_level(words[c + 1 : pairs[c]], ",")[0]
+                    chain_val = eval_static_js_str(chain_arg, bindings)
+                    if chain_val is not None:
+                        if chain_val.startswith(".") and evaluated and evaluated != ".":
+                            chain_val = posixpath.join(
+                                posixpath.dirname(evaluated) or ".", chain_val
+                            )
+                        yield line, chain_val, False
+                    else:
+                        yield line, f"<unresolved:createRequire({''.join(chain_arg)})>", False
             continue
         if keyword in ("require", "createRequire"):
             continue
@@ -674,20 +726,24 @@ def js_forbidden_globals(source, forbidden):
     bindings = None
     for i, (token, pos) in enumerate(tokens[:-4]):
         if token == "globalThis":
-            k = i + 2 if words[i + 1 : i + 3] == ["?", "."] else i + 1
-            if words[k] == "[" and k in pairs:
+            k = i + 3 if words[i + 1 : i + 3] == ["?", "."] else i + 1
+            if k < len(words) and words[k] == "[" and k in pairs:
                 if bindings is None:
                     bindings = _collect_static_bindings(words, pairs)
-                key = eval_static_js_str(words[k + 1 : pairs[k]], bindings)
+                bracket = words[k + 1 : pairs[k]]
+                key = eval_static_js_str(bracket, bindings)
                 if key in forbidden:
                     yield source.count("\n", 0, pos) + 1, key
+                elif key is None and not (set(bracket) & forbidden):
+                    yield source.count("\n", 0, pos) + 1, "globalThis[<dynamic>]"
             continue
         if token not in forbidden:
             continue
         prev = words[i - 1] if i > 0 else ""
         prev2 = words[i - 2] if i > 1 else ""
+        receiver = words[i - 3] if prev == "." and prev2 == "?" and i >= 3 else prev2
         if (
-            (prev == "." and prev2 != "globalThis")
+            (prev == "." and receiver != "globalThis")
             or (words[i + 1] == ":" and prev in ("{", ",", ";"))
             or prev in ("type", "interface", "class", "function", "import", "as")
         ):
@@ -707,14 +763,18 @@ def check_sources(root, rules):
         return list(js_import_entries(read_text(path)))
 
     def js_rule_hits(rule, relative, path, forbidden_globals):
+        unresolved_seen = {}
+        allowed_unresolved = rule.get("allowedUnresolvedRuntimeLoads", {}).get(relative, {})
         for line, specifier, type_only in read_js(path):
             if specifier.startswith("<unresolved:"):
-                if rule.get("forbidUnresolvedRuntimeLoads") and relative not in rule.get(
-                    "allowedUnresolvedRuntimeLoadPaths", ()
-                ):
-                    yield line, specifier
+                if rule.get("forbidUnresolvedRuntimeLoads"):
+                    unresolved_seen[specifier] = unresolved_seen.get(specifier, 0) + 1
+                    if unresolved_seen[specifier] > allowed_unresolved.get(specifier, 0):
+                        yield line, specifier
                 continue
             if rule.get("runtimeOnly") and type_only:
+                continue
+            if specifier in rule.get("allowedImports", {}).get(relative, ()):
                 continue
             resolved = resolve_js_rel(root_resolved, path, specifier)
             if resolved and (
