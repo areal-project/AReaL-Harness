@@ -72,6 +72,34 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incompatible"):
             package.check_browser_runtime(binary, self.root, public)
 
+    def test_browser_runtime_pin_config_fallback_and_env_override(self):
+        cfg = package.load_browser_runtime_config(ROOT)
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["pin"].split(":")[1], cfg["descriptorSha256"])
+        got = package.resolve_browser_runtime_env(root=ROOT, env={})
+        self.assertEqual(got["AREAL_BROWSER_RUNTIME_PIN"], cfg["pin"])
+        self.assertEqual(got["AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL"], cfg["descriptorUrl"])
+        override = {
+            "AREAL_BROWSER_RUNTIME_PIN": f"MCowBQYDK2VwAyEA{'A' * 43}=:{'f' * 64}",
+            "AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL": "https://example.org/desc",
+            "AREAL_BROWSER_RUNTIME_ARCHIVE_URL": "https://example.org/archive",
+        }
+        self.assertEqual(package.resolve_browser_runtime_env(root=ROOT, env=override), override)
+        for flag, want in (
+            ("--browser-runtime-pin", cfg["pin"]),
+            ("--browser-runtime-env", f"AREAL_BROWSER_RUNTIME_PIN={cfg['pin']}"),
+        ):
+            out = subprocess.check_output(
+                [sys.executable, str(ROOT / "scripts/package.py"), flag],
+                env={"PATH": os.environ["PATH"]},
+                text=True,
+            )
+            self.assertIn(want, out)
+        wf = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertLess(
+            wf.index("scripts/package.py --browser-runtime-env"), wf.index("make release\n")
+        )
+
     def private_shell(self, repository):
         directory = repository / "target/debug/shells"
         directory.mkdir(parents=True)

@@ -16,6 +16,8 @@ from pathlib import Path
 
 UNKNOWN_NOGIT_HASH = "unknown-nogit"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_PIN_RE = re.compile(r"^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[0-9a-f]{64}$")
+_HTTPS_RE = re.compile(r"^https://[^\s/?#@]+(?:/[^\s?#]*)?$")
 _CORE_RUNTIME_EXTENSIONS = (".py", ".js", ".md", ".txt", ".json", ".sql")
 _EXACT_SOURCE_INPUTS = frozenset(
     {
@@ -178,8 +180,66 @@ def browser_runtime_pin(directory, public_key):
     return base64.b64encode(der).decode() + ":" + hashlib.sha256(raw).hexdigest()
 
 
-def check_browser_runtime(binary, directory, public_key):
-    pin = browser_runtime_pin(directory, public_key)
+def _https_url(url: str) -> str:
+    if not _HTTPS_RE.fullmatch(url):
+        raise ValueError(f"Direct HTTPS URL required: {url}")
+    return url
+
+
+def load_browser_runtime_config(root=None, config_path=None):
+    base = Path(root) if root else Path(__file__).resolve().parents[1]
+    path = Path(config_path) if config_path else base / "schemas/browser-runtime-pin.json"
+    if not path.is_file():
+        return None
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    pin, desc, arch = (
+        cfg.get("pin", ""),
+        cfg.get("descriptorSha256", ""),
+        cfg.get("archiveSha256", ""),
+    )
+    meta = (cfg.get("schemaVersion"), cfg.get("platform"), cfg.get("arch"))
+    if meta != (1, "darwin", "arm64") or not (_PIN_RE.fullmatch(pin) and _HEX64_RE.fullmatch(desc)):
+        raise ValueError("Invalid browser runtime pin config")
+    if not _HEX64_RE.fullmatch(arch) or pin.split(":")[1] != desc:
+        raise ValueError("Invalid browser runtime pin config")
+    _https_url(cfg.get("descriptorUrl", ""))
+    _https_url(cfg.get("archiveUrl", ""))
+    return cfg
+
+
+def resolve_browser_runtime_env(root=None, env=None, config_path=None):
+    g = (os.environ if env is None else env).get
+    cfg = load_browser_runtime_config(root=root, config_path=config_path)
+    rdir, pkey = g("AREAL_BROWSER_RUNTIME_DIR"), g("AREAL_BROWSER_PUBLIC_KEY_FILE")
+    pin = g("AREAL_BROWSER_RUNTIME_PIN") or (
+        browser_runtime_pin(rdir, pkey) if rdir and pkey else (cfg["pin"] if cfg else None)
+    )
+    if not pin or not _PIN_RE.fullmatch(pin):
+        raise ValueError("Missing or invalid browser runtime pin")
+    pfx = "AREAL_BROWSER_RUNTIME_"
+    mirror, desc, arch = g(pfx + "MIRROR"), g(pfx + "DESCRIPTOR_URL"), g(pfx + "ARCHIVE_URL")
+    out = {pfx + "PIN": pin}
+    if mirror:
+        if desc or arch:
+            raise ValueError("Choose either mirror or descriptor/archive URLs")
+        out[pfx + "MIRROR"] = _https_url(mirror)
+    elif desc or arch:
+        if not (desc and arch):
+            raise ValueError("Both descriptor and archive URLs are required")
+        out[pfx + "DESCRIPTOR_URL"], out[pfx + "ARCHIVE_URL"] = _https_url(desc), _https_url(arch)
+    elif cfg:
+        out[pfx + "DESCRIPTOR_URL"], out[pfx + "ARCHIVE_URL"] = (
+            cfg["descriptorUrl"],
+            cfg["archiveUrl"],
+        )
+    else:
+        raise ValueError("Missing browser runtime download URLs")
+    return out
+
+
+def check_browser_runtime_pin(binary, pin):
+    if not _PIN_RE.fullmatch(pin):
+        raise ValueError("Invalid AREAL_BROWSER_RUNTIME_PIN")
     # 不能对已验收二进制追加信任数据。缓存命中时同样要求实际 Host 含有本次固定值。
     with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
         if image.find(pin.encode()) < 0:
@@ -187,6 +247,10 @@ def check_browser_runtime(binary, directory, public_key):
                 "Rebuild Host with AREAL_BROWSER_RUNTIME_PIN=$(python3 scripts/package.py --browser-runtime-pin)"
             )
     return pin.split(":")[1]
+
+
+def check_browser_runtime(binary, directory, public_key):
+    return check_browser_runtime_pin(binary, browser_runtime_pin(directory, public_key))
 
 
 def codesign(*args: str) -> None:
@@ -211,6 +275,7 @@ def main():
         action="store_true",
         help="Print AREAL_BROWSER_RUNTIME_PIN for the CLI and desktop Host build",
     )
+    parser.add_argument("--browser-runtime-env", action="store_true")
     parser.add_argument("--reuse-core", action="store_true")
     parser.add_argument(
         "--unsigned-local",
@@ -218,14 +283,23 @@ def main():
         help="preserve input bytes without creating signatures; local validation only",
     )
     args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
     runtime_dir = os.environ.get("AREAL_BROWSER_RUNTIME_DIR")
     public_key = os.environ.get("AREAL_BROWSER_PUBLIC_KEY_FILE")
-    if args.browser_runtime_pin:
-        if not runtime_dir or not public_key:
+    if args.browser_runtime_pin or args.browser_runtime_env:
+        if args.browser_runtime_pin and (bool(runtime_dir) ^ bool(public_key)):
             parser.error("AREAL_BROWSER_RUNTIME_DIR and AREAL_BROWSER_PUBLIC_KEY_FILE required")
-        print(browser_runtime_pin(runtime_dir, public_key))
+        try:
+            res = resolve_browser_runtime_env(root=root)
+        except ValueError as err:
+            parser.error(str(err))
+        out = (
+            res["AREAL_BROWSER_RUNTIME_PIN"]
+            if args.browser_runtime_pin
+            else "\n".join(f"{k}={v}" for k, v in res.items())
+        )
+        print(out)
         return
-    root = Path(__file__).resolve().parents[1]
     if not args.check_inputs and not args.output:
         parser.error("--output is required")
     destination = args.output.resolve() if args.output else None
@@ -248,6 +322,15 @@ def main():
         if not public_key or target_platform != "darwin/arm64":
             parser.error("Browser runtime requires a pinned darwin/arm64 Host and public key")
         runtime_digest = check_browser_runtime(source / "areal", runtime_dir, public_key)
+    elif (
+        not runtime_dir
+        and args.profile == "release"
+        and target_platform == "darwin/arm64"
+        and os.environ.get("AREAL_BROWSER_RUNTIME_PIN")
+    ):
+        runtime_digest = check_browser_runtime_pin(
+            source / "areal", os.environ["AREAL_BROWSER_RUNTIME_PIN"]
+        )
     shell = private_shell_info(root, source) if platform.system() == "Darwin" else None
     if shell:
         names.extend(["shells/bash", "shells/sh"])

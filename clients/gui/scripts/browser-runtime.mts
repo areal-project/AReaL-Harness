@@ -9,7 +9,7 @@ import {
   sign,
   verify,
 } from "node:crypto";
-import { createReadStream, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import {
   cp,
   chmod,
@@ -64,27 +64,53 @@ export const runtimeName = "AReaL Browser Runtime.app";
 export const runtimeRoot = "Contents/Resources/areal-browser";
 export const descriptorName = "areal-browser-runtime-v1.json";
 export const runtimeArchive = "AReaL-Browser-Runtime-macos-arm64.dmg";
+export const browserRuntimePinConfigPath = join(root, "schemas/browser-runtime-pin.json");
+const PIN_RE = /^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[0-9a-f]{64}$/;
 
-export function runtimeDownloadSources(env: NodeJS.ProcessEnv, required: boolean) {
-  const mirror = env.AREAL_BROWSER_RUNTIME_MIRROR;
-  const descriptor = env.AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL;
-  const archive = env.AREAL_BROWSER_RUNTIME_ARCHIVE_URL;
-  if (descriptor === undefined && archive === undefined && mirror === undefined && !required)
-    return [];
-  const sources = mirror === undefined ? [descriptor, archive] : [mirror];
+function assertDirectHttpsUrl(source: string | undefined) {
+  assert.ok(source, "Missing browser runtime download source");
+  const u = URL.parse(source);
+  const ok = u?.protocol === "https:" && !u.username && !u.password && !/[?#]/.test(source);
+  assert.ok(ok, "Direct HTTPS browser runtime sources are required");
+  return source;
+}
+
+export function loadBrowserRuntimePinConfig(path: string | null = browserRuntimePinConfigPath) {
+  if (path === null || !existsSync(path)) return null;
+  const c = JSON.parse(readFileSync(path, "utf8"));
+  const ok = c.schemaVersion === 1 && c.platform === "darwin" && c.arch === "arm64";
+  assert.ok(ok && PIN_RE.test(c.pin) && /^[0-9a-f]{64}$/.test(c.archiveSha256), "Invalid pin");
+  assert.equal(c.pin.split(":")[1], c.descriptorSha256, "Pin/descriptor digest mismatch");
+  return (assertDirectHttpsUrl(c.descriptorUrl), assertDirectHttpsUrl(c.archiveUrl), c);
+}
+
+export function resolveBrowserRuntimePin(
+  env: NodeJS.ProcessEnv = process.env,
+  opts?: { configPath?: string | null },
+) {
+  const pin = env.AREAL_BROWSER_RUNTIME_PIN;
+  if (pin === undefined) return loadBrowserRuntimePinConfig(opts?.configPath)?.pin;
+  return (assert.match(pin, PIN_RE, "Invalid AREAL_BROWSER_RUNTIME_PIN"), pin);
+}
+
+export function runtimeDownloadSources(
+  env: NodeJS.ProcessEnv,
+  required: boolean,
+  opts?: { configPath?: string | null },
+) {
+  const m = env.AREAL_BROWSER_RUNTIME_MIRROR;
+  const d = env.AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL;
+  const a = env.AREAL_BROWSER_RUNTIME_ARCHIVE_URL;
+  if (d === undefined && a === undefined && m === undefined) {
+    if (!required) return [];
+    const cfg = loadBrowserRuntimePinConfig(opts?.configPath);
+    if (cfg) return [cfg.descriptorUrl, cfg.archiveUrl];
+  }
   assert.ok(
-    mirror === undefined || (descriptor === undefined && archive === undefined),
+    m === undefined || (d === undefined && a === undefined),
     "Choose either a browser runtime mirror or a descriptor and archive URL pair",
   );
-  return sources.map((source) => {
-    assert.ok(source, "Missing browser runtime download source");
-    const url = URL.parse(source);
-    assert.ok(
-      url && url.protocol === "https:" && !url.username && !url.password && !/[?#]/.test(source),
-      "Direct HTTPS browser runtime sources are required",
-    );
-    return source;
-  });
+  return (m === undefined ? [d, a] : [m]).map(assertDirectHttpsUrl);
 }
 
 const fixtureDigest = "0".repeat(64);

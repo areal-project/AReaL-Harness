@@ -98,15 +98,119 @@ function runCommand(bin, args, { allowed = [0], stdout, env = process.env } = {}
     durationMs: Math.round(performance.now() - start),
   });
   if (result.error) throw result.error;
-  assert.ok(
-    allowed.includes(result.status),
-    basename(bin) +
-      " failed (" +
-      result.status +
-      "): " +
-      (result.stderr || result.stdout || "See commands.log"),
-  );
+  if (allowed !== null)
+    assert.ok(
+      allowed.includes(result.status),
+      basename(bin) +
+        " failed (" +
+        result.status +
+        "): " +
+        (result.stderr || result.stdout || "See commands.log"),
+    );
   return result;
+}
+export function stapleIfNeeded(target, runner = run, log = console.error) {
+  if (runner("/usr/bin/xcrun", ["stapler", "validate", target], { allowed: null }).status === 0) {
+    log(`${basename(target)}: already stapled, skipping re-staple`);
+    return { stapled: false, skipped: true };
+  }
+  runner("/usr/bin/xcrun", ["stapler", "staple", target]);
+  runner("/usr/bin/xcrun", ["stapler", "validate", target]);
+  return { stapled: true, skipped: false };
+}
+export function detectOrphanArealProcesses({ listProcesses, pathExists = existsSync } = {}) {
+  const ps = () => execFileSync("/bin/ps", ["-axo", "pid=,comm="], { encoding: "utf8" });
+  const rows =
+    listProcesses?.() ??
+    [...ps().matchAll(/^\s*(\d+)\s+(.+)$/gm)].map((m) => ({ pid: +m[1], comm: m[2].trim() }));
+  return rows
+    .filter(({ comm }) => comm.startsWith("/") && /^areal(?:-harness)?$/.test(basename(comm)))
+    .map(({ pid, comm }) => ({ pid, comm, parentExists: pathExists(dirname(comm)) }))
+    .filter(({ comm, parentExists }) => !parentExists || !pathExists(comm));
+}
+export async function runStartupPreflight(opts = {}) {
+  const { signing = "notarized", identity, profile, env = process.env, desktopBuild } = opts;
+  const { timeoutMs = 5000, listProcesses, pathExists = existsSync, exec = execFileSync } = opts;
+  const head = (u, ms) =>
+    fetch(u, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(ms) });
+  const checkUrl = opts.checkUrl ?? head;
+  const orphans = detectOrphanArealProcesses({ listProcesses, pathExists });
+  if (orphans.length) {
+    const pids = orphans.map((o) => o.pid).join(" ");
+    const msg = orphans.map((o) => `PID ${o.pid} (${o.comm}, parentExists=${o.parentExists})`);
+    throw new Error(`Orphaned areal process(es): ${msg.join("; ")}. Clean up: kill ${pids}`);
+  }
+  let resolved = {};
+  if (signing !== "adhoc" && signing !== "none") {
+    assert.ok(identity && identity !== "-", "A Developer ID Application identity is required");
+    const inv = exec("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
+      encoding: "utf8",
+    });
+    const hits = [...inv.matchAll(/([A-F0-9]{40}) "([^"]+)"/g)].filter(
+      (m) => m[1] === identity || m[2] === identity,
+    );
+    assert.equal(hits.length, 1, "Identity must match one valid keychain certificate");
+    const teamId = /^Developer ID Application: .+ \(([A-Z0-9]{10})\)$/.exec(hits[0][2])?.[1];
+    assert.ok(teamId, "The certificate must be Developer ID Application");
+    resolved = { identity: hits[0][1], identityName: hits[0][2], teamId };
+  }
+  if (signing === "notarized") {
+    assert.ok(profile && !profile.startsWith("-"), "A Keychain profile is required");
+    const argv = [
+      "notarytool",
+      "history",
+      "--keychain-profile",
+      profile,
+      "--output-format",
+      "json",
+    ];
+    const io = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs };
+    exec("/usr/bin/xcrun", argv, io);
+  }
+  const rt = "DIR PIN MIRROR DESCRIPTOR_URL ARCHIVE_URL".split(" ");
+  const [dir, pin, mirror, dUrl, aUrl] = rt.map((k) => env[`AREAL_BROWSER_RUNTIME_${k}`]);
+  if (dir || pin || mirror || dUrl || aUrl) {
+    let expDesc = desktopBuild?.browserRuntime?.descriptorSha256;
+    if (pin) {
+      assert.match(pin, /^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[0-9a-f]{64}$/, "Invalid pin");
+      if (expDesc) assert.equal(pin.split(":")[1], expDesc, "Runtime pin mismatch");
+      expDesc = pin.split(":")[1];
+    }
+    if (dir) {
+      const dp = join(dir, descriptorName);
+      if (existsSync(dp) && expDesc) assert.equal(hash(dp), expDesc, "Descriptor mismatch");
+      const sp = join(dir, "SHA256SUMS.txt");
+      if (existsSync(sp)) {
+        const re = /^([0-9a-f]{64})\s+\*?(.+)$/gm;
+        const sums = new Map(
+          [...readFileSync(sp, "utf8").matchAll(re)].map((m) => [m[2].trim(), m[1]]),
+        );
+        const expArch = desktopBuild?.browserRuntime?.archive?.sha256;
+        for (const [name, exp] of [
+          [descriptorName, expDesc],
+          [runtimeArchive, expArch],
+        ]) {
+          if (!sums.has(name)) continue;
+          if (exp) assert.equal(sums.get(name), exp, `SHA256SUMS.txt mismatch: ${name}`);
+          const fp = join(dir, name);
+          if (existsSync(fp)) assert.equal(hash(fp), sums.get(name), `Hash mismatch: ${name}`);
+        }
+      }
+    }
+    assert.ok(!mirror || (!dUrl && !aUrl), "Choose mirror or descriptor/archive URLs");
+    const base = mirror?.replace(/\/+$/, "");
+    const urls = base
+      ? [`${base}/${descriptorName}`, `${base}/${runtimeArchive}`]
+      : dUrl || aUrl
+        ? [dUrl, aUrl]
+        : [];
+    for (const url of urls) {
+      const u = url ? URL.parse(url) : null;
+      assert.ok(u?.protocol === "https:" && !u.username && !u.password && !/[?#]/.test(url));
+      assert.equal((await checkUrl(url, timeoutMs)).status, 200, `Expected HEAD 200: ${url}`);
+    }
+  }
+  return { ...resolved, orphans: [] };
 }
 function takeLock() {
   try {
@@ -280,6 +384,14 @@ async function main() {
         "This command currently supports macOS arm64 packages",
       );
     }
+    const identity = options.identity || process.env.CSC_NAME;
+    const profile = options["keychain-profile"] || process.env.APPLE_KEYCHAIN_PROFILE;
+    const dbPath = join(source, "Contents/Resources/desktop-build.json");
+    const srcBuild = !runtime && existsSync(dbPath) ? readJSON(dbPath) : undefined;
+    const signing = options["no-notarize"] ? "developer-id" : "notarized";
+    const preflight = await timings.measure("startup-preflight", () =>
+      runStartupPreflight({ signing, identity, profile, env: process.env, desktopBuild: srcBuild }),
+    );
     let historyPreflight = "skipped-by-request";
     if (!runtime && !options["skip-tests"] && !options["no-notarize"]) {
       // 在访问签名身份、Apple 或创建输出前，使用候选包验证私有历史副本。
@@ -314,37 +426,6 @@ async function main() {
         "Core changed during preflight",
       );
     }
-    const identity = options.identity || process.env.CSC_NAME;
-    const profile = options["keychain-profile"] || process.env.APPLE_KEYCHAIN_PROFILE;
-    assert.ok(identity && identity !== "-", "A Developer ID Application identity is required");
-    assert.ok(
-      options["no-notarize"] || (profile && !profile.startsWith("-")),
-      "A Keychain profile is required for notarization",
-    );
-    // Resolve only an exact valid identity, never an ambiguous substring.
-    const inventory = timings.measureSync("resolve-signing-identity", () =>
-      execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
-        encoding: "utf8",
-      }),
-    );
-    const matches = [...inventory.matchAll(/([A-F0-9]{40}) "([^"]+)"/g)].filter(
-      (match) => match[1] === identity || match[2] === identity,
-    );
-    assert.equal(
-      matches.length,
-      1,
-      "Identity must match one valid keychain certificate; use SHA-1 if names repeat",
-    );
-    const teamId = /^Developer ID Application: .+ \(([A-Z0-9]{10})\)$/.exec(matches[0][2])?.[1];
-    assert.ok(teamId, "The certificate must be Developer ID Application");
-    if (!options["no-notarize"])
-      timings.measureSync("validate-notary-profile", () =>
-        execFileSync(
-          "/usr/bin/xcrun",
-          ["notarytool", "history", "--keychain-profile", profile, "--output-format", "json"],
-          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-        ),
-      );
     const builderRequire = createRequire(require.resolve("electron-builder"));
     const { signAsync } = builderRequire("@electron/osx-sign");
     mkdirSync(output);
@@ -357,9 +438,9 @@ async function main() {
       appName,
       version: info.CFBundleShortVersionString,
       bundleId: info.CFBundleIdentifier,
-      identity: matches[0][1],
-      identityName: matches[0][2],
-      teamId,
+      identity: preflight.identity,
+      identityName: preflight.identityName,
+      teamId: preflight.teamId,
       profile,
       runtime,
       coreSourceRevision: manifest?.sourceRevision,
@@ -604,8 +685,7 @@ async function main() {
     return;
   if (state.phase === "signed") {
     if (!state.noNotarize) {
-      run("/usr/bin/xcrun", ["stapler", "staple", app]);
-      run("/usr/bin/xcrun", ["stapler", "validate", app]);
+      stapleIfNeeded(app);
       assertApp();
       run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", app]);
     }
@@ -685,8 +765,7 @@ async function main() {
     // after this point validates the ticket instead of comparing upload bytes.
     state.phase = "finalizing";
     save();
-    run("/usr/bin/xcrun", ["stapler", "staple", dmg]);
-    run("/usr/bin/xcrun", ["stapler", "validate", dmg]);
+    stapleIfNeeded(dmg);
     run("/usr/bin/codesign", ["--verify", "--strict", dmg]);
     run("/usr/sbin/spctl", [
       "--assess",
@@ -748,14 +827,16 @@ async function main() {
   console.log(JSON.stringify(summary(), null, 2));
 }
 
-try {
-  await main();
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-} finally {
-  if (lock !== undefined) {
-    closeSync(lock);
-    unlinkSync(join(output, ".notarize-lock"));
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  } finally {
+    if (lock !== undefined) {
+      closeSync(lock);
+      unlinkSync(join(output, ".notarize-lock"));
+    }
   }
 }

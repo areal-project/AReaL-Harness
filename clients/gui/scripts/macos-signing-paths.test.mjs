@@ -374,6 +374,8 @@ function call(bin, args) {
     }
     if (args[1] === 'wait') return {stdout: JSON.stringify({status: 'Accepted'})};
     if (args[1] === 'log') fs.writeFileSync(args.at(-1), JSON.stringify({jobId: id, sha256: global.receiptDigest, status: 'Accepted'}));
+    if (args[0] === 'stapler' && args[1] === 'staple' && process.env.RESUME_STAPLED === '1')
+      return { status: 73, stdout: '', stderr: 'Error 73 EX_CANTCREAT' };
     return {stdout: '{}'};
   }
   if (bin.endsWith('/plutil')) return { stdout: JSON.stringify({ CFBundleIdentifier: process.env.RUNTIME_MODE ? 'org.areal.harness.browser' : 'org.areal.harness.gui', CFBundleShortVersionString: '1.0.0' }) };
@@ -493,7 +495,10 @@ Module.registerHooks({ load(url, context, next) {
                 "--output",
                 output,
               ],
-              { encoding: "utf8", env: { ...process.env, RUNTIME_MODE: "1", MODE_CALLS: calls } },
+              {
+                encoding: "utf8",
+                env: { ...process.env, RUNTIME_MODE: "1", RESUME_STAPLED: "1", MODE_CALLS: calls },
+              },
             );
           const statePath = join(output, "notarization.json");
           state.phase = "finalizing";
@@ -505,9 +510,11 @@ Module.registerHooks({ load(url, context, next) {
           await writeFile(statePath, JSON.stringify(state));
           const recovered = resume();
           assert.equal(recovered.status, 0, recovered.stderr);
+          assert.match(recovered.stderr, /already stapled, skipping re-staple/);
           assert.equal(JSON.parse(await readFile(statePath, "utf8")).phase, "complete");
           const all = (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse);
           assert.equal(all.filter((args) => args[2] === "submit").length, 2);
+          assert.ok(!all.some((args) => args[1] === "stapler" && args[2] === "staple"));
         }
         assert.ok(commands.some(([bin, action]) => bin.endsWith("/xcrun") && action === "stapler"));
         assert.ok(commands.some(([bin]) => bin.endsWith("/spctl")));
@@ -611,4 +618,69 @@ test("slim distribution fails closed without signed media and forbids a bundled 
         : /Slim distribution requires signed browser runtime/,
     );
   }
+});
+
+test("idempotent stapler and startup preflight enforce fast-fail invariants", async (t) => {
+  const { stapleIfNeeded, runStartupPreflight } = await import("./notarize-macos.mjs");
+  const { createHash } = await import("node:crypto");
+  const mk = (list, fn) => (b, a) => ({ status: fn(list.push([b, ...a])) });
+  for (const target of ["/tmp/Fixture.app", "/tmp/Fixture.dmg"]) {
+    const skipped = [];
+    const logs = [];
+    const calls = [];
+    const r1 = stapleIfNeeded(
+      target,
+      mk(skipped, () => 0),
+      (m) => logs.push(m),
+    );
+    assert.deepEqual(r1, { stapled: false, skipped: true });
+    assert.deepEqual(skipped, [["/usr/bin/xcrun", "stapler", "validate", target]]);
+    assert.ok(logs.some((l) => l.includes("already stapled, skipping re-staple")));
+    const r2 = stapleIfNeeded(
+      target,
+      mk(calls, (n) => (n === 1 ? 65 : 0)),
+      () => {},
+    );
+    assert.deepEqual(r2, { stapled: true, skipped: false });
+    assert.deepEqual(
+      calls.map((c) => c[2]),
+      ["validate", "staple", "validate"],
+    );
+  }
+  const root = await mkdtemp(join(tmpdir(), "areal-preflight-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const id = "A".repeat(40);
+  const okExec = (b) =>
+    b.endsWith("/security") ? `${id} "Developer ID Application: Fix (AAAAAAAAAA)"` : "{}";
+  const base = { signing: "developer-id", identity: id, listProcesses: () => [], exec: okExec };
+  const procs = () => [{ pid: 99991, comm: "/tmp/gone/bin/areal" }];
+  await assert.rejects(
+    runStartupPreflight({ ...base, env: {}, listProcesses: procs, pathExists: () => false }),
+    /99991.*parentExists=false.*kill 99991/,
+  );
+  await assert.rejects(runStartupPreflight({ ...base, env: {}, exec: () => "" }), /keychain/);
+  await writeFile(join(root, "areal-browser-runtime-v1.json"), '{"schemaVersion":1}');
+  const h = createHash("sha256").update('{"schemaVersion":1}').digest("hex");
+  const pfx = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:`;
+  await writeFile(join(root, "SHA256SUMS.txt"), `${h}  areal-browser-runtime-v1.json\n`);
+  const bad = { AREAL_BROWSER_RUNTIME_DIR: root, AREAL_BROWSER_RUNTIME_PIN: pfx + "b".repeat(64) };
+  await assert.rejects(runStartupPreflight({ ...base, env: bad }), /mismatch/i);
+  const env = {
+    ...bad,
+    AREAL_BROWSER_RUNTIME_PIN: pfx + h,
+    AREAL_BROWSER_RUNTIME_DESCRIPTOR_URL: "https://example.org/d",
+    AREAL_BROWSER_RUNTIME_ARCHIVE_URL: "https://example.org/a",
+  };
+  await assert.rejects(
+    runStartupPreflight({ ...base, env, checkUrl: async () => ({ status: 404 }) }),
+    /HEAD 200/,
+  );
+  const ok = await runStartupPreflight({
+    ...base,
+    signing: "notarized",
+    profile: "p",
+    env,
+    checkUrl: async () => ({ status: 200 }),
+  });
+  assert.equal(ok.teamId, "AAAAAAAAAA");
 });

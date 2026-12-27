@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import {
   runtimeDownloadSources,
+  loadBrowserRuntimePinConfig,
+  resolveBrowserRuntimePin,
   signBrowserTools,
   runtimeName,
   runtimeRoot,
@@ -40,7 +42,16 @@ test("runtime downloads use one mirror or two complete, direct HTTPS URLs", () =
     mirror,
   ]);
   assert.deepEqual(runtimeDownloadSources(pair, true), [descriptor, archive]);
-  assert.throws(() => runtimeDownloadSources({}, true));
+  const repoConfig = loadBrowserRuntimePinConfig();
+  assert.ok(repoConfig, "repo browser-runtime-pin.json must exist");
+  assert.deepEqual(runtimeDownloadSources({}, true), [
+    repoConfig.descriptorUrl,
+    repoConfig.archiveUrl,
+  ]);
+  assert.equal(resolveBrowserRuntimePin({}), repoConfig.pin);
+  const overridePin = `MCowBQYDK2VwAyEA${"A".repeat(43)}=:${"a".repeat(64)}`;
+  assert.equal(resolveBrowserRuntimePin({ AREAL_BROWSER_RUNTIME_PIN: overridePin }), overridePin);
+  assert.throws(() => runtimeDownloadSources({}, true, { configPath: null }));
   assert.throws(() =>
     runtimeDownloadSources({ ...pair, AREAL_BROWSER_RUNTIME_MIRROR: mirror }, false),
   );

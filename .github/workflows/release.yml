@@ -108,6 +108,9 @@ jobs:
           exec > >(tee -a target/ci/release.log) 2>&1
           mkdir -p target/ci
           python3 scripts/ci-fingerprint.py > target/ci/fingerprint.json
+      - name: Configure macOS browser runtime pin
+        if: runner.os == 'macOS'
+        run: python3 scripts/package.py --browser-runtime-env >> "$GITHUB_ENV"
       - name: Build release and validate version
         run: |
           mkdir -p target/ci
