@@ -529,6 +529,9 @@ mod tests {
             executable_version: "9.0.0".into(),
             executable_digest: None,
         };
+        let mut stale = identity.clone();
+        stale.executable_version = "0.1.0".into();
+        storage::write(&service.home.join("host/host.json"), &stale).unwrap();
         let lock = storage::open_private(&service.home.join("host.lock"), true).unwrap();
         storage::write(
             &service.home.join("host/auth-binding.json"),
