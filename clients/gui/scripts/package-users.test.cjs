@@ -85,6 +85,7 @@ async function fixture(t, scenario = "main") {
   if (scenario === "quoted") command = helper + ' --database="' + database + '"';
   if (scenario === "missing") command = helper + " --monitor-self";
   const lookups = [];
+  const holder = {};
   let scans = 0;
   const original = childProcess.execFile;
   const fake = () => {};
@@ -118,6 +119,7 @@ async function fixture(t, scenario = "main") {
     }
     if (args[1] === "executable-paths" || _file === "/usr/bin/osascript") {
       lookups.push(_file);
+      if (holder.executable) return { stdout: JSON.stringify({ [pid]: holder.kernel }) };
       if (scenario === "broken binary" && _file === cli)
         throw Object.assign(new Error(), { code: "ENOENT" });
       if (scenario === "no lookup") throw new Error("unavailable");
@@ -136,6 +138,7 @@ async function fixture(t, scenario = "main") {
     }
     if (args.includes("-axo")) {
       scans++;
+      if (holder.executable) return { stdout: row(holder.executable) };
       return {
         stdout:
           scenario === "unparsed"
@@ -164,6 +167,7 @@ async function fixture(t, scenario = "main") {
         stderr: "",
       };
     }
+    if (holder.executable) return { stdout: row(holder.executable, holder.started) };
     if (args.at(-1).endsWith("args="))
       return { stdout: row(command, started, scenario === "uid" ? uid + 1 : uid), stderr: "" };
     return {
@@ -196,9 +200,77 @@ async function fixture(t, scenario = "main") {
         home,
       }),
     lookups,
+    holder,
+    bundle,
+    executable,
+    cli,
     external,
     pid,
   };
+}
+
+for (const scenario of ["own", "early", "foreign", "spoof", "unknown", "reused", "cli", "gui"]) {
+  test("native package recheck with ShipIt: " + scenario, async (t) => {
+    const f = await fixture(t);
+    const framework = "Contents/Frameworks/Squirrel.framework";
+    const local = join(f.bundle, framework);
+    const shipIt = join(local, "Resources/ShipIt");
+    const foreign = join(dirname(f.bundle), "Other.app", framework, "Resources/ShipIt");
+    const actual = join(local, "Versions/A/Resources/ShipIt");
+    for (const file of [actual, foreign]) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, "fixture");
+    }
+    await symlink("Versions/A/Resources", join(local, "Resources"));
+    const occupant = { foreign, cli: f.cli, gui: f.executable }[scenario] ?? shipIt;
+    const recheck = await f.release(false);
+    f.holder.executable = occupant;
+    f.holder.kernel =
+      scenario === "unknown" ? null : scenario === "spoof" ? foreign : await realpath(occupant);
+    if (scenario === "reused") f.holder.started = "Fri Oct 30 12:00:01 2026";
+    await assert.rejects(f.run(), { code: "LIFECYCLE_BLOCKED" });
+    if (scenario !== "early") f.holder.executable = "";
+    const path = require.resolve("../app/src/update/controller.cjs");
+    delete require.cache[path];
+    t.after(() => delete require.cache[path]);
+    const { createUpdater } = require(path);
+    const { githubFeedUrl, githubReleaseUrl } = require("../app/src/update/config.cjs");
+    const url = githubReleaseUrl + "/gui-v0.1.41/AReaLHarness-0.1.41-macos-arm64.zip";
+    const files = [{ url, size: 123, sha512: Buffer.alloc(64).toString("base64") }];
+    const native = t.mock.fn(async () => (f.holder.executable = occupant));
+    const updater = Object.assign(new (require("node:events").EventEmitter)(), {
+      setFeedURL() {},
+      checkForUpdates: async () => ({ updateInfo: { version: "0.1.41", files } }),
+      downloadUpdate: async () => {},
+      quitAndInstall: t.mock.fn(),
+    });
+    const controller = createUpdater({
+      updater,
+      config: { feedUrl: githubFeedUrl },
+      version: "0.1.40",
+      arch: "arm64",
+      bundleExecutable: f.executable,
+      onState() {},
+      hasWork: async () => false,
+      prepareInstall: async () => ({
+        clientQuitPrepared: true,
+        packageUsersReleased: true,
+        hostStopped: true,
+        recheckPackage: () => recheck(),
+      }),
+      prepareNativeInstall: native,
+    });
+    const { installMarker } = require("../app/src/update/package-users.cjs");
+    const marker = installMarker(f.executable);
+    t.after(() => rm(marker, { force: true }));
+    t.after(controller.stopObservingExit);
+    await controller.check();
+    assert.equal((await controller.download()).status, "ready");
+    const result = await controller.install();
+    assert.equal(result.status, scenario === "own" ? "installing" : "error");
+    assert.equal(native.mock.callCount(), scenario === "early" ? 0 : 1);
+    assert.equal(updater.quitAndInstall.mock.callCount(), scenario === "own" ? 1 : 0);
+  });
 }
 
 for (const scenario of ["main", "service", "alias", "system uid", "macos system"])

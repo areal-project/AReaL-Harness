@@ -1,6 +1,6 @@
 // @ts-check
 "use strict";
-const { acquireInstallFence, admitPackageLaunch } = require("./package-users.cjs");
+const { acquireInstallFence, admitPackageLaunch, nativeRecheck } = require("./package-users.cjs");
 const desktop =
   process.platform === "darwin" && process.type === "browser" ? require("electron") : undefined;
 const packagedExecutable = desktop?.app.isPackaged ? process.execPath : undefined;
@@ -263,8 +263,12 @@ function createUpdater({
       }
       await prepareNativeInstall?.();
       // 原生校验期间其他配置可能重新打开旧包，交接前再查一次。
-      if ("recheckPackage" in admission && typeof admission.recheckPackage === "function")
-        await admission.recheckPackage();
+      if ("recheckPackage" in admission && typeof admission.recheckPackage === "function") {
+        const recheck = admission.recheckPackage.bind(admission);
+        if (prepareNativeInstall && bundleExecutable)
+          await nativeRecheck.run(bundleExecutable, recheck);
+        else await recheck();
+      }
       set("installing");
       exitTimer = setTimeout(() => {
         void failNativeInstall(new Error(nativeText("update.exitTimeout")));

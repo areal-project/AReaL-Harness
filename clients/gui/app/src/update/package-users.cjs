@@ -5,6 +5,9 @@ const { promisify } = require("node:util");
 const { realpath } = require("node:fs/promises");
 const { join, dirname, basename } = require("node:path");
 const execute = promisify(execFile);
+// 修复模式会包装无参数的复查回调。只在本次原生准备完成后的调用链中标记目标包。
+/** @type {import("node:async_hooks").AsyncLocalStorage<string>} */
+const nativeRecheck = new (require("node:async_hooks").AsyncLocalStorage)();
 const psOptions = { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } };
 /** @param {string} path */
 const canonical = (path) => realpath(path).catch(() => null);
@@ -283,11 +286,15 @@ async function assertPackageUsersReleased(options = {}) {
   const unknown = running.filter(
     (child) => child.pid > 0 && !current.has(child.pid) && !paths.get(child.executable),
   );
-  const kernel = await kernelPaths(
-    bundle,
-    unknown.map((child) => child.pid),
-    options.repair,
-  ).catch((error) => {
+  const framework = join(bundle, "Contents/Frameworks/Squirrel.framework");
+  const shipIt =
+    nativeRecheck.getStore() === executable &&
+    (await canonical(join(framework, "Resources/ShipIt")));
+  const pids = unknown.map((child) => child.pid);
+  if (shipIt)
+    for (const child of running) if (paths.get(child.executable) === shipIt) pids.push(child.pid);
+  /** @type {Record<string, unknown>} */
+  const kernel = await kernelPaths(bundle, pids, options.repair).catch((error) => {
     console.warn("kernel process path lookup failed, treating paths as unknown", error);
     return {};
   });
@@ -342,6 +349,26 @@ async function assertPackageUsersReleased(options = {}) {
   const blockers = [];
   for (const child of running) {
     const path = paths.get(child.executable);
+    if (basename(child.executable) === "ShipIt" || (path && basename(path) === "ShipIt")) {
+      const actual = kernel[child.pid];
+      if (
+        shipIt &&
+        shipIt.startsWith(framework + "/") &&
+        shipIt.endsWith("/Resources/ShipIt") &&
+        path === shipIt &&
+        child.parent === 1 &&
+        child.uid === process.getuid?.() &&
+        typeof actual === "string" &&
+        actual.startsWith("/") &&
+        (await canonical(actual)) === shipIt
+      ) {
+        const args = ["-p", String(child.pid), "-o", "pid=,ppid=,uid=,lstart=,comm="];
+        const after = processes(await processList(args))[0];
+        if (sameProcess(after, child) && after?.executable === child.executable) continue;
+      }
+      blockers.push(child);
+      continue;
+    }
     if (current.has(child.pid) || !path?.startsWith(bundle + "/")) continue;
     const database = reporters.get(path);
     if (database && (await ownsReporter(child, database))) continue;
@@ -472,6 +499,7 @@ function acquireInstallFence(executable, version) {
   };
 }
 module.exports = {
+  nativeRecheck,
   acquireInstallFence,
   admitPackageLaunch,
   installMarker,
