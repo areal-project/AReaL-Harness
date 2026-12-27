@@ -53,13 +53,28 @@ export function journeys(cfg: Config) {
             await app.waitUntil(() => Boolean(app.storage()["l1." + name]), { timeout: 12000 });
             return JSON.parse(app.storage()["l1." + name]);
         };
+        const paintTrigger = async (id: string) => {
+            const selector = "id:" + id;
+            await app.waitUntil(() => app.count(selector) === 1 && app.enabled(selector));
+            // layout 可早于 AppKit 的窗口提交。截图等待当前帧绘制，并保留实际点击前的窗口。
+            await app.hover(selector);
+            const target = frame(id);
+            const window = id.startsWith("settings.") ? app.window("native-settings") : app;
+            await window.screenshot(cfg.out + "/" + stage + "-" + id + ".png");
+            await app.waitUntil(() => {
+                const f = app.layout(selector);
+                return (
+                    f !== null && !f.hidden && !f.clipped && app.enabled(selector) &&
+                    f.x === target.x && f.y === target.y &&
+                    f.width === target.width && f.height === target.height
+                );
+            });
+            return target;
+        };
         const openMenu = async (menu: string) => {
-            const trigger = "id:composer." + menu + "Menu";
-            await app.waitUntil(() => app.count(trigger) === 1 && app.enabled(trigger));
-            // 原生 hover 移至中点。按下也用同一位置，避免在按下时再次切换命中视图。
-            await app.hover(trigger);
-            await app.waitUntil(() => app.enabled(trigger) && !app.layout(trigger)?.clipped);
-            await app.press(trigger);
+            const id = "composer." + menu + "Menu";
+            await paintTrigger(id);
+            await app.press("id:" + id);
             await shown("composer." + menu + "Popover");
         };
         const cold =
@@ -337,9 +352,8 @@ export function journeys(cfg: Config) {
                     app.texts().includes("fixture-alt") &&
                     app.enabled("id:" + select),
             );
-            await app.window("native-settings").screenshot(cfg.out + "/J4-models.png");
             // Select 的 testID 在外层。点击下拉箭头，避开随编辑器数据刷新重建的文本。
-            const trigger = frame(select);
+            const trigger = await paintTrigger(select);
             await app.press("id:" + select, {
                 position: { x: trigger.width - 14, y: trigger.height / 2 },
             });
