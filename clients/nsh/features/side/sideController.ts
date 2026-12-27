@@ -2,7 +2,12 @@ import { tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
 import { Storage } from "nsh";
 import { isNotDispatchedError, preDispatchError } from "../../shared/hostRpcError";
-import { validateSideDesktopCommand } from "./command";
+import { resolveExecutableCreate, validateSideDesktopCommand } from "./command";
+import {
+  awaitingCreation,
+  beginSideSubmit,
+  type SideSlot,
+} from "../../../client-ts/src/side-chat-session/side-chat-session.ts";
 import type {
   OpenSessionResult,
   ShellHostAdapter,
@@ -594,6 +599,7 @@ export class SideChatController {
   private readonly pendingByLedger = new Map<string, SidePendingJournalEntry>();
   private readonly unreadableLedgers = new Set<string>();
   private readonly activeSendOps = new Map<string, { targetKey: string }>();
+  private activeCreate?: SideSlot;
 
   constructor(options: SideControllerOptions) {
     this.host = options.host;
@@ -763,6 +769,26 @@ export class SideChatController {
     return false;
   }
 
+  private get createOwner() {
+    return { projectId: this.projectId, parentThreadId: this.sourceThreadId };
+  }
+
+  // 面板重挂后只从未决账本投影创建槽，不读取可能已被修改的草稿，也不重发创建。
+  private get createSlot(): SideSlot | undefined {
+    if (this.activeCreate) return this.activeCreate;
+    const entry = this.pendingByLedger.get(SIDE_LEDGER_V2_CREATE);
+    if (!entry) return;
+    return {
+      ...this.createOwner,
+      requestId: entry.requestId,
+      createdAt: entry.createdAt,
+      slotId: "pending:" + entry.requestId,
+      ordinal: 1,
+      prompt: "",
+      status: "unknown",
+    };
+  }
+
   private withDerivedState(next: SidePaneSnapshot): SidePaneSnapshot {
     const { canSideRead, canSideSubmit } = this.getCapabilities();
     const journalBlocked = this.unreadableLedgers.size > 0;
@@ -795,14 +821,14 @@ export class SideChatController {
       }
     }
     const canSend = reason === "" && next.draft.trim().length > 0;
+    const createSlot = this.createSlot;
     const canCreateExecutable =
       next.sideExecutableV2 &&
       canSideRead &&
       canSideSubmit &&
       !journalBlocked &&
       !next.switching &&
-      !this.hasActiveSendFor(SIDE_LEDGER_V2_CREATE) &&
-      !this.pendingByLedger.has(SIDE_LEDGER_V2_CREATE);
+      !(createSlot && awaitingCreation(createSlot));
 
     return {
       ...next,
@@ -1735,7 +1761,12 @@ export class SideChatController {
           pinnedGeneration,
         ),
       );
-      if (!result?.confirmed) {
+      const creating = entry.method === "areal/side/create";
+      if (creating && this.pendingByLedger.get(ledgerKey)?.requestId !== entry.requestId) return;
+      const createOutcome = creating
+        ? resolveExecutableCreate(this.createOwner, this.createSlot, result)
+        : undefined;
+      if (!result?.confirmed || (creating && !createOutcome)) {
         if (entry.method === "areal/side/close" && entry.threadId) {
           this.owner.updateExecutableThread(entry.threadId, {
             closing: false,
@@ -1751,7 +1782,10 @@ export class SideChatController {
         return;
       }
 
-      if (result.status === "failed" || result.accepted === false) {
+      const failed = creating
+        ? createOutcome?.kind === "failed"
+        : result.status === "failed" || result.accepted === false;
+      if (failed) {
         await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
         if (entry.method === "areal/side/close" && entry.threadId) {
           this.owner.updateExecutableThread(entry.threadId, {
@@ -1818,9 +1852,10 @@ export class SideChatController {
         return;
       }
 
-      if (result.threadId) {
-        if (entry.method === "areal/side/create") {
-          this.owner.registerExecutableThread(result.threadId);
+      const childId = createOutcome?.kind === "watching" ? createOutcome.childId : result.threadId;
+      if (childId) {
+        if (createOutcome?.kind === "watching") {
+          this.owner.registerExecutableThread(childId);
         }
         await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
         await this.applyConditionalDraftClear(entry.draftTargetKey, entry.draftRevision);
@@ -1832,8 +1867,8 @@ export class SideChatController {
             recoveryPhase: "recovered",
             recoveryMessage:
               entry.method === "areal/side/create"
-                ? tr("Recovered executable side-chat ({0}) in list.", result.threadId.slice(0, 8))
-                : tr("Recovered side discussion ({0}).", result.threadId.slice(0, 8)),
+                ? tr("Recovered executable side-chat ({0}) in list.", childId.slice(0, 8))
+                : tr("Recovered side discussion ({0}).", childId.slice(0, 8)),
           });
           if (entry.method === "areal/side/start") {
             void this.refreshDiscussions();
@@ -1844,11 +1879,11 @@ export class SideChatController {
         const nextEpoch = ++this.selectionEpoch;
         this.contextEpoch++;
         const editSeqAtSwitch = this.draftEditSeq;
-        this.recordSelection({ mode: "thread", sideId: result.threadId });
+        this.recordSelection({ mode: "thread", sideId: childId });
         const nextDraft = await this.store.loadDraftEntry(
           this.projectId,
           this.sourceThreadId,
-          result.threadId,
+          childId,
         );
         if (this.disposed || nextEpoch !== this.selectionEpoch) return;
         const draftUntouched = this.draftEditSeq === editSeqAtSwitch;
@@ -1856,12 +1891,12 @@ export class SideChatController {
         this.emit({
           ...(draftUntouched ? { draft: nextDraft.text } : {}),
           recoveryPhase: "recovered",
-          recoveryMessage: tr("Recovered side discussion ({0}).", result.threadId.slice(0, 8)),
+          recoveryMessage: tr("Recovered side discussion ({0}).", childId.slice(0, 8)),
           selectionMode: "thread",
-          activeSideId: result.threadId,
+          activeSideId: childId,
           activePolicy: "unknown",
         });
-        await this.watchSideThreadForEpoch(result.threadId, nextEpoch);
+        await this.watchSideThreadForEpoch(childId, nextEpoch);
         if (!this.disposed) await this.refreshDiscussions();
       } else {
         await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
@@ -1911,15 +1946,7 @@ export class SideChatController {
       this.emit({ error: "Side chat creation requires manage and submit permissions on Host" });
       return;
     }
-    if (
-      !this.host.sideCommand ||
-      this.disposed ||
-      this.state.switching ||
-      this.hasActiveSendFor(SIDE_LEDGER_V2_CREATE) ||
-      this.pendingByLedger.has(SIDE_LEDGER_V2_CREATE)
-    ) {
-      return;
-    }
+    if (!this.host.sideCommand || this.disposed || this.state.switching) return;
     const sendEpoch = this.selectionEpoch;
     const pinnedGeneration = this.serviceGeneration;
     const genEpoch = this.generationEpoch;
@@ -1927,10 +1954,17 @@ export class SideChatController {
     const originSelection: SideSelectionState = draftTargetKey
       ? { mode: "thread", sideId: draftTargetKey }
       : { mode: "new" };
-    const requestId = crypto.randomUUID().toLowerCase();
-
-    const opId = requestId;
-    this.activeSendOps.set(opId, { targetKey: SIDE_LEDGER_V2_CREATE });
+    const current = this.createSlot;
+    const submit = beginSideSubmit(current ? [current] : [], {
+      owner: this.createOwner,
+      requestId: crypto.randomUUID().toLowerCase(),
+      now: Date.now(),
+      prompt: this.state.draft.trim(),
+    });
+    if (!submit.accepted) return;
+    const { slot } = submit.effects[0];
+    this.activeCreate = slot;
+    const { requestId } = slot;
     this.emit({ error: "" });
 
     try {
@@ -1976,7 +2010,7 @@ export class SideChatController {
         draftTargetKey,
         draftRevision: sendDraftRevision,
         originSelection,
-        createdAt: Date.now(),
+        createdAt: slot.createdAt,
       };
       try {
         await this.store.claimPending(
@@ -2013,18 +2047,20 @@ export class SideChatController {
         const result = await this.host.sideCommand<SideStartResult>(
           this.sideParams(createRequest, pinnedGeneration),
         );
-        if (!result?.threadId) {
+        if (this.pendingByLedger.get(SIDE_LEDGER_V2_CREATE)?.requestId !== requestId) return;
+        const outcome = resolveExecutableCreate(this.createOwner, slot, result);
+        if (outcome?.kind !== "watching") {
           if (!this.disposed && sendEpoch === this.selectionEpoch) {
             this.emit({
               recoveryPhase: "unconfirmed",
               recoveryMessage:
-                "Executable side-chat create lacked thread identity; check recovery without resending.",
+                "Executable side-chat create unconfirmed; original requestId preserved.",
             });
           }
           return;
         }
         // 先无条件落到跨面板 owner 并清理 v2:create 账本（即使面板已卸载也绝不丢 V2 句柄）！
-        this.owner.registerExecutableThread(result.threadId);
+        this.owner.registerExecutableThread(outcome.childId);
         await this.clearLedgerAfterSettle(SIDE_LEDGER_V2_CREATE, requestId);
         if (text) await this.applyConditionalDraftClear(draftTargetKey, sendDraftRevision);
 
@@ -2034,11 +2070,11 @@ export class SideChatController {
         const nextEpoch = ++this.selectionEpoch;
         this.contextEpoch++;
         const editSeqAtSwitch = this.draftEditSeq;
-        this.recordSelection({ mode: "thread", sideId: result.threadId });
+        this.recordSelection({ mode: "thread", sideId: outcome.childId });
         const nextDraft = await this.store.loadDraftEntry(
           this.projectId,
           this.sourceThreadId,
-          result.threadId,
+          outcome.childId,
         );
         if (this.disposed || nextEpoch !== this.selectionEpoch) return;
         const draftUntouched = this.draftEditSeq === editSeqAtSwitch;
@@ -2046,10 +2082,10 @@ export class SideChatController {
         this.emit({
           ...(draftUntouched ? { draft: nextDraft.text } : {}),
           selectionMode: "thread",
-          activeSideId: result.threadId,
+          activeSideId: outcome.childId,
           activePolicy: "unknown",
         });
-        await this.watchSideThreadForEpoch(result.threadId, nextEpoch);
+        await this.watchSideThreadForEpoch(outcome.childId, nextEpoch);
       } catch (error) {
         if (isNotDispatchedError(error)) {
           await this.clearLedgerAfterSettle(SIDE_LEDGER_V2_CREATE, requestId);
@@ -2072,7 +2108,7 @@ export class SideChatController {
         }
       }
     } finally {
-      this.activeSendOps.delete(opId);
+      this.activeCreate = undefined;
       if (!this.disposed) this.emit();
     }
   }

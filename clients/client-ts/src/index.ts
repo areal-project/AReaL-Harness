@@ -6,3 +6,4 @@ export type ClientTsLayer = typeof CLIENT_TS_LAYER;
 
 export * from "./command-identity/index.ts";
 export * from "./host-errors/index.ts";
+export * from "./side-chat-session/side-chat-session.ts";

@@ -1,5 +1,3 @@
-import assert from "node:assert/strict";
-import test from "node:test";
 import {
   awaitingCreation,
   beginSideSubmit,
@@ -12,6 +10,39 @@ import {
   settleSideSlot,
   type SideState,
 } from "./side-chat-session.ts";
+
+function test(name: string, run: () => void) {
+  try {
+    run();
+  } catch (cause) {
+    throw new Error(name, { cause });
+  }
+  console.log("passed", name);
+}
+
+function equal(actual: unknown, expected: unknown) {
+  if (!Object.is(actual, expected)) throw Error(`expected ${String(expected)}, got ${String(actual)}`);
+}
+
+// 用例中的数据只有原始值、普通记录和数组。保留引用比较，并区分缺失键和显式 undefined。
+function deepEqual(actual: unknown, expected: unknown) {
+  if (!actual || !expected || typeof actual !== "object" || typeof expected !== "object")
+    return equal(actual, expected);
+  equal(Object.getPrototypeOf(actual), Object.getPrototypeOf(expected));
+  equal(Reflect.ownKeys(actual).length, Reflect.ownKeys(expected).length);
+  for (const key of Reflect.ownKeys(expected)) {
+    equal(Object.hasOwn(actual, key), true);
+    deepEqual(Reflect.get(actual, key), Reflect.get(expected, key));
+  }
+}
+
+function ok(value: unknown): asserts value {
+  if (!value) throw Error("expected truthy value");
+}
+
+const assert: { equal: typeof equal; deepEqual: typeof deepEqual; ok: typeof ok } = {
+  equal, deepEqual, ok,
+};
 
 const owner = { projectId: "project", parentThreadId: "parent" };
 const input = {
