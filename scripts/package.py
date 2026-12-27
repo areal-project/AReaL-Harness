@@ -4,6 +4,7 @@
 import argparse
 import base64
 import hashlib
+import ipaddress
 import json
 import mmap
 import os
@@ -20,6 +21,9 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _ZERO64 = "0" * 64
 _SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 _PIN_RE = re.compile(r"^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[0-9a-f]{64}$")
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_BRACKET_NETLOC_RE = re.compile(r"^\[([^\[\]]+)\](?::([0-9]+))?$")
+_IPV4_LAST_LABEL_RE = re.compile(r"^(?:[0-9]+|0x[0-9a-f]+)$")
 _CORE_RUNTIME_EXTENSIONS = (".py", ".js", ".md", ".txt", ".json", ".sql")
 _EXACT_SOURCE_INPUTS = frozenset(
     {
@@ -202,17 +206,60 @@ def _validate_pin(pin) -> str:
 def _https_url(url, name: str) -> str:
     # 报错仅输出字段名，严禁回显可能含票据或凭据的原始 URL。
     bad = ValueError(f"{name} must be a direct HTTPS URL")
-    if not isinstance(url, str) or not url or any(c in "?#\\" or c.isspace() for c in url):
+    if (
+        not isinstance(url, str)
+        or not url
+        or any(c in "?#\\" or c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url)
+    ):
         raise bad
-    u = urlsplit(url)
     try:
-        p = u.port
+        u = urlsplit(url)
+        scheme = u.scheme
+        netloc = u.netloc
+        host = u.hostname
+        port = u.port
+        username = u.username
+        password = u.password
+        if (
+            scheme != "https"
+            or not netloc
+            or not host
+            or username is not None
+            or password is not None
+            or "@" in netloc
+            or netloc.endswith(":")
+            or (port is not None and not 1 <= port <= 65535)
+        ):
+            raise bad
+        if "[" in netloc or "]" in netloc:
+            m = _BRACKET_NETLOC_RE.fullmatch(netloc)
+            if not m or "%" in m.group(1):
+                raise bad
+            ipaddress.IPv6Address(m.group(1))
+        else:
+            if ":" in netloc:
+                if netloc.count(":") != 1:
+                    raise bad
+                raw_host, raw_port = netloc.split(":", 1)
+                if not raw_port.isascii() or not raw_port.isdigit():
+                    raise bad
+            else:
+                raw_host = netloc
+            if (
+                not raw_host
+                or not raw_host.isascii()
+                or not host.isascii()
+                or len(host) > 253
+                or any(c.isspace() or ord(c) < 0x20 or ord(c) >= 0x7F for c in raw_host)
+            ):
+                raise bad
+            labels = host.split(".")
+            if any(not _HOST_LABEL_RE.fullmatch(label) for label in labels):
+                raise bad
+            if _IPV4_LAST_LABEL_RE.fullmatch(labels[-1]):
+                ipaddress.IPv4Address(host)
     except ValueError:
         raise bad from None
-    if u.scheme != "https" or not u.hostname or "@" in u.netloc or u.netloc.endswith(":"):
-        raise bad
-    if p is not None and not 1 <= p <= 65535:
-        raise bad
     return url
 
 

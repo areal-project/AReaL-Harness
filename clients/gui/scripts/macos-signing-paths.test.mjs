@@ -408,10 +408,68 @@ Module.registerHooks({ load(url, context, next) {
     );
     const helper = join(root, "AReaL Browser Runtime.app");
     await mkdir(join(helper, "Contents/Resources/areal-browser"), { recursive: true });
+    const { createHash } = await import("node:crypto");
+    const runtimeDir = join(root, "formal-runtime");
+    await mkdir(runtimeDir, { recursive: true });
+    const formalDmg = "formal-runtime-dmg";
+    const formalArchiveHash = createHash("sha256").update(formalDmg).digest("hex");
+    const formalDescRaw = JSON.stringify({
+      schemaVersion: 1,
+      archive: { sha256: formalArchiveHash },
+    });
+    const formalDescHash = createHash("sha256").update(formalDescRaw).digest("hex");
+    await writeFile(join(runtimeDir, "areal-browser-runtime-v1.json"), formalDescRaw);
+    await writeFile(join(runtimeDir, "AReaL-Browser-Runtime-macos-arm64.dmg"), formalDmg);
+    const cleanRuntimeEnv = { ...process.env };
+    for (const k of ["DIR", "PIN", "MIRROR", "DESCRIPTOR_URL", "ARCHIVE_URL"]) {
+      delete cleanRuntimeEnv[`AREAL_BROWSER_RUNTIME_${k}`];
+    }
     for (const mode of ["local-app", "local", "formal", "runtime"]) {
       const runtime = mode === "runtime";
       const local = mode !== "formal" && !runtime;
       const appOnly = mode === "local-app";
+      if (mode === "formal") {
+        // 正式 notarized external 必须拒绝缺失 browserRuntime 契约的 desktop-build.json。
+        const badFormalOut = join(root, "formal-missing-contract");
+        const badFormal = spawnSync(
+          process.execPath,
+          [
+            "--require",
+            preload,
+            new URL("./notarize-macos.mjs", import.meta.url).pathname,
+            "--app",
+            app,
+            "--output",
+            badFormalOut,
+            "--identity",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "--skip-tests",
+            "--keychain-profile",
+            "fixture",
+          ],
+          {
+            encoding: "utf8",
+            env: {
+              ...cleanRuntimeEnv,
+              RUNTIME_MODE: "",
+              MODE_CALLS: join(root, "formal-missing-calls"),
+              LOCAL_MODE: "0",
+            },
+          },
+        );
+        assert.notEqual(badFormal.status, 0);
+        assert.match(badFormal.stderr, /browserRuntime contract/i);
+        await writeFile(
+          join(app, "Contents/Resources/desktop-build.json"),
+          JSON.stringify({
+            browserRuntimeMode: "external",
+            browserRuntime: {
+              descriptorSha256: formalDescHash,
+              archive: { sha256: formalArchiveHash },
+            },
+          }),
+        );
+      }
       const output = join(root, mode);
       const calls = join(root, `${mode}-calls`);
       const result = spawnSync(
@@ -436,7 +494,8 @@ Module.registerHooks({ load(url, context, next) {
         {
           encoding: "utf8",
           env: {
-            ...process.env,
+            ...cleanRuntimeEnv,
+            ...(mode === "formal" ? { AREAL_BROWSER_RUNTIME_DIR: runtimeDir } : {}),
             RUNTIME_MODE: runtime ? "1" : "",
             MODE_CALLS: calls,
             LOCAL_MODE: local ? "1" : "0",
@@ -669,11 +728,57 @@ test("idempotent stapler and startup preflight enforce fast-fail invariants", as
     /desktop-build\.json/,
   );
   await pf({ ...base, env: {}, desktopBuild: { browserRuntimeMode: "bundled" } });
+  await pf({ ...base, env: {}, desktopBuild: { browserRuntimeMode: "external" } });
+  await pf({
+    ...base,
+    signing: "notarized",
+    profile: "p",
+    env: {},
+    desktopBuild: { browserRuntimeMode: "bundled" },
+  });
+  const corruptDir = await mkdtemp(join(tmpdir(), "areal-preflight-corrupt-"));
+  t.after(() => rm(corruptDir, { recursive: true, force: true }));
   const [dN, aN, dmg] = [
     "areal-browser-runtime-v1.json",
     "AReaL-Browser-Runtime-macos-arm64.dmg",
     "fake-dmg",
   ];
+  await writeFile(join(corruptDir, dN), "{}");
+  await writeFile(join(corruptDir, aN), "corrupt-dmg");
+  // P1-4: notarized external 模式严禁跳过缺失/空 browserRuntime 契约或损坏 DMG 校验。
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: {},
+      desktopBuild: { browserRuntimeMode: "external" },
+    }),
+    /browserRuntime contract/i,
+  );
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: { AREAL_BROWSER_RUNTIME_DIR: corruptDir },
+      desktopBuild: { browserRuntimeMode: "external", browserRuntime: {} },
+    }),
+    /browserRuntime contract/i,
+  );
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: { AREAL_BROWSER_RUNTIME_DIR: corruptDir },
+      desktopBuild: {
+        browserRuntimeMode: "external",
+        browserRuntime: { descriptorSha256: "0".repeat(64), archive: { sha256: "0".repeat(64) } },
+      },
+    }),
+    /browserRuntime contract/i,
+  );
   const aH = createHash("sha256").update(dmg).digest("hex");
   const dRaw = JSON.stringify({ schemaVersion: 1, archive: { sha256: aH } });
   const dH = createHash("sha256").update(dRaw).digest("hex");
@@ -682,6 +787,20 @@ test("idempotent stapler and startup preflight enforce fast-fail invariants", as
     browserRuntimeMode: "external",
     browserRuntime: { descriptorSha256: dH, archive: { sha256: aH } },
   };
+  await rej(
+    pf({
+      ...base,
+      signing: "notarized",
+      profile: "p",
+      env: { AREAL_BROWSER_RUNTIME_PIN: pfx + dH },
+      desktopBuild: { browserRuntimeMode: "external" },
+    }),
+    /browserRuntime contract/i,
+  );
+  await rej(
+    pf({ ...base, signing: "notarized", profile: "p", env: {}, desktopBuild: db }),
+    /AREAL_BROWSER_RUNTIME_DIR/,
+  );
   const P = "AREAL_BROWSER_RUNTIME_";
   const env = {
     [P + "DIR"]: root,

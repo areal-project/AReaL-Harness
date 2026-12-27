@@ -72,6 +72,7 @@ test("runtime downloads use one mirror or two complete, direct HTTPS URLs", asyn
   for (const patch of [
     { schemaVersion: true },
     { descriptorUrl: "https://example.org:invalid/desc" },
+    { descriptorUrl: "https://999.999.999.999/d" },
     { archiveUrl: "https://example.org:99999/arch" },
     { archiveSha256: z },
     { pin: c.pin.replace("AlE=:", "AlF=:") },
@@ -92,6 +93,7 @@ test("runtime downloads use one mirror or two complete, direct HTTPS URLs", asyn
       "invalid",
       "http://example.org/file",
       "https://user@example.org/file",
+      "https://999.999.999.999/d",
       mirror + "?q",
       mirror + "#",
       mirror + "?",

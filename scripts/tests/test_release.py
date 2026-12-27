@@ -127,16 +127,67 @@ class ReleaseTests(unittest.TestCase):
         for fl in ("--browser-runtime-pin", "--browser-runtime-env"):
             self.assertNotEqual(cli(fl, **{P + "DIR": "/no"}).returncode, 0)
             self.assertIn(c["pin"], cli(fl).stdout)
-        leak = cli(
-            "--browser-runtime-env", **{P + "MIRROR": "https://bad.example/m?ticket=FAKE_SECRET"}
+            for key, bad_url in (
+                (P + "MIRROR", "https://bad.example/m?ticket=FAKE_SECRET"),
+                (P + "MIRROR", "https://user:FAKE_SECRET@exa\uff0fmple.org/d"),
+                (P + "MIRROR", "https://[bad/d"),
+                (P + "MIRROR", "https://user:FAKE_SECRET@[bad/d"),
+                (P + "DESCRIPTOR_URL", "https://user:FAKE_SECRET@exa\uff0fmple.org/d"),
+                (P + "DESCRIPTOR_URL", "https://[bad/d"),
+            ):
+                extra = {P + "ARCHIVE_URL": "https://example.org/a"} if key.endswith("URL") else {}
+                leak = cli(fl, **{key: bad_url, **extra})
+                self.assertNotEqual(leak.returncode, 0, (fl, key, bad_url))
+                self.assertNotIn("FAKE_SECRET", leak.stdout)
+                self.assertNotIn("FAKE_SECRET", leak.stderr)
+                self.assertNotIn("[bad", leak.stdout)
+                self.assertNotIn("[bad", leak.stderr)
+                self.assertIn(key, leak.stderr)
+        for bad_host_url in (
+            "https://999.999.999.999/d",
+            "https://1.2.3.999/d",
+            "https://12345/d",
+            "https://127.1/d",
+            "https://foo.123/d",
+            "https://[127.0.0.1]/d",
+            "https://[not-ipv6]/d",
+            "https://[::1%25eth0]/d",
+            "https://.example.org/d",
+            "https://example..org/d",
+            "https://example-.org/d",
+            "https://-example.org/d",
+            "https://ex_ample.org/d",
+            "https://ex\u00e4mple.org/d",
+            "https://example.org\x07/d",
+        ):
+            with self.assertRaises(ValueError, msg=bad_host_url):
+                R(
+                    root=ROOT,
+                    env={
+                        P + "DESCRIPTOR_URL": bad_host_url,
+                        P + "ARCHIVE_URL": "https://example.org/a",
+                    },
+                )
+        bad_cli = cli(
+            "--browser-runtime-env",
+            **{
+                P + "DESCRIPTOR_URL": "https://999.999.999.999/d",
+                P + "ARCHIVE_URL": "https://example.org/a",
+            },
         )
-        self.assertNotEqual(leak.returncode, 0)
-        self.assertNotIn("FAKE_SECRET", leak.stdout + leak.stderr)
+        self.assertNotEqual(bad_cli.returncode, 0)
+        for ok_url in (
+            "https://127.0.0.1/d",
+            "https://[2001:db8::1]:443/d",
+            "https://a-1.example.org/d",
+        ):
+            self.assertEqual(R(root=ROOT, env={P + "MIRROR": ok_url})[P + "MIRROR"], ok_url)
         bf, z = self.root / "bad.json", "0" * 64
         zp = f"MCowBQYDK2VwAyEA{'A' * 43}=:{z}"
         for p in (
             {"schemaVersion": True},
             {"descriptorUrl": "https://example.org:invalid/desc"},
+            {"descriptorUrl": "https://999.999.999.999/d"},
             {"archiveUrl": "https://example.org:99999/arch"},
             {"archiveSha256": z},
             {"pin": c["pin"].replace("AlE=:", "AlF=:")},

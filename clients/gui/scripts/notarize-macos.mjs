@@ -199,13 +199,23 @@ export async function runStartupPreflight(opts = {}) {
       timeout: ms,
     });
   }
+  const hex64 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v) && !/^0+$/.test(v);
   const [dir, pin, m, dUrl, aUrl] = "DIR PIN MIRROR DESCRIPTOR_URL ARCHIVE_URL"
     .split(" ")
     .map((k) => env[`AREAL_BROWSER_RUNTIME_${k}`]);
-  const need = Boolean(dir || (db?.browserRuntimeMode === "external" && db?.browserRuntime));
+  const formalExternal = signing === "notarized" && db?.browserRuntimeMode === "external";
+  const need = Boolean(
+    formalExternal || dir || (db?.browserRuntimeMode === "external" && db?.browserRuntime),
+  );
   if (need || pin || m || dUrl || aUrl) {
     let expD = db?.browserRuntime?.descriptorSha256;
     const expA = db?.browserRuntime?.archive?.sha256;
+    if (formalExternal) {
+      assert.ok(
+        hex64(expD) && hex64(expA),
+        "Notarized external build requires complete browserRuntime contract",
+      );
+    }
     if (pin) {
       assert.match(pin, /^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=:[0-9a-f]{64}$/, "Invalid pin");
       const [k, dg] = pin.split(":");
@@ -221,9 +231,16 @@ export async function runStartupPreflight(opts = {}) {
       assert.ok(existsSync(dp), `Missing runtime descriptor: ${descriptorName}`);
       assert.ok(existsSync(ap), `Missing runtime archive: ${runtimeArchive}`);
       const [dH, aH, pA] = [hash(dp), hash(ap), readJSON(dp)?.archive?.sha256];
-      if (expD) assert.equal(dH, expD, "Descriptor mismatch");
-      if (expA) assert.equal(aH, expA, "Archive mismatch");
-      if (pA) assert.equal(expA ? pA : aH, expA ?? pA, "Archive mismatch");
+      assert.ok(hex64(pA), `Invalid runtime descriptor archive digest: ${descriptorName}`);
+      assert.equal(aH, pA, "Archive mismatch");
+      if (formalExternal || expD !== undefined) {
+        assert.ok(hex64(expD), "Invalid expected descriptor sha256");
+        assert.equal(dH, expD, "Descriptor mismatch");
+      }
+      if (formalExternal || expA !== undefined) {
+        assert.ok(hex64(expA), "Invalid expected archive sha256");
+        assert.equal(aH, expA, "Archive mismatch");
+      }
       if (existsSync(sp)) {
         const re = /^([0-9a-f]{64})\s+\*?(.+)$/gm;
         const sums = new Map(
