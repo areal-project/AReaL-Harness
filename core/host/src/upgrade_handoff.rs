@@ -67,12 +67,22 @@ impl Target {
         )
     }
 }
+// 只有 exec 后才能以本进程的编译版本验证旧代提供的目标能力。
+fn successor_reader(reader: u64) -> Result<u64> {
+    let compiled = u64::from(areal_engine::state_version());
+    ensure!(reader == compiled, "successor stateVersion mismatch");
+    Ok(compiled)
+}
+
 impl Transition {
     pub(super) fn prepare(host: &Host, id: &str, target: &Target, managed: bool) -> Result<Self> {
         host.hold_exit()?;
         let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
         storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
-        target.verify()?;
+        let offline = target
+            .reader_version()
+            .and_then(|v| host.check_stores(v, true))
+            .map_err(store_error)?;
         let (channel, digest) = target.selection();
         let permitted_successor_digest = storage::file_digest(&target.executable())?;
         let selection_revision = target
@@ -82,6 +92,7 @@ impl Transition {
                 crate::staged_runtime::commit_upgrade(&host.home, channel, &target.version, digest)
             })
             .transpose()?;
+        host.stop_admission.fences.borrow_mut().extend(offline);
         Ok(Self {
             original_request_id: id.into(),
             home_id: home_id(&host.home)?,
@@ -103,7 +114,7 @@ impl Transition {
         executable: &Path,
         version: &str,
         managed: bool,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         ensure!(
             self.pid == std::process::id()
                 && self.managed == managed
@@ -126,7 +137,7 @@ impl Transition {
                 revision,
             )?;
         }
-        target.verify()
+        target.reader_version()
     }
     pub(super) fn exec(&self, home: &Path, target: &Target, lock: &File) -> Result<()> {
         self.check(
@@ -154,13 +165,14 @@ impl Transition {
         target: &Target,
         exe: &Path,
     ) -> Result<()> {
-        self.check(
+        let reader = self.check(
             &host.home,
             target,
             exe,
             &host.identity.executable_version,
             host.stop_admission.managed,
         )?;
+        let reader = successor_reader(reader)?;
         let current = host
             .read_operation(&self.original_request_id)?
             .context("missing original apply")?;
@@ -181,6 +193,12 @@ impl Transition {
                     == Some(&self.permitted_successor_digest),
             "stale upgrade transition"
         );
+        // exec 只继承 Host 锁。重新取得项目锁，持有至完成回执落盘。
+        let _projects = host
+            .inventory()?
+            .context("missing inventory")?
+            .hold_all(&host.home)?;
+        let _offline = host.check_stores(reader, true)?;
         // 原操作的同一次原子替换同时撤销 nonce、提交新代和回执，崩溃后不靠版本补认。
         op.evidence
             .as_object_mut()
@@ -284,13 +302,14 @@ pub(in crate::server) fn inherit(home: &Path, managed: bool) -> Result<Option<(F
             && op.receipt["targetVersion"] == target.version,
         "invalid upgrade transition"
     );
-    transition.check(
+    let reader = transition.check(
         home,
         &target,
         &std::env::current_exe()?.canonicalize()?,
         env!("CARGO_PKG_VERSION"),
         managed,
     )?;
+    successor_reader(reader)?;
     let stop_id = op.receipt["stopRequestId"]
         .as_str()
         .context("missing stop")?;
@@ -350,6 +369,15 @@ mod tests {
             if case == "crash" {
                 std::process::exit(0)
             }
+            if case == "managed-inflated" {
+                assert!(
+                    inherit(&home, managed)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("stateVersion")
+                );
+                return Ok(());
+            }
             if matches!(case.as_str(), "nonce" | "rollback" | "revoked" | "missing") {
                 assert!(inherit(&home, false).is_err());
                 return Ok(());
@@ -380,6 +408,22 @@ mod tests {
                 "acceptedPending"
             );
             assert!(areal_local_service::inventory::load(&home)?.latched());
+            // exec 后旧代项目锁已经释放，后继必须在原回执提交前重新验证。
+            host.slots.borrow_mut().clear();
+            let state = home.join("instances/offline/state");
+            fs::create_dir_all(&state)?;
+            fs::write(state.join("owner.lock"), [])?;
+            let session = state.join("late.json");
+            let version = areal_engine::state_version();
+            storage::write(&session, &json!({"version":version+1}))?;
+            let err = host.settle_update_start(Some(&transition)).unwrap_err();
+            assert!(err.to_string().contains("project session version"), "{err}");
+            assert_eq!(
+                host.receipt("apply")?.unwrap().receipt["state"],
+                "acceptedPending"
+            );
+            assert!(areal_local_service::inventory::load(&home)?.latched());
+            storage::write(&session, &json!({"version":version}))?;
             host.settle_update_start(Some(&transition))?;
             assert!(!areal_local_service::inventory::load(&home)?.latched());
             assert!(transition.consume(&host, &mut op, &target, &exe).is_err());
@@ -435,6 +479,27 @@ mod tests {
                 apply_request_id: Some("apply".into()),
             },
         )?;
+        if case == "committed" {
+            let selector = home.join("runtime-selector.json");
+            let before = fs::read(&selector).ok();
+            let state = home.join("projects/inactive/state");
+            fs::create_dir_all(&state)?;
+            let session = state.join("late.json");
+            let version = areal_engine::state_version();
+            storage::write(&session, &json!({"version":version}))?;
+            let err = Transition::prepare(&host, "apply", &target, managed).unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "storageMissing"
+            );
+            assert_eq!(fs::read(&selector).ok(), before);
+            fs::write(state.join("owner.lock"), [])?;
+            storage::write(&session, &json!({"version":version+1}))?;
+            let err = Transition::prepare(&host, "apply", &target, managed).unwrap_err();
+            assert!(err.to_string().contains("project session version"), "{err}");
+            assert_eq!(fs::read(&selector).ok(), before);
+            storage::write(&session, &json!({"version":version-1}))?;
+        }
         let transition = Transition::prepare(&host, "apply", &target, managed)?;
         if case == "committed" {
             std::process::exit(0)
@@ -442,6 +507,29 @@ mod tests {
         let mut op = host.receipt("apply")?.unwrap();
         op.evidence["upgradeTransition"] = json!(transition);
         host.write_operation("apply", &op)?;
+        if case == "managed-inflated" {
+            // 模拟旧代已准入的安装包，分别验证后继的回执提交与描述符继承。
+            host.stop_admission.fences.borrow_mut().clear();
+            host.stop_admission.managed = managed;
+            host.identity.generation = Uuid::new_v4().to_string();
+            host.identity.executable_version = target.version.clone();
+            host.identity.executable_digest = Some(transition.permitted_successor_digest.clone());
+            let state = home.join("state");
+            fs::create_dir(&state)?;
+            fs::write(state.join("owner.lock"), [])?;
+            storage::write(
+                &state.join("new.json"),
+                &json!({"version":areal_engine::state_version()+1}),
+            )?;
+            let err = transition
+                .consume(&host, &mut op, &target, &target.executable())
+                .unwrap_err();
+            assert!(err.to_string().contains("stateVersion"), "{err}");
+            assert_eq!(
+                host.receipt("apply")?.unwrap().receipt["state"],
+                "acceptedPending"
+            );
+        }
         if case == "error" {
             assert!(
                 exec_inheriting(
@@ -480,6 +568,8 @@ mod tests {
         let mut manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
         let version = env!("CARGO_PKG_VERSION");
         manifest["productVersion"] = json!(format!("areal {version}"));
+        manifest["stateVersion"] =
+            json!(areal_engine::state_version() + if case == "managed-inflated" { 2 } else { 0 });
         manifest["files"]["bin/areal"] = json!(storage::file_digest(&entry)?);
         storage::write(&path, &manifest)?;
         storage::write(
@@ -499,6 +589,12 @@ mod tests {
         ensure!(child.wait()?.success(), "managed peer failed: {case}");
         assert_eq!(storage::read::<u32>(&base.join("after-exec"))?, child.id());
         Ok(())
+    }
+
+    #[test]
+    fn successor_rejects_inflated_reader() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        managed_peer(&tmp.path().canonicalize()?, "managed-inflated")
     }
 
     #[test]

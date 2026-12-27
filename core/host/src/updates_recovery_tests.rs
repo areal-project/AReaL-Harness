@@ -432,6 +432,10 @@ fn installed_target(root: &Path) -> Result<PathBuf> {
         &entry,
         r#"#!/bin/sh
 if [ "$1" = "--version" ]; then echo 'areal 9.0.0'; exit 0; fi
+if [ "$1" = "build-info" ]; then
+  echo '{"stateVersion":41,"apiVersion":"areal.core.v1","sourceRevision":"abc","inputHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","workingTree":"false"}'
+  exit 0
+fi
 [ "$1 $2" = "host run" ] || exit 2
 umask 077
 echo $$ > "$AREAL_HARNESS_HOME/after-exec"
@@ -613,5 +617,146 @@ async fn busy_vault_apply(strategy: StopStrategy, during_activity: bool) -> Resu
         })
         .await?;
     assert!(super::super::completed_stop(&stop), "{stop}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> {
+    use std::fs;
+    for case in [
+        "busy",
+        "lockless",
+        "oversize",
+        "inactive",
+        "registered",
+        "disk-registration",
+        "during-activity",
+        "missing",
+        "unverified",
+        "equal",
+        "above",
+    ] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let mut host = schedules::tests::fixture(&root);
+        host.bin = installed_target(&root)?;
+        host.identity.executable_version = env!("CARGO_PKG_VERSION").into();
+        storage::open_private(&host.home.join("host.lock"), true)?;
+        super::super::lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
+        let entry = root.join("bin/areal").canonicalize()?;
+        let manifest = entry.ancestors().nth(2).unwrap().join("manifest.json");
+        let mut m: Value = storage::read(&manifest)?;
+        if case == "missing" {
+            m.as_object_mut().unwrap().remove("stateVersion");
+        } else if case != "equal" {
+            let version = if case == "unverified" { 99 } else { 41 };
+            m["manifestVersion"] = json!(2);
+            m["stateVersion"] = json!(version);
+            m["apiVersion"] = json!("areal.core.v1");
+            m["workingTree"] = json!(false);
+            m["sourceRevision"] = json!("abc");
+            m["coreBuild"] = json!({"stateVersion":version,"apiVersion":"areal.core.v1",
+                "inputHash":"a".repeat(64),"sourceRevision":"abc","workingTree":"false"});
+        }
+        storage::write(&manifest, &m)?;
+        let request = |action, strategy| Request {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            action,
+            target_version: "9.0.0".into(),
+            strategy,
+        };
+        host.update(request(Action::Prepare, None)).await?;
+        let inactive = host.home.join("projects/unloaded/state");
+        fs::create_dir_all(&inactive)?;
+        let owner = inactive.join("owner.lock");
+        let writer = (case != "lockless")
+            .then(|| fs::File::create(&owner))
+            .transpose()?;
+        if case == "busy" {
+            fs2::FileExt::try_lock_exclusive(writer.as_ref().unwrap())?;
+        }
+        if case == "oversize" {
+            fs::File::create(inactive.join("oversize.json"))?.set_len(65 << 20)?;
+        }
+        fs::write(inactive.join("bad.json"), b"{")?;
+        fs::write(inactive.join(".tmp-sentinel"), b"untouched")?;
+        fs::write(
+            inactive.join("healthy.json"),
+            br#"{"version":17,"thread":{"version":99}}"#,
+        )?;
+        let data = if case == "disk-registration" {
+            let mut registration = host.registrations().remove(0);
+            registration.project_id = "offline".into();
+            registration.data_dir = root.join("custom");
+            storage::private_dir(&registration.data_dir)?;
+            fs::write(registration.data_dir.join("owner.lock"), [])?;
+            storage::private_dir(&host.home.join("host/projects"))?;
+            storage::write(&host.home.join("host/projects/offline.json"), &registration)?;
+            registration.data_dir
+        } else if case == "registered" {
+            host.home.join("data")
+        } else {
+            inactive.clone()
+        };
+        let version = match case {
+            "equal" => 41,
+            "inactive" | "registered" | "disk-registration" | "unverified" => 42,
+            _ => 40,
+        };
+        let record = data.join("thread.json");
+        fs::write(&record, format!(r#"{{"thread":null,"version":{version}}}"#))?;
+        let paths = [
+            record,
+            inactive.join(".tmp-sentinel"),
+            inactive.join("bad.json"),
+            inactive.join("healthy.json"),
+            manifest,
+            host.home.join("host/update.json"),
+        ];
+        let snapshot = || paths.each_ref().map(|p| fs::read(p).unwrap());
+        let before = snapshot();
+        if case == "during-activity" {
+            let gate = host.gate("project")?.write_owned().await;
+            let apply = request(Action::Apply, Some(StopStrategy::IfIdle));
+            let id = apply.request_id.clone();
+            let update = host.update(apply);
+            tokio::pin!(update);
+            assert!(futures_util::poll!(&mut update).is_pending());
+            assert_eq!(
+                host.receipt(&id)?.unwrap().evidence["stopDispatch"],
+                "notStarted"
+            );
+            fs::write(&paths[0], br#"{"version":42}"#)?;
+            drop(gate);
+            assert!(update.await.unwrap_err().to_string().contains("42"));
+            assert_eq!(host.receipt(&id)?.unwrap().receipt["state"], "blocked");
+            assert!(host.stop.borrow().is_none());
+            assert_eq!(snapshot()[1..], before[1..]);
+            continue;
+        }
+        let apply = request(Action::Apply, Some(StopStrategy::Cancel));
+        let id = apply.request_id.clone();
+        let result = host.update(apply).await;
+        if matches!(case, "equal" | "above") {
+            assert_eq!(result?["state"], "acceptedPending", "{case}");
+        } else {
+            let err = result.expect_err(case);
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                match case {
+                    "busy" => "storageBusy",
+                    "lockless" => "storageMissing",
+                    _ => "invalidUpdateTarget",
+                },
+                "{case}"
+            );
+            assert_eq!(owner.exists(), case != "lockless");
+            assert!(host.receipt(&id)?.is_none() && host.stop.borrow().is_none());
+            assert!(!host.home.join("host/stop.json").exists());
+            assert_eq!(snapshot(), before);
+            assert!(!inactive.join("blobs").exists());
+        }
+    }
     Ok(())
 }

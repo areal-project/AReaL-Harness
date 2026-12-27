@@ -23,7 +23,10 @@ pub(super) fn fixture(root: &Path) -> PathBuf {
         fs::write(&p, data).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
     };
-    let mut core = json!({"apiVersion":"areal.core.v1","files":{}});
+    let mut core = json!({"manifestVersion":2,"apiVersion":"areal.core.v1","files":{},
+        "stateVersion":areal_engine::state_version(),"coreBuild":{"stateVersion":areal_engine::state_version(),"apiVersion":"areal.core.v1",
+        "inputHash":"a".repeat(64),"sourceRevision":"abc","workingTree":"false"},
+        "sourceRevision":"abc","workingTree":false});
     for name in [
         "areal",
         "areal-runtime",
