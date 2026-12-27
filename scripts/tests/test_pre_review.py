@@ -18,7 +18,9 @@ SPEC.loader.exec_module(pre_review)
 class PreReviewRoutingTests(unittest.TestCase):
     def setUp(self):
         # 路由夹具会替换 subprocess.run，不在模拟进程中探测本机编译缓存。
-        self.enterContext(patch.dict(os.environ, {"RUSTC_WRAPPER": ""}))
+        clean = {k: v for k, v in os.environ.items() if k != "AREAL_NSH_FULL_VISUAL"}
+        clean["RUSTC_WRAPPER"] = ""
+        self.enterContext(patch.dict(os.environ, clean, clear=True))
 
     def test_review_delegates_clean_push_and_dirty_contracts_without_scoped_receipts(self):
         for status, phase in (([], "push"), ([" M source"], "contracts")):
@@ -325,6 +327,24 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertEqual(len(audit_calls), 1)
         self.assertIsNotNone(audit_calls[0])
         self.assertEqual(audit_calls[0]["AREAL_DESIGN_BASE"], expected_base)
+
+    def test_nsh_external_visual_inputs_and_empty_or_unavailable_scope(self):
+        full = [["bash", "clients/nsh/scripts/smoke.sh"]]
+        ext = (
+            "design/tokens/focus.css clients/gui/packages/ui-tokens/scripts/nsh-export.mts "
+            "clients/gui/scripts/sync-nsh-tokens.mjs"
+        ).split()
+        for p in ext:
+            steps = pre_review.build_steps(ROOT, [p], base="HEAD")
+            self.assertEqual([s["cmd"] for s in steps if s["id"] == "nsh-smoke"], full, p)
+        self.assertTrue(pre_review.needs_nsh_visual([]))
+        with patch.dict(os.environ, {"AREAL_NSH_FULL_VISUAL": "1"}):
+            steps = pre_review.build_steps(ROOT, [])
+            self.assertEqual([s["cmd"] for s in steps if s["id"] == "nsh-smoke"], full)
+        self.assertEqual(pre_review.main(["--plan", "--files"]), 2)
+        with patch.object(pre_review, "detect_default_base", return_value=None):
+            self.assertEqual(pre_review.main(["--plan"]), 2)
+        self.assertEqual(pre_review.main(["--plan", "--base", "refs/heads/nonexistent-nsh"]), 2)
 
 
 if __name__ == "__main__":

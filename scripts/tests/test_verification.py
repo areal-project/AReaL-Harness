@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -153,110 +155,121 @@ class VerificationTests(unittest.TestCase):
 
     def test_smoke_core_reuses_verified_common_worktree_and_fails_closed_on_mismatch(self):
         linked = Path(self.temp.name) / "linked child"
-        subprocess.run(
-            ["git", "worktree", "add", "-q", "--detach", str(linked)], cwd=self.root, check=True
-        )
-        inputs = ["Cargo.toml"] + (
-            ["runtime/host-tools/bash.lock.json", "scripts/prepare-runtime-shell.py"]
-            if verification.platform.system() == "Darwin"
-            else []
-        )
-        for rel in inputs:
+        cmd = ["git", "worktree", "add", "-q", "--detach", str(linked)]
+        subprocess.run(cmd, cwd=self.root, check=True)
+        rels = ["Cargo.toml"]
+        if verification.platform.system() == "Darwin":
+            rels += ["runtime/host-tools/bash.lock.json", "scripts/prepare-runtime-shell.py"]
+        for rel in rels:
             (linked / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.root / rel, linked / rel)
         (linked / "clients/client-ts/src").mkdir(parents=True)
         (linked / "clients/client-ts/src/model.ts").write_text("export const x = 1;\n")
         with patch.object(verification.subprocess, "check_call") as build:
-            result = verification.ensure_smoke_core(linked)
+            res = verification.ensure_smoke_core(linked)
         build.assert_not_called()
-        self.assertTrue(result["reused"])
-        self.assertEqual(result["reusedFrom"], str(self.source.resolve()))
+        self.assertEqual((res["reused"], res["reusedFrom"]), (True, str(self.source.resolve())))
         self.assertFalse((linked / "target/debug/areal").is_symlink())
-        receipt_path = self.source / verification.RECEIPT
-        orig = receipt_path.read_bytes()
-        for case in ("rust-drift", "wrong-profile"):
+        rp = self.source / verification.RECEIPT
+        orig, drop = rp.read_bytes(), {"AREAL_DEFAULT_BOT_GATEWAY_URL", "RUSTFLAGS"}
+        clean = {k: v for k, v in os.environ.items() if k not in drop}
+        envs = {
+            "bot-url": {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://custom.invalid"},
+            "bot-empty": {"AREAL_DEFAULT_BOT_GATEWAY_URL": ""},
+            "rustflags": {"RUSTFLAGS": "-C opt-level=1"},
+        }
+        for case in ("rust-drift", "wrong-profile", "missing-recipe", *envs, "symlink"):
             shutil.rmtree(linked / "target", ignore_errors=True)
+            real = None
             try:
                 if case == "rust-drift":
                     (linked / "Cargo.toml").write_text("[workspace]\n# changed\n")
+                elif case == "wrong-profile":
+                    rp.write_text(json.dumps({**json.loads(orig), "profile": "release"}))
+                elif case == "missing-recipe":
+                    d = json.loads(orig)
+                    d.pop("buildRecipe", None)
+                    rp.write_text(json.dumps(d))
+                elif case in envs:
+                    with patch.dict(os.environ, envs[case]):
+                        verification.write_json(
+                            rp, verification.build_receipt(self.root, self.source)
+                        )
                 else:
-                    receipt_path.write_text(json.dumps({**json.loads(orig), "profile": "release"}))
-                with patch.object(
-                    verification.subprocess, "check_call", side_effect=RuntimeError("built")
-                ) as build:
-                    with self.assertRaisesRegex(RuntimeError, "built"):
-                        verification.ensure_smoke_core(linked)
-                    build.assert_called_once_with(["make", "build"], cwd=linked)
+                    real = self.root / "target/debug-real"
+                    self.source.rename(real)
+                    self.source.symlink_to(real)
+                with patch.dict(os.environ, clean, clear=True):
+                    if case in ("missing-recipe", "bot-url"):
+                        errs = " ".join(self.doctor(f"d-{case}.json", False)["errors"]).lower()
+                        self.assertIn("build recipe", errs)
+                    err = RuntimeError("b")
+                    with patch.object(verification.subprocess, "check_call", side_effect=err) as b:
+                        with self.assertRaisesRegex(RuntimeError, "b"):
+                            verification.ensure_smoke_core(linked)
+                        b.assert_called_once_with(["make", "build"], cwd=linked)
             finally:
+                if real is not None:
+                    self.source.unlink(missing_ok=True)
+                    real.rename(self.source)
                 (linked / "Cargo.toml").write_text("[workspace]\n")
-                receipt_path.write_bytes(orig)
+                rp.write_bytes(orig)
 
     def test_nsh_smoke_visual_scope_skips_matrices_for_non_ui_ts_and_runs_for_ui(self):
-        pre_spec = importlib.util.spec_from_file_location(
-            "pre_review", ROOT / "scripts/pre-review.py"
-        )
-        pre_review = importlib.util.module_from_spec(pre_spec)
-        pre_spec.loader.exec_module(pre_review)
-
-        def smoke_cmd(paths):
-            return next(
-                s["cmd"] for s in pre_review.build_steps(ROOT, paths) if s["id"] == "nsh-smoke"
-            )
-
-        non_ui = [
-            "clients/nsh/features/chat/projection.ts",
-            "clients/nsh/transports/localHostTransport.ts",
-        ]
-        self.assertEqual(
-            smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
-        )
-        with patch.dict("os.environ", {"AREAL_NSH_FULL_VISUAL": "1"}):
-            self.assertEqual(smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh"])
-        for path in (
-            "clients/nsh/features/chat/ChatFeature.tsx "
+        build_steps = runpy.run_path(str(ROOT / "scripts/pre-review.py"))["build_steps"]
+        full_cmd = ["bash", "clients/nsh/scripts/smoke.sh"]
+        skip_cmd = [*full_cmd, "--skip-visual"]
+        clean = {k: v for k, v in os.environ.items() if k != "AREAL_NSH_FULL_VISUAL"}
+        non_ui = (
+            "clients/nsh/transports/localHostTransport.ts clients/client-ts/src/model.ts "
+            "clients/nsh/shared/hostRpcError.ts clients/nsh/tests/unit/sample.test.ts"
+        ).split()
+        ui = (
+            "clients/nsh/features/browser/address.ts clients/nsh/features/browser/viewport.ts "
+            "clients/nsh/features/chat/projection.ts clients/nsh/assets/preview.png "
+            "clients/nsh/shared/i18n.ts clients/nsh/features/chat/ChatFeature.tsx "
             "clients/nsh/theme.json clients/nsh/ui-kit/tokens.ts "
-            "clients/nsh/tests/visual/composerFixtures.ts "
-            "clients/nsh/ext/areal-nsh-native/src/lib.rs"
-        ).split():
-            self.assertEqual(smoke_cmd([path]), ["bash", "clients/nsh/scripts/smoke.sh"], path)
-        fake = Path(self.temp.name) / "nsh-fixture"
+            "clients/nsh/tests/visual/composerFixtures.ts clients/nsh/ext/areal-nsh-native/src/lib.rs"
+        ).split()
+
+        def cmd_for(p):
+            return next(s["cmd"] for s in build_steps(ROOT, [p]) if s["id"] == "nsh-smoke")
+
+        with patch.dict(os.environ, clean, clear=True):
+            for p in non_ui:
+                self.assertEqual(cmd_for(p), skip_cmd, p)
+            for p in ui:
+                self.assertEqual(cmd_for(p), full_cmd, p)
+        with patch.dict(os.environ, {**clean, "AREAL_NSH_FULL_VISUAL": "1"}, clear=True):
+            self.assertEqual(cmd_for(non_ui[0]), full_cmd)
+        fake, log = Path(self.temp.name) / "nsh-fixture", Path(self.temp.name) / "nsh-calls.log"
         for sub in ("scripts", "tests", "ext/areal-nsh-native", "bin"):
             (fake / sub).mkdir(parents=True)
         for rel in ("scripts/smoke.sh", "nsh.json"):
             shutil.copy2(ROOT / "clients/nsh" / rel, fake / rel)
-        (fake / "tests/localHostTransport.test.mjs").write_text(
-            "import test from 'node:test'; test('ok', () => {});\n"
-        )
+        (fake / "tests/localHostTransport.test.mjs").write_text("import 'node:test';\n")
         (fake / "tests/Sample.test.ts").write_text("")
-        log = fake / "calls.log"
         for rel in ("bin/nsh", "bin/cargo", "scripts/nsh.sh"):
             p = fake / rel
             p.write_text(f'#!/bin/sh\necho "{p.name} $*" >> "{log}"\n')
             p.chmod(0o755)
-        env = {
-            "PATH": f"{fake / 'bin'}:{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
-        }
-        for flag, extra, full in (
+        pe = f"{fake / 'bin'}:{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
+        cases = (
             (["--skip-visual"], {}, False),
             (["--skip-visual"], {"AREAL_NSH_FULL_VISUAL": "1"}, True),
             ([], {}, True),
-        ):
+        )
+        for flag, extra, full in cases:
             log.unlink(missing_ok=True)
-            proc = subprocess.run(
-                ["bash", str(fake / "scripts/smoke.sh"), *flag],
-                env={**env, **extra},
-                capture_output=True,
-                text=True,
-            )
+            cmd = ["bash", str(fake / "scripts/smoke.sh"), *flag]
+            proc = subprocess.run(cmd, env={"PATH": pe, **extra}, capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            recorded = log.read_text()
-            self.assertIn("nsh.sh check .", recorded)
-            self.assertEqual("nsh.sh test ." in recorded, full)
+            rec = log.read_text()
+            self.assertEqual(("nsh.sh check ." in rec, "nsh.sh test ." in rec), (True, full))
             if not full:
-                self.assertIn(
-                    "cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml", recorded
-                )
-                self.assertIn("nsh.sh test tests/Sample.test.ts", recorded)
+                native = "cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml"
+                self.assertIn(native, rec)
+                self.assertIn("nsh.sh test tests/Sample.test.ts", rec)
 
     def test_record_rejects_nonexecutable_artifact_and_preserves_previous_receipt(self):
         previous = (self.source / verification.RECEIPT).read_bytes()
