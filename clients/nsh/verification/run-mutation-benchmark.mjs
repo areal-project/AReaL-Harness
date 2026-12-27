@@ -104,6 +104,16 @@ const fixtureTests = new Map([
   ["M2", "J4 trajectory row labels"],
   ["M4", "J4 remote peer approval"],
 ]);
+// 阶段名无法区分打开菜单失败和提交 Plan 后未唤醒等不同原因。必须同时命中故障特征。
+const symptoms = {
+  M1: "missing activate:project before inspect",
+  M2: "distinct short trajectory labels missing: 2 scrubbed",
+  M3: "native.receipt returned stillUnknown instead of rejected",
+  M4: "id:settings.mobile.approve.req-ipad-1` gone never happened",
+  M5: "settings.trajectory.feedback.switch unchecked despite opted_in=true",
+  M6: "id:composer.mode.planExit` showing never happened",
+  M10: "composer.interrupt missing",
+};
 async function fixtureProbe(dir, filter) {
   const wrapper = await mkdtemp(join(cwd, ".nsh/l1/fixture-"));
   const config = { wrapper, out: dir, cold: "", thread: "", plugin: "" };
@@ -204,7 +214,11 @@ try {
           original.replace(p.target, () => p.replacement),
         );
         const { code, report } = await probe(p.id);
-        const killed = code === 1 && report.status === "FAIL" && report.killer === p.killer;
+        const killed =
+          code === 1 &&
+          report.status === "FAIL" &&
+          report.killer === p.killer &&
+          report.error?.includes(symptoms[p.id]);
         const row = {
           id: p.id,
           expected: p.killer,
