@@ -461,6 +461,11 @@ export function journeys(cfg: Config) {
             await app.waitUntil(() => restored("followup") || restored("fast-retry"));
             if (!restored("followup")) await press(cold);
             await text("Reply followup");
+            // 恢复历史不代表新一代的模型目录和输入权限已经到达。只在实时控件就绪后发一次。
+            await shown("composer.contextRing");
+            await app.waitUntil(() => app.enabled("id:composer.effortMenu") &&
+                app.enabled("id:composer.permissionMenu") && app.texts().includes("Auto review"));
+            stage = "J5.send";
             await send("composer", "[post-restart] J5 alive");
             await text("Reply post-restart");
             await gone("composer.interrupt");
