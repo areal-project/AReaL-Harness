@@ -1,4 +1,10 @@
 import {
+  hasUnsettledWorkers,
+  isSettledRun as settledRun,
+  isTaskDeletionPending as taskDeletionPending,
+  isVisibleScheduledTask as activeScheduledTask,
+} from "@areal/client-ts/task-center-filter";
+import {
   ScheduleContext,
   scheduleMutation,
   scheduleRow,
@@ -42,30 +48,7 @@ import { resolveConnectionId, useTurnTranscriptScope } from "./messages/turnTran
 // 定时任务页与会话共用同一处实验组件入口，毕业前只在这里登记一次。
 export { ScheduledWorkspace };
 
-export const hasUnsettledWorkers = (run: Data) => {
-  const workers: unknown = run.workers;
-  return (
-    workers != null &&
-    (!Array.isArray(workers) || workers.some((worker: Data) => worker?.settled !== true))
-  );
-};
-
-export const settledRun = (run: Data) =>
-  [
-    "completed",
-    "failed",
-    "cancelled",
-    "skipped",
-    "missed",
-    "skipped_overlap",
-    "unknown_historical",
-  ].includes(run.status) && !hasUnsettledWorkers(run);
-export const taskDeletionPending = (task: Data) =>
-  task.deletedAt != null &&
-  (task.hasUnsettledWork ??
-    (Array.isArray(task.runs) ? task.runs : []).some((run: Data) => !settledRun(run)));
-export const activeScheduledTask = (task: Data) =>
-  task.mode === "scheduled" && (task.deletedAt == null || taskDeletionPending(task));
+export { activeScheduledTask, hasUnsettledWorkers, settledRun, taskDeletionPending };
 export const scheduledTaskStatus = (task: Data, t: Translate) =>
   t(
     task.deletedAt != null

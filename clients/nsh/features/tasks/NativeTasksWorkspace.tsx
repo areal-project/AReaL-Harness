@@ -1,3 +1,4 @@
+import { formatRunDuration as formatTaskRunDuration } from "../../../client-ts/src/task-center-filter/index.ts";
 import { hasSchedules, scheduleApi, watchSchedules } from "./hostSchedules";
 import { isOlderManagementHost } from "../../shared/managementHost";
 import { olderHostMessage } from "../settings/copy";
@@ -131,20 +132,7 @@ function formatRunDuration(
   startedAt: number | null | undefined,
   completedAt: number | null | undefined,
 ): string | null {
-  if (
-    typeof startedAt !== "number" ||
-    typeof completedAt !== "number" ||
-    !Number.isFinite(startedAt) ||
-    !Number.isFinite(completedAt) ||
-    completedAt < startedAt
-  ) {
-    return null;
-  }
-  const secs = Math.round(completedAt - startedAt);
-  if (secs < 60) return `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  const rem = secs % 60;
-  return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+  return formatTaskRunDuration(startedAt, completedAt) || null;
 }
 
 function taskRowKey(task: Pick<NativeTaskRecord, "sourceId" | "executionProjectId" | "projectId" | "id">): string {

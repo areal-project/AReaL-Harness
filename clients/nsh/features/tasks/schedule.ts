@@ -1,3 +1,7 @@
+import {
+  formatScheduleWarningText,
+  isTaskModelAvailable,
+} from "../../../client-ts/src/task-center-filter/index.ts";
 import type {
   LocalDesktopProjectlessResult,
   WorkbenchManageInputModelRef,
@@ -114,19 +118,13 @@ export async function taskModels(
     throw Error("Host changed");
   const models: TaskModelOption[] = [];
   for (const row of full?.models ?? catalog.models) {
-    if (
-      !Object.hasOwn(row, "providerId") ||
-      !row.providerId ||
-      !Object.hasOwn(row, "modelId") ||
-      !row.modelId ||
-      row.unavailableReason ||
-      row.availability === "unavailable"
-    )
-      continue;
-    const source = catalog.models.find(
-      (m) => m.providerId === row.providerId && m.modelId === row.modelId,
-    );
-    if ((row.available ?? source?.available) !== true || source?.unavailableReason) continue;
+    const source =
+      Object.hasOwn(row, "providerId") && Object.hasOwn(row, "modelId")
+        ? catalog.models.find(
+            (m) => m.providerId === row.providerId && m.modelId === row.modelId,
+          )
+        : undefined;
+    if (!isTaskModelAvailable(row, source)) continue;
     models.push({
       providerId: row.providerId,
       modelId: row.modelId,
@@ -524,24 +522,8 @@ export function scheduleContext(host: ShellHostAdapter, target: TaskTarget, time
     timeZone,
   });
 }
-const WARNING_MESSAGES_ZH = new Map([
-  ["dstGapSkipped", "夏令时跳过的当地时间不会执行。"],
-  ["dstFoldEarlier", "重复的当地时间仅在较早时刻执行一次。"],
-  ["missingMonthDaySkipped", "不存在的日期已跳过。"],
-]);
-const WARNING_MESSAGES_EN = new Map([
-  ["dstGapSkipped", "Skipped local time during a daylight saving transition will not run."],
-  ["dstFoldEarlier", "Repeated local time during a daylight saving transition runs once at the earlier instant."],
-  ["missingMonthDaySkipped", "Non-existent calendar dates in shorter months are skipped."],
-]);
 export function formatScheduleWarning(code: string, locale: "en" | "zh-CN" = "zh-CN"): string {
-  const map = locale === "en" ? WARNING_MESSAGES_EN : WARNING_MESSAGES_ZH;
-  return (
-    map.get(code) ??
-    (locale === "en"
-      ? "Some trigger times are adjusted by schedule rules."
-      : "部分触发时间受调度规则影响。")
-  );
+  return formatScheduleWarningText(code, locale);
 }
 export async function previewTaskSchedule(
   host: ShellHostAdapter,

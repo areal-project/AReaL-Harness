@@ -1,3 +1,8 @@
+import {
+  effectiveTaskStatus as resolveEffectiveTaskStatus,
+  normalizeTaskRunStatus,
+  sortTasksByRecentActivity,
+} from "../../../client-ts/src/task-center-filter/index.ts";
 import { hasSchedules, scheduleApi, scheduleOutcome, scheduleRow, scheduleTitle, submitSchedule } from "./hostSchedules";
 export { watchSchedules } from "./hostSchedules";
 import { isOlderManagementHost } from "../../shared/managementHost";
@@ -118,28 +123,11 @@ export type NativeTaskRunJumpOutcome =
   | { outcome: "rpc_error"; error: string };
 
 export function normalizeRunStatus(raw: unknown): TaskRunStatus {
-  switch (raw) {
-    case "queued":
-    case "running":
-    case "waitingForInput":
-    case "waitingForAgents":
-    case "paused":
-    case "blocked":
-    case "completed":
-    case "failed":
-    case "cancelled":
-      return raw;
-    default:
-      return "idle";
-  }
+  return normalizeTaskRunStatus(raw);
 }
 
 export function effectiveTaskStatus(task: NativeTaskRecord): TaskRunStatus {
-  if (task.cancelled) return "cancelled";
-  if (task.activeRun) return normalizeRunStatus(task.activeRun.status);
-  if (task.paused || !task.enabled) return "paused";
-  if (task.latestRun) return normalizeRunStatus(task.latestRun.status);
-  return "idle";
+  return resolveEffectiveTaskStatus(task);
 }
 
 export function formatScheduleSummary(
@@ -380,11 +368,7 @@ export async function loadNativeTasksCatalog(params: {
   }
 
   return {
-    tasks: Array.from(byKey.values()).sort((a, b) => {
-      const aTime = a.latestRun?.scheduledAt ?? a.nextRunAt ?? 0;
-      const bTime = b.latestRun?.scheduledAt ?? b.nextRunAt ?? 0;
-      return bTime - aTime;
-    }),
+    tasks: sortTasksByRecentActivity(Array.from(byKey.values())),
     errors,
     hasMore,
     partial: partial || errors.length > 0,

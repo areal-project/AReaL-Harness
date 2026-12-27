@@ -1,60 +1,26 @@
-import { dataItems } from "../data-shapes.js";
+import {
+  filterActionableScheduleWarnings,
+  formatRunDuration,
+  hasActiveRun,
+  isActiveScheduledTask,
+  isFinishedScheduledTask as finished,
+  isTaskStopping as stopping,
+  isTerminalRun as terminal,
+  projectHasActiveSchedules,
+} from "@areal/client-ts/task-center-filter";
 import type { Data } from "../services.js";
 import type { Translate } from "../i18n/IntlProvider.js";
 import { taskUserState } from "../state/userStates.js";
-import { hasUnsettledWorkers } from "../ScheduledTasks.js";
-import { scheduleProject, scheduleProjectId } from "./scheduleProject.js";
 
-const ACTIVE_RUN_STATUSES = new Set([
-  "pending",
-  "queued",
-  "held",
-  "dispatching",
-  "running",
-  "waitingForInput",
-  "waiting_for_input",
-  "waitingForAgents",
-  "waiting_for_agents",
-  "cancelling",
-  "canceling",
-  "unknown_live",
-]);
-
-export const terminal = (run?: Data) =>
-  !!run &&
-  [
-    "completed",
-    "failed",
-    "cancelled",
-    "canceled",
-    "missed",
-    "skipped",
-    "skipped_overlap",
-    "superseded",
-    "unknown_historical",
-  ].includes(run.status);
-
-/** 判断任务当前是否存在在途运行（含待派发、等待与状态待确认）。 */
-export function hasActiveRun(task: Data): boolean {
-  if (task.activeRun && ACTIVE_RUN_STATUSES.has(task.activeRun.status)) return true;
-  if (task.latestRun && ACTIVE_RUN_STATUSES.has(task.latestRun.status)) return true;
-  return dataItems(task.runs).some((run: Data) => ACTIVE_RUN_STATUSES.has(run.status));
-}
-const missedOnce = (task: Data) =>
-  task.lastTriggerDecision?.outcome?.kind === "missedWindow" &&
-  task.nextRunAt == null &&
-  !(task.hasUnsettledWork ?? dataItems(task.runs).some((run: Data) => !terminal(run)));
-export const finished = (task: Data) =>
-  (terminal(task.latestRun ?? task.runs?.at(-1)) || missedOnce(task)) && task.nextRunAt == null;
-// Task flags acknowledge durable control intent. Run and worker facts describe
-// whether execution has actually stopped; a receipt alone cannot settle it.
-const stopping = (task: Data) =>
-  task.cancelled &&
-  (task.hasUnsettledWork ??
-    dataItems(task.runs).some(
-      (run: Data) =>
-        hasUnsettledWorkers(run) || (!terminal(run) && (task.cancelled || run.status !== "paused")),
-    ));
+export {
+  filterActionableScheduleWarnings,
+  finished,
+  formatRunDuration,
+  hasActiveRun,
+  isActiveScheduledTask,
+  projectHasActiveSchedules,
+  terminal,
+};
 export type RunStatusTone = "success" | "running" | "info" | "warning" | "danger" | "neutral";
 
 /** 所有运行状态统一映射为本地化文案与语义色，避免向界面透出原始枚举名。 */
@@ -118,49 +84,6 @@ export function formatWarningReason(reason: string | null | undefined, t: Transl
     default:
       return t("operations.schedules.attention");
   }
-}
-
-/** 仅存在未来自动触发时间或在途运行、且未暂停/未取消/未删除的定时任务会受项目调度暂停影响。 */
-export function isActiveScheduledTask(task: Data): boolean {
-  return (
-    task.mode === "scheduled" &&
-    task.deletedAt == null &&
-    !task.deleteRequested &&
-    !task.cancelled &&
-    !task.paused &&
-    (task.nextRunAt != null || hasActiveRun(task))
-  );
-}
-
-/** 判断项目是否存在启用中的定时任务；0 任务或仅已结束/已暂停任务时无需提示“项目调度已暂停”。 */
-export function projectHasActiveSchedules(project: Data, tasks: readonly Data[]): boolean {
-  const hostId = scheduleProjectId(project);
-  return tasks.some(
-    (task) =>
-      isActiveScheduledTask(task) && (task.projectId === project.id || task.projectId === hostId),
-  );
-}
-
-/** 过滤仅属于“零启用任务的项目调度暂停”噪音告警，保留真实配置或受影响项目的异常提示。 */
-export function filterActionableScheduleWarnings(
-  warnings: readonly Data[],
-  projects: Data[],
-  tasks: readonly Data[],
-): Data[] {
-  return warnings.filter((warning) => {
-    if (warning.reason !== "suppressed" && warning.reason !== "scheduling_suppressed") {
-      return true;
-    }
-    const matched = scheduleProject(projects, warning.projectId);
-    if (matched) {
-      // 项目本身已标记 paused 时由带“恢复调度”按钮的受影响项目提示栏展示，避免重复提示。
-      if (matched.scheduling?.suppressed === true) return false;
-      return projectHasActiveSchedules(matched, tasks);
-    }
-    return tasks.some(
-      (task) => isActiveScheduledTask(task) && task.projectId === warning.projectId,
-    );
-  });
 }
 
 const activeLocale = () =>
@@ -291,27 +214,4 @@ export function displayTaskTitle(task: Data, maxChars = 56): string {
     return firstLine.slice(0, sentenceBreak).trim();
   }
   return `${firstLine.slice(0, maxChars - 1).trimEnd()}…`;
-}
-
-/** 根据运行起止时间戳计算紧凑耗时文本（如 2m 14s、42s）；未结算时返回空串。 */
-export function formatRunDuration(
-  scheduledAt: number | null | undefined,
-  completedAt: number | null | undefined,
-): string {
-  if (
-    typeof scheduledAt !== "number" ||
-    typeof completedAt !== "number" ||
-    !Number.isFinite(scheduledAt) ||
-    !Number.isFinite(completedAt) ||
-    completedAt < scheduledAt
-  ) {
-    return "";
-  }
-  const totalSeconds = Math.round(completedAt - scheduledAt);
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
