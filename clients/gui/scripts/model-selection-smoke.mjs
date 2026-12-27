@@ -176,7 +176,11 @@ env.no_proxy = noProxy;
 // 非法凭据也不能被 Core 启动时的引用注入误标为可用。
 env.AREAL_CREDENTIAL_MISSING_arena = "   ";
 env.AREAL_MODEL_FIXTURE_KEY = "fixture-key";
-if (process.env.AREAL_GUI_EXECUTABLE) delete env.AREAL_CORE_BIN;
+if (process.env.AREAL_GUI_EXECUTABLE) {
+  delete env.AREAL_CORE_BIN;
+  // 发布版 Host 不回退到源码目录，网页入口必须使用同一签名包的资源。
+  env.AREAL_WEB_UI_ROOT = join(process.env.AREAL_GUI_EXECUTABLE, "../../Resources/areal-gui");
+}
 const coreBinary = process.env.AREAL_GUI_EXECUTABLE
   ? join(process.env.AREAL_GUI_EXECUTABLE, "../../Resources/areal-core/bin/areal")
   : env.AREAL_CORE_BIN;
@@ -535,16 +539,18 @@ const useFileVault =
   process.env.AREAL_TEST_HOST_KEYCHAIN !== "1";
 let testHostBinary;
 let testHost;
-async function startFileVaultHost() {
+async function startFixtureHost() {
   const home = env.AREAL_HARNESS_SERVICE_HOME;
   const { hostEnvironment } = createRequire(new URL("../app/package.json", import.meta.url))(
     "@areal/client/node",
   );
   await mkdir(home, { recursive: true, mode: 0o700 });
-  testHostBinary ??= await buildIsolatedHost();
+  testHostBinary ??= useFileVault ? await buildIsolatedHost() : coreBinary;
   testHost = spawn(
     testHostBinary,
-    ["--exact", "server::tests::isolated_remote_host", "--ignored", "--nocapture"],
+    useFileVault
+      ? ["--exact", "server::tests::isolated_remote_host", "--ignored", "--nocapture"]
+      : ["host", "run"],
     {
       env: {
         ...hostEnvironment(home, env),
@@ -624,7 +630,7 @@ async function launchImpl() {
   console.log("[model-selection] launching Web workbench");
   const savedStorage = { ...persistedLocalStorage };
   const useLargeFont = composerPicker || composerFast;
-  if (useFileVault) await startFileVaultHost();
+  if (useFileVault || process.env.AREAL_GUI_EXECUTABLE) await startFixtureHost();
   webSession = await launchWebWorkbenchBrowser({
     binary: coreBinary,
     env,

@@ -1,3 +1,4 @@
+import { existingHistoryProjects } from "./support/smoke-projects.mts";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -46,6 +47,7 @@ const hashes = new Map(),
   sessions = new Map(),
   originals = new Map(),
   stateDirectories = new Map(),
+  skippedMissingWorkspaces = [],
   checks = [];
 let app,
   historyOwner,
@@ -269,10 +271,17 @@ try {
     copyHashes.delete("profiles.json");
   }
   assert.ok(Array.isArray(projects) && projects.length > 0, "History source has no projects");
-  const isolatedProjects = [];
+  const seen = new Set();
   for (const project of projects) {
     assert.match(project.id, /^[a-f0-9]{24}$/, "Invalid project ID");
-    assert.ok(!sessions.has(project.id), "Duplicate project ID");
+    assert.ok(!seen.has(project.id), "Duplicate project ID");
+    seen.add(project.id);
+  }
+  const candidates = fixtureMode
+    ? projects
+    : await existingHistoryProjects(projects, skippedMissingWorkspaces);
+  const isolatedProjects = [];
+  for (const project of candidates) {
     assert.ok(
       (await lstat(join(source, project.id))).isDirectory(),
       "Project must not be a symlink",
@@ -377,6 +386,7 @@ try {
     AREAL_CORE_HOME: join(scratch, "core"),
     AREAL_CORE_USER_HOME: join(scratch, "user"),
     AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
+    AREAL_HARNESS_HOME: join(scratch, "user/.areal"),
     AREAL_HISTORY_FIXTURE_KEY: "fixture-key",
   });
   if (!executablePath) env.AREAL_CORE_BIN = binary;
@@ -870,7 +880,12 @@ try {
   }
   if (!sourceUnchanged || modelRequests !== 0)
     failure ??= { message: "Source changed or a model request was replayed" };
+  const skippedCount = skippedMissingWorkspaces.length;
+  if (skippedCount)
+    console.warn("Warning: skipped " + skippedCount + " missing history workspaces");
   const report = {
+    skippedCount,
+    skippedMissingWorkspaces,
     passed: !failure && cleanup.errors.length === 0,
     scope: "history reading in fresh isolated Host projects; not legacy ownership migration",
     sourceMode: fixtureMode ? "sanitized-fixture" : "local-copy",

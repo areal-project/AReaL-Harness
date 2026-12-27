@@ -1,3 +1,4 @@
+import { existingHistoryProjects } from "./support/smoke-projects.mts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -170,6 +171,7 @@ async function finish(
     executablePath: undefined,
     hash: () => "test-binary-hash",
     checks: [],
+    skippedMissingWorkspaces: [],
     sessions: new Map(),
     copyUnchangedWhileOpen: true,
     writeFile: async (_path, bytes) => {
@@ -257,4 +259,22 @@ test("history keeps Electron, Host and inventory failures independently", async 
   assert.match(report.cleanup.errors[0], /Electron cleanup timed out/);
   assert.match(report.cleanup.errors[1], /Host stop: original Host disconnected/);
   assert.match(report.cleanup.errors[2], /Core is still alive/);
+});
+
+test("history skips only deleted workspaces and requires an existing directory", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "history-workspace-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const valid = { id: "live", root };
+  const missing = { id: "deleted", root: join(root, "missing") };
+  const skipped = [];
+  assert.deepEqual(await existingHistoryProjects([missing, valid], skipped), [valid]);
+  assert.deepEqual(skipped, [missing.id]);
+  await assert.rejects(existingHistoryProjects([missing], []), /no existing workspaces/);
+  await assert.rejects(readFile(missing.root), { code: "ENOENT" });
+  const file = join(root, "file");
+  await writeFile(file, "");
+  await assert.rejects(existingHistoryProjects([valid, { root: file }], []), /directory/);
+  await assert.rejects(existingHistoryProjects([{ root: join(file, "child") }], []), {
+    code: "ENOTDIR",
+  });
 });

@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { storedThreadReader } from "./support/smoke-projects.mts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
@@ -77,4 +81,22 @@ test("an aggregate failure prevents later stages from passing", async () => {
     }),
     /child failed/,
   );
+});
+
+test("migration reads the original thread only from its Host registration", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "migration-store-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, "workspace");
+  const dataDir = join(root, "services/projects", "a".repeat(64), "state");
+  await mkdir(dataDir, { recursive: true });
+  const project = { projectId: "p", workspace, dataDir };
+  const registrations = [{ ...project, projectId: "other", dataDir: root }, project];
+  const read = storedThreadReader(registrations, "p", workspace, "t");
+  const path = join(dataDir, "t.json");
+  await writeFile(path, JSON.stringify({ thread: { id: "t" } }));
+  assert.equal((await read()).thread.id, "t");
+  await writeFile(path, JSON.stringify({ thread: { id: "other" } }));
+  await assert.rejects(read, /thread ID/);
+  for (const rows of [[], [project, project], [{ ...project, workspace: root }]])
+    assert.throws(() => storedThreadReader(rows, "p", workspace, "t"));
 });
