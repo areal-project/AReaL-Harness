@@ -31,5 +31,7 @@ out
 .claude/*
 !.claude/skills
 
+/packages/browser-automation/node_modules/
+/packages/browser-automation/dist/
 /packages/ui-tokens/node_modules/
 /packages/ui-tokens/dist/

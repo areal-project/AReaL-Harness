@@ -192,7 +192,11 @@ def build_steps(
         steps.append({"id": "host-canary-sweep", "cmd": ["make", "host-canary-sweep"]})
 
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
-    gui_files = [p for p in changed if p.startswith(("clients/gui/", "packages/ui-tokens/"))]
+    gui_files = [
+        p
+        for p in changed
+        if p.startswith(("clients/gui/", "packages/ui-tokens/", "packages/browser-automation/"))
+    ]
     nsh_files = [p for p in changed if p.startswith("clients/nsh/")]
     py_files = [
         p
@@ -328,22 +332,24 @@ def build_steps(
             }
         )
         # vp 不接受 ..，且工作区外不继承 generated 与 Markdown 格式豁免。生成文件由生成器逐字节核对。
-        if any(p.startswith("packages/ui-tokens/") for p in gui_files):
+        for package in ("ui-tokens", "browser-automation"):
+            if not any(p.startswith(f"packages/{package}/") for p in gui_files):
+                continue
             steps.append(
                 {
-                    "id": "ui-tokens-check",
+                    "id": f"{package}-check",
                     "cmd": [
                         "pnpm",
                         "--dir",
                         "clients/gui",
                         "--filter",
-                        "@areal/ui-tokens",
+                        f"@areal/{package}",
                         "check",
                     ],
                 }
             )
         gui_rel = [
-            str(root / p) if p.startswith("packages/ui-tokens/") else p.removeprefix("clients/gui/")
+            str(root / p) if p.startswith("packages/") else p.removeprefix("clients/gui/")
             for p in gui_files
             if (root / p).is_file()
             and not p.startswith("packages/ui-tokens/src/generated/")

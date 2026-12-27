@@ -286,10 +286,10 @@ try {
   if (!passed) process.exitCode ||= 1;
   const files = [
     "scripts/automation-core-smoke.mjs",
-    "packages/browser-automation/dist/host-tool.cjs",
-    "packages/browser-automation/dist/modeBWorker.cjs",
+    "../../packages/browser-automation/dist/host-tool.cjs",
+    "../../packages/browser-automation/dist/modeBWorker.cjs",
     "renderer/dist/index.html",
-    "packages/browser-automation/dist/index.cjs",
+    "../../packages/browser-automation/dist/index.cjs",
     "pnpm-lock.yaml",
   ];
   const hashes = Object.fromEntries(

@@ -37,7 +37,7 @@ PORTABLE_INPUT_ROOTS = (
     "packages/ui-tokens/dist",
     "clients/gui/packages/client/dist",
     "clients/gui/packages/workbench/dist",
-    "clients/gui/packages/browser-automation/dist",
+    "packages/browser-automation/dist",
     "clients/gui/packages/browser-data/dist",
     "clients/gui/app/src/core/snapshots/build",
     "clients/gui/app/src/ipc/generated",
@@ -734,12 +734,12 @@ def artifacts(item, root):
         # 将同一构建的桌面模块与 IPC/Core 生成产物连同摘要交付给消费者，禁止重新编译混入新输出。
         for relative in (
             "packages/browser-automation/dist",
-            "packages/browser-data/dist",
-            "app/src/core/snapshots/build",
-            "app/src/ipc/generated",
-            "app/src/core/generated",
+            "clients/gui/packages/browser-data/dist",
+            "clients/gui/app/src/core/snapshots/build",
+            "clients/gui/app/src/ipc/generated",
+            "clients/gui/app/src/core/generated",
         ):
-            directory = root / "clients/gui" / relative
+            directory = root / relative
             built = [path for path in sorted(directory.rglob("*")) if path.is_file()]
             if not built:
                 raise ValueError("desktop build output is missing: " + relative)

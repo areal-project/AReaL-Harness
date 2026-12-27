@@ -269,20 +269,9 @@ export default defineConfig({
         cache: false,
       },
       "browser-automation-build": {
-        command: "node scripts/build.mjs",
-        cwd: "packages/browser-automation",
-        cache: {
-          input: [
-            { pattern: "packages/browser-automation/src/**", base: "workspace" },
-            {
-              pattern: "packages/browser-automation/scripts/build.mjs",
-              base: "workspace",
-            },
-            { pattern: "packages/browser-automation/*.json", base: "workspace" },
-            { pattern: "pnpm-lock.yaml", base: "workspace" },
-          ],
-          output: [{ pattern: "packages/browser-automation/dist/**", base: "workspace" }],
-        },
+        command: "pnpm --filter @areal/browser-automation build",
+        // 同 ui-build，工作区外的输入与产物不能由 vp 缓存。
+        cache: false,
       },
       "browser-data-build": {
         command: "node scripts/build.mjs",
@@ -398,6 +387,7 @@ export default defineConfig({
       },
       "types-suite": {
         command: [
+          "pnpm --filter @areal/browser-automation check",
           "pnpm --filter @areal/gui-renderer typecheck",
           "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --project ../app/tsconfig.json",
           "pnpm --filter @areal/gui-renderer exec tsc --ignoreConfig --allowJs --checkJs --noEmit --skipLibCheck --target ES2022 --module NodeNext ../packages/workbench/client/desktop-contract.ts",

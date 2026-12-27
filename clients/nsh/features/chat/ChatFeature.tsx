@@ -2446,14 +2446,6 @@ export function ChatFeature(props: ChatFeatureProps) {
           ) : null
         }
 
-        <SessionControls
-          snapshot={snapshot}
-          workflow={workflow}
-          caps={props.capabilities}
-          fail={(message) => error.set(message)}
-          pending={(value) => configuring.set(value)}
-        />
-
         {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
         {() => {
           const pending = submissionPending();
@@ -2657,6 +2649,14 @@ export function ChatFeature(props: ChatFeatureProps) {
           onTogglePlan={handleTogglePlan}
           onToggleGoal={(next) => goalMode.set(next)}
           onClose={() => openOverlay.set("none")}
+        />
+
+        <SessionControls
+          snapshot={snapshot}
+          workflow={workflow}
+          caps={props.capabilities}
+          fail={(message) => error.set(message)}
+          pending={(value) => configuring.set(value)}
         />
 
         {/* 圆角 20pt 融合输入卡（#424 队列栏直接内嵌顶部 + Stage 2 0.5pt 细线与阴影） */}

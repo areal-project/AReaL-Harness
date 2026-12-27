@@ -889,6 +889,7 @@ const zhCN = {
   "Inspect model trajectory": "查看模型轨迹",
   "Model retry{0}{1}{2}": "模型重试{0}{1}{2}",
   "Context compacted": "上下文已压缩",
+  "New messages": "新消息",
   "Jump to bottom": "跳到底部",
   "Compacting conversation context…": "正在压缩会话上下文…",
   "Retrying (attempt {0}{1}){2}": "正在重试（第 {0} 次{1}）{2}",

@@ -155,6 +155,8 @@ fn is_valid_capabilities(value: &Value) -> bool {
 /// 失败、取消或畸形响应绝不写入缓存，换代、断连或同连接刷新时立即失效。
 #[derive(Default)]
 pub(crate) struct CapabilitiesCache {
+    #[cfg(test)]
+    waiter_joined: Notify,
     next_flight_id: std::cell::Cell<u64>,
     entries: RefCell<BTreeMap<CapabilitiesCacheKey, CapabilitiesCacheEntry>>,
 }
@@ -229,6 +231,8 @@ impl CapabilitiesCache {
                 }
             };
             if let Some(flight) = existing {
+                #[cfg(test)]
+                self.waiter_joined.notify_waiters();
                 flight.notify.notified().await;
                 if flight.invalidated.get() {
                     // 已失效的陈旧等待者绝不能回环驱逐新代际的新建单飞条目，直接走原 fetch 收敛。

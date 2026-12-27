@@ -178,6 +178,7 @@ export async function guiBuildInput(root) {
       "--exclude-standard",
       "-z",
       "clients/gui",
+      "packages/browser-automation",
       "packages/ui-tokens",
       "services/remote-relay",
       "core/sdk-typescript",

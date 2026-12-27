@@ -357,7 +357,7 @@ async function seed(id, at, paused = false, managed = false) {
 let browserModel;
 async function browserInputs(core, headed) {
   const { chmod, access, constants } = await import("node:fs/promises");
-  const automation = join(repository, "clients/gui/packages/browser-automation");
+  const automation = join(repository, "packages/browser-automation");
   const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
   const library = await realpath(join(automation, "node_modules/playwright-core"));
   const { registry } = require(join(library, "lib/server/registry/index.js"));

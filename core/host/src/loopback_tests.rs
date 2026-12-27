@@ -3550,6 +3550,19 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert_eq!(header["streamId"], stream["result"]["stream"]["streamId"]);
     assert_eq!(header["viewport"], open["params"]["viewport"]);
 
+    // 等待下一次拉帧到达提供方，让撤权必定中断一个正在等待回包的请求。
+    let scratch = host.home.join("browser");
+    std::fs::write(scratch.join("hold-hybrid"), []).unwrap();
+    let pending = scratch.join("hold-hybrid-pending");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !pending.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::remove_file(pending).unwrap();
+
     // 已入队的变更和后续缓冲消息都不能等到恢复后再执行。热装测显式撤销，冷启动测父连接 EOF。
     let (queued, ready) = oneshot::channel();
     host.loopback.pause_after_enqueue.replace(Some(queued));

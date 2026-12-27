@@ -1,5 +1,6 @@
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, computed, effect, signal, untracked } from "nsh";
+import { windowState } from "nsh/desktop";
 import { DiffView } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -494,6 +495,16 @@ export function DecisionCards(props: DecisionCardsProps) {
   );
 }
 
+function approvalPreview(payload: ApprovalCard["payload"]) {
+  switch (payload.kind) {
+    case "commandExecution": return "$ " + (payload.command || tr("(command)"));
+    case "fileChange": return payload.files[0]?.path || tr("Workspace file");
+    case "browserAction":
+      return formatBrowserStepLine(payload.steps[0] ?? payload.plan, 0);
+    case "generic": return JSON.stringify(payload.args);
+  }
+}
+
 function ApprovalCardView(props: {
   card: ApprovalCard;
   locked: () => boolean;
@@ -504,6 +515,7 @@ function ApprovalCardView(props: {
   onDecide: (decision: Decision) => void;
 }) {
   const { card } = props;
+  const collapsed = signal(false);
   const meta = approvalHeaderMeta(card);
   const fallback = card.reviewFallback ? reviewFallbackCopy(card.reviewFallback) : null;
   const body = card.review.body;
@@ -534,8 +546,8 @@ function ApprovalCardView(props: {
         const isContextOpen = props.contextOpen();
         const err = props.errorMessage();
 
-        return (
-          <>
+        function header() {
+          return (
             <CardHeader
               style={{
                 paddingLeft: tokens.spacing.md,
@@ -565,17 +577,32 @@ function ApprovalCardView(props: {
                     {fallback.badge}
                   </Badge>
                 ) : null}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  expandable
+                  expanded={!collapsed()}
+                  testID="decision.approval.toggle"
+                  onPress={() => collapsed.set(!collapsed())}
+                >
+                  <Icon icon={collapsed() ? ChevronRight : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
+                  {collapsed() ? tr("Show details") : tr("Hide details")}
+                </Button>
               </View>
             </CardHeader>
+          );
+        }
 
-            <CardContent
-              style={{
-                paddingLeft: tokens.spacing.md,
-                paddingRight: tokens.spacing.md,
-                paddingBottom: tokens.spacing.md,
-                gap: tokens.spacing.sm,
-              }}
-            >
+        const details = () => collapsed() ? (
+          <Text style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: tokens.typography.meta, color: palette.text }}>
+            {approvalPreview(card.payload)}
+          </Text>
+        ) : (
+          <Scroll
+            testID="decision.approval.details"
+            style={{ maxHeight: Math.min(200, Math.max(64, (windowState()?.contentBounds.size.height ?? 720) - 440)) }}
+          >
+            <View style={{ gap: tokens.spacing.sm }}>
               {/* reviewFallback 面板 */}
               {fallback ? (
                 <View
@@ -715,23 +742,38 @@ function ApprovalCardView(props: {
                   </Button>
                 </View>
                 {isContextOpen ? (
-                  <Scroll style={{ maxHeight: 140 }}>
-                    <View
-                      style={{
-                        borderRadius: tokens.radius.sm,
-                        borderWidth: 1,
-                        borderColor: palette.border,
-                        backgroundColor: palette.bg,
-                        padding: tokens.spacing.xs,
-                      }}
-                    >
-                      <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                        {JSON.stringify(card.review.body.effectiveArguments ?? {}, null, 2)}
-                      </Text>
-                    </View>
-                  </Scroll>
+                  <View
+                    style={{
+                      borderRadius: tokens.radius.sm,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      backgroundColor: palette.bg,
+                      padding: tokens.spacing.xs,
+                    }}
+                  >
+                    <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                      {JSON.stringify(card.review.body.effectiveArguments ?? {}, null, 2)}
+                    </Text>
+                  </View>
                 ) : null}
               </View>
+            </View>
+          </Scroll>
+        );
+
+        return (
+          <>
+            {header}
+
+            <CardContent
+              style={{
+                paddingLeft: tokens.spacing.md,
+                paddingRight: tokens.spacing.md,
+                paddingBottom: tokens.spacing.md,
+                gap: tokens.spacing.sm,
+              }}
+            >
+              {details}
 
               {err ? (
                 <Alert variant="destructive" testID="decision.submitError">

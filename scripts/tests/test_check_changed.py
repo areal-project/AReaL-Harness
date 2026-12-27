@@ -1092,7 +1092,7 @@ class ChangedChecks(unittest.TestCase):
             ["core/host/tests/fixture.rs"],
             ["clients/cli/tests/host_lifecycle.rs"],
             ["clients/gui/packages/browser-data/acceptance/PLAN.md"],
-            ["clients/gui/packages/browser-automation/README.md"],
+            ["packages/browser-automation/README.md"],
             ["clients/nsh/features/side/sideController.ts"],
             ["clients/nsh/ext/areal-nsh-native/src/auth.rs"],
         )

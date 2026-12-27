@@ -27,10 +27,10 @@ import {
 } from "./browser-runtime.mts";
 
 const require = createRequire(import.meta.url);
-const { serveModeB } = require("../packages/browser-automation/dist/modeBBroker.cjs");
+const { serveModeB } = require("../../../packages/browser-automation/dist/modeBBroker.cjs");
 
 test("desktop stream startup requests a sharp frame without waiting for motion to settle", async (t) => {
-  const { DesktopCast } = await import("../packages/browser-automation/src/modeBDesktop.ts");
+  const { DesktopCast } = await import("../../../packages/browser-automation/src/modeBDesktop.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const cdp = new EventEmitter();
   let now = 0;
@@ -60,7 +60,7 @@ test("desktop stream startup requests a sharp frame without waiting for motion t
 });
 
 test("desktop resize waits for the previous screenshot to restore its viewport", async (t) => {
-  const { DesktopCast } = await import("../packages/browser-automation/src/modeBDesktop.ts");
+  const { DesktopCast } = await import("../../../packages/browser-automation/src/modeBDesktop.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -608,7 +608,9 @@ test("sealed browser worker confines Playwright artifacts to one session", async
 });
 
 test("hidden persistent Chromium needs no display or keychain environment", () => {
-  const { workerEnvironment } = require("../packages/browser-automation/dist/modeBBroker.cjs");
+  const {
+    workerEnvironment,
+  } = require("../../../packages/browser-automation/dist/modeBBroker.cjs");
   assert.deepEqual(
     workerEnvironment({
       headed: false,

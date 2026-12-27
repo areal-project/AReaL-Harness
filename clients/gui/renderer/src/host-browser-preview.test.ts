@@ -2,7 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { HostBrowser, decodeBrowserFrame, viewportPoint, type ReadTransport } from "@areal/client";
 import type { BrowserSessionSubscribeResult } from "@areal/client/protocol";
 import { candidatePreview } from "./host-browser-preview.js";
-import { buttonOrder } from "../../packages/browser-automation/src/modeBAx.ts";
+import { buttonOrder } from "../../../../packages/browser-automation/src/modeBAx.ts";
 
 const target = { projectId: "project", threadId: "thread", serviceGeneration: "core" };
 const page = { target, pageId: "page", sessionId: "session", providerGeneration: "provider" };

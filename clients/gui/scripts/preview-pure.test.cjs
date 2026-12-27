@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { bounded, Pages } = require("../packages/browser-automation/dist/modeBPages.cjs");
+const { bounded, Pages } = require("../../../packages/browser-automation/dist/modeBPages.cjs");
 for (const viewport of [
   { width: 1, height: 1, scale: 0.5 },
   { width: 1920, height: 1080, scale: 4 },

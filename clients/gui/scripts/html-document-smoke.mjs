@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join, dirname } from "node:path";
 import { writeFile } from "node:fs/promises";
 const require = createRequire(import.meta.url);
-await require("../packages/browser-automation/acceptance/transfer.test.cjs").documents();
+await require("../../../packages/browser-automation/acceptance/transfer.test.cjs").documents();
 const { withBrowserCandidate } = await import("../../../scripts/shared-host-schedule-smoke.mjs");
 await withBrowserCandidate({
   capabilities: ["browserPageV1", "browserTransferV1"],

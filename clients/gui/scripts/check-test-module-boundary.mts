@@ -15,7 +15,10 @@ const testSuffix = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const sourceSuffix = /\.[cm]?[jt]sx?$/;
 
 function gitPaths(...args: string[]) {
-  return execFileSync("git", [...args, "--", gui], { cwd: root, encoding: "utf8" })
+  return execFileSync("git", [...args, "--", gui, "packages/browser-automation"], {
+    cwd: root,
+    encoding: "utf8",
+  })
     .split("\0")
     .filter(Boolean);
 }
@@ -55,6 +58,11 @@ function check(base: string) {
   const isTest = (path: string) =>
     testPaths.has(path) || testSuffix.test(path) || /\/(?:test-fixtures|__tests__)\//.test(path);
   const baseFiles = new Set(gitPaths("ls-tree", "-r", "--name-only", "-z", base));
+  // 包迁出 GUI 时，旧基点中的同名文件仍是存量模块。
+  for (const path of baseFiles) {
+    if (path.startsWith(gui + "/packages/browser-automation/"))
+      baseFiles.add(path.slice(gui.length + 1));
+  }
   const files = new Set(
     gitPaths("ls-files", "--cached", "--others", "--exclude-standard", "-z").filter((path) =>
       existsSync(resolve(root, path)),

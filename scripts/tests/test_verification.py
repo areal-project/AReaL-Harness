@@ -1027,6 +1027,14 @@ class VerificationTests(unittest.TestCase):
         tokens.write_text('{"contrast": 1}')
         self.assertNotEqual(before, verification.gui_inputs(self.root))
 
+    def test_browser_automation_invalidates_gui_inputs(self):
+        worker = self.root / "packages/browser-automation/src/modeBWorker.ts"
+        worker.parent.mkdir(parents=True)
+        worker.write_text("export const revision = 1;")
+        before = verification.gui_inputs(self.root)
+        worker.write_text("export const revision = 2;")
+        self.assertNotEqual(before, verification.gui_inputs(self.root))
+
     def test_shared_provider_metadata_invalidates_both_build_inputs(self):
         core_before = verification.source_input_hash(self.root)
         gui_before = verification.gui_inputs(self.root)

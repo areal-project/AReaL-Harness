@@ -20,14 +20,14 @@ test("其他平台保留原启动参数", () => {
 
 test("原生 worker 自行决定钥匙串策略，显示会话不能覆盖", async () => {
   const { workerEnvironment } =
-    await import("../../packages/browser-automation/src/modeBBroker.ts");
+    await import("../../../../packages/browser-automation/src/modeBBroker.ts");
   const displaySession = { AREAL_BROWSER_TEST_KEYCHAIN: "1", DISPLAY: ":0" };
   assert.deepEqual(workerEnvironment({ headed: true, displaySession }), { DISPLAY: ":0" });
   assert.deepEqual(workerEnvironment({ chromium: { path: "/tmp/chrome-headless-shell" } }), {});
 });
 
 test("两套 Playwright 的 Chromium 默认参数均只包含一次模拟钥匙串开关", () => {
-  for (const owner of ["app", "packages/browser-automation"]) {
+  for (const owner of ["app", "../../packages/browser-automation"]) {
     const require = createRequire(new URL(`../../${owner}/package.json`, import.meta.url));
     const library = dirname(require.resolve("playwright-core/package.json"));
     // 升级 Playwright 时核对默认参数，避免在各个 launch 调用中重复添加。

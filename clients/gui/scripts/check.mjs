@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const repo = join(root, "../..");
-const sources = ["clients/gui", "packages/ui-tokens"];
+const sources = ["clients/gui", "packages/ui-tokens", "packages/browser-automation"];
 const inCI =
   process.env.GITHUB_ACTIONS === "true" || ![undefined, "", "0", "false"].includes(process.env.CI);
 const base = process.env.AREAL_CHECK_BASE || process.env.AREAL_DESIGN_BASE;

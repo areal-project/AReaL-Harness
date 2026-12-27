@@ -396,7 +396,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         self.write(
             "clients/nsh/verification/browser-provider.mjs",
-            'const automation = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
+            'const automation = fileURLToPath(new URL("../../../packages/browser-automation/", import.meta.url));\n'
             'const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));\n',
         )
         self.write(
@@ -440,8 +440,8 @@ const url = "https://example.invalid"; export * from "./allowed";
         )
         self.write(
             "clients/nsh/transports/dyn_join.mjs",
-            'const base = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
-            'export const c = require(join(base, "dist/modeBBroker.cjs"));\n',
+            'const base = fileURLToPath(new URL("../../gui/packages/browser-data/", import.meta.url));\n'
+            'export const c = require(join(base, "dist/index.cjs"));\n',
         )
         self.write(
             "clients/nsh/transports/dyn_unknown.mjs",

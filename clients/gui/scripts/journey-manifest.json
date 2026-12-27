@@ -148,8 +148,8 @@
         "core/host/src/gateway/browser.rs",
         "core/host/src/browser_service/**",
         "runtime/exec-native/src/bin/areal-browser-worker.rs",
-        "clients/gui/packages/browser-automation/src/modeBBroker.ts",
-        "clients/gui/packages/browser-automation/src/modeBProvider.ts",
+        "packages/browser-automation/src/modeBBroker.ts",
+        "packages/browser-automation/src/modeBProvider.ts",
         "clients/gui/scripts/browser-runtime-ux.test.mjs",
         "clients/gui/scripts/browser-host-loading.mjs",
         "clients/gui/scripts/host-cold-wake.test.mjs"
