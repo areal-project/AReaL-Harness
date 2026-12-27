@@ -6,7 +6,10 @@ import { Icon } from "nsh-icon";
 import {
   ArrowDown,
   ArrowUp,
+  Bot,
+  Boxes,
   Check,
+  Cloud,
   Eye,
   EyeOff,
   KeyRound,
@@ -14,10 +17,12 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   ShieldAlert,
   Sparkles,
   Trash2,
   Wifi,
+  Zap,
 } from "nsh-icon-lucide";
 import {
   AlertDialog,
@@ -421,7 +426,19 @@ function ModelEditorDialog(props: {
   );
 }
 
+function templateIcon(tpl: WorkbenchProviderDefinition) {
+  if (tpl.id === "custom-compatible") return Plus;
+  if (tpl.id === "chatgpt-siwc") return Boxes;
+  switch (tpl.icon) {
+    case "model-provider-alibaba-cloud.png": return Cloud;
+    case "model-provider-openai.png": return Bot;
+    case "model-provider-xai.png": return Zap;
+    default: return Server;
+  }
+}
+
 function ProviderTemplatePickerDialog(props: {
+  copy: SharedSettingsPageContext["copy"];
   open: () => boolean;
   templates: () => WorkbenchProviderDefinition[];
   onPick: (tpl: WorkbenchProviderDefinition) => void;
@@ -435,16 +452,15 @@ function ProviderTemplatePickerDialog(props: {
         if (!props.open()) return null;
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
-        const q = query().trim().toLowerCase();
-        const list = props
-          .templates()
-          .filter(
-            (t) =>
-              !q ||
-              t.name.toLowerCase().includes(q) ||
-              t.id.toLowerCase().includes(q) ||
-              t.baseUrl.toLowerCase().includes(q),
-          );
+        const copy = props.copy().models;
+        const list = props.templates().map(t => t.id === "custom-compatible" ? { ...t, name: copy.customName } : t);
+        const sections = [
+          { title: copy.customGroup, items: list.filter(t => t.id === "custom-compatible") },
+          { title: tr("Subscription"), items: list.filter(t => t.id === "chatgpt-siwc") },
+          { title: copy.apiGroup, items: list.filter(t => t.id !== "custom-compatible" && t.id !== "chatgpt-siwc") },
+        ];
+        const matches = (tpl: WorkbenchProviderDefinition) =>
+          [tpl.name, tpl.id, tpl.baseUrl].some(value => value.toLowerCase().includes(query().trim().toLowerCase()));
 
         return (
           <Dialog
@@ -471,16 +487,19 @@ function ProviderTemplatePickerDialog(props: {
 
               <ScrollArea style={{ maxHeight: 320 }}>
                 <View style={{ gap: tokens.spacing.xs }}>
-                  {list.length === 0 ? (
+                  {() => !list.some(matches) ? (
                     <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
                       {tr("No matching provider templates.")}
                     </Text>
                   ) : (
-                    list.map((tpl) => (
+                    sections.flatMap(({ title, items }) => items.some(matches) ? [
+                      <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{title}</Text>,
+                      ...items.filter(matches).map((tpl) => (
                       <Button
                         variant="outline"
                         size="md"
                         testID={`settings.models.template.${tpl.id}`}
+                        accessibilityLabel={tpl.name}
                         onPress={() => props.onPick(tpl)}
                         style={{
                           width: "100%",
@@ -490,6 +509,7 @@ function ProviderTemplatePickerDialog(props: {
                           paddingRight: 10,
                         }}
                       >
+                        <Icon icon={templateIcon(tpl)} size={16} class={iconClassFor(scheme, "default")} />
                         <View style={{ flex: 1, alignItems: "flex-start", gap: 2 }}>
                           <Text
                             style={{
@@ -513,11 +533,12 @@ function ProviderTemplatePickerDialog(props: {
                               : `${protocolLabel(tpl.protocol)} · ${tpl.baseUrl || tr("Custom URL")}`}
                           </Text>
                         </View>
-                        <Badge variant="secondary">
-                          {tpl.id === "chatgpt-siwc" ? tr("Subscription") : tr("{0} models", tpl.models.length)}
-                        </Badge>
+                        {tpl.kind === "api" && tpl.models.length > 0 ? (
+                          <Badge variant="secondary">{copy.modelCount(tpl.models.length)}</Badge>
+                        ) : null}
                       </Button>
-                    ))
+                      )),
+                    ] : [])
                   )}
                 </View>
               </ScrollArea>
@@ -1025,7 +1046,7 @@ export function ModelsPage(props: {
 
   // 临时凭据输入（绝不写持久化 Store 或日志，切页/失焦/卸载自动清空并调用 controller.hide()）
   const secretInput = signal("");
-  const keyRevealed = signal(false);
+  const revealedKey = signal("");
   const revealingKey = signal(false);
 
   const templatePickerOpen = signal(false);
@@ -1050,16 +1071,19 @@ export function ModelsPage(props: {
     modelParameters?: { [key: string]: NonNullable<EditableModel["parameters"]> };
   } | null>(null);
   const selectedDiscovered = signal<string[]>([]);
+  const discoverySearch = signal("");
   let discoveryEpoch = 0;
   const invalidateDiscovery = () => {
     discoveryEpoch++;
     discovering.set(false);
+    discoverySearch.set("");
     discoveredResult.set(null);
     selectedDiscovered.set([]);
   };
 
   const saving = signal(false);
   const errorText = signal("");
+  const editorError = signal("");
   const savedNotice = signal("");
   const projectModelsWarning = signal("");
 
@@ -1069,12 +1093,16 @@ export function ModelsPage(props: {
     if (!disposed) bump();
   });
 
-  const clearTransientSecret = () => {
+  const hidePreview = () => {
     uiRevealEpoch += 1;
     controller.hide();
-    secretInput.set("");
-    keyRevealed.set(false);
+    revealedKey.set("");
     revealingKey.set(false);
+  };
+  const clearTransientSecret = () => {
+    hidePreview();
+    if (editor) editor.credentialsChanged = false;
+    secretInput.set("");
   };
 
   const unsubWindowBlur = props.ctx.onWindowBlur?.(() => {
@@ -1107,6 +1135,7 @@ export function ModelsPage(props: {
   ) => {
     clearTransientSecret();
     probeStatus.set("");
+    editorError.set("");
     invalidateDiscovery();
     modelSearch.set("");
     try {
@@ -1128,6 +1157,7 @@ export function ModelsPage(props: {
   const load = async (recheck = false) => {
     if (disposed || !props.ctx.host.workbenchRead) return;
     errorText.set("");
+    editorError.set("");
     projectModelsWarning.set("");
     const nextTarget = resolveTarget();
     if (
@@ -1242,7 +1272,9 @@ export function ModelsPage(props: {
     afterSuccess?: (res: unknown) => void,
   ) => {
     if (saving() || isControllerLocked()) return;
+    const owner = editor;
     saving.set(true);
+    editorError.set("");
     errorText.set("");
     savedNotice.set("");
     try {
@@ -1263,7 +1295,10 @@ export function ModelsPage(props: {
       }
       }
     } catch (error) {
-      if (!disposed) errorText.set(errMsg(error));
+      if (disposed) return;
+      if (owner === editor && (input.operation === "save" || input.operation === "saveAndApply")) {
+        editorError.set(errMsg(error));
+      } else errorText.set(errMsg(error));
     } finally {
       if (!disposed) {
         saving.set(false);
@@ -1272,11 +1307,11 @@ export function ModelsPage(props: {
     }
   };
 
-  const saveDefault = async (operation: "default" | "defaultAndApply") => {
+  const saveDefault = async (operation: "default" | "defaultAndApply", key = selectedKey()) => {
     const caps = props.ctx.caps();
     const allowed =
       operation === "defaultAndApply" ? caps.canWriteProvidersApply : caps.canWriteProvidersDefault;
-    const chosen = modelOptions().find((opt) => opt.value === selectedKey());
+    const chosen = modelOptions().find((opt) => opt.value === key);
     const st = currentStatus();
     if (!allowed || !chosen || !st?.revision) return;
     await runProviderCommand(
@@ -1326,19 +1361,21 @@ export function ModelsPage(props: {
   };
 
   const handleProbe = async () => {
-    if (!editor || probing() || isControllerLocked()) return;
+    if (!editor || editor.dirty || probing() || isControllerLocked()) return;
+    const owner = editor;
     const sel = activeSelection();
     if (!sel || sel.kind !== "provider") {
-      errorText.set(tr("Save the provider first before running a connection probe."));
+      editorError.set(tr("Save the provider first before running a connection probe."));
       return;
     }
     const probeModel =
       editor.draft.models.find((m) => m.enabled !== false)?.id ?? editor.draft.models[0]?.id;
     if (!probeModel) {
-      errorText.set(tr("Add at least one model to test connection."));
+      editorError.set(tr("Add at least one model to test connection."));
       return;
     }
     probing.set(true);
+    editorError.set("");
     probeStatus.set("");
     errorText.set("");
     try {
@@ -1347,12 +1384,12 @@ export function ModelsPage(props: {
         id: sel.id,
         model: probeModel,
       });
-      if (!disposed) {
+      if (!disposed && owner === editor && !owner.dirty) {
         const route = res.networkRoute === "proxy" ? tr("via proxy") : tr("direct");
         probeStatus.set(tr("Connected ({0}) · {1}", route, probeModel));
       }
     } catch (error) {
-      if (!disposed) errorText.set(errMsg(error));
+      if (!disposed && owner === editor && !owner.dirty) editorError.set(errMsg(error));
     } finally {
       if (!disposed) probing.set(false);
     }
@@ -1364,6 +1401,8 @@ export function ModelsPage(props: {
     const epoch = ++discoveryEpoch;
     const current = () => !disposed && epoch === discoveryEpoch && owner === editor;
     discovering.set(true);
+    editorError.set("");
+    discoverySearch.set("");
     errorText.set("");
     discoveredResult.set(null);
     selectedDiscovered.set([]);
@@ -1400,7 +1439,7 @@ export function ModelsPage(props: {
         selectedDiscovered.set(res.models.filter((id) => !existing.has(id)));
       }
     } catch (error) {
-      if (current()) errorText.set(errMsg(error));
+      if (current()) editorError.set(errMsg(error));
     } finally {
       if (current()) discovering.set(false);
     }
@@ -1411,22 +1450,22 @@ export function ModelsPage(props: {
     const sel = activeSelection();
     const nativeDesktop = props.ctx.nativeDesktop?.();
     if (!sel || sel.kind !== "provider" || !editor) return;
-    if (keyRevealed()) {
-      clearTransientSecret();
+    if (revealedKey()) {
+      hidePreview();
       return;
     }
     if (!nativeDesktop) return;
     const myEpoch = ++uiRevealEpoch;
     revealingKey.set(true);
+    editorError.set("");
     errorText.set("");
     try {
       await controller.reveal(sel.id, editor.expectedRevision, (apiKey) => {
         if (disposed || myEpoch !== uiRevealEpoch) return;
-        secretInput.set(apiKey);
-        keyRevealed.set(true);
+        revealedKey.set(apiKey);
       });
     } catch (error) {
-      if (!disposed && myEpoch === uiRevealEpoch) errorText.set(errMsg(error));
+      if (!disposed && myEpoch === uiRevealEpoch) editorError.set(errMsg(error));
     } finally {
       if (!disposed && myEpoch === uiRevealEpoch) revealingKey.set(false);
     }
@@ -1532,6 +1571,13 @@ export function ModelsPage(props: {
         return (
           <View style={{ gap: tokens.spacing.sm }}>
             {msg ? <SettingsNotice tone={msg.tone} message={msg.text} compact /> : null}
+            {st?.pendingApply ? (
+              <View style={{ alignItems: "flex-start" }}>
+                <Badge variant="secondary" testID="settings.models.pendingApply">
+                  {props.ctx.copy().models.pendingApply}
+                </Badge>
+              </View>
+            ) : null}
             {providerUnknowns().length > 0 ? (
               <PendingUnknownBannerList
                 entries={providerUnknowns()}
@@ -1991,14 +2037,25 @@ export function ModelsPage(props: {
                     );
                   }
                   const ed = editor;
-                  const filteredModels = ed.search(modelSearch());
-                  const isDirty = ed.dirty || secretInput().trim().length > 0;
+                  const filteredModels = () => ed.search(modelSearch());
+                  const matches = () => {
+                    const filter = discoverySearch().trim().toLowerCase();
+                    return discoveredResult()?.models.filter(id => id.toLowerCase().includes(filter)) ?? [];
+                  };
+                  const configured = new Set(ed.draft.models.map(m => m.id));
+                  const candidates = () => matches().filter(id => !configured.has(id));
+                  const selected = new Set(selectedDiscovered());
+                  const allSelected = () => candidates().length > 0 && candidates().every(id => selected.has(id));
+                  const isDirty = () => secretInput().length > 0 || ed.dirty;
+                  const copy = props.ctx.copy().models;
                   const providerDisabled = ed.draft.enabled === false;
                   const fieldsDisabled = providerFieldsDisabled(ed);
                   const existingProvider =
                     sel?.kind === "provider"
                       ? st?.data.find((p) => p.id === sel.id)
                       : undefined;
+                  const storedKey = existingProvider && st?.credentialStates?.[existingProvider.id] === "available" &&
+                    (st.credentialSources?.[existingProvider.id] ?? existingProvider.connection?.credentialSource) === "stored";
 
                   return (
                     <View style={{ gap: tokens.spacing.md }}>
@@ -2037,7 +2094,7 @@ export function ModelsPage(props: {
                                   {tr("Disabled")}
                                 </Badge>
                               ) : null}
-                              {isDirty ? (
+                              {() => isDirty() ? (
                                 <Badge variant="warning" testID="settings.models.dirtyBadge">
                                   {tr("Unsaved")}
                                 </Badge>
@@ -2147,6 +2204,7 @@ export function ModelsPage(props: {
                                 <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
                                   {tr("Authentication")}
                                 </Text>
+                                {storedKey ? <Badge variant="secondary" testID="settings.models.storedKey">{copy.storedKey}</Badge> : null}
                                 <ToggleGroup
                                   testID="settings.models.editor.authMode"
                                   variant="outline"
@@ -2176,23 +2234,20 @@ export function ModelsPage(props: {
                                     <Input
                                       testID="settings.models.editor.apiKey"
                                       size="sm"
-                                      masked={!keyRevealed()}
+                                      masked
                                       disabled={fieldsDisabled}
                                       placeholder={
-                                        existingProvider &&
-                                        (st?.credentialStates?.[existingProvider.id] === "present" ||
-                                          existingProvider.connection?.credentialSource === "storage")
+                                        storedKey
                                           ? tr("Saved in credential store (replace…)")
                                           : tr("Enter API key…")
                                       }
                                       value={secretInput()}
                                       onChange={(e) => {
-                                        secretInput.set(e.value);
                                         ed.credentialsChanged = e.value.length > 0;
-                                        bumpEditor();
+                                        secretInput.set(e.value);
                                       }}
                                       onBlur={() => {
-                                        if (keyRevealed() || revealingKey()) clearTransientSecret();
+                                        if (revealedKey() || revealingKey()) hidePreview();
                                       }}
                                     />
                                   </View>
@@ -2202,16 +2257,16 @@ export function ModelsPage(props: {
                                     testID="settings.models.editor.revealKey"
                                     disabled={!canReveal || revealingKey() || providerDisabled}
                                     onBlur={() => {
-                                      if (keyRevealed() || revealingKey()) clearTransientSecret();
+                                      if (revealedKey() || revealingKey()) hidePreview();
                                     }}
                                     onPress={() => void handleToggleReveal()}
                                   >
                                     <Icon
-                                      icon={keyRevealed() ? EyeOff : Eye}
+                                      icon={revealedKey() ? EyeOff : Eye}
                                       size={13}
                                       class={iconClassFor(scheme, "default")}
                                     />
-                                    {keyRevealed() ? tr("Hide") : tr("Reveal")}
+                                    {revealedKey() ? tr("Hide") : tr("Reveal")}
                                   </Button>
                                 </View>
                               ) : (
@@ -2222,7 +2277,16 @@ export function ModelsPage(props: {
                             </View>
                           </View>
 
-                          {probeStatus() ? (
+                          {revealedKey() ? (
+                            <View style={{ padding: tokens.spacing.sm, backgroundColor: palette.surfaceElevated, borderRadius: tokens.radius.sm }}>
+                              <Text testID="settings.models.keyPreview" style={{ color: palette.text, fontSize: tokens.typography.meta }}>
+                                {revealedKey()}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {() => editorError() ? (
+                            <SettingsNotice testID="settings.models.error" tone="error" compact message={editorError()} />
+                          ) : !isDirty() && probeStatus() ? (
                             <SettingsNotice
                               testID="settings.models.probeResult"
                               tone="success"
@@ -2250,11 +2314,11 @@ export function ModelsPage(props: {
                                 variant="outline"
                                 size="xs"
                                 testID="settings.models.probe"
-                                disabled={probing() || locked || providerDisabled || sel?.kind !== "provider"}
+                                disabled={isDirty() || probing() || locked || providerDisabled || sel?.kind !== "provider"}
                                 onPress={() => void handleProbe()}
                               >
                                 <Icon icon={Wifi} size={12} class={iconClassFor(scheme, "default")} />
-                                {probing() ? tr("Testing…") : tr("Test connection")}
+                                {isDirty() ? copy.saveToTest : probing() ? tr("Testing…") : tr("Test connection")}
                               </Button>
                               <Button
                                 variant="outline"
@@ -2269,7 +2333,7 @@ export function ModelsPage(props: {
                             </View>
 
                             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                              {isDirty ? (
+                              {() => isDirty() ? (
                                 <Button
                                   variant="ghost"
                                   size="xs"
@@ -2278,6 +2342,7 @@ export function ModelsPage(props: {
                                   onPress={() => {
                                     invalidateDiscovery();
                                     ed.discard();
+                                    editorError.set("");
                                     clearTransientSecret();
                                     bumpEditor();
                                   }}
@@ -2289,10 +2354,10 @@ export function ModelsPage(props: {
                                 variant="outline"
                                 size="xs"
                                 testID="settings.models.saveProvider"
-                                disabled={!writable || locked || saving() || (!isDirty && sel?.kind === "provider")}
+                                disabled={!writable || locked || saving() || (!isDirty() && sel?.kind === "provider")}
                                 onPress={() => void saveCurrentProvider("save")}
                               >
-                                {tr("Save")}
+                                {copy.saveOnly}
                               </Button>
                               <Button
                                 variant="default"
@@ -2302,7 +2367,7 @@ export function ModelsPage(props: {
                                   !writable ||
                                   locked ||
                                   saving() ||
-                                  (providerDisabled && !isDirty && sel?.kind === "provider")
+                                  (!isDirty() && sel?.kind === "provider" && (providerDisabled || !st?.pendingApply))
                                 }
                                 onPress={() => void saveCurrentProvider("saveAndApply")}
                               >
@@ -2310,6 +2375,8 @@ export function ModelsPage(props: {
                               </Button>
                             </View>
                           </View>
+
+                          <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{copy.applyHint}</Text>
 
                           {/* 发现模型批量添加面板 */}
                           {discoveredResult() ? (
@@ -2370,11 +2437,30 @@ export function ModelsPage(props: {
                                 </View>
                               </View>
 
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+                                <View style={{ flex: 1 }}>
+                                  <Input testID="settings.models.discoverySearch" size="sm" placeholder={tr("Filter models…")}
+                                    value={discoverySearch()} onChange={e => discoverySearch.set(e.value)} />
+                                </View>
+                                <Button testID="settings.models.toggleDiscovered" variant="outline" size="xs"
+                                  disabled={fieldsDisabled || !candidates().length}
+                                  onPress={() => {
+                                    if (providerFieldsDisabled(ed)) return;
+                                    const next = new Set(selectedDiscovered());
+                                    const clear = allSelected();
+                                    for (const id of candidates()) clear ? next.delete(id) : next.add(id);
+                                    selectedDiscovered.set([...next]);
+                                  }}
+                                >
+                                  {allSelected() ? copy.clear : copy.selectAll}
+                                </Button>
+                              </View>
                               <ScrollArea style={{ maxHeight: 150 }}>
                                 <View style={{ gap: 4 }}>
-                                  {discoveredResult()!.models.map((mid) => {
-                                    const checked = selectedDiscovered().includes(mid);
-                                    const exists = ed.draft.models.some((m) => m.id === mid);
+                                  {() => !matches().length ? <Text style={{ color: palette.muted }}>{copy.noMatches}</Text> : null}
+                                  {() => matches().map((mid) => {
+                                    const checked = selected.has(mid);
+                                    const exists = configured.has(mid);
                                     return (
                                       <View
                                         style={{
@@ -2444,15 +2530,11 @@ export function ModelsPage(props: {
                           }
                         >
                           <View style={{ gap: tokens.spacing.xs, padding: tokens.spacing.xs }}>
-                            <Input
-                              testID="settings.models.modelSearch"
-                              size="sm"
-                              disabled={providerDisabled}
-                              placeholder={tr("Filter models…")}
-                              value={modelSearch()}
-                              onChange={(e) => modelSearch.set(e.value)}
-                            />
-                            {filteredModels.length === 0 ? (
+                            {ed.draft.models.length > 6 || modelSearch() ? (
+                              <Input testID="settings.models.modelSearch" size="sm" disabled={providerDisabled}
+                                placeholder={tr("Filter models…")} value={modelSearch()} onChange={e => modelSearch.set(e.value)} />
+                            ) : null}
+                            {() => filteredModels().length === 0 ? (
                               <Text
                                 style={{
                                   fontSize: tokens.typography.meta,
@@ -2460,25 +2542,37 @@ export function ModelsPage(props: {
                                   padding: tokens.spacing.xs,
                                 }}
                               >
-                                {tr("No models configured for this provider.")}
+                                {modelSearch() ? copy.noMatches : tr("No models configured for this provider.")}
                               </Text>
                             ) : (
-                              filteredModels.map((m, idx) => (
+                              filteredModels().map((m, idx, rows) => (
                                 <SettingsRow
                                   testID={`settings.models.modelRow.${m.id}`}
                                   divider={idx > 0}
                                   disabled={providerDisabled}
                                   title={m.displayName?.trim() && m.displayName.trim() !== m.id ? `${m.displayName.trim()} (${m.id})` : m.id}
-                                  description={[
-                                    m.parameters?.contextWindowTokens
-                                      ? tr("{0}k ctx", Math.round(m.parameters.contextWindowTokens / 1000))
-                                      : "",
-                                    m.capabilities?.reasoning ? tr("Reasoning") : "",
-                                    m.capabilities?.vision ? tr("Vision") : "",
-                                    m.capabilities?.tools ? tr("Tools") : "",
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ") || tr("Standard capabilities")}
+                                  detail={
+                                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.xs }}>
+                                      {[
+                                        m.parameters?.contextWindowTokens && tr("{0}k ctx", Math.round(m.parameters.contextWindowTokens / 1000)),
+                                        m.capabilities?.reasoning && tr("Reasoning"),
+                                        m.capabilities?.vision && tr("Vision"),
+                                        m.capabilities?.tools && tr("Tools"),
+                                      ].filter(Boolean).map(label => <Badge variant="secondary">{label}</Badge>)}
+                                      {existingProvider && !providerDisabled && m.enabled !== false ? (
+                                        st?.defaultModel?.providerId === existingProvider.id && st.defaultModel.modelId === m.id ? (
+                                          <Badge variant="outline">{tr("Default")}</Badge>
+                                        ) : (
+                                          <Button variant="ghost" size="xs" testID={`settings.models.modelDefault.${m.id}`}
+                                            disabled={isDirty() || locked || saving() || !st?.revision || !props.ctx.caps().canWriteProvidersDefault}
+                                            onPress={() => void saveDefault("default", `${existingProvider.id}\0${m.id}`)}
+                                          >
+                                            {copy.setDefault}
+                                          </Button>
+                                        )
+                                      ) : null}
+                                    </View>
+                                  }
                                   control={
                                     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                                       <Switch
@@ -2511,7 +2605,7 @@ export function ModelsPage(props: {
                                         iconOnly
                                         testID={`settings.models.modelDown.${m.id}`}
                                         accessibilityLabel={tr("Move model down")}
-                                        disabled={fieldsDisabled || idx === filteredModels.length - 1}
+                                        disabled={fieldsDisabled || idx === rows.length - 1}
                                         onPress={() => {
                                           ed.changeModel(m.id, "down");
                                           bumpEditor();
@@ -2595,6 +2689,7 @@ export function ModelsPage(props: {
 
       {/* 模板选择器弹框 */}
       <ProviderTemplatePickerDialog
+        copy={props.ctx.copy}
         open={templatePickerOpen}
         templates={() => {
           const st = currentStatus();

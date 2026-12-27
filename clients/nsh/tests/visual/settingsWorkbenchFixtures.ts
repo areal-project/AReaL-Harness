@@ -6,6 +6,7 @@ import type {
 import type { NativeSettingsProjectItem } from "../../features/settings/settingsController";
 
 export interface SettingsWorkbenchFixtureOptions {
+  pendingApply?: boolean;
   readOnly?: boolean;
   zeroThreadProject?: boolean;
   userOnly?: boolean;
@@ -69,7 +70,7 @@ export function createSettingsWorkbenchFixture(
         connectionId: "conn-openai",
         billing: "api",
         authentication: "apiKey",
-        credentialSource: "storage",
+        credentialSource: "stored",
         region: null,
         discovery: { strategy: "modelsEndpoint", path: "/models", shape: "openai" },
         capabilityDefaults: { stream: true, tools: true, usage: true },
@@ -129,7 +130,7 @@ export function createSettingsWorkbenchFixture(
         connectionId: "conn-anthropic",
         billing: "api",
         authentication: "apiKey",
-        credentialSource: "storage",
+        credentialSource: "stored",
         region: null,
         discovery: { strategy: "modelsEndpoint", path: "/models", shape: "anthropic" },
         capabilityDefaults: { stream: true, tools: true, usage: true },
@@ -194,7 +195,7 @@ export function createSettingsWorkbenchFixture(
         connectionId: "conn-staging",
         billing: "api",
         authentication: "apiKey",
-        credentialSource: "storage",
+        credentialSource: "stored",
         region: null,
         discovery: { strategy: "none", path: "", shape: "none" },
         capabilityDefaults: { stream: true, tools: true, usage: null },
@@ -572,13 +573,13 @@ export function createSettingsWorkbenchFixture(
           String(p.id),
           (p.connection as { authentication?: string })?.authentication === "none"
             ? "none"
-            : "present",
+            : "available",
         ]),
       ),
       credentialSources: Object.fromEntries(
         providers.map((p) => [
           String(p.id),
-          (p.connection as { credentialSource?: string })?.credentialSource ?? "storage",
+          (p.connection as { credentialSource?: string })?.credentialSource ?? "stored",
         ]),
       ),
       credentialErrors,
@@ -598,7 +599,7 @@ export function createSettingsWorkbenchFixture(
           application: { kind: "applied", revision: rev },
         },
       ],
-      pendingApply: false,
+      pendingApply: options.pendingApply ?? false,
       application: { kind: "applied", revision: rev },
       definitions: [
         {
@@ -608,7 +609,7 @@ export function createSettingsWorkbenchFixture(
           protocol: "responses",
           baseUrl: "https://api.openai.com/v1",
           billing: "api",
-          icon: "openai",
+          icon: "model-provider-openai.png",
           protocols: ["responses", "chatCompletions"],
           authMethods: ["apiKey"],
           models: [{ id: "gpt-5.4", enabled: true }],
@@ -635,7 +636,7 @@ export function createSettingsWorkbenchFixture(
         },
         {
           id: "custom-compatible",
-          name: "Custom OpenAI-Compatible",
+          name: "自定义供应商",
           kind: "api",
           protocol: "chatCompletions",
           baseUrl: "https://api.custom.example/v1",
@@ -651,7 +652,7 @@ export function createSettingsWorkbenchFixture(
         },
         {
           id: "chatgpt-siwc",
-          name: "Subscription",
+          name: "ChatGPT",
           kind: "subscription",
           protocol: "responses",
           baseUrl: "https://chatgpt.com/backend-api",
@@ -1084,7 +1085,7 @@ export function createSettingsWorkbenchFixture(
               connectionId: `conn-${id}`,
               billing: "api",
               authentication: params.authentication === "none" ? "none" : "apiKey",
-              credentialSource: params.authentication === "none" ? "none" : "storage",
+              credentialSource: params.authentication === "none" ? "none" : "stored",
               region: null,
               discovery: { strategy: "modelsEndpoint", path: "/models", shape: "openai" },
               capabilityDefaults: { stream: true, tools: true, usage: true },
