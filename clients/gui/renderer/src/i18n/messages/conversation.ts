@@ -153,6 +153,7 @@ export const conversationMessages = {
   "chat.queue.region": { "zh-CN": "待发送消息", en: "Queued messages" },
   "chat.queue.loading": { "zh-CN": "正在载入消息", en: "Loading message" },
   "chat.queue.edit": { "zh-CN": "编辑排队消息", en: "Edit queued message" },
+  "chat.queue.saveEdit": { "zh-CN": "保存排队消息", en: "Save queued message" },
   "chat.queue.editItem": { "zh-CN": "编辑 {item}", en: "Edit {item}" },
   "chat.queue.message": { "zh-CN": "消息", en: "Message" },
   "chat.composer.queueSend": { "zh-CN": "排队发送", en: "Queue message" },

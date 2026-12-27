@@ -55,7 +55,7 @@ export function renderComposerEditor({
       contextControl={
         !session.readOnly && (
           <ContextMeter
-            key={`${project.id}:${thread.id}`}
+            key="context-meter"
             project={project}
             thread={thread}
             action={readAction}

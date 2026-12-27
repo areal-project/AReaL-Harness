@@ -44,6 +44,7 @@ export function composerLeadingActions({
       )}
       {!session.readOnly && session.executionPermission && (
         <ComposerPermissionMenu
+          key="permission"
           value={cachedPermission ?? session.executionPermission}
           configuration={config}
           capabilitiesPending={
@@ -61,14 +62,14 @@ export function composerLeadingActions({
               session.selectorsLocked ||
               session.disabled ||
               sending.has(key) ||
-              !config
+              !session.authoritativeConfig
             )
               return;
             setApplicationPreferences({ defaultPermissionPreset: mode });
             void configure({
               options: planModeOptions(
                 session.planActive,
-                permissionOptions(mode, config?.options),
+                permissionOptions(mode, session.authoritativeConfig?.options),
               ),
             });
           }}
@@ -76,6 +77,7 @@ export function composerLeadingActions({
       )}
       {session.planActive && (
         <ComposerPlanMode
+          key="plan"
           disabled={
             session.readOnly ||
             session.controlsDisabled ||
@@ -92,6 +94,7 @@ export function composerLeadingActions({
       )}
       {draft.creatingGoal && (
         <ComposerGoalMode
+          key="goal"
           disabled={session.controlsDisabled || !!queueEditor.edit}
           onExit={() => draft.changeGoalMode(false)}
         />
@@ -106,53 +109,35 @@ export function composerSubmitControl(
   continueExecution: ComposerActions["continueExecution"],
 ) {
   const { executionBlocked, submitTestId = "chat-send-button" } = context;
-  const { queueEditor, ordinary, running, desktopUnsupported, t, draft } = session;
+  const { queueEditor, ordinary, running, startingTurn, desktopUnsupported, t, draft } = session;
   // 已送出的正文仍在草稿中等待回执，不代表用户又输入了排队内容。
   const hasFollowUp = !session.outgoing && !session.emptyDraft;
+  const turnActive = Boolean(running || startingTurn);
   const stopLabel = session.stopping
     ? t(ordinary ? "chat.turn.pauseRequested" : "chat.turn.stopRequested")
     : ordinary
       ? "暂停执行"
       : "停止";
-  const stopControl = running && (
+  const stopControl = (
     <ControlHintTooltip title={stopLabel} shortcut="Esc">
-      <ComposerActionButton
-        type="button"
-        variant="secondary"
-        size="icon"
-        mode="stop"
-        emphasis={session.activePendingRequest ? "secondary" : "primary"}
-        aria-label={stopLabel}
-        aria-busy={session.stopping || undefined}
-        disabled={executionBlocked || session.stopping}
-        onClick={() => {
-          session.stop();
-          draft.api.current?.focus();
-        }}
-      >
-        {session.stopping ? <Spinner className="size-4" /> : <StopIcon className="size-4" />}
-      </ComposerActionButton>
-    </ControlHintTooltip>
-  );
-  const adjacentStopControl = running && (
-    <ControlHintTooltip title={stopLabel} shortcut="Esc">
-      <ComposerActionButton
-        type="button"
-        variant="secondary"
-        size="icon"
-        mode="stop"
-        emphasis="secondary"
-        data-testid="chat-adjacent-stop-button"
-        aria-label={stopLabel}
-        aria-busy={session.stopping || undefined}
-        disabled={executionBlocked || session.stopping}
-        onClick={() => {
-          session.stop();
-          draft.api.current?.focus();
-        }}
-      >
-        {session.stopping ? <Spinner className="size-4" /> : <StopIcon className="size-3.5" />}
-      </ComposerActionButton>
+      <span className="inline-flex">
+        <ComposerActionButton
+          type="button"
+          variant="secondary"
+          size="icon"
+          mode="stop"
+          emphasis={session.activePendingRequest ? "secondary" : "primary"}
+          aria-label={stopLabel}
+          aria-busy={session.stopping || undefined}
+          disabled={executionBlocked || session.stopping}
+          onClick={() => {
+            session.stop();
+            draft.api.current?.focus();
+          }}
+        >
+          {session.stopping ? <Spinner className="size-4" /> : <StopIcon className="size-4" />}
+        </ComposerActionButton>
+      </span>
     </ControlHintTooltip>
   );
   const followUpIsSteer = !session.compacting && session.prefs?.followUp === "steer";
@@ -170,30 +155,33 @@ export function composerSubmitControl(
           : t("chat.composer.enterQueueShortcut")
       : "⌘/Ctrl+Enter";
   return queueEditor.edit ? (
-    <ComposerActionButton
-      type="button"
-      size="icon"
-      aria-label="保存排队消息"
-      data-testid={submitTestId}
-      disabled={
-        draft.workspaceReferencePending ||
-        session.controlsDisabled ||
-        queueEditor.saveDisabled ||
-        (!draft.input.text.trim() &&
-          !draft.input.files.length &&
-          !queueEditor.edit.attachments.length)
-      }
-      aria-disabled={session.configuring || undefined}
-      onClick={() => void session.saveQueueEdit()}
-    >
-      <SendMessageIcon className="size-5" />
-    </ComposerActionButton>
-  ) : running && !hasFollowUp ? (
+    <ControlHintTooltip title={t("chat.queue.saveEdit")}>
+      <span className="inline-flex">
+        <ComposerActionButton
+          type="button"
+          size="icon"
+          aria-label={t("chat.queue.saveEdit")}
+          data-testid={submitTestId}
+          disabled={
+            draft.workspaceReferencePending ||
+            session.controlsDisabled ||
+            queueEditor.saveDisabled ||
+            (!draft.input.text.trim() &&
+              !draft.input.files.length &&
+              !queueEditor.edit.attachments.length)
+          }
+          aria-disabled={session.configuring || undefined}
+          onClick={() => void session.saveQueueEdit()}
+        >
+          <SendMessageIcon className="size-5" />
+        </ComposerActionButton>
+      </span>
+    </ControlHintTooltip>
+  ) : turnActive && !hasFollowUp ? (
     stopControl
-  ) : running ? (
-    <span className="inline-flex items-center gap-1.5">
-      {adjacentStopControl}
-      <ControlHintTooltip title={runningSubmitTitle} shortcut={runningSubmitShortcut}>
+  ) : turnActive ? (
+    <ControlHintTooltip title={runningSubmitTitle} shortcut={runningSubmitShortcut}>
+      <span className="inline-flex">
         <ComposerActionButton
           type="button"
           size="icon"
@@ -218,23 +206,25 @@ export function composerSubmitControl(
         >
           <SendMessageIcon className="size-5" />
         </ComposerActionButton>
-      </ControlHintTooltip>
-    </span>
+      </span>
+    </ControlHintTooltip>
   ) : session.canContinue ? (
     <ControlHintTooltip title={desktopUnsupported ? t("backend.updateRequired") : "继续执行"}>
-      <ComposerActionButton
-        type="button"
-        size="icon"
-        aria-label="继续执行"
-        mode="continue"
-        data-testid="chat-continue-button"
-        aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
-        disabled={session.controlsDisabled || desktopUnsupported}
-        aria-disabled={session.configuring || undefined}
-        onClick={() => void continueExecution()}
-      >
-        <ContinueExecutionIcon className="size-5" />
-      </ComposerActionButton>
+      <span className="inline-flex">
+        <ComposerActionButton
+          type="button"
+          size="icon"
+          aria-label="继续执行"
+          mode="continue"
+          data-testid="chat-continue-button"
+          aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
+          disabled={session.controlsDisabled || desktopUnsupported}
+          aria-disabled={session.configuring || undefined}
+          onClick={() => void continueExecution()}
+        >
+          <ContinueExecutionIcon className="size-5" />
+        </ComposerActionButton>
+      </span>
     </ControlHintTooltip>
   ) : undefined;
 }

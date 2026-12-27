@@ -100,7 +100,14 @@ export function useContextUsage(
     selectedModel.userBudgetTokens,
     selectedModel.windowSource,
   ];
-  // 身份、连接代际或模型/容量配置变更必须立即失效旧读数；同会话进度推进只做后台合并刷新，避免归零抖动。
+  const effectiveWindowTokens =
+    last?.configuration?.contextWindow?.windowTokens ??
+    config?.contextWindow?.windowTokens ??
+    selectedModel?.effectiveContextWindowTokens ??
+    config?.resolvedParameters?.contextWindowTokens ??
+    selectedModel?.contextWindowTokens ??
+    selectedModel?.parameters?.contextWindowTokens;
+  // 身份、连接代际或模型/容量配置变更必须立即失效旧读数；仅补齐默认思考强度等 inspection 字段不重置读数。
   const scopeKey = JSON.stringify([
     project.id,
     project.state?.connected,
@@ -109,13 +116,25 @@ export function useContextUsage(
     thread?.id,
     config?.revision,
     config?.model,
-    config?.resolvedParameters,
+    effectiveWindowTokens,
     modelCapacity,
+  ]);
+  // 跨冷启连接切换与新轮次首请求组装期间按同会话同模型保留最近确认读数，避免圆环先闪回 0% 再恢复。
+  const retentionIdentity = JSON.stringify([
+    project.id,
+    thread?.id ?? null,
+    config?.model ?? null,
+    effectiveWindowTokens ?? null,
   ]);
   const initialCached = readCachedContextUsage(scopeKey);
   const [result, setResult] = useState<ContextUsageResponse | null>(initialCached),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const retainedReadingRef = useRef<{
+    identity: string;
+    tokens: number;
+    windowTokens: number;
+  } | null>(null);
   const acceptedScope = useRef<string | null>(initialCached ? scopeKey : null);
   const scopeGeneration = useRef(0),
     inFlight = useRef<{ generation: number; scope: string } | null>(null),
@@ -241,21 +260,54 @@ export function useContextUsage(
     };
   }, [enabled, active, scopeKey, read]);
   const current = acceptedScope.current === scopeKey ? result : initialCached;
-  const historical =
+  const unavailableReason =
+    current?.contextUsage.kind === "unavailable" ? current.contextUsage.reason : undefined;
+  if (
+    retainedReadingRef.current &&
+    (retainedReadingRef.current.identity !== retentionIdentity ||
+      unavailableReason === "instructionBasisChanged" ||
+      unavailableReason === "modelUnavailable")
+  ) {
+    retainedReadingRef.current = null;
+  }
+  if (
+    current?.contextUsage.kind === "ready" &&
+    current.contextUsage.budget?.windowTokens &&
+    current.contextUsage.budget.windowTokens > 0
+  ) {
+    retainedReadingRef.current = {
+      identity: retentionIdentity,
+      tokens: current.contextUsage.estimate.tokens,
+      windowTokens: current.contextUsage.budget.windowTokens,
+    };
+  }
+  const directHistorical =
     !active &&
     current?.contextUsage.kind !== "ready" &&
-    current?.contextUsage.reason !== "instructionBasisChanged"
+    unavailableReason !== "instructionBasisChanged"
       ? historicalContext(
           thread?.turns,
-          current?.contextUsage.budget?.windowTokens ??
-            last?.configuration?.contextWindow?.windowTokens ??
-            config?.contextWindow?.windowTokens ??
-            selectedModel?.effectiveContextWindowTokens ??
-            config?.resolvedParameters?.contextWindowTokens ??
-            selectedModel?.contextWindowTokens ??
-            selectedModel?.parameters?.contextWindowTokens,
+          current?.contextUsage.budget?.windowTokens ?? effectiveWindowTokens,
         )
       : undefined;
+  if (directHistorical) {
+    retainedReadingRef.current = {
+      identity: retentionIdentity,
+      tokens: directHistorical.tokens,
+      windowTokens: directHistorical.windowTokens,
+    };
+  }
+  const historical =
+    directHistorical ??
+    (current?.contextUsage.kind !== "ready" &&
+    unavailableReason !== "instructionBasisChanged" &&
+    unavailableReason !== "modelUnavailable" &&
+    retainedReadingRef.current?.identity === retentionIdentity
+      ? {
+          tokens: retainedReadingRef.current.tokens,
+          windowTokens: retainedReadingRef.current.windowTokens,
+        }
+      : undefined);
   return { result: current, historical, error, busy, read };
 }
 
