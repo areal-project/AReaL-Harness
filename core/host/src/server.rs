@@ -2373,6 +2373,10 @@ impl Host {
             }
             // 分目录的归属还受工作台目录变更影响，不能只按 inputs.json 缓存。
             Ok(Some(inputs)) if inputs.config_home != self.home => {
+                self.read_models
+                    .shared_config_cache
+                    .borrow_mut()
+                    .remove(&key);
                 return self.uses_shared_config(registration, &inputs);
             }
             Ok(Some(inputs)) => Ok(Some(self.uses_shared_config(registration, &inputs))),

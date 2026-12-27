@@ -638,13 +638,19 @@ enum SaveCase {
     ProjectlessNoAuth,
     SameHome,
     ExternalCli,
+    ExternalAfterWorktree,
+    WorkbenchAlias,
+    LaunchAlias,
 }
 
 async fn native_save(case: SaveCase) -> Result<()> {
     use crate::server::{provider_catalog::Providers, workbench_utility};
     let split = !matches!(case, SaveCase::SameHome);
     let projectless = matches!(case, SaveCase::ProjectlessNoAuth);
-    let external = matches!(case, SaveCase::ExternalCli);
+    let external = matches!(
+        case,
+        SaveCase::ExternalCli | SaveCase::ExternalAfterWorktree
+    );
     let root = tempfile::tempdir()?;
     let mut base = crate::server::schedules::tests::fixture(root.path());
     Rc::get_mut(&mut base.registry).unwrap().vault =
@@ -659,18 +665,41 @@ async fn native_save(case: SaveCase) -> Result<()> {
         base.home.clone()
     };
     storage::private_dir(&config)?;
-    let options = json!({"home":native,"configHome":config});
+    let alias = config.with_file_name("config-alias");
+    let mut options = json!({"home":native,"configHome":config});
+    let mut launch_home = config.clone();
+    if matches!(case, SaveCase::WorkbenchAlias | SaveCase::LaunchAlias) {
+        std::os::unix::fs::symlink(&config, &alias)?;
+        if matches!(case, SaveCase::WorkbenchAlias) {
+            options["configHome"] = json!(alias);
+        } else {
+            launch_home = alias;
+        }
+    }
     base.gateway
         .workbench
         .set_test_source_and_options(&source, options.clone());
-    let keyed = matches!(case, SaveCase::ProjectWithKey | SaveCase::ExternalCli);
+    let keyed = external || matches!(case, SaveCase::ProjectWithKey);
     let registration = base.slots.borrow()["project"].registration.clone();
     let id = if external { "other-project" } else { "project" };
     let row = json!({"id":id,"root":registration.workspace,"projectless":projectless});
     storage::write(&native.join("projects.json"), &json!([row]))?;
-    let mut f = Fixture::connected(root, base, config.join("config.toml")).await;
+    let mut f = Fixture::connected(root, base, launch_home.join("config.toml")).await;
     f.runner.abort();
+    if matches!(case, SaveCase::ExternalAfterWorktree) {
+        assert!(desired(&f.host, &f.session)?.is_none());
+        Box::pin(crate::server::worktree_catalog::register_test_worktree(
+            &f.host,
+            &source,
+            id,
+            inputs(&f.host, "project")?,
+        ))
+        .await?;
+    }
     let initial = workbench_utility::models_catalog(&f.host, &source, &options)?;
+    let config_inputs =
+        crate::launch::config_inputs(&f.host.home, &inputs(&f.host, "project")?, &BTreeMap::new());
+    let before = areal_config::models::read(&config_inputs, &[])?;
     let command = uuid::Uuid::new_v4().to_string();
     let mut request = json!({"operation":"save","expectedRevision":initial["revision"],
         "authentication":if keyed {"apiKey"} else {"none"},
@@ -679,28 +708,38 @@ async fn native_save(case: SaveCase) -> Result<()> {
     if keyed {
         request["apiKey"] = json!("synthetic-test-value");
     }
-    let saved = Rc::new(Providers::default())
+    let providers = Rc::new(Providers::default());
+    let saved = providers
         .write(&f.host, &source, &command, &request)
         .await?;
     let journal = f.host.journal.native_snapshot(&scope("project"))?.1;
     let intent = &journal["outcomes"][&command];
     let target = desired(&f.host, &f.session)?;
     if external {
-        assert!(intent.is_null());
+        assert!(intent.is_null(), "external CLI received a model intent");
         assert!(target.is_none());
+        assert!(
+            !crate::server::worktree_catalog::saved_projects(&native)?
+                .iter()
+                .any(|row| row["id"] == registration.project_id)
+        );
         pass(&f.host, &f.session).await?;
         assert!(f.calls.try_recv().is_err());
         return Ok(());
     }
-    assert_eq!(intent["params"]["targetRevision"], saved["revision"]);
+    // Core 以启动时的文件路径计算修订号，目录别名指向相同文件也会有不同版本。
+    let core = areal_config::models::read(&config_inputs, &[])?;
+    let aliased = matches!(case, SaveCase::WorkbenchAlias | SaveCase::LaunchAlias);
+    assert_eq!(saved["revision"] != core.revision, aliased);
+    assert_eq!(intent["params"]["targetRevision"], core.revision);
     let target = target.context("missing background model binding")?;
     assert_eq!(target.source, source);
     assert_eq!(target.stamp["intent"], command);
-    assert_eq!(target.document.revision, saved["revision"]);
+    assert_eq!(target.document.revision, core.revision);
     assert_eq!(saved["data"][0]["models"][0]["id"], "fresh");
     assert_eq!(saved["projects"][0]["connected"], true);
     // 保存后的目录检查和后台应用各自读取当前代际。
-    let old = f.proof(initial["revision"].as_str().unwrap(), 0);
+    let old = f.proof(&before.revision, 0);
     f.call("areal/server/modelConfiguration/read")
         .await
         .reply(old.clone());
@@ -715,7 +754,7 @@ async fn native_save(case: SaveCase) -> Result<()> {
     let apply = f.call("areal/server/modelConfiguration/apply").await;
     let params = &apply.request["params"];
     assert_eq!(params["expectedGeneration"], "generation");
-    assert_eq!(params["targetRevision"], saved["revision"]);
+    assert_eq!(params["targetRevision"], core.revision);
     let mut proof = f.proof(&target.document.revision, 1);
     if keyed {
         let provider = &saved["data"][0];
@@ -736,8 +775,18 @@ async fn native_save(case: SaveCase) -> Result<()> {
     job.await??;
     assert_eq!(
         f.session.model_application.read(),
-        json!({"kind":"applied","revision":saved["revision"]})
+        json!({"kind":"applied","revision":core.revision})
     );
+    if aliased {
+        providers.recheck(&f.host, &source)?;
+        let read = f.call("areal/server/modelConfiguration/read").await;
+        let mut changes = f.host.changes.subscribe();
+        read.reply(f.proof(&core.revision, 1));
+        tokio::time::timeout(Duration::from_secs(5), changes.changed()).await??;
+        let status = providers.read(&f.host, &source)?;
+        assert_eq!(status["projects"][0]["applied"], true);
+        assert_eq!(status["revision"], saved["revision"]);
+    }
     if split {
         storage::write(&native.join("projects.json"), &json!([]))?;
         assert!(!f.host.project_uses_shared_config(&registration));
@@ -768,5 +817,22 @@ async fn native_save_same_home() -> Result<()> {
 async fn native_save_excludes_external_cli_in_same_workspace() -> Result<()> {
     LocalSet::new()
         .run_until(native_save(SaveCase::ExternalCli))
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_excludes_external_cli_after_worktree_registration() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::ExternalAfterWorktree))
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_save_accepts_config_directory_alias_on_either_side() -> Result<()> {
+    LocalSet::new()
+        .run_until(native_save(SaveCase::WorkbenchAlias))
+        .await?;
+    LocalSet::new()
+        .run_until(native_save(SaveCase::LaunchAlias))
         .await
 }

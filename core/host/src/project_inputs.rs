@@ -322,9 +322,9 @@ pub(super) fn native_config_home(host: &Host, project: &ProjectRegistration) -> 
         .utility_options(&owner)
         .or_else(|_| options(host, &owner))
         .ok()?;
-    let config = Path::new(options["configHome"].as_str()?);
+    let config = storage::canonical_pending(Path::new(options["configHome"].as_str()?)).ok()?;
     let path = options["config"].as_str().map(Path::new);
-    if !crate::workbench_owner::shared_config(config, config, path) {
+    if !crate::workbench_owner::shared_config(&config, &config, path) {
         return None;
     }
     let home = host.home.join("workbench/native");
@@ -342,7 +342,7 @@ pub(super) fn native_config_home(host: &Host, project: &ProjectRegistration) -> 
             .collect();
         cache.stamp = Some(stamp);
     }
-    (cache.roots.get(&project.project_id)? == &project.workspace).then(|| config.to_owned())
+    (cache.roots.get(&project.project_id)? == &project.workspace).then_some(config)
 }
 
 pub(super) fn managed(_host: &Host, options: &Value) -> Result<bool> {
