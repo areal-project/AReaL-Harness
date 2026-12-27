@@ -580,13 +580,20 @@ PUSH_BUNDLE_EXACT_PATHS = frozenset(
 )
 
 
+def is_push_bundle_path(path):
+    if path in PUSH_BUNDLE_EXACT_PATHS:
+        return True
+    if path.startswith(PUSH_BUNDLE_PREFIXES):
+        # 标准渲染器生产入口（index.html）不打包组件说明与包内文档；design-system 模式另有独立构建。
+        return not path.lower().endswith(".md")
+    return False
+
+
 def needs_push_bundle(plan):
     if plan.get("selectionFallback") or plan.get("selectionMode", "diff") != "diff":
         return True
     paths = set(plan.get("paths", ())).union(plan.get("safetyPaths", ()))
-    return any(
-        path in PUSH_BUNDLE_EXACT_PATHS or path.startswith(PUSH_BUNDLE_PREFIXES) for path in paths
-    )
+    return any(is_push_bundle_path(path) for path in paths)
 
 
 GUI_CHECKS = {

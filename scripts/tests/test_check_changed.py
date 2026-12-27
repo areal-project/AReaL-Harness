@@ -1062,6 +1062,10 @@ class ChangedChecks(unittest.TestCase):
             ["schemas/provider-config/index.ts"],
             ["design/tokens/tokens.json"],
             ["clients/gui/renderer/src/Composer.tsx", "core/host/src/lib.rs"],
+            [
+                "clients/gui/packages/browser-data/acceptance/PLAN.md",
+                "clients/gui/renderer/src/Sidebar.tsx",
+            ],
         )
         for paths in gui_cases:
             with self.subTest(gui_paths=paths):
@@ -1087,6 +1091,10 @@ class ChangedChecks(unittest.TestCase):
             ["core/engine/tests/http_model.rs"],
             ["core/host/tests/fixture.rs"],
             ["clients/cli/tests/host_lifecycle.rs"],
+            ["clients/gui/packages/browser-data/acceptance/PLAN.md"],
+            ["clients/gui/packages/browser-automation/README.md"],
+            ["clients/nsh/features/side/sideController.ts"],
+            ["clients/nsh/ext/areal-nsh-native/src/auth.rs"],
         )
         for paths in non_gui_cases:
             with self.subTest(non_gui_paths=paths):
