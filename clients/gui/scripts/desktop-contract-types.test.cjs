@@ -2,21 +2,26 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { resolve, join } = require("node:path");
-const { lstatSync, mkdtempSync, writeFileSync, rmSync } = require("node:fs");
+const fs = require("node:fs");
+const { mkdtempSync, writeFileSync, rmSync } = fs;
 const { tmpdir } = require("node:os");
 const { execFileSync, spawnSync } = require("node:child_process");
 // 暂存快照只有源码和已安装的依赖，在快照中构建本次待验证的解码器。
 const { createRequire } = require("node:module");
 const gui = resolve(__dirname, "..");
 const workbenchRequire = createRequire(join(gui, "packages/workbench/package.json"));
-// pnpm v11 的 .pnpm-workspace-state-v1.json 记录绝对 patches 路径；暂存快照符号链接复用依赖时跳过路径漂移误报。
-const [cmd, args] = lstatSync(join(gui, "node_modules")).isSymbolicLink()
-  ? [
-      "pnpm",
-      ["--config.verify-deps-before-run=false", "--dir", "packages/workbench", "run", "build"],
-    ]
-  : [process.execPath, [join(gui, "node_modules/vite-plus/bin/vp"), "run", "workbench-build"]];
-execFileSync(cmd, args, { cwd: gui });
+// pnpm v11 记录绝对 patches 路径；仅当符号链接复用且锁文件一致时跳过路径漂移误报。
+const nm = join(gui, "node_modules");
+const lock = (p) => fs.readFileSync(join(p, "pnpm-lock.yaml"), "utf8");
+const same =
+  fs.lstatSync(nm).isSymbolicLink() && lock(gui) === lock(join(fs.realpathSync(nm), ".."));
+execFileSync(
+  same ? "pnpm" : process.execPath,
+  same
+    ? ["--config.verify-deps-before-run=false", "--dir", "packages/workbench", "run", "build"]
+    : [join(nm, "vite-plus/bin/vp"), "run", "workbench-build"],
+  { cwd: gui },
+);
 const { commandDefinitions, validateCommandResponse } = workbenchRequire(
   "@areal/workbench/desktop-contract",
 );

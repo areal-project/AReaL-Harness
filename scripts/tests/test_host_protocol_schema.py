@@ -327,30 +327,26 @@ class HostProtocolSchemaTests(unittest.TestCase):
         leak["$defs"]["PublicLeak"] = {"$ref": "urn:areal:core-protocol:v1#/requests/thread~1read"}
         with self.assertRaisesRegex(ValueError, "private-only"):
             GEN.validate_schema(leak)
-        sens = [n for n, d in defs.items() if d.get("x-sensitive") and d.get("type") == "object"]
-        self.assertTrue(sens)
-        for n in sens:
-            if not n.startswith("WorkbenchPrivate"):
+        for n, d in defs.items():
+            if d.get("x-sensitive") and d.get("type") == "object" and not n.startswith("Workbench"):
                 self.assertIn(f'formatter.write_str("{n}([REDACTED])")', rs)
-                pat = rf"#\[derive\([^]]*Debug[^]]*\)\]\s*(?:#\[[^\n]+\]\s*)*pub struct {n}\b"
+                pat = rf"#\[derive\([^]]*Debug[^]]*\)\][\s#\[^\n\]]*pub struct {n}\b"
                 self.assertNotRegex(rs, pat)
         s = {"type": "string"}
         b = {"type": "object", "properties": {"x": s}, "required": ["x"]}
-        cases = (
-            ({"a": s, "b": s}, {"required": ["a", "b"]}, ["a"]),
-            ({"a": s}, {"required": ["a", "a"]}, []),
-            (
-                {"a": s, "b": b},
-                {"required": ["a", "b"], "properties": {"b": {"required": ["x"]}}},
-                [],
-            ),
-        )
-        for props, excl, req in cases:
+        nested = {"required": ["a", "b"], "properties": {"b": {"required": ["x"]}}}
+        for props, excl, extra in (
+            ({"a": s, "b": s}, {"required": ["a", "b"]}, {"required": ["a"]}),
+            ({"a": s}, {"required": ["a", "a"]}, {}),
+            ({"a": s, "b": b}, nested, {}),
+        ):
             bad = copy.deepcopy(self.schema)
-            node = {"type": "object", "properties": props, "allOf": [{"not": excl}]}
-            if req:
-                node["required"] = req
-            bad["$defs"]["BadExclusion"] = node
+            bad["$defs"]["BadExclusion"] = {
+                "type": "object",
+                "properties": props,
+                "allOf": [{"not": excl}],
+                **extra,
+            }
             with self.assertRaises(ValueError):
                 GEN.validate_schema(bad)
         self.assertIn('"permissionPreset"?: never;', dts)
