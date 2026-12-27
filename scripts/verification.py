@@ -450,6 +450,7 @@ def gui_inputs(root):
                 "--exclude-standard",
                 "-z",
                 "clients/gui",
+                "packages/browser-automation",
                 "packages/ui-tokens",
                 "schemas/provider-config",
             ],

@@ -182,7 +182,7 @@ PUSH_SMOKES = {
 
 
 REUSE_ALLOWED_PREFIXES = tuple(
-    "clients/gui/ packages/ui-tokens/ clients/client-ts/ clients/nsh/ design/tokens/ docs/".split()
+    "clients/gui/ packages/browser-automation/ packages/ui-tokens/ clients/client-ts/ clients/nsh/ design/tokens/ docs/".split()
 )
 REUSE_ALLOWED_EXACT = frozenset(
     "AGENTS.md README.md README.en.md CONTRIBUTING.md CONTRIBUTING.en.md "
@@ -592,6 +592,7 @@ PUSH_BUNDLE_PREFIXES = (
     "clients/gui/renderer/",
     "clients/gui/packages/",
     "packages/ui-tokens/",
+    "packages/browser-automation/",
     "clients/gui/patches/",
     "schemas/provider-config/",
     "design/tokens/",
@@ -644,6 +645,7 @@ GUI_ROOTS = (
     "clients/client-ts/",
     "clients/gui/",
     "packages/ui-tokens/",
+    "packages/browser-automation/",
     "schemas/",
     "core/sdk-typescript/",
     "runtime/sdk-typescript/",
@@ -697,7 +699,9 @@ def check_input(name, path, crates):
         if (name == "rust-lint" or "core/server/" in roots) and is_source_input_path(path):
             return True
         if name == "schema":
-            return path.startswith("clients/gui/packages/") or path in {
+            return path.startswith(
+                ("clients/gui/packages/", "packages/browser-automation/")
+            ) or path in {
                 "Makefile",
                 "scripts/desktop-schemas.py",
                 "scripts/ci-rust-tools.py",

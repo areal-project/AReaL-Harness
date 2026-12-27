@@ -69,7 +69,7 @@ test("GUI gate grandfathers existing modules and rejects new or renamed business
     join(root, "clients/gui/renderer/src/moved.mjs"),
   );
   await put("scripts/shipped.cjs", "module.exports = {};");
-  await put("packages/browser-automation/src/new-tool.cjs");
+  await put("../../packages/browser-automation/src/new-tool.cjs");
   git("add", "-A");
   await put("scripts/prepare-recording.mjs");
   const rejected = run();

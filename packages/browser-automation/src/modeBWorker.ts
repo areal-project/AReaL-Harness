@@ -1,8 +1,5 @@
 import { DesktopCast, sendInput } from "./modeBDesktop.js";
-import type {
-  BrowserDesktopInput,
-  BrowserNavigation,
-} from "../../client/generated/host-protocol.js";
+import type { BrowserDesktopInput, BrowserNavigation } from "@areal/client-ts/host-protocol";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { randomUUID, createHash } from "node:crypto";

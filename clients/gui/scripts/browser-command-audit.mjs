@@ -194,7 +194,7 @@ export function commandAudit(group, origin) {
 
 export function runAudits() {
   const require = createRequire(import.meta.url);
-  const { supportedMethods } = require("../packages/browser-automation/dist/index.cjs");
+  const { supportedMethods } = require("../../../packages/browser-automation/dist/index.cjs");
   const script = fileURLToPath(
     new URL("../../../scripts/shared-host-schedule-smoke.mjs", import.meta.url),
   );

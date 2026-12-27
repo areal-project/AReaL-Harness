@@ -143,4 +143,4 @@ bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
 
 移除条目或撤销设备后，Host 会在重新核权时断开订阅连接。换代后需重新授权。远端 PeerId 不能使用本机设备授权。外置提供方沿用其自己的 providerGeneration 策略。
 
-在仓库根执行 make build、cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker 和 pnpm --dir clients/gui/packages/browser-automation run build。安装匹配的 Playwright Chromium。按上文设置 AREAL_TEST_BIN_DIR 并执行全套验证后，另跑 bash clients/nsh/verification/verify.sh browser。此入口使用隔离 Host、配对设备与有窗调试 worker，验证 JPEG、接管、冻结、坐标、归还、退订和关闭。不会替生产包批准钥匙串弹窗。
+在仓库根执行 make build、cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker 和 pnpm --dir clients/gui --filter @areal/browser-automation build。安装匹配的 Playwright Chromium。按上文设置 AREAL_TEST_BIN_DIR 并执行全套验证后，另跑 bash clients/nsh/verification/verify.sh browser。此入口使用隔离 Host、配对设备与有窗调试 worker，验证 JPEG、接管、冻结、坐标、归还、退订和关闭。不会替生产包批准钥匙串弹窗。

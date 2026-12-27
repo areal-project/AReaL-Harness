@@ -14,7 +14,7 @@ async function fixture(t) {
 }
 test("Host snapshot bytes, private headers, scope and CSP are enforced", async (t) => {
   const worker = require("node:module").createRequire(
-    require.resolve("../packages/browser-automation/package.json"),
+    require.resolve("../../../packages/browser-automation/package.json"),
   );
   const compiled = worker("esbuild").buildSync({
     entryPoints: [worker.resolve("./src/features/transfer.ts")],

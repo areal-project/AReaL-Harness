@@ -810,6 +810,13 @@ test("cold snapshot builds require workbench in their own dependency closure", a
   assert.throws(() => checkBuildGraph(tasks), /snapshots-build needs workbench-build.*app/);
 });
 
+test("desktop-build requires the top-level browser automation package", async () => {
+  const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
+  const tasks = structuredClone(buildTasks);
+  delete tasks["browser-automation-build"];
+  assert.throws(() => checkBuildGraph(tasks), /Missing build task for @areal\/browser-automation/);
+});
+
 test("ui-build must build the top-level ui-tokens package", async () => {
   const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
   const tasks = structuredClone(buildTasks);

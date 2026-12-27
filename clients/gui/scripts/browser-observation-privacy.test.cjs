@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { observeAx } = require("../packages/browser-automation/dist/modeBAx.cjs");
+const { observeAx } = require("../../../packages/browser-automation/dist/modeBAx.cjs");
 // Linux 的便携合同运行器预装 Chrome，不依赖 Playwright 的用户缓存。
 const executablePath =
   process.platform === "linux" && require("node:fs").existsSync("/usr/bin/google-chrome")
@@ -368,7 +368,7 @@ test("omitted anonymous parents do not remove private field echo taint", async (
 });
 
 test("real Chromium AX requires exact native GET fields and never grants pixels", async () => {
-  const { ModeBSidecar } = require("../packages/browser-automation/dist/index.cjs");
+  const { ModeBSidecar } = require("../../../packages/browser-automation/dist/index.cjs");
   const side = await ModeBSidecar.launch({ headless: true, executablePath });
   try {
     const { page, input } = side;
@@ -417,8 +417,8 @@ test("real Chromium AX requires exact native GET fields and never grants pixels"
 });
 
 test("approved Ref Enter binds one native GET navigation and clears on the next navigation", async () => {
-  const { ModeBSidecar } = require("../packages/browser-automation/dist/index.cjs");
-  const { BrowserTools } = require("../packages/browser-automation/dist/modeBTools.cjs");
+  const { ModeBSidecar } = require("../../../packages/browser-automation/dist/index.cjs");
+  const { BrowserTools } = require("../../../packages/browser-automation/dist/modeBTools.cjs");
   const side = await ModeBSidecar.launch({ headless: true, executablePath });
   try {
     const { page } = side;
