@@ -105,6 +105,24 @@ function formatComponentKinds(components: readonly string[] | undefined): string
     .join(", ");
 }
 
+function blockedReason(code: string): string {
+  const [reason, kind] = code.split(":");
+  switch (reason) {
+    case "host_protocol_too_old": return tr("Requires a newer app version");
+    case "missing_sandbox_capability": return tr("Required sandbox features are unavailable");
+    case "packageDependenciesUnsupported": return tr("Unsupported package dependencies");
+    case "userConfigPositionUnsupported":
+    case "userConfigUnsupported": return tr("Unsupported plugin settings");
+    case "requiredKindMissing": return tr("Missing required component: {0}", formatComponentKinds([kind]));
+    case "requiredKindUnsupported": return tr("Unsupported component: {0}", formatComponentKinds([kind]));
+    default: return tr("Unsupported plugin requirements");
+  }
+}
+
+function blockedSummary(codes: readonly string[]) {
+  return [...new Set(codes.map(blockedReason))].join(" · ") || tr("Unsupported plugin requirements");
+}
+
 const PENDING_OPERATION_LABELS: Record<string, string> = {
   get pluginInstall() { return tr("plugin installation"); },
   get pluginUninstall() { return tr("plugin uninstall"); },
@@ -322,18 +340,14 @@ function PluginDetailPanel(props: {
                 testID="settings.plugins.detail.blocked"
                 tone="error"
                 title={tr("Compatibility Blocked")}
-                message={
-                  blockReasons.length > 0
-                    ? tr("Blocked by runtime compatibility: {0}", blockReasons.join(", "))
-                    : tr("This installed plugin is blocked by current runtime policy.")
-                }
+                message={blockedSummary(blockReasons)}
               />
             ) : null}
 
             {/* 头部概览与安装/启停/Setup */}
             <SettingsGroup
               title={detail.displayName || detail.name}
-              subtitle={detail.description || detail.id}
+              subtitle={detail.description?.trim() || tr("No description")}
               action={
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                   {!detail.installed ? (
@@ -1657,7 +1671,6 @@ export function PluginsMcpPage(props: {
               // 仅读取未追踪的 catalogReader 快照判断初始命中，避免 tick 变更时整颗卸载重建 PluginDetailPanel 丢失报错/状态
               const initialMatch =
                 catalogReader.state.kind === "ready"
-                  && !catalogReader.state.value.userOnly
                   ? catalogReader.state.value.data.find((p) => p.id === detailId) ?? null
                   : null;
               if (initialMatch) {
@@ -1720,7 +1733,7 @@ export function PluginsMcpPage(props: {
                       }}
                     >
                       <ToggleGroupItem value="managed" testID="settings.plugins.view.managed">
-                        {tr("Managed")}
+                        {props.ctx.copy().plugins.installed}
                       </ToggleGroupItem>
                       <ToggleGroupItem value="public" testID="settings.plugins.view.public">
                         {tr("Public Market")}
@@ -1796,11 +1809,14 @@ export function PluginsMcpPage(props: {
                                   title={item.displayName || item.name}
                                   description={
                                     row.blocked
-                                      ? tr("Compatibility blocked ({0})", row.reasons.join(", ") || tr("policy"))
-                                      : item.description || item.id
+                                      ? blockedSummary(row.reasons)
+                                      : item.description?.trim() || tr("No description")
                                   }
                                   control={
                                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                      {!row.blocked && !item.description?.trim() && item.components?.length ? (
+                                        <Badge variant="outline">{formatComponentKinds(item.components)}</Badge>
+                                      ) : null}
                                       {item.version || item.installedVersion ? (
                                         <Badge variant="outline">
                                           {`v${item.installedVersion ?? item.version}`}
@@ -1821,10 +1837,9 @@ export function PluginsMcpPage(props: {
                                         variant="outline"
                                         size="xs"
                                         testID={`settings.plugins.open.${item.id}`}
-                                        disabled={catalog.userOnly}
                                         onPress={() => openPluginId.set(item.id)}
                                       >
-                                        {item.installed ? tr("Configure") : tr("Inspect")}
+                                        {item.installed && !catalog.userOnly ? tr("Configure") : tr("Inspect")}
                                       </Button>
                                     </View>
                                   }

@@ -8,6 +8,7 @@ import type { NativeSettingsProjectItem } from "../../features/settings/settings
 export interface SettingsWorkbenchFixtureOptions {
   readOnly?: boolean;
   zeroThreadProject?: boolean;
+  userOnly?: boolean;
   subscriptionOwner?: "nativeV1" | "legacy";
   subscriptionPendingLogin?: boolean;
   unknownNextMethod?: string;
@@ -38,7 +39,7 @@ export function createSettingsWorkbenchFixture(
   options: SettingsWorkbenchFixtureOptions = {},
 ) {
   const readOnly = options.readOnly === true;
-  const projects: NativeSettingsProjectItem[] = options.zeroThreadProject
+  const projects: NativeSettingsProjectItem[] = options.userOnly ? [] : options.zeroThreadProject
     ? [WORKBENCH_PROJECTS[1]]
     : WORKBENCH_PROJECTS;
 
@@ -238,7 +239,7 @@ export function createSettingsWorkbenchFixture(
       id: "github-review@areal-official",
       name: "github-review",
       displayName: "GitHub PR & Issue Suite",
-      description: "Automated pull request triage, code review rules, and GitHub MCP integration.",
+      description: options.userOnly ? "" : "Automated pull request triage, code review rules, and GitHub MCP integration.",
       installed: true,
       enabled: true,
       version: "2.4.0",
@@ -366,7 +367,7 @@ export function createSettingsWorkbenchFixture(
         components: [],
         compatibility: {
           state: "blocked",
-          reasonCodes: ["host_protocol_too_old", "missing_sandbox_capability"],
+          reasonCodes: ["host_protocol_too_old", "missing_sandbox_capability", "requiredKindMissing:skills", "future_reason"],
         },
         validation: {
           scope: "user",
@@ -516,7 +517,7 @@ export function createSettingsWorkbenchFixture(
       id: "release-notes",
       managed: false,
       name: "Release Notes Drafter",
-      description: "Generate structured release summaries from commit ranges.",
+      description: options.userOnly ? "" : "Generate structured release summaries from commit ranges.",
       enabled: true,
       overridden: false,
       revision: "u-rev-2",
