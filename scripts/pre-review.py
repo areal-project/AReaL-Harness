@@ -191,6 +191,10 @@ def build_steps(
     if canary.intersection(changed):
         steps.append({"id": "host-canary-sweep-test", "cmd": ["make", "host-canary-sweep-test"]})
 
+    assembly = {"scripts/assemble-nsh-release.mjs", "scripts/tests/test_assemble_nsh_release.mjs"}
+    if assembly.intersection(changed):
+        steps.append({"id": "nsh-release-test", "cmd": ["make", "nsh-release-test"]})
+
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
     gui_files = [
         p

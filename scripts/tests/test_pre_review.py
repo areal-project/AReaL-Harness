@@ -55,6 +55,19 @@ class PreReviewRoutingTests(unittest.TestCase):
             ids = [step["id"] for step in json.loads(plan)["steps"]]
             self.assertEqual(ids.count("host-release-soak-test"), int(path != "README.md"))
 
+    def test_nsh_release_plan_is_json_and_scoped(self):
+        for path in (
+            "scripts/assemble-nsh-release.mjs",
+            "scripts/tests/test_assemble_nsh_release.mjs",
+            "scripts/pre-review.py",
+        ):
+            with self.subTest(path=path), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(pre_review.main(["--plan", "--files", path]), 0)
+                commands = [step["cmd"] for step in json.loads(output.getvalue())["steps"]]
+                self.assertEqual(
+                    commands.count(["make", "nsh-release-test"]), int(path.endswith(".mjs"))
+                )
+
     def test_real_manifest_gate_is_scoped_and_propagates_failure(self):
         for path in (
             "clients/gui/package.json",

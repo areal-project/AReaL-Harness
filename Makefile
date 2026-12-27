@@ -391,6 +391,10 @@ host-release-soak: $(CORE_BUILD_DEP) ## 隔离独立 Host 多代浸泡，参数�
 host-release-soak-test:
 	node --test scripts/tests/test_host_release_soak.mjs
 
+.PHONY: nsh-release-test
+nsh-release-test:
+	node --test scripts/tests/test_assemble_nsh_release.mjs
+
 .PHONY: release-soak packaged-workgroup-smoke desktop-schemas desktop-schema-check package
 release-soak: $(CORE_BUILD_DEP) ## 搬迁打包产物与多代运行时的真实发版浸泡验收
 	node scripts/release-soak.mjs
