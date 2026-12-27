@@ -2,6 +2,7 @@ use super::*;
 use crate::model::{Message, Model, ModelStream};
 use async_trait::async_trait;
 mod concurrent_creation;
+mod side_cost;
 
 struct Idle;
 #[async_trait]

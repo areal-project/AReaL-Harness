@@ -267,6 +267,7 @@ pub(crate) enum SummaryReasoningFallback {
 tokio::task_local! {
     pub(crate) static REQUEST_OWNER: (String, String);
     pub(crate) static REQUEST_SUBAGENT: bool;
+    static SIDE_CACHE_PARENT: Option<String>;
     pub(crate) static CHAT_RUNTIME_POLICY: ChatRuntimePolicy;
     // 在构造 HTTP/WS 解码器时捕获；流后续不依赖执行它的 Tokio 任务。
     pub(crate) static RESPONSE_BUFFER_LIMIT: usize;
@@ -278,6 +279,45 @@ tokio::task_local! {
     pub(crate) static SUMMARY_REASONING_FALLBACK: SummaryReasoningFallback;
     // Responses 高推理模式下，为默认 16 KiB 输出上限提供求解输出保底并在纯思维链耗尽后阶梯抬升（仍受 Goal cap 约束）。
     pub(crate) static SOLVE_OUTPUT_FLOOR: u64;
+}
+
+pub(crate) struct ThreadRouting {
+    thread_id: String,
+    is_subagent: bool,
+    cache_parent: Option<String>,
+}
+
+impl ThreadRouting {
+    pub(crate) fn new(thread: &areal_protocol::Thread) -> Self {
+        // Side 创建只接受本项目普通会话或 Fork，不能嵌套。只有正文缓存提示复用来源。
+        let cache_parent = match &thread.conversation {
+            Some(areal_protocol::Conversation::Side {
+                policy: areal_protocol::SidePolicy::ExecutableV2,
+                origin,
+                ..
+            }) => Some(origin.source_thread_id.clone()),
+            _ => None,
+        };
+        Self {
+            thread_id: thread.id.clone(),
+            is_subagent: thread.parent_thread_id.is_some() || thread.session_id != thread.id,
+            cache_parent,
+        }
+    }
+
+    pub(crate) async fn scope<F: std::future::Future>(
+        self,
+        turn_id: String,
+        future: F,
+    ) -> F::Output {
+        scope_request_owner(
+            self.thread_id,
+            turn_id,
+            self.is_subagent,
+            SIDE_CACHE_PARENT.scope(self.cache_parent, future),
+        )
+        .await
+    }
 }
 
 /// 绑定当前模型请求的线程与轮次归属；`is_subagent` 用于在配置了上游任务会话前缀时隔离并发子线程路由。

@@ -640,20 +640,47 @@ impl Engine {
                 {
                     return Err(invalid("PROFILE_NOT_SUPPORTED"));
                 }
-                let source = engine
-                    .store
-                    .read_thread(&request.source_thread_id)
-                    .await
-                    .map_err(invalid)?;
+                // 空闲且完整物化的历史与已提交版本一致。活跃回合可能含流式草稿，
+                // 归档、压缩或提交结果不明时继续以磁盘快照为准。
+                let source = &source_state.thread;
+                let (source_id, cwd, seed, turns) = if source_cell.state.is_loaded()
+                    && source_state.active.is_none()
+                    && !source_state.poisoned
+                    && !source_state.compacting
+                    && source.history_archive.is_none()
+                    && source
+                        .turns
+                        .last()
+                        .is_none_or(|t| t.status != TurnStatus::InProgress)
+                {
+                    (
+                        source.id.clone(),
+                        source.cwd.clone(),
+                        source.model_history_seed().cloned(),
+                        source.turns.clone(),
+                    )
+                } else {
+                    let stored = engine
+                        .store
+                        .read_thread(&request.source_thread_id)
+                        .await
+                        .map_err(invalid)?;
+                    let seed = stored.model_history_seed().cloned();
+                    (stored.id, stored.cwd, seed, stored.turns)
+                };
                 drop(source_state);
-                let (mut prefix, mut sources) = match source.model_history_seed() {
+                let (mut prefix, mut sources) = match seed {
                     Some(seed) => engine
                         .store
-                        .read_fork_snapshot_with_sources(&seed.snapshot_id)
+                        .fork_snapshot_page(seed.snapshot_id, |turns, ids| Ok((turns, ids)))
+                        .await
                         .map_err(invalid)?,
-                    None => (Vec::new(), Vec::new()),
+                    None => (
+                        Vec::with_capacity(turns.len()),
+                        Vec::with_capacity(turns.len()),
+                    ),
                 };
-                for mut turn in source.turns.clone() {
+                for mut turn in turns {
                     if turn.status == TurnStatus::InProgress {
                         turn.items
                             .retain(|item| matches!(item, Item::UserMessage { .. }));
@@ -666,11 +693,11 @@ impl Engine {
                         turn.instruction_snapshot = None;
                         turn.instruction_attribution = None;
                         prefix.push(turn);
-                        sources.push(source.id.clone());
+                        sources.push(source_id.clone());
                         break;
                     }
                     prefix.push(turn);
-                    sources.push(source.id.clone());
+                    sources.push(source_id.clone());
                 }
                 let model = engine
                     .configured_model(&config)
@@ -681,9 +708,15 @@ impl Engine {
                 } else {
                     engine.limits.max_history_bytes.min(64 * 1024 * 1024)
                 };
+                let source_turn_id = prefix
+                    .last()
+                    .map(|turn| turn.id.clone())
+                    .unwrap_or_default();
+                let turn_count = prefix.len();
+                let item_count = prefix.iter().map(|turn| turn.items.len()).sum();
                 let (snapshot_id, logical_bytes) = engine
                     .store
-                    .write_fork_snapshot(prefix.clone(), sources, limit)
+                    .write_fork_snapshot(prefix, sources, limit)
                     .await
                     .map_err(invalid)?;
                 let thread_id = id();
@@ -691,18 +724,15 @@ impl Engine {
                     conversation: Some(areal_protocol::Conversation::Side {
                         version: 2,
                         origin: areal_protocol::ConversationOrigin {
-                            source_thread_id: source.id,
-                            source_turn_id: prefix
-                                .last()
-                                .map(|turn| turn.id.clone())
-                                .unwrap_or_default(),
+                            source_thread_id: source_id,
+                            source_turn_id,
                             boundary: "stableInput".into(),
                             snapshot_id: snapshot_id.clone(),
                         },
                         reference_snapshot: areal_protocol::HistorySeed {
                             snapshot_id,
-                            turn_count: prefix.len(),
-                            item_count: prefix.iter().map(|turn| turn.items.len()).sum(),
+                            turn_count,
+                            item_count,
                             logical_bytes,
                         },
                         policy: areal_protocol::SidePolicy::ExecutableV2,
@@ -724,7 +754,7 @@ impl Engine {
                     created_at: now(),
                     updated_at: now(),
                     status: ThreadStatus::Idle,
-                    cwd: source.cwd,
+                    cwd,
                     cli_version: env!("CARGO_PKG_VERSION").into(),
                     source: "appServer".into(),
                     ephemeral: false,

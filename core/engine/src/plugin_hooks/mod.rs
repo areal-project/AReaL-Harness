@@ -102,13 +102,16 @@ impl Manager {
                 .is_some_and(|t| t.allow_read_only_commands)
     }
     pub(super) fn publish(&self, hooks: Vec<BoundHook>, enabled: HashSet<String>) {
+        self.publish_enabled(enabled);
+        *self.plans.write().unwrap() = hooks;
+    }
+    pub(super) fn publish_enabled(&self, enabled: HashSet<String>) {
         for (plugin, _, token) in self.invocations.lock().unwrap().values() {
             if !enabled.contains(plugin) {
                 token.cancel();
             }
         }
         *self.enabled.write().unwrap() = enabled;
-        *self.plans.write().unwrap() = hooks;
     }
     /// Revoke only: a watcher cannot grant trust or admit a replacement definition.
     pub(crate) fn revoke_disabled_packages(&self, current: &BTreeMap<String, String>) {

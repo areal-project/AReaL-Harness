@@ -1082,12 +1082,11 @@ impl Engine {
                     emit_item(cell, "item/started", &thread_id, &turn_id, &item);
                 }
                 let mut completion_items = HashSet::from([item_id.clone()]);
-                let (generation, is_subagent) = {
+                let (generation, routing) = {
                     let state = cell.state.lock().await;
                     (
                         state.active.as_ref().unwrap().generation.clone(),
-                        state.thread.parent_thread_id.is_some()
-                            || state.thread.session_id != state.thread.id,
+                        model::ThreadRouting::new(&state.thread),
                     )
                 };
                 let mut response_deadline = watchdog::ResponseDeadline::new(
@@ -1107,11 +1106,8 @@ impl Engine {
                 let response = {
                     let pending_response = tokio::time::timeout_at(
                         response_deadline.deadline(),
-                        model::scope_request_owner(
-                            thread_id.clone(),
-                            turn_id.clone(),
-                            is_subagent,
-                            async {
+                        routing
+                            .scope(turn_id.clone(), async {
                                 anyhow::ensure!(
                                     !cancel.is_cancelled(),
                                     crate::outcome::TurnCancelled
@@ -1143,9 +1139,8 @@ impl Engine {
                                     ))
                                     .await
                                     .map(|stream| meter.wrap(stream))
-                            },
-                        )
-                        .instrument(model_span.clone()),
+                            })
+                            .instrument(model_span.clone()),
                     );
                     tokio::pin!(pending_response);
                     tokio::select! {

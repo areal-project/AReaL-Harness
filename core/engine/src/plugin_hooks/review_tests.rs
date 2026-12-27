@@ -44,6 +44,16 @@ async fn peer_disable_revokes_frozen_hook_and_background_invocation() {
     let cell = engine.cell(&thread.id).await.unwrap();
     let hook = engine.frozen_plugin_hooks(&thread).pop().unwrap();
     ensure_current(&engine, &cell, &hook).await.unwrap();
+    // 目录摘要未变时，执行前的独立撤权也必须可在重新启用后恢复。
+    store
+        .configure(&d.id, "user", false, store.list().unwrap().revision)
+        .unwrap();
+    assert!(ensure_current(&engine, &cell, &hook).await.is_err());
+    store
+        .configure(&d.id, "user", true, store.list().unwrap().revision)
+        .unwrap();
+    engine.refresh_plugins().await.unwrap();
+    ensure_current(&engine, &cell, &hook).await.unwrap();
     let cancel = CancellationToken::new();
     engine.plugin_hooks.invocations.lock().unwrap().insert(
         "owned-background".into(),

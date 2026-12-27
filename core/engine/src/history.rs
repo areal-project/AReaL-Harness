@@ -494,8 +494,8 @@ fn history_watching(
 pub(super) fn history_with_tool_sources<'a>(
     thread: &'a Thread,
     store: &store::Store,
-    mut tool_sources: Option<&mut Vec<&'a Item>>,
-    mut watch: Option<&mut ReceiptWatch<'_>>,
+    tool_sources: Option<&mut Vec<&'a Item>>,
+    watch: Option<&mut ReceiptWatch<'_>>,
 ) -> anyhow::Result<Vec<Message>> {
     if let Some(areal_protocol::Conversation::Side {
         reference_snapshot,
@@ -564,10 +564,11 @@ pub(super) fn history_with_tool_sources<'a>(
         messages.insert(0, Message::text("areal_context", context));
         return Ok(messages);
     }
-    if let Some(history_seed) = thread.model_history_seed() {
+    if thread.model_history_seed().is_some() {
         let mut logical = logical_history(thread, store)?;
+        let inherited = logical.turns.len() - thread.turns.len();
         // 检查点越过继承块并落在本地冷段时，冷段边界代表整个此前逻辑前缀。
-        if thread
+        let archived = thread
             .context_checkpoint
             .as_ref()
             .is_some_and(|checkpoint| {
@@ -575,39 +576,34 @@ pub(super) fn history_with_tool_sources<'a>(
                     .history_archive
                     .as_ref()
                     .is_some_and(|archive| archive.through_item_id == checkpoint.through_item_id)
-            })
-        {
-            let count = history_seed.turn_count.min(logical.turns.len());
-            logical.turns.drain(..count);
-        }
-        let mut messages = history_watching(&logical, store, watch)?;
-        if thread.is_executable_side() {
-            let inherited = store.read_fork_snapshot(&history_seed.snapshot_id)?;
-            let boundary_in_seed = thread.context_checkpoint.as_ref().is_none_or(|checkpoint| {
-                inherited
-                    .iter()
-                    .flat_map(|turn| &turn.items)
-                    .any(|item| item.id() == checkpoint.through_item_id)
             });
-            let boundary = if boundary_in_seed {
-                let mut seed = logical.clone();
-                seed.turns = inherited;
-                seed.history_archive = None;
-                history(&seed, store)?.len().min(messages.len())
-            } else {
-                messages
-                    .iter()
-                    .position(|message| {
-                        message
-                            .text_content()
-                            .starts_with("Work summary through item ")
-                    })
-                    .map_or(0, |index| index + 1)
-            };
-            messages.insert(boundary, Message::text("system", "Side conversation boundary. The inherited conversation above is frozen reference history. Do not continue its unfinished work or replay its tools. Only a new user request in this child conversation authorizes action."));
+        let side = thread.is_executable_side().then(|| {
+            logical.turns[..inherited]
+                .iter()
+                .map(|t| t.items.len())
+                .sum::<usize>()
+        });
+        if archived {
+            logical.turns.drain(..inherited);
         }
-        return Ok(messages);
+        return replay(
+            &logical,
+            store,
+            None,
+            watch,
+            side.map(|count| if archived { 0 } else { count }),
+        );
     }
+    replay(thread, store, tool_sources, watch, None)
+}
+
+fn replay<'a>(
+    thread: &'a Thread,
+    store: &store::Store,
+    mut tool_sources: Option<&mut Vec<&'a Item>>,
+    mut watch: Option<&mut ReceiptWatch<'_>>,
+    side_items: Option<usize>,
+) -> anyhow::Result<Vec<Message>> {
     let mut messages = Vec::new();
     let dehydrated_tool_media: HashSet<&str> = thread
         .context_checkpoint
@@ -731,7 +727,12 @@ pub(super) fn history_with_tool_sources<'a>(
             _ => {}
         }
     }
-    for item in items.into_iter().skip(start) {
+    // 先记录投影位置，等工具图片归位后再插入，空助手消息与普通回放一起过滤。
+    let mut boundary = None;
+    for (index, item) in items.into_iter().enumerate().skip(start) {
+        if side_items == Some(index) {
+            boundary = Some(messages.len() + visuals.len());
+        }
         if matches!(
             item,
             Item::UserMessage { .. } | Item::AgentMessage { .. } | Item::AgentMedia { .. }
@@ -1075,6 +1076,21 @@ pub(super) fn history_with_tool_sources<'a>(
         messages.push(message);
     }
     messages.append(&mut visuals);
+    if let Some(count) = side_items {
+        let index = if start > count || (start == 0 && thread.context_checkpoint.is_some()) {
+            messages
+                .iter()
+                .position(|message| {
+                    message
+                        .text_content()
+                        .starts_with("Work summary through item ")
+                })
+                .map_or(0, |index| index + 1)
+        } else {
+            boundary.unwrap_or(messages.len())
+        };
+        messages.insert(index, Message::text("system", "Side conversation boundary. The inherited conversation above is frozen reference history. Do not continue its unfinished work or replay its tools. Only a new user request in this child conversation authorizes action."));
+    }
     messages.retain(|m| {
         m.role != "assistant"
             || !m.text_content().is_empty()
@@ -1163,6 +1179,44 @@ pub(crate) fn uploaded_content(
     uploaded_content_with_media(input, media, store)
 }
 
+pub(crate) fn validate_uploaded_media(
+    modality: Modality,
+    declared_text: bool,
+    media: Option<&areal_protocol::MediaRef>,
+    bytes: &[u8],
+) -> anyhow::Result<crate::desktop::media::ValidatedMedia> {
+    let inferred = crate::desktop::media::validate_media(
+        media.map_or("application/octet-stream", |media| media.mime_type.as_str()),
+        bytes,
+    );
+    // Registered text predates the stricter upload policy. Frozen legacy
+    // text hints remain usable unless a supported media signature disagrees.
+    let recorded_text = media.is_some_and(|media| media.mime_type == "text/plain")
+        || media.is_none()
+            && declared_text
+            && inferred
+                .as_ref()
+                .map_or(true, |media| media.mime == "text/plain");
+    let validated = if recorded_text {
+        std::str::from_utf8(bytes)?;
+        crate::desktop::media::ValidatedMedia {
+            mime: "text/plain",
+            modality: Modality::File,
+        }
+    } else {
+        inferred?
+    };
+    anyhow::ensure!(
+        media.is_none_or(|media| media.size_bytes == bytes.len() as u64),
+        "uploaded media size changed"
+    );
+    anyhow::ensure!(
+        validated.modality == modality,
+        "uploaded media modality mismatch"
+    );
+    Ok(validated)
+}
+
 pub(crate) fn uploaded_content_with_media(
     input: &Input,
     media: Option<&areal_protocol::MediaRef>,
@@ -1184,35 +1238,9 @@ pub(crate) fn uploaded_content_with_media(
             format!("{:x}", sha2::Sha256::digest(&bytes)) == id,
             "uploaded media integrity changed"
         );
-        let inferred = crate::desktop::media::validate_media(
-            media.map_or("application/octet-stream", |media| media.mime_type.as_str()),
-            &bytes,
-        );
-        // Registered text predates the stricter upload policy. Frozen legacy
-        // text hints remain usable unless a supported media signature disagrees.
-        let recorded_text = media.is_some_and(|media| media.mime_type == "text/plain")
-            || media.is_none()
-                && matches!(input, Input::File { mime_type: Some(mime), .. } if mime == "text/plain")
-                && inferred
-                    .as_ref()
-                    .map_or(true, |media| media.mime == "text/plain");
-        let validated = if recorded_text {
-            std::str::from_utf8(&bytes)?;
-            crate::desktop::media::ValidatedMedia {
-                mime: "text/plain",
-                modality: Modality::File,
-            }
-        } else {
-            inferred?
-        };
-        anyhow::ensure!(
-            media.is_none_or(|media| media.size_bytes == bytes.len() as u64),
-            "uploaded media size changed"
-        );
-        anyhow::ensure!(
-            validated.modality == input.modality(),
-            "uploaded media modality mismatch"
-        );
+        let declared_text =
+            matches!(input, Input::File { mime_type: Some(mime), .. } if mime == "text/plain");
+        let validated = validate_uploaded_media(input.modality(), declared_text, media, &bytes)?;
         if validated.mime == "text/plain" {
             let text = std::str::from_utf8(&bytes)?
                 .strip_prefix('\u{feff}')

@@ -225,7 +225,7 @@ fn read_resource(
     result.with_context(|| format!("read skill resource {resource}"))
 }
 
-fn resource_version(metadata: &std::fs::Metadata) -> anyhow::Result<String> {
+pub(super) fn resource_version(metadata: &std::fs::Metadata) -> anyhow::Result<String> {
     use std::os::unix::fs::MetadataExt;
     // 用打开文件的身份、长度和纳秒时间戳检测续读期间的普通写入/替换；不是内容 hash。
     Ok(digest(&(

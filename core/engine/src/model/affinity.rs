@@ -107,7 +107,20 @@ pub(super) fn prompt_cache_key(
     if !valid_identity(&thread) || !valid_identity(&turn) {
         return None;
     }
-    let session = resolve_session_id(&thread, is_subagent, upstream_session_id)?;
+    let parent =
+        if matches!(purpose, RequestPurpose::Solve | RequestPurpose::Summary) && !is_subagent {
+            super::SIDE_CACHE_PARENT
+                .try_with(Clone::clone)
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+    let session = resolve_session_id(
+        parent.as_deref().unwrap_or(&thread),
+        is_subagent,
+        upstream_session_id,
+    )?;
     // 摘要与求解可复用相同前缀的缓存路由；权限审核等辅助用途仍隔离。
     // 这里只是缓存提示，HTTP/WebSocket 的 Turn 状态仍按真实用途隔离。
     let cache_purpose = if purpose == RequestPurpose::Summary {
