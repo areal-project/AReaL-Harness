@@ -53,6 +53,12 @@ export function journeys(cfg: Config) {
             await app.waitUntil(() => Boolean(app.storage()["l1." + name]), { timeout: 12000 });
             return JSON.parse(app.storage()["l1." + name]);
         };
+        const openMenu = async (menu: string) => {
+            const trigger = "id:composer." + menu + "Menu";
+            await app.waitUntil(() => app.count(trigger) === 1 && app.enabled(trigger));
+            await app.press(trigger, { position: { x: 4, y: 10 } });
+            await shown("composer." + menu + "Popover");
+        };
         const cold =
             "sidebar.thread/" + encodeURIComponent(cfg.cold) + "/" + encodeURIComponent(cfg.thread);
         let stage = "J1.open",
@@ -138,7 +144,7 @@ export function journeys(cfg: Config) {
             await text("Reply seed");
             await ctl("info");
             stage = "J2.wake";
-            await press("composer.modeMenu");
+            await openMenu("mode");
             await press("composer.mode.planToggle");
             await shown("composer.mode.planExit");
             await ctl("wake");
@@ -156,20 +162,10 @@ export function journeys(cfg: Config) {
                     app.enabled("id:composer.effortMenu") &&
                     app.enabled("id:composer.permissionMenu"),
             );
-            await app.press("id:composer.permissionMenu", { position: { x: 4, y: 10 } });
-            await shown("composer.permissionPopover");
+            await openMenu("permission");
             await press("composer.permission.autoReview");
             await gone("composer.permissionPopover");
             await text("Auto review");
-            stage = "J2.goal";
-            {
-                const mode = "goal";
-                await press("composer.modeMenu");
-                await press("composer.mode." + mode + "Toggle");
-                await shown("composer.mode." + mode + "Exit");
-                await press("composer.mode." + mode + "Exit");
-                await gone("composer.mode." + mode + "Exit");
-            }
             stage = "J2.persisted";
             await press("sidebar.newConversation");
             await shown("draft.composer.input");
@@ -180,11 +176,8 @@ export function journeys(cfg: Config) {
             stage = "G5.popovers";
             await shown("composer.contextRing");
             for (const menu of ["model", "effort", "permission", "mode"]) {
-                const trigger = "id:composer." + menu + "Menu";
-                await app.waitUntil(() => app.enabled(trigger));
                 const f = frame("chat.list");
-                await app.press(trigger, { position: { x: 4, y: 10 } });
-                await shown("composer." + menu + "Popover");
+                await openMenu(menu);
                 const g = frame("chat.list");
                 emit({
                     name: "G5." + menu,
@@ -197,6 +190,12 @@ export function journeys(cfg: Config) {
                 await app.keyboard.press("Escape");
                 await gone("composer." + menu + "Popover");
             }
+            stage = "J2.goal";
+            await openMenu("mode");
+            await press("composer.mode.goalToggle");
+            await shown("composer.mode.goalExit");
+            await press("composer.mode.goalExit");
+            await gone("composer.mode.goalExit");
             stage = "J2.followup";
             await send("composer", "[followup] J2 live");
             await text("Reply followup");
@@ -321,6 +320,32 @@ export function journeys(cfg: Config) {
             await ctl("idle");
             await press("surface.settings");
             await shown("native.settings.shell");
+            // 先在静止的项目上选择模型。会话保存会刷新订阅并销毁已打开的原生菜单。
+            stage = "J4.models";
+            await press("settings.nav.models");
+            const select = "settings.models.default.select";
+            await app.waitUntil(
+                () =>
+                    app.texts().includes("fixture / fixture") &&
+                    app.texts().includes("fixture-alt") &&
+                    app.enabled("id:" + select),
+            );
+            await app.window("native-settings").screenshot(cfg.out + "/J4-models.png");
+            // Select 的 testID 在外层。点击下拉箭头，避开随编辑器数据刷新重建的文本。
+            const trigger = frame(select);
+            await app.press("id:" + select, {
+                position: { x: trigger.width - 14, y: trigger.height / 2 },
+            });
+            await app.waitFor("text:fixture / fixture-alt");
+            await app.press("text:fixture / fixture-alt");
+            await press("settings.models.setDefault");
+            await app.waitUntil(
+                () =>
+                    app.enabled("id:" + select) &&
+                    !app.enabled("id:settings.models.setDefault") &&
+                    app.texts().includes("fixture / fixture-alt"),
+            );
+            stage = "J4.settings";
             for (const page of ["diagnostics", "browser", "plugins", "session"]) {
                 await press("settings.nav." + page);
                 await shown("settings.page." + page);
@@ -344,25 +369,6 @@ export function journeys(cfg: Config) {
             await gone("settings.session.localDraft");
             check(app.value("id:" + input) === "8", "rounds write failed");
             await shown("settings.session.ctrl.notice");
-            stage = "J4.models";
-            await press("settings.nav.models");
-            const select = "settings.models.default.select";
-            await app.waitUntil(
-                () =>
-                    app.texts().includes("fixture / fixture") &&
-                    app.texts().includes("fixture-alt") &&
-                    app.enabled("id:" + select),
-            );
-            await app.window("native-settings").screenshot(cfg.out + "/J4-models.png");
-            // Select 的 testID 在外层。点击下拉箭头，避开随编辑器数据刷新重建的文本。
-            const trigger = frame(select);
-            await app.press("id:" + select, {
-                position: { x: trigger.width - 14, y: trigger.height / 2 },
-            });
-            await app.waitFor("text:fixture / fixture-alt");
-            await app.press("text:fixture / fixture-alt");
-            await press("settings.models.setDefault");
-            await app.waitUntil(() => !app.enabled("id:settings.models.setDefault"));
             stage = "J4.plugins";
             await press("settings.nav.plugins");
             await press("settings.plugins.open." + cfg.plugin);
