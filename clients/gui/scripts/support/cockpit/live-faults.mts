@@ -165,9 +165,9 @@ async function emptyRetry({
 async function deadPage({ page, host, provider, record, wire, result }: Prepared, mutate: boolean) {
   const require = createRequire(import.meta.url);
   const { NetworkPolicy } =
-    require("../../../packages/browser-automation/dist/modeBPolicy.cjs") as typeof import("../../../packages/browser-automation/src/modeBPolicy.js");
+    require("../../../../../packages/browser-automation/dist/modeBPolicy.cjs") as typeof import("../../../../../packages/browser-automation/src/modeBPolicy.js");
   const { Pages } =
-    require("../../../packages/browser-automation/dist/modeBPages.cjs") as typeof import("../../../packages/browser-automation/src/modeBPages.js");
+    require("../../../../../packages/browser-automation/dist/modeBPages.cjs") as typeof import("../../../../../packages/browser-automation/src/modeBPages.js");
   let broken = 0,
     healthy = 0;
 

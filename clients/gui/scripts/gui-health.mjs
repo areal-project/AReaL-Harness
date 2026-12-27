@@ -130,6 +130,7 @@ function productionCjsCount(guiRoot, base) {
       "clients/gui/app/src",
       "clients/gui/packages",
       "packages/ui-tokens",
+      "packages/browser-automation",
       "schemas",
     ],
     { cwd, encoding: "utf8" },
@@ -153,8 +154,9 @@ export async function collectHealth({
   const paths = (
     await Promise.all(["app/src", "renderer/src", "packages"].map((dir) => filesAt(root, dir)))
   ).flat();
-  const tokenDir = "../../packages/ui-tokens/src";
-  if (existsSync(resolve(root, tokenDir))) paths.push(...(await filesAt(root, tokenDir)));
+  for (const dir of ["../../packages/ui-tokens/src", "../../packages/browser-automation/src"]) {
+    if (existsSync(resolve(root, dir))) paths.push(...(await filesAt(root, dir)));
+  }
   const files = await Promise.all(
     paths.map(async (path) => {
       const source = await readFile(resolve(root, path), "utf8");
@@ -170,7 +172,7 @@ export async function collectHealth({
       }
       // 共享包保留原预算键，以便和迁移前的归档直接比较。
       return {
-        path: path.startsWith(tokenDir + "/")
+        path: path.startsWith("../../packages/")
           ? relative(resolve(root, "../.."), resolve(root, path)).replaceAll("\\", "/")
           : path,
         source,
@@ -480,8 +482,9 @@ async function baseHealth(base, root, nativeSources) {
   const directory = await mkdtemp(join(tmpdir(), "areal-health-base-"));
   try {
     const paths = [gui, design];
-    if (execFileSyncResult(["ls-tree", "--name-only", base, "packages/ui-tokens"], gitRoot))
-      paths.push("packages/ui-tokens");
+    for (const path of ["packages/ui-tokens", "packages/browser-automation"]) {
+      if (execFileSyncResult(["ls-tree", "--name-only", base, path], gitRoot)) paths.push(path);
+    }
     const archive = execFileSync("git", ["archive", "--format=tar", base, "--", ...paths], {
       cwd: gitRoot,
       maxBuffer: 1 << 30,

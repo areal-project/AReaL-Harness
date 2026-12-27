@@ -226,7 +226,7 @@ try {
     "packages/ui-contracts/dist",
     "packages/client/dist/node",
     "packages/workbench/dist",
-    "packages/browser-automation/dist",
+    "../../packages/browser-automation/dist",
     "packages/browser-data/dist",
     "app/src/core/snapshots/build",
     "app/src/ipc/generated",

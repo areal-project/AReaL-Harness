@@ -1,8 +1,8 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { validToolInput } = require("../packages/browser-automation/dist/host-tool.cjs");
-require("../packages/browser-automation/acceptance/crash-tail.test.cjs");
+const { validToolInput } = require("../../../packages/browser-automation/dist/host-tool.cjs");
+require("../../../packages/browser-automation/acceptance/crash-tail.test.cjs");
 
 test("browser_v1 exposes a bounded diagnostics read without script or unbounded options", () => {
   const pageId = "12345678-1234-1234-1234-123456789abc";
@@ -33,8 +33,8 @@ test("Host discovery offers only guarded methods", () => {
   const {
     methods,
     parseCommand,
-  } = require("../packages/browser-automation/dist/modeBCommands.cjs");
-  const { supportedMethods } = require("../packages/browser-automation/dist/index.cjs");
+  } = require("../../../packages/browser-automation/dist/modeBCommands.cjs");
+  const { supportedMethods } = require("../../../packages/browser-automation/dist/index.cjs");
   const blocked = ["evaluate", "recordingStart", "recordingStatus", "recordingCancel"];
   assert.equal(supportedMethods.length, 47);
   assert.deepEqual(new Set(methods), new Set(supportedMethods.filter((m) => !blocked.includes(m))));

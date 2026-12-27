@@ -371,7 +371,7 @@ test("ordinary-control policy denies evaluation inside single and nested batch c
 
 test("external deterministic driver preserves cold describe and strict production schemas", async () => {
   const { validToolInput } = createRequire(import.meta.url)(
-    "../packages/browser-automation/dist/host-tool.cjs",
+    "../../../packages/browser-automation/dist/host-tool.cjs",
   );
   const { validateBrowserCommand } = createRequire(new URL("../app/package.json", import.meta.url))(
     "@areal/browser-automation",
@@ -956,7 +956,7 @@ test("generated HTML is standalone, initially absent, and exposes only its publi
   const driver = await prepareTaskBenchmark(config, directory);
   const { validateCommand } = createRequire(import.meta.url)("@areal/workbench/desktop-contract");
   const { validToolInput } = createRequire(import.meta.url)(
-    "../packages/browser-automation/dist/host-tool.cjs",
+    "../../../packages/browser-automation/dist/host-tool.cjs",
   );
   const ask = async (messages) => {
     let wire = "";

@@ -40,7 +40,7 @@ class JourneySelection(unittest.TestCase):
             "clients/gui/renderer/src/app-shell/useBrowserWorkspace.ts",
             "core/host/src/browser_service/control.rs",
             "runtime/exec-native/src/bin/areal-browser-worker.rs",
-            "clients/gui/packages/browser-automation/src/modeBBroker.ts",
+            "packages/browser-automation/src/modeBBroker.ts",
         )
         reading_paths = (
             "clients/gui/renderer/src/host-auxiliary-reads.ts",

@@ -142,10 +142,6 @@
       "forbiddenImportSubstrings": ["clients/gui"],
       "allowedResolvedImports": {
         "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
-        "clients/nsh/verification/browser-provider.mjs": [
-          "clients/gui/packages/browser-automation/dist/modeBBroker.cjs",
-          "clients/gui/packages/browser-automation/node_modules/playwright-core/lib/server/registry/index.js"
-        ],
         "clients/nsh/verification/gate0.cjs": ["clients/gui/scripts/host-protocol-schema-registry.cjs"],
         "clients/nsh/verification/l1-real-host.mjs": ["clients/gui/scripts/ux-checks.mjs"]
       },

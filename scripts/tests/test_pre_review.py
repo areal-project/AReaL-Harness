@@ -164,6 +164,15 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertEqual(commands["gui-vp-check"][-1], str(ROOT / source))
         self.assertNotIn("--skip-visual", commands["nsh-smoke"])
 
+    def test_browser_automation_runs_workspace_checks(self):
+        source = "packages/browser-automation/src/modeBWorker.ts"
+        steps = pre_review.build_steps(ROOT, [source], base="HEAD")
+        commands = {step["id"]: step["cmd"] for step in steps}
+        self.assertEqual(
+            commands["browser-automation-check"][-2:], ["@areal/browser-automation", "check"]
+        )
+        self.assertEqual(commands["gui-vp-check"][-1], str(ROOT / source))
+
     def test_gui_markdown_only_allows_unmatched_vp_patterns(self):
         steps = pre_review.build_steps(ROOT, ["clients/gui/AGENTS.md"])
         command = next(step["cmd"] for step in steps if step["id"] == "gui-vp-check")

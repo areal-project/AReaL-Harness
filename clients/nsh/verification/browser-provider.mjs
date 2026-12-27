@@ -10,7 +10,7 @@ import { createHash, randomUUID } from "node:crypto";
 export async function deploy(binary, home, registration) {
   const require = createRequire(import.meta.url);
   const automation = fileURLToPath(
-    new URL("../../gui/packages/browser-automation/", import.meta.url),
+    new URL("../../../packages/browser-automation/", import.meta.url),
   );
   const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));
   const library = await realpath(join(automation, "node_modules/playwright-core"));

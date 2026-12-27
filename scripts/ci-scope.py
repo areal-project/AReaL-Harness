@@ -17,12 +17,19 @@ spec = importlib.util.spec_from_file_location(
 journey_registry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journey_registry)
 CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
+GUI_WORKSPACE_PREFIXES = (
+    "clients/gui/",
+    "clients/client-ts/",
+    "packages/ui-tokens/",
+    "packages/browser-automation/",
+)
 SCOPES = {
     "gui": [
         "design/**",
         "services/remote-relay/**",
         "services/workbench/**",
         "clients/**",
+        "packages/browser-automation/**",
         "packages/ui-tokens/**",
         "core/**",
         "runtime/**",
@@ -51,6 +58,7 @@ SCOPES = {
         "design/tokens/**",
         "services/workbench/**",
         "clients/**",
+        "packages/browser-automation/**",
         "packages/ui-tokens/**",
         "core/**",
         "runtime/**",
@@ -352,7 +360,7 @@ HOST_PROTOCOL_PREFIXES = (
     "clients/gui/app/",
     "clients/gui/packages/client/",
     "clients/gui/packages/workbench/",
-    "clients/gui/packages/browser-automation/",
+    "packages/browser-automation/",
     "clients/gui/packages/browser-data/",
 )
 HOST_PROTOCOL_EXACT_PATHS = frozenset(
@@ -479,7 +487,9 @@ def requires_immediate_navigation(path):
         )
         or Path(path).name in {"Cargo.lock", "pnpm-lock.yaml", "App.tsx", "workbench.css"}
         or (
-            path.startswith(("clients/gui/renderer/", "clients/gui/packages/"))
+            path.startswith(
+                ("clients/gui/renderer/", "clients/gui/packages/", "packages/browser-automation/")
+            )
             and any(
                 name in path.lower() for name in ("browser", "preview", "shell", "workspacepanel")
             )
@@ -1307,8 +1317,7 @@ def build_plan(
     affected_journeys = select_journeys(selection, registry)
     # GUI 与共享 client-ts 目录内的改动均属于前端工作区输入，不能借用纯文档或 crate 测试的例外。
     if (trusted_pr or source.get("prComparison")) and any(
-        p.startswith(("clients/gui/", "clients/client-ts/", "packages/ui-tokens/"))
-        for p in selection
+        p.startswith(GUI_WORKSPACE_PREFIXES) for p in selection
     ):
         affected.update(gui=True, health=True, relay=True)
     relay_only = False
@@ -1330,7 +1339,7 @@ def build_plan(
         relay_only = all(p.startswith("services/remote-relay/") for p in selection)
         if all(
             p.startswith(("core/", "clients/"))
-            and not p.startswith(("clients/gui/", "clients/client-ts/", "packages/ui-tokens/"))
+            and not p.startswith(GUI_WORKSPACE_PREFIXES)
             and "/src/" not in p
             for p in selection
         ) and integration_test_crates(root, selection):

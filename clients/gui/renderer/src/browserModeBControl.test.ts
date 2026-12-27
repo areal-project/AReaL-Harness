@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { ModeBBrowserControlPlane } from "../../packages/browser-automation/src/modeBControl.ts";
+import { ModeBBrowserControlPlane } from "../../../../packages/browser-automation/src/modeBControl.ts";
 
 describe("ModeBBrowserControlPlane four hard acceptance scenarios", () => {
   test("scenario 1: post-approval user preemption blocks stale agent plan even after returning control", () => {

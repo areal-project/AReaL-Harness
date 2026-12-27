@@ -1882,7 +1882,7 @@ class CiContracts(unittest.TestCase):
                 "clients/gui/renderer/src/app-shell/WorkbenchShell.tsx",
                 "clients/gui/renderer/src/Preview.tsx",
                 "runtime/exec-native/src/lib.rs",
-                "clients/gui/packages/browser-automation/src/index.ts",
+                "packages/browser-automation/src/index.ts",
                 "clients/gui/packages/client/src/index.ts",
                 "clients/gui/renderer/src/host-browser/HostBrowserPanel.tsx",
                 "clients/gui/renderer/src/WorkspacePanel.tsx",
@@ -2058,13 +2058,13 @@ class CiContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             outputs = [
-                root / "clients/gui" / relative / "fixture.cjs"
+                root / relative / "fixture.cjs"
                 for relative in (
                     "packages/browser-automation/dist",
-                    "packages/browser-data/dist",
-                    "app/src/core/snapshots/build",
-                    "app/src/ipc/generated",
-                    "app/src/core/generated",
+                    "clients/gui/packages/browser-data/dist",
+                    "clients/gui/app/src/core/snapshots/build",
+                    "clients/gui/app/src/ipc/generated",
+                    "clients/gui/app/src/core/generated",
                 )
             ]
             for output in outputs:
@@ -3552,7 +3552,7 @@ class CiContracts(unittest.TestCase):
             "schemas/areal-core-v1.json",
             *(str(output) for output in gen.OUTPUTS),
             "clients/gui/packages/client/generated/host-protocol.d.ts",
-            "clients/gui/packages/browser-automation/src/index.ts",
+            "packages/browser-automation/src/index.ts",
             "clients/gui/packages/browser-data/src/index.ts",
             "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
             "clients/gui/scripts/space-bootstrap.test.cjs",
@@ -3722,7 +3722,7 @@ class CiContracts(unittest.TestCase):
                 "packages/ui-tokens/dist/index.js": "export const ui = 1;\n",
                 "clients/gui/packages/client/dist/node/host-client.cjs": "module.exports = {};\n",
                 "clients/gui/packages/workbench/dist/desktop-contract.js": "export const w = 1;\n",
-                "clients/gui/packages/browser-automation/dist/index.cjs": "module.exports = {};\n",
+                "packages/browser-automation/dist/index.cjs": "module.exports = {};\n",
                 "clients/gui/packages/browser-data/dist/index.cjs": "module.exports = {};\n",
                 "clients/gui/app/src/core/snapshots/build/DesktopSnapShots.cjs": "module.exports = {};\n",
                 "clients/gui/app/src/ipc/generated/host-ticket.cjs": "module.exports = { ticket: 'clean' };\n",
@@ -5047,7 +5047,7 @@ class CiContracts(unittest.TestCase):
         disallowed_cases = [
             ["docs/features.md", "clients/gui/renderer/src/App.tsx"],
             ["clients/gui/app/src/core/main.cjs"],
-            ["clients/gui/packages/browser-automation/src/index.ts"],
+            ["packages/browser-automation/src/index.ts"],
             ["clients/gui/packages/browser-data/src/index.ts"],
             ["clients/gui/packages/workbench/src/index.ts"],
             ["clients/gui/packages/client/src/index.ts"],

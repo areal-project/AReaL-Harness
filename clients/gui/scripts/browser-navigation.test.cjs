@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { Pages } = require("../packages/browser-automation/dist/modeBPages.cjs");
+const { Pages } = require("../../../packages/browser-automation/dist/modeBPages.cjs");
 function fixture() {
   const calls = [];
   const page = {

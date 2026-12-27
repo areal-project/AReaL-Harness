@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url";
 (await import("node:child_process")).execFileSync(
   process.execPath,
   [
-    fileURLToPath(new URL("../../../scripts/automation-core-smoke.mjs", import.meta.url)),
+    fileURLToPath(
+      new URL("../../../clients/gui/scripts/automation-core-smoke.mjs", import.meta.url),
+    ),
     "--suite",
     "browser",
   ],

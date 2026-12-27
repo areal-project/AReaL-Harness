@@ -1,6 +1,7 @@
 packages:
   - app
   - ../../clients/client-ts
+  - ../../packages/browser-automation
   - ../../packages/ui-tokens
   - ../../schemas/provider-config
   - renderer

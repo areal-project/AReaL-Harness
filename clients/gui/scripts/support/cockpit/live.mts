@@ -108,9 +108,11 @@ export async function preflight(name?: string) {
   });
   if (name === "loopback-dead-page") {
     for (const module of ["modeBPages", "modeBPolicy"]) {
-      await access(join(gui, "packages/browser-automation/dist", module + ".cjs")).catch(() => {
-        throw Error("missing-browser-pages");
-      });
+      await access(join(gui, "../../packages/browser-automation/dist", module + ".cjs")).catch(
+        () => {
+          throw Error("missing-browser-pages");
+        },
+      );
     }
   }
 }

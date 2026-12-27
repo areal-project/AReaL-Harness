@@ -4,7 +4,10 @@ import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
 
-const { NetworkPolicy, permits } = require("../packages/browser-automation/dist/modeBPolicy.cjs");
+const {
+  NetworkPolicy,
+  permits,
+} = require("../../../packages/browser-automation/dist/modeBPolicy.cjs");
 for (const host of ["127.0.0.1", "[::1]", "localhost", "alias.example", "198.18.0.1"]) {
   test("control ports remain private on " + host, () => {
     for (const protocol of ["http", "https", "ws", "wss"]) {
@@ -48,7 +51,9 @@ test("interception checks the current ports on each redirect and isolates CDP se
     assert.equal(permits(url, [443, 80]), false);
 });
 test("Host frame grants cannot cross parent, origin, revision or page ownership", async () => {
-  const worker = createRequire(require.resolve("../packages/browser-automation/package.json"));
+  const worker = createRequire(
+    require.resolve("../../../packages/browser-automation/package.json"),
+  );
   const { outputFiles } = worker("esbuild").buildSync({
     entryPoints: [worker.resolve("./src/features/transfer.ts")],
     bundle: true,

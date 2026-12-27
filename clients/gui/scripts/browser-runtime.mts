@@ -209,7 +209,7 @@ export async function writeBrowserPins(directory: string) {
 }
 
 export async function stageBrowser(resources: string, coreProfile: string) {
-  const automation = join(gui, "packages/browser-automation");
+  const automation = join(gui, "../../packages/browser-automation");
   const library = await realpath(join(automation, "node_modules/playwright-core"));
   const { registry } = require(join(library, "lib/server/registry/index.js"));
   const chrome = await realpath(registry.findExecutable("chromium").executablePath());
