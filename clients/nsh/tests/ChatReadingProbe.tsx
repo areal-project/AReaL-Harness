@@ -15,18 +15,21 @@ mount(() => {
       items: [{ id: "local", type: "agentMessage", text: "Reading " + i }],
     })),
   });
-  function update(switchThread: boolean) {
+  function update(action: string) {
     const s = snapshot();
     const turns = s.turns.slice();
-    const turn = turns[17];
-    turns[17] = { ...turn, items: [{ ...turn.items[0], id: "host", text: turn.items[0].text + " hello" }] };
-    snapshot.set({ ...s, threadId: switchThread ? "other" : s.threadId, turns });
+    const turn = turns.at(-1)!;
+    const suffix = action === "burst" ? "\n\nStreaming a long line of Markdown".repeat(15) + "\n\nBurst complete" : " hello";
+    if (action === "send") turns.push({ id: "18", status: "inProgress", items: [{ id: "u", type: "userMessage", text: "Next" }] });
+    else turns[turns.length - 1] = { ...turn, items: [{ ...turn.items[0], id: "host", text: turn.items[0].text + suffix }] };
+    snapshot.set({ ...s, threadId: action === "switch" ? "other" : s.threadId, turns });
   }
   return (
     <Window id="main" title="Reading">
       <View style={{ flex: 1 }}>
-        <Button testID="append" onPress={() => update(false)}>Append</Button>
-        <Button testID="switch" onPress={() => update(true)}>Switch</Button>
+        <View style={{ flexDirection: "row" }}>
+          {["append", "burst", "send", "switch"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
+        </View>
         <Transcript snapshot={snapshot} publish={snapshot.set} fail={(s) => { throw Error(s); }}
           workflow={new ExistingThreadWorkflow(adapter, "p", "thread")}
           chat={{ adapter, projectId: "p", threadId: "thread", capabilities: {

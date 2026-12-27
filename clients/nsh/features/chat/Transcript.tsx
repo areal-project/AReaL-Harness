@@ -212,6 +212,11 @@ export function Transcript(props: {
     }
   }
 
+  function followTail() {
+    if (!disposed && !restoring && follow.shouldAutoFollow())
+      runProgrammaticScroll(() => list?.scrollToEnd({ animated: false }));
+  }
+
   function search() {
     const rows = source().rows;
     const currentQuery = query();
@@ -476,7 +481,7 @@ export function Transcript(props: {
         deferredItems.clear();
       }
       const prevRows = source();
-      const rows = new Rows(snapshot, prevRows, !reduceMotion());
+      const rows = new Rows(snapshot, prevRows, !reduceMotion(), followTail);
       if (rows.threadId !== prevRows.threadId || rows.generation !== prevRows.generation || follow.isAtEnd())
         unread.set(false);
       else if (rows.newReply) unread.set(true);
@@ -492,9 +497,7 @@ export function Transcript(props: {
         void restore(saved, startInteraction, { reportFailure: true });
       } else if (follow.shouldAutoFollow()) {
         props.advanced?.onVisibleRowChange(rows.length - 1, true);
-        runProgrammaticScroll(() => {
-          list?.scrollToEnd({ animated: false });
-        });
+        followTail();
       } else {
         // 仅当稳定锚点绑定在当前未过期交互代次时才做静默保位，绝不给拖动前的旧锚重标新代次。
         const stamped = follow.currentStableAnchor();
@@ -1806,9 +1809,7 @@ export function Transcript(props: {
         const label = incoming ? tr("New messages") : tr("Jump to bottom");
         const button = follow.jumpToBottomButton(() => {
           unread.set(false);
-          runProgrammaticScroll(() => {
-            list?.scrollToEnd({ animated: incoming && !reduceMotion() });
-          });
+          runProgrammaticScroll(() => list?.scrollToEnd({ animated: false }));
           props.advanced?.onVisibleRowChange(source().length - 1, true);
           bumpFollow();
         });

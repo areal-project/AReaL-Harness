@@ -41,26 +41,54 @@ test("native list promotes user and assistant without remounting either cell", a
   expect(app.texts()).toContain("mounted=2 disposed=0");
 });
 
+const openReading = () => open("./ChatReadingProbe.tsx", { platform: "macos", width: 840, height: 500, reducedMotion: false });
+const pill = "id:chat.newMessages", jump = "id:chat.jumpToBottom";
+
+for (const resume of [false, true]) test("stream follows " + (resume ? "after unread press" : "at bottom"), async () => {
+  const app = await openReading();
+  await app.waitFor("id:chat.turn/17/local");
+  if (resume) {
+    await app.scroll("id:chat.list", -800);
+    await app.waitFor(jump);
+    await app.press("id:append");
+    await app.waitFor(pill);
+    await app.press(pill);
+  }
+  await app.press("id:burst");
+  await app.waitUntil(() => {
+    expect(app.count(jump)).toBe(0);
+    expect(app.count(pill)).toBe(0);
+    return app.texts().includes("Burst complete");
+  });
+  const tail = app.layout("id:chat.turn/17/host")!, list = app.layout("id:chat.list")!;
+  expect(tail.height > 300 && tail.y + tail.height <= list.y + list.height + 1).toBe(true);
+});
+
 test("unread requires incoming text away from the tail and clears on press, scroll or switch", async () => {
-  const app = await open("./ChatReadingProbe.tsx", { platform: "macos", width: 840, height: 500 });
-  const pill = "id:chat.newMessages";
+  const app = await openReading();
   await app.waitFor("id:chat.turn/17/local");
   await app.press("id:append");
   await app.waitFor("id:chat.turn/17/host");
   expect(app.count(pill)).toBe(0);
   for (const action of ["press", "scroll", "switch"]) {
     await app.scroll("id:chat.list", -800);
-    await app.waitFor("id:chat.jumpToBottom");
+    await app.waitFor(jump);
     expect(app.count(pill)).toBe(0);
     await app.press("id:append");
     await app.waitFor(pill);
     if (action === "scroll") {
       // 首次进入视口的行测量后可能撑高列表，再滚过剩余距离。
       await app.scroll("id:chat.list", 2400);
-      await app.scroll("id:chat.list", 240);
+      if (app.count(pill)) await app.scroll("id:chat.list", 240);
     } else await app.press(action === "press" ? pill : "id:switch");
+    if (action === "press") expect(app.count(jump)).toBe(0);
     await app.waitUntil(() => app.count(pill) === 0);
   }
+  await app.scroll("id:chat.list", -800);
+  await app.waitFor(jump);
+  await app.press("id:send");
+  expect(app.count(jump)).toBe(1);
+  expect(app.count(pill)).toBe(0);
 });
 
 test("compact approval dock keeps decisions and composer in view when toggled", async () => {
@@ -72,6 +100,7 @@ test("compact approval dock keeps decisions and composer in view when toggled", 
   const toggle = "id:decision.approval.toggle";
   for (const expanded of [true, false, true]) {
     expect(app.value("id:composer.input")).toContain("keep this draft");
+    if (!expanded) expect(app.texts()).toContain("$ pnpm --dir clients/nsh test:wire --isolated");
     expect(app.accessibility(toggle)?.expanded).toBe(expanded);
     expect(app.count("id:decision.approval.details")).toBe(expanded ? 1 : 0);
     for (const id of ["decision.approval.allowOnce", "decision.approval.deny", "composer.card", "composer.input"]) {
@@ -87,10 +116,11 @@ test("compact approval dock keeps decisions and composer in view when toggled", 
 test("display frames drain ordered Unicode chunks, flush synchronously and cancel on dispose", () => {
   const frames = new Set<() => void>();
   const output: string[] = [];
+  const rendered: number[] = [];
   const stream = createStreamSmoother((s) => output.push(s), (frame) => {
     frames.add(frame);
     return () => frames.delete(frame);
-  });
+  }, () => rendered.push(output.length));
   const chunks = ["0123456", "🙂中文", "\n```ts\n", "x".repeat(300), "\n```"];
   chunks.forEach(stream.push);
   expect(frames.size).toBe(1);
@@ -102,6 +132,7 @@ test("display frames drain ordered Unicode chunks, flush synchronously and cance
   };
   tick();
   expect(output.length).toBe(1);
+  expect(rendered).toEqual([1]);
   expect(frames.size).toBe(1);
   stream.push("end");
   stream.flush();
@@ -109,6 +140,7 @@ test("display frames drain ordered Unicode chunks, flush synchronously and cance
   expect(frames.size).toBe(0);
   stream.push("1234567🙂more");
   tick();
+  expect(rendered).toEqual([1, 3]);
   expect(output.at(-1)).toBe("1234567🙂");
   stream.dispose();
   expect(frames.size).toBe(0);

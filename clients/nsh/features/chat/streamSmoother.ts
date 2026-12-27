@@ -8,7 +8,7 @@ function scheduleFrame(run: () => void) {
 }
 
 // 只缓存展示层后缀。回执、复制和持久化始终使用完整的 Host 文本。
-export function createStreamSmoother(append: (text: string) => void, schedule = scheduleFrame) {
+export function createStreamSmoother(append: (text: string) => void, schedule = scheduleFrame, onStreamFrame?: () => void) {
   let buffer = "";
   let cancel: (() => void) | undefined;
   let disposed = false;
@@ -21,6 +21,7 @@ export function createStreamSmoother(append: (text: string) => void, schedule = 
     const part = buffer.slice(0, n);
     buffer = buffer.slice(n);
     append(part);
+    onStreamFrame?.();
     if (buffer && !cancel) cancel = schedule(frame);
   }
   function flush() {

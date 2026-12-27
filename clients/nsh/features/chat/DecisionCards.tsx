@@ -495,6 +495,16 @@ export function DecisionCards(props: DecisionCardsProps) {
   );
 }
 
+function approvalPreview(payload: ApprovalCard["payload"]) {
+  switch (payload.kind) {
+    case "commandExecution": return "$ " + (payload.command || tr("(command)"));
+    case "fileChange": return payload.files[0]?.path || tr("Workspace file");
+    case "browserAction":
+      return formatBrowserStepLine(payload.steps[0] ?? payload.plan, 0);
+    case "generic": return JSON.stringify(payload.args);
+  }
+}
+
 function ApprovalCardView(props: {
   card: ApprovalCard;
   locked: () => boolean;
@@ -536,7 +546,58 @@ function ApprovalCardView(props: {
         const isContextOpen = props.contextOpen();
         const err = props.errorMessage();
 
-        const details = () => collapsed() ? null : (
+        function header() {
+          return (
+            <CardHeader
+              style={{
+                paddingLeft: tokens.spacing.md,
+                paddingRight: tokens.spacing.md,
+                paddingTop: tokens.spacing.sm,
+                paddingBottom: tokens.spacing.xs,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: tokens.spacing.xs,
+                  flexWrap: "wrap",
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Icon icon={meta.icon} size={15} class={iconClassFor(scheme, "default")} />
+                  <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: palette.text }}>
+                    {meta.title}
+                  </Text>
+                  {body.tool ? <Badge variant="secondary">{body.tool}</Badge> : null}
+                </View>
+                {fallback ? (
+                  <Badge variant="warning" testID="decision.approval.fallbackBadge">
+                    {fallback.badge}
+                  </Badge>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  expandable
+                  expanded={!collapsed()}
+                  testID="decision.approval.toggle"
+                  onPress={() => collapsed.set(!collapsed())}
+                >
+                  <Icon icon={collapsed() ? ChevronRight : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
+                  {collapsed() ? tr("Show details") : tr("Hide details")}
+                </Button>
+              </View>
+            </CardHeader>
+          );
+        }
+
+        const details = () => collapsed() ? (
+          <Text style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: tokens.typography.meta, color: palette.text }}>
+            {approvalPreview(card.payload)}
+          </Text>
+        ) : (
           <Scroll
             testID="decision.approval.details"
             style={{ maxHeight: Math.min(200, Math.max(64, (windowState()?.contentBounds.size.height ?? 720) - 440)) }}
@@ -702,48 +763,7 @@ function ApprovalCardView(props: {
 
         return (
           <>
-            <CardHeader
-              style={{
-                paddingLeft: tokens.spacing.md,
-                paddingRight: tokens.spacing.md,
-                paddingTop: tokens.spacing.sm,
-                paddingBottom: tokens.spacing.xs,
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: tokens.spacing.xs,
-                  flexWrap: "wrap",
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Icon icon={meta.icon} size={15} class={iconClassFor(scheme, "default")} />
-                  <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: palette.text }}>
-                    {meta.title}
-                  </Text>
-                  {body.tool ? <Badge variant="secondary">{body.tool}</Badge> : null}
-                </View>
-                {fallback ? (
-                  <Badge variant="warning" testID="decision.approval.fallbackBadge">
-                    {fallback.badge}
-                  </Badge>
-                ) : null}
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  expandable
-                  expanded={!collapsed()}
-                  testID="decision.approval.toggle"
-                  onPress={() => collapsed.set(!collapsed())}
-                >
-                  <Icon icon={collapsed() ? ChevronRight : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
-                  {collapsed() ? tr("Show details") : tr("Hide details")}
-                </Button>
-              </View>
-            </CardHeader>
+            {header}
 
             <CardContent
               style={{

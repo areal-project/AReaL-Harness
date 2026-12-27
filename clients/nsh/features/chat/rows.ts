@@ -97,6 +97,7 @@ export class Row {
     readonly turn?: TimelineTurn,
     smooth = false,
     renderKey?: string,
+    onStreamFrame?: () => void,
   ) {
     this.key = "chat.turn/" + encodeURIComponent(turnId) + "/" + encodeItemSegment(type, itemId);
     this.renderKey = previous?.renderKey ?? renderKey ?? this.key;
@@ -107,7 +108,9 @@ export class Row {
         const parser = this.parser;
         const display = previous.display ?? signal(previous.document());
         this.display = display;
-        this.streaming = previous.streaming ?? createStreamSmoother((part) => display.set(parser.append(part)));
+        this.streaming = previous.streaming ?? createStreamSmoother(
+          (part) => display.set(parser.append(part)), undefined, onStreamFrame,
+        );
         this.streaming.push(suffix);
       } else {
         previous.streaming?.flush();
@@ -156,7 +159,7 @@ export class Rows implements ReadonlyListSource<Row> {
   streaming?: Row["streaming"];
   newReply = false;
   private serial = 0;
-  constructor(snapshot: ReadingSnapshot, previous?: Rows, smooth = false) {
+  constructor(snapshot: ReadingSnapshot, previous?: Rows, smooth = false, onStreamFrame?: () => void) {
     this.threadId = snapshot.threadId;
     this.tail = snapshot.turns.at(-1);
     this.serial = previous?.serial ?? 0;
@@ -207,6 +210,7 @@ export class Rows implements ReadonlyListSource<Row> {
               attachTurn,
               pace,
               message && !old ? "message:" + this.serial++ : undefined,
+              onStreamFrame,
             ),
       );
       if (pace) this.streaming = this.rows.at(-1)?.streaming;
