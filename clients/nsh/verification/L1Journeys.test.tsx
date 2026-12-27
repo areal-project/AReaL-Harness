@@ -78,7 +78,8 @@ export function journeys(cfg: Config) {
             await app.drag("id:chat.list", { x: 0, y: 0 });
             await app.waitUntil(() => app.viewStyle("id:composer.card")?.borderWidths?.[0] === 0.5);
             await paintTrigger(id);
-            await app.press("id:" + id);
+            // 原生 press 同一次主队列回调中连发按下和松开。用无位移手势将两者分开发送一次。
+            await app.drag("id:" + id, { x: 0, y: 0 });
             await shown("composer." + menu + "Popover");
         };
         const cold =
