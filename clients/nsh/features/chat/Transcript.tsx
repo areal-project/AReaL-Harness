@@ -8,6 +8,7 @@ import {
   colorScheme,
   computed,
   effect,
+  reduceMotion,
   signal,
   untracked,
   type ListRef,
@@ -134,6 +135,7 @@ export function Transcript(props: {
     (message) => props.fail(message),
   );
   const follow = new ReadingFollowController();
+  const unread = signal(false);
   const followTick = signal(0);
   const bumpFollow = () => followTick.set(followTick() + 1);
   const expandedGroups = new KeyedStore<boolean>();
@@ -184,6 +186,7 @@ export function Transcript(props: {
   cleanup(() => {
     disposed = true;
     queryVersion++;
+    source().streaming?.dispose();
     copyController.dispose();
     expandedGroups.clear();
     toolStores.expandedTools.clear();
@@ -473,7 +476,10 @@ export function Transcript(props: {
         deferredItems.clear();
       }
       const prevRows = source();
-      const rows = new Rows(snapshot, prevRows);
+      const rows = new Rows(snapshot, prevRows, !reduceMotion());
+      if (rows.threadId !== prevRows.threadId || rows.generation !== prevRows.generation || follow.isAtEnd())
+        unread.set(false);
+      else if (rows.newReply) unread.set(true);
       source.set(rows);
       props.advanced?.onRowsChange(rows.rows.map((row) => ({ turnId: row.turnId, key: row.key })));
       search();
@@ -853,7 +859,7 @@ export function Transcript(props: {
           list = node;
         }}
         each={source()}
-        keyExtractor={(r) => r.key}
+        keyExtractor={Rows.renderKey}
         {...(props.advanced ? { header: inheritedHeader } : {})}
         initialScrollAtEnd
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0 }}
@@ -880,6 +886,7 @@ export function Transcript(props: {
             isProgrammatic: syncProgrammaticScroll,
           });
           bumpFollow();
+          if (follow.isAtEnd()) unread.set(false);
           if (follow.isAtEnd() && source().length) {
             props.advanced?.onVisibleRowChange(source().length - 1, true);
           }
@@ -1795,9 +1802,12 @@ export function Transcript(props: {
       </List>
       {() => {
         followTick();
+        const incoming = unread();
+        const label = incoming ? tr("New messages") : tr("Jump to bottom");
         const button = follow.jumpToBottomButton(() => {
+          unread.set(false);
           runProgrammaticScroll(() => {
-            list?.scrollToEnd({ animated: false });
+            list?.scrollToEnd({ animated: incoming && !reduceMotion() });
           });
           props.advanced?.onVisibleRowChange(source().length - 1, true);
           bumpFollow();
@@ -1817,8 +1827,8 @@ export function Transcript(props: {
             <Button
               variant="outline"
               size="sm"
-              testID="chat.jumpToBottom"
-              accessibilityLabel={tr("Jump to bottom")}
+              testID={incoming ? "chat.newMessages" : "chat.jumpToBottom"}
+              accessibilityLabel={label}
               style={{
                 borderRadius: 999,
                 backgroundColor: palette.surfaceElevated,
@@ -1830,7 +1840,7 @@ export function Transcript(props: {
               }}
             >
               <Icon icon={ArrowDown} size={14} class={iconClassFor(scheme, "default")} />
-              {tr("Jump to bottom")}
+              {label}
             </Button>
           </View>
         );

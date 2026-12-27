@@ -1,5 +1,6 @@
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, computed, effect, signal, untracked } from "nsh";
+import { windowState } from "nsh/desktop";
 import { DiffView } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -504,6 +505,7 @@ function ApprovalCardView(props: {
   onDecide: (decision: Decision) => void;
 }) {
   const { card } = props;
+  const collapsed = signal(false);
   const meta = approvalHeaderMeta(card);
   const fallback = card.reviewFallback ? reviewFallbackCopy(card.reviewFallback) : null;
   const body = card.review.body;
@@ -534,48 +536,12 @@ function ApprovalCardView(props: {
         const isContextOpen = props.contextOpen();
         const err = props.errorMessage();
 
-        return (
-          <>
-            <CardHeader
-              style={{
-                paddingLeft: tokens.spacing.md,
-                paddingRight: tokens.spacing.md,
-                paddingTop: tokens.spacing.sm,
-                paddingBottom: tokens.spacing.xs,
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: tokens.spacing.xs,
-                  flexWrap: "wrap",
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Icon icon={meta.icon} size={15} class={iconClassFor(scheme, "default")} />
-                  <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: palette.text }}>
-                    {meta.title}
-                  </Text>
-                  {body.tool ? <Badge variant="secondary">{body.tool}</Badge> : null}
-                </View>
-                {fallback ? (
-                  <Badge variant="warning" testID="decision.approval.fallbackBadge">
-                    {fallback.badge}
-                  </Badge>
-                ) : null}
-              </View>
-            </CardHeader>
-
-            <CardContent
-              style={{
-                paddingLeft: tokens.spacing.md,
-                paddingRight: tokens.spacing.md,
-                paddingBottom: tokens.spacing.md,
-                gap: tokens.spacing.sm,
-              }}
-            >
+        const details = () => collapsed() ? null : (
+          <Scroll
+            testID="decision.approval.details"
+            style={{ maxHeight: Math.min(200, Math.max(64, (windowState()?.contentBounds.size.height ?? 720) - 440)) }}
+          >
+            <View style={{ gap: tokens.spacing.sm }}>
               {/* reviewFallback 面板 */}
               {fallback ? (
                 <View
@@ -715,23 +681,79 @@ function ApprovalCardView(props: {
                   </Button>
                 </View>
                 {isContextOpen ? (
-                  <Scroll style={{ maxHeight: 140 }}>
-                    <View
-                      style={{
-                        borderRadius: tokens.radius.sm,
-                        borderWidth: 1,
-                        borderColor: palette.border,
-                        backgroundColor: palette.bg,
-                        padding: tokens.spacing.xs,
-                      }}
-                    >
-                      <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                        {JSON.stringify(card.review.body.effectiveArguments ?? {}, null, 2)}
-                      </Text>
-                    </View>
-                  </Scroll>
+                  <View
+                    style={{
+                      borderRadius: tokens.radius.sm,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      backgroundColor: palette.bg,
+                      padding: tokens.spacing.xs,
+                    }}
+                  >
+                    <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                      {JSON.stringify(card.review.body.effectiveArguments ?? {}, null, 2)}
+                    </Text>
+                  </View>
                 ) : null}
               </View>
+            </View>
+          </Scroll>
+        );
+
+        return (
+          <>
+            <CardHeader
+              style={{
+                paddingLeft: tokens.spacing.md,
+                paddingRight: tokens.spacing.md,
+                paddingTop: tokens.spacing.sm,
+                paddingBottom: tokens.spacing.xs,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: tokens.spacing.xs,
+                  flexWrap: "wrap",
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Icon icon={meta.icon} size={15} class={iconClassFor(scheme, "default")} />
+                  <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: palette.text }}>
+                    {meta.title}
+                  </Text>
+                  {body.tool ? <Badge variant="secondary">{body.tool}</Badge> : null}
+                </View>
+                {fallback ? (
+                  <Badge variant="warning" testID="decision.approval.fallbackBadge">
+                    {fallback.badge}
+                  </Badge>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  expandable
+                  expanded={!collapsed()}
+                  testID="decision.approval.toggle"
+                  onPress={() => collapsed.set(!collapsed())}
+                >
+                  <Icon icon={collapsed() ? ChevronRight : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
+                  {collapsed() ? tr("Show details") : tr("Hide details")}
+                </Button>
+              </View>
+            </CardHeader>
+
+            <CardContent
+              style={{
+                paddingLeft: tokens.spacing.md,
+                paddingRight: tokens.spacing.md,
+                paddingBottom: tokens.spacing.md,
+                gap: tokens.spacing.sm,
+              }}
+            >
+              {details}
 
               {err ? (
                 <Alert variant="destructive" testID="decision.submitError">
