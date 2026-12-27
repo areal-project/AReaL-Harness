@@ -4,20 +4,42 @@ use std::{
     fs,
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
-pub(super) fn sibling(executable: &std::path::Path) -> Result<Option<PathBuf>> {
-    if !executable.ends_with("payload/areal-core/bin/areal") {
+pub(super) fn sibling(executable: &Path) -> Result<Option<PathBuf>> {
+    sibling_in(executable, crate::staged_runtime::resources().as_deref())
+}
+
+fn sibling_in(executable: &Path, staged: Option<&Path>) -> Result<Option<PathBuf>> {
+    let Some(root) = executable.ancestors().nth(3) else {
         return Ok(None);
-    }
-    let bundle = executable
-        .ancestors()
-        .nth(3)
-        .context("FORBIDDEN")?
-        .join("browser");
+    };
+    let bundle = if executable.ends_with("payload/areal-core/bin/areal") {
+        root.join("browser")
+    } else if executable.ends_with("Contents/Resources/areal-core/bin/areal") {
+        root.join("areal-browser")
+    } else {
+        return Ok(None);
+    };
     if !runtime_store::exists(&bundle)? {
         return Ok(None);
+    }
+    // 暂存目录必须属于当前激活的发行包，不能回退到应用内的自带清单。
+    match staged {
+        Some(active) => ensure!(bundle == active.join("browser"), "FORBIDDEN"),
+        None => {
+            ensure!(
+                bundle.ends_with("Contents/Resources/areal-browser"),
+                "FORBIDDEN"
+            );
+            let metadata = bundle.symlink_metadata()?;
+            ensure!(
+                (metadata.uid() == unsafe { libc::geteuid() } || metadata.uid() == 0)
+                    && metadata.mode() & 0o022 == 0,
+                "FORBIDDEN"
+            );
+        }
     }
     ensure!(
         bundle.is_dir() && bundle.canonicalize()? == bundle,
@@ -25,6 +47,23 @@ pub(super) fn sibling(executable: &std::path::Path) -> Result<Option<PathBuf>> {
     );
     Ok(Some(bundle))
 }
+
+fn verify_sibling(
+    executable: &Path,
+    bundle: &Path,
+    staged: Option<&Path>,
+    verify_group: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        sibling_in(executable, staged)?.as_deref() == Some(bundle),
+        "FORBIDDEN"
+    );
+    if staged.is_some() {
+        verify_group("browser")?;
+    }
+    Ok(())
+}
+
 pub(super) struct Bundled {
     lease: RefCell<Option<runtime_store::Lease>>,
     verified: RefCell<VerifiedBinaries>,
@@ -57,12 +96,12 @@ impl Bundled {
     ) -> Result<(Self, PathBuf, Uuid)> {
         // 先核对清单自身，下面逐项验证清单固定的五个入口，避免同步重扫整个 Chromium。
         if lease.is_none() {
-            ensure!(
-                crate::staged_runtime::resources()
-                    .is_some_and(|root| root.join("browser") == bundle),
-                "FORBIDDEN"
-            );
-            crate::staged_runtime::verify_group("browser")?;
+            verify_sibling(
+                &host.browsers().executable()?,
+                &bundle,
+                crate::staged_runtime::resources().as_deref(),
+                crate::staged_runtime::verify_group,
+            )?;
         }
         ensure!(bundle.canonicalize()? == bundle, "FORBIDDEN");
         let mut manifest: Value = serde_json::from_slice(&runtime_store::tree::read(
@@ -251,6 +290,38 @@ impl Drop for Bundled {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_sibling_requires_active_root_and_verified_browser_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let payload = root.join("payload");
+        let exe = payload.join("areal-core/bin/areal");
+        let bundle = payload.join("browser");
+        let staged = Some(payload.as_path());
+        assert!(sibling_in(&exe, staged).unwrap().is_none());
+        fs::create_dir_all(&bundle).unwrap();
+        assert_eq!(sibling_in(&exe, staged).unwrap(), Some(bundle.clone()));
+        assert!(sibling_in(&exe, Some(&root)).is_err());
+        assert!(
+            sibling_in(&root.join("bin/areal"), staged)
+                .unwrap()
+                .is_none()
+        );
+        let app = root.join("Contents/Resources");
+        fs::create_dir_all(app.join("areal-browser")).unwrap();
+        assert!(sibling_in(&app.join("areal-core/bin/areal"), staged).is_err());
+        verify_sibling(&exe, &bundle, staged, |_| Ok(())).unwrap();
+        let error = verify_sibling(&exe, &bundle, staged, |group| {
+            assert_eq!(group, "browser");
+            anyhow::bail!("revoked")
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "revoked");
+        fs::remove_dir(&bundle).unwrap();
+        std::os::unix::fs::symlink(&root, &bundle).unwrap();
+        assert!(sibling_in(&exe, staged).is_err());
+    }
 
     #[test]
     fn read_bundle_version_prefers_versions_json_and_falls_back_to_manifest() {

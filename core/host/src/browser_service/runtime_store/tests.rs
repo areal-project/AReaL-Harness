@@ -408,19 +408,60 @@ async fn invalid_override_blocks_import_and_provider_loss_requires_restart() {
         .await;
 }
 #[test]
-fn sibling_is_specific_to_standalone_host_and_never_follows_symlinks() {
+fn packaged_sibling_launches_only_with_intact_pins() {
+    use super::super::bundled::{Bundled, sibling};
     let f = Fixture::new();
-    let resources = f.root.join("payload");
-    let exe = resources.join("areal-core/bin/areal");
-    let sibling = super::super::bundled::sibling;
-    assert!(sibling(&exe).unwrap().is_none());
-    let dir = resources.join("browser");
-    fs::create_dir_all(&dir).unwrap();
-    assert_eq!(sibling(&exe).unwrap(), Some(dir.clone()));
+    let host = f.host();
+    let app = f.root.join(APP);
+    let exe = app.join("Contents/Resources/areal-core/bin/areal");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, "").unwrap();
+    *host.browsers().lifecycle.executable.borrow_mut() = Some(exe.clone());
+    let bundle = app.join(BASE);
     assert!(sibling(&f.root.join("bin/areal")).unwrap().is_none());
-    fs::remove_dir(&dir).unwrap();
-    symlink(&f.root, &dir).unwrap();
+    let other = f.root.join("other.app").join(BASE);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::rename(&bundle, &other).unwrap();
+    fs::create_dir(&bundle).unwrap();
+    assert!(Bundled::launch(&host, other.clone(), None).is_err());
+    fs::remove_dir(&bundle).unwrap();
+    symlink(&other, &bundle).unwrap();
     assert!(sibling(&exe).is_err());
+    fs::remove_file(&bundle).unwrap();
+    fs::rename(other, &bundle).unwrap();
+    fs::set_permissions(&bundle, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(sibling(&exe).is_err());
+    fs::set_permissions(&bundle, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(sibling(&exe).unwrap(), Some(bundle.clone()));
+    let (provider, _, _) = Bundled::launch(&host, bundle.clone(), None).unwrap();
+    provider.stop().unwrap();
+
+    let manifest = bundle.join("manifest.json");
+    let original: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for (key, _, _) in descriptor::PINS {
+        let mut changed = original.clone();
+        changed[key]["sha256"] = json!("0".repeat(64));
+        fs::write(&manifest, changed.to_string()).unwrap();
+        assert!(Bundled::launch(&host, bundle.clone(), None).is_err());
+    }
+    fs::write(&manifest, original.to_string()).unwrap();
+    let worker = bundle.join(original["worker"]["path"].as_str().unwrap());
+    let outside = f.root.join("outside");
+    fs::rename(&worker, &outside).unwrap();
+    symlink(&outside, &worker).unwrap();
+    assert!(Bundled::launch(&host, bundle.clone(), None).is_err());
+    fs::remove_file(&worker).unwrap();
+    fs::rename(outside, &worker).unwrap();
+    fs::write(worker, "tampered").unwrap();
+    assert!(Bundled::launch(&host, bundle, None).is_err());
+}
+
+#[test]
+fn payload_without_active_runtime_is_forbidden() {
+    let f = Fixture::new();
+    let root = f.root.join("payload");
+    fs::create_dir_all(root.join("browser")).unwrap();
+    assert!(super::super::bundled::sibling(&root.join("areal-core/bin/areal")).is_err());
 }
 
 #[cfg(target_os = "macos")]
