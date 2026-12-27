@@ -179,7 +179,8 @@ export function journeys(cfg: Config) {
             // 先在空闲的订阅上测菜单，避免发送回执和浮层同时改动焦点。
             stage = "G5.popovers";
             await shown("composer.contextRing");
-            for (const menu of ["model", "effort", "permission", "mode"]) {
+            // 下一步要点击模式按钮切换 Goal。将模式测量排在首位，避免 AppKit 合并同点连击。
+            for (const menu of ["mode", "model", "effort", "permission"]) {
                 const f = frame("chat.list");
                 await openMenu(menu);
                 const g = frame("chat.list");
