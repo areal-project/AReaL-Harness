@@ -194,6 +194,16 @@ fn archived(backup: &Path, manifest: &Value, path: &Path) -> Result<Vec<u8>> {
 
 #[tokio::test]
 async fn historical_dead_host_keeps_unknown_stop_and_raw_evidence() -> Result<()> {
+    abandoned(true, false).await
+}
+
+#[tokio::test]
+async fn abandoned_binding_preserves_unknown_with_or_without_v1() -> Result<()> {
+    abandoned(false, true).await?;
+    abandoned(true, true).await
+}
+
+async fn abandoned(v1: bool, binding: bool) -> Result<()> {
     let (_temp, roots, home) = fixture()?;
     let dir = home.join("host");
     storage::private_dir(&dir.join("operations"))?;
@@ -243,16 +253,48 @@ async fn historical_dead_host_keeps_unknown_stop_and_raw_evidence() -> Result<()
     pending[0]["requestId"] = json!(request);
     storage::write(&dir.join("lifecycle.json"), &pending)?;
     let descriptor = fs::read(dir.join("host.json"))?;
+    let auth = dir.join("auth-binding.json");
+    if binding {
+        let id = storage::read(&dir.join("host.json"))?;
+        let owner = storage::open_private(&home.join("host.lock"), false)?;
+        storage::write(&dir.join("auth.json"), &"fixture")?;
+        storage::write(
+            &auth,
+            &crate::auth_binding::Binding::new(&id, &owner, "fixture")?,
+        )?;
+    }
+    if !v1 {
+        fs::remove_file(dir.join("host.json"))?;
+    }
+    let audit = offline::verify(&home, &roots.default)?;
+    let run = dir.join("service-run.json");
+    let bytes = fs::read(&run)?;
+    let mut changed = bytes.clone();
+    changed.push(b' ');
+    storage::write_bytes(&run, &changed)?;
+    assert!(offline::retire(&audit, &roots.default).is_err());
+    assert_eq!(dir.join("host.json").exists(), v1);
+    assert_eq!(auth.exists(), binding);
+    storage::write_bytes(&run, &bytes)?;
     let result = roots.retire().await?;
     let (backup, manifest) = inventory(&result)?;
     assert_eq!(manifest["abandonedHosts"][0]["requestId"], json!(request));
     assert_eq!(manifest["skippedDeadSockets"], json!([socket]));
     assert!(!dir.join("host.json").exists());
-    assert_eq!(fs::read(dir.join("abandoned-host.json"))?, descriptor);
-    assert_eq!(
-        archived(&backup, &manifest, &dir.join("host.json"))?,
-        descriptor
-    );
+    if v1 {
+        assert_eq!(fs::read(dir.join("abandoned-host.json"))?, descriptor);
+        assert_eq!(
+            archived(&backup, &manifest, &dir.join("host.json"))?,
+            descriptor
+        );
+    }
+    if binding {
+        assert!(!auth.exists());
+        assert_eq!(
+            archived(&backup, &manifest, &auth)?,
+            fs::read(dir.join("abandoned-auth-binding.json"))?
+        );
+    }
     for name in ["stop.json", "service-run.json", "lifecycle.json"] {
         assert_eq!(
             archived(&backup, &manifest, &dir.join(name))?,

@@ -358,6 +358,24 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn conflicting_generations_preserve_both_discovery_files() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut p = owner(root.path()).await;
+        publish(&mut p, "old");
+        p.disarm();
+        drop(p);
+        let auth = root.path().join("host/auth-binding.json");
+        let old = root.path().join("host/host.json");
+        let mut id = storage::read::<crate::auth_binding::Binding>(&auth)?.identity;
+        id.generation = "other".into();
+        storage::write(&old, &id)?;
+        let p = owner(root.path()).await;
+        assert!(p.prepare_cutover().await.is_err());
+        assert!(auth.exists() && old.exists());
+        Ok(())
+    }
+
     async fn owner(home: &Path) -> Publication {
         storage::private_dir(&home.join("host")).unwrap();
         let lock = acquire_host_lock(home, false).await.unwrap().unwrap();

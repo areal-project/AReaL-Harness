@@ -280,15 +280,14 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     assert_eq!(marker["phase"], "committed");
     assert_eq!(marker["empty"], true);
     assert!(!home.join("workbench/backend-launch.json").exists());
-    // 原位注入旧代，避免替换发布者持有的 inode。P0.1b 移除双写后可删除还原步骤。
     let path = home.join("host/host.json");
+    assert!(!path.exists());
     let mut stale = binding["identity"].clone();
     stale["generation"] = json!(uuid::Uuid::new_v4());
-    std::fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
+    storage::write(&path, &stale).unwrap();
     let current = Client::connect_at(home.clone()).await.unwrap();
     assert_eq!(&current.identity().generation, generation);
     let mut socket = connect(&current).await;
-    std::fs::write(&path, serde_json::to_vec(&binding["identity"]).unwrap()).unwrap();
     let config = home.join("config.toml");
     let prior = std::fs::read(&config).unwrap();
     std::fs::write(&config, "[broken").unwrap();
@@ -583,4 +582,37 @@ async fn inventory_circuit_requires_an_intervening_clean_boot() {
             assert_eq!(std::fs::read(&manifest).unwrap(), b"{");
         }
     }
+}
+
+#[tokio::test]
+async fn killed_host_restarts_from_each_discovery_layout() -> anyhow::Result<()> {
+    for (v1, binding) in [(true, false), (true, true), (false, true)] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        std::fs::write(root.join("isolated-fixture"), [])?;
+        let host = root.join("home/host");
+        let (mut child, client) = start_host(&root).await;
+        let previous = client.identity();
+        child.kill().await?;
+        let old = host.join("host.json");
+        let auth = host.join("auth-binding.json");
+        if v1 {
+            storage::write(&old, previous)?;
+        } else if old.exists() {
+            std::fs::remove_file(&old)?;
+        }
+        if !binding {
+            std::fs::remove_file(&auth)?;
+        }
+        let (child, next) = start_host(&root).await;
+        assert_eq!(next.identity().host_id, previous.host_id);
+        assert_ne!(next.identity().generation, previous.generation);
+        assert!(!old.exists());
+        let run: Value = storage::read(&host.join("service-run.json"))?;
+        assert_ne!(run["lastCleanExitGeneration"], previous.generation);
+        assert!(!host.join("stop.json").exists());
+        stop_host(child, next).await;
+        assert!(!auth.exists() && !previous.socket_path.exists());
+    }
+    Ok(())
 }
