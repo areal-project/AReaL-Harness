@@ -1,9 +1,11 @@
 import { createLocalTlsFixture } from "./desktop-network-smoke.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
+import { createFixtureThread, readDesktopSnapshot, until } from "./support/desktop-fixture.mjs";
+import { selectCreatedConversation } from "./smoke-navigation.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -54,16 +56,44 @@ async function launch(executable, name, reopen = false) {
   ])
     delete env[key];
   if (executable) delete env.AREAL_CORE_BIN;
+  let executablePath = executable || read("electron");
+  if (name === "native" && !reopen) {
+    // 直接作为测试进程的子进程启动时，macOS 可能拒绝应用写入自身包。按正常桌面入口
+    // 打开隔离副本；用私有管道把 Electron 调试握手交回 Playwright，不落盘。
+    executablePath = join(home, "launch-baseline");
+    env.SMOKE_BUNDLE = resolve(dirname(executable), "../..");
+    await writeFile(
+      executablePath,
+      String.raw`#!/bin/bash
+set -eu
+pipe="$HOME/electron-stderr"
+/usr/bin/mkfifo -m 600 "$pipe"
+/bin/cat "$pipe" >&2 &
+reader=$!
+trap 'kill "$reader" 2>/dev/null || true' EXIT
+/usr/bin/open -n -g -W "$SMOKE_BUNDLE" --stderr "$pipe" \
+  --env "HOME=$HOME" --env "AREAL_GUI_SMOKE=1" --env "AREAL_GUI_USER_DATA=$AREAL_GUI_USER_DATA" \
+  --env "AREAL_CORE_HOME=$AREAL_CORE_HOME" --env "AREAL_CORE_USER_HOME=$AREAL_CORE_USER_HOME" \
+  --env "AREAL_HARNESS_HOME=$AREAL_HARNESS_HOME" --env "AREAL_CORE_CONFIG=$AREAL_CORE_CONFIG" \
+  --env "AREAL_HARNESS_SERVICE_HOME=$AREAL_HARNESS_SERVICE_HOME" --args "$@"
+`,
+      { mode: 0o700 },
+    );
+  }
   const app = await electron.launch({
-    executablePath: executable || read("electron"),
+    executablePath,
     args: testBrowserArgs(executable ? [] : [join(gui, "app")]),
     env,
   });
+  instance = { app };
   const page = await app.firstWindow();
   await page.waitForLoadState();
   await page.getByRole("button", { name: "设置", exact: true }).waitFor();
   await app.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 });
+    // 安装出错时选择稍后退出，保留原始错误和更新轨迹供下方断言。
+    dialog.showMessageBox = async ({ message }) => ({
+      response: message === "更新安装尚未完成" ? 0 : 1,
+    });
   });
   return { app, page };
 }
@@ -639,7 +669,17 @@ try {
     const copiedExecutable = join(copiedApp, "Contents/MacOS", baseline.split("/").at(-1));
     instance = await launch(copiedExecutable, "native");
     const { app, page } = instance;
+    assert.equal(await realpath(await app.evaluate(() => process.execPath)), copiedExecutable);
     const configBefore = await readFile(join(scratch, "native/config.toml"));
+    const projectId = await until(
+      async () => (await readDesktopSnapshot(page)).projects.find((p) => p.state?.connected)?.id,
+      "baseline project connected",
+    );
+    const { threadId } = await createFixtureThread(page, projectId, {});
+    await selectCreatedConversation(page, projectId, threadId);
+    const checkHistory = (view) =>
+      view.getByTestId(`task-item-${threadId}`).filter({ hasText: "Smoke fixture" }).waitFor();
+    await checkHistory(page);
     await page.evaluate(() => {
       window.updateTrace = [];
       window.arealDesktop.onUpdate((state) => window.updateTrace.push(state));
@@ -711,14 +751,26 @@ try {
       "The feed must offer the selected candidate before download",
     );
     await page.getByTestId("areal-update-download").click();
-    await page.waitForFunction(
-      () =>
-        window.updateTrace.some(
-          (state) => state.status === "installing" || state.status === "error",
-        ),
-      {},
-      { timeout: 240000 },
-    );
+    // 旧基线可能直接安装。需要确认时，只点击本次下载版本的重启按钮。
+    const installDeadline = Date.now() + 240000;
+    const waitForUpdate = async (statuses) => {
+      const event = await page.waitForFunction(
+        (states) => window.updateTrace.find((state) => states.includes(state.status)),
+        statuses,
+        { timeout: Math.max(1, installDeadline - Date.now()) },
+      );
+      return event.jsonValue();
+    };
+    const next = await waitForUpdate(["ready", "installing", "error"]);
+    if (next.status === "ready") {
+      assert.equal(next.version, expectedVersion);
+      assert.equal(next.downloaded, expectedVersion);
+      await page
+        .getByRole("button", { name: `重启并安装 ${expectedVersion}`, exact: true })
+        .click();
+      checks.push(`confirmed restart and install for downloaded ${expectedVersion}`);
+      await waitForUpdate(["installing", "error"]);
+    }
     const result = await app.evaluate(async ({ app }) => {
       const read = process
         .getBuiltinModule("module")
@@ -789,11 +841,12 @@ try {
     instance = await launch(copiedExecutable, "native", true);
     assert.equal(await instance.app.evaluate(({ app }) => app.getVersion()), target);
     assert.deepEqual(await readFile(join(scratch, "native/config.toml")), configBefore);
+    await checkHistory(instance.page);
     await instance.page.screenshot({ path: join(scratch, "reopened.png") });
     await close(instance);
     instance = null;
     checks.push(
-      "replaced isolated app reopens at the selected version with unchanged synthetic model configuration; no credential or history migration claim",
+      `replaced isolated app reopens at ${target} with unchanged synthetic model configuration and original conversation ${threadId} and title`,
     );
   }
   await writeFile(
@@ -802,7 +855,7 @@ try {
   );
   console.log(JSON.stringify({ passed: true, checks, scratch }));
 } catch (error) {
-  if (instance)
+  if (instance?.page)
     await instance.page.screenshot({ path: join(scratch, "failure.png") }).catch(() => {});
   await writeFile(
     join(scratch, "manifest.json"),
