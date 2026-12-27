@@ -6,10 +6,13 @@ use areal_protocol::{MediaRef, Modality, ToolContent};
 pub(crate) const MAX_UPLOAD: usize = 16 * 1024 * 1024;
 const MAX_THREAD_UPLOADS: usize = 128;
 const MAX_THREAD_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
-enum InheritedBlobKind {
-    Media,
-    ToolResult,
-    FileBefore,
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum BlobCheck {
+    Digest,
+    File { declared_text: bool },
+    Media(String, u64),
+    ToolResult(String, u64),
+    FileBefore(String, u64),
 }
 
 pub(crate) struct ValidatedMedia {
@@ -141,18 +144,30 @@ impl Engine {
         model: &dyn Model,
     ) -> Result<()> {
         self.validate_replay_model_compatibility(None, prefix, model)?;
+        // 只在本次派生内合并读取。每条引用的用途和声明仍独立校验，绝不跨请求缓存内容。
+        let mut blobs = BTreeMap::<String, std::collections::BTreeSet<BlobCheck>>::new();
+        let mut add = |uri: &str, check| {
+            blobs.entry(uri.to_owned()).or_default().insert(check);
+        };
         for item in prefix.iter().flat_map(|turn| &turn.items) {
             match item {
                 Item::UserMessage { content, .. } => {
                     for input in content {
                         match input {
-                            Input::Image { url, .. }
-                            | Input::Audio { url }
-                            | Input::File { url, .. }
+                            Input::Image { url, .. } | Input::Audio { url }
                                 if url.starts_with("areal://blob/") =>
                             {
-                                self.verify_inherited_blob(url, None, InheritedBlobKind::Media)
-                                    .await?;
+                                add(url, BlobCheck::Digest)
+                            }
+                            Input::File { url, mime_type, .. }
+                                if url.starts_with("areal://blob/") =>
+                            {
+                                add(
+                                    url,
+                                    BlobCheck::File {
+                                        declared_text: mime_type.as_deref() == Some("text/plain"),
+                                    },
+                                )
                             }
                             Input::LocalImage { .. } | Input::LocalAudio { .. } => {
                                 return Err(invalid("MODEL_CONTEXT_INCOMPATIBLE"));
@@ -162,85 +177,88 @@ impl Engine {
                     }
                 }
                 Item::AgentMedia { media, .. } => {
-                    self.verify_inherited_blob(&media.uri, Some(media), InheritedBlobKind::Media)
-                        .await?;
+                    add(
+                        &media.uri,
+                        BlobCheck::Media(media.mime_type.clone(), media.size_bytes),
+                    );
                 }
                 Item::DynamicToolCall {
                     content_items,
                     execution,
                     ..
                 } => {
-                    if let Some(items) = content_items {
-                        for value in items {
-                            match serde_json::from_value::<ToolContent>(value.clone())
-                                .map_err(invalid)?
-                            {
-                                ToolContent::ArealMedia { media, .. } => {
-                                    self.verify_inherited_blob(
-                                        &media.uri,
-                                        Some(&media),
-                                        InheritedBlobKind::Media,
-                                    )
-                                    .await?;
-                                }
-                                ToolContent::InputText { .. } => {}
-                                ToolContent::InlineMedia { .. } => {
-                                    return Err(invalid("MODEL_CONTEXT_INCOMPATIBLE"));
-                                }
+                    for value in content_items.iter().flatten() {
+                        match serde_json::from_value::<ToolContent>(value.clone())
+                            .map_err(invalid)?
+                        {
+                            ToolContent::ArealMedia { media, .. } => add(
+                                &media.uri,
+                                BlobCheck::Media(media.mime_type, media.size_bytes),
+                            ),
+                            ToolContent::InputText { .. } => {}
+                            ToolContent::InlineMedia { .. } => {
+                                return Err(invalid("MODEL_CONTEXT_INCOMPATIBLE"));
                             }
                         }
                     }
                     if let Some(media) = &execution.result_snapshot {
-                        self.verify_inherited_blob(
+                        add(
                             &media.uri,
-                            Some(media),
-                            InheritedBlobKind::ToolResult,
-                        )
-                        .await?;
+                            BlobCheck::ToolResult(media.mime_type.clone(), media.size_bytes),
+                        );
                     }
                     if let Some(media) = &execution.file_before {
-                        self.verify_inherited_blob(
+                        add(
                             &media.uri,
-                            Some(media),
-                            InheritedBlobKind::FileBefore,
-                        )
-                        .await?;
+                            BlobCheck::FileBefore(media.mime_type.clone(), media.size_bytes),
+                        );
                     }
                 }
                 _ => {}
             }
         }
-        Ok(())
-    }
-
-    async fn verify_inherited_blob(
-        &self,
-        uri: &str,
-        media: Option<&MediaRef>,
-        kind: InheritedBlobKind,
-    ) -> Result<()> {
-        let id = uri
-            .strip_prefix("areal://blob/")
-            .ok_or_else(|| invalid("MODEL_CONTEXT_INCOMPATIBLE"))?;
-        let bytes = self
-            .store
-            .read_blob(id)
-            .await
-            .map_err(|_| invalid("MODEL_CONTEXT_INCOMPATIBLE"))?;
-        if format!("{:x}", Sha256::digest(&bytes)) != id
-            || media.is_some_and(|m| {
-                m.size_bytes != bytes.len() as u64
-                    || match kind {
-                        InheritedBlobKind::Media => validate_media(&m.mime_type, &bytes).is_err(),
-                        InheritedBlobKind::ToolResult => m.mime_type != "application/json",
-                        InheritedBlobKind::FileBefore => {
-                            m.mime_type != "application/octet-stream"
-                                || bytes.len() > areal_runtime_protocol::MAX_EDIT_FILE
+        let capabilities = model.capabilities();
+        for (uri, checks) in blobs {
+            let incompatible = || invalid("MODEL_CONTEXT_INCOMPATIBLE");
+            let id = uri.strip_prefix("areal://blob/").ok_or_else(incompatible)?;
+            let bytes = self.store.read_blob(id).await.map_err(|_| incompatible())?;
+            if format!("{:x}", Sha256::digest(&bytes)) != id {
+                return Err(incompatible());
+            }
+            let size = bytes.len() as u64;
+            for check in checks {
+                let valid = match check {
+                    BlobCheck::Digest => true,
+                    BlobCheck::File { declared_text } => {
+                        let media = crate::history::validate_uploaded_media(
+                            Modality::File,
+                            declared_text,
+                            None,
+                            &bytes,
+                        )
+                        .map_err(invalid)?;
+                        let modality = if media.mime == "text/plain" {
+                            Modality::Text
+                        } else {
+                            Modality::File
+                        };
+                        if !capabilities.supports_input(modality) {
+                            return Err(invalid("MODEL_MODALITY_INCOMPATIBLE"));
                         }
+                        true
                     }
-            })
-        {
-            return Err(invalid("MODEL_CONTEXT_INCOMPATIBLE"));
+                    BlobCheck::Media(mime, n) => n == size && validate_media(&mime, &bytes).is_ok(),
+                    BlobCheck::ToolResult(mime, n) => n == size && mime == "application/json",
+                    BlobCheck::FileBefore(mime, n) => {
+                        n == size
+                            && mime == "application/octet-stream"
+                            && bytes.len() <= areal_runtime_protocol::MAX_EDIT_FILE
+                    }
+                };
+                if !valid {
+                    return Err(incompatible());
+                }
+            }
         }
         Ok(())
     }
@@ -473,7 +491,15 @@ impl Engine {
         for item in prefix.iter().flat_map(|turn| &turn.items) {
             match item {
                 Item::UserMessage { content, .. } => {
-                    self.validate_replay_input(thread, content, &capabilities)?;
+                    if thread.is_some() {
+                        self.validate_replay_input(thread, content, &capabilities)?;
+                    } else if content.iter().any(|input| {
+                        // 派生时文件可能投影为文本，等去重读取后再校验实际模态。
+                        !matches!(input, Input::File { url, .. } if url.starts_with("areal://blob/"))
+                            && !capabilities.supports_input(input.modality())
+                    }) {
+                        return Err(invalid("MODEL_MODALITY_INCOMPATIBLE"));
+                    }
                 }
                 Item::AgentMedia { modality, .. } if !capabilities.supports_input(*modality) => {
                     return Err(invalid("MODEL_MODALITY_INCOMPATIBLE"));

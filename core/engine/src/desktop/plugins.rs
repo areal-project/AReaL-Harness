@@ -4,10 +4,13 @@ use super::*;
 use std::{collections::BTreeSet, path::PathBuf};
 #[derive(Default)]
 pub(super) struct Manager {
+    published: Option<String>,
     pub(super) store: Option<Arc<areal_plugins::Store>>,
     pub(super) enabled: Vec<areal_plugins::InstalledSkill>,
     pub(super) enabled_plugin_ids: BTreeSet<String>,
     pub(super) eligible_skill_refs: BTreeSet<(String, String)>,
+    #[cfg(test)]
+    pub(super) rebuilds: usize,
     profile_diagnostics: BTreeMap<String, Vec<String>>,
     pub(super) development_errors: BTreeMap<String, String>,
 }
@@ -22,38 +25,72 @@ fn store_error(e: anyhow::Error) -> Error {
     }
 }
 struct Snapshot {
+    stamp: Option<String>,
     agents: Vec<areal_plugins::InstalledAgent>,
     skills: Vec<Skill>,
     enabled: Vec<areal_plugins::InstalledSkill>,
     enabled_plugin_ids: BTreeSet<String>,
     eligible_skill_refs: BTreeSet<(String, String)>,
     hooks: Vec<crate::plugin_hooks::BoundHook>,
-    hook_enabled: HashSet<String>,
     hook_sources: Vec<areal_plugins::hook_sources::HookSource>,
 }
+struct Refresh {
+    hook_enabled: HashSet<String>,
+    snapshot: Option<Snapshot>,
+    enabled: Vec<areal_plugins::InstalledComponents>,
+}
+
+// Store 每次从原子状态读取选择，并以目录、文件身份及 mtime/ctime 复核包内容。
+// 只缓存派生目录的输入摘要。保留版本的技能目录也必须仍可打开，Agent 则依赖实时模型和工具目录。
+fn publication_stamp(
+    installed: &areal_plugins::InstalledSnapshot,
+    sources: &[areal_plugins::hook_sources::HookSource],
+) -> Option<String> {
+    if installed.components.iter().any(|c| !c.agents.is_empty()) {
+        return None;
+    }
+    let mut roots = Vec::new();
+    for skill in &installed.retained_skills {
+        for path in [&skill.package_root, &skill.root] {
+            let meta = std::fs::symlink_metadata(path).ok()?;
+            if !meta.is_dir() {
+                return None;
+            }
+            roots.push(super::skills::resource_version(&meta).ok()?);
+        }
+    }
+    digest(&(
+        &installed.enabled_ids,
+        &installed.enabled_skills,
+        &installed.retained_skills,
+        &installed.eligible_skill_refs,
+        roots,
+        installed
+            .components
+            .iter()
+            .map(|c| (&c.id, &c.digest, &c.root, &c.policy))
+            .collect::<Vec<_>>(),
+        sources
+            .iter()
+            .map(|source| {
+                (
+                    &source.id,
+                    &source.digest,
+                    source.enabled,
+                    &source.plan.diagnostics,
+                )
+            })
+            .collect::<Vec<_>>(),
+    ))
+    .ok()
+}
+
 fn snapshot(
     store: &areal_plugins::Store,
     config: Option<(PathBuf, Option<PathBuf>)>,
-) -> anyhow::Result<Snapshot> {
-    // Current discovery and retained-reference revocation have different lifetimes.
-    // An enabled replacement may remove every skill; its old admitted refs still live.
-    let installed = store.installed_snapshot()?;
-    let enabled = installed.enabled_skills;
-    let retained = installed.retained_skills;
-    let enabled_plugin_ids = installed.enabled_ids;
-    let skills = retained
-        .into_iter()
-        .map(Skill::load_plugin)
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let mut hook_enabled: HashSet<_> = enabled_plugin_ids.iter().cloned().collect();
-    let components = installed.components;
-    let mut hooks: Vec<_> = components
-        .iter()
-        .map(crate::plugin_hooks::bind)
-        .collect::<anyhow::Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect();
+    published: Option<String>,
+) -> anyhow::Result<Refresh> {
+    let mut installed = store.installed_snapshot()?;
     let hook_sources = if let Some((home, path)) = config {
         areal_plugins::hook_sources::configuration_sources(
             &home,
@@ -63,13 +100,56 @@ fn snapshot(
     } else {
         vec![]
     };
+    let mut hook_enabled: HashSet<_> = installed.enabled_ids.iter().cloned().collect();
     if hook_sources.first().is_some_and(|s| !s.enabled) {
         hook_enabled.clear();
     }
+    hook_enabled.extend(
+        hook_sources
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.id.clone()),
+    );
+    let stamp = publication_stamp(&installed, &hook_sources);
+    let unchanged = stamp.is_some() && published == stamp;
+    let snapshot = if unchanged {
+        None
+    } else {
+        Some(build_snapshot(&mut installed, hook_sources, stamp)?)
+    };
+    let enabled = installed
+        .components
+        .into_iter()
+        .filter(|c| installed.enabled_ids.contains(&c.id))
+        .collect();
+    Ok(Refresh {
+        snapshot,
+        enabled,
+        hook_enabled,
+    })
+}
+
+fn build_snapshot(
+    installed: &mut areal_plugins::InstalledSnapshot,
+    hook_sources: Vec<areal_plugins::hook_sources::HookSource>,
+    stamp: Option<String>,
+) -> anyhow::Result<Snapshot> {
+    let enabled = std::mem::take(&mut installed.enabled_skills);
+    let retained = std::mem::take(&mut installed.retained_skills);
+    let enabled_plugin_ids = installed.enabled_ids.clone();
+    let skills = retained
+        .into_iter()
+        .map(Skill::load_plugin)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let components = &installed.components;
+    let mut hooks: Vec<_> = components
+        .iter()
+        .map(crate::plugin_hooks::bind)
+        .collect::<anyhow::Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     for source in &hook_sources {
-        if source.enabled {
-            hook_enabled.insert(source.id.clone());
-        }
         hooks.extend(crate::plugin_hooks::bind_source(source));
     }
     let agents = components
@@ -78,14 +158,14 @@ fn snapshot(
         .flat_map(|c| c.agents.clone())
         .collect();
     Ok(Snapshot {
+        stamp,
         agents,
         hooks,
-        hook_enabled,
         hook_sources,
         skills,
         enabled,
         enabled_plugin_ids,
-        eligible_skill_refs: installed.eligible_skill_refs,
+        eligible_skill_refs: std::mem::take(&mut installed.eligible_skill_refs),
     })
 }
 
@@ -284,7 +364,11 @@ impl Engine {
         defer_mcp: bool,
     ) -> anyhow::Result<()> {
         self.initialize_plugin_wire(&store)?;
-        let snapshot = snapshot(&store, self.plugin_hooks.source_config.get().cloned())?;
+        let refresh = snapshot(&store, self.plugin_hooks.source_config.get().cloned(), None)?;
+        let mut snapshot = refresh.snapshot.expect("初次安装没有可复用的发布");
+        if defer_mcp {
+            snapshot.stamp = None;
+        }
         // 工具白名单必须用完整目录验证。暂时保留上次落盘的 Profile，握手后再按最新插件快照发布。
         let (catalog, diagnostics, changed) = if defer_mcp {
             (
@@ -298,7 +382,7 @@ impl Engine {
         if changed {
             self.store.save_metadata_sync("catalog", &catalog)?;
         }
-        self.publish_plugin_snapshot(snapshot, catalog, diagnostics);
+        self.publish_plugin_snapshot(snapshot, refresh.hook_enabled, catalog, diagnostics);
         self.desktop.plugins.write().unwrap().store = Some(store);
         self.watch_plugin_state();
         Ok(())
@@ -345,14 +429,19 @@ impl Engine {
     fn publish_plugin_snapshot(
         &self,
         snapshot: Snapshot,
+        hook_enabled: HashSet<String>,
         catalog: catalog::Catalog,
         diagnostics: BTreeMap<String, Vec<String>>,
     ) {
         *self.plugin_hooks.sources.write().unwrap() = snapshot.hook_sources;
-        self.plugin_hooks
-            .publish(snapshot.hooks, snapshot.hook_enabled);
+        self.plugin_hooks.publish(snapshot.hooks, hook_enabled);
         *self.desktop.catalog.write().unwrap() = catalog;
         let mut manager = self.desktop.plugins.write().unwrap();
+        #[cfg(test)]
+        {
+            manager.rebuilds += 1;
+        }
+        manager.published = snapshot.stamp;
         manager.enabled = snapshot.enabled;
         manager.enabled_plugin_ids = snapshot.enabled_plugin_ids;
         manager.eligible_skill_refs = snapshot.eligible_skill_refs;
@@ -380,11 +469,12 @@ impl Engine {
         };
         let _refresh = self.desktop.plugin_refresh.lock().await;
         let config = self.plugin_hooks.source_config.get().cloned();
-        let snapshot = tokio::task::spawn_blocking(move || snapshot(&store, config))
+        let published = self.desktop.plugins.read().unwrap().published.clone();
+        let refresh = tokio::task::spawn_blocking(move || snapshot(&store, config, published))
             .await
             .map_err(invalid)?
             .map_err(store_error)?;
-        {
+        if let Some(snapshot) = refresh.snapshot {
             let _catalog = self.desktop.catalog_write.lock().await;
             let (catalog, diagnostics, changed) =
                 self.plugin_snapshot_catalog(&snapshot, registry)?;
@@ -394,14 +484,16 @@ impl Engine {
                     .await
                     .map_err(invalid)?;
             }
-            self.publish_plugin_snapshot(snapshot, catalog, diagnostics);
+            self.publish_plugin_snapshot(snapshot, refresh.hook_enabled, catalog, diagnostics);
             if changed {
                 self.emit_model_catalog_changed();
             }
+        } else {
+            // 观察器或执行前复核可能已撤权；同版本重新启用也必须从本次权威读取恢复。
+            self.plugin_hooks.publish_enabled(refresh.hook_enabled);
         }
-        drop(_refresh);
-        self.reconcile_plugin_connections().await?;
-        Ok(())
+        // 发布与撤代使用同一次状态读取，始终持有 plugin_refresh。
+        self.reconcile_enabled_components(refresh.enabled).await
     }
     pub(super) async fn check_plugin_skill(&self, skill: &Skill) -> Result<()> {
         if let Some(info) = &skill.plugin {

@@ -180,6 +180,12 @@ pub struct Store {
     lazy: lazy::LazyState,
     corrupted: std::sync::Mutex<std::collections::BTreeMap<String, CorruptedSession>>,
     #[cfg(test)]
+    pub(crate) thread_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) blob_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) snapshot_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     fork_fault: std::sync::Mutex<Option<ForkFault>>,
 }
 
@@ -253,6 +259,12 @@ impl Store {
             model_pages: Default::default(),
             lazy: lazy::LazyState::default(),
             corrupted: Default::default(),
+            #[cfg(test)]
+            thread_reads: Default::default(),
+            #[cfg(test)]
+            blob_reads: Default::default(),
+            #[cfg(test)]
+            snapshot_reads: Default::default(),
             #[cfg(test)]
             fork_fault: std::sync::Mutex::new(None),
         })
@@ -934,6 +946,9 @@ impl Store {
     }
 
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Thread> {
+        #[cfg(test)]
+        self.thread_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let thread = self.read_thread_record(id).await?;
         self.hydrate(thread).await
     }
@@ -1124,6 +1139,9 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
     }
 
     pub async fn read_blob(&self, id: &str) -> Result<Vec<u8>> {
+        #[cfg(test)]
+        self.blob_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(tokio::fs::read(self.blob_path(id)?).await?)
     }
 

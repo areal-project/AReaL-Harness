@@ -228,6 +228,9 @@ impl Store {
     }
 
     pub(crate) fn read_fork_snapshot(&self, snapshot_id: &str) -> Result<Vec<Turn>> {
+        #[cfg(test)]
+        self.snapshot_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let segment = read_segment(&self.root, snapshot_id)?;
         anyhow::ensure!(
             segment.previous.is_none(),
@@ -243,6 +246,9 @@ impl Store {
         &self,
         snapshot_id: &str,
     ) -> Result<(Vec<Turn>, Vec<String>)> {
+        #[cfg(test)]
+        self.snapshot_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let segment = read_segment(&self.root, snapshot_id)?;
         anyhow::ensure!(
             segment.previous.is_none(),

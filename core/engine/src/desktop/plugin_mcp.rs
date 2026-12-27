@@ -535,6 +535,13 @@ impl Engine {
                 return Err(error);
             }
         };
+        self.reconcile_enabled_components(current).await
+    }
+
+    pub(super) async fn reconcile_enabled_components(
+        &self,
+        current: Vec<areal_plugins::InstalledComponents>,
+    ) -> Result<()> {
         #[cfg(test)]
         {
             let gate = self
@@ -633,6 +640,9 @@ impl Engine {
         let Ok(_retirement_guard) = self.desktop.plugin_mcp.operation.try_lock() else {
             return Ok(());
         };
+        if self.desktop.plugin_mcp.owners.lock().await.is_empty() {
+            return Ok(());
+        }
         // 所有者扫描只读取已冻结的代；已受理旧工具在新包安装后仍可结算。
         let cells: Vec<_> = self.threads.read().await.values().cloned().collect();
         let mut active = BTreeSet::new();

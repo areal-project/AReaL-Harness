@@ -358,17 +358,20 @@ pub(super) fn has_method(caps: &Value, method: &str) -> bool {
         .is_some_and(|methods| methods.iter().any(|item| item == method))
 }
 
+fn uses_subscription(model: Option<&Value>) -> bool {
+    model
+        .and_then(|m| m.get("providerId"))
+        .and_then(Value::as_str)
+        == Some("areal_openai")
+}
+
 async fn ensure_subscription_if_needed(
     host: &Rc<Host>,
     source: &str,
     canonical_id: &str,
     model: Option<&Value>,
 ) -> Result<()> {
-    if model
-        .and_then(|m| m.get("providerId"))
-        .and_then(Value::as_str)
-        == Some("areal_openai")
-    {
+    if uses_subscription(model) {
         host.ensure_subscription_for_project(source, canonical_id)
             .await?;
     }
@@ -1488,20 +1491,31 @@ pub(super) async fn side(host: &Rc<Host>, source: &str, request: &Value) -> Resu
                         .and_then(Value::as_str)
                         .filter(|s| !s.trim().is_empty() && s.len() <= 64 * 1024)
                         .context("INVALID_PARAMS")?;
-                    let inspection = shared_rpc(
+                    // Side 继承会话配置；只读元数据，不展开历史或生成两套工具菜单。
+                    let read = shared_rpc(
                         host,
                         &scope.canonical_id,
-                        "areal/thread/inspect",
-                        json!({ "threadId": source_thread_id }),
+                        "thread/read",
+                        json!({ "threadId": source_thread_id, "includeTurns": false }),
                     )
                     .await?;
-                    ensure_subscription_if_needed(
-                        host,
-                        source,
-                        &scope.canonical_id,
-                        inspection["configuration"].get("model"),
-                    )
-                    .await?;
+                    let parent = &read["thread"];
+                    ensure!(parent["id"] == source_thread_id, "INVALID_RESPONSE");
+                    let desktop = &parent["desktop"];
+                    // 排队回合使用入队时冻结的模型，可能与新 Side 将继承的模型不同。
+                    let active_subscription =
+                        desktop["queue"]["items"].as_array().is_some_and(|items| {
+                            items.iter().any(|item| {
+                                item["status"] == "running"
+                                    && uses_subscription(item["configuration"].get("model"))
+                            })
+                        });
+                    if active_subscription
+                        || uses_subscription(desktop["configuration"].get("model"))
+                    {
+                        host.ensure_subscription_for_project(source, &scope.canonical_id)
+                            .await?;
+                    }
                     first_input = Some(vec![areal_protocol::Input::text(text)]);
                 }
                 let typed: areal_protocol::desktop::SideCreate = serde_json::from_value(json!({
@@ -1892,7 +1906,10 @@ mod tests {
                             "thread/read" => {
                                 let tid = params["threadId"].as_str().unwrap();
                                 let kind = if tid.starts_with("side") { "side" } else { "ordinary" };
-                                let cfg = if tid == "draft-thread" {
+                                let cfg = if tid == "subscription-parent" {
+                                    assert_eq!(params["includeTurns"], false);
+                                    json!({"model":{"providerId":"areal_openai","modelId":"fixture"}})
+                                } else if tid == "draft-thread" {
                                     json!({
                                         "revision": 3,
                                         "options": { "appendInstructions": "AREAL_TASK_DRAFT_V1\nTask draft" }
@@ -1912,7 +1929,12 @@ mod tests {
                                             }
                                         },
                                         "turns": [],
-                                        "desktop": { "configuration": cfg }
+                                        "desktop": {
+                                            "configuration": cfg,
+                                            "queue": { "items": if tid == "queued-parent" {
+                                                json!([{"status":"running","configuration":{"model":{"providerId":"areal_openai"}}}])
+                                            } else { json!([]) } }
+                                        }
                                     }
                                 })
                             }
@@ -1992,6 +2014,11 @@ mod tests {
                                 "evidence": [],
                                 "nextCursor": Value::Null,
                                 "complete": true
+                            }),
+                            "areal/side/create" => json!({
+                                "requestId": params["requestId"],
+                                "thread": { "id": "side-created" },
+                                "turn": { "id": "turn-created" }
                             }),
                             "areal/side/start" => json!({
                                 "requestId": params["requestId"],
@@ -2239,6 +2266,24 @@ mod tests {
                 );
 
                 assert!(recorded_methods.borrow().iter().any(|m| m == "areal/thread/fork"));
+
+                // 关闭隔离凭据库，让订阅校验可观察地失败，普通父会话仍可创建。
+                host.registry.vault.close().await;
+                let create = |parent: &str| json!({
+                    "projectId": alias, "operation":"create","sourceThreadId":parent,
+                    "firstInput":{"text":"question"},"requestId":uuid::Uuid::new_v4().to_string()
+                });
+                recorded_methods.borrow_mut().clear();
+                let created = call("side",create("t-1")).await.unwrap();
+                assert_eq!(created["turnId"],"turn-created");
+                assert!(!recorded_methods.borrow().iter().any(|m| m == "areal/thread/inspect"));
+                for parent in ["subscription-parent", "queued-parent"] {
+                    recorded_methods.borrow_mut().clear();
+                    let error = call("side", create(parent)).await.unwrap_err();
+                    assert!(error.to_string().contains("credential operation"), "{error:#}");
+                    assert!(recorded_methods.borrow().iter().any(|m| m == "thread/read"));
+                    assert!(!recorded_methods.borrow().iter().any(|m| m == "areal/side/create" || m == "areal/thread/inspect"));
+                }
 
                 close_core();
                 server.abort();
