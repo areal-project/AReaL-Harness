@@ -35,8 +35,57 @@ BUILD_FLAG_KEYS = frozenset(
 PROFILES = frozenset(("debug", "release", "release-local"))
 
 
-def _cargo_config_files(root, env):
-    # 按 Cargo 生效顺序（低优先级 CARGO_HOME 到高优先级当前仓库）发现全部 config(.toml)，按真实目录去重。
+def _expand_cargo_config(path, anchor, seen):
+    # 按 Cargo include 语义递归展开配置（先低优先级的被包含文件，后当前文件），循环或畸形条目一律拒绝。
+    try:
+        rp = path.resolve()
+        if rp in seen:
+            raise ValueError(f"Cargo config include cycle detected: {path}")
+        seen.add(rp)
+        raw_bytes = rp.read_bytes()
+        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+    except (OSError, RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"unable to parse Cargo config {path}: {error}") from error
+    entries = []
+    if "include" in parsed:
+        includes = parsed["include"]
+        if not isinstance(includes, list):
+            raise ValueError(f"invalid Cargo config include in {path}: expected list")
+        for item in includes:
+            if isinstance(item, str):
+                raw_inc, optional = item, False
+            elif isinstance(item, dict):
+                unknown = set(item) - {"path", "optional"}
+                if unknown:
+                    raise ValueError(
+                        f"unsupported Cargo config include keys {sorted(unknown)} in {path}"
+                    )
+                raw_inc = item.get("path")
+                optional = item.get("optional", False)
+                if not isinstance(raw_inc, str) or not isinstance(optional, bool):
+                    raise ValueError(f"invalid Cargo config include entry in {path}: {item!r}")
+            else:
+                raise ValueError(f"invalid Cargo config include entry in {path}: {item!r}")
+            if not raw_inc or not raw_inc.endswith(".toml"):
+                raise ValueError(f"invalid Cargo config include path {raw_inc!r} in {path}")
+            inc_p = Path(raw_inc)
+            inc_path = inc_p if inc_p.is_absolute() else path.parent / inc_p
+            try:
+                missing_optional = optional and not inc_path.exists() and not inc_path.is_symlink()
+            except OSError as error:
+                raise ValueError(
+                    f"unable to inspect Cargo config include {inc_path}: {error}"
+                ) from error
+            if missing_optional:
+                continue
+            entries.extend(_expand_cargo_config(inc_path, anchor, seen))
+    entries.append((path, rp, anchor, raw_bytes, parsed))
+    return entries
+
+
+def _cargo_config_entries(root, env):
+    # 按 Cargo 生效顺序（低优先级 CARGO_HOME 到高优先级当前仓库）发现并展开全部 config(.toml)；
+    # 同目录同时存在时 Cargo 优先使用无扩展名 config。
     real = root.resolve()
     raw_home = env.get("CARGO_HOME")
     if raw_home:
@@ -54,35 +103,39 @@ def _cargo_config_files(root, env):
     if home not in seen:
         seen.add(home)
         ordered.append((home, home))
-    files = []
+    entries = []
     for folder, anchor in reversed(ordered):
-        path = next((folder / n for n in ("config.toml", "config") if (folder / n).is_file()), None)
+        path = next(
+            (
+                folder / n
+                for n in ("config", "config.toml")
+                if (folder / n).is_file()
+                or ((folder / n).is_symlink() and not (folder / n).is_dir())
+            ),
+            None,
+        )
         if path is not None:
-            files.append((path, anchor))
-    return files
+            entries.extend(_expand_cargo_config(path, anchor, set()))
+    return entries
 
 
-def _cargo_config_digests(root, env):
+def _cargo_config_digests(root, env, entries=None):
     real, digests = root.resolve(), []
-    for path, _anchor in _cargo_config_files(root, env):
-        try:
-            rp = path.resolve()
-            raw_bytes = rp.read_bytes()
-        except OSError as error:
-            raise ValueError(f"unable to read Cargo config {path}: {error}") from error
+    for _path, rp, _anchor, raw_bytes, _parsed in (
+        _cargo_config_entries(root, env) if entries is None else entries
+    ):
         loc = f"repo:{rp.relative_to(real).as_posix()}" if rp.is_relative_to(real) else f"ext:{rp}"
         digests.append(hashlib.sha256(loc.encode() + b"\0" + raw_bytes).hexdigest())
     return digests
 
 
-def _cargo_build_config(root, env):
-    # 按 Cargo 优先级读取 .cargo/config(.toml) 的 [build]（子目录覆盖父级与 CARGO_HOME）。
+def _cargo_build_config(root, env, entries=None):
+    # 按 Cargo 优先级读取 .cargo/config(.toml) 及其传递 include 的 [build]（子目录与主文件覆盖低优先级配置）。
     cfg = {}
-    for path, anchor in _cargo_config_files(root, env):
-        try:
-            build = tomllib.loads(path.read_text()).get("build")
-        except (OSError, tomllib.TOMLDecodeError) as error:
-            raise ValueError(f"unable to parse Cargo config {path}: {error}") from error
+    for _path, _rp, anchor, _raw_bytes, parsed in (
+        _cargo_config_entries(root, env) if entries is None else entries
+    ):
+        build = parsed.get("build")
         if isinstance(build, dict):
             ks = ("target-dir", "target", "rustc")
             cfg.update((k, (build[k], anchor)) for k in ks if k in build)
@@ -145,7 +198,8 @@ def _assert_no_symlink_ancestors(path, stop_at=None):
 
 def build_recipe(root, profile, env=None, *, auto_install_rustc=True):
     active, sha = (os.environ if env is None else env), hashlib.sha256
-    cfg = _cargo_build_config(root, active)
+    entries = _cargo_config_entries(root, active)
+    cfg = _cargo_build_config(root, active, entries)
     cfg_rc = cfg["rustc"][0] if "rustc" in cfg and isinstance(cfg["rustc"][0], str) else None
     tc = root / "rust-toolchain.toml"
     ch = tomllib.loads(tc.read_text()).get("toolchain", {}).get("channel") if tc.is_file() else None
@@ -166,7 +220,7 @@ def build_recipe(root, profile, env=None, *, auto_install_rustc=True):
         "toolchain": ch.strip() if isinstance(ch, str) and ch.strip() else None,
         "rustc": rustc,
         "compileEnv": c_env,
-        "cargoConfigs": _cargo_config_digests(root, active),
+        "cargoConfigs": _cargo_config_digests(root, active, entries),
         "flags": flags,
     }
 
