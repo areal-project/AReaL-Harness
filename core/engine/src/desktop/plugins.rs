@@ -508,17 +508,25 @@ impl Engine {
                 invalid(e)
             })?;
         // 超时不能终止阻塞系统调用，未返回的读取仍占用唯一名额。
-        let permit = self.desktop.authority_io.clone().try_acquire_owned();
-        let read = tokio::task::spawn_blocking(move || {
-            let _permit = permit?;
-            let enabled = store.enabled_components()?;
-            Ok::<_, anyhow::Error>(Authority::new(enabled.iter(), &sources(&store, config)?))
-        });
-        let result = tokio::time::timeout(budget, read)
-            .await
-            .map_err(invalid)
-            .and_then(|r| r.map_err(invalid))
-            .and_then(|r| r.map_err(store_error));
+        let result = async {
+            let permit = self
+                .desktop
+                .authority_io
+                .clone()
+                .try_acquire_owned()
+                .map_err(invalid)?;
+            let read = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let enabled = store.enabled_components()?;
+                Ok::<_, anyhow::Error>(Authority::new(enabled.iter(), &sources(&store, config)?))
+            });
+            tokio::time::timeout(budget, read)
+                .await
+                .map_err(invalid)?
+                .map_err(invalid)?
+                .map_err(store_error)
+        }
+        .await;
         if result.as_ref().ok() != Some(&state.1) {
             state.0 += 1;
         }
@@ -719,6 +727,8 @@ impl Engine {
                 .await
                 .map_err(invalid)?
                 .map_err(store_error)?;
+            // 变更已提交，先撤权再等可能被目录扫描占用的发布锁。
+            drop(engine.plugin_authority().await);
             engine.refresh_plugins().await?;
             Ok(result)
         })
@@ -981,6 +991,8 @@ impl Engine {
             if changes_mcp {
                 engine.retire_plugin_component_connections(&plugin).await?;
             }
+            // 变更已提交，先撤权再等可能被目录扫描占用的发布锁。
+            drop(engine.plugin_authority().await);
             engine.refresh_plugins().await?;
             Ok(result)
         })

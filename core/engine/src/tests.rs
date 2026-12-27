@@ -936,6 +936,42 @@ fn long_task_input_is_accepted_and_utf8_limit_covers_all_parts() {
     ));
 }
 
+#[tokio::test]
+async fn wait_rechecks_settlement_when_next_turn_wins_the_snapshot_lock() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(PendingModel), Limits::default())?;
+    let thread = engine.create("/workspace".into()).await?;
+    let cell = engine.cell(&thread.id).await?;
+    // 按 FIFO 排在 wait 查找线程之后、读取结算快照之前，模拟队列接续。
+    let held = cell.state.lock().await;
+    let mut wait = Box::pin(engine.wait(&thread.id));
+    let mut dispatch = Box::pin(cell.state.lock());
+    assert!(futures_util::poll!(&mut wait).is_pending());
+    assert!(futures_util::poll!(&mut dispatch).is_pending());
+    drop(held);
+    assert!(futures_util::poll!(&mut wait).is_pending());
+    let mut state = dispatch.await;
+    let (candidate, turn) = engine.prepare_turn(&state.thread, vec![Input::text("next")])?;
+    engine.persist(&candidate).await?;
+    state.thread = candidate;
+    engine.activate(
+        &cell,
+        &mut state,
+        &turn,
+        engine.shutdown.child_token(),
+        engine.reserve_active_turn()?,
+    );
+    drop(state);
+    let (snapshot, stopped) = tokio::join!(biased; wait, engine.interrupt(&thread.id, &turn.id));
+    stopped?;
+    assert_eq!(
+        snapshot?.turns.last().unwrap().status,
+        TurnStatus::Interrupted
+    );
+    engine.shutdown().await;
+    Ok(())
+}
+
 struct PendingModel;
 #[async_trait::async_trait]
 impl Model for PendingModel {

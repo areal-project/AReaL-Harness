@@ -361,7 +361,7 @@ impl Engine {
         request: AgentSpawn,
         model_parent_turn: Option<String>,
     ) -> Result<Value> {
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         let cell = self.cell(&request.parent_thread_id).await?;
         if cell.exclusive_writer {
             return Err(invalid(

@@ -234,6 +234,7 @@ impl Engine {
             let checked = engine
                 .pin_unarchived_bindings(&goal_id, request.request_id.strip_prefix("task-run-"))
                 .await;
+            engine.admit_plugins().await?;
             let (_gate, mut state) = engine.turn_admission(&cell).await;
             cell.ensure_unarchived(&state)?;
             if state.thread.is_side() {
