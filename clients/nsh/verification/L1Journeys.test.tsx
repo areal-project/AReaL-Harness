@@ -56,9 +56,10 @@ export function journeys(cfg: Config) {
         const openMenu = async (menu: string) => {
             const trigger = "id:composer." + menu + "Menu";
             await app.waitUntil(() => app.count(trigger) === 1 && app.enabled(trigger));
-            // 将悬停和点击拆成两个原生事件步骤，先让 hover 引起的重绘落地。
+            // 原生 hover 移至中点。按下也用同一位置，避免在按下时再次切换命中视图。
             await app.hover(trigger);
-            await app.press(trigger, { position: { x: 4, y: 10 } });
+            await app.waitUntil(() => app.enabled(trigger) && !app.layout(trigger)?.clipped);
+            await app.press(trigger);
             await shown("composer." + menu + "Popover");
         };
         const cold =
@@ -145,9 +146,10 @@ export function journeys(cfg: Config) {
             await press(cold);
             await text("Reply seed");
             await ctl("info");
-            stage = "J2.wake";
+            stage = "J2.modeMenu";
             await openMenu("mode");
             await press("composer.mode.planToggle");
+            stage = "J2.wake";
             await shown("composer.mode.planExit");
             await ctl("wake");
             await press("composer.mode.planExit");
@@ -191,6 +193,8 @@ export function journeys(cfg: Config) {
                 await app.screenshot(cfg.out + "/G5-" + menu + ".png");
                 await app.keyboard.press("Escape");
                 await gone("composer." + menu + "Popover");
+                // 浮层移除与工具栏重新布局是两次更新。等到列表复位后再测下一项。
+                await app.waitUntil(() => app.layout("id:chat.list")?.height === f.height);
             }
             stage = "J2.goal";
             await openMenu("mode");
