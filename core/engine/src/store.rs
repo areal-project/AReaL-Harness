@@ -15,6 +15,7 @@ pub(crate) mod baseline;
 mod contract_tests;
 mod lazy;
 pub(crate) mod persisted;
+mod preflight;
 mod recovery;
 pub(crate) use archive::model::{ColdModelView, ModelArchiveLimit};
 pub(crate) use lazy::RestoredSession;
@@ -180,6 +181,8 @@ pub struct Store {
     lazy: lazy::LazyState,
     corrupted: std::sync::Mutex<std::collections::BTreeMap<String, CorruptedSession>>,
     #[cfg(test)]
+    preflight_bytes: usize,
+    #[cfg(test)]
     pub(crate) thread_reads: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(crate) blob_reads: std::sync::atomic::AtomicUsize,
@@ -199,7 +202,12 @@ pub(crate) enum ForkFault {
 }
 
 impl Store {
+    #[cfg(test)]
     pub fn open(root: &Path) -> Result<Self> {
+        Self::open_with_limits(root, &crate::Limits::default())
+    }
+
+    pub(crate) fn open_with_limits(root: &Path, limits: &crate::Limits) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -239,9 +247,8 @@ impl Store {
                 && held.dev() == named.dev(),
             "invalid Core Store owner lock"
         );
-        // 锁身份确认后先核对顶层会话头。未来版本必须在创建派生目录或清理临时文件前拒绝，
-        // 损坏的独立会话仍交给启动容错路径隔离，目录内的非会话 JSON 不参与此检查。
-        preflight_session_headers(&root)?;
+        // 持锁核对所有会话后才能创建目录或清理遗留文件。
+        let _preflight_bytes = preflight::check_sessions(&root, limits)?;
         std::fs::create_dir_all(root.join("blobs"))?;
         // 独占 Store 后才移除崩溃遗留的原子写临时文件，不能与旧 Core 的写入竞争。
         cleanup_temps(&root)?;
@@ -262,6 +269,8 @@ impl Store {
             model_pages: Default::default(),
             lazy: lazy::LazyState::default(),
             corrupted: Default::default(),
+            #[cfg(test)]
+            preflight_bytes: _preflight_bytes,
             #[cfg(test)]
             thread_reads: Default::default(),
             #[cfg(test)]
@@ -401,30 +410,7 @@ impl Store {
             Ok(record) => record,
             Err(parse_err) => {
                 if let Some(path) = source_path {
-                    // 更高版本写入的会话或未知的受限会话角色即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
-                    #[derive(Deserialize)]
-                    struct VersionHeader {
-                        version: u32,
-                    }
-                    if let Ok(header) = serde_json::from_slice::<VersionHeader>(bytes)
-                        && header.version > STATE_VERSION
-                    {
-                        return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                            "unsupported or inconsistent session: {}",
-                            path.display()
-                        ))));
-                    }
-                    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes)
-                        && let Some(kind) = raw
-                            .pointer("/thread/conversation/kind")
-                            .and_then(serde_json::Value::as_str)
-                        && !matches!(kind, "fork" | "side")
-                    {
-                        return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                            "unsupported conversation kind '{kind}': {}",
-                            path.display()
-                        ))));
-                    }
+                    preflight::check_header(bytes, path)?;
                     return Err(parse_err)
                         .with_context(|| format!("invalid session: {}", path.display()));
                 }
@@ -1179,80 +1165,6 @@ if keep.contains(&name){retained+=e.metadata()?.len();}else{reclaimed+=e.metadat
         }
         Ok(self.root.join("blobs").join(id))
     }
-}
-
-fn preflight_session_headers(root: &Path) -> Result<()> {
-    #[derive(Deserialize)]
-    struct VersionHeader {
-        version: u32,
-    }
-    #[derive(Deserialize)]
-    struct ConversationHeader {
-        kind: String,
-    }
-    #[derive(Deserialize)]
-    struct ThreadHeader {
-        #[serde(default)]
-        conversation: Option<ConversationHeader>,
-    }
-    #[derive(Deserialize)]
-    struct SessionHeader {
-        version: u32,
-        thread: ThreadHeader,
-    }
-
-    for entry in std::fs::read_dir(root)? {
-        let path = entry?.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
-            continue;
-        }
-        let bytes = std::fs::read(&path)?;
-        let version = serde_json::from_slice::<VersionHeader>(&bytes).ok();
-        if version
-            .as_ref()
-            .is_some_and(|header| header.version > STATE_VERSION)
-        {
-            return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                "unsupported or inconsistent session: {}",
-                path.display()
-            ))));
-        }
-        match serde_json::from_slice::<SessionHeader>(&bytes) {
-            Ok(header) => {
-                if let Some(conversation) = header.thread.conversation
-                    && !matches!(conversation.kind.as_str(), "fork" | "side")
-                {
-                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                        "unsupported conversation kind '{}': {}",
-                        conversation.kind,
-                        path.display()
-                    ))));
-                }
-                if header.version > STATE_VERSION {
-                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                        "unsupported or inconsistent session: {}",
-                        path.display()
-                    ))));
-                }
-            }
-            Err(_) => {
-                // 保持 decode_raw_record 的已有隔离语义：只有能明确识别的未知会话角色才升级为
-                // 致命不兼容，其他损坏记录继续由 load_resilient/load_catalog 原样隔离。
-                if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    && let Some(kind) = raw
-                        .pointer("/thread/conversation/kind")
-                        .and_then(serde_json::Value::as_str)
-                    && !matches!(kind, "fork" | "side")
-                {
-                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                        "unsupported conversation kind '{kind}': {}",
-                        path.display()
-                    ))));
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn encode(thread: &Thread) -> Result<Vec<u8>> {

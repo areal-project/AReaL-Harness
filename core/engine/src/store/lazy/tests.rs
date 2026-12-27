@@ -274,6 +274,7 @@ async fn future_session_preflight_preserves_cold_and_warm_catalogs() {
                 engine.shutdown().await;
                 drop(engine);
             }
+            threads[1].turns[0].status = TurnStatus::InProgress;
             let id = &threads[1].id;
             let path = root.join(format!("{id}.json"));
             let future = Record {
@@ -316,9 +317,23 @@ async fn future_session_preflight_preserves_cold_and_warm_catalogs() {
             assert_eq!(std::fs::read(&nested).unwrap(), metadata);
 
             // 仅修正未来版本，保留损坏记录和高版本的嵌套元数据。
-            threads[1].turns[0].status = TurnStatus::InProgress;
             std::fs::write(&path, encode(&threads[1]).unwrap()).unwrap();
             let engine = open(root, mode);
+            let expected = if warm {
+                64
+            } else {
+                encode(&threads[0]).unwrap().len()
+            };
+            assert_eq!(
+                engine.store.preflight_bytes,
+                expected + encode(&threads[1]).unwrap().len() + b"{corrupt session".len()
+            );
+            let repaired = engine.read(id, true).await.unwrap();
+            assert_eq!(repaired.turns[0].status, TurnStatus::Interrupted);
+            assert_ne!(
+                crate::outcome::persisted_stop_requested(&repaired.turns[0]),
+                Some(true)
+            );
             assert!(!sentinel.exists());
             assert!(engine.store.corrupted_session(&corrupt_id).is_some());
             assert_eq!(std::fs::read(&corrupt).unwrap(), b"{corrupt session");

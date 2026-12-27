@@ -627,6 +627,64 @@ fn safe_file(path: &Path) -> Result<()> {
     }
 }
 
+// 正常打开缓存会创建文件或修复损坏行。预检只能读取上次已验证且身份仍一致的投影。
+pub(super) fn preflight_hits<'a>(
+    root: &'a Path,
+    limits: &'a crate::Limits,
+) -> impl Fn(&Path) -> bool + 'a {
+    let rows = if limits.session_catalog.is_lazy() {
+        read_existing(root, limits.session_catalog.is_sqlite(), limits.max_threads)
+            .unwrap_or_default()
+    } else {
+        BTreeMap::new()
+    };
+    move |path| {
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        rows.get(id).is_some_and(|row| {
+            Stamp::read(path).is_ok_and(|stamp| row.valid(root, &stamp, limits.max_history_bytes))
+        })
+    }
+}
+
+fn read_existing(root: &Path, sqlite: bool, limit: usize) -> Result<BTreeMap<String, Cached>> {
+    let directory = root.join("catalog");
+    anyhow::ensure!(
+        std::fs::symlink_metadata(&directory)?.is_dir(),
+        "invalid cache directory"
+    );
+    let path = directory.join(if sqlite {
+        "metadata.sqlite3"
+    } else {
+        "metadata.json"
+    });
+    safe_file(&path)?;
+    if !sqlite {
+        return MetadataCache::Json(path).read(limit);
+    }
+    // 普通只读 SQLite 仍可能创建 WAL/SHM。只复用完整检查点，存在日志时回退到事实。
+    for suffix in ["sqlite3-wal", "sqlite3-journal"] {
+        anyhow::ensure!(
+            !path.with_extension(suffix).try_exists()?,
+            "uncheckpointed metadata cache"
+        );
+    }
+    let mut uri =
+        url::Url::from_file_path(path).map_err(|_| anyhow::anyhow!("invalid cache path"))?;
+    uri.set_query(Some("immutable=1"));
+    use rusqlite::OpenFlags as Flags;
+    let db = rusqlite::Connection::open_with_flags(
+        uri.as_str(),
+        Flags::SQLITE_OPEN_URI | Flags::SQLITE_OPEN_READ_ONLY | Flags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    let app: i64 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    anyhow::ensure!(app == APPLICATION && version == 1, "invalid cache identity");
+    MetadataCache::Sqlite(db).read(limit)
+}
+
 impl MetadataCache {
     fn open(root: &Path, sqlite: bool) -> Result<Self> {
         let directory = root.join("catalog");
