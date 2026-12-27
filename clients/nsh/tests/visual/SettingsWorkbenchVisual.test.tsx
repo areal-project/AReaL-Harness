@@ -48,6 +48,8 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:settings.page.plugins");
     await app.waitFor("id:settings.plugins.item.github-review@areal-official");
 
+    await app.screenshot(`${OUT}/settings-plugins-list-${theme}.png`);
+
     // 视图 (c)：Plugins 详情（动态配置字段、组件开关、18 态连接与诊断面板、Hooks）
     await app.press("id:settings.plugins.open.github-review@areal-official");
     await app.waitFor("id:settings.plugins.detailPanel");
@@ -63,6 +65,9 @@ for (const theme of ["light", "dark"] as const) {
     await app.press("id:settings.mcp.edit.filesystem");
     await app.waitFor("id:settings.mcp.editorDialog");
     await app.screenshot(`${OUT}/settings-mcp-editor-${theme}.png`);
+    await app.press("id:settings.mcp.editor.mode.json");
+    await app.waitFor("id:settings.mcp.editor.json");
+    await app.screenshot(`${OUT}/settings-mcp-json-${theme}.png`);
     await app.press("id:settings.mcp.editor.cancel");
 
     // 视图 (e1)：Skills 多域列表 + 详情抽屉（含 Markdown 预览、禁用就地编辑/删除提示与 Read more）

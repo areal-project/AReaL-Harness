@@ -73,6 +73,7 @@ import {
   mcpConfig,
   mcpJson,
   mcpName,
+  parseMcpJsonSnippet,
   mcpRows,
   skillRows,
   standaloneCapabilities,
@@ -236,40 +237,48 @@ function McpEditorDialog(props: {
     });
   };
 
+  const readJson = () => {
+    const { name, server } = parseMcpJsonSnippet(jsonDraft());
+    const target = props.initial();
+    if (name && !target?.isNew && name !== target?.name) {
+      throw Error(tr("The snippet name must match the server being edited."));
+    }
+    if (name) nameDraft.set(name);
+    return server;
+  };
   const switchMode = (next: "form" | "json") => {
     if (next === mode()) return;
     formError.set("");
     if (next === "json") {
       try {
         const obj = buildFormObject();
-        jsonDraft.set(mcpJson(obj));
+        const blank = props.initial()?.isNew && !obj.command && !obj.url && !obj.args?.length &&
+          !obj.cwd && !obj.env_vars && !obj.bearer_token_env_var && !startupTimeoutDraft() && !toolTimeoutDraft();
+        jsonDraft.set(blank ? "" : mcpJson(obj));
         mode.set("json");
       } catch (error) {
-        formError.set(errMsg(error));
+        formError.set(statusText(errMsg(error)));
       }
       return;
     }
     try {
-      const parsed = JSON.parse(jsonDraft()) as unknown;
-      const validated = mcpConfig(parsed);
-      applyFormFromObject(validated);
+      if (jsonDraft().trim() || !props.initial()?.isNew) applyFormFromObject(readJson());
       mode.set("form");
     } catch (error) {
-      formError.set(errMsg(error));
+      formError.set(statusText(errMsg(error)));
     }
   };
 
   const handleSubmit = async () => {
     formError.set("");
     try {
+      const validated = mode() === "json" ? readJson() : mcpConfig(buildFormObject());
       const name = nameDraft().trim();
       mcpName(name);
-      const rawServer = mode() === "json" ? JSON.parse(jsonDraft()) : buildFormObject();
-      const validated = mcpConfig(rawServer);
       await props.onSave(name, validated);
       loadedKey = "";
     } catch (error) {
-      formError.set(errMsg(error));
+      formError.set(statusText(errMsg(error)));
     }
   };
 
@@ -362,7 +371,7 @@ function McpEditorDialog(props: {
                   {mode() === "json" ? (
                     <View style={{ gap: 4 }}>
                       <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
-                        {tr("Server Configuration JSON")}
+                        {tr("Paste a server config or one mcpServers entry. Switch to Form to review it.")}
                       </Text>
                       <Textarea
                         testID="settings.mcp.editor.json"
@@ -862,7 +871,7 @@ function CreateSkillDialog(props: {
               <DialogHeader>
                 <DialogTitle>{tr("Create New Skill")}</DialogTitle>
                 <DialogDescription>
-                  {tr("Create a standalone user or project skill (up to 128 KiB). In-place overwrite and removal are currently unavailable in the Host protocol.")}
+                  {tr("Create a user or project skill up to 128 KiB. You can enable or disable it later.")}
                 </DialogDescription>
               </DialogHeader>
 
@@ -1454,7 +1463,7 @@ export function SkillsSection(props: {
                       description={
                         row.error
                           ? tr("Warning: {0}", row.error)
-                          : row.description || tr("{0} skill · {1}", row.scope, row.id)
+                          : row.description?.trim() || tr("No description")
                       }
                       control={
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1606,27 +1615,12 @@ export function SkillsSection(props: {
                       ) : null}
 
                       {isStandalone ? (
-                        <View
+                        <Text
                           testID="settings.skills.standaloneCapabilitiesNotice"
-                          style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+                          style={{ fontSize: tokens.typography.meta, color: palette.muted }}
                         >
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            testID="settings.skills.editDisabled"
-                            disabled={!standaloneCapabilities.edit}
-                          >
-                            {tr("Edit (Host protocol unsupported)")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            testID="settings.skills.removeDisabled"
-                            disabled={!standaloneCapabilities.remove}
-                          >
-                            {tr("Delete (Host protocol unsupported)")}
-                          </Button>
-                        </View>
+                          {tr("Skill files are read-only here.")}
+                        </Text>
                       ) : null}
 
                       <Separator />

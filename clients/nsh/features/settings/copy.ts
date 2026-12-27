@@ -322,6 +322,7 @@ export interface SettingsCopy {
   };
   plugins: {
     pluginsGroup: string;
+    installed: string;
     mcpGroup: string;
     skillsGroup: string;
     sectionUnavailable: string;
@@ -774,6 +775,7 @@ const EN_COPY: SettingsCopy = {
   },
   plugins: {
     pluginsGroup: "Plugins",
+    installed: "Installed",
     mcpGroup: "MCP Servers",
     skillsGroup: "Skills",
     sectionUnavailable: "Unavailable for this project",
@@ -1219,6 +1221,7 @@ const ZH_COPY: SettingsCopy = {
   },
   plugins: {
     pluginsGroup: "插件",
+    installed: "已安装",
     mcpGroup: "MCP 服务",
     skillsGroup: "技能",
     sectionUnavailable: "当前项目不可用",

@@ -135,3 +135,27 @@ export function mcpConfig(value: unknown) {
 export function mcpJson(form: McpForm) {
   return JSON.stringify(mcpConfig(form), null, 2);
 }
+
+export function parseMcpJsonSnippet(raw: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw Error("Enter valid MCP JSON.");
+  }
+  requireValue(record(value), "Expected an MCP object");
+  let name: string | undefined;
+  let server: unknown = value;
+  if ("mcpServers" in value) {
+    const entries = record(value.mcpServers) ? Object.entries(value.mcpServers) : [];
+    requireValue(entries.length > 0, "No servers found in mcpServers.");
+    requireValue(entries.length === 1, "Paste one server at a time.");
+    requireValue(Object.keys(value).length === 1, "Paste only the mcpServers object.");
+    [name, server] = entries[0];
+    mcpName(name);
+  }
+  requireValue(record(server), "Expected an MCP object");
+  requireValue(!("env" in server), "Remove env values. List environment variable names in env_vars instead.");
+  requireValue(!("headers" in server), "Remove headers. Use bearer_token_env_var or env_http_headers for environment variable names.");
+  return { name, server: mcpConfig(server) };
+}

@@ -83,7 +83,7 @@ test("PluginsMcpPage 4 segments: Plugins detail/config/components/connections/ho
   await app.waitFor("id:settings.page.plugins");
   await app.waitFor("id:settings.plugins.tabs");
 
-  // Segment 1: Plugins Managed view + blocked badge + open PluginDetail
+  // Segment 1: Plugins installed view + blocked badge + open PluginDetail
   await app.waitFor("id:settings.plugins.item.github-review@areal-official");
   await app.waitFor("id:settings.plugins.item.legacy-sync@team-local");
   expect(app.texts().some((t) => t.includes("Blocked"))).toBe(true);
@@ -125,7 +125,7 @@ test("PluginsMcpPage 4 segments: Plugins detail/config/components/connections/ho
   await app.press("id:settings.mcp.editor.save");
   await app.waitFor("id:settings.mcp.item.sqlite-local@local-mcp");
 
-  // Segment 3: Multi-scope Skills + overridden badge + detail sheet + Read more + disabled edit/remove + Try in chat
+  // Segment 3: Multi-scope Skills + overridden badge + detail sheet + Read more + read-only caption + Try in chat
   await app.press("id:settings.plugins.tab.skills");
   await app.waitFor("id:settings.plugins.section.skills");
   await app.waitFor("id:settings.skills.item.user.tdd-guard");
@@ -138,8 +138,10 @@ test("PluginsMcpPage 4 segments: Plugins detail/config/components/connections/ho
   await app.waitFor("id:settings.skills.detailSheet");
   await app.waitFor("id:settings.skills.detail.body");
   await app.waitFor("id:settings.skills.standaloneCapabilitiesNotice");
-  expect(app.accessibility("id:settings.skills.editDisabled")?.disabled).toBe(true);
-  expect(app.accessibility("id:settings.skills.removeDisabled")?.disabled).toBe(true);
+  expect(app.count("id:settings.skills.editDisabled")).toBe(0);
+  expect(app.count("id:settings.skills.removeDisabled")).toBe(0);
+  expect(app.texts().includes("Skill files are read-only here.")).toBe(true);
+  expect(app.texts().some((t) => t.includes("Host protocol unsupported"))).toBe(false);
 
   // Overridden user skill explicitly reports unavailable instead of binding shadowed skill
   await app.press("id:settings.skills.tryInChat");
@@ -506,4 +508,87 @@ test("discard restores API Key before disable and save dispatch", async () => {
   await app.press("id:settings.models.saveProvider");
   await app.waitUntil(() => app.texts().some(t => t.startsWith("save:")));
   expect(app.texts()).toContain("save:false:apiKey");
+});
+
+test("Installed plugins can be inspected without a project and show readable reasons and scope", async () => {
+  const app = await open("./ProdSettingsUserPluginsApp.tsx", { platform: "macos", width: 1160, height: 820 });
+  const inspect = "id:settings.plugins.open.github-review@areal-official";
+  await app.waitFor(inspect);
+  expect(app.texts().includes("Installed")).toBe(true);
+  expect(app.texts().includes("Inspect")).toBe(true);
+  expect(app.texts().includes("No description")).toBe(true);
+  expect(app.texts().includes("Skills, MCP Servers, Hooks")).toBe(true);
+  const checkReasons = () => {
+    const content = app.texts().join(" ");
+    expect(content.includes("Requires a newer app version")).toBe(true);
+    expect(content.includes("Missing required component: Skills")).toBe(true);
+    expect(content.includes("Unsupported plugin requirements")).toBe(true);
+    expect(/host_protocol_too_old|missing_sandbox_capability|requiredKindMissing|future_reason/.test(content)).toBe(false);
+  };
+  checkReasons();
+  await app.press(inspect);
+  await app.waitFor("id:settings.plugins.detailPanel");
+  expect(app.accessibility("id:settings.plugins.detail.enableSwitch")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.plugins.detail.uninstall")?.disabled).toBe(true);
+  await app.press("id:settings.plugins.detail.back");
+  await app.press("id:settings.plugins.open.legacy-sync@team-local");
+  await app.waitFor("id:settings.plugins.detail.blocked");
+  checkReasons();
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.item.user.release-notes");
+  expect(app.texts().includes("No description")).toBe(true);
+  expect(app.texts().includes("User")).toBe(true);
+});
+
+test("New MCP JSON mode accepts a snippet from a blank form and blocks inline values before saving", async () => {
+  const app = await open("./visual/ProdSettingsPluginsApp.tsx", { platform: "macos", width: 1160, height: 820 });
+  await app.waitFor("id:settings.plugins.tab.mcp");
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.mcp.addServer");
+  const editor = "id:settings.mcp.editor.";
+  for (const [name, server, field, inline, ref] of [
+    ["github", { command: "npx", args: ["-y", "server"] }, "command", { env: { TOKEN: "inline" } }, "env_vars"],
+    ["docs", { url: "https://example.com/mcp" }, "url", { headers: { Authorization: "Bearer inline" } }, "bearer_token_env_var"],
+  ] as const) {
+    await app.press("id:settings.mcp.addServer");
+    await app.waitFor(editor + "mode.json");
+    await app.press(editor + "mode.json");
+    await app.waitFor(editor + "json");
+    await app.type(editor + "json", JSON.stringify({ mcpServers: { [name]: { ...server, ...inline } } }));
+    await app.press(editor + "save");
+    await app.waitFor(editor + "error");
+    expect(app.texts().some((t) => t.includes(ref))).toBe(true);
+    expect(app.count("id:settings.mcp.item." + name + "@local-mcp")).toBe(0);
+    await app.clear(editor + "json");
+    await app.type(editor + "json", JSON.stringify({ mcpServers: { [name]: server } }));
+    await app.press(editor + "mode.form");
+    await app.waitFor(editor + field);
+    expect(app.value(editor + "name")).toBe(name);
+    expect(app.value(editor + field)).toBe(field === "url" ? "https://example.com/mcp" : "npx");
+    if (field === "command") {
+      expect(app.value(editor + "args")).toBe("-y\nserver");
+    } else {
+      await app.press(editor + "mode.json");
+      await app.clear(editor + "json");
+      await app.clear(editor + "name");
+      await app.type(editor + "json", JSON.stringify({ mcpServers: { [name]: server } }));
+    }
+    await app.press(editor + "save");
+    await app.waitFor("id:settings.mcp.item." + name + "@local-mcp");
+  }
+});
+
+test("A named snippet cannot redirect an edit to a different server", async () => {
+  const app = await open("./visual/ProdSettingsPluginsApp.tsx", { platform: "macos", width: 1160, height: 820 });
+  await app.waitFor("id:settings.plugins.tab.mcp");
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.mcp.edit.filesystem");
+  await app.press("id:settings.mcp.edit.filesystem");
+  await app.press("id:settings.mcp.editor.mode.json");
+  await app.clear("id:settings.mcp.editor.json");
+  await app.type("id:settings.mcp.editor.json", '{"mcpServers":{"other":{"command":"node"}}}');
+  await app.press("id:settings.mcp.editor.save");
+  await app.waitFor("id:settings.mcp.editor.error");
+  expect(app.texts().some((t) => t.includes("must match the server"))).toBe(true);
+  expect(app.value("id:settings.mcp.editor.name")).toBe("filesystem");
 });
