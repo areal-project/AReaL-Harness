@@ -530,6 +530,8 @@ def select_checks(plan, phase, failures):
         "gui-check",
         "rust-lint",
     }
+    if needs_push_bundle(plan):
+        push_checks.add("portable:bundle")
     if plan.get("pushTestCrates"):
         push_checks -= GUI_CHECKS | {"host-protocol", "schema"}
     names = {
@@ -557,6 +559,36 @@ def select_checks(plan, phase, failures):
         names = expanded
 
 
+# 仅在改动影响渲染器生产构建或预算配置时，在本地 pre-push 启用 portable:bundle，避免纯 Rust/文档改动触发整包构建。
+PUSH_BUNDLE_PREFIXES = (
+    "clients/gui/renderer/",
+    "clients/gui/packages/",
+    "clients/gui/patches/",
+    "schemas/provider-config/",
+    "design/tokens/",
+)
+PUSH_BUNDLE_EXACT_PATHS = frozenset(
+    {
+        "clients/gui/bundle-budget.json",
+        "clients/gui/scripts/bundle-budget.mjs",
+        "clients/gui/scripts/bundle-analysis.mjs",
+        "clients/gui/package.json",
+        "clients/gui/pnpm-lock.yaml",
+        "clients/gui/pnpm-workspace.yaml",
+        "clients/gui/vite.config.mts",
+    }
+)
+
+
+def needs_push_bundle(plan):
+    if plan.get("selectionFallback") or plan.get("selectionMode", "diff") != "diff":
+        return True
+    paths = set(plan.get("paths", ())).union(plan.get("safetyPaths", ()))
+    return any(
+        path in PUSH_BUNDLE_EXACT_PATHS or path.startswith(PUSH_BUNDLE_PREFIXES) for path in paths
+    )
+
+
 GUI_CHECKS = {
     "gui-check",
     "gui-types",
@@ -565,6 +597,8 @@ GUI_CHECKS = {
     "manifest",
     "portable:ui",
     "portable:desktop",
+    "portable:renderer",
+    "portable:bundle",
     "gui-design-contracts",
     "desktop-ipc-freeze",
     "workbench-core-boundary",
