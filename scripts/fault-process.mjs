@@ -113,7 +113,21 @@ const server = createServer(async (req, res) => {
   if (text === "barrier") held = { res, reply };
   else reply();
 });
-let client, service, killed;
+const stopHost = (owner) =>
+  cli("host", "stop", "--json", "--cancel", "--expected-generation", owner.generation);
+// 清理步骤相互独立，任何一步失败都不能覆盖触发清理的原始错误。
+async function attempt(action) {
+  try {
+    return await action();
+  } catch {}
+}
+async function killOwned(pid) {
+  if (Number.isSafeInteger(pid) && pid > 1) {
+    process.kill(pid, "SIGKILL");
+    await gone(pid);
+  }
+}
+let client, service, killed, verified;
 async function open() {
   service = await cli("service", "ensure", "--json", "--workspace", workspace);
   client = await connect(service.endpoint, service.authFile);
@@ -203,6 +217,7 @@ try {
       killed = first.generation;
       await gone(first.pid);
       await gone(service.hostPid);
+      service = undefined;
       await client.close();
       assert.deepEqual(await binding(), first);
       const next = await open();
@@ -230,25 +245,10 @@ try {
       calls,
       fault === "host" ? ["main", "barrier", "recovered"] : ["main", "barrier"],
     );
-  }
-} finally {
-  server.closeAllConnections();
-  server.close();
-  await client?.close();
-  if (!vault) {
     const owner = await binding();
-    if (owner && owner.generation !== killed) {
-      const stop = await cli(
-        "host",
-        "stop",
-        "--json",
-        "--cancel",
-        "--expected-generation",
-        owner.generation,
-      );
-      assert.equal(stop.state, "completed");
-      await gone(owner.pid);
-    }
+    assert(owner && owner.generation !== killed);
+    assert.equal((await stopHost(owner)).state, "completed");
+    await gone(owner.pid);
     if (fault === "trajectory") {
       // 生产者允许在上传器退出后自动补启。停掉生产者和补传后，同时复核租约和真实进程。
       await cli("trajectory", "suspend", "--config", config);
@@ -256,7 +256,27 @@ try {
       assert.equal((await cli("trajectory", "status", "--config", config)).worker_running, false);
     }
   }
-  await makeFixtureDirectoriesWritable(root);
-  if (!vault) await rm(root, { recursive: true, force: true });
+  verified = true;
+} finally {
+  await attempt(() => server.close());
+  await attempt(() => server.closeAllConnections());
+  await attempt(() => client?.close());
+  if (!vault && !verified) {
+    const owner = await attempt(binding);
+    if (owner && owner.generation !== killed) {
+      const stop = await attempt(() => stopHost(owner));
+      if (stop?.state === "completed") await attempt(() => gone(owner.pid));
+      else if ((await attempt(binding))?.generation === owner.generation)
+        await attempt(() => killOwned(owner.pid));
+    }
+    if (killed) await attempt(() => killOwned(service?.hostPid));
+    if (fault === "trajectory") {
+      if (await attempt(() => stat(config)))
+        await attempt(() => cli("trajectory", "suspend", "--config", config));
+      for (const pid of (await attempt(workers)) ?? []) await attempt(() => killOwned(pid));
+    }
+  }
+  await attempt(() => makeFixtureDirectoriesWritable(root));
+  if (!vault) await attempt(() => rm(root, { recursive: true, force: true }));
 }
 console.log("PASS " + fault);

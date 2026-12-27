@@ -727,6 +727,11 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        if: matrix.shard == 'host'
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - name: Run deterministic fault matrix (${{ matrix.archive }})
         if: matrix.shard == 'engine-1' || matrix.shard == 'host'
         env:
