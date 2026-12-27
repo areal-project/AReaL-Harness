@@ -15,6 +15,8 @@ case "${1:-all}" in
     bash verification/verify.sh rust
     bash verification/verify.sh host
     ;;
+  mutations) shift; exec node verification/run-mutation-benchmark.mjs "$@" ;;
+  l1) shift; exec node verification/l1-real-host.mjs "$@" ;;
   cold-start) python3 verification/cold-start.py ;;
   release) bash verification/release.sh "$2" "$3" "$4" ;;
   rust|rust-tests)
@@ -125,5 +127,5 @@ PY
     pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
       --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
     ;;
-  *) echo "expected all, cold-start, release, rust, rust-tests, host, browser, target, attach or media" >&2; exit 2 ;;
+  *) echo "expected all, l1, mutations, cold-start, release, rust, rust-tests, host, browser, target, attach or media" >&2; exit 2 ;;
 esac
