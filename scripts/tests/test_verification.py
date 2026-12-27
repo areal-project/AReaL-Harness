@@ -19,6 +19,75 @@ verification = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verification)
 
 
+class ReleasePythonTests(unittest.TestCase):
+    def test_release_imports_without_tomllib(self):
+        for module in (
+            "verification",
+            "package",
+            "release-artifacts",
+            "release-smoke",
+            "install-smoke",
+            "install",
+            "prepare-runtime-shell",
+        ):
+            with self.subTest(module=module):
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-S",
+                        "-c",
+                        "import importlib, sys; sys.modules['tomllib'] = None; "
+                        "importlib.import_module(sys.argv[1])",
+                        module,
+                    ],
+                    cwd=ROOT / "scripts",
+                    check=True,
+                )
+
+    def test_cargo_include_syntax_and_toolchain(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        home = root / "cargo-home"
+        home.mkdir()
+        env = {"CARGO_HOME": str(home), "RUSTC": "/missing/rustc"}
+        config = home / "config.toml"
+        (root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "stable"\n')
+        (home / "leaf#1.toml").write_text("[build]\nrustc = 'custom'")
+        for parser in (verification.tomllib, None):
+            with self.subTest(parser=parser), patch.object(verification, "tomllib", parser):
+                for source in (
+                    'include = "leaf#1.toml"',
+                    """'include' = [ # 注释
+                        { path = 'leaf#1.toml', optional = false },
+                        { path = "absent.toml", optional = true },
+                    ]
+                    [profile.dev]
+                    debug = 0
+                    [profile.release]
+                    debug = 1""",
+                ):
+                    config.write_text(source)
+                    self.assertEqual(
+                        verification._cargo_build_config(root, env)["rustc"][0], "custom"
+                    )
+                    self.assertEqual(
+                        verification.build_recipe(root, "release", env)["toolchain"], "stable"
+                    )
+                for invalid in (
+                    'include = ["leaf#1.toml"',
+                    'include = ["a" "b"]',
+                    'include = [{path="a.toml", optional=true, optional=false}]',
+                    'include = []\n"include" = []',
+                    "include = [] garbage",
+                    "[build]\n[build]",
+                    "build = {}\n[build]",
+                ):
+                    config.write_text(invalid)
+                    with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                        verification.build_recipe(root, "release", env)
+
+
 class VerificationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="areal-verification-")
@@ -362,6 +431,10 @@ class VerificationTests(unittest.TestCase):
                 verification.ensure_smoke_core(self.root)
             b.assert_called_once_with(["make", "build"], cwd=self.root)
 
+    def test_cargo_config_without_tomllib(self):
+        with patch.object(verification, "tomllib", None):
+            self.test_cargo_config_precedence_and_transitive_includes_bind_recipe_and_target_dir()
+
     def test_cargo_config_precedence_and_transitive_includes_bind_recipe_and_target_dir(self):
         clean = {
             k: v
@@ -569,7 +642,7 @@ class VerificationTests(unittest.TestCase):
             for bad_case, bad_toml in (
                 ("missing-str", 'include = ["missing.toml"]\n'),
                 ("missing-table", 'include = [{ path = "missing.toml", optional = false }]\n'),
-                ("not-list", 'include = "a.toml"\n'),
+                ("invalid-type", "include = true"),
                 ("bad-path-type", "include = [{ path = 123 }]\n"),
                 ("bad-optional-type", 'include = [{ path = "a.toml", optional = "yes" }]\n'),
                 ("unknown-key", 'include = [{ path = "a.toml", extra = true }]\n'),
