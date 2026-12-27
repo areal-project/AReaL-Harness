@@ -4350,6 +4350,8 @@ fn epoch_verifies_nested_generation_and_token_under_named_lease() -> Result<()> 
     host.identity.socket_path = storage::control_socket(&dir)?;
     host.identity.auth_file = dir.join("auth.json");
     host.verify_epoch()?;
+    host.stop_admission.published.set(true);
+    assert!(host.verify_epoch().is_err());
     let path = dir.join("auth-binding.json");
     let write =
         |id, token| storage::write(&path, &crate::auth_binding::Binding::new(id, &lock, token)?);

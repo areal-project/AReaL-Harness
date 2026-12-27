@@ -553,12 +553,21 @@ impl Host {
         if self.stop_admission.inventory_required {
             let lease = self.recovery.lease.upgrade().context("stale Host epoch")?;
             storage::check_lock_identity(&lease, &self.home.join("host.lock"))?;
-            if let Some(actual) =
-                storage::read_optional::<HostIdentity>(&self.home.join("host/host.json"))?
-            {
+            // 启动结算早于发布，干净退出回执晚于撤下。只有这两段允许仅凭原锁写入。
+            let binding = storage::read_optional::<crate::auth_binding::Binding>(
+                &self.home.join("host/auth-binding.json"),
+            )?;
+            ensure!(
+                binding.is_some() == self.stop_admission.published.get(),
+                "Host publication changed"
+            );
+            if let Some(binding) = binding {
+                let actual = binding.verify(&self.home, &lease, &self.token)?;
                 ensure!(
                     actual.host_id == self.identity.host_id
-                        && actual.generation == self.identity.generation,
+                        && actual.generation == self.identity.generation
+                        && actual.pid == self.identity.pid
+                        && actual.version == self.identity.version,
                     "stale Host epoch"
                 );
             }

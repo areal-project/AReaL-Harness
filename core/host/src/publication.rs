@@ -28,7 +28,6 @@ pub(crate) struct Publication {
     socket: PathBuf,
     parent: File,
     bound: Option<(u64, u64)>,
-    descriptor: Option<(u64, u64)>,
     binding: Option<(u64, u64)>,
     armed: bool,
 }
@@ -55,7 +54,6 @@ impl Publication {
             parent: directory(parent)?,
             socket,
             bound: None,
-            descriptor: None,
             binding: None,
             armed: true,
         };
@@ -81,12 +79,6 @@ impl Publication {
             ensure!(
                 socket_identity(&self.home.join("host/auth-binding.json"))? == id,
                 "Host authentication displaced"
-            );
-        }
-        if let Some(id) = self.descriptor {
-            ensure!(
-                socket_identity(&self.home.join("host/host.json"))? == id,
-                "Host discovery displaced"
             );
         }
         Ok(())
@@ -234,16 +226,11 @@ impl Publication {
         self.binding = Some(self.write("auth-binding.json", binding)?);
         self.check()
     }
-    pub fn publish(&mut self, identity: &crate::HostIdentity) -> Result<()> {
-        self.descriptor = Some(self.write("host.json", identity)?);
-        self.check()
-    }
     pub fn disarm(&mut self) {
         self.armed = false;
     }
     pub fn cleanup(&mut self) -> Result<()> {
         self.check_owner()?;
-        let descriptor = self.home.join("host/host.json");
         let matches = |path: &Path, expected: Option<(u64, u64)>| -> Result<bool> {
             let Some(id) = expected else { return Ok(false) };
             let Some(m) = metadata(path)? else {
@@ -254,15 +241,10 @@ impl Publication {
         };
         matches(&self.socket, self.bound)?;
         let binding = self.home.join("host/auth-binding.json");
-        matches(&descriptor, self.descriptor)?;
         if matches(&binding, self.binding)? {
             fs::unlinkat(&self.directory, "auth-binding.json", AtFlags::empty())?;
         }
         self.binding = None;
-        if matches(&descriptor, self.descriptor)? {
-            fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
-        }
-        self.descriptor = None;
         self.check_owner()?;
         if matches(&self.socket, self.bound)? {
             fs::unlinkat(
@@ -397,7 +379,7 @@ mod tests {
         };
         let binding = crate::auth_binding::Binding::new(&identity, &p.lock, generation).unwrap();
         p.authenticate(&binding).unwrap();
-        p.publish(&identity).unwrap();
+        assert!(!p.home.join("host/host.json").exists());
     }
 
     #[tokio::test]
