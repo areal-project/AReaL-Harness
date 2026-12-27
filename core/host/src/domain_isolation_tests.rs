@@ -35,10 +35,7 @@ async fn db_before_cutover() -> Result<()> {
             storage::private_dir(&dir)?;
             let db = dir.join("schedules.db");
             storage::write(&db, &json!("broken"))?;
-            let error = boot(root.clone(), false)
-                .await
-                .err()
-                .context("published corrupt schedules")?;
+            let error = boot(root.clone(), false).await.err().unwrap();
             ensure!(crate::schedule_store::ScheduleStore::corrupt(&error));
             assert!(!dir.join("auth-binding.json").exists());
             assert!(!storage::control_socket(&dir.canonicalize()?)?.exists());
@@ -50,15 +47,19 @@ async fn db_before_cutover() -> Result<()> {
             crate::workbench_cutover::activate(&home, &lock, false)?;
             drop(lock);
             rusqlite::Connection::open(&db)?.execute_batch("DROP TRIGGER immutable_run_intent")?;
-            let error = boot(root.clone(), false)
-                .await
-                .err()
-                .context("published incomplete migration")?;
+            let error = boot(root.clone(), false).await.err().unwrap();
             ensure!(error.to_string().contains("incomplete schedule migration"));
             assert!(!dir.join("auth-binding.json").exists());
             Ok(())
         })
         .await
+}
+
+async fn lifecycle(f: &Fixture) -> Result<Value> {
+    let client = f.client().await.with_lifecycle_v2();
+    let status: Value = client.call("host.status", json!({})).await?;
+    ensure!(status["observationGeneration"] == f.host.identity.generation);
+    Ok(status)
 }
 
 async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
@@ -86,18 +87,12 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut f = boot(root.clone(), bot).await?;
-            let client = f.client().await.with_lifecycle_v2();
-            let status: Value = client.call("host.status", json!({})).await?;
-            ensure!(status["observationGeneration"] == f.host.identity.generation);
-            for (domain, expected) in [("schedules", schedule), ("bots", bot)] {
-                assert_eq!(
-                    status["degradedDomains"]
-                        .as_array()
-                        .is_some_and(|d| d.contains(&json!(domain))),
-                    expected,
-                    "{domain}"
-                );
-            }
+            let status = lifecycle(&f).await?;
+
+            let domains = status["degradedDomains"].as_array();
+            let degraded = |name: &str| domains.is_some_and(|d| d.contains(&json!(name)));
+            assert_eq!(degraded("schedules"), schedule);
+            assert_eq!(degraded("bots"), bot);
             let bots =
                 server::bots::request(&f.host, "bots.read", &json!({"operation":"status"})).await;
             assert_eq!(bots.is_err(), bot);
@@ -127,14 +122,9 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
                 ("areal/turn/start", "turn"),
                 ("areal/side/start", "side-turn"),
             ] {
+                let params = json!({"threadId":"thread","requestId":uuid::Uuid::new_v4()});
                 let reply = c
-                    .remote_request(
-                        host,
-                        "project",
-                        (&s, &g, &id),
-                        method,
-                        json!({"threadId":"thread","requestId":uuid::Uuid::new_v4()}),
-                    )
+                    .remote_request(host, "project", (&s, &g, &id), method, params)
                     .await?;
                 assert_eq!(reply["turn"]["id"], turn);
             }
@@ -149,17 +139,8 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let f = boot(root, false).await?;
-                let status: Value = f
-                    .client()
-                    .await
-                    .with_lifecycle_v2()
-                    .call("host.status", json!({}))
-                    .await?;
-                ensure!(status["observationGeneration"] == f.host.identity.generation);
-                ensure!(
-                    status["degradedDomains"].is_null(),
-                    "repair left degraded domains"
-                );
+                let status = lifecycle(&f).await?;
+                ensure!(status["degradedDomains"].is_null());
                 if schedule {
                     let list = f.host.schedule_rpc("local", "schedules.list", &json!({}))?;
                     assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
