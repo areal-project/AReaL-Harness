@@ -1,6 +1,5 @@
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -176,9 +175,7 @@ pub(super) fn acquire(directory: &Path, source: Option<&Source>) -> Result<(File
         storage::private_dir(directory)?;
     }
     let lease = storage::open_private(&directory.join("writer.lock"), !tracked)?;
-    lease
-        .try_lock_exclusive()
-        .context("local Relay writer is still owned")?;
+    storage::try_lock_exclusive_handoff(&lease).context("local Relay writer is still owned")?;
     storage::check_lock_identity(&lease, &directory.join("writer.lock"))?;
     let data = directory.join("data");
     let marker = directory.join("takeover.json");

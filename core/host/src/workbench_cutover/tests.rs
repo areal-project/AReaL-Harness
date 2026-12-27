@@ -9,6 +9,104 @@ use std::{
     process::Command,
 };
 
+#[test]
+fn host_handoff_waits_for_inherited_pre_exec_descriptor() -> Result<()> {
+    use std::{
+        io::Write,
+        os::{fd::AsRawFd, unix::net::UnixStream},
+    };
+
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().canonicalize()?;
+    let owner = disk::Locks::host(&home)?;
+    let (mut release, inherited) = UnixStream::pair()?;
+    let fd = inherited.as_raw_fd();
+    let writer = release.as_raw_fd();
+    // fork 已复制锁描述符。子进程只调用异步信号安全的系统调用。
+    let child = unsafe { libc::fork() };
+    if child == 0 {
+        unsafe {
+            libc::close(writer);
+            let mut byte = 0u8;
+            let n = libc::read(fd, (&mut byte as *mut u8).cast(), 1);
+            libc::_exit(if n == 1 { 0 } else { 1 });
+        }
+    }
+    assert!(child > 0);
+    drop(inherited);
+    drop(owner);
+    let released = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let result = release.write_all(&[1]);
+        drop(release);
+        let mut status = 0;
+        assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
+        assert_eq!(status, 0);
+        result
+    });
+    let replacement = disk::Locks::host(&home);
+    released.join().unwrap()?;
+    let replacement = replacement?;
+    let error = disk::Locks::host(&home)
+        .err()
+        .context("second owner admitted")?;
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    replacement.verify()
+}
+
+#[test]
+fn test_activation_ignores_ambient_profiles() -> Result<()> {
+    if std::env::var_os("AREAL_TEST_AMBIENT_PROFILES").is_some() {
+        let f = Fixture::new()?;
+        let roots = profile_roots(&f.home)?;
+        assert_eq!(roots.len(), 2);
+        assert_eq!(
+            inventory::list(&f.home, &roots)?["sources"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let lock = storage::open_private(&f.home.join("host.lock"), true)?;
+        fs2::FileExt::try_lock_exclusive(&lock)?;
+        activate(&f.home, &lock)?;
+        let done: Value = storage::read(&f.home.join(DONE))?;
+        assert_eq!(done["source"]["root"], json!(f.root));
+        // 过渡：到 0.2.0 删。隔离目录不得出现在 V1 迁移回执中。
+        assert!(done.get("skippedLegacyProfiles").is_none());
+        return Ok(());
+    }
+    // 只给子进程注入外部目录，避免改写并行测试的环境。
+    let tmp = tempfile::tempdir()?;
+    let gui = tmp.path().join("gui");
+    let core = tmp.path().join("core");
+    for root in [gui.join("areal-core"), core.clone()] {
+        disk::save(
+            &storage::canonical_pending(&root)?.join("library.json"),
+            &json!({}),
+        )?;
+    }
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "workbench_cutover::tests::test_activation_ignores_ambient_profiles",
+        ])
+        .env("AREAL_TEST_AMBIENT_PROFILES", "1")
+        .env("AREAL_GUI_USER_DATA", gui)
+        .env("AREAL_CORE_HOME", core)
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 struct Fixture {
     _tmp: tempfile::TempDir,
     home: PathBuf,

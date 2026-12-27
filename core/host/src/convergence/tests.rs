@@ -1,4 +1,5 @@
 use super::*;
+use fs2::FileExt;
 
 fn fixture() -> Result<(tempfile::TempDir, Roots, PathBuf)> {
     let temp = tempfile::tempdir_in("/tmp")?;

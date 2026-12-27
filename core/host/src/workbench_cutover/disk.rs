@@ -225,7 +225,7 @@ impl Locks {
             return Ok(());
         }
         let f = open(&p, OFlags::CREATE | OFlags::RDWR)?;
-        fs2::FileExt::try_lock_exclusive(&f)
+        storage::try_lock_exclusive_handoff(&f)
             .with_context(|| format!("active writer at {}", p.display()))?;
         storage::check_lock_identity(&f, &p)?;
         self.0.insert(p, f);

@@ -653,6 +653,26 @@ pub fn validate_service_directory(
     Ok(())
 }
 
+/// fork 到 exec 之间子进程仍可能持有刚释放的锁描述符。只等短暂交接，
+/// 不解锁其他所有者；成功后调用方仍须核对命名锁身份。
+pub fn try_lock_exclusive_handoff(file: &File) -> std::io::Result<()> {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_millis(100);
+    loop {
+        match file.try_lock_exclusive() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(2)));
+            }
+            result => return result,
+        }
+    }
+}
+
 pub fn check_lock_identity(file: &File, path: &Path) -> Result<()> {
     let held = file.metadata()?;
     let named = std::fs::symlink_metadata(path)?;

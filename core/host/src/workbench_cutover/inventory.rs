@@ -150,7 +150,7 @@ pub(super) fn recover_schedules(
     roots: &[(PathBuf, PathBuf)],
     lock: &std::fs::File,
 ) -> Result<()> {
-    fs2::FileExt::try_lock_exclusive(lock)?;
+    storage::try_lock_exclusive_handoff(lock)?;
     let mut locks = disk::Locks::startup(home, lock)?;
     let inv = Inventory::scan(home, roots)?;
     let mut data: BTreeSet<_> = inv

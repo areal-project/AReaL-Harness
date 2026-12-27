@@ -34,7 +34,7 @@ const env = {
 };
 let rejected = 0;
 const accepted = [];
-const report = { passed: false, directory, scenarios: [], receivers: [] };
+const report = { passed: false, directory, scenarios: [], receivers: [], throttledStarts: [] };
 function collectorPhase(name, status, delayMs = 0) {
   const phase = { name, status, delayMs, active: 0, maxConcurrent: 0, requests: [] };
   report.receivers.push(phase);
@@ -173,6 +173,8 @@ async function failedTurn(name) {
   receiver = collectorPhase(`${name}-unauthorized`, 401);
   const previous = new Set((await records()).map((record) => record.id));
   await configure(true);
+  const previousFiles = new Set(await readdir(spool));
+  await pinSpawnThrottle();
   const state = join(directory, `state-${name}`);
   const server = launch([
     "app-server",
@@ -187,7 +189,22 @@ async function failedTurn(name) {
     () => server.stderr().match(/ws:\/\/127\.0\.0\.1:\d+/)?.[0],
     `${name} Core startup`,
   );
+  // 生产者只在自动启动检查返回后才取得自己的租约。排除上个 Core 遗留的文件。
+  await until(
+    async () =>
+      (await readdir(spool)).some(
+        (file) => file.startsWith(".producer-") && !previousFiles.has(file),
+      ),
+    `${name} automatic worker check`,
+  );
+  const automatic = await management("status");
+  assert.equal(automatic.enabled, true);
+  assert.equal(automatic.worker_running, false);
+  assert.deepEqual(await workerPids(), []);
+  assert.equal(await spawnedAt(), pinnedSpawn, "automatic startup must respect the throttle");
+  report.throttledStarts.push(name);
   await management("sync-config");
+  assert.notEqual(await spawnedAt(), pinnedSpawn, "explicit config sync must spawn a worker");
   const request = launch([
     "--auth-file",
     join(state, "security/auth.json"),
@@ -222,6 +239,13 @@ async function failedTurn(name) {
   assert.equal((await workerPids()).length, 1, `${name} must have exactly one Rust worker`);
   return rows;
 }
+// Core 用 now().saturating_sub(spawned_at) 计算年龄。只在隔离目录且没有写入者时
+// 把年龄固定为零；真正发起启动时 Core 会原子覆盖这个标记。
+const pinnedSpawn = Number.MAX_SAFE_INTEGER;
+async function pinSpawnThrottle() {
+  await writeFile(join(spool, "spawned_at.json"), JSON.stringify(pinnedSpawn));
+  assert.equal(await spawnedAt(), pinnedSpawn);
+}
 async function spawnedAt() {
   return JSON.parse(await readFile(join(spool, "spawned_at.json"), "utf8"));
 }
@@ -236,6 +260,11 @@ async function killOwnWorker() {
   return pids[0];
 }
 async function deliveredOnce(rows, phase) {
+  assert.notEqual(
+    await spawnedAt(),
+    pinnedSpawn,
+    "explicit recovery must replace the throttle marker",
+  );
   const ids = new Set(rows.map((record) => record.id));
   await until(async () => {
     const current = (await records()).filter((record) => ids.has(record.id));
@@ -339,10 +368,7 @@ try {
     retryCalls: 0,
   };
   report.scenarios.push(rapid);
-  assert(
-    rapid.spawnAgeBeforeEnableMs >= 0 && rapid.spawnAgeBeforeEnableMs < 5000,
-    "fixture must re-enable within the real five-second spawn throttle",
-  );
+  await pinSpawnThrottle();
   receiver = collectorPhase("rapid-reenable-recovery", 200, 120);
   const beforeEnable = await management("status");
   rapid.enabled = await management(
@@ -366,10 +392,7 @@ try {
     retryCalls: 1,
   };
   report.scenarios.push(crash);
-  assert(
-    crash.spawnAgeBeforeRetryMs >= 0 && crash.spawnAgeBeforeRetryMs < 5000,
-    "fixture must retry a killed worker before the automatic throttle expires",
-  );
+  await pinSpawnThrottle();
   receiver = collectorPhase("worker-crash-recovery", 200, 120);
   crash.retry = await management("retry");
   assert.equal(
@@ -392,10 +415,7 @@ try {
     maxWorkers: 0,
   };
   report.scenarios.push(concurrent);
-  assert(
-    concurrent.spawnAgeBeforeRetryMs >= 0 && concurrent.spawnAgeBeforeRetryMs < 5000,
-    "concurrent retries must exercise the startup window",
-  );
+  await pinSpawnThrottle();
   receiver = collectorPhase("concurrent-retry-recovery", 200, 120);
   let observing = true;
   let observationError;
@@ -429,6 +449,7 @@ try {
   console.log(
     JSON.stringify({
       passed: report.passed,
+      throttledStarts: report.throttledStarts,
       scenarios: report.scenarios.map(({ enabled, retry, retries, ...summary }) => summary),
       evidence: process.env.AREAL_TRAJECTORY_SMOKE_OUTPUT || null,
     }),

@@ -306,7 +306,8 @@ pub fn profile_roots(home: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
 pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<bool> {
     let mut healed_schedules = false;
     if !home.join(DONE).try_exists()? {
-        let roots = if home.join(PLAN).try_exists()? {
+        // 单测共享进程环境。只使用夹具登记的来源，显式盘点仍可调用 profile_roots。
+        let roots = if cfg!(test) || home.join(PLAN).try_exists()? {
             Vec::new()
         } else {
             profile_roots(home)?
