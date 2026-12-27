@@ -196,9 +196,9 @@ export function restoreReadingAnchor(
   if (!block) return false;
   const box = block.getBoundingClientRect();
   if (box.height <= 0 || element.clientHeight <= 0) return false;
-  // 同帧已有真实用户滚动位移时，旧锚点可能已滚出视口上方多屏；此时禁止按 1 - box.height 钳制，
-  // 否则会把已滚离旧段落的视口强行拉回旧段落。
-  const offset = clampOffset ? Math.max(1 - box.height, anchor.offset) : anchor.offset;
+  // 与 readingAnchor 的可见条件一致：底边只露出不足 1px 时仍保留原位，否则每次恢复都可能多滚 1px。
+  // 仅当块收缩后按原偏移会完全不可见时才露出 1px，同帧用户滚动仍允许旧锚点离开视口。
+  const offset = clampOffset && anchor.offset + box.height <= 0 ? 1 - box.height : anchor.offset;
   const delta = box.top - element.getBoundingClientRect().top - offset;
   // 忽略 <=0.5px 的亚像素误差，避免无实际位移时反复写 scrollTop 打断触控板惯性滚动或造成 ±1px 取整抖动。
   if (Math.abs(delta) > 0.5) {

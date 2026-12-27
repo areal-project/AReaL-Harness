@@ -126,3 +126,44 @@ test("restoreReadingAnchor compensates container anchors while markdown is pendi
   ).toBe(true);
   expect(writes).toBe(1);
 });
+
+test("restoring a fractionally visible anchor only clamps after it shrinks out of view", () => {
+  let height = 20;
+  let scrollTop = 100;
+  const writes: number[] = [];
+  const item = {
+    dataset: { sideItemId: "answer-1" },
+    closest: () => turn,
+    querySelector: () => null,
+    getBoundingClientRect: () => {
+      const top = 80.125 - scrollTop;
+      return { top, bottom: top + height, height };
+    },
+  };
+  const turn = {
+    dataset: { turnId: "t1" },
+    querySelectorAll: () => [item],
+    getBoundingClientRect: () => ({ top: -20, bottom: 1000 }),
+  };
+  const container = {
+    clientHeight: 800,
+    get scrollTop() {
+      return scrollTop;
+    },
+    set scrollTop(value: number) {
+      writes.push(value);
+      scrollTop = Math.round(value);
+    },
+    getBoundingClientRect: () => ({ top: 0, bottom: 800 }),
+    querySelectorAll: () => [turn],
+  } as unknown as HTMLElement;
+
+  const anchor = readingAnchor(container)!;
+  expect(anchor.offset).toBe(-19.875);
+  expect(restoreReadingAnchor(container, anchor)).toBe(true);
+  expect(writes).toEqual([]);
+
+  height = 18;
+  expect(restoreReadingAnchor(container, anchor)).toBe(true);
+  expect(writes).toEqual([97.125]);
+});
