@@ -149,7 +149,15 @@ export function journeys(cfg: Config) {
             await shown("draft.composer.input");
             await press(cold);
             await text("Reply seed");
-            await press("composer.permissionMenu");
+            // 历史文本先于实时模型目录到达。等待依赖目录的控件可用后再打开权限菜单。
+            await shown("composer.contextRing");
+            await app.waitUntil(
+                () =>
+                    app.enabled("id:composer.effortMenu") &&
+                    app.enabled("id:composer.permissionMenu"),
+            );
+            await app.press("id:composer.permissionMenu", { position: { x: 4, y: 10 } });
+            await shown("composer.permissionPopover");
             await press("composer.permission.autoReview");
             await gone("composer.permissionPopover");
             await text("Auto review");
