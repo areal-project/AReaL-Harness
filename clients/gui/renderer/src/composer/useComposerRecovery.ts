@@ -19,6 +19,8 @@ import { wasReported } from "../errors/reported.js";
 import { useEffect, useRef, useState } from "react";
 import { reconcileReviewSubmission } from "../reviewComments.js";
 import type { Data } from "../services.js";
+import { dataItems } from "../data-shapes.js";
+import { stopConversationTurn } from "../conversationStop.js";
 import { recoveredComposerOutcome } from "./recoveredComposerOutcome.js";
 import type { ComposerContext } from "./types.js";
 import type { ComposerSession } from "./useComposerSession.js";
@@ -86,11 +88,13 @@ export function useComposerRecovery(
         typeof outcome.turnId === "string" &&
         outcome.turnId
       ) {
-        void action("stop", {
-          projectId: project.id,
-          threadId: thread.id,
-          turnId: outcome.turnId,
-          requestId: crypto.randomUUID(),
+        const acceptedTurnId = outcome.turnId;
+        const turns = dataItems(thread.turns);
+        void stopConversationTurn(action, project, {
+          ...thread,
+          turns: turns.some((item: Data) => item.id === acceptedTurnId)
+            ? turns
+            : [...turns, { id: acceptedTurnId, status: "inProgress" }],
         }).catch(session.showDeliveryNotice);
       }
       updateDraft(

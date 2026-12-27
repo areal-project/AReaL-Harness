@@ -1177,8 +1177,9 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       inFlightRequestId = undefined;
       creationTracker.threadId = result.threadId;
-      // 交接前写入本次已提交的配置快照，防止进入新会话后在 session.open / inspect 返回前闪现占位条或默认思考强度跳变。
+      // 交接前写入本次已提交的配置快照，防止进入新会话后在 session.open / inspect 返回前闪现占位条、丢失只读预设或默认思考强度跳变。
       recordComposerConfigHandoff(owner.id, result.threadId, {
+        fromDraft: true,
         model: creationRequest.model ?? null,
         modelName: submitted.currentModel?.displayName ?? submitted.currentModel?.modelId,
         parameters: creationRequest.parameters,
@@ -1187,6 +1188,16 @@ export function DraftComposer(props: DraftComposerProps) {
           ...(submitted.serviceTier ? { serviceTier: submitted.serviceTier } : {}),
         },
         options: creationRequest.options,
+        ...(submitted.chosenProfile
+          ? {
+              profile: {
+                id: submitted.chosenProfile.id,
+                revision: submitted.chosenProfile.revision,
+                readOnly: submitted.chosenProfile.readOnly === true,
+              },
+              ...(submitted.chosenProfile.readOnly === true ? { readOnly: true } : {}),
+            }
+          : {}),
         ...(owner.core?.features?.permissionPresets === true
           ? {
               permissions: {

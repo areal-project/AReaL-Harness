@@ -29,7 +29,7 @@ import {
   setPendingMessage,
   userMessageIds,
 } from "./pendingMessage.js";
-import { turnStoppingSnapshot } from "./conversationStop.js";
+import { stopConversationTurn, turnStoppingSnapshot } from "./conversationStop.js";
 import { runningCompaction } from "./conversationEvents.js";
 import { parseSideSlashCommand } from "./sideSlashCommand.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
@@ -499,20 +499,32 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           updateDraft(key, job.id);
         }
       } else if (draftVersion() === submittedDraftVersion) session.clear();
+      const stopRequested = Boolean(ownsPreview && getPendingMessage(key)?.stopRequested);
       if (sent?.queued) {
         if (ownsPreview) setPendingMessage(key);
         cancelTurnStart(turnStart);
-      } else if (ownsPreview)
+      } else if (ownsPreview) {
+        const acceptedTurnId = sent.turnId ?? turnId;
         acceptPendingMessage(key, {
           commandId: sent.commandId ?? sendRequestId,
           operationId: sent.operationId,
           // 引导只能注入锁定轮次。回执返回另一轮次时，空闲降级已启动普通首条消息。
           steer: steer && (!sent.turnId || sent.turnId === turnId || !!sent.messageId),
-          turnId: sent.turnId ?? turnId,
+          turnId: acceptedTurnId,
           messageId: sent.messageId,
           queueItemId: sent.queueItemId,
         });
+        // 派发后至首回执之间已请求停止：立即对匹配回执产出的确切轮次发起中断，不波及其他轮次。
+        if (stopRequested && acceptedTurnId) {
+          void stopConversationTurn(action, project, session.threadRef.current).catch(
+            (cause: unknown) => {
+              if (!wasReported(cause) && isCurrent()) setDeliveryNotice(presentError(t, cause));
+            },
+          );
+        }
+      }
     } catch (e) {
+      const stopRequested = Boolean(ownsPreview && getPendingMessage(key)?.stopRequested);
       if (ownsPreview) setPendingMessage(key);
       if (
         !job &&
@@ -580,7 +592,11 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           key,
           job.id,
           isUnknown && resolvedRequestId
-            ? { status: "unknown", requestId: resolvedRequestId }
+            ? {
+                status: "unknown",
+                requestId: resolvedRequestId,
+                ...(stopRequested ? { stopOnAcceptance: true } : {}),
+              }
             : { status: "failed", reason: draft.admissionText(error, job.files) },
         );
         if (isCurrent() && !(isUnknown && resolvedRequestId)) session.showDeliveryNotice(error);
@@ -622,7 +638,13 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         if (resolvedRequestId !== preDispatchPendingId) {
           writeSubmissionIdentity(`${key}:pending`, resolvedRequestId);
-          if (job) savePendingDraft(key, resolvedRequestId, job);
+        }
+        if (job && (stopRequested || resolvedRequestId !== preDispatchPendingId)) {
+          savePendingDraft(
+            key,
+            resolvedRequestId,
+            stopRequested ? { ...job, stopOnAcceptance: true } : job,
+          );
         }
         if (isCurrent()) session.setUnknown(resolvedRequestId);
       } else if (preDispatchPendingId) {

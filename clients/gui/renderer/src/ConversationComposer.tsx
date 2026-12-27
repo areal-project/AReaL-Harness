@@ -73,18 +73,17 @@ export function ConversationComposer({
   } else if (config?.model === null) {
     const implicit = options.find((option: { value: string }) => option.value === "");
     const implicitModel = project.models.find((item: Data) => !item.providerId);
-    const resolvedModelName =
-      config.modelName || implicitModel?.displayName || implicitModel?.modelId;
     const currentImplicit =
       !!implicitModel &&
-      (implicitModel.modelId === resolvedModelName ||
-        implicitModel.displayName === resolvedModelName);
+      !!config.modelName &&
+      (implicitModel.modelId === config.modelName ||
+        implicitModel.displayName === config.modelName);
     const historical = {
       ...(currentImplicit
         ? composerModelOption(implicitModel)
         : { efforts: implicitModel?.reasoningEffortOptions }),
       value: "",
-      label: resolvedModelName || "历史默认模型未知",
+      label: config.modelName || "历史默认模型未知",
       historical: !implicit || !currentImplicit,
     };
     if (implicit) options.splice(options.indexOf(implicit), 1, historical);

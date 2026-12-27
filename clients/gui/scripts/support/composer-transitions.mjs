@@ -259,7 +259,7 @@ export async function checkComposerTransitions(browser, url, evidence) {
         rows.every((r) => r.model?.text === longModel && !r.bar.text.includes("检查操作状态")),
         "fallback or recovery",
       );
-      check(delta <= 1 && rows.every((r) => !(r.send && r.stop)), "spurious dual actions");
+      check(delta === 0 && rows.every((r) => !(r.send && r.stop)), "spurious dual actions");
       for (const ctrl of ["permission", "model", "effort", "meter", "primary"]) {
         check(
           span(rows.flatMap((r) => (r[ctrl] ? [r[ctrl].left] : []))) <= 1,

@@ -9,10 +9,23 @@ function handoffKey(projectId: string, threadId: string) {
   return `${projectId}:${threadId}`;
 }
 
-function sameModelIdentity(a: Data | null | undefined, b: Data | null | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.providerId === b.providerId && a.modelId === b.modelId;
+function sameModelConfig(cached: Data | undefined, authoritative: Data): boolean {
+  if (!cached) return false;
+  if (authoritative.model === undefined) return true;
+  if (cached.model === null && authoritative.model === null) {
+    // 隐式默认模型须按 defaultModelRevision 围栏隔离，不得跨默认版本复用旧名称或旧解析参数；
+    // 仅刚由草稿创建交接（尚未拿到权威 defaultModelRevision）的首个快照可承接一次并绑定当前版本。
+    if (cached.defaultModelRevision != null || authoritative.defaultModelRevision != null) {
+      if (cached.fromDraft === true && cached.defaultModelRevision == null) return true;
+      return cached.defaultModelRevision === authoritative.defaultModelRevision;
+    }
+    return cached.fromDraft === true;
+  }
+  if (!cached.model || !authoritative.model) return false;
+  return (
+    cached.model.providerId === authoritative.model.providerId &&
+    cached.model.modelId === authoritative.model.modelId
+  );
 }
 
 export function recordComposerConfigHandoff(projectId: string, threadId: string, config: Data) {
@@ -39,14 +52,11 @@ export function resolveComposerConfig(
   projectId: string,
   threadId: string,
   authoritative: Data | undefined,
-  models?: readonly Data[],
 ): Data | undefined {
   const cached = readComposerConfigHandoff(projectId, threadId);
   if (!authoritative) return cached;
 
-  const sameModel =
-    cached &&
-    (authoritative.model === undefined || sameModelIdentity(cached.model, authoritative.model));
+  const sameModel = sameModelConfig(cached, authoritative);
 
   let resolvedParameters = authoritative.resolvedParameters;
   if (!resolvedParameters && sameModel && cached?.resolvedParameters) {
@@ -57,14 +67,8 @@ export function resolveComposerConfig(
   }
 
   let modelName = authoritative.modelName;
-  if (!modelName && authoritative.model === null) {
-    const implicitModel = Array.isArray(models)
-      ? models.find((item: Data) => !item.providerId)
-      : undefined;
-    modelName =
-      (sameModel ? cached?.modelName : undefined) ??
-      implicitModel?.displayName ??
-      implicitModel?.modelId;
+  if (!modelName && authoritative.model === null && sameModel && cached?.modelName) {
+    modelName = cached.modelName;
   }
 
   const merged: Data =
@@ -76,6 +80,8 @@ export function resolveComposerConfig(
         }
       : authoritative;
 
-  recordComposerConfigHandoff(projectId, threadId, merged);
+  // 权威快照落库后清除一次性草稿交接标记，后续仅允许同 defaultModelRevision 复用。
+  const nextCached = merged.fromDraft ? { ...merged, fromDraft: false } : merged;
+  recordComposerConfigHandoff(projectId, threadId, nextCached);
   return merged;
 }

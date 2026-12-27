@@ -116,7 +116,10 @@ export function takeDraft(key: string) {
 export function updateDraft(
   key: string,
   id: string,
-  patch?: Pick<OutgoingDraft, "status" | "requestId" | "reason" | "queueItemId">,
+  patch?: Pick<
+    OutgoingDraft,
+    "status" | "requestId" | "reason" | "queueItemId" | "stopOnAcceptance"
+  >,
 ) {
   const items = read(key);
   write(

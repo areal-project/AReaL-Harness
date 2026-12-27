@@ -1,6 +1,12 @@
 import { hasUnknownSubmission } from "@areal/client";
 import { useSyncExternalStore } from "react";
 import { dataItems } from "./data-shapes.js";
+import {
+  getPendingMessage,
+  pendingMessageProjected,
+  requestPendingMessageStop,
+  subscribePendingMessages,
+} from "./pendingMessage.js";
 import { sameRecoveryOperation } from "./recoveryPresentation.js";
 import type { Action, Data } from "./services.js";
 
@@ -12,14 +18,57 @@ function subscribeStops(listener: () => void) {
     listeners.delete(listener);
   };
 }
+function subscribeStopping(listener: () => void) {
+  const stopUnsub = subscribeStops(listener);
+  const pendingUnsub = subscribePendingMessages(listener);
+  return () => {
+    stopUnsub();
+    pendingUnsub();
+  };
+}
 const publishStops = () => listeners.forEach((listener) => listener());
 const ownerKey = (projectId: string, threadId: string) => `${projectId}:${threadId}:`;
+const draftKeyFor = (projectId: string, threadId: string) =>
+  `areal-gui:draft:${projectId}:${threadId}`;
+
+/** 统一投影实时运行轮次与回执先于投影到达的已受理轮次，确保停止锁、Esc 与清理共用同一目标。 */
+export function effectiveRunningTurn(projectId: string, thread?: Data): Data | undefined {
+  if (!thread || thread.persistedHistory || thread.staleHistory) return undefined;
+  const turns = dataItems(thread.turns);
+  const projected = turns.find((item: Data) => item.status === "inProgress");
+  if (projected) return projected;
+  if (!projectId || !thread.id) return undefined;
+  const pending = getPendingMessage(draftKeyFor(projectId, thread.id));
+  if (
+    pending?.accepted === true &&
+    !pending.steer &&
+    typeof pending.turnId === "string" &&
+    pending.turnId &&
+    !pendingMessageProjected(thread.turns, pending) &&
+    !turns.some((item: Data) => item.id === pending.turnId)
+  ) {
+    return { id: pending.turnId, status: "inProgress" };
+  }
+  return undefined;
+}
+
+export function hasStoppablePendingSend(projectId: string, threadId: string): boolean {
+  if (!projectId || !threadId) return false;
+  const pending = getPendingMessage(draftKeyFor(projectId, threadId));
+  return Boolean(pending && !pending.accepted && !pending.steer);
+}
+
 export function releaseSettledStops(projectId: string, thread: Data, outcomes?: Data) {
   // 断线缓存没有实时轮次，不能据此释放尚未核对的原请求。
   if (!stops.size || thread.persistedHistory || thread.staleHistory) return;
   const prefix = ownerKey(projectId, thread.id);
+  const candidateTurns = [...dataItems(thread.turns)];
+  const acceptedTarget = effectiveRunningTurn(projectId, thread);
+  if (acceptedTarget && !candidateTurns.some((turn) => turn.id === acceptedTarget.id)) {
+    candidateTurns.push(acceptedTarget);
+  }
   const active = new Set(
-    dataItems(thread.turns)
+    candidateTurns
       .filter(
         (turn) =>
           turn.status === "inProgress" && currentStop(projectId, thread.id, turn.id, outcomes),
@@ -56,28 +105,52 @@ function currentStop(projectId: string, threadId: string, turnId: string, outcom
   return stop;
 }
 export function turnStoppingSnapshot(project: Data, threadId: string, turn?: Data): boolean {
-  // 队列的 stopped 会保留到下一轮。只有指向当前轮的请求才能禁用停止按钮。
-  if (turn?.status !== "inProgress") return false;
+  const pending = getPendingMessage(draftKeyFor(project.id, threadId));
+  if (pending && !pending.accepted && !pending.steer && pending.stopRequested) {
+    return true;
+  }
+  // 队列的 stopped 会保留到下一轮。只有指向当前轮（或回执已受理待投影轮）的请求才能禁用停止按钮。
+  const target =
+    turn?.status === "inProgress"
+      ? turn
+      : effectiveRunningTurn(
+          project.id,
+          project.state?.threads?.[threadId] ?? { id: threadId, turns: [] },
+        );
+  if (target?.status !== "inProgress") return false;
   return (
-    !!currentStop(project.id, threadId, turn.id, project.outcomes) ||
+    !!currentStop(project.id, threadId, target.id, project.outcomes) ||
     dataItems(project.pending).some(
       (entry: Data) =>
         entry.params?.threadId === threadId &&
-        entry.params?.turnId === turn.id &&
+        entry.params?.turnId === target.id &&
         /interrupt|stop/i.test(entry.method ?? entry.operation?.method ?? ""),
     )
   );
 }
 export function useTurnStopping(project: Data, threadId: string, turn?: Data) {
   return useSyncExternalStore(
-    subscribeStops,
+    subscribeStopping,
     () => turnStoppingSnapshot(project, threadId, turn),
     () => false,
   );
 }
 export function stopConversationTurn(action: Action, project: Data, thread: Data): Promise<void> {
-  const turn = dataItems(thread.turns).find((item: Data) => item.status === "inProgress");
-  if (!turn) return Promise.resolve();
+  const turn = effectiveRunningTurn(project.id, thread);
+  if (!turn) {
+    const key = draftKeyFor(project.id, thread.id);
+    const pending = getPendingMessage(key);
+    if (pending && !pending.accepted && !pending.steer) {
+      if (pending.cancel) {
+        pending.cancel();
+        return Promise.resolve();
+      }
+      if (requestPendingMessageStop(key)) {
+        publishStops();
+      }
+    }
+    return Promise.resolve();
+  }
   const key = ownerKey(project.id, thread.id) + turn.id;
   const existing = currentStop(project.id, thread.id, turn.id, project.outcomes);
   if (existing) return existing.promise;

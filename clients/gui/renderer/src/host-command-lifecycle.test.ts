@@ -13,6 +13,7 @@ import { useConversationEscape } from "./useConversationEscape.js";
 import { composerSubmitControl } from "./composer/ComposerToolbar.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
 import { recoveredOutcome } from "./recoveryPresentation.js";
+import { setPendingMessage } from "./pendingMessage.js";
 import { call, type Action, type Data } from "./services.js";
 
 vi.mock("react", async (load) => ({
@@ -473,4 +474,92 @@ describe("Host stop receipts and manual retry", () => {
       expect(writes[0].commandId).not.toBe(writes[1].commandId);
     },
   );
+
+  it("keeps a receipt-first Stop locked across UNKNOWN updates, remounts and second clicks before live turn T projects", async () => {
+    const { action, project, thread, threadId, turnId, ids, escape, writes, reconcile } =
+      await stopRoute("SUBMISSION_UNKNOWN");
+    const targetTurnId = turnId(0);
+    const draftKey = `areal-gui:draft:${project.id}:${threadId}`;
+    // 模拟回执早于实时投影：live thread.turns 仍为空，仅有已受理的 pendingMessage 指向 turn T。
+    thread.turns = [];
+    setPendingMessage(draftKey, {
+      text: "hello",
+      files: [],
+      previousUserIds: [],
+      accepted: true,
+      commandId: "send-cmd-1",
+      turnId: targetTurnId,
+    });
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      releaseSettledStops(project.id, { ...thread, turns: [] }, {});
+    });
+
+    const receiptFirstButton = () => {
+      const running = thread.turns.find((t: Data) => t.status === "inProgress");
+      const stopping = turnStoppingSnapshot(project, threadId, running);
+      const control = composerSubmitControl(
+        { executionBlocked: false } as Parameters<typeof composerSubmitControl>[0],
+        {
+          running,
+          startingTurn: !running,
+          stopping,
+          queueEditor: {},
+          emptyDraft: true,
+          ordinary: true,
+          draft: { api: {} },
+          t: (id: string) => id,
+          stop: () => void stopConversationTurn(action, project, thread).catch(() => {}),
+        } as unknown as Parameters<typeof composerSubmitControl>[1],
+        async () => {},
+        async () => {},
+      );
+      const inner = control!.props.children;
+      return (inner.type === "span" ? inner.props.children : inner).props;
+    };
+
+    // 首次点击 Stop（回执已返回 T 但实时投影仍为空），丢失回执进入 UNKNOWN。
+    receiptFirstButton().onClick();
+    await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+      submissionUnknown: true,
+      requestId: ids[0],
+    });
+    const s1 = ids[0];
+    expect(s1).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      method: "turn.stop",
+      params: { threadId, expectedTurnId: targetTurnId },
+      commandId: s1,
+    });
+
+    // 在 live thread.turns 仍为空期间发布 unknown/pending/notFound 更新并模拟两处 cleanup（useComposerSession 与 useConversationEscape 重挂），
+    // 不得删掉 S1，且再次点击 Stop 或按 Esc 不得生成 S2。
+    for (const state of ["unknown", "pending", "notFound"]) {
+      await reconcile(state);
+      releaseSettledStops(project.id, thread, project.outcomes);
+      escape();
+      expect(receiptFirstButton()).toMatchObject({ disabled: true, "aria-busy": true });
+      receiptFirstButton().onClick();
+      expect(writes).toHaveLength(1);
+      expect(ids).toEqual([s1]);
+    }
+
+    // 实时投影追上 T(inProgress) 后，S1 仍保持唯一锁定。
+    thread.turns = [{ id: targetTurnId, status: "inProgress" }];
+    releaseSettledStops(project.id, thread, project.outcomes);
+    expect(receiptFirstButton()).toMatchObject({ disabled: true, "aria-busy": true });
+    expect(writes).toHaveLength(1);
+    expect(ids).toEqual([s1]);
+
+    // 收到原请求拒绝回执后才解锁，允许重新发起 S2。
+    await reconcile("rejected");
+    releaseSettledStops(project.id, thread, project.outcomes);
+    project.outcomes = {};
+    expect(receiptFirstButton()).toMatchObject({ disabled: false, "aria-busy": undefined });
+    receiptFirstButton().onClick();
+    await stopConversationTurn(action, project, thread).catch(() => {});
+    expect(writes).toHaveLength(2);
+    expect(writes[1].commandId).not.toBe(s1);
+  });
 });

@@ -18,6 +18,8 @@ export type PendingMessage = {
   messageId?: string;
   draftId?: string;
   cancel?: () => void;
+  /** 已派发但回执尚未返回时记录针对本次发送的停止意图，仅用于中断匹配回执产出的轮次。 */
+  stopRequested?: boolean;
   status?: MessageId;
   /** 实时计时起始时间戳（ms），用于云端沙箱启动等长耗时阶段。 */
   startedAt?: number;
@@ -115,6 +117,13 @@ export function acceptPendingMessage(key: string, receipt?: string | PendingMess
   const patch: PendingMessageReceipt =
     typeof receipt === "string" ? { turnId: receipt } : (receipt ?? {});
   setPendingMessage(key, { ...message, ...patch, accepted: true });
+}
+export function requestPendingMessageStop(key: string): boolean {
+  const message = messages.get(key);
+  if (!message || message.accepted || message.steer) return false;
+  if (message.stopRequested) return true;
+  setPendingMessage(key, { ...message, stopRequested: true });
+  return true;
 }
 export function getPendingMessage(key: string) {
   return messages.get(key);
