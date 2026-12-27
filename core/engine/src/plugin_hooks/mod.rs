@@ -10,7 +10,7 @@ mod lifecycle;
 mod mcp;
 pub(crate) mod output;
 #[cfg(test)]
-mod review_tests;
+pub(crate) mod review_tests;
 mod runner;
 mod spill;
 mod task_scope;
@@ -44,7 +44,7 @@ struct Trust {
 pub(super) struct Manager {
     plans: std::sync::RwLock<Vec<BoundHook>>,
     trust: std::sync::RwLock<BTreeMap<String, Trust>>,
-    enabled: std::sync::RwLock<HashSet<String>>,
+    enabled: std::sync::RwLock<BTreeMap<String, String>>,
     invocations: std::sync::Mutex<BTreeMap<String, (String, bool, CancellationToken)>>,
     configuration: Mutex<()>,
     pub(super) source_config: std::sync::OnceLock<(PathBuf, Option<PathBuf>)>,
@@ -77,7 +77,11 @@ impl Manager {
         )
     }
     fn allowed(&self, h: &BoundHook) -> bool {
-        self.enabled.read().unwrap().contains(&h.plugin_id)
+        self.enabled
+            .read()
+            .unwrap()
+            .get(&h.plugin_id)
+            .is_some_and(|digest| h.packaged || digest == &h.package_digest)
             && self
                 .trust
                 .read()
@@ -101,17 +105,20 @@ impl Manager {
                 .get(&Self::key(h))
                 .is_some_and(|t| t.allow_read_only_commands)
     }
-    pub(super) fn publish(&self, hooks: Vec<BoundHook>, enabled: HashSet<String>) {
+    pub(super) fn publish(&self, hooks: Vec<BoundHook>, enabled: BTreeMap<String, String>) {
         self.publish_enabled(enabled);
         *self.plans.write().unwrap() = hooks;
     }
-    pub(super) fn publish_enabled(&self, enabled: HashSet<String>) {
-        for (plugin, _, token) in self.invocations.lock().unwrap().values() {
-            if !enabled.contains(plugin) {
+    pub(super) fn publish_enabled(&self, enabled: BTreeMap<String, String>) {
+        let mut previous = self.enabled.write().unwrap();
+        for (plugin, packaged, token) in self.invocations.lock().unwrap().values() {
+            if !enabled.contains_key(plugin)
+                || (!packaged && previous.get(plugin) != enabled.get(plugin))
+            {
                 token.cancel();
             }
         }
-        *self.enabled.write().unwrap() = enabled;
+        *previous = enabled;
     }
     /// Revoke only: a watcher cannot grant trust or admit a replacement definition.
     pub(crate) fn revoke_disabled_packages(&self, current: &BTreeMap<String, String>) {
@@ -131,7 +138,7 @@ impl Manager {
         self.enabled
             .write()
             .unwrap()
-            .retain(|id| !packaged.contains(id) || current.contains_key(id));
+            .retain(|id, _| !packaged.contains(id) || current.contains_key(id));
     }
 }
 pub(super) struct Session {
@@ -283,15 +290,7 @@ pub(super) async fn ensure_current(
     cell: &Cell,
     hook: &BoundHook,
 ) -> anyhow::Result<()> {
-    if hook.packaged {
-        let store = engine.plugin_store()?;
-        let current = tokio::task::spawn_blocking(move || store.enabled_revisions()).await??;
-        engine.plugin_hooks.revoke_disabled_packages(&current);
-        anyhow::ensure!(
-            current.contains_key(&hook.plugin_id),
-            "hook package disabled or uninstalled"
-        );
-    }
+    drop(engine.plugin_authority().await?);
     anyhow::ensure!(
         !cell.hooks.ended.load(Ordering::Acquire),
         "hook session closed"
@@ -373,6 +372,11 @@ impl Engine {
         hooks
             .iter()
             .filter(|h| {
+                if self.plugin_hooks.enabled.read().unwrap().get(&h.plugin_id)
+                    != Some(&h.package_digest)
+                {
+                    return false;
+                }
                 if read_only {
                     self.plugin_hooks.read_only_allowed(h)
                 } else {

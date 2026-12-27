@@ -35,7 +35,7 @@ struct Snapshot {
     hook_sources: Vec<areal_plugins::hook_sources::HookSource>,
 }
 struct Refresh {
-    hook_enabled: HashSet<String>,
+    authority: Authority,
     snapshot: Option<Snapshot>,
     enabled: Vec<areal_plugins::InstalledComponents>,
 }
@@ -85,13 +85,11 @@ fn publication_stamp(
     .ok()
 }
 
-fn snapshot(
+fn sources(
     store: &areal_plugins::Store,
     config: Option<(PathBuf, Option<PathBuf>)>,
-    published: Option<String>,
-) -> anyhow::Result<Refresh> {
-    let mut installed = store.installed_snapshot()?;
-    let hook_sources = if let Some((home, path)) = config {
+) -> anyhow::Result<Vec<areal_plugins::hook_sources::HookSource>> {
+    Ok(if let Some((home, path)) = config {
         areal_plugins::hook_sources::configuration_sources(
             &home,
             store.workspace(),
@@ -99,16 +97,55 @@ fn snapshot(
         )?
     } else {
         vec![]
-    };
-    let mut hook_enabled: HashSet<_> = installed.enabled_ids.iter().cloned().collect();
-    if hook_sources.first().is_some_and(|s| !s.enabled) {
-        hook_enabled.clear();
+    })
+}
+#[derive(Default, PartialEq)]
+pub(crate) struct Authority {
+    pub(super) packages: BTreeMap<String, (String, u64, BTreeSet<String>)>,
+    hooks: BTreeMap<String, String>,
+}
+impl Authority {
+    fn new<'a>(
+        components: impl Iterator<Item = &'a areal_plugins::InstalledComponents>,
+        sources: &[areal_plugins::hook_sources::HookSource],
+    ) -> Self {
+        let mut a = Self::default();
+        for c in components {
+            a.packages.insert(
+                c.id.clone(),
+                (
+                    c.digest.clone(),
+                    c.user_configuration.revision,
+                    c.disabled_mcp_servers.clone(),
+                ),
+            );
+            if sources.first().is_none_or(|s| s.enabled) {
+                a.hooks.insert(c.id.clone(), c.digest.clone());
+            }
+        }
+        a.hooks.extend(
+            sources
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| (s.id.clone(), s.digest.clone())),
+        );
+        a
     }
-    hook_enabled.extend(
-        hook_sources
+}
+
+fn snapshot(
+    store: &areal_plugins::Store,
+    config: Option<(PathBuf, Option<PathBuf>)>,
+    published: Option<String>,
+) -> anyhow::Result<Refresh> {
+    let mut installed = store.installed_snapshot()?;
+    let hook_sources = sources(store, config)?;
+    let authority = Authority::new(
+        installed
+            .components
             .iter()
-            .filter(|s| s.enabled)
-            .map(|s| s.id.clone()),
+            .filter(|c| installed.enabled_ids.contains(&c.id)),
+        &hook_sources,
     );
     let stamp = publication_stamp(&installed, &hook_sources);
     let unchanged = stamp.is_some() && published == stamp;
@@ -125,7 +162,7 @@ fn snapshot(
     Ok(Refresh {
         snapshot,
         enabled,
-        hook_enabled,
+        authority,
     })
 }
 
@@ -382,7 +419,7 @@ impl Engine {
         if changed {
             self.store.save_metadata_sync("catalog", &catalog)?;
         }
-        self.publish_plugin_snapshot(snapshot, refresh.hook_enabled, catalog, diagnostics);
+        self.publish_plugin_snapshot(snapshot, refresh.authority.hooks, catalog, diagnostics);
         self.desktop.plugins.write().unwrap().store = Some(store);
         self.watch_plugin_state();
         Ok(())
@@ -429,7 +466,7 @@ impl Engine {
     fn publish_plugin_snapshot(
         &self,
         snapshot: Snapshot,
-        hook_enabled: HashSet<String>,
+        hook_enabled: BTreeMap<String, String>,
         catalog: catalog::Catalog,
         diagnostics: BTreeMap<String, Vec<String>>,
     ) {
@@ -456,6 +493,51 @@ impl Engine {
             .clone()
             .ok_or_else(|| invalid("plugin store unavailable"))
     }
+    // 只读已安装的包和显式配置。不排队等待目录发现、Git、握手或旧连接退出。
+    pub(crate) async fn plugin_authority(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, (u64, Authority)>> {
+        let store = self.plugin_store()?;
+        let config = self.plugin_hooks.source_config.get().cloned();
+        let budget = Duration::from_millis(500);
+        let mut state = tokio::time::timeout(budget, self.desktop.authority.lock())
+            .await
+            .map_err(|e| {
+                self.plugin_hooks.publish_enabled(Default::default());
+                self.desktop.plugin_mcp.fence(&Default::default());
+                invalid(e)
+            })?;
+        // 超时不能终止阻塞系统调用，未返回的读取仍占用唯一名额。
+        let permit = self.desktop.authority_io.clone().try_acquire_owned();
+        let read = tokio::task::spawn_blocking(move || {
+            let _permit = permit?;
+            let enabled = store.enabled_components()?;
+            Ok::<_, anyhow::Error>(Authority::new(enabled.iter(), &sources(&store, config)?))
+        });
+        let result = tokio::time::timeout(budget, read)
+            .await
+            .map_err(invalid)
+            .and_then(|r| r.map_err(invalid))
+            .and_then(|r| r.map_err(store_error));
+        if result.as_ref().ok() != Some(&state.1) {
+            state.0 += 1;
+        }
+        let (current, status) = match result {
+            Ok(a) => (a, Ok(())),
+            Err(e) => (Authority::default(), Err(e)),
+        };
+        state.1 = current;
+        self.plugin_hooks.publish_enabled(state.1.hooks.clone());
+        self.desktop.plugin_mcp.fence(&state.1);
+        status.map(|_| state)
+    }
+    pub(crate) async fn admit_plugins(&self) -> Result<()> {
+        self.wait_for_deployment_mcp().await?;
+        if self.desktop.plugins.read().unwrap().store.is_some() {
+            drop(self.plugin_authority().await);
+        }
+        Ok(())
+    }
     pub(crate) async fn refresh_plugins(&self) -> Result<()> {
         self.wait_for_deployment_mcp().await?;
         self.refresh_plugins_with_registry(&self.registry).await
@@ -468,29 +550,46 @@ impl Engine {
             return Ok(());
         };
         let _refresh = self.desktop.plugin_refresh.lock().await;
+        let epoch = self.plugin_authority().await?.0;
         let config = self.plugin_hooks.source_config.get().cloned();
         let published = self.desktop.plugins.read().unwrap().published.clone();
         let refresh = tokio::task::spawn_blocking(move || snapshot(&store, config, published))
             .await
             .map_err(invalid)?
             .map_err(store_error)?;
+        #[cfg(test)]
+        self.pause_scan().await;
+        let validate = async || {
+            let current = self.plugin_authority().await?;
+            if current.0 != epoch || current.1 != refresh.authority {
+                return Err(Error::Conflict);
+            }
+            Ok(current)
+        };
         if let Some(snapshot) = refresh.snapshot {
             let _catalog = self.desktop.catalog_write.lock().await;
             let (catalog, diagnostics, changed) =
                 self.plugin_snapshot_catalog(&snapshot, registry)?;
             if changed {
+                drop(validate().await?);
                 self.store
                     .save_metadata("catalog", &catalog)
                     .await
                     .map_err(invalid)?;
             }
-            self.publish_plugin_snapshot(snapshot, refresh.hook_enabled, catalog, diagnostics);
+            let _authority = validate().await?;
+            self.publish_plugin_snapshot(
+                snapshot,
+                refresh.authority.hooks.clone(),
+                catalog,
+                diagnostics,
+            );
             if changed {
                 self.emit_model_catalog_changed();
             }
         } else {
             // 观察器或执行前复核可能已撤权；同版本重新启用也必须从本次权威读取恢复。
-            self.plugin_hooks.publish_enabled(refresh.hook_enabled);
+            drop(validate().await?);
         }
         // 发布与撤代使用同一次状态读取，始终持有 plugin_refresh。
         self.reconcile_enabled_components(refresh.enabled).await

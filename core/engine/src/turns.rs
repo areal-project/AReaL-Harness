@@ -68,7 +68,7 @@ impl Engine {
         cancel: CancellationToken,
     ) -> Result<Turn> {
         self.require_execution_configuration()?;
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         let _admission = self.tasks.token();
         let cell = self.raw_cell(thread_id).await?;
         let (_gate, mut state) = self.turn_admission(&cell).await;

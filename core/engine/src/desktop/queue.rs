@@ -44,7 +44,7 @@ impl Engine {
             }
         }
         self.require_execution_configuration()?;
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&request.thread_id).await?;
             let message = matches!(request.intent, TurnSubmitIntent::Message { .. });
@@ -208,7 +208,7 @@ impl Engine {
         skill: Option<VersionRef>,
     ) -> Result<Value> {
         self.require_execution_configuration()?;
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         self.mutate(move |engine| async move {
             if !engine.accepting_work() { return Err(Error::Closed); }
             let cell = engine.raw_cell(&request.thread_id).await?;
@@ -340,7 +340,7 @@ impl Engine {
         self.mutate(move |engine| async move {
             let cell = engine.cell(&request.thread_id).await?;
             if request.expected_turn_id == IDLE_QUEUE_TARGET {
-                engine.refresh_plugins().await?;
+                engine.admit_plugins().await?;
             }
             let (gate, mut state) = engine.turn_admission(&cell).await;
             if state.thread.is_read_only_side() { return Err(invalid("SIDE_POLICY_VIOLATION")); }
@@ -582,7 +582,7 @@ impl Engine {
         Ok((candidate, turn))
     }
     pub(crate) async fn advance_thread(self: &Arc<Self>, cell: &Arc<Cell>) -> Result<()> {
-        self.refresh_plugins().await?;
+        self.admit_plugins().await?;
         let (_gate, mut state) = self.turn_admission(cell).await;
         if state.active.is_some() || state.compacting || !self.accepting_work() || state.poisoned {
             return Ok(());
