@@ -1,6 +1,6 @@
 // 本机控制连接负责准备夹具和本机专属查询，桌面网关的查询走真实 WebSocket。
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -18,17 +18,22 @@ export const secrets = {
   SWEEP_MCP_TOKEN: "areal-mcp-canary-secret-42",
   AUTHORIZATION: "Bearer areal-canary+token/42=",
 };
-const needles = Object.values(secrets).flatMap((value) => [
-  value,
-  encodeURIComponent(value),
-  encodeURIComponent(value).replace(/%[A-F\d]{2}/g, (s) => s.toLowerCase()),
-  Buffer.from(value).toString("base64"),
-  Buffer.from(value).toString("base64url"),
-]);
+const seeds = new Set(Object.values(secrets));
+for (const value of Object.values(secrets)) seeds.add(value.replace(/^Bearer\s+/i, ""));
+const folded = [...seeds].flatMap((v) =>
+  [v, encodeURIComponent(v), new URLSearchParams([["k", v]]).toString().slice(2)].map((s) =>
+    s.toLowerCase(),
+  ),
+);
+const exact = [...seeds].flatMap((v) =>
+  ["base64", "base64url"].map((encoding) => Buffer.from(v).toString(encoding)),
+);
 
 export function scan(value) {
   if (typeof value === "string") {
-    if (needles.some((needle) => value.includes(needle))) throw new Error("canary leak");
+    const lower = value.toLowerCase();
+    if (folded.some((s) => lower.includes(s)) || exact.some((s) => value.includes(s)))
+      throw new Error("canary leak");
   } else if (value && typeof value === "object") {
     for (const [key, child] of Object.entries(value)) {
       scan(key);
@@ -165,23 +170,44 @@ models=[{id="fixture"}]
   };
 }
 
-async function waitFor(done, label) {
+// setsid 后进程组不再可靠，既查隔离目录，也递归收集没有路径参数的后代。
+function collect(pids, root) {
+  const table = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,command="], {
+    encoding: "utf8",
+    maxBuffer: 32 << 20,
+  });
+  assert(table.status === 0, "process inventory failed");
+  const rows = [...table.stdout.matchAll(/^ *([0-9]+) +([0-9]+) +(.*)$/gm)];
+  for (const [, pid, , command] of rows) if (command.includes(root + "/")) pids.add(Number(pid));
+  for (let size = 0; size !== pids.size;) {
+    size = pids.size;
+    for (const [, pid, parent] of rows) if (pids.has(Number(parent))) pids.add(Number(pid));
+  }
+}
+
+let aborted;
+async function waitFor(done, label, cleanup = false) {
   const deadline = Date.now() + 15000;
-  while (!done()) {
+  for (;;) {
+    if (aborted && !cleanup) throw aborted;
+    if (done()) return;
     assert(Date.now() < deadline, label);
     await delay(30);
   }
 }
 
-function alive(pid) {
+function signalProcess(pid, signal = 0) {
   try {
-    process.kill(pid, 0);
+    process.kill(pid, signal);
     return true;
   } catch (error) {
+    if (signal === 0 && error.code === "EPERM") return true;
     if (error.code !== "ESRCH") throw error;
     return false;
   }
 }
+
+const alive = (pid) => signalProcess(pid);
 
 async function main() {
   const binary = resolve(
@@ -193,24 +219,19 @@ async function main() {
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/acs-"));
   const home = root + "/h",
     binding = home + "/host/auth-binding.json";
-  let host, socket, ws, local, generation, stopRequest;
+  let host, socket, ws, env, generation;
+  const stopRequest = randomUUID();
   const failures = [],
     pids = new Set();
   for (const signal of ["SIGINT", "SIGTERM"])
     process.once(signal, () => {
-      failures.push(new Error("sweep interrupted"));
+      aborted = new Error("sweep interrupted");
+      failures.push(aborted);
+      socket?.destroy(aborted);
       ws?.terminate();
     });
-  const stop = () => {
-    stopRequest = randomUUID();
-    return local("host.stop", {
-      requestId: stopRequest,
-      expectedGeneration: generation,
-      strategy: "cancel",
-    });
-  };
   try {
-    const env = seed(root, home);
+    env = seed(root, home);
     const fd = fs.openSync(root + "/stdio.log", "a", 0o600);
     try {
       host = spawn(binary, ["host", "run"], {
@@ -230,9 +251,8 @@ async function main() {
     generation = identity.generation;
     const expected = { expectedGeneration: generation };
     socket = connect(identity.socketPath);
-    await once(socket, "connect", { signal: AbortSignal.timeout(15000) });
     const lines = createInterface({ input: socket });
-    local = connection("local", lines, "line", (s) => socket.write(s + "\n"), failures);
+    const local = connection("local", lines, "line", (s) => socket.write(s + "\n"), failures);
     const hello = await local("hello", {
       protocolVersions: [1],
       capabilities: ["nativeDesktopV2", "browserRuntimeV1"],
@@ -273,8 +293,8 @@ async function main() {
     assert(service.hostPid > 1 && service.corePid > 1 && service.dataDir.startsWith(root + "/"));
     pids.add(service.hostPid);
     pids.add(service.corePid);
-    const reads = [];
-    for (const method of [
+    collect(pids, root);
+    const reads = [
       "projects.list",
       "host.activity",
       "host.updateStatus",
@@ -283,10 +303,8 @@ async function main() {
       "web.devices",
       "backend.status",
       "diagnostics.collect",
-    ]) {
-      await local(method);
-      reads.push(method);
-    }
+    ];
+    for (const method of reads) await local(method);
     for (const method of [
       "host.shellSettings.read",
       "host.sessionEnv.names",
@@ -325,7 +343,12 @@ async function main() {
     }
     ws.close();
     await once(ws, "close");
-    const receipt = await stop();
+    collect(pids, root);
+    const receipt = await local("host.stop", {
+      requestId: stopRequest,
+      ...expected,
+      strategy: "cancel",
+    });
     assert(
       receipt.requestId === stopRequest &&
         receipt.generation === generation &&
@@ -346,10 +369,11 @@ async function main() {
         !fs.existsSync(binding) &&
         !fs.existsSync(identity.socketPath),
     );
+    collect(pids, root);
     assert(![...pids].some(alive) && !alive(-host.pid), "leaked processes");
     console.log(JSON.stringify({ reads, pids: pids.size }));
   } catch (error) {
-    failures.push(error);
+    if (error !== aborted) failures.push(error);
   } finally {
     const attempt = async (action) => {
       try {
@@ -358,22 +382,28 @@ async function main() {
         failures.push(e);
       }
     };
+    await attempt(() => collect(pids, root));
     await attempt(() => ws?.terminate());
-    if (!stopRequest && local && generation)
-      await attempt(async () => {
-        if (!alive(host.pid)) return;
-        await stop();
-        await waitFor(() => !alive(host.pid), "fallback stop failed");
-      });
     await attempt(() => socket?.destroy());
-    // 服务可脱离 Host 进程组，回收范围仅限本次独立进程组与已确认的 PID。
-    if (host?.pid)
-      for (const pid of [-host.pid, ...pids])
-        await attempt(async () => {
-          if (!alive(pid)) return;
-          process.kill(pid, "SIGKILL");
-          await waitFor(() => !alive(pid), "process leaked");
+    if (generation && alive(host.pid))
+      await attempt(async () => {
+        // 控制连接可能已失败，CLI 通过独立连接按原代和请求 ID 停机。
+        const args = ["host", "stop", "--expected-generation", generation];
+        const result = spawnSync(binary, [...args, "--request-id", stopRequest, "--cancel"], {
+          env,
+          cwd: root,
+          timeout: 5000,
+          killSignal: "SIGKILL",
         });
+        assert(result.status === 0, "fallback stop failed");
+        await waitFor(() => !alive(host.pid), "Host still running", true);
+      });
+    if (host?.pid && failures.length) {
+      await attempt(() => collect(pids, root));
+      const targets = [-host.pid, ...pids];
+      for (const pid of targets) await attempt(() => signalProcess(pid, "SIGKILL"));
+      await attempt(() => waitFor(() => !targets.some(alive), "process leaked", true));
+    }
     await attempt(async () => {
       const files = fs.readdirSync(root, { recursive: true, withFileTypes: true });
       // 内置技能快照目录只读，先恢复隔离副本的删除权限。

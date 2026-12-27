@@ -189,7 +189,7 @@ def build_steps(
 
     canary = {"scripts/host-canary-sweep.mjs", "scripts/tests/test_host_canary_sweep.mjs"}
     if canary.intersection(changed):
-        steps.append({"id": "host-canary-sweep", "cmd": ["make", "host-canary-sweep"]})
+        steps.append({"id": "host-canary-sweep-test", "cmd": ["make", "host-canary-sweep-test"]})
 
     rust_files = [p for p in changed if p.endswith(".rs") or p.endswith("Cargo.toml")]
     gui_files = [
