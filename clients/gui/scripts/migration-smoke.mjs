@@ -467,13 +467,13 @@ async function verifyIdleExit({ hostId, generation }) {
 }
 async function stopFixtureHost(identity, records) {
   const host = new HostClient();
-  const descriptor = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "host.json");
+  const descriptor = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "auth-binding.json");
   let checkDescriptor, failWatcher;
   const removed = new Promise((resolve, reject) => {
     failWatcher = reject;
     checkDescriptor = async () => {
       try {
-        const current = JSON.parse(await readFile(descriptor, "utf8"));
+        const current = JSON.parse(await readFile(descriptor, "utf8")).identity;
         assert.equal(current.hostId, identity.hostId);
         assert.equal(current.generation, identity.generation);
       } catch (error) {
@@ -683,10 +683,7 @@ try {
     const { HostClient } = require("@areal/client/node");
     const bootstrap = new HostClient();
     await bootstrap.connect(env.AREAL_HARNESS_SERVICE_HOME);
-    terminalHostPids.push(
-      JSON.parse(await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"))
-        .pid,
-    );
+    terminalHostPids.push((await readFixtureHost(env)).pid);
     const stop = await bootstrap.stop(randomUUID(), bootstrap.generation, "cancel");
     assert.equal(stop.state, "completed");
     assert.ok(stop.projects.every((project) => project.receipt?.state === "completed"));
@@ -2115,9 +2112,8 @@ try {
             { hostId: host.hostId, generation: host.generation },
             terminalHostIdentity,
           );
-        const descriptor = JSON.parse(
-          await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-        );
+        const descriptor = await readFixtureHost(env);
+        assert.equal(descriptor?.generation, host.generation);
         const originalServices = await services();
         const runtimePids = [];
         for (const item of originalServices) {
@@ -2209,7 +2205,7 @@ try {
         errors.push(`Electron cleanup: ${error.message}`);
       }
       const descriptorStillPresent = await readFile(
-        join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"),
+        join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json"),
       )
         .then(() => true)
         .catch((error) => {

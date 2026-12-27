@@ -251,14 +251,17 @@ async fn read_only_import_unlocks_before_the_first_rpc_and_preserves_refusals() 
         let listener = tokio::net::UnixListener::bind(&socket)?;
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
         storage::write(&dir.join("auth.json"), &"fixture")?;
-        storage::write(
-            &dir.join("host.json"),
-            &json!({"version":1,"hostId":item.target_host_id,
-            "generation":item.target_generation,"pid":item.pid,"executableVersion":"0.1.32",
-            "socketPath":socket,"authFile":dir.join("auth.json")}),
-        )?;
         let lock = storage::open_private(&home.join("host.lock"), true)?;
-        let identity = storage::read(&dir.join("host.json"))?;
+        let identity = crate::HostIdentity {
+            version: VERSION,
+            host_id: item.target_host_id.to_string(),
+            generation: item.target_generation.to_string(),
+            pid: item.pid,
+            executable_version: "0.1.32".into(),
+            socket_path: socket,
+            auth_file: dir.join("auth.json"),
+            executable_digest: None,
+        };
         storage::write(
             &dir.join("auth-binding.json"),
             &crate::auth_binding::Binding::new(&identity, &lock, "fixture")?,
@@ -293,7 +296,7 @@ async fn read_only_import_unlocks_before_the_first_rpc_and_preserves_refusals() 
             }
         }
         drop(listener);
-        std::fs::remove_file(socket)?;
+        std::fs::remove_file(identity.socket_path)?;
         storage::open_private(&home.join("host.lock"), true)?;
         storage::private_dir(&dir.join("operations"))?;
         storage::write(&dir.join("identity.json"), &item.target_host_id)?;
@@ -554,7 +557,6 @@ async fn post_cutover_stale_binding_does_not_hide_startup() -> Result<()> {
         executable_digest: None,
     };
     storage::write(&identity.auth_file, &"fixture")?;
-    storage::write(&dir.join("host.json"), &identity)?;
     let binding = dir.join("auth-binding.json");
     storage::write(
         &binding,

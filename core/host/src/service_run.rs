@@ -686,7 +686,6 @@ mod tests {
             executable_version: "1.0.0".into(),
             executable_digest: None,
         };
-        storage::write(&home.join("host/host.json"), &next).unwrap();
         storage::write(
             &home.join("host/service-run.json"),
             &ServiceRun {
@@ -697,7 +696,7 @@ mod tests {
         )
         .unwrap();
         assert!(wait_released_for(home, generation, "other").await.is_err());
-        // 描述先于 socket 发布，受控 exec 的后继和原代使用相同 PID。
+        // 等待后继发布 socket 和认证绑定，受控 exec 的后继和原代使用相同 PID。
         let (released, ()) = tokio::join!(wait_released_for(home, generation, &id), async {
             use std::os::unix::fs::PermissionsExt;
             tokio::time::sleep(Duration::from_millis(90)).await;

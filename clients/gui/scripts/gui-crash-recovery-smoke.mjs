@@ -1,3 +1,4 @@
+import { readFixtureHost } from "./application-cleanup.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
@@ -155,9 +156,7 @@ try {
   await launch();
   host = new HostClient({ desktopCore: true });
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
-  const firstHost = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-  );
+  const firstHost = await readFixtureHost(env);
   hostPids.push(firstHost.pid);
   const firstService = await service();
   assert.ok(firstService.pid);
@@ -262,19 +261,13 @@ try {
   host?.close();
   const observer = new HostClient();
   try {
-    const recordedHost = JSON.parse(
-      await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8").catch(
-        () => "null",
-      ),
-    );
+    const recordedHost = await readFixtureHost(env);
     if (recordedHost?.pid && !hostPids.includes(recordedHost.pid)) hostPids.push(recordedHost.pid);
     const recordedService = await service();
     if (recordedService.pid && !workbenchPids.includes(recordedService.pid))
       workbenchPids.push(recordedService.pid);
     await observer.connect(env.AREAL_HARNESS_SERVICE_HOME);
-    const currentHost = JSON.parse(
-      await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-    );
+    const currentHost = await readFixtureHost(env);
     if (!hostPids.includes(currentHost.pid)) hostPids.push(currentHost.pid);
     const currentService = await service();
     if (currentService.pid && !workbenchPids.includes(currentService.pid))

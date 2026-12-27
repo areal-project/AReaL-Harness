@@ -107,7 +107,9 @@ const alive = (pid) => {
   }
 };
 const recordProcesses = async () => {
-  const host = JSON.parse(await readFile(join(scratch, "registry/host/host.json"), "utf8"));
+  const host = JSON.parse(
+    await readFile(join(scratch, "registry/host/auth-binding.json"), "utf8"),
+  ).identity;
   const services = await Promise.all(
     (await readdir(join(scratch, "registry/services"))).map(async (name) =>
       JSON.parse(await readFile(join(scratch, "registry/services", name, "service.json"), "utf8")),

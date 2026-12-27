@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { buildIsolatedEnv, checkBuildIdentity } from "./verify-env.mjs";
+import { buildIsolatedEnv, checkBuildIdentity, readHostIdentity } from "./verify-env.mjs";
 
 const staleCore = "Core/Runtime build inputs differ from checkout; rebuild and deploy";
 const staleGui = "Renderer build inputs differ from checkout; run make gui-build";
@@ -63,4 +63,20 @@ test("verify-env uses Host V2 native desktop parent without retired desktop-sour
   assert.match(source, /new HostClient\(\{\s*nativeDesktop:\s*true\s*\}\)/);
   assert.match(source, /host\.shellSettings\.read/);
   assert.match(source, /host\.sessionEnv\.replace/);
+});
+
+test("verification waits for the authenticated binding even with stale V1 metadata", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "verify-env-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const host = join(home, "host");
+  await mkdir(host);
+  const stale = { hostId: "host", generation: "old", pid: 21 };
+  await writeFile(join(host, "host.json"), JSON.stringify(stale));
+  assert.equal(await readHostIdentity(home), null);
+  const binding = join(host, "auth-binding.json");
+  await writeFile(binding, JSON.stringify({ identity: { hostId: "host" } }));
+  assert.equal(await readHostIdentity(home), null);
+  const identity = { ...stale, generation: "current", pid: 42 };
+  await writeFile(binding, JSON.stringify({ identity }));
+  assert.deepEqual(await readHostIdentity(home), identity);
 });

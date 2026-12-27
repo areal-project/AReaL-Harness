@@ -352,9 +352,22 @@ def deleted_project_quit(binary, root):
             start_new_session=True,
         )
     try:
-        descriptor = home / "host/host.json"
-        wait_for(lambda: descriptor.is_file() or host.poll() is not None, "isolated Host")
-        identity = json.loads(descriptor.read_text())
+        binding = home / "host/auth-binding.json"
+        wait_for(lambda: binding.is_file() or host.poll() is not None, "isolated Host")
+        published = json.loads(binding.read_text())["identity"]
+        # 等首次握手完成再注入旧代，避免发布过程覆盖夹具。P0.1b 后可移除双写还原。
+        require(cli("host", "status", "--json")["generation"] == published["generation"], "startup")
+        legacy = home / "host/host.json"
+        legacy.write_text(json.dumps(dict(published, generation=str(uuid.uuid4()))))
+        try:
+            identity = json.loads(binding.read_text())["identity"]
+            status = cli("host", "status", "--json")
+            require(
+                identity["generation"] == status["generation"] == published["generation"],
+                "discovery selected a stale Host generation",
+            )
+        finally:
+            legacy.write_text(json.dumps(published))
         require(identity["pid"] == host.pid, "foreign Host")
         generation = identity["generation"]
 
@@ -379,7 +392,7 @@ def deleted_project_quit(binary, root):
                         {
                             "protocolVersions": [1],
                             "capabilities": ["projects", "stopOperations"],
-                            "authToken": json.loads(Path(identity["authFile"]).read_text()),
+                            "authToken": json.loads((home / "host/auth.json").read_text()),
                         },
                     )
                     require(hello["result"]["generation"] == generation, "Host generation changed")

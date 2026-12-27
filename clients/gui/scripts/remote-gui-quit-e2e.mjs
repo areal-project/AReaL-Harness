@@ -493,7 +493,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     assert.ok(records[0].generation);
     return records[0].generation;
   };
-  const descriptorPath = join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json");
+  const descriptorPath = join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth-binding.json");
   const processes = () =>
     execFileSync("/bin/ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
       .split("\n")
@@ -549,7 +549,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     return proof;
   };
   const sameOwner = async () => {
-    const current = await json(descriptorPath);
+    const current = (await json(descriptorPath)).identity;
     assert.equal(current.pid, adapter.pid);
     assert.equal(current.hostId, adapter.hostId);
     assert.equal(current.generation, adapter.generation);
@@ -744,7 +744,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     const turnId = original.turns[0].id;
     assert.equal(interaction.turnId, turnId);
     report.original = { projectId, threadId, turnId, interactionId: interaction.requestId };
-    adapter = await json(descriptorPath);
+    adapter = (await json(descriptorPath)).identity;
     report.hostPid = adapter.pid;
     report.hostId = adapter.hostId;
     report.hostGeneration = adapter.generation;
@@ -1014,7 +1014,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     );
     await until(() => protocol.closed, "production Remote client disconnected after Host stop");
     await launch();
-    const next = await json(descriptorPath);
+    const next = (await json(descriptorPath)).identity;
     assert.notEqual(next.generation, adapter.generation);
     assert.equal(next.hostId, adapter.hostId);
     await reconnectProtocol(false);
@@ -1068,7 +1068,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     let cleanupOwner = adapter;
     try {
       if (await exists(descriptorPath)) {
-        cleanupOwner = await json(descriptorPath);
+        cleanupOwner = (await json(descriptorPath)).identity;
         const client = new HostClient();
         try {
           await client.connect(env.AREAL_HARNESS_SERVICE_HOME);

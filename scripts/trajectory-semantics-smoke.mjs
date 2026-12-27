@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFixtureHost } from "../clients/gui/scripts/application-cleanup.mjs";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -212,13 +213,9 @@ async function stopWriters() {
   for (const child of children.keys()) child.kill("SIGKILL");
   await Promise.all(children.values());
   // CLI 退出后，项目服务和上传进程仍可独立写入。先停本代 Host，再通过队列锁发布禁用配置并等上传租约释放。
-  const descriptor = await readFile(join(env.AREAL_HARNESS_HOME, "host/host.json"), "utf8").catch(
-    (error) => {
-      if (error.code !== "ENOENT") throw error;
-    },
-  );
+  const descriptor = await readFixtureHost({ AREAL_HARNESS_SERVICE_HOME: env.AREAL_HARNESS_HOME });
   if (descriptor) {
-    const { generation, hostId } = JSON.parse(descriptor);
+    const { generation, hostId } = descriptor;
     const { requestId } = await manage([
       "host",
       "stop",

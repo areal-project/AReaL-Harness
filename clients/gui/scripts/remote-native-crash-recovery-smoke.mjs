@@ -41,7 +41,9 @@ if (!process.env.RC12_TLS_HOME) {
       ([code]) => ({ code }),
       (error) => ({ error: String(error) }),
     );
-    const identity = JSON.parse(await readFile(join(fixture.home, "host/host.json"), "utf8"));
+    const identity = JSON.parse(
+      await readFile(join(fixture.home, "host/auth-binding.json"), "utf8"),
+    ).identity;
     assert.equal(identity.pid, fixture.evidence.hostPid);
     assert.equal(identity.hostId, fixture.client.hostId);
     assert.equal(identity.generation, fixture.client.generation);

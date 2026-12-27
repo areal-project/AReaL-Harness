@@ -30,7 +30,7 @@ make gui-build
 
 ## Launch
 
-Start a fresh isolated instance from an empty data directory (seeds the `demo` Git repo, writes `config.toml` with models `fixture` and `fixture-alt`, starts the local deterministic SSE model server, starts real Host, and waits until `<serviceHome>/host/host.json`, `<serviceHome>/host/endpoint.json`, `<serviceHome>/host/web-bind.json`, `areal host status --json`, and `GET <origin>/` returning `<div id="root">` all succeed):
+Start a fresh isolated instance from an empty data directory (seeds the `demo` Git repo, writes `config.toml` with models `fixture` and `fixture-alt`, starts the local deterministic SSE model server, starts real Host, and waits until `<serviceHome>/host/auth-binding.json`, `<serviceHome>/host/endpoint.json`, `<serviceHome>/host/web-bind.json`, `areal host status --json`, and `GET <origin>/` returning `<div id="root">` all succeed):
 
 ```sh
 # Full Shared Web Workbench + Host V2 native parent connection + real Host/Core/Runtime (default, no Electron)

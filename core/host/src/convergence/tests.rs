@@ -208,6 +208,7 @@ async fn historical_dead_host_keeps_unknown_stop_and_raw_evidence() -> Result<()
         &json!({"version":1,"requestId":request,
         "hostId":host_id,"generation":generation,"state":"admissionUnknown","strategy":"ifIdle","projects":[]}),
     )?;
+    // P0.1b 保留旧版离线归档证据，随 V1 归档路径一并退役。
     let publish = |pid: u32| -> Result<()> {
         storage::write(
             &dir.join("host.json"),

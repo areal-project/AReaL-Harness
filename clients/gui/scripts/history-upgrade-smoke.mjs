@@ -10,6 +10,7 @@ import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  readFixtureHost,
   assertApplicationStopped,
   closeSmokeApplication,
   cleanupSyntheticHostKeychain,
@@ -467,7 +468,7 @@ try {
     }
   }
   try {
-    const descriptor = JSON.parse(await readFile(join(registry, "host/host.json"), "utf8"));
+    const descriptor = await readFixtureHost(base);
     assert(Number.isSafeInteger(descriptor.pid) && descriptor.pid > 1);
     evidence.pids.host = descriptor.pid;
     host = new HostClient();

@@ -40,7 +40,9 @@ if (!process.env.RC12_TLS_HOME) {
       });
       await until(async () => (await fixture.remote.refresh()).connected, "native Relay ready");
       const device = await phone(t, fixture.remote, project.alias, undefined, true);
-      const identity = JSON.parse(await readFile(join(fixture.home, "host/host.json"), "utf8"));
+      const identity = JSON.parse(
+        await readFile(join(fixture.home, "host/auth-binding.json"), "utf8"),
+      ).identity;
       assert.equal(identity.pid, fixture.evidence.hostPid);
       const records = join(fixture.home, "host/journals/records");
       const filename = join(

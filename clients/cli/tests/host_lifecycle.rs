@@ -525,7 +525,7 @@ fn convergence_stops_original_generation_seals_all_homes_and_verifies_both_roots
     assert_eq!(report["status"], "ready");
     assert!(!report.to_string().contains("fixture-sensitive-setting"));
     assert!(!active.exists());
-    assert!(!old.join("host/host.json").exists());
+    assert!(!old.join("host/auth-binding.json").exists());
     assert!(!old.join("host/stop.json").exists());
     // 封存完成后锁文件已只读，不能用要求可写锁的在线清单读取入口。
     let inv: Value = storage::read(&old.join("host/inventory-manifest.json")).unwrap();
@@ -578,7 +578,7 @@ fn convergence_stops_original_generation_seals_all_homes_and_verifies_both_roots
     assert_eq!(stopped["stopped"], true);
     assert_eq!(next["outcome"], "attached");
     assert_ne!(next["hostId"], first["hostId"]);
-    assert!(!old.join("host/host.json").exists());
+    assert!(!old.join("host/auth-binding.json").exists());
     let denied = host_command(&old)
         .args(["ensure-running", "--json", "--timeout-ms", "1000"])
         .output()
@@ -587,7 +587,7 @@ fn convergence_stops_original_generation_seals_all_homes_and_verifies_both_roots
         !denied.status.success()
             || serde_json::from_slice::<Value>(&denied.stdout).unwrap()["outcome"] != "attached"
     );
-    assert!(!old.join("host/host.json").exists());
+    assert!(!old.join("host/auth-binding.json").exists());
     storage::private_dir(&default.join("spaces/new")).unwrap();
     assert_eq!(convergence(&root, false)["status"], "repairRequired");
     // 只为回收本次临时夹具恢复写权限。
@@ -735,6 +735,7 @@ fn convergence_recovers_dead_default_host_blocked_by_superseded_dispatch() -> an
             .join(format!("{}.json", storage::digest(b"p"))),
         &project,
     )?;
+    // P0.1b 核对旧版离线归档策略时同步处理此 V1 夹具。
     storage::write(
         &host.join("host.json"),
         &json!({"version":1,"hostId":host_id,"generation":generation,
@@ -886,7 +887,7 @@ fn offline_cutover_requires_confirmation_and_never_starts_host() {
     assert!(!home.join("host/cutover-plan-v2.json").exists());
     let result = run(&home, &["cutover-workbench", "--source", path, "--confirm"]);
     assert_eq!(result["phase"], "committed");
-    assert!(!home.join("host/host.json").exists());
+    assert!(!home.join("host/auth-binding.json").exists());
     assert!(core.join("library.json").exists());
 }
 

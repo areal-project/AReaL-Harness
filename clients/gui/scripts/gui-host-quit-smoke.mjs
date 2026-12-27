@@ -1,3 +1,4 @@
+import { readFixtureHost } from "./application-cleanup.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callWorkbenchCommand } from "./support/desktop-fixture.mjs";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -227,10 +228,7 @@ const send = async (text) => {
 const cleanupHost = async () => {
   const observer = new HostClient();
   try {
-    if (!hostPid)
-      hostPid = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-      ).pid;
+    if (!hostPid) hostPid = (await readFixtureHost(env)).pid;
     try {
       await observer.connect(env.AREAL_HARNESS_SERVICE_HOME);
       const state = await observer.status();
@@ -276,9 +274,7 @@ try {
   await launch();
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
-  hostPid = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-  ).pid;
+  hostPid = (await readFixtureHost(env)).pid;
   hostPids.push(hostPid);
   await until(async () => {
     const a = await activity();
@@ -501,9 +497,7 @@ try {
   host = new HostClient();
   await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
   assert.notEqual(host.generation, oldGeneration);
-  hostPid = JSON.parse(
-    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/host.json"), "utf8"),
-  ).pid;
+  hostPid = (await readFixtureHost(env)).pid;
   hostPids.push(hostPid);
   await until(async () => (await snapshot()).connection?.state === "ready", "renderer reconnects");
   await callWorkbenchCommand(page, "connect", {

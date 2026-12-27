@@ -296,14 +296,14 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
-    async fn missing_descriptor_allows_clean_exit_only_for_original_socket() {
+    async fn missing_binding_allows_clean_exit_only_for_original_socket() {
         for replace in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let home = dir.path();
             let mut p = owner(home).await;
             let (_listener, path) = p.bind().await.unwrap();
             publish(&mut p, "original");
-            std::fs::remove_file(home.join("host/host.json")).unwrap();
+            std::fs::remove_file(home.join("host/auth-binding.json")).unwrap();
             if replace {
                 std::fs::rename(&path, home.join("old.sock")).unwrap();
                 let _other = UnixListener::bind(&path).unwrap();
@@ -367,7 +367,7 @@ mod tests {
     }
     fn publish(p: &mut Publication, generation: &str) {
         p.write("auth.json", &generation).unwrap();
-        p.publish(&crate::HostIdentity {
+        let identity = crate::HostIdentity {
             version: 1,
             host_id: "id".into(),
             generation: generation.into(),
@@ -376,8 +376,10 @@ mod tests {
             auth_file: p.home.join("host/auth.json"),
             executable_version: "0.1.35".into(),
             executable_digest: None,
-        })
-        .unwrap();
+        };
+        let binding = crate::auth_binding::Binding::new(&identity, &p.lock, generation).unwrap();
+        p.authenticate(&binding).unwrap();
+        p.publish(&identity).unwrap();
     }
 
     #[tokio::test]
@@ -432,7 +434,7 @@ mod tests {
             if phase >= 3 {
                 p.write("auth.json", &"before").unwrap();
             }
-            assert!(!home.join("host/host.json").exists());
+            assert!(!home.join("host/auth-binding.json").exists());
             if phase == 4 {
                 publish(&mut p, "before");
             }
@@ -441,7 +443,7 @@ mod tests {
             drop(p);
             let mut next = owner(home).await;
             let (_listener, _) = next.bind().await.unwrap();
-            assert!(!home.join("host/host.json").exists());
+            assert!(!home.join("host/auth-binding.json").exists());
             publish(&mut next, "after");
             next.cleanup().unwrap();
             assert!(!next.socket.exists());
