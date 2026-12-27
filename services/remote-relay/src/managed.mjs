@@ -46,7 +46,7 @@ export async function startManagedRelay({ configPath, tls = {} }) {
     store = openStore(config);
     backend = await serve(config, store);
     proxy = await startTlsProxy({ port: Number(new URL(config.publicOrigin).port) || 443, ...tls, publicOrigin: config.publicOrigin,
-      upstreamHost: config.listenHost, upstreamPort: config.listenPort,
+      limits: config, upstreamHost: config.listenHost, upstreamPort: config.listenPort,
       dataDir: config.dataDir });
     return { close, proxy };
   } catch (error) { await close(); throw error; }

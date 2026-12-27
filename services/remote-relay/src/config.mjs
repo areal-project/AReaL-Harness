@@ -14,6 +14,8 @@ function isPrivateAddress(host) {
 export const ceilings = Object.freeze({ maxHosts: 100, maxRooms: 10000, maxEnrollmentCodes: 1024, maxConnections: 256,
   maxPending: 32, maxChannelsPerHost: 16, maxFrameBytes: 524288, maxBufferedBytesPerChannel: 2097152,
   framesPerSecond: 80, bytesPerSecond: 2097152, upgradePerSecond: 50, enrollPerSecond: 10,
+  maxConnectionsPerIp: 32, maxPendingPerIp: 8, requestsPerSecondPerIp: 50,
+  upgradePerSecondPerIp: 25, enrollPerSecondPerIp: 4,
   handshakeTimeoutMs: 15000, idleTimeoutMs: 45000 });
 export function readConfig(file) {
   return parseConfig(JSON.parse(readFileSync(file, 'utf8')));
@@ -77,9 +79,16 @@ export function parseConfig(input) {
     if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new Error('CONFIG_LIMIT');
     limits[key] = value;
   }
+  // 生产环境收紧总量时仍为其他地址预留名额。开发模式只有回环客户端。
+  if (!development) {
+    for (const key of ['maxConnections', 'maxPending', 'upgradePerSecond', 'enrollPerSecond']) {
+      limits[key + 'PerIp'] = Math.min(limits[key + 'PerIp'], Math.max(1, Math.floor(limits[key] / 2)));
+    }
+  }
   if (input.payloadLogging !== undefined && input.payloadLogging !== false) throw new Error('CONFIG_LOGGING');
   if (typeof input.dataDir !== 'string' || !input.dataDir) throw new Error('CONFIG_DATA');
   return { ...limits, publicOrigin: origin.origin, publicHost: origin.host, development, local, localTls,
+    trustedLocalTlsProxy: !local && !development && input.trustedLocalTlsProxy === true,
     localPeers, localAddress: localPeers && origin.hostname,
     listenHost: match[1].replace(/[\[\]]/g, ''), listenPort: +match[2],
     allowedClientOrigins: input.allowedClientOrigins, allowedAppOrigins, apns, dataDir: resolve(input.dataDir) };
