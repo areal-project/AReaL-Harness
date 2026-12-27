@@ -15,6 +15,12 @@
         "electron",
         "clients/gui/app"
       ],
+      "allowedResolvedImportPrefixes": ["clients/gui/app/assets/"],
+      "allowedImports": {
+        "clients/gui/renderer/src/uncheckedCollections.test.tsx": [
+          "@areal/workbench/desktop-contract/conversation-history"
+        ]
+      },
       "reason": "Renderer must use PlatformServices; native capabilities belong to the shell."
     },
     {
@@ -84,7 +90,64 @@
         "core/host",
         "node:"
       ],
+      "allowedTypeOnlyResolvedImportPrefixes": [
+        "clients/gui/packages/client/generated/host-protocol",
+        "clients/gui/packages/workbench/client/desktop-contract/generated/",
+        "clients/gui/packages/runtime-client/core"
+      ],
+      "allowedResolvedImports": {
+        "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"]
+      },
       "reason": "NSH feature packages stay physically isolated from shell wiring, transports, and legacy Electron modules."
+    },
+    {
+      "id": "client-ts-purity",
+      "owner": "clients/client-ts",
+      "appliesTo": ["clients/client-ts/**/*"],
+      "excludedPaths": [],
+      "forbiddenImportSubstrings": ["node:", "clients/gui", "clients/nsh", "core/host"],
+      "forbiddenPackages": ["react", "react-dom", "electron", "nsh"],
+      "forbidNodeBuiltins": true,
+      "forbidExternalPackages": true,
+      "forbidUnresolvedRuntimeLoads": true,
+      "forbiddenGlobals": ["window", "document", "localStorage", "sessionStorage", "navigator", "process"],
+      "checkTransitiveImports": true,
+      "reason": "Shared client-ts must stay pure TypeScript with zero external packages, Node builtins, React, Electron, NSH, or DOM/storage dependencies."
+    },
+    {
+      "id": "nsh-no-new-gui-runtime-imports",
+      "owner": "clients/nsh",
+      "appliesTo": ["clients/nsh/**/*"],
+      "excludedPaths": [],
+      "runtimeOnly": true,
+      "forbidUnresolvedRuntimeLoads": true,
+      "allowedUnresolvedRuntimeLoads": {
+        "clients/nsh/tests/SettingsKitDiscipline.test.ts": {
+          "<unresolved:createRequire(abs)>": { "maxCount": 1 },
+          "<unresolved:import(moduleSpecifier)>": {
+            "maxCount": 1,
+            "allowedStaticInitializers": ["node:module"]
+          },
+          "<unresolved:import(pathSpecifier)>": {
+            "maxCount": 2,
+            "requireAllInitializers": ["node:path"]
+          }
+        }
+      },
+      "forbiddenImportSubstrings": ["clients/gui"],
+      "allowedResolvedImports": {
+        "clients/nsh/features/settings/controls/preferences.ts": ["clients/gui/packages/ui-tokens/src/generated/theme-defaults"],
+        "clients/nsh/transports/localHostTransport.ts": ["clients/gui/packages/client/src/model-catalog"],
+        "clients/nsh/tests/Chat.test.tsx": ["clients/gui/packages/client/src/model-catalog"],
+        "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
+        "clients/nsh/verification/browser-provider.mjs": [
+          "clients/gui/packages/browser-automation/dist/modeBBroker.cjs",
+          "clients/gui/packages/browser-automation/node_modules/playwright-core/lib/server/registry/index.js"
+        ],
+        "clients/nsh/verification/gate0.cjs": ["clients/gui/scripts/host-protocol-schema-registry.cjs"],
+        "clients/nsh/verification/l1-real-host.mjs": ["clients/gui/scripts/ux-checks.mjs"]
+      },
+      "reason": "NSH must consume shared TS via clients/client-ts; existing clients/gui runtime imports are ratcheted and cannot grow."
     },
     {
       "id": "renderer-design-system-isolation",

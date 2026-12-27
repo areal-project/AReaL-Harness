@@ -1298,9 +1298,9 @@ def build_plan(
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
     journeys = registry["journeys"]
     affected_journeys = select_journeys(selection, registry)
-    # GUI 目录内的说明文件也是 PR 输入，不能借用纯文档或 crate 测试的例外。
+    # GUI 与共享 client-ts 目录内的改动均属于前端工作区输入，不能借用纯文档或 crate 测试的例外。
     if (trusted_pr or source.get("prComparison")) and any(
-        p.startswith("clients/gui/") for p in selection
+        p.startswith(("clients/gui/", "clients/client-ts/")) for p in selection
     ):
         affected.update(gui=True, health=True, relay=True)
     relay_only = False
@@ -1322,7 +1322,7 @@ def build_plan(
         relay_only = all(p.startswith("services/remote-relay/") for p in selection)
         if all(
             p.startswith(("core/", "clients/"))
-            and not p.startswith("clients/gui/")
+            and not p.startswith(("clients/gui/", "clients/client-ts/"))
             and "/src/" not in p
             for p in selection
         ) and integration_test_crates(root, selection):
@@ -1522,6 +1522,13 @@ def build_plan(
             requires_comparison_base=True,
         )
     if affected["gui"]:
+        add(
+            "client-ts-unit",
+            ["node", "--test", "clients/client-ts/src/**/*.test.ts"],
+            "gui-portable",
+            requires=("node-24.22.1",),
+            phase="commit",
+        )
         add(
             "workbench-core-boundary",
             ["node", "clients/gui/scripts/workbench-boundary.mjs"],

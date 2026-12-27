@@ -111,6 +111,8 @@ importers:
 
   ../../schemas/provider-config: {}
 
+  ../client-ts: {}
+
   app:
     dependencies:
       '@areal/browser-automation':

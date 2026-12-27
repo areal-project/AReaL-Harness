@@ -282,3 +282,200 @@ const url = "https://example.invalid"; export * from "./allowed";
                 ("client-core-purity", "clients/client-core/Cargo.toml", "reqwest"),
             ],
         )
+
+    def test_client_ts_purity_rejects_forbidden_imports_globals_and_transitives(self):
+        self.write(
+            "clients/client-ts/src/pure.ts",
+            '// window react node:fs\nexport type T = { window: number };\nexport const f = (o?: { window: string; localStorage: string }) => `${o?.window} ${o?.localStorage} ${o?.["localStorage"]} react`;\n',
+        )
+        self.write(
+            "clients/shared-bad.ts",
+            'import { readFileSync } from "node:fs";\nexport const x = readFileSync;\n',
+        )
+        self.write(
+            "clients/shared-mjs.mts",
+            'import { randomUUID } from "crypto";\nexport const id = randomUUID;\n',
+        )
+        cases = [
+            ("clients/client-ts/src/a.ts", 'import { useState } from "react";', "react"),
+            ("clients/client-ts/src/b.ts", 'import fs from "node:fs";', "node:fs"),
+            ("clients/client-ts/src/c.ts", 'import { ipcRenderer } from "electron";', "electron"),
+            ("clients/client-ts/src/d.ts", 'import { expect } from "nsh/test";', "nsh/test"),
+            (
+                "clients/client-ts/src/e.ts",
+                'export { x } from "../../shared-bad";',
+                "clients/shared-bad.ts -> node:fs",
+            ),
+            (
+                "clients/client-ts/src/e_js.ts",
+                'export { x } from "../../shared-bad.js";',
+                "clients/shared-bad.ts -> node:fs",
+            ),
+            (
+                "clients/client-ts/src/e_mjs.ts",
+                'export { id } from "../../shared-mjs.mjs";',
+                "clients/shared-mjs.mts -> crypto",
+            ),
+            (
+                "clients/client-ts/src/ext_pkg.ts",
+                'import { HostClient } from "@areal/client/node";\nexport { HostClient };\n',
+                "@areal/client/node",
+            ),
+            (
+                "clients/client-ts/src/bare_crypto.ts",
+                'import { createHash } from "crypto";\nexport { createHash };\n',
+                "crypto",
+            ),
+            (
+                "clients/client-ts/src/sub_fs.ts",
+                'import { readFile } from "fs/promises";\nexport { readFile };\n',
+                "fs/promises",
+            ),
+            (
+                "clients/client-ts/src/mutable_import.ts",
+                'let mod = "./pure.ts";\nmod = "node:fs";\nexport const p = import(mod);\n',
+                "<unresolved:import(mod)>",
+            ),
+            (
+                "clients/client-ts/src/shadow_outer_safe.ts",
+                'const key = "ok";\nexport function f() { const key = "localStorage"; return globalThis[key]; }\n',
+                "globalThis[<dynamic>]",
+            ),
+            (
+                "clients/client-ts/src/shadow_inner_safe.ts",
+                'const key = "localStorage";\nexport function f() { const key = "ok"; return globalThis[key]; }\n',
+                "globalThis[<dynamic>]",
+            ),
+            (
+                "clients/client-ts/src/method_shadow_import.ts",
+                'const mod = "./pure.ts";\nexport const obj = { load(mod: string) { return import(mod); } };\n',
+                "<unresolved:import(mod)>",
+            ),
+            (
+                "clients/client-ts/src/method_shadow_global.ts",
+                'const key = "ok";\nexport const obj = { read(key: string) { return globalThis[key]; } };\n',
+                "globalThis[<dynamic>]",
+            ),
+        ]
+        for path, source, _ in cases:
+            self.write(path, source)
+        self.write(
+            "clients/client-ts/src/g.ts",
+            'export const v = [window.location, localStorage.getItem("k"), globalThis.document, globalThis["localStorage"], globalThis?.["localStorage"], globalThis?.localStorage, globalThis[window], globalThis["ses" + "sionStorage"]];\n',
+        )
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        expected = [(p, "client-ts-purity", dep) for p, _, dep in cases] + [
+            ("clients/client-ts/src/g.ts", "client-ts-purity", name)
+            for name in (
+                "window",
+                "localStorage",
+                "document",
+                "localStorage",
+                "localStorage",
+                "localStorage",
+                "window",
+                "sessionStorage",
+            )
+        ]
+        self.assertCountEqual([(r["path"], r["rule"], r["dependency"]) for r in rows], expected)
+
+    def test_nsh_relative_gui_runtime_imports_are_ratcheted(self):
+        self.write(
+            "clients/nsh/transports/localHostTransport.ts",
+            'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";\n'
+            'import { CLIENT_TS_LAYER } from "../../client-ts/src/index";\n',
+        )
+        self.write(
+            "clients/nsh/features/settings/controls/preferences.ts",
+            'import { DEFAULT_THEME_INPUTS } from "../../../../gui/packages/ui-tokens/src/generated/theme-defaults";\n'
+            'import type { JsonValue } from "../../../../gui/packages/client/generated/host-protocol";\n',
+        )
+        self.write(
+            "clients/nsh/verification/browser-provider.mjs",
+            'const automation = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
+            'const { serveModeB } = require(join(automation, "dist/modeBBroker.cjs"));\n',
+        )
+        self.write(
+            "clients/nsh/tests/localHostTransport.test.mjs",
+            'const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");\n',
+        )
+        self.write(
+            "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+            'const pathSpecifier = ["node", "path"].join(":");\n'
+            "const a = import(pathSpecifier);\n"
+            'function other() { const pathSpecifier = ["node", "path"].join(":"); return import(pathSpecifier); }\n',
+        )
+        self.assertEqual(architecture.check_sources(self.root, self.manifest["rules"]), [])
+        # 豁免的 pathSpecifier 任一初始化器改指向 GUI 路径时必须立即阻断。
+        self.write(
+            "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+            'const pathSpecifier = "../../gui/scripts/ux-checks.mjs";\n'
+            "const a = import(pathSpecifier);\n"
+            'function other() { const pathSpecifier = ["node", "path"].join(":"); return import(pathSpecifier); }\n',
+        )
+        retargeted = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertTrue(
+            retargeted
+            and all(
+                r["path"] == "clients/nsh/tests/SettingsKitDiscipline.test.ts"
+                and r["rule"] == "nsh-no-new-gui-runtime-imports"
+                for r in retargeted
+            )
+        )
+        self.write(
+            "clients/nsh/transports/new.ts",
+            'import { s } from "../../gui/packages/client/src/side-chat-session";',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_paren.mjs",
+            'export const a = import(("../../gui/scripts/ux-checks.mjs"));\n',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_url.mjs",
+            'export const b = import(new URL("../../gui/scripts/ux-checks.mjs", import.meta.url));\n',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_join.mjs",
+            'const base = fileURLToPath(new URL("../../gui/packages/browser-automation/", import.meta.url));\n'
+            'export const c = require(join(base, "dist/modeBBroker.cjs"));\n',
+        )
+        self.write(
+            "clients/nsh/transports/dyn_unknown.mjs",
+            "export const load = (p) => import(p);\n",
+        )
+        self.write(
+            "clients/nsh/transports/dyn_chain.mjs",
+            'export const reg = createRequire(import.meta.url)("../../gui/scripts/host-protocol-schema-registry.cjs");\n',
+        )
+        self.write(
+            "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+            "const req = nodeMod.createRequire(abs);\nexport const extra = (target: string) => import(target);\n",
+        )
+        self.write(
+            "clients/nsh/features/side/bad.ts",
+            'import { s } from "../../../gui/packages/client/src/side-chat-session";',
+        )
+        self.write(
+            "clients/nsh/transports/localHostTransport.ts",
+            'import { readModelCatalog } from "../../gui/packages/client/src/model-catalog";\n'
+            'import { extra } from "../../gui/packages/client/src/side-chat-session";\n',
+        )
+        rows = architecture.check_sources(self.root, self.manifest["rules"])
+        self.assertCountEqual(
+            [(r["path"], r["rule"]) for r in rows],
+            [
+                ("clients/nsh/transports/new.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_paren.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_url.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_join.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_unknown.mjs", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/transports/dyn_chain.mjs", "nsh-no-new-gui-runtime-imports"),
+                (
+                    "clients/nsh/tests/SettingsKitDiscipline.test.ts",
+                    "nsh-no-new-gui-runtime-imports",
+                ),
+                ("clients/nsh/transports/localHostTransport.ts", "nsh-no-new-gui-runtime-imports"),
+                ("clients/nsh/features/side/bad.ts", "nsh-feature-isolation"),
+                ("clients/nsh/features/side/bad.ts", "nsh-no-new-gui-runtime-imports"),
+            ],
+        )

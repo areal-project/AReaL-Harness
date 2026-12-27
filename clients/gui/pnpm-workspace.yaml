@@ -1,5 +1,6 @@
 packages:
   - app
+  - ../../clients/client-ts
   - ../../schemas/provider-config
   - renderer
   - packages/*

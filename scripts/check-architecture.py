@@ -4,6 +4,7 @@ import argparse
 import json
 from functools import cache
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 
@@ -85,44 +86,275 @@ def decode_escape(match):
     )
 
 
-def js_imports(source):
-    tokens = list(js_tokens(source)) + [("", len(source))] * 3
-    for i, (keyword, _) in enumerate(tokens):
-        if keyword not in ("import", "export", "require") or tokens[i - 1][0] == ".":
+def js_literal(token):
+    if len(token) >= 2 and token[0] in ('"', "'", "`") and token[-1] == token[0]:
+        return JS_ESCAPE.sub(decode_escape, token[1:-1])
+    return None
+
+
+def _balanced_pairs(words):
+    pairs, stack = {}, []
+    for i, word in enumerate(words):
+        if word in ("(", "[", "{"):
+            stack.append(i)
+        elif word in (")", "]", "}") and stack:
+            pairs[stack.pop()] = i
+    return pairs
+
+
+def _split_top_level(seq, sep):
+    parts, cur, depth = [], [], 0
+    for tok in seq:
+        if depth == 0 and tok == sep:
+            parts.append(cur)
+            cur = []
+            continue
+        depth += (tok in ("(", "[", "{")) - (tok in (")", "]", "}"))
+        cur.append(tok)
+    parts.append(cur)
+    return parts
+
+
+def eval_static_js_str(seq, bindings):
+    # 归约常见静态路径表达式：括号、字符串拼接、数组 join、new URL(..., import.meta.url) 与 path join/resolve。
+    while seq and seq[0] == "await":
+        seq = seq[1:]
+    while len(seq) >= 2 and seq[0] == "(" and seq[-1] == ")":
+        if _balanced_pairs(seq).get(0) == len(seq) - 1:
+            seq = seq[1:-1]
+        else:
+            break
+    if not seq:
+        return None
+    if seq == ["import", ".", "meta", ".", "url"]:
+        return "."
+    plus_parts = _split_top_level(seq, "+")
+    if len(plus_parts) > 1:
+        vals = [eval_static_js_str(part, bindings) for part in plus_parts]
+        return "".join(vals) if all(v is not None for v in vals) else None
+    if len(seq) == 1:
+        lit = js_literal(seq[0])
+        return lit if lit is not None else bindings.get(seq[0])
+    pairs = _balanced_pairs(seq)
+    if (
+        seq[0] == "["
+        and 0 in pairs
+        and seq[pairs[0] + 1 : pairs[0] + 4] == [".", "join", "("]
+        and pairs.get(pairs[0] + 3) == len(seq) - 1
+    ):
+        items = [
+            eval_static_js_str(p, bindings) for p in _split_top_level(seq[1 : pairs[0]], ",") if p
+        ]
+        sep = eval_static_js_str(seq[pairs[0] + 4 : -1], bindings)
+        if sep is not None and all(item is not None for item in items):
+            return sep.join(items)
+        return None
+    if seq[:3] == ["new", "URL", "("] and pairs.get(2) == len(seq) - 1:
+        args = [a for a in _split_top_level(seq[3:-1], ",") if a]
+        if len(args) == 2 and args[1] == ["import", ".", "meta", ".", "url"]:
+            return eval_static_js_str(args[0], bindings)
+        return None
+    call_idx = next((idx for idx, tok in enumerate(seq) if tok == "("), None)
+    if call_idx and pairs.get(call_idx) == len(seq) - 1:
+        fn = seq[call_idx - 1]
+        prefix = seq[: call_idx - 1]
+        if not prefix or (len(prefix) == 2 and prefix[1] == "."):
+            args = [a for a in _split_top_level(seq[call_idx + 1 : -1], ",") if a]
+            if fn in ("fileURLToPath", "pathToFileURL", "realpath") and len(args) == 1:
+                return eval_static_js_str(args[0], bindings)
+            if fn in ("join", "resolve") and args:
+                vals = [eval_static_js_str(a, bindings) for a in args]
+                if all(v is not None for v in vals):
+                    return posixpath.join(*vals)
+    return None
+
+
+CONTROL_KEYWORDS = frozenset({"if", "for", "while", "switch", "with"})
+
+
+def _after_param_list(words, pairs, close_idx):
+    k = close_idx + 1
+    if k < len(words) and words[k] == ":":
+        k += 1
+        while k < len(words) and words[k] not in ("{", "=>", ";", ""):
+            k = pairs.get(k, k) + 1
+    return words[k] if k < len(words) else ""
+
+
+def _decl_initializer(words, pairs, decl_idx):
+    j = decl_idx + 2
+    if j < len(words) and words[j] == ":":
+        j += 1
+        while j < len(words) and words[j] not in ("=", ";", "", "\n"):
+            j = pairs.get(j, j) + 1
+    if j >= len(words) or words[j] != "=":
+        return None, None
+    start, k, depth = j + 1, j + 1, 0
+    while k < len(words) and words[k]:
+        if depth == 0 and words[k] in (",", ";", ")", "}"):
+            break
+        depth += (words[k] in ("(", "[", "{")) - (words[k] in (")", "]", "}"))
+        k += 1
+    return j, words[start:k]
+
+
+def _identifier_initializers(source, name):
+    words = [tok for tok, _ in js_tokens(source)] + [""] * 4
+    pairs = _balanced_pairs(words)
+    values = []
+    for i, word in enumerate(words[:-3]):
+        if word in ("const", "let", "var") and words[i + 1] == name:
+            _, expr = _decl_initializer(words, pairs, i)
+            values.append(eval_static_js_str(expr, {}) if expr is not None else None)
+    return values
+
+
+def _collect_static_bindings(words, pairs):
+    # 仅折叠全文件唯一声明、不可变且未被同名参数（含方法与箭头函数）或赋值覆盖的 const 绑定。
+    const_decls, disqualified = {}, set()
+    for i, word in enumerate(words[:-3]):
+        if word in ("const", "let", "var"):
+            nxt = words[i + 1]
+            if nxt in ("{", "[") and i + 1 in pairs:
+                disqualified.update(
+                    t for t in words[i + 2 : pairs[i + 1]] if re.fullmatch(r"[\w$]+", t)
+                )
+                continue
+            if not re.fullmatch(r"[\w$]+", nxt):
+                continue
+            if word != "const" or nxt in const_decls:
+                disqualified.add(nxt)
+                continue
+            eq_idx, expr = _decl_initializer(words, pairs, i)
+            if eq_idx is None:
+                disqualified.add(nxt)
+                continue
+            const_decls[nxt] = (eq_idx, expr)
+        elif word == "(" and i in pairs:
+            following = _after_param_list(words, pairs, pairs[i])
+            if following == "=>" or (
+                following == "{"
+                and i > 0
+                and re.fullmatch(r"[\w$]+", words[i - 1])
+                and words[i - 1] not in CONTROL_KEYWORDS
+            ):
+                disqualified.update(
+                    t for t in words[i + 1 : pairs[i]] if re.fullmatch(r"[\w$]+", t)
+                )
+        elif word == "=>" and i > 0 and re.fullmatch(r"[\w$]+", words[i - 1]):
+            disqualified.add(words[i - 1])
+    for i, word in enumerate(words[:-2]):
+        if (
+            word == "="
+            and words[i + 1] != "="
+            and (i == 0 or words[i - 1] not in ("=", "!", "<", ">"))
+        ):
+            target = words[i - 1]
+            if target in ("+", "-", "*", "/", "%", "&", "|", "^") and i >= 2:
+                target = words[i - 2]
+            if re.fullmatch(r"[\w$]+", target) and const_decls.get(target, (-1,))[0] != i:
+                disqualified.add(target)
+    decls = [(n, expr) for n, (_, expr) in const_decls.items() if n not in disqualified]
+    bindings = {}
+    for _ in range(3):
+        changed = False
+        for name, expr in decls:
+            if name not in bindings:
+                val = eval_static_js_str(expr, bindings)
+                if val is not None:
+                    bindings[name] = val
+                    changed = True
+        if not changed:
+            break
+    return bindings
+
+
+def js_import_entries(source):
+    tokens = list(js_tokens(source)) + [("", len(source))] * 4
+    words = [tok for tok, _ in tokens]
+    pairs = _balanced_pairs(words)
+    bindings = None
+    for i, (keyword, kw_offset) in enumerate(tokens[:-4]):
+        if keyword not in ("import", "export", "require", "createRequire"):
+            continue
+        prev = words[i - 1] if i > 0 else ""
+        if (prev == "." and keyword != "createRequire") or prev == "function":
             continue
         j = i + 1
-        call = tokens[j][0] == "("
+        call = words[j] == "("
+        type_only = False
         if call:
-            if keyword == "export" or tokens[j + 2][0] not in (",", ")"):
+            if keyword == "export" or j not in pairs:
                 continue
-            j += 1
-        elif keyword == "require":
+            if bindings is None:
+                bindings = _collect_static_bindings(words, pairs)
+            first_arg = _split_top_level(words[j + 1 : pairs[j]], ",")[0]
+            evaluated = eval_static_js_str(first_arg, bindings)
+            line = source.count("\n", 0, tokens[j + 1][1] if j + 1 < len(tokens) else kw_offset) + 1
+            yield (
+                line,
+                evaluated
+                if evaluated is not None
+                else f"<unresolved:{keyword}({''.join(first_arg)})>",
+                False,
+            )
+            if keyword == "createRequire":
+                end = pairs[j]
+                c = end + 3 if words[end + 1 : end + 3] == ["?", "."] else end + 1
+                if c < len(words) and words[c] == "(" and c in pairs:
+                    chain_arg = _split_top_level(words[c + 1 : pairs[c]], ",")[0]
+                    chain_val = eval_static_js_str(chain_arg, bindings)
+                    if chain_val is not None:
+                        if chain_val.startswith(".") and evaluated and evaluated != ".":
+                            chain_val = posixpath.join(
+                                posixpath.dirname(evaluated) or ".", chain_val
+                            )
+                        yield line, chain_val, False
+                    else:
+                        yield line, f"<unresolved:createRequire({''.join(chain_arg)})>", False
             continue
-        elif keyword == "export" or not tokens[j][0].startswith(('"', "'")):
+        if keyword in ("require", "createRequire"):
+            continue
+        if keyword == "export" or not words[j].startswith(('"', "'")):
             # import [type] Default, { … } / * as ns；export [type] { … } / * [as ns]。
-            if tokens[j][0] == "type" and tokens[j + 1][0] not in (",", "from"):
+            if words[j] == "type" and words[j + 1] not in (",", "from"):
+                type_only = True
                 j += 1
-            if keyword == "import" and re.fullmatch(r"[\w$]+", tokens[j][0]):
+            has_default = False
+            if keyword == "import" and re.fullmatch(r"[\w$]+", words[j]):
+                has_default = True
                 j += 1
-                if tokens[j][0] == ",":
+                if words[j] == ",":
                     j += 1
-            if tokens[j][0] == "{":
+            if words[j] == "{":
                 j += 1
-                while tokens[j][0] not in ("", "}", ";", "{"):
+                inner = []
+                while words[j] not in ("", "}", ";", "{"):
+                    inner.append(words[j])
                     j += 1
-                if tokens[j][0] != "}":
+                if words[j] != "}":
                     continue
+                if not type_only and not has_default and inner:
+                    parts = [p for p in " ".join(inner).split(",") if p.strip()]
+                    type_only = bool(parts) and all(p.strip().startswith("type ") for p in parts)
                 j += 1
-            elif tokens[j][0] == "*":
+            elif words[j] == "*":
                 j += 1
-                if tokens[j][0] == "as":
+                if words[j] == "as":
                     j += 2
-            if tokens[j][0] != "from":
+            if words[j] != "from":
                 continue
             j += 1
         literal, offset = tokens[j]
-        if len(literal) >= 2 and literal[0] in ('"', "'", "`") and literal[-1] == literal[0]:
-            yield source.count("\n", 0, offset) + 1, JS_ESCAPE.sub(decode_escape, literal[1:-1])
+        decoded = js_literal(literal)
+        if decoded is not None:
+            yield source.count("\n", 0, offset) + 1, decoded, type_only
+
+
+def js_imports(source):
+    for line, specifier, _ in js_import_entries(source):
+        if not specifier.startswith("<unresolved:"):
+            yield line, specifier
 
 
 RUST_USE = re.compile(r"\b(?:use\s+|extern\s+crate\s+)([\w\s:{},*]+);")
@@ -400,33 +632,269 @@ def lifecycle_violations(root):
                 yield violation(LIFECYCLE_RULE, path.relative_to(root), line=line, dependency=call)
 
 
+LOCAL_JS_EXTS = ("", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+JS_TO_TS_EXTS = {".js": (".ts", ".tsx"), ".mjs": (".mts",), ".cjs": (".cts",), ".jsx": (".tsx",)}
+# Node 24 完整内置模块根名（涵盖裸名与子路径，如 crypto、fs/promises、stream/web）。
+NODE_BUILTINS = frozenset(
+    {
+        "_http_agent",
+        "_http_client",
+        "_http_common",
+        "_http_incoming",
+        "_http_outgoing",
+        "_http_server",
+        "_stream_duplex",
+        "_stream_passthrough",
+        "_stream_readable",
+        "_stream_transform",
+        "_stream_wrap",
+        "_stream_writable",
+        "_tls_common",
+        "_tls_wrap",
+        "assert",
+        "async_hooks",
+        "buffer",
+        "child_process",
+        "cluster",
+        "console",
+        "constants",
+        "crypto",
+        "dgram",
+        "diagnostics_channel",
+        "dns",
+        "domain",
+        "events",
+        "fs",
+        "http",
+        "http2",
+        "https",
+        "inspector",
+        "module",
+        "net",
+        "os",
+        "path",
+        "perf_hooks",
+        "process",
+        "punycode",
+        "querystring",
+        "readline",
+        "repl",
+        "sea",
+        "sqlite",
+        "stream",
+        "string_decoder",
+        "sys",
+        "test",
+        "timers",
+        "tls",
+        "trace_events",
+        "tty",
+        "url",
+        "util",
+        "v8",
+        "vm",
+        "wasi",
+        "worker_threads",
+        "zlib",
+    }
+)
+
+
+def resolve_js_rel(root_resolved, path, specifier):
+    if not specifier.startswith("."):
+        return None
+    # 使用词法归约避免跟随 node_modules/.pnpm 符号链接，确保本机与无安装 CI 路径一致。
+    rel_dir = path.resolve().relative_to(root_resolved).parent.as_posix()
+    norm = posixpath.normpath(posixpath.join(rel_dir, specifier))
+    if norm == "." or norm.startswith("../") or norm == "..":
+        return None
+    return norm
+
+
+def resolve_local_js_file(root_resolved, path, specifier):
+    rel = resolve_js_rel(root_resolved, path, specifier)
+    if not rel:
+        return None
+    base = root_resolved / rel
+    ts_subs = tuple(base.with_suffix(ext) for ext in JS_TO_TS_EXTS.get(base.suffix, ()))
+    for candidate in (
+        base,
+        *ts_subs,
+        *(base.with_name(base.name + ext) for ext in LOCAL_JS_EXTS[1:]),
+        *(base / ("index" + ext) for ext in LOCAL_JS_EXTS[1:]),
+    ):
+        if candidate.is_file() and candidate.resolve().is_relative_to(root_resolved):
+            return candidate.resolve()
+    return None
+
+
+def is_node_builtin(specifier):
+    bare = specifier.removeprefix("node:")
+    return bare.split("/", 1)[0] in NODE_BUILTINS
+
+
+def package_matches(specifier, packages):
+    return any(
+        specifier == pkg
+        or specifier.startswith(pkg + "/")
+        or (pkg in ("react", "electron", "nsh") and specifier.startswith(pkg + "-"))
+        or (pkg == "nsh" and specifier == "areal-nsh-native")
+        for pkg in packages
+    )
+
+
+def js_forbidden_globals(source, forbidden):
+    if not forbidden:
+        return
+    tokens = list(js_tokens(source)) + [("", len(source))] * 4
+    words = [tok for tok, _ in tokens]
+    pairs = _balanced_pairs(words)
+    bindings = None
+    for i, (token, pos) in enumerate(tokens[:-4]):
+        if token == "globalThis":
+            k = i + 3 if words[i + 1 : i + 3] == ["?", "."] else i + 1
+            if k < len(words) and words[k] == "[" and k in pairs:
+                if bindings is None:
+                    bindings = _collect_static_bindings(words, pairs)
+                bracket = words[k + 1 : pairs[k]]
+                key = eval_static_js_str(bracket, bindings)
+                if key in forbidden:
+                    yield source.count("\n", 0, pos) + 1, key
+                elif key is None and not (set(bracket) & forbidden):
+                    yield source.count("\n", 0, pos) + 1, "globalThis[<dynamic>]"
+            continue
+        if token not in forbidden:
+            continue
+        prev = words[i - 1] if i > 0 else ""
+        prev2 = words[i - 2] if i > 1 else ""
+        receiver = words[i - 3] if prev == "." and prev2 == "?" and i >= 3 else prev2
+        if (
+            (prev == "." and receiver != "globalThis")
+            or (words[i + 1] == ":" and prev in ("{", ",", ";"))
+            or prev in ("type", "interface", "class", "function", "import", "as")
+        ):
+            continue
+        yield source.count("\n", 0, pos) + 1, token
+
+
 def check_sources(root, rules):
+    root_resolved = root.resolve()
+
+    @cache
+    def read_text(path):
+        return path.read_text(errors="replace")
+
     @cache
     def read_js(path):
-        return list(js_imports(path.read_text(errors="replace")))
+        return list(js_import_entries(read_text(path)))
+
+    def js_rule_hits(rule, relative, path, forbidden_globals):
+        unresolved_seen = {}
+        allowed_unresolved = rule.get("allowedUnresolvedRuntimeLoads", {}).get(relative, {})
+        for line, specifier, type_only in read_js(path):
+            if specifier.startswith("<unresolved:"):
+                if rule.get("forbidUnresolvedRuntimeLoads"):
+                    unresolved_seen[specifier] = unresolved_seen.get(specifier, 0) + 1
+                    cfg = allowed_unresolved.get(specifier, 0)
+                    max_count = cfg if isinstance(cfg, int) else cfg.get("maxCount", 0)
+                    pinned_ok = True
+                    if isinstance(cfg, dict):
+                        match = re.fullmatch(r"<unresolved:\w+\(([\w$]+)\)>", specifier)
+                        vals = _identifier_initializers(read_text(path), match[1]) if match else []
+                        if "requireAllInitializers" in cfg:
+                            pinned_ok = bool(vals) and all(
+                                v in cfg["requireAllInitializers"] for v in vals
+                            )
+                        if pinned_ok and "allowedStaticInitializers" in cfg:
+                            static_vals = [v for v in vals if v is not None]
+                            pinned_ok = bool(static_vals) and all(
+                                v in cfg["allowedStaticInitializers"] for v in static_vals
+                            )
+                    if not pinned_ok or unresolved_seen[specifier] > max_count:
+                        yield line, specifier
+                continue
+            if rule.get("runtimeOnly") and type_only:
+                continue
+            if specifier in rule.get("allowedImports", {}).get(relative, ()):
+                continue
+            resolved = resolve_js_rel(root_resolved, path, specifier)
+            if resolved and (
+                resolved in rule.get("allowedResolvedImports", {}).get(relative, ())
+                or resolved.startswith(tuple(rule.get("allowedResolvedImportPrefixes", ())))
+                or (
+                    type_only
+                    and resolved.startswith(
+                        tuple(rule.get("allowedTypeOnlyResolvedImportPrefixes", ()))
+                    )
+                )
+            ):
+                continue
+            cands = (specifier, resolved) if resolved else (specifier,)
+            if (
+                any(p in c for c in cands for p in rule["forbiddenImportSubstrings"])
+                or package_matches(specifier, rule.get("forbiddenPackages", ()))
+                or (rule.get("forbidNodeBuiltins") and is_node_builtin(specifier))
+                or (
+                    rule.get("forbidExternalPackages")
+                    and not specifier.startswith(".")
+                    and specifier not in rule.get("allowedExternalPackages", ())
+                )
+            ):
+                yield line, specifier.strip()
+        yield from js_forbidden_globals(read_text(path), forbidden_globals)
 
     violations = list(lifecycle_violations(root))
     for rule in rules:
         patterns = rule["forbiddenImportSubstrings"]
+        forbidden_globals = set(rule.get("forbiddenGlobals", ()))
+        owner_root = (root_resolved / rule["owner"]).resolve()
         for pattern in rule["appliesTo"]:
             for path in sorted(root.glob(pattern)):
                 if path.suffix not in JS_EXTENSIONS | {".rs"} or not path.is_file():
                     continue
-                relative = str(path.relative_to(root))
+                relative = path.relative_to(root).as_posix()
                 if relative in rule.get("excludedPaths", []) or relative.startswith(
                     tuple(rule.get("excludedPrefixes", []))
                 ):
                     continue
-                imports = (
-                    rust_imports(path.read_text(errors="replace"), patterns)
-                    if path.suffix == ".rs"
-                    else read_js(path)
-                )
-                for line, specifier in imports:
-                    if any(part in specifier for part in patterns):
-                        violations.append(
-                            violation(rule, relative, line=line, dependency=specifier.strip())
-                        )
+                if path.suffix == ".rs":
+                    for line, specifier in rust_imports(read_text(path), patterns):
+                        if any(part in specifier for part in patterns):
+                            violations.append(
+                                violation(rule, relative, line=line, dependency=specifier.strip())
+                            )
+                    continue
+                for line, dep in js_rule_hits(rule, relative, path, forbidden_globals):
+                    violations.append(violation(rule, relative, line=line, dependency=dep))
+                if not rule.get("checkTransitiveImports"):
+                    continue
+                # 追踪跨出 owner 目录的相对导入，阻断经外部模块间接引入的禁用依赖或全局对象。
+                visited = {path.resolve()}
+                queue = [
+                    (line, t)
+                    for line, spec, _ in read_js(path)
+                    if (t := resolve_local_js_file(root_resolved, path, spec))
+                ]
+                while queue:
+                    origin_line, target = queue.pop(0)
+                    if target in visited:
+                        continue
+                    visited.add(target)
+                    target_rel = target.relative_to(root_resolved).as_posix()
+                    if not target.is_relative_to(owner_root):
+                        for _, dep in js_rule_hits(rule, target_rel, target, forbidden_globals):
+                            violations.append(
+                                violation(
+                                    rule,
+                                    relative,
+                                    line=origin_line,
+                                    dependency=f"{target_rel} -> {dep}",
+                                )
+                            )
+                    for _, next_spec, _ in read_js(target):
+                        nxt = resolve_local_js_file(root_resolved, target, next_spec)
+                        if nxt and nxt not in visited:
+                            queue.append((origin_line, nxt))
     return violations
 
 
