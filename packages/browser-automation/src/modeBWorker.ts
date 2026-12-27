@@ -763,6 +763,7 @@ async function run() {
             break;
           }
           case "closeSession":
+            await network.closePopups();
             if (command.closeTabs) {
               next = undefined;
               break;

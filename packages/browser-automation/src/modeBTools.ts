@@ -463,7 +463,17 @@ export class BrowserTools {
     if (method === "areal/browser/prepare") {
       const summary = {
         ...state,
-        ...(args as object),
+        // 审批只展示脱敏副本。执行仍按原参数和目标摘要逐项校验。
+        ...JSON.parse(
+          JSON.stringify(args, function (key, value) {
+            if (
+              (key === "text" && this.method === "type") ||
+              (key === "value" && [this.operation, this.kind, this.method].includes("fill"))
+            )
+              return "[redacted]";
+            return value;
+          }),
+        ),
         preparedActionId: randomUUID(),
         fingerprint,
       };
