@@ -98,8 +98,9 @@ const cwd = join(tree, "clients/nsh");
 const score = { head, baseline: [], mutations: [], total: patches.length, killed: 0 };
 const save = () =>
   writeFile(join(out, "mutation-scorecard.json"), JSON.stringify(score, null, 2) + "\n");
-// 这两项的边界输入属于独立原生用例。仅在注入对应故障时筛选，避免将其他旅程的异常归给它们。
+// 这三项的边界输入属于独立原生用例。仅在注入对应故障时筛选，避免将其他旅程的异常归给它们。
 const fixtureTests = new Map([
+  ["M1", "J4 stopped session activation"],
   ["M2", "J4 trajectory row labels"],
   ["M4", "J4 remote peer approval"],
 ]);
