@@ -1,14 +1,15 @@
 import { nextUnknownDraftRequestId, updateDraft, useOutbox } from "./outbox.js";
 import { useReadOnly, useConversationSubmitReadOnly } from "../PlatformReadContext.js";
 import { uploadComposerFiles } from "../ComposerUploads.js";
-import {
-  getPendingMessage,
-  pendingMessageProjected,
-  usePendingMessage,
-} from "../pendingMessage.js";
+import { pendingMessageProjected, usePendingMessage } from "../pendingMessage.js";
 import { parseMentionMarkdown } from "../mentions/mentionMarkdown.js";
 import { runningCompaction } from "../conversationEvents.js";
-import { stopConversationTurn, releaseSettledStops, useTurnStopping } from "../conversationStop.js";
+import {
+  effectiveRunningTurn,
+  stopConversationTurn,
+  releaseSettledStops,
+  useTurnStopping,
+} from "../conversationStop.js";
 import { safeReadString } from "../resilience/safeStorage.js";
 import { dataItems } from "../data-shapes.js";
 import { composerPending } from "../composerPending.js";
@@ -114,7 +115,8 @@ export function useComposerSession({
   const turns = thread.persistedHistory ? [] : dataItems(thread.turns);
   const interactionTurn = turns.find((t) => t.status === "inProgress");
   const running = thread.staleHistory ? undefined : interactionTurn;
-  const stopping = useTurnStopping(project, thread.id, running);
+  const stopTargetTurn = running ?? effectiveRunningTurn(project.id, thread);
+  const stopping = useTurnStopping(project, thread.id, stopTargetTurn);
   const compacting = compactingLocally || (!thread.staleHistory && turns.some(runningCompaction));
   useEffect(() => {
     releaseSettledStops(project.id, thread, project.outcomes);
@@ -209,26 +211,10 @@ export function useComposerSession({
   );
   const stop = () => {
     if (executionBlocked) return;
-    if (running) {
+    if (running || startingTurn) {
       void stopConversationTurn(action, project, thread).catch((cause: unknown) => {
         if (!wasReported(cause)) setDeliveryNotice(presentError(t, cause));
       });
-      return;
-    }
-    if (startingTurn) {
-      const pendingSend = getPendingMessage(key);
-      if (pendingSend?.cancel) {
-        pendingSend.cancel();
-        return;
-      }
-      if (pendingSend?.turnId) {
-        void stopConversationTurn(action, project, {
-          ...thread,
-          turns: [{ id: pendingSend.turnId, status: "inProgress" }],
-        }).catch((cause: unknown) => {
-          if (!wasReported(cause)) setDeliveryNotice(presentError(t, cause));
-        });
-      }
     }
   };
   const saveQueueEdit = async () => {
@@ -236,7 +222,7 @@ export function useComposerSession({
     await queueEditor.save();
   };
   const authoritativeConfig = project.configurations?.[thread.id];
-  const config = resolveComposerConfig(project.id, thread.id, authoritativeConfig, project.models);
+  const config = resolveComposerConfig(project.id, thread.id, authoritativeConfig);
   const skills = useComposerSkills({
     project,
     threadId: thread.id,

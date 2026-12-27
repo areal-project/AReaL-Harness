@@ -19,6 +19,7 @@ import { wasReported } from "../errors/reported.js";
 import { useEffect, useRef, useState } from "react";
 import { reconcileReviewSubmission } from "../reviewComments.js";
 import type { Data } from "../services.js";
+import { stopSpecificTurn } from "../conversationStop.js";
 import { recoveredComposerOutcome } from "./recoveredComposerOutcome.js";
 import type { ComposerContext } from "./types.js";
 import type { ComposerSession } from "./useComposerSession.js";
@@ -75,24 +76,21 @@ export function useComposerRecovery(
     const wasConfigure = safeReadString(`${key}:pending-configure`) === unknown;
     safeRemoveItem(`${key}:pending-configure`);
 
+    // 派发后或建会时已请求停止，仅精确中断原发送产出的 acceptedTurnId，绝不借道通用运行轮选择误停后续轮次。
+    if (
+      queued?.stopOnAcceptance &&
+      outcome.accepted === true &&
+      outcome.threadId === thread.id &&
+      outcome.operation?.method === "turn/start" &&
+      typeof outcome.turnId === "string" &&
+      outcome.turnId
+    ) {
+      void stopSpecificTurn(action, project, thread, outcome.turnId).catch(
+        session.showDeliveryNotice,
+      );
+    }
     if (queued) {
       forgetPendingDraft(key, unknown);
-      // 建会时已请求停止，只有原发送的权威回执能指定要中断的轮次。
-      if (
-        queued.stopOnAcceptance &&
-        outcome.accepted === true &&
-        outcome.threadId === thread.id &&
-        outcome.operation?.method === "turn/start" &&
-        typeof outcome.turnId === "string" &&
-        outcome.turnId
-      ) {
-        void action("stop", {
-          projectId: project.id,
-          threadId: thread.id,
-          turnId: outcome.turnId,
-          requestId: crypto.randomUUID(),
-        }).catch(session.showDeliveryNotice);
-      }
       updateDraft(
         key,
         queued.id,

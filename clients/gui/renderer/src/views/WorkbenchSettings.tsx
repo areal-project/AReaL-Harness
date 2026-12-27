@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react";
+export { BugReportDialog } from "../BugReportDialog.js";
 import { Button } from "@areal/ui-web";
 import { useChooseProject } from "../ProjectPathDialog.js";
 import { HostServiceSettings } from "../settings/HostServiceSettings.js";

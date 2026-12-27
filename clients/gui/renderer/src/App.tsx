@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useSyncExternalStore } from "re
 import { WorkSurface, WorkbenchShell } from "./app-shell/WorkbenchShell.js";
 import { BackendStatusNotice } from "./BackendStatusNotice.js";
 import { useIsQuitting } from "./QuitProgressDialog.js";
-import { BugReportDialog } from "./BugReportDialog.js";
+import { LazyBugReportDialog } from "./views/LazyWorkbenchSettings.js";
 import { hasPendingSubmission } from "./composerPending.js";
 import { sending, subscribeSending } from "./Composer.js";
 import { DiagnosticsRecallNotice } from "./DiagnosticsRecallNotice.js";
@@ -619,7 +619,7 @@ function AppContent({ services }: { services: PlatformServices }) {
           data-startup-ready={startupReady}
           data-shell-ready={shellReady}
         >
-          <BugReportDialog
+          <LazyBugReportDialog
             open={recallBugReportOpen}
             onClose={() => setRecallBugReportOpen(false)}
             services={services}

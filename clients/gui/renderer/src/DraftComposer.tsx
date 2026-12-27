@@ -72,6 +72,7 @@ import {
   stageThreadDraft,
 } from "./Composer.js";
 import { recordComposerConfigHandoff } from "./composer/handoffConfig.js";
+import { stopSpecificTurn } from "./conversationStop.js";
 import { useBrowserDraftPreparation } from "./draft-composer/useBrowserDraftPreparation.js";
 import { renderDraftComposerSurface } from "./draft-composer/DraftComposerSurface.js";
 import { useDraftEditor, type DraftEditor } from "./draft-composer/useDraftEditor.js";
@@ -1177,8 +1178,9 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       inFlightRequestId = undefined;
       creationTracker.threadId = result.threadId;
-      // 交接前写入本次已提交的配置快照，防止进入新会话后在 session.open / inspect 返回前闪现占位条或默认思考强度跳变。
+      // 交接前写入本次已提交的配置快照，防止进入新会话后在 session.open / inspect 返回前闪现占位条、丢失只读预设或默认思考强度跳变。
       recordComposerConfigHandoff(owner.id, result.threadId, {
+        fromDraft: true,
         model: creationRequest.model ?? null,
         modelName: submitted.currentModel?.displayName ?? submitted.currentModel?.modelId,
         parameters: creationRequest.parameters,
@@ -1187,6 +1189,16 @@ export function DraftComposer(props: DraftComposerProps) {
           ...(submitted.serviceTier ? { serviceTier: submitted.serviceTier } : {}),
         },
         options: creationRequest.options,
+        ...(submitted.chosenProfile
+          ? {
+              profile: {
+                id: submitted.chosenProfile.id,
+                revision: submitted.chosenProfile.revision,
+                readOnly: submitted.chosenProfile.readOnly === true,
+              },
+              ...(submitted.chosenProfile.readOnly === true ? { readOnly: true } : {}),
+            }
+          : {}),
         ...(owner.core?.features?.permissionPresets === true
           ? {
               permissions: {
@@ -1383,12 +1395,29 @@ export function DraftComposer(props: DraftComposerProps) {
           forgetPipelinedPendingDraft(key, creationTracker.firstSendRequestId);
           forgetPipelinedPendingDraft(targetKey, creationTracker.firstSendRequestId);
         }
+        const stopRequested = Boolean(
+          creationTracker.stopRequested || getPendingMessage(targetKey)?.stopRequested,
+        );
         acceptPendingMessage(targetKey, {
           commandId: sent?.commandId ?? creationTracker.firstSendRequestId,
           operationId: sent?.operationId,
           turnId: sent?.turnId,
           queueItemId: sent?.queueItemId,
         });
+        if (!sent?.queued && stopRequested && typeof sent?.turnId === "string" && sent.turnId) {
+          void stopSpecificTurn(
+            props.action,
+            owner,
+            owner.state?.threads?.[result.threadId] ?? { id: result.threadId, turns: [] },
+            sent.turnId,
+          ).catch((cause: unknown) => {
+            recordRendererError({
+              source: "session-observation",
+              scope: "draft.pipelinedFirstTurn.stop",
+              cause,
+            });
+          });
+        }
       } else {
         await sendFirstDraftTurn(props, {
           first,
@@ -1414,6 +1443,7 @@ export function DraftComposer(props: DraftComposerProps) {
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
       }
     } catch (e) {
+      const targetStopRequested = Boolean(targetKey && getPendingMessage(targetKey)?.stopRequested);
       if (targetKey) setPendingMessage(targetKey);
 
       const failure = e as RecoveryFailure;
@@ -1431,7 +1461,10 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       if (first && targetKey) {
         if (requestId) {
-          first = { ...first, stopOnAcceptance: creationTracker.stopRequested };
+          first = {
+            ...first,
+            stopOnAcceptance: Boolean(creationTracker.stopRequested || targetStopRequested),
+          };
           savePendingDraft(targetKey, requestId, first);
         } else forgetPendingDraft(targetKey);
         if (

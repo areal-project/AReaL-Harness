@@ -116,7 +116,10 @@ export function takeDraft(key: string) {
 export function updateDraft(
   key: string,
   id: string,
-  patch?: Pick<OutgoingDraft, "status" | "requestId" | "reason" | "queueItemId">,
+  patch?: Pick<
+    OutgoingDraft,
+    "status" | "requestId" | "reason" | "queueItemId" | "stopOnAcceptance"
+  >,
 ) {
   const items = read(key);
   write(
@@ -380,6 +383,56 @@ export function savePendingDraft(key: string, requestId: string, job: OutgoingDr
   if (!composerDraftStorage.setItem(storageKey, JSON.stringify(persistedDraft(requestId, job))))
     throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
   attachmentDrafts.set(storageKey, job.files);
+}
+/** 在派发后等待回执期间立即持久化 stopOnAcceptance，仅匹配当前发送身份，防止多标签共享存储串改其他发送者的记录。 */
+export function markPendingDraftStopOnAcceptance(
+  key: string,
+  commandId?: string,
+  draftId?: string,
+) {
+  const items = read(key);
+  const matchesActive = (item: OutgoingDraft) =>
+    item.status === "active" &&
+    !item.steer &&
+    !item.stopOnAcceptance &&
+    (commandId
+      ? item.requestId === commandId || (!item.requestId && draftId === item.id)
+      : Boolean(draftId && item.id === draftId));
+  if (items.some(matchesActive)) {
+    write(
+      key,
+      items.map((item) => (matchesActive(item) ? { ...item, stopOnAcceptance: true } : item)),
+    );
+  }
+  if (!commandId) return;
+  const storageKey = key + ":pending-outbox";
+  const raw = composerDraftStorage.getItem(storageKey);
+  if (raw) {
+    try {
+      const saved = JSON.parse(raw);
+      if (
+        isPersistedDraftRecord(saved) &&
+        saved.requestId === commandId &&
+        !saved.steer &&
+        !saved.stopOnAcceptance
+      ) {
+        composerDraftStorage.setItem(
+          storageKey,
+          JSON.stringify({ ...saved, stopOnAcceptance: true }),
+        );
+      }
+    } catch {
+      // 存储损坏时跳过，不影响原提交身份核对。
+    }
+  }
+  const records = listPipelinedPendingDrafts(key);
+  const target = records.find(
+    (row) => row.requestId === commandId && !row.steer && !row.stopOnAcceptance,
+  );
+  if (target) {
+    target.stopOnAcceptance = true;
+    composerDraftStorage.setItem(pipelinedStorageKey(key), JSON.stringify(records));
+  }
 }
 export function forgetPendingDraft(key: string, requestId?: string) {
   const storageKey = key + ":pending-outbox";

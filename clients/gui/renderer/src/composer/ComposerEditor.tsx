@@ -226,7 +226,7 @@ export function renderComposerEditor({
           ? () => {
               if (!executionBlocked) void queueEditor.cancel();
             }
-          : running
+          : running || session.startingTurn
             ? session.stop
             : undefined
       }

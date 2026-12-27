@@ -8,7 +8,7 @@ import {
 } from "@areal/ui-web";
 import { useReadOnly } from "../PlatformReadContext.js";
 import React, { useEffect, useMemo, useState } from "react";
-import { BugReportDialog } from "../BugReportDialog.js";
+import { LazyBugReportDialog } from "./LazyWorkbenchSettings.js";
 import type { RuntimeSnapshotHints } from "../resilience/feedbackLinks.js";
 import { Bug, Cloud, Route } from "lucide-react";
 import {
@@ -332,7 +332,7 @@ export function WorkspaceTaskActions({
   if (readOnly) return null;
   return (
     <>
-      <BugReportDialog
+      <LazyBugReportDialog
         open={bugReportOpen}
         onClose={() => setBugReportOpen(false)}
         services={services}

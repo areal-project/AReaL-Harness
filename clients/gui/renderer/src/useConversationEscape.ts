@@ -1,4 +1,9 @@
-import { stopConversationTurn, releaseSettledStops } from "./conversationStop.js";
+import {
+  effectiveRunningTurn,
+  hasStoppablePendingSend,
+  stopConversationTurn,
+  releaseSettledStops,
+} from "./conversationStop.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useEffect, type RefObject } from "react";
 import type { Action, Data } from "./services.js";
@@ -20,7 +25,7 @@ export function useConversationEscape({
   outsideFallback?: boolean;
   onError?: (message: string) => void;
 }) {
-  const running = thread?.turns?.find((turn: Data) => turn.status === "inProgress");
+  const running = effectiveRunningTurn(project?.id ?? "", thread);
   useEffect(() => {
     if (project && thread) releaseSettledStops(project.id, thread, project.outcomes);
   }, [project?.id, project?.outcomes, thread]);
@@ -62,7 +67,10 @@ export function useConversationEscape({
       )
         return;
       event.preventDefault();
-      if (running)
+      if (
+        effectiveRunningTurn(project.id, thread) ||
+        hasStoppablePendingSend(project.id, thread.id)
+      )
         void stopConversationTurn(action, project, thread).catch((cause) =>
           onError?.(currentErrorText(cause)),
         );

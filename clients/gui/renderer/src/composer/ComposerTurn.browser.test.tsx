@@ -10,14 +10,20 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
-import { getPendingMessage } from "../pendingMessage.js";
+import { getPendingMessage, setPendingMessage } from "../pendingMessage.js";
+import { markSending } from "./sending.js";
+import { sendFirstDraftTurn } from "../draft-composer/sendFirstDraftTurn.js";
+import { composerInput } from "../ComposerAttachments.js";
 import {
   enqueueDraft,
   listPipelinedPendingDrafts,
   readRetainedPipelinedDraft,
+  savePendingDraft,
   savePipelinedPendingDraft,
   readOutbox,
 } from "./outbox.js";
+import { LazyBugReportDialog } from "../views/LazyWorkbenchSettings.js";
+import type { PlatformServices } from "../services.js";
 import { acceptSnapShot, pinSnapShot } from "../snapshots/drafts.js";
 import type { ComposerProps } from "./types.js";
 import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
@@ -25,7 +31,11 @@ import { attachmentDrafts } from "../composerDraftAttachments.js";
 import { nextDraftKey } from "../draft-composer/firstTurn.js";
 import { DraftComposer } from "../DraftComposer.js";
 import { Composer } from "../Composer.js";
-import { releaseSettledStops } from "../conversationStop.js";
+import {
+  releaseSettledStops,
+  stopConversationTurn,
+  turnStoppingSnapshot,
+} from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
 import {
   PersistentChatPromptEditor,
@@ -4102,4 +4112,994 @@ test("G3, G4, G6, M8: cold/persisted thread send retains monotonic ContextMeter 
   expect.soft(distinctMeters, "G3 meter single node").toBe(1);
   expect.soft(unsupportedPermFrames, "M8 permission stays 帮我审批").toBe(0);
   expect.soft(placeholderFrames, "G4 zero placeholder").toBe(0);
+});
+
+test.each(["click", "escape"] as const)(
+  "P1-1: %s Stop between dispatch and first receipt stops that exact accepted turn, clears on rejection, and never cancels a later turn",
+  async (trigger) => {
+    const { host, action, render, input, stop } = mount();
+    render("T0", "completed", [], false, { configured: true });
+
+    // 1. 派发发送后扣住回执（实时投影仍无运行轮次），在 dispatch->receipt 窗口触发 Stop / Esc。
+    const send1 = deferredReceipt();
+    const stopCalls: Data[] = [];
+    action.mockImplementation(async (name: string, params: Data) => {
+      if (name === "send") return send1.promise;
+      if (name === "stop") {
+        stopCalls.push(params);
+        return {};
+      }
+      return {};
+    });
+
+    await userEvent.click(input());
+    await userEvent.keyboard("first message{Enter}");
+    await vi.waitFor(() => expect(action).toHaveBeenCalledWith("send", expect.anything()));
+    await vi.waitFor(() => expect(stop()).toBeTruthy());
+
+    if (trigger === "click") await userEvent.click(stop());
+    else key(input(), { key: "Escape" });
+
+    // 点击/按 Esc 后立即进入停止中反馈，且回执到达后立即中断该精确轮次 T1。
+    await vi.waitFor(() => expect(stop()?.getAttribute("aria-busy")).toBe("true"));
+    expect(stopCalls).toHaveLength(0);
+    send1.resolve({ threadId: "thread", turnId: "T1" });
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0]).toMatchObject({ threadId: "thread", turnId: "T1" });
+
+    // 2. 回执拒绝时清除待停止意图，绝不误停后续新发起的另一轮次 T2。
+    render("T1", "interrupted", [], false, { configured: true });
+    const sendReject = deferredReceipt();
+    const sendLater = deferredReceipt();
+    let nextSend = 0;
+    action.mockImplementation(async (name: string, params: Data) => {
+      if (name === "send") {
+        nextSend += 1;
+        return nextSend === 1 ? sendReject.promise : sendLater.promise;
+      }
+      if (name === "stop") {
+        stopCalls.push(params);
+        return {};
+      }
+      return {};
+    });
+    await userEvent.click(input());
+    await userEvent.keyboard("rejected message{Enter}");
+    await vi.waitFor(() => expect(nextSend).toBe(1));
+    await vi.waitFor(() => expect(stop()).toBeTruthy());
+    if (trigger === "click") await userEvent.click(stop());
+    else key(input(), { key: "Escape" });
+    await vi.waitFor(() => expect(stop()?.getAttribute("aria-busy")).toBe("true"));
+    sendReject.reject(new Error("rejected by server"));
+    await vi.waitFor(() => expect(stop()).toBeNull());
+    expect(stopCalls).toHaveLength(1);
+
+    // 发起后续新消息，未按 Stop 时绝不得触发旧意图中断 T2。
+    await userEvent.click(input());
+    await userEvent.keyboard("later clean message{Enter}");
+    await vi.waitFor(() => expect(nextSend).toBe(2));
+    sendLater.resolve({ threadId: "thread", turnId: "T2" });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(stopCalls).toHaveLength(1);
+
+    // 3. dispatch->receipt 期间请求停止后发生 UNKNOWN，经恢复对账确认已受理 T3 时须中断 T3。
+    render("T2", "completed", [], false, { configured: true });
+    const sendUnknown = deferredReceipt();
+    let unknownSendReqId = "";
+    action.mockImplementation(async (name: string, params: Data) => {
+      if (name === "send") {
+        unknownSendReqId = String(params.requestId ?? "");
+        return sendUnknown.promise;
+      }
+      if (name === "stop") {
+        stopCalls.push(params);
+        return {};
+      }
+      return {};
+    });
+    await userEvent.click(input());
+    await userEvent.keyboard("unknown message{Enter}");
+    await vi.waitFor(() => expect(unknownSendReqId).toBeTruthy());
+    await vi.waitFor(() => expect(stop()).toBeTruthy());
+    if (trigger === "click") await userEvent.click(stop());
+    else key(input(), { key: "Escape" });
+    await vi.waitFor(() => expect(stop()?.getAttribute("aria-busy")).toBe("true"));
+    sendUnknown.reject(
+      Object.assign(new Error("lost"), { submissionUnknown: true, requestId: unknownSendReqId }),
+    );
+    await vi.waitFor(() => expect(host.textContent).toContain("检查操作状态"));
+    render("T2", "completed", [], false, {
+      configured: true,
+      outcomes: {
+        [unknownSendReqId]: {
+          accepted: true,
+          threadId: "thread",
+          turnId: "T3",
+          operation: {
+            method: "turn/start",
+            requestId: unknownSendReqId,
+            target: { kind: "thread", threadId: "thread" },
+          },
+        },
+      },
+    });
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(2));
+    expect(stopCalls[1]).toMatchObject({ threadId: "thread", turnId: "T3" });
+  },
+);
+
+test.each([true, false])(
+  "P2-1: read-only profile preserves readOnly permission label across Draft->Active active-no-config handoff (presets=%s)",
+  async (permissionPresets) => {
+    const { ComposerDock } = await import("@areal/harness-ui/compositions");
+    const host = document.createElement("div");
+    host.className = "aui-root light";
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-ro-${permissionPresets}-${crypto.randomUUID()}`;
+    const threadId = `thread-ro-${permissionPresets}`;
+    const draftKey = `areal-gui:draft:${projectId}:new`;
+    localStorage.setItem(`${draftKey}:model`, "test/claude-sonnet-4-6");
+    localStorage.setItem(`${draftKey}:permission`, "autoReview");
+    onTestFinished(() => {
+      root.unmount();
+      host.remove();
+      for (const suffix of ["", ":model", ":permission", ":profile"]) {
+        localStorage.removeItem(`${draftKey}${suffix}`);
+      }
+      composerDraftStorage.removeItem(draftKey);
+    });
+
+    const createGate = deferredReceipt();
+    const action = vi.fn(async () => ({})) as unknown as Action;
+    const readAction = vi.fn(async (name: string) => {
+      if (name === "create") return createGate.promise;
+      return { data: [] };
+    }) as unknown as Action;
+
+    const readOnlyProfile = { id: "ro-audit", revision: "1", name: "Audit", readOnly: true };
+    const baseProject: Data = {
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [readOnlyProfile],
+      defaultProfile: { id: "ro-audit", revision: "1" },
+      outcomes: {},
+      modelCatalogReady: true,
+      models: [
+        { providerId: "test", modelId: "claude-sonnet-4-6", isDefault: true, available: true },
+      ],
+      core: {
+        instanceId: "inst-ro",
+        connectionGeneration: 1,
+        features: {
+          permissionPresets,
+          permissionFullAccess: false,
+          conversation: true,
+          ordinaryTurnSubmit: true,
+        },
+      },
+      state: { connected: true, threads: {}, queues: {}, interactions: {} },
+      configurations: {},
+    };
+
+    let opened = false;
+    function Harness({ isActive }: { isActive: boolean }) {
+      const bridge = usePersistentEditorBridge();
+      bridge.beginParentRender();
+      const thread: Data = {
+        id: threadId,
+        turns: [{ id: "t1", status: "inProgress", items: [] }],
+      };
+      const project: Data = {
+        ...baseProject,
+        // active-no-config 阶段尚未拿到 project.configurations[threadId]
+        configurations: {},
+        state: {
+          ...baseProject.state,
+          threads: isActive ? { [threadId]: thread } : {},
+          queues: { [threadId]: { revision: 1, items: [] } },
+        },
+      };
+      return (
+        <ApplicationIntlProvider>
+          <ComposerDock>
+            {!isActive ? (
+              <DraftComposer
+                key={project.id}
+                project={project}
+                backendReady
+                modelCatalogReady
+                action={action}
+                readAction={readAction}
+                onOpen={async () => {
+                  opened = true;
+                  flushSync(() => root.render(<Harness isActive />));
+                }}
+                onPanel={vi.fn()}
+                persistentEditor={bridge}
+              />
+            ) : (
+              <Composer
+                key={`${project.id}:${thread.id}`}
+                project={project}
+                thread={thread}
+                action={action}
+                readAction={readAction}
+                onPanel={vi.fn()}
+                onNew={vi.fn()}
+                executionBlocked={false}
+                persistentEditor={bridge}
+              />
+            )}
+            <PersistentChatPromptEditor bridge={bridge} />
+          </ComposerDock>
+        </ApplicationIntlProvider>
+      );
+    }
+
+    flushSync(() => root.render(<Harness isActive={false} />));
+    const permBtn = () =>
+      host.querySelector<HTMLButtonElement>('[data-composer-collapse-priority="0"] button')!;
+    expect(permBtn().getAttribute("aria-label")).toContain("只读");
+
+    await userEvent.click(host.querySelector<HTMLElement>('[data-testid="chat-input"]')!);
+    await userEvent.keyboard("audit this repo{Enter}");
+    await vi.waitFor(() => expect(readAction).toHaveBeenCalledWith("create", expect.anything()));
+    const createReqId = (readAction as ReturnType<typeof vi.fn>).mock.calls.find(
+      (call) => call[0] === "create",
+    )![1].requestId;
+    createGate.resolve({ requestId: createReqId, commandId: createReqId, threadId, turnId: "t1" });
+    await vi.waitFor(() => expect(opened).toBe(true));
+
+    // active-no-config 阶段必须保持“只读”，绝不误闪“帮我审批”或“不支持”。
+    expect(permBtn().getAttribute("aria-label")).toContain("只读");
+    expect(permBtn().getAttribute("aria-label")).not.toContain("帮我审批");
+    expect(permBtn().getAttribute("aria-label")).not.toContain("不支持");
+  },
+);
+
+test("P2-2: archived implicit model pinned to prior defaultModelRevision is never mislabeled as today's default before inspect returns", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+  const projectId = `proj-p22-${crypto.randomUUID()}`;
+  const threadId = `thread-p22-${crypto.randomUUID()}`;
+  const thread: Data = {
+    id: threadId,
+    turns: [{ id: "t0", status: "completed", items: [] }],
+  };
+  const project: Data = {
+    id: projectId,
+    root: "/workspace",
+    pending: [],
+    profiles: [],
+    outcomes: {},
+    models: [
+      { providerId: null, modelId: "today-default-b", displayName: "Model B", available: true },
+    ],
+    core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+    configurations: {
+      [threadId]: {
+        revision: 1,
+        model: null,
+        defaultModelRevision: "rev-A",
+        parameters: {},
+        options: { permissionPreset: "autoReview" },
+        permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+      },
+    },
+    state: {
+      connected: true,
+      threads: { [threadId]: thread },
+      queues: { [threadId]: { revision: 1, items: [] } },
+      interactions: {},
+    },
+  };
+  flushSync(() =>
+    root.render(
+      <ApplicationIntlProvider>
+        <Composer
+          project={project}
+          thread={thread}
+          action={vi.fn(async () => ({})) as unknown as Action}
+          readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+          onPanel={vi.fn()}
+          onNew={vi.fn()}
+          executionBlocked={false}
+        />
+      </ApplicationIntlProvider>,
+    ),
+  );
+  const modelTrigger = host.querySelector<HTMLButtonElement>(
+    '[data-testid="composer-model-trigger"]',
+  )!;
+  expect(modelTrigger.textContent).not.toContain("Model B");
+  expect(modelTrigger.textContent).not.toContain("today-default-b");
+  expect(modelTrigger.textContent).toContain("历史默认模型未知");
+});
+
+test("R2 P1-1: receipt-bound Stop targets exact turn A, never substitutes B, persists across reload, and honors two-step Draft -> Active handoff", async () => {
+  // (a) Direct acceptance with [A(completed), B(inProgress)] -> 0 Stop calls, never B.
+  {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r2-p1a-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1a-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveSend!: (value: Data) => void;
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        return await new Promise<Data>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[]): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes: {},
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[]) => {
+      const project = makeProject(turns);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      releaseSettledStops(projectId, { id: threadId, turns: [] }, {});
+      root.unmount();
+      host.remove();
+    });
+
+    renderView([{ id: "t0", status: "completed", items: [] }]);
+    await userEvent.click(host.querySelector(".lexical-chat-input")!);
+    await userEvent.keyboard("send A{Enter}");
+    await vi.waitFor(() => expect(resolveSend).toBeTypeOf("function"));
+
+    // 点击 Stop（派发后回执前）
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+    await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+
+    // 在 A 回执到达前，live projection 已经进入 [A(completed), B(inProgress)]
+    renderView([
+      { id: "turn-A", status: "completed", items: [] },
+      { id: "turn-B", status: "inProgress", items: [] },
+    ]);
+    resolveSend({ turnId: "turn-A", commandId: "cmd-A" });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stopCalls).toHaveLength(0);
+  }
+
+  // (b) Direct acceptance with [B(inProgress)] only (A absent) -> stops A itself, NEVER B.
+  {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r2-p1b-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1b-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveSend!: (value: Data) => void;
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        return await new Promise<Data>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[]): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes: {},
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[]) => {
+      const project = makeProject(turns);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      releaseSettledStops(
+        projectId,
+        { id: threadId, turns: [{ id: "turn-A", status: "interrupted" }] },
+        {},
+      );
+      root.unmount();
+      host.remove();
+    });
+
+    renderView([{ id: "t0", status: "completed", items: [] }]);
+    await userEvent.click(host.querySelector(".lexical-chat-input")!);
+    await userEvent.keyboard("send A absent{Enter}");
+    await vi.waitFor(() => expect(resolveSend).toBeTypeOf("function"));
+
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+    await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+
+    // live projection 仅有 B(inProgress)，A 不在列表中
+    renderView([{ id: "turn-B", status: "inProgress", items: [] }]);
+    resolveSend({ turnId: "turn-A", commandId: "cmd-A-absent" });
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-A");
+  }
+
+  // (c) Reload-while-held persists stopOnAcceptance immediately into :pending-outbox;
+  // recovered acceptance with [A(completed), B(inProgress)] -> 0 Stop calls, never B;
+  // recovered acceptance with empty turns -> stops exact A.
+  {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r2-p1c-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1c-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let sentRequestId = "";
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        sentRequestId = String(params.requestId ?? "");
+        return await new Promise<Data>(() => {});
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[], outcomes: Data = {}): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes,
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[], outcomes: Data = {}) => {
+      const project = makeProject(turns, outcomes);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      composerDraftStorage.removeItem(`${draftKey}:pending-outbox`);
+      localStorage.removeItem(`${draftKey}:pending`);
+      releaseSettledStops(
+        projectId,
+        { id: threadId, turns: [{ id: "turn-A-rec", status: "interrupted" }] },
+        {},
+      );
+      root.unmount();
+      host.remove();
+    });
+
+    renderView([{ id: "t0", status: "completed", items: [] }]);
+    await userEvent.click(host.querySelector(".lexical-chat-input")!);
+    await userEvent.keyboard("reload while held{Enter}");
+    await vi.waitFor(() => expect(sentRequestId).not.toBe(""));
+
+    // 点击 Stop 后，即使 send Promise 仍在挂起，:pending-outbox 也必须立即持久化 stopOnAcceptance: true
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+    await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+    const persistedRaw = composerDraftStorage.getItem(`${draftKey}:pending-outbox`);
+    expect(persistedRaw).toBeTruthy();
+    const persisted = JSON.parse(persistedRaw!);
+    expect(persisted.stopOnAcceptance).toBe(true);
+
+    // 模拟页面重载（清空内存态但保留持久化 :pending 与 :pending-outbox），恢复到 [A(completed), B(inProgress)] -> 0 次 Stop，不误杀 B
+    const savedPendingOutbox = persistedRaw!;
+    flushSync(() => root.render(<></>));
+    setPendingMessage(draftKey);
+    markSending(draftKey, false);
+    const recoveredOutcome = {
+      [sentRequestId]: {
+        accepted: true,
+        threadId,
+        turnId: "turn-A-rec",
+        operation: {
+          method: "turn/start",
+          requestId: sentRequestId,
+          target: { kind: "thread", threadId },
+        },
+      },
+    };
+    renderView(
+      [
+        { id: "turn-A-rec", status: "completed", items: [] },
+        { id: "turn-B-rec", status: "inProgress", items: [] },
+      ],
+      recoveredOutcome,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(stopCalls).toHaveLength(0);
+
+    // 再次恢复到空投影 []：必须精确停止 turn-A-rec
+    flushSync(() => root.render(<></>));
+    localStorage.setItem(`${draftKey}:pending`, sentRequestId);
+    composerDraftStorage.setItem(`${draftKey}:pending-outbox`, savedPendingOutbox);
+    renderView([], recoveredOutcome);
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-A-rec");
+  }
+
+  // (d) Two-step Draft -> Active first-send handoff (sendFirstDraftTurn) honors Stop/Esc.
+  {
+    const projectId = `proj-r2-p1d-${crypto.randomUUID()}`;
+    const threadId = `thread-r2-p1d-${crypto.randomUUID()}`;
+    const targetKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveSend!: (value: Data) => void;
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        return await new Promise<Data>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const owner: Data = {
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      outcomes: {},
+      core: { instanceId: "core-1", connectionGeneration: 1 },
+      state: { connected: true, threads: { [threadId]: { id: threadId, turns: [] } } },
+    };
+    setPendingMessage(targetKey, {
+      draftId: "draft-first-1",
+      text: "two-step first turn",
+      files: [],
+      previousUserIds: [],
+    });
+    onTestFinished(() => {
+      setPendingMessage(targetKey);
+      composerDraftStorage.removeItem(`${targetKey}:pending-outbox`);
+      localStorage.removeItem(`${targetKey}:pending`);
+      releaseSettledStops(
+        projectId,
+        { id: threadId, turns: [{ id: "turn-draft-1", status: "interrupted" }] },
+        {},
+      );
+    });
+
+    const firstDraft = {
+      id: "draft-first-1",
+      text: "two-step first turn",
+      files: [],
+      steer: false,
+      status: "active" as const,
+      context: { skills: [], plugins: [], references: [], comments: [] },
+    };
+    const sendPromise = sendFirstDraftTurn(
+      { action, readAction: vi.fn(async () => ({ projects: [owner] })) as unknown as Action },
+      {
+        owner,
+        first: firstDraft,
+        threadId,
+        value: "two-step first turn",
+        files: [],
+        submittedInput: composerInput("two-step first turn", []),
+        targetKey,
+        t: (id: string) => id,
+        goalMode: false,
+        onDispatch: vi.fn(),
+      },
+    );
+    await vi.waitFor(() => expect(resolveSend).toBeTypeOf("function"));
+
+    // 在两步交接等待首个 turn.start 回执期间触发 Stop/Esc（共用 stopConversationTurn）
+    await stopConversationTurn(action, owner, { id: threadId, turns: [] });
+    expect(turnStoppingSnapshot(owner, threadId)).toBe(true);
+    const saved = JSON.parse(composerDraftStorage.getItem(`${targetKey}:pending-outbox`) ?? "{}");
+    expect(saved.stopOnAcceptance).toBe(true);
+
+    resolveSend({ turnId: "turn-draft-1", commandId: "cmd-draft-1" });
+    await sendPromise;
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-draft-1");
+  }
+});
+
+test.each(["click", "escape"] as const)(
+  "R3 P1-1: unprojected recovered A without Stop never preempts %s Stop for a newer active send B",
+  async (trigger) => {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-r3-p1a-${trigger}-${crypto.randomUUID()}`;
+    const threadId = `thread-r3-p1a-${trigger}-${crypto.randomUUID()}`;
+    const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+    let resolveB!: (value: Data) => void;
+    let reqB = "";
+    const stopCalls: Data[] = [];
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        reqB = String(params.requestId ?? "");
+        return await new Promise<Data>((resolve) => {
+          resolveB = resolve;
+        });
+      }
+      if (name === "stop") stopCalls.push(params);
+      return {};
+    }) as unknown as Action;
+    const makeProject = (turns: Data[], outcomes: Data = {}): Data => ({
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes,
+      models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+      core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+      configurations: {
+        [threadId]: {
+          revision: 1,
+          model: { providerId: "test", modelId: "m1" },
+          parameters: {},
+          options: { permissionPreset: "autoReview" },
+          permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+        },
+      },
+      state: {
+        connected: true,
+        threads: { [threadId]: { id: threadId, turns } },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    });
+    const renderView = (turns: Data[], outcomes: Data = {}) => {
+      const project = makeProject(turns, outcomes);
+      const thread = project.state.threads[threadId];
+      flushSync(() =>
+        root.render(
+          <ApplicationIntlProvider>
+            <Composer
+              project={project}
+              thread={thread}
+              action={action}
+              readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </ApplicationIntlProvider>,
+        ),
+      );
+    };
+    onTestFinished(() => {
+      setPendingMessage(draftKey);
+      markSending(draftKey, false);
+      composerDraftStorage.removeItem(`${draftKey}:pending-outbox`);
+      localStorage.removeItem(`${draftKey}:pending`);
+      releaseSettledStops(
+        projectId,
+        {
+          id: threadId,
+          turns: [
+            { id: "turn-A-stale", status: "completed" },
+            { id: "turn-B-new", status: "interrupted" },
+          ],
+        },
+        {},
+      );
+      root.unmount();
+      host.remove();
+    });
+
+    // 1. 恢复一笔未请求过 Stop 的 send A（回执确认 accepted turn-A-stale），实时投影仍为空 []。
+    const reqA = `req-A-${crypto.randomUUID()}`;
+    localStorage.setItem(`${draftKey}:pending`, reqA);
+    savePendingDraft(draftKey, reqA, {
+      id: "draft-A",
+      text: "send A",
+      files: [],
+      steer: false,
+      status: "unknown",
+      requestId: reqA,
+      context: { skills: [], plugins: [], references: [], comments: [] },
+    });
+    renderView([], {
+      [reqA]: {
+        accepted: true,
+        threadId,
+        turnId: "turn-A-stale",
+        operation: {
+          method: "turn/start",
+          requestId: reqA,
+          target: { kind: "thread", threadId },
+        },
+      },
+    });
+    await vi.waitFor(() => expect(localStorage.getItem(`${draftKey}:pending`)).toBeNull());
+    expect(stopCalls).toHaveLength(0);
+
+    // 2. 仍保持实时投影为空 []，发送新消息 B 并扣住 B 的回执。
+    const inputEl = host.querySelector<HTMLElement>(".lexical-chat-input")!;
+    await userEvent.click(inputEl);
+    await userEvent.keyboard("send B{Enter}");
+    await vi.waitFor(() => expect(resolveB).toBeTypeOf("function"));
+    await vi.waitFor(() =>
+      expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+    );
+
+    // 3. 点击 Stop 或按 Esc：绝不得误停旧恢复目标 turn-A-stale，必须把停止意图记在 B 上。
+    if (trigger === "click") {
+      await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+    } else {
+      key(inputEl, { key: "Escape" });
+    }
+    await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+    expect(stopCalls).toHaveLength(0);
+    const savedB = JSON.parse(composerDraftStorage.getItem(`${draftKey}:pending-outbox`) ?? "{}");
+    expect(savedB.requestId).toBe(reqB);
+    expect(savedB.stopOnAcceptance).toBe(true);
+
+    // 4. B 回执到达后，仅中断 turn-B-new。
+    resolveB({ turnId: "turn-B-new", commandId: reqB });
+    await vi.waitFor(() => expect(stopCalls).toHaveLength(1));
+    expect(stopCalls[0].turnId).toBe("turn-B-new");
+  },
+);
+
+test("R3 P1-2: multi-tab Stop in sender A never mutates sender B's stored :pending-outbox record", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  const projectId = `proj-r3-p1b-${crypto.randomUUID()}`;
+  const threadId = `thread-r3-p1b-${crypto.randomUUID()}`;
+  const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+  let reqA = "";
+  const stopCalls: Data[] = [];
+  const action = vi.fn(async (name: string, params: Data) => {
+    if (name === "send") {
+      reqA = String(params.requestId ?? "");
+      return await new Promise<Data>(() => {});
+    }
+    if (name === "stop") stopCalls.push(params);
+    return {};
+  }) as unknown as Action;
+  const project: Data = {
+    id: projectId,
+    root: "/workspace",
+    pending: [],
+    profiles: [],
+    outcomes: {},
+    models: [{ providerId: "test", modelId: "m1", displayName: "Model 1", available: true }],
+    core: { features: { permissionPresets: true, ordinaryTurnSubmit: true } },
+    configurations: {
+      [threadId]: {
+        revision: 1,
+        model: { providerId: "test", modelId: "m1" },
+        parameters: {},
+        options: { permissionPreset: "autoReview" },
+        permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+      },
+    },
+    state: {
+      connected: true,
+      threads: {
+        [threadId]: { id: threadId, turns: [{ id: "t0", status: "completed", items: [] }] },
+      },
+      queues: { [threadId]: { revision: 1, items: [] } },
+      interactions: {},
+    },
+  };
+  onTestFinished(() => {
+    setPendingMessage(draftKey);
+    markSending(draftKey, false);
+    composerDraftStorage.removeItem(`${draftKey}:pending-outbox`);
+    localStorage.removeItem(`${draftKey}:pending`);
+    releaseSettledStops(projectId, { id: threadId, turns: [] }, {});
+    root.unmount();
+    host.remove();
+  });
+
+  flushSync(() =>
+    root.render(
+      <ApplicationIntlProvider>
+        <Composer
+          project={project}
+          thread={project.state.threads[threadId]}
+          action={action}
+          readAction={vi.fn(async () => ({ data: [] })) as unknown as Action}
+          onPanel={vi.fn()}
+          onNew={vi.fn()}
+          executionBlocked={false}
+        />
+      </ApplicationIntlProvider>,
+    ),
+  );
+
+  // Tab A 派发 send A，随后同源 Tab B 派发 send B 并接管共享存储中的 :pending-outbox。
+  await userEvent.click(host.querySelector(".lexical-chat-input")!);
+  await userEvent.keyboard("from tab A{Enter}");
+  await vi.waitFor(() => expect(reqA).not.toBe(""));
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')).toBeTruthy(),
+  );
+
+  const reqB = `req-tab-B-${crypto.randomUUID()}`;
+  savePendingDraft(draftKey, reqB, {
+    id: "draft-tab-B",
+    text: "from tab B",
+    files: [],
+    steer: false,
+    status: "active",
+    requestId: reqB,
+    context: { skills: [], plugins: [], references: [], comments: [] },
+  });
+
+  // Tab A 在未收到回执前点击 Stop：只标记 A 自己的内存态，绝不得改写共享存储里属于 Tab B 的记录！
+  await userEvent.click(host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!);
+  await vi.waitFor(() => expect(getPendingMessage(draftKey)?.stopRequested).toBe(true));
+
+  const storedAfterStop = JSON.parse(
+    composerDraftStorage.getItem(`${draftKey}:pending-outbox`) ?? "{}",
+  );
+  expect(storedAfterStop.requestId).toBe(reqB);
+  expect(storedAfterStop.stopOnAcceptance).toBeUndefined();
+  expect(stopCalls).toHaveLength(0);
+});
+
+test("R3 P2: LazyBugReportDialog defers initial mount and preserves unsaved draft across close and reopen", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const services = {
+    call: vi.fn(async () => ({ reports: [] })),
+    snapshot: vi.fn(async () => ({ projects: [] })),
+    subscribe: vi.fn(() => () => {}),
+  } as unknown as PlatformServices;
+  const renderDialog = (open: boolean) => {
+    flushSync(() =>
+      root.render(
+        <ApplicationIntlProvider>
+          <LazyBugReportDialog open={open} onClose={vi.fn()} services={services} />
+        </ApplicationIntlProvider>,
+      ),
+    );
+  };
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+
+  // 初始关闭时不挂载对话框内容（保持懒加载启动收益）。
+  renderDialog(false);
+  expect(document.querySelector("#bug-description")).toBeNull();
+
+  // 首次打开后输入未保存草稿。
+  renderDialog(true);
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLTextAreaElement>("#bug-description")).toBeTruthy(),
+  );
+  const textarea = document.querySelector<HTMLTextAreaElement>("#bug-description")!;
+  await userEvent.click(textarea);
+  await userEvent.type(textarea, "unsaved bug draft text");
+  expect(textarea.value).toBe("unsaved bug draft text");
+
+  // 关闭后再重新打开：未保存草稿必须完整保留。
+  renderDialog(false);
+  renderDialog(true);
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLTextAreaElement>("#bug-description")?.value).toBe(
+      "unsaved bug draft text",
+    ),
+  );
 });
