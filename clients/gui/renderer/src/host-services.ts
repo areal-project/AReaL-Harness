@@ -1974,9 +1974,17 @@ export function createHostReadServices(
           let thread: ReadProject["state"]["threads"][string] | undefined = (
             side ? target.project.state.watchedThreads : target.project.state.threads
           )[target.threadId];
-          // 保留中的 staleHistory / persistedHistory 正文不能提供给 send/steer 当作当前配置 revision；
+          const missingConfiguration = (candidate: typeof thread) => {
+            const cfg = candidate?.desktop?.configuration;
+            return !candidate || !object(cfg) || !Number.isSafeInteger(cfg.revision);
+          };
+          // 保留中的 staleHistory / persistedHistory 正文或尚未加载配置的占位线程不能提供给 send/steer 当作当前配置 revision；
           // 必须先重读当前执行代际的新鲜基线。
-          if (!thread || thread.staleHistory === true || thread.persistedHistory === true) {
+          if (
+            missingConfiguration(thread) ||
+            thread?.staleHistory === true ||
+            thread?.persistedHistory === true
+          ) {
             if (staged?.background) {
               // 已提交的输入固定到原执行项目。离开该会话后用独立观察读取，不能抢回当前选区。
               thread = await client.captureWatchedSession(
@@ -1999,6 +2007,7 @@ export function createHostReadServices(
                   projectId: target.project.id,
                   threadId: target.threadId,
                 });
+              frame.flush();
               const refreshed = hostTarget(params)?.project.state;
               thread = (side ? refreshed?.watchedThreads : refreshed?.threads)?.[target.threadId];
             }

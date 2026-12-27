@@ -1134,26 +1134,61 @@ export class HostClient {
     if (normalizedTarget && this.#transport) await this.#openSession(reconnect);
   }
   async #openSession(reconnect = false) {
+    const target = this.#target;
+    if (!target) return;
     const project = previous(this.#reads.shell)?.snapshot.projects.find(
-      (value) => value.projectId === this.#target?.projectId,
+      (value) => value.projectId === target.projectId,
     );
-    const autoOpen = this.#supportsAutoOpen(project, this.#target);
-    // auto 模式下连接、项目与会话唯一去重，避免连接过程中目录从 starting -> ready 换代重复发起打开。
+    const autoOpen = this.#supportsAutoOpen(project, target);
+    const persisted =
+      !isCloudProject(project, target.projectId) &&
+      !autoOpen &&
+      target.persisted === true &&
+      project?.state !== "ready" &&
+      this.#state.connection === "ready" &&
+      this.#state.identity.persistedHistory === true;
+    const liveReady =
+      !persisted && project?.state === "ready" && Boolean(project.serviceGeneration);
+    // auto 模式下连接、项目与会话唯一去重，避免连接过程中目录从 starting -> ready 换代重复发起打开；
+    // 已就绪项目的同会话实时打开与 mode: "auto" 等价，复用同一在途订阅，避免抢占并发提交前的读取。
     const key = JSON.stringify([
       this.#epoch,
-      this.#target,
-      autoOpen ? "auto" : project?.serviceGeneration,
+      target.projectId,
+      target.threadId,
+      liveReady
+        ? `live:${project.serviceGeneration}`
+        : autoOpen
+          ? "auto"
+          : persisted
+            ? "persisted"
+            : project?.serviceGeneration,
     ]);
-    if (!reconnect && this.#opening?.key === key && this.#opening.selection === this.#selection)
-      return this.#opening.promise;
-    // UI 选中与连接恢复可能同时到达；同一连接、项目代次和会话只有一个订阅负责人。
-    const promise = this.#readSession(reconnect);
-    const opening = { key, selection: this.#selection, promise };
-    this.#opening = opening;
-    try {
-      await opening.promise;
-    } finally {
-      if (this.#opening === opening) this.#opening = undefined;
+    let awaited: Promise<void>;
+    if (!reconnect && this.#opening?.key === key && this.#opening.selection === this.#selection) {
+      awaited = this.#opening.promise;
+      await awaited;
+    } else {
+      // UI 选中与连接恢复可能同时到达；同一连接、项目代次和会话只有一个订阅负责人。
+      const promise = this.#readSession(reconnect);
+      const opening = { key, selection: this.#selection, promise };
+      this.#opening = opening;
+      awaited = promise;
+      try {
+        await opening.promise;
+      } finally {
+        if (this.#opening === opening) this.#opening = undefined;
+      }
+    }
+    // 同会话在途打开若被更新的同会话打开（如 persisted -> live 或 reconnect）取代，等待后继打开结算，
+    // 防止调用方在 session 仍处于 loading 时提前返回并误判“会话配置尚未加载”。
+    while (
+      this.#opening &&
+      this.#opening.promise !== awaited &&
+      this.#target?.projectId === target.projectId &&
+      this.#target?.threadId === target.threadId
+    ) {
+      awaited = this.#opening.promise;
+      await awaited;
     }
   }
   async #readSession(reconnect = false): Promise<void> {

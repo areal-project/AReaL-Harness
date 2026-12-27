@@ -423,36 +423,42 @@ export function ComposerQueue({
               <TitleTooltip title={label}>
                 <span className="composer-queue-copy">{label}</span>
               </TitleTooltip>
-              {item.status === "unknown" && <small>{t("chat.queue.unknown")}</small>}
+              {item.status === "unknown" && (
+                <small className="composer-queue-status">{t("chat.queue.unknown")}</small>
+              )}
               {item.status === "failed" && (
                 <>
                   <TitleTooltip title={item.reason ?? t("chat.queue.failed")}>
-                    <small aria-label={item.reason}>{t("chat.queue.failed")}</small>
+                    <small className="composer-queue-status" aria-label={item.reason}>
+                      {t("chat.queue.failed")}
+                    </small>
                   </TitleTooltip>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    disabled={retryDisabled}
-                    aria-label={t("chat.queue.retryItem", { item: label })}
-                    onClick={() => retryDraft(draftKey, item.id)}
-                  >
-                    {t("errors.action.retry")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    aria-label={t("chat.queue.deleteItem", { item: label })}
-                    onClick={() => {
-                      const files = item.files.filter(isComposerFile);
-                      forgetComposerUploads(composerUploadOwner(project, thread.id), files);
-                      void consumeSnapShotFiles(files);
-                      updateDraft(draftKey, item.id);
-                    }}
-                  >
-                    {t("chat.queue.delete")}
-                  </Button>
+                  <span className="composer-queue-tail">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={retryDisabled}
+                      aria-label={t("chat.queue.retryItem", { item: label })}
+                      onClick={() => retryDraft(draftKey, item.id)}
+                    >
+                      {t("errors.action.retry")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("chat.queue.deleteItem", { item: label })}
+                      onClick={() => {
+                        const files = item.files.filter(isComposerFile);
+                        forgetComposerUploads(composerUploadOwner(project, thread.id), files);
+                        void consumeSnapShotFiles(files);
+                        updateDraft(draftKey, item.id);
+                      }}
+                    >
+                      {t("chat.queue.delete")}
+                    </Button>
+                  </span>
                 </>
               )}
             </div>

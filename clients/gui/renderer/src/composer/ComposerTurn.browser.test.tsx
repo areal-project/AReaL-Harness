@@ -3073,3 +3073,118 @@ test("retain preserves unsent attachment follow-up when creation is unknown", as
   ]);
   expect(action).not.toHaveBeenCalledWith("send", expect.anything());
 });
+
+test("persistent editor queue capsule shares a flush seamless shell with composer surface at wide and narrow viewports", async () => {
+  const { ComposerDock } = await import("@areal/harness-ui/compositions");
+  const { enqueueDraft, updateDraft } = await import("./outbox.js");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const projectId = `proj-capsule-${crypto.randomUUID()}`;
+  const threadId = `thread-capsule-${crypto.randomUUID()}`;
+  const draftKey = `areal-gui:draft:${projectId}:${threadId}`;
+  onTestFinished(() => {
+    for (const item of readOutbox(draftKey)) updateDraft(draftKey, item.id);
+    root.unmount();
+    host.remove();
+  });
+  const emptyContext = { skills: [], plugins: [], references: [], comments: [] };
+  enqueueDraft(draftKey, {
+    id: "failed-2",
+    text: "2",
+    files: [],
+    steer: false,
+    status: "failed",
+    reason: "消息未发出",
+    context: emptyContext,
+  });
+  enqueueDraft(draftKey, {
+    id: "waiting-3",
+    text: "3",
+    files: [],
+    steer: false,
+    status: "waiting",
+    context: emptyContext,
+  });
+  enqueueDraft(draftKey, {
+    id: "waiting-4",
+    text: "这是一个用于验证窄视口截断行为的较长排队消息内容",
+    files: [],
+    steer: false,
+    status: "waiting",
+    context: emptyContext,
+  });
+  const thread = {
+    id: threadId,
+    turns: [{ id: "t1", status: "inProgress", items: [] }],
+  };
+  const project = {
+    id: projectId,
+    name: "arca-kit",
+    root: "/tmp/arca-kit",
+    state: {
+      connected: true,
+      threads: { [threadId]: thread },
+      queues: { [threadId]: { revision: 1, items: [] } },
+      interactions: {},
+    },
+    configurations: { [threadId]: { revision: 1, options: { permissionPreset: "autoReview" } } },
+    pending: [],
+    outcomes: {},
+    models: [{ providerId: "p", modelId: "gpt-6.1-terra", isDefault: true }],
+    core: { features: { conversation: true, ordinaryTurnSubmit: true } },
+  };
+  function PersistentCapsuleHarness() {
+    const bridge = usePersistentEditorBridge();
+    bridge.beginParentRender();
+    return (
+      <ApplicationIntlProvider>
+        <ComposerDock>
+          <Composer
+            key={`${projectId}:${threadId}`}
+            project={project}
+            thread={thread}
+            action={vi.fn(async () => ({})) as unknown as Action}
+            readAction={vi.fn(async () => ({})) as unknown as Action}
+            onPanel={vi.fn()}
+            onNew={vi.fn()}
+            executionBlocked={false}
+            persistentEditor={bridge}
+          />
+          <PersistentChatPromptEditor bridge={bridge} />
+        </ComposerDock>
+      </ApplicationIntlProvider>
+    );
+  }
+  for (const width of [768, 360]) {
+    host.style.width = `${width}px`;
+    flushSync(() => root.render(<PersistentCapsuleHarness />));
+    const queue = host.querySelector<HTMLElement>(".composer-queue")!;
+    const surface = host.querySelector<HTMLElement>(".composer-surface")!;
+    expect(queue).toBeTruthy();
+    expect(surface).toBeTruthy();
+    const queueRect = queue.getBoundingClientRect();
+    const surfaceRect = surface.getBoundingClientRect();
+    // 队列托盘与主输入框之间零垂直缝隙、同宽左对齐，且接合边无双圆角割裂。
+    expect(Math.abs(surfaceRect.top - queueRect.bottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(surfaceRect.width - queueRect.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(surfaceRect.left - queueRect.left)).toBeLessThanOrEqual(1);
+    const surfaceStyle = getComputedStyle(surface);
+    const queueStyle = getComputedStyle(queue);
+    expect(surfaceStyle.borderTopLeftRadius).toBe("0px");
+    expect(surfaceStyle.borderTopRightRadius).toBe("0px");
+    expect(queueStyle.borderBottomLeftRadius).toBe("0px");
+    expect(queueStyle.borderBottomRightRadius).toBe("0px");
+    expect(queueStyle.borderBottomWidth).toBe("0px");
+    expect(queue.scrollWidth).toBeLessThanOrEqual(queue.clientWidth + 1);
+    expect(surface.scrollWidth).toBeLessThanOrEqual(surface.clientWidth + 1);
+    // 聚焦输入框时，队列外框边框颜色与输入框保持联动一致。
+    const inputEl = host.querySelector<HTMLElement>(".lexical-chat-input")!;
+    await userEvent.click(inputEl);
+    await vi.waitFor(() =>
+      expect(getComputedStyle(queue).borderTopColor).toBe(
+        getComputedStyle(surface).borderLeftColor,
+      ),
+    );
+  }
+});
