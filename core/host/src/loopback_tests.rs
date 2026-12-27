@@ -1,6 +1,8 @@
 use super::*;
 #[path = "alias_isolation_tests.rs"]
 mod alias_isolation_tests;
+#[path = "domain_isolation_tests.rs"]
+mod domain_isolation_tests;
 #[path = "scoped_surface_tests.rs"]
 mod scoped_surface_tests;
 #[path = "stop_relaunch_tests.rs"]
@@ -2951,7 +2953,11 @@ async fn serve_browser_core(stream: TcpStream, tools: bool, workspace: PathBuf) 
             "initialize" => json!({}),
             "areal/capabilities" if !tools => json!({"features":{"conversationObservation":true}}),
             "areal/capabilities" => {
-                json!({"methodSemantics":{"areal/turn/submit":{"effect":"mutation"}},"features":{"conversationObservation":true,"browserToolAttachment":true},"browserToolBundles":[{"bundleId":"areal.browser.v1"}]})
+                json!({"methods":["areal/turn/start","areal/side/start","areal/side/create","areal/side/close","areal/request/read"],
+                    "methodSemantics":{"areal/turn/submit":{"effect":"mutation"},"areal/side/start":{"effect":"mutation","receipt":"request"},"areal/side/create":{"effect":"mutation","receipt":"thread"},"areal/side/close":{"effect":"mutation","receipt":"thread"}},
+                    "features":{"conversationObservation":true,"browserToolAttachment":true,"atomicObserveOwnership":true,"turnStartAdmissionGuard":true,"sideExecutableV2":true,
+                        "threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"core"}}},
+                    "browserToolBundles":[{"bundleId":"areal.browser.v1"}]})
             }
             "areal/thread/start" if tools => {
                 assert_eq!(req["params"]["dynamicTools"][0]["name"], "browser_v1");
@@ -2967,12 +2973,24 @@ async fn serve_browser_core(stream: TcpStream, tools: bool, workspace: PathBuf) 
                 }
                 json!({"thread":{"id":"thread"}})
             }
+            "areal/thread/observe" if tools => {
+                json!({"thread":{"id":req["params"]["threadId"],"turns":[],"status":{"type":"idle"},"desktop":{"configuration":{"revision":4}}},"ownership":{"kind":"ordinary"}})
+            }
             "areal/thread/observe" => {
                 json!({"thread":{"id":req["params"]["threadId"],"turns":[]}})
             }
             "areal/task/list" if tools => json!({"data":[],"nextCursor":null}),
             "thread/read" if tools => {
                 json!({"thread":{"id":req["params"]["threadId"],"sessionId":"session","cwd":workspace}})
+            }
+            "areal/task/host/ready" if tools => json!({}),
+            "areal/subscription/remove" if tools => json!({"subscriptionCount":0}),
+            "areal/side/create" if tools => json!({"thread":{"id":"side-exec"}}),
+            "areal/side/close" if tools => {
+                json!({"requestId":req["params"]["requestId"],"threadId":req["params"]["threadId"],"accepted":true,"cleanupConfirmed":true})
+            }
+            "areal/side/start" if tools => {
+                json!({"thread":{"id":"side"},"turn":{"id":"side-turn"}})
             }
             "areal/turn/start" | "areal/turn/submit" if tools => {
                 if req["params"]["requestId"] == "reject" {

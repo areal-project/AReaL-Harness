@@ -99,7 +99,7 @@ impl Host {
         if matches!(m, "list" | "subscribe" | "read") {
             self.schedules.audit.notify_one();
         }
-        let mut store = self.schedules.store.borrow_mut();
+        let mut store = self.schedules.store()?.borrow_mut();
         match m {
             "list" | "subscribe" => {
                 let tasks = self.schedule_rows(&store.db, None)?;
@@ -311,7 +311,7 @@ impl Host {
         let Some(list) = streams.get_mut(connection) else {
             return Ok(vec![]);
         };
-        let revision = self.schedules.store.borrow().demand()?.0;
+        let revision = self.schedules.store()?.borrow().demand()?.0;
         let mut out = vec![];
         for s in list {
             if revision != s.revision {
@@ -332,11 +332,15 @@ impl Host {
     ) -> Result<Value> {
         self.admission()?;
         let source = field(request, "source")?;
-        let binding =
-            self.schedule_binding(&self.schedules.store.borrow().db, project, "", Some(source))?;
+        let binding = self.schedule_binding(
+            &self.schedules.store()?.borrow().db,
+            project,
+            "",
+            Some(source),
+        )?;
         let p = &request["params"];
         let op = field(request, "operation")?;
-        let store = self.schedules.store.borrow();
+        let store = self.schedules.store()?.borrow();
         let allowed = |id: &str| -> Result<bool> {
             Ok(store.db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE task_id=? AND logical_project_id=? AND source_thread_id=? AND execution_registration_id=? AND owner_principal='desktop-owner')",[id,project,source,binding.as_str()],|r|r.get(0))?)
         };
@@ -419,7 +423,10 @@ impl Host {
             choice.as_ref(),
         )?;
         let mut task = self
-            .schedule_rows(&self.schedules.store.borrow().db, result["taskId"].as_str())?
+            .schedule_rows(
+                &self.schedules.store()?.borrow().db,
+                result["taskId"].as_str(),
+            )?
             .pop()
             .unwrap_or(previous);
         if task.is_object() {

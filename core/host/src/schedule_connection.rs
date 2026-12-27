@@ -2182,7 +2182,11 @@ async fn project_inner(
             "GUI schedule preparation inputs are missing"
         )
     );
-    let mut refresh: Option<Refresh> = storage::read_optional(&refresh_path(&host, id))?;
+    let mut refresh: Option<Refresh> = if preparation {
+        storage::read_optional(&refresh_path(&host, id))?
+    } else {
+        None
+    };
     loop {
         if preparation && let Some(refresh) = &mut refresh {
             restart(&host, id, refresh).await?;

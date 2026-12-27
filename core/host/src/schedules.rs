@@ -8,6 +8,8 @@ use uuid::Uuid;
 mod cutover;
 #[path = "schedule_runtime.rs"]
 mod runtime;
+#[cfg(test)]
+pub(super) use runtime::cycle;
 pub(super) use runtime::run;
 #[path = "schedule_rpc.rs"]
 mod rpc;
@@ -47,7 +49,7 @@ struct State {
 }
 pub(super) struct Schedules {
     pub recovered_at: Cell<i64>,
-    pub(super) store: RefCell<ScheduleStore>,
+    store: Option<RefCell<ScheduleStore>>,
     pub(super) streams: RefCell<BTreeMap<String, Vec<Stream>>>,
     engines: RefCell<BTreeMap<String, runtime::InternalGlobal>>,
     state: RefCell<State>,
@@ -97,9 +99,30 @@ impl Schedules {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn load(home: &Path) -> Result<Self> {
+        Self::load_store(home, true)
+    }
+    pub(super) fn after_cutover(home: &Path) -> Result<Self> {
+        let result = Self::load_store(home, false);
+        // 写连接打开期间若丢失了迁移身份，禁止发布本代 Host。
+        crate::workbench_cutover::startup(home)?;
+        Ok(result.unwrap_or_else(|_| {
+            crate::fault_events::record_and_log(
+                "scheduleHostUnavailable",
+                "host.startup",
+                "scheduleStore",
+                "schedules.db",
+                false,
+            );
+            Self::new(None, State::default())
+        }))
+    }
+    fn load_store(home: &Path, create: bool) -> Result<Self> {
         let path = home.join("host/scheduling.json");
-        let store = ScheduleStore::open(&home.join("host"), Uuid::new_v4().to_string())?;
+        let store =
+            ScheduleStore::open_mode(&home.join("host"), Uuid::new_v4().to_string(), create)?;
+        store.demand()?;
         let saved: Option<String> = store
             .db
             .query_row("SELECT value FROM meta WHERE key='controls'", [], |r| {
@@ -108,12 +131,20 @@ impl Schedules {
             .optional()?;
         let state = match &saved {
             Some(v) => serde_json::from_str(v)?,
-            None => storage::read_optional(&path)?.unwrap_or_default(),
+            None if create => storage::read_optional(&path)?.unwrap_or_default(),
+            None => anyhow::bail!("missing schedule controls"),
         };
-        let value = Self {
+        let value = Self::new(Some(store), state);
+        if saved.is_none() {
+            value.update(|_| {})?;
+        }
+        Ok(value)
+    }
+    fn new(store: Option<ScheduleStore>, state: State) -> Self {
+        Self {
             recovered_at: Cell::new(0),
             state: RefCell::new(state),
-            store: RefCell::new(store),
+            store: store.map(RefCell::new),
             streams: Default::default(),
             engines: Default::default(),
             wake: Notify::new(),
@@ -126,16 +157,17 @@ impl Schedules {
             task_views: RefCell::default(),
             task_views_gate: tokio::sync::Mutex::new(()),
             task_rows: RefCell::default(),
-        };
-        if saved.is_none() {
-            value.update(|_| {})?;
         }
-        Ok(value)
+    }
+    pub(super) fn store(&self) -> Result<&RefCell<ScheduleStore>> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| error("scheduleHostUnavailable", "schedule store unavailable"))
     }
     fn update(&self, change: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state.borrow().clone();
         change(&mut state);
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store()?.borrow_mut();
         let tx = store.db.transaction()?;
         tx.execute("INSERT INTO meta VALUES('controls',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&state)?])?;
         for (id, p) in &state.projects {
@@ -150,6 +182,9 @@ impl Schedules {
         Ok(())
     }
     pub fn suppressed(&self, id: &str) -> bool {
+        if self.store.is_none() {
+            return true;
+        }
         self.state
             .borrow()
             .projects
@@ -157,6 +192,9 @@ impl Schedules {
             .is_some_and(|p| p.suppressed == Some(true))
     }
     pub fn import_blocked(&self, id: &str) -> bool {
+        self.store.is_none() || self.known_import_blocked(id)
+    }
+    pub(super) fn known_import_blocked(&self, id: &str) -> bool {
         self.state
             .borrow()
             .projects
@@ -171,6 +209,9 @@ impl Schedules {
             .and_then(|p| p.preparation_error.clone())
     }
     pub fn error(&self, id: &str) -> Option<String> {
+        if self.store.is_none() {
+            return Some("scheduleHostUnavailable".into());
+        }
         self.state.borrow().projects.get(id).and_then(|p| {
             if p.suppressed == Some(true) {
                 return None;
@@ -235,11 +276,13 @@ impl Schedules {
         Ok(())
     }
     pub(super) fn has_request(&self, project: &str) -> bool {
-        self.state
-            .borrow()
-            .projects
-            .get(project)
-            .is_some_and(|p| p.request_id.is_some())
+        self.store.is_none()
+            || self
+                .state
+                .borrow()
+                .projects
+                .get(project)
+                .is_some_and(|p| p.request_id.is_some())
     }
     pub(super) fn pending_request(&self, project: &str, id: &str) -> bool {
         self.state
@@ -302,11 +345,14 @@ impl Schedules {
             project.preparation_error = code;
         })
     }
+    pub(super) fn demand(&self) -> Result<(i64, bool)> {
+        self.store()?.borrow().demand()
+    }
     pub(super) fn has_unsettled_work(&self) -> bool {
-        self.store.borrow().demand().map_or(true, |v| v.1)
+        self.demand().map_or(true, |v| v.1)
     }
     pub(super) fn project_demand(&self, id: &str, active_only: bool) -> Result<bool> {
-        Ok(self.store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks t JOIN active_runs USING(task_id) WHERE logical_project_id=?1) OR (?2=0 AND EXISTS(SELECT 1 FROM eligible_tasks WHERE logical_project_id=?1 AND paused=0 AND next_run_at_s IS NOT NULL))",params![id,active_only],|r|r.get(0))?)
+        Ok(self.store()?.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks t JOIN active_runs USING(task_id) WHERE logical_project_id=?1) OR (?2=0 AND EXISTS(SELECT 1 FROM eligible_tasks WHERE logical_project_id=?1 AND paused=0 AND next_run_at_s IS NOT NULL))",params![id,active_only],|r|r.get(0))?)
     }
 }
 async fn activate(host: &Host, id: &str) -> Result<()> {
@@ -406,6 +452,18 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
 pub(super) mod tests {
     use super::*;
     use crate::ProjectSource;
+
+    #[test]
+    fn unavailable_schedules_block_retirement_and_cold_import() {
+        let schedules = Schedules::new(None, State::default());
+        assert_eq!(
+            (
+                schedules.has_request("project"),
+                schedules.import_blocked("project")
+            ),
+            (true, true)
+        );
+    }
 
     #[test]
     fn offline_schedule_check_never_recreates_or_downgrades_the_store() -> Result<()> {

@@ -438,6 +438,12 @@ impl Host {
                 })
             });
         let mut domains = self.stop_admission.degraded.borrow().clone();
+        if self.schedules.store().is_err() {
+            domains.push("schedules".into());
+        }
+        if self.bots.unavailable() {
+            domains.push("bots".into());
+        }
         let checked = self.inventory();
         if checked.is_err() {
             domains.push("inventoryUnverifiable".into());
@@ -650,19 +656,18 @@ mod recovery_tests {
         let home = &storage::prepare_host_home(tmp.path())?;
         let lock = storage::open_private(&home.join("host.lock"), true)?;
         lock.try_lock_exclusive()?;
-        crate::workbench_cutover::activate(home, &lock)?;
+        crate::workbench_cutover::activate(home, &lock, false)?;
         inventory::initialize(home, &[])?;
         fs::write(home.join("host/schedules.db"), b"corrupt")?;
         check_home(home, &lock)?;
-        crate::workbench_cutover::activate(home, &lock)?;
+        crate::workbench_cutover::activate(home, &lock, true)?;
         let store = schedules::Schedules::load(home)?;
         assert_eq!(
-            store
-                .store
-                .borrow()
-                .db
-                .query_row("SELECT count(*) FROM scheduled_tasks", [], |r| r
-                    .get::<_, i64>(0))?,
+            store.store()?.borrow().db.query_row(
+                "SELECT count(*) FROM scheduled_tasks",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
             0
         );
         let backup = fs::read_dir(home.join("recovery"))?.next().unwrap()?.path();

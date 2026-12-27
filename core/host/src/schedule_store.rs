@@ -196,11 +196,15 @@ impl ScheduleStore {
     }
 
     pub fn open(host_dir: &Path, generation: String) -> Result<Self> {
+        Self::open_mode(host_dir, generation, true)
+    }
+    pub(crate) fn open_mode(host_dir: &Path, generation: String, create: bool) -> Result<Self> {
         static INIT: Mutex<()> = Mutex::new(());
         Self::open_until(
             host_dir,
             generation,
             &INIT,
+            create,
             std::time::Instant::now() + std::time::Duration::from_millis(2400),
         )
     }
@@ -209,6 +213,7 @@ impl ScheduleStore {
         host_dir: &Path,
         generation: String,
         mutex: &Mutex<()>,
+        create: bool,
         deadline: std::time::Instant,
     ) -> Result<Self> {
         let remaining = || {
@@ -259,7 +264,7 @@ impl ScheduleStore {
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(create)
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW)
             .mode(0o600)
@@ -280,7 +285,7 @@ impl ScheduleStore {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if app == 0 && version == 0 {
+        if create && app == 0 && version == 0 {
             ensure!(
                 tx.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
                     .get::<_, i64>(0))?

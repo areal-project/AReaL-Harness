@@ -243,7 +243,11 @@ fn repair_files(
             )?;
         }
         crate::workbench_cutover::record_repaired_schedule(home, &mut new.db)?;
-        if automatic {
+        // 手工重置同样丢失了运行水位，但不应显示自动恢复通知。
+        if !automatic {
+            new.db
+                .execute("INSERT INTO meta VALUES('schedulesReset','1')", [])?;
+        } else {
             let metadata = json!({"backupPath":backup,"recoveredAt":chrono::Utc::now().timestamp_millis().max(0) as u64});
             new.db.execute(
                 "INSERT INTO meta VALUES('schedulesRecovery',?)",

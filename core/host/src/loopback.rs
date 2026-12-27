@@ -2193,6 +2193,7 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
                     "CAPABILITY_UNAVAILABLE"
                         | "COMMAND_FAILED"
                         | "scheduleWorkspaceRequired"
+                        | "botsUnavailable"
                         | "stopInProgress"
                 ))
         );

@@ -250,7 +250,8 @@ async fn observe_recovery(fixture: Boundary, delay: Duration, after: AfterTimeou
         &fixture
             .host
             .schedules
-            .store
+            .store()
+            .unwrap()
             .borrow()
             .db
             .query_row("SELECT value FROM meta WHERE key='controls'", [], |r| {

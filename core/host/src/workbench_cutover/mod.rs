@@ -303,7 +303,8 @@ pub fn profile_roots(home: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     Ok(roots)
 }
 
-pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<bool> {
+// Host 发布路径必须核对原库，只有独立离线修复才能用备份和新库替换损坏的原件。
+pub(crate) fn activate(home: &Path, lock: &std::fs::File, allow_repair: bool) -> Result<bool> {
     let mut healed_schedules = false;
     if !home.join(DONE).try_exists()? {
         // 单测共享进程环境。只使用夹具登记的来源，显式盘点仍可调用 profile_roots。
@@ -316,7 +317,7 @@ pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<bool> {
             && let Err(error) =
                 crate::schedule_store::ScheduleStore::check_before_cutover(&home.join("host"))
         {
-            if !crate::schedule_store::ScheduleStore::corrupt(&error) {
+            if !allow_repair || !crate::schedule_store::ScheduleStore::corrupt(&error) {
                 return Err(error);
             }
             if manifest::tracked(home)? {
@@ -329,7 +330,7 @@ pub(crate) fn activate(home: &Path, lock: &std::fs::File) -> Result<bool> {
         execute(home, &roots, None, disk::Locks::startup(home, lock)?)?;
     }
     if let Err(error) = startup(home) {
-        if !crate::schedule_store::ScheduleStore::corrupt(&error) {
+        if !allow_repair || !crate::schedule_store::ScheduleStore::corrupt(&error) {
             return Err(error);
         }
         crate::server::lifecycle_v2::offline::recover_schedules(home, lock)?;

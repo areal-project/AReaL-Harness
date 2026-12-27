@@ -23,7 +23,9 @@ async fn native_v2_host_process() {
         bin_dir: root,
     })
     .await;
-    if std::env::var_os("AREAL_TEST_EXPECT_CIRCUIT_OPEN").is_some() {
+    if std::env::var_os("AREAL_TEST_BAD_SCHEDULE").is_some() {
+        assert!(result.is_err_and(|e| e.to_string() == "invalid schedule database header"));
+    } else if std::env::var_os("AREAL_TEST_EXPECT_CIRCUIT_OPEN").is_some() {
         assert!(
             result
                 .is_err_and(|error| format!("{error:#}").contains("automatic repair circuit open"))
@@ -479,9 +481,23 @@ async fn recovered_desktop_serves_projects_and_schedule_backup() {
         .env("AREAL_HARNESS_SERVICE_HOME", root.join("service"))
         .env("AREAL_GUI_USER_DATA", root.join("gui"))
         .kill_on_drop(true);
+    let mut repair = Value::Null;
     for attempt in 0..2 {
         if attempt == 1 {
-            std::fs::write(home.join("host/schedules.db"), b"broken database").unwrap();
+            let db = home.join("host/schedules.db");
+            std::fs::write(&db, b"broken database").unwrap();
+            let mut probe = host_command(&root);
+            probe.env("AREAL_TEST_BAD_SCHEDULE", "1");
+            let refused = tokio::time::timeout(Duration::from_secs(15), probe.status())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(refused.success());
+            assert!(!home.join("host/auth-binding.json").exists());
+            assert_eq!(std::fs::read(&db).unwrap(), b"broken database");
+            let status = areal_host::offline_status(&home, None).unwrap();
+            let sha = status["scopes"]["db"]["sha256"].as_str().unwrap();
+            repair = areal_host::repair(&home, "db", sha, true).unwrap();
             std::fs::write(home.join("host/inventory-manifest.json"), b"{").unwrap();
         }
         let mut child = launch.spawn().unwrap();
@@ -500,11 +516,11 @@ async fn recovered_desktop_serves_projects_and_schedule_backup() {
         if attempt == 1 {
             let mut socket = connect(&client).await;
             let reply = call(&mut socket, "schedules.list", json!({})).await;
-            let notice = &reply["schedulesRecovery"];
-            let backup = PathBuf::from(notice["backupPath"].as_str().unwrap());
-            assert!(notice["recoveredAt"].is_u64());
+            assert_eq!(repair["schedulesReset"], true);
+            let backup = PathBuf::from(repair["backup"].as_str().unwrap());
+            assert!(reply["schedulesRecovery"].is_null());
             let strikes: Value = storage::read(&home.join("host/auto-heal-state.json")).unwrap();
-            assert_eq!(strikes["schedules"], 1);
+            assert_eq!(strikes["schedules"], 0);
             assert_eq!(strikes["inventory"], 1);
             let params = json!({"expectedGeneration":client.identity().generation});
             call(&mut socket, "host.shellSettings.read", params.clone()).await;

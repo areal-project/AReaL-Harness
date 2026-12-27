@@ -40,7 +40,7 @@ impl Host {
         }
         let pin = serde_json::to_string(&pins)?;
         let key = format!("sandbox:{task}");
-        let store = self.schedules.store.borrow();
+        let store = self.schedules.store()?.borrow();
         let old = store
             .db
             .query_row("SELECT value FROM meta WHERE key=?", [&key], |r| {
@@ -103,7 +103,7 @@ impl Host {
 impl Host {
     // 注册身份只在内存中比较。原所有者保留查看和停止权，漂移的新注册不能取得执行或历史权限。
     pub(super) fn refresh_schedule_registrations(&self) -> Result<()> {
-        let mut store = self.schedules.store.borrow_mut();
+        let mut store = self.schedules.store()?.borrow_mut();
         let bindings=store.db.prepare("SELECT DISTINCT logical_project_id,execution_registration_id FROM scheduled_tasks WHERE deleted_at_ms IS NULL AND logical_project_id IS NOT NULL AND health_state NOT IN ('orphan','unknown_quarantined')")?.query_map([],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for (project, binding) in bindings {
             let current = self
@@ -124,7 +124,10 @@ impl Host {
     }
 
     pub(in crate::server) fn global_schedule_busy(&self) -> Result<bool> {
-        Ok(!self.schedules.engines.borrow().is_empty() || self.schedules.store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE scope_kind='global_internal')",[],|r|r.get::<_,bool>(0))?)
+        let Some(store) = &self.schedules.store else {
+            return Ok(true);
+        };
+        Ok(!self.schedules.engines.borrow().is_empty() || store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE scope_kind='global_internal')",[],|r|r.get::<_,bool>(0))?)
     }
 
     pub(in crate::server) async fn drain_global_engines(&self) {
@@ -136,7 +139,7 @@ impl Host {
     }
 
     fn mark_unavailable(&self, task: &str, reason: &str) -> Result<()> {
-        let mut store = self.schedules.store.borrow_mut();
+        let mut store = self.schedules.store()?.borrow_mut();
         let tx = store.db.transaction()?;
         let state = if matches!(reason, "workspaceUnavailable" | "probeTimeout") {
             "degraded"
@@ -153,7 +156,7 @@ impl Host {
     }
 
     async fn check_bound_threads(&self) -> Result<()> {
-        let tasks=self.schedules.store.borrow().db.prepare("SELECT task_id,logical_project_id,execution_registration_id,bound_thread_id FROM scheduled_tasks WHERE bound_thread_id IS NOT NULL AND logical_project_id IS NOT NULL AND deleted_at_ms IS NULL AND health_state NOT IN ('unknown_quarantined','orphan')")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let tasks=self.schedules.store()?.borrow().db.prepare("SELECT task_id,logical_project_id,execution_registration_id,bound_thread_id FROM scheduled_tasks WHERE bound_thread_id IS NOT NULL AND logical_project_id IS NOT NULL AND deleted_at_ms IS NULL AND health_state NOT IN ('unknown_quarantined','orphan')")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for (task, project, binding, thread) in tasks {
             let r = self
                 .slots
@@ -162,7 +165,7 @@ impl Host {
                 .map(|s| s.registration.clone());
             let same = r
                 .as_ref()
-                .map(|reg| cutover::execution(&self.schedules.store.borrow().db, reg))
+                .map(|reg| cutover::execution(&self.schedules.store()?.borrow().db, reg))
                 .transpose()?
                 .as_ref()
                 == Some(&binding);
@@ -233,9 +236,9 @@ async fn watch_bindings(host: &Host) {
     }
 }
 
-fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
+pub(in crate::server) fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
     host.refresh_schedule_registrations()?;
-    let mut store = host.schedules.store.borrow_mut();
+    let mut store = host.schedules.store()?.borrow_mut();
     let ms = now();
     let due=store.db.prepare("SELECT task_id FROM eligible_tasks WHERE paused=0 AND next_run_at_s<=? ORDER BY next_run_at_s LIMIT 64")?.query_map([ms/1000],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in due {
@@ -267,6 +270,9 @@ fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
 }
 
 pub(in crate::server) async fn run(host: Rc<Host>) {
+    if host.schedules.store.is_none() {
+        std::future::pending::<()>().await;
+    }
     tokio::join!(clock(host.clone()), watch_bindings(&host));
 }
 async fn clock(host: Rc<Host>) {
@@ -276,7 +282,7 @@ async fn clock(host: Rc<Host>) {
     loop {
         let mut delay = None;
         if host.admission().is_ok() {
-            let before = host.schedules.store.borrow().demand().ok();
+            let before = host.schedules.demand().ok();
             let pending: Vec<_> = host
                 .schedules
                 .state
@@ -318,11 +324,11 @@ async fn clock(host: Rc<Host>) {
                             let owner = host.clone();
                             last_poll.insert(run.clone(), now());
                             pending_ticks.push(async move {
-                                let before = owner.schedules.store.borrow().demand().ok();
+                                let before = owner.schedules.demand().ok();
                                 if tick(&owner, &run).await.is_err() && owner.admission().is_ok() {
                                     eprintln!("schedule reconciliation pending");
                                 }
-                                if before != owner.schedules.store.borrow().demand().ok() {
+                                if before != owner.schedules.demand().ok() {
                                     owner.changed();
                                 }
                                 run
@@ -343,7 +349,7 @@ async fn clock(host: Rc<Host>) {
                     eprintln!("schedule clock unavailable");
                 }
             }
-            if before != host.schedules.store.borrow().demand().ok() {
+            if before != host.schedules.demand().ok() {
                 host.changed();
             }
         }
@@ -394,7 +400,7 @@ fn held_retry_at(ms: i64, deadline: i64) -> i64 {
     (ms + (5000 + elapsed).min(60_000)).min(deadline)
 }
 async fn tick(host: &Host, run: &str) -> Result<()> {
-    let store = &host.schedules.store;
+    let store = host.schedules.store()?;
     if host.admission().is_err() {
         return Ok(());
     }
@@ -837,7 +843,7 @@ mod tests {
         };
         assert!(
             host.schedules
-                .store
+                .store()?
                 .borrow_mut()
                 .write(
                     &scope,
@@ -870,7 +876,7 @@ mod tests {
         let run = result["runId"].as_str().unwrap();
         let attempt = host
             .schedules
-            .store
+            .store()?
             .borrow_mut()
             .dispatch(run, now())?
             .unwrap();
@@ -878,7 +884,7 @@ mod tests {
         assert_eq!(frozen["policy"], "read_only");
         call("stop", 3, Some(run))?;
         assert!(host.schedules.has_unsettled_work());
-        let mut store = host.schedules.store.borrow_mut();
+        let mut store = host.schedules.store()?.borrow_mut();
         assert!(
             store
                 .db

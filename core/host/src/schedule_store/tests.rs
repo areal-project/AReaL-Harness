@@ -832,6 +832,7 @@ fn initialization_mutex_and_file_share_a_monotonic_deadline() -> Result<()> {
             root.path(),
             "new".into(),
             &mutex,
+            true,
             start + Duration::from_millis(80),
         );
         assert!(result.err().unwrap().to_string().contains("budget"));
