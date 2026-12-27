@@ -20,6 +20,9 @@ case "${1:-all}" in
   cold-start) python3 verification/cold-start.py ;;
   release) bash verification/release.sh "$2" "$3" "$4" ;;
   rust|rust-tests)
+    uds=(--locked --manifest-path ../../Cargo.toml -p areal-client-transport --no-default-features --features uds)
+    cargo clippy "${uds[@]}" --tests -- -D warnings
+    cargo test "${uds[@]}"
     scripts/nsh.sh prepare-longbridge
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT

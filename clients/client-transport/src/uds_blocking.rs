@@ -68,10 +68,11 @@ pub fn connect(home: &Path) -> Result<(BufReader<UnixStream>, Value, Value)> {
             return Err("unsafe directory".into());
         }
     }
-    let dir = home.canonicalize()?.join("host");
+    let canonical = home.canonicalize()?;
+    let dir = canonical.join("host");
     let binding = read(&dir.join("auth-binding.json"))?;
     let desc = &binding["identity"];
-    let lock = fs::symlink_metadata(home.join("host.lock"))?;
+    let lock = fs::symlink_metadata(canonical.join("host.lock"))?;
     let token = read(&dir.join("auth.json"))?;
     let user = unsafe { libc::geteuid() };
     let proof = BindingProof::deserialize(&binding).map_err(|_| "invalid binding")?;

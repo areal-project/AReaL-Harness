@@ -267,6 +267,12 @@ def build_steps(
             steps.append({"id": "rust-clippy", "cmd": clippy_cmd})
         steps.append({"id": "rust-size", "cmd": [sys.executable, "scripts/check-rust-size.py"]})
 
+    if sys.platform == "darwin" and any(p.startswith("clients/client-transport/") for p in changed):
+        uds = "--locked -p areal-client-transport --no-default-features --features uds".split()
+        lint = ["cargo", "clippy", *uds, "--tests", "--", "-D", "warnings"]
+        steps.append({"id": "uds-clippy", "cmd": lint})
+        steps.append({"id": "uds-test", "cmd": ["cargo", "test", *uds]})
+
     if scope["needs_gui_manifest_fast"](changed):
         steps.append({"id": "gui-manifest-fast", "cmd": ["make", "gui-manifest-fast"]})
     elif gui_files:
