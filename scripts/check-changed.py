@@ -181,25 +181,38 @@ PUSH_SMOKES = {
 }
 
 
-CORE_BUILD_PREFIXES = ("core/", "runtime/", "schemas/", "upstream/", ".cargo/", "rust-toolchain")
-CORE_BUILD_EXACT_PATHS = frozenset(
-    "Makefile clippy.toml .clippy.toml rustfmt.toml .rustfmt.toml scripts/package.py".split()
+REUSE_ALLOWED_PREFIXES = tuple(
+    "clients/gui/ clients/client-ts/ clients/nsh/ design/tokens/ docs/".split()
+)
+REUSE_ALLOWED_EXACT = frozenset(
+    "AGENTS.md README.md README.en.md CONTRIBUTING.md CONTRIBUTING.en.md "
+    "PRODUCT.md PRODUCT.en.md SECURITY.md SECURITY.en.md".split()
+)
+REUSE_DENIED_PREFIXES = tuple(
+    "clients/gui/native/ clients/gui/packages/workbench/assets/ "
+    "clients/gui/packages/client/generated/ clients/gui/packages/workbench/client/desktop-contract/ "
+    "clients/nsh/ext/ clients/nsh/patches/".split()
+)
+REUSE_DENIED_EXACT = frozenset(
+    "clients/gui/packages/workbench/client/desktop-contract.ts "
+    "clients/nsh/rust-toolchain.toml clients/nsh/scripts/nsh-cargo".split()
 )
 
 
 def can_reuse_smoke_core(plan):
-    # 未触及任何 Rust/Cargo/schema/构建输入或未知回退路径时复用已验 Core；重命名旧路径一并纳入检查。
-    all_paths = set(plan["paths"]).union(plan.get("safetyPaths", ()))
+    # 仅封闭白名单内的纯客户端/UI/TS/文档路径可复用已验 Core；构建驱动、协议生成、未知路径和重命名旧路径一律重建。
+    paths = set(plan["paths"]).union(plan.get("safetyPaths", ()))
     return (
         plan.get("selectionMode") == "diff"
         and not plan.get("selectionFallback")
         and not plan.get("fallbackPaths")
-        and bool(all_paths)
-        and not any(
-            is_source_input_path(path)
-            or path.startswith(CORE_BUILD_PREFIXES)
-            or path in CORE_BUILD_EXACT_PATHS
-            for path in all_paths
+        and bool(paths)
+        and all(
+            not is_source_input_path(p)
+            and p not in REUSE_DENIED_EXACT
+            and not p.startswith(REUSE_DENIED_PREFIXES)
+            and (p in REUSE_ALLOWED_EXACT or p.startswith(REUSE_ALLOWED_PREFIXES))
+            for p in paths
         )
     )
 

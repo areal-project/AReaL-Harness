@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -174,22 +175,93 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse((linked / "target/debug/areal").is_symlink())
         receipt_path = self.source / verification.RECEIPT
         orig = receipt_path.read_bytes()
-        for case in ("rust-drift", "wrong-profile"):
+        drop = set(
+            "AREAL_DEFAULT_BOT_GATEWAY_URL RUSTFLAGS CARGO_TARGET_DIR CARGO_BUILD_RUSTC RUSTC".split()
+        )
+        clean = {k: v for k, v in os.environ.items() if k not in drop}
+        envs = {
+            "bot-url": {"AREAL_DEFAULT_BOT_GATEWAY_URL": "https://custom.invalid"},
+            "bot-empty": {"AREAL_DEFAULT_BOT_GATEWAY_URL": ""},
+            "rustflags": {"RUSTFLAGS": "-C opt-level=1"},
+        }
+        for case in ("rust-drift", "wrong-profile", "missing-recipe", *envs, "symlink"):
             shutil.rmtree(linked / "target", ignore_errors=True)
+            real = None
             try:
                 if case == "rust-drift":
                     (linked / "Cargo.toml").write_text("[workspace]\n# changed\n")
-                else:
+                elif case == "wrong-profile":
                     receipt_path.write_text(json.dumps({**json.loads(orig), "profile": "release"}))
-                with patch.object(
-                    verification.subprocess, "check_call", side_effect=RuntimeError("built")
-                ) as build:
-                    with self.assertRaisesRegex(RuntimeError, "built"):
-                        verification.ensure_smoke_core(linked)
-                    build.assert_called_once_with(["make", "build"], cwd=linked)
+                elif case == "missing-recipe":
+                    data = json.loads(orig)
+                    data.pop("buildRecipe", None)
+                    receipt_path.write_text(json.dumps(data))
+                elif case in envs:
+                    with patch.dict(os.environ, envs[case]):
+                        verification.write_json(
+                            receipt_path, verification.build_receipt(self.root, self.source)
+                        )
+                else:
+                    real = self.root / "target/debug-real"
+                    self.source.rename(real)
+                    self.source.symlink_to(real)
+                with patch.dict(os.environ, clean, clear=True):
+                    if case in ("missing-recipe", "bot-url"):
+                        errs = " ".join(self.doctor(f"d-{case}.json", False)["errors"]).lower()
+                        self.assertIn("build recipe", errs)
+                    with patch.object(
+                        verification.subprocess, "check_call", side_effect=RuntimeError("built")
+                    ) as build:
+                        with self.assertRaisesRegex(RuntimeError, "built"):
+                            verification.ensure_smoke_core(linked)
+                        build.assert_called_once_with(["make", "build"], cwd=linked)
             finally:
+                if real is not None:
+                    self.source.unlink(missing_ok=True)
+                    real.rename(self.source)
                 (linked / "Cargo.toml").write_text("[workspace]\n")
                 receipt_path.write_bytes(orig)
+        # 消费端 target 为软链时必须在暂存或构建前立即失败，且对目标目录零写入。
+        shutil.rmtree(linked / "target", ignore_errors=True)
+        third = Path(self.temp.name) / "third-target"
+        (third / "debug").mkdir(parents=True)
+        (third / "debug/areal").write_bytes(b"sentinel")
+        (linked / "target").symlink_to(third)
+        before = sorted(str(p.relative_to(third)) for p in third.rglob("*"))
+        with patch.object(verification.subprocess, "check_call") as build:
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                verification.ensure_smoke_core(linked)
+            build.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            dst = linked / "target/debug"
+            verification._stage_verified_core(self.source, dst, json.loads(orig), {})
+        after = sorted(str(p.relative_to(third)) for p in third.rglob("*"))
+        self.assertEqual(((third / "debug/areal").read_bytes(), after), (b"sentinel", before))
+        # CARGO_TARGET_DIR 重定向不得把暖 target/debug 重贴新配方；CARGO_BUILD_RUSTC 变更必须拒绝。
+        rp, w_env = receipt_path, {**clean, "AREAL_DEFAULT_BOT_GATEWAY_URL": "https://w.invalid"}
+        with patch.dict(os.environ, w_env, clear=True):
+            verification.write_json(rp, verification.build_receipt(self.root, self.source))
+        warm, alt_t = rp.read_bytes(), str(Path(self.temp.name) / "alt-t")
+        with patch.dict(os.environ, {**clean, "CARGO_TARGET_DIR": alt_t}, clear=True):
+            err = self.cli("record-core", "--profile", "debug", passed=False)["error"]
+            self.assertIn("Cargo output directory", err)
+            self.assertEqual(rp.read_bytes(), warm)
+            with patch.object(verification.subprocess, "check_call") as build:
+                with self.assertRaisesRegex(ValueError, "Cargo output directory"):
+                    verification.ensure_smoke_core(self.root)
+                build.assert_not_called()
+        with patch.dict(os.environ, clean, clear=True):
+            self.assertIn("build recipe", " ".join(self.doctor("w.json", False)["errors"]).lower())
+            verification.write_json(rp, verification.build_receipt(self.root, self.source))
+        alt = Path(self.temp.name) / "alt-rustc"
+        alt.write_text("#!/bin/sh\necho 'rustc 1.99.0-alt (deadbeef 2026-01-01)'\n")
+        alt.chmod(0o755)
+        with patch.dict(os.environ, {**clean, "CARGO_BUILD_RUSTC": str(alt)}, clear=True):
+            self.assertIn("build recipe", " ".join(self.doctor("rc.json", False)["errors"]).lower())
+            chk = patch.object(verification.subprocess, "check_call", side_effect=RuntimeError("b"))
+            with chk as b, self.assertRaisesRegex(RuntimeError, "b"):
+                verification.ensure_smoke_core(self.root)
+            b.assert_called_once_with(["make", "build"], cwd=self.root)
 
     def test_nsh_smoke_visual_scope_skips_matrices_for_non_ui_ts_and_runs_for_ui(self):
         pre_spec = importlib.util.spec_from_file_location(
@@ -203,22 +275,29 @@ class VerificationTests(unittest.TestCase):
                 s["cmd"] for s in pre_review.build_steps(ROOT, paths) if s["id"] == "nsh-smoke"
             )
 
-        non_ui = [
-            "clients/nsh/features/chat/projection.ts",
-            "clients/nsh/transports/localHostTransport.ts",
-        ]
-        self.assertEqual(
-            smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
-        )
-        with patch.dict("os.environ", {"AREAL_NSH_FULL_VISUAL": "1"}):
+        clean = {k: v for k, v in os.environ.items() if k != "AREAL_NSH_FULL_VISUAL"}
+        non_ui = (
+            "clients/nsh/transports/hostStopMonitor.ts clients/nsh/shared/scopedOperationLedger.ts "
+            "clients/client-ts/src/task-center-filter/predicates.ts "
+            "clients/client-ts/src/command-identity/index.test.ts clients/nsh/tests/unit/a.test.ts"
+        ).split()
+        with patch.dict(os.environ, clean, clear=True):
+            self.assertEqual(
+                smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh", "--skip-visual"]
+            )
+            for path in (
+                "clients/nsh/shared/hostRpcError.ts clients/nsh/transports/unknown.ts "
+                "clients/client-ts/src/unknown.ts clients/nsh/transports/localHostTransport.ts "
+                "clients/nsh/features/browser/address.ts clients/nsh/features/browser/viewport.ts "
+                "clients/nsh/features/chat/projection.ts clients/nsh/assets/preview.png "
+                "clients/nsh/shared/i18n.ts clients/nsh/features/chat/ChatFeature.tsx "
+                "clients/nsh/theme.json clients/nsh/ui-kit/tokens.ts "
+                "clients/nsh/tests/visual/composerFixtures.ts "
+                "clients/nsh/ext/areal-nsh-native/src/lib.rs"
+            ).split():
+                self.assertEqual(smoke_cmd([path]), ["bash", "clients/nsh/scripts/smoke.sh"], path)
+        with patch.dict(os.environ, {**clean, "AREAL_NSH_FULL_VISUAL": "1"}, clear=True):
             self.assertEqual(smoke_cmd(non_ui), ["bash", "clients/nsh/scripts/smoke.sh"])
-        for path in (
-            "clients/nsh/features/chat/ChatFeature.tsx "
-            "clients/nsh/theme.json clients/nsh/ui-kit/tokens.ts "
-            "clients/nsh/tests/visual/composerFixtures.ts "
-            "clients/nsh/ext/areal-nsh-native/src/lib.rs"
-        ).split():
-            self.assertEqual(smoke_cmd([path]), ["bash", "clients/nsh/scripts/smoke.sh"], path)
         fake = Path(self.temp.name) / "nsh-fixture"
         for sub in ("scripts", "tests", "ext/areal-nsh-native", "bin"):
             (fake / sub).mkdir(parents=True)

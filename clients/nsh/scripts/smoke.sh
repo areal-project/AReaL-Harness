@@ -89,11 +89,11 @@ run_nsh_clean() {
   trap 'rm -f "$log_file"' RETURN
   set +e
   if [[ "$subcmd" == test && "$SKIP_VISUAL" == 1 && "${AREAL_NSH_FULL_VISUAL:-0}" != 1 ]]; then
-    # 仅非 UI 改动跳过重型 macOS 视觉渲染矩阵；始终运行原生单测与全部无头测试。
+    # 仅已证明非视觉改动跳过重型 macOS 视觉渲染矩阵；始终运行原生单测与全部无头测试。
     (
       cd "$NSH_DIR"
       shopt -s nullglob
-      headless_tests=(*.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx)
+      headless_tests=(*.test.ts *.test.tsx tests/*.test.ts tests/*.test.tsx tests/unit/*.test.ts)
       (( ${#headless_tests[@]} > 0 )) || { echo "[nsh-smoke] no headless test files matched" >&2; exit 1; }
       CI=1 NO_COLOR=1 TERM=dumb cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml &&
         CI=1 NO_COLOR=1 TERM=dumb scripts/nsh.sh test "${headless_tests[@]}"
