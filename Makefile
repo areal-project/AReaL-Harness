@@ -239,6 +239,7 @@ launcher-test: $(CORE_BUILD_DEP) ## 构建后验证真实 Rust launcher；缺二
 script-test: host-release-soak-test integration-boundaries check-public-hygiene ## 无需产品二进制的脚本、perf 与文档离线回归
 	python3 scripts/check-docs.py
 	node --test scripts/local-service-wait.test.mjs
+	node --test scripts/tests/test_host_canary_sweep.mjs
 	node --test scripts/persisted-state-fixture.test.mjs
 	node --test clients/gui/scripts/smoke-deadline.test.mjs
 	node --test clients/gui/scripts/host-protocol-conformance-manifest.test.mjs
@@ -378,7 +379,11 @@ capacity-workgroup: build ## 32 个真实 Runtime 的隔离写入与资源回收
 perf: ## 交互式运行 Docker E2E/perf 工作流
 	./scripts/perf interactive
 
-.PHONY: host-release-soak host-release-soak-test
+.PHONY: host-canary-sweep host-release-soak host-release-soak-test
+host-canary-sweep: ## 用已构建的 CLI 和 Runtime 验证隔离 Host 只读查询与密钥脱敏
+	node --test scripts/tests/test_host_canary_sweep.mjs
+	node scripts/host-canary-sweep.mjs
+
 host-release-soak: $(CORE_BUILD_DEP) ## 隔离独立 Host 多代浸泡，参数通过 ARGS 传递
 	node scripts/host-release-soak.mjs $(ARGS)
 
