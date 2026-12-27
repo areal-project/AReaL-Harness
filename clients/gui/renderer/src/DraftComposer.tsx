@@ -71,6 +71,7 @@ import {
   markSending,
   stageThreadDraft,
 } from "./Composer.js";
+import { recordComposerConfigHandoff } from "./composer/handoffConfig.js";
 import { useBrowserDraftPreparation } from "./draft-composer/useBrowserDraftPreparation.js";
 import { renderDraftComposerSurface } from "./draft-composer/DraftComposerSurface.js";
 import { useDraftEditor, type DraftEditor } from "./draft-composer/useDraftEditor.js";
@@ -89,6 +90,7 @@ function submittedChoices(requestId: string, editor: DraftEditor) {
   return {
     requestId,
     effectiveModel: editor.effectiveModel,
+    currentModel: editor.currentModel,
     effort: editor.effort,
     serviceTier: editor.serviceTier,
     models: editor.models,
@@ -1058,7 +1060,16 @@ export function DraftComposer(props: DraftComposerProps) {
       targetKeyRef: { current: undefined as string | undefined },
     };
     inFlightCreate.current = creationTracker;
-    setHandoff(submittedChoices(creationRequestId, editor));
+    const submitted = submittedChoices(creationRequestId, editor);
+    setHandoff(submitted);
+    if (selection?.mode !== "worktree") {
+      // 常规首发提交同步进入可停止态，直接从发送过渡到停止，消除预检异步期间的置灰发送闪变。
+      setActiveCreation({
+        requestId: creationRequestId,
+        text: value,
+        worktree: false,
+      });
+    }
     markSending(key, true);
     let preview: PendingMessage | undefined;
     if (isRegularFirstTurn && firstContext) {
@@ -1101,6 +1112,7 @@ export function DraftComposer(props: DraftComposerProps) {
     };
     try {
       const owner = prepareProject ? await prepareProject() : project;
+      if (creationTracker.stopRequested || stoppedCreation.current.has(creationRequestId)) return;
       if (!readOnly && owner.desktopCapabilities?.currentCommands === false && !goalMode)
         throw new UiMessageError({ id: "backend.updateRequired" });
       await validateDraftReferences(
@@ -1113,6 +1125,7 @@ export function DraftComposer(props: DraftComposerProps) {
         t,
         firstContext ? { skills: firstContext.skills, plugins: firstContext.plugins } : undefined,
       );
+      if (creationTracker.stopRequested || stoppedCreation.current.has(creationRequestId)) return;
       const creationRequest = makeCreationRequest(
         owner,
         selection,
@@ -1129,11 +1142,13 @@ export function DraftComposer(props: DraftComposerProps) {
         setDraftError("本地存储已满或不可用，无法安全保存原请求身份，已阻止发送。");
         return;
       }
-      setActiveCreation({
-        requestId: creationRequestId,
-        text: value,
-        worktree: selection?.mode === "worktree",
-      });
+      if (selection?.mode === "worktree") {
+        setActiveCreation({
+          requestId: creationRequestId,
+          text: value,
+          worktree: true,
+        });
+      }
       creationTracker.ownerId = owner.id;
       creationTracker.canPipeline =
         isRegularFirstTurn &&
@@ -1162,6 +1177,26 @@ export function DraftComposer(props: DraftComposerProps) {
       }
       inFlightRequestId = undefined;
       creationTracker.threadId = result.threadId;
+      // 交接前写入本次已提交的配置快照，防止进入新会话后在 session.open / inspect 返回前闪现占位条或默认思考强度跳变。
+      recordComposerConfigHandoff(owner.id, result.threadId, {
+        model: creationRequest.model ?? null,
+        modelName: submitted.currentModel?.displayName ?? submitted.currentModel?.modelId,
+        parameters: creationRequest.parameters,
+        resolvedParameters: {
+          ...(submitted.effort ? { reasoningEffort: submitted.effort } : {}),
+          ...(submitted.serviceTier ? { serviceTier: submitted.serviceTier } : {}),
+        },
+        options: creationRequest.options,
+        ...(owner.core?.features?.permissionPresets === true
+          ? {
+              permissions: {
+                reviewer: "model",
+                fullAccessAvailable: owner.core.features.permissionFullAccess === true,
+                resources: "deployment",
+              },
+            }
+          : {}),
+      });
       if (oneRttTurnId) creationTracker.firstTurnId = oneRttTurnId;
       if (creationTracker.stopRequested) {
         if (!creationTracker.firstDispatched) {
@@ -1512,7 +1547,11 @@ export function DraftComposer(props: DraftComposerProps) {
       if (stoppedCreation.current.has(creationRequestId)) {
         setCancellingCreation(false);
       }
-      if (targetKey || stoppedCreation.current.has(creationRequestId))
+      if (
+        targetKey ||
+        stoppedCreation.current.has(creationRequestId) ||
+        selection?.mode !== "worktree"
+      )
         setActiveCreation((previous) =>
           previous?.requestId === creationRequestId ? undefined : previous,
         );

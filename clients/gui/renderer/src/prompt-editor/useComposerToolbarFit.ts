@@ -59,8 +59,29 @@ export function useComposerToolbarFit() {
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
+    let lastSignature = "";
+    const computeSignature = () => {
+      const rootWidth = Math.round(root.getBoundingClientRect().width);
+      const leadingContent = root.querySelector<HTMLElement>("[data-composer-leading-content]");
+      const trailing = root.querySelector<HTMLElement>("[data-composer-trailing-actions]");
+      const controls = Array.from(
+        root.querySelectorAll<HTMLElement>("[data-composer-collapse-priority]"),
+      ).map((el) => `${el.dataset.composerCollapsePriority}:${(el.textContent ?? "").trim()}`);
+      const model = root.querySelector<HTMLElement>("[data-composer-model]");
+      const effort = root.querySelector<HTMLElement>('button[aria-label^="选择思考强度"]');
+      return JSON.stringify([
+        rootWidth,
+        Math.round(leadingContent?.getBoundingClientRect().width ?? 0),
+        Math.round(trailing?.getBoundingClientRect().width ?? 0),
+        controls,
+        (model?.textContent ?? "").trim(),
+        (effort?.textContent ?? "").trim(),
+      ]);
+    };
     const update = () => {
       if (!root.parentElement || root.getBoundingClientRect().width <= 0) return;
+      const signature = computeSignature();
+      if (signature === lastSignature) return;
       // 在不可见副本上尝试展开，避免真实按钮测量时来回移动、丢失 hover 或关闭 Tooltip。
       const probe = root.cloneNode(true) as HTMLElement;
       probe.setAttribute("aria-hidden", "true");
@@ -106,6 +127,7 @@ export function useComposerToolbarFit() {
       } finally {
         probe.remove();
       }
+      lastSignature = computeSignature();
     };
     let resizeFrame: number | null = null;
     const scheduleUpdate = () => {
@@ -117,24 +139,48 @@ export function useComposerToolbarFit() {
       });
     };
     let stopResize: (() => void) | null = null;
-    const observe = () => {
-      stopResize?.();
-      stopResize = null;
-      if (typeof ResizeObserver !== "undefined") {
-        const targets: HTMLElement[] = [
-          root,
-          ...root.querySelectorAll<HTMLElement>(
-            "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions]",
-          ),
-        ];
-        stopResize = observeResize(targets, scheduleUpdate);
+    const observedSlots = new Set<HTMLElement>();
+    const syncResizeTargets = () => {
+      if (typeof ResizeObserver === "undefined") return;
+      const nextTargets: HTMLElement[] = [
+        root,
+        ...root.querySelectorAll<HTMLElement>(
+          "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions]",
+        ),
+      ];
+      if (
+        stopResize &&
+        nextTargets.length === observedSlots.size &&
+        nextTargets.every((el) => observedSlots.has(el))
+      ) {
+        return;
       }
+      stopResize?.();
+      observedSlots.clear();
+      for (const el of nextTargets) observedSlots.add(el);
+      stopResize = observeResize(nextTargets, scheduleUpdate);
+    };
+    const isTransientIconMutation = (record: MutationRecord) => {
+      const target = record.target instanceof Element ? record.target : record.target.parentElement;
+      if (!target) return false;
+      if (target instanceof SVGElement || target.closest("svg")) return true;
+      // 固定 28×28 的主动作与上下文环内部切换图标/文字不影响工具栏宽度，不触发 clone 重排。
+      return Boolean(
+        target.closest(
+          '[data-action-mode], [data-testid="chat-send-button"], [data-testid="context-meter"]',
+        ),
+      );
+    };
+    const handleMutations = (records: MutationRecord[]) => {
+      if (records.every(isTransientIconMutation)) return;
+      syncResizeTargets();
       update();
     };
     // 不观察布局属性自身，防止写 data-composer-compact 引起递归测量。
-    const mutations = new MutationObserver(observe);
+    const mutations = new MutationObserver(handleMutations);
     mutations.observe(root, { childList: true, subtree: true, characterData: true });
-    observe();
+    syncResizeTargets();
+    update();
     return () => {
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       stopResize?.();

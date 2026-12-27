@@ -1,4 +1,6 @@
 import "@areal/harness-ui/surfaces.css";
+import "../Worktree.layout.css";
+import "../workspace.layout.css";
 import type {} from "@vitest/browser-playwright";
 import { colorContrastRatio } from "@areal/ui-tokens/theme";
 import { HostClient } from "@areal/client";
@@ -724,10 +726,14 @@ test("rapid sends keep focus, a stable dock and one action while receipts serial
   const surface = host.querySelector<HTMLElement>(".composer-surface")!;
   const height = surface.offsetHeight;
   const dockHeight = dock.offsetHeight;
+  const trailing = host.querySelector<HTMLElement>("[data-composer-trailing-actions]")!;
+  const trailingWidth = trailing.getBoundingClientRect().width;
   for (const text of ["1", "2", "3"]) {
     await userEvent.keyboard(text);
     await vi.waitFor(() => expect(send()?.disabled).toBe(false));
-    expect(host.querySelector('[data-testid="chat-adjacent-stop-button"]')).toBeTruthy();
+    // 运行中输入追发只原地切换主动作槽位，不插入相邻次级停止按钮推偏右侧控件。
+    expect(host.querySelector('[data-testid="chat-adjacent-stop-button"]')).toBeNull();
+    expect(Math.abs(trailing.getBoundingClientRect().width - trailingWidth)).toBeLessThanOrEqual(1);
     if (text === "2") await userEvent.click(send());
     else await userEvent.keyboard("{Enter}");
     expect(input().textContent).toBe("");
@@ -3225,4 +3231,875 @@ test("persistent editor queue capsule shares a flush seamless shell with compose
       ),
     );
   }
+});
+
+test.each([
+  {
+    label: "wide-1440",
+    viewport: [1440, 900] as const,
+    paneWidth: null as number | null,
+    modelId: "claude-sonnet-4-6",
+  },
+  {
+    label: "narrow-1040",
+    viewport: [1040, 800] as const,
+    paneWidth: null as number | null,
+    modelId: "claude-sonnet-4-6",
+  },
+  {
+    label: "split-520",
+    viewport: [1440, 900] as const,
+    paneWidth: 520,
+    modelId: "claude-sonnet-4-6-20260514-extended",
+  },
+  {
+    label: "fit-360",
+    viewport: [1440, 900] as const,
+    paneWidth: 360,
+    modelId: "claude-sonnet-4-6-20260514-extended",
+  },
+])(
+  "G1-G5, G7, G8: post-send Draft->Active and follow-up typing/queueing keep zero-jitter geometry (%s)",
+  async ({ label, viewport, paneWidth, modelId }) => {
+    const { ComposerDock } = await import("@areal/harness-ui/compositions");
+    await page.viewport(viewport[0], viewport[1]);
+    const host = document.createElement("div");
+    host.className = "aui-root light";
+    Object.assign(host.style, {
+      position: "fixed",
+      inset: "0",
+      display: "flex",
+      flexDirection: "column",
+      width: paneWidth ? `${paneWidth}px` : "100vw",
+      height: "100vh",
+      overflow: "hidden",
+    });
+    document.body.append(host);
+    const root = createRoot(host);
+    const projectId = `proj-g18-${label}-${crypto.randomUUID()}`;
+    const threadId = `thread-g18-${label}`;
+    const draftKey = `areal-gui:draft:${projectId}:new`;
+    const activeKey = `areal-gui:draft:${projectId}:${threadId}`;
+    localStorage.setItem(`${draftKey}:model`, `test/${modelId}`);
+    localStorage.setItem(`${draftKey}:efforts`, JSON.stringify({ [`test/${modelId}`]: "high" }));
+    localStorage.setItem(`${draftKey}:permission`, "autoReview");
+    onTestFinished(() => {
+      root.unmount();
+      host.remove();
+      for (const suffix of ["", ":model", ":efforts", ":permission", ":plan", ":service-tier"]) {
+        localStorage.removeItem(`${draftKey}${suffix}`);
+        localStorage.removeItem(`${activeKey}${suffix}`);
+      }
+      composerDraftStorage.removeItem(draftKey);
+      composerDraftStorage.removeItem(activeKey);
+    });
+
+    const createGate = deferredReceipt();
+    const prepareGate = deferredReceipt();
+    const secondSendGate = deferredReceipt();
+    const queueSendGate = deferredReceipt();
+    const action = vi.fn(async (name: string, params: Data) => {
+      if (name === "send") {
+        if (params.text === "second prompt") return secondSendGate.promise;
+        if (params.text === "running follow up") return queueSendGate.promise;
+        return { threadId, queued: true, queueItemId: "q1" };
+      }
+      if (name === "stop") return {};
+      return {};
+    }) as unknown as Action;
+    const readAction = vi.fn(async (name: string, params: Data) => {
+      if (name === "create") return createGate.promise;
+      if (name === "manage" && params.operation === "context") {
+        return {
+          threadId,
+          contextUsage: {
+            kind: "ready",
+            basis: {
+              provider: "test",
+              model: modelId,
+              configurationRevision: 1,
+              defaultModelRevision: null,
+              turnId: "t1",
+            },
+            budget: {
+              windowTokens: 10000,
+              outputReserveTokens: 1000,
+              inputLimitTokens: 9000,
+              windowSource: "model",
+            },
+            scope: { kind: "assembledRequest", sequence: 1 },
+            estimate: {
+              tokens: 2500,
+              parts: [{ kind: "conversation", name: "对话", estimatedTokens: 2500 }],
+            },
+          },
+          sessionUsage: {
+            scope: "ownTurns",
+            usage: null,
+            generation: {
+              outputTokens: 0,
+              durationMs: 0,
+              measuredRequests: 0,
+              unmeasuredRequests: 0,
+              usageRequests: 0,
+              missingUsageRequests: 0,
+            },
+            knownTurns: 1,
+            unknownTurns: 0,
+            partialTurns: 0,
+          },
+        };
+      }
+      return { data: [] };
+    }) as unknown as Action;
+
+    const baseProject = {
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes: {},
+      modelCatalogReady: true,
+      models: [
+        {
+          providerId: "test",
+          modelId,
+          isDefault: true,
+          available: true,
+          reasoningEffortOptions: ["low", "medium", "high"],
+        },
+      ],
+      core: {
+        instanceId: "inst-1",
+        connectionGeneration: 1,
+        features: {
+          permissionPresets: true,
+          permissionFullAccess: true,
+          conversation: true,
+          ordinaryTurnSubmit: true,
+        },
+      },
+      state: { connected: true, threads: {}, queues: {}, interactions: {} },
+      configurations: {},
+    };
+
+    type Phase = "draft" | "active-no-config" | "active-open" | "active-inspected" | "active-idle";
+    let currentPhase: Phase = "draft";
+    let activeTurnStatus: "inProgress" | "completed" = "inProgress";
+    let activeTurnId = "t1";
+
+    function buildState() {
+      const thread: Data = {
+        id: threadId,
+        turns: [
+          {
+            id: activeTurnId,
+            status: activeTurnStatus,
+            items: [{ id: "u1", type: "userMessage", text: "first prompt" }],
+          },
+        ],
+      };
+      const configOpen: Data = {
+        revision: 1,
+        model: { providerId: "test", modelId },
+        parameters: {},
+        options: { permissionPreset: "autoReview" },
+        permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+      };
+      const configInspected: Data = {
+        ...configOpen,
+        modelName: modelId,
+        resolvedParameters: { reasoningEffort: "high" },
+      };
+      const configurations: Record<string, Data> =
+        currentPhase === "active-open"
+          ? { [threadId]: configOpen }
+          : currentPhase === "active-inspected" || currentPhase === "active-idle"
+            ? { [threadId]: configInspected }
+            : {};
+      const project: Data = {
+        ...baseProject,
+        configurations,
+        state: {
+          ...baseProject.state,
+          threads: currentPhase === "draft" ? {} : { [threadId]: thread },
+          queues: { [threadId]: { revision: 1, items: [] } },
+        },
+      };
+      return { project, thread };
+    }
+
+    function Harness({ phase, onOpened }: { phase: Phase; onOpened: () => void }) {
+      const bridge = usePersistentEditorBridge();
+      bridge.beginParentRender();
+      const { project, thread } = buildState();
+      const isDraft = phase === "draft";
+      return (
+        <ApplicationIntlProvider>
+          <section className={`conversation-pane ${isDraft ? "draft-pane" : ""}`}>
+            {isDraft ? (
+              <div className="draft-greeting">
+                <p>Greeting</p>
+              </div>
+            ) : (
+              <div className="messages-shell">
+                <div className="messages">
+                  <div>Transcript</div>
+                </div>
+              </div>
+            )}
+            <div className={isDraft ? "draft-composer" : "active-composer"}>
+              <ComposerDock>
+                {isDraft ? (
+                  <DraftComposer
+                    key={project.id}
+                    project={project}
+                    backendReady
+                    modelCatalogReady
+                    action={action}
+                    readAction={readAction}
+                    prepareProject={async () => {
+                      await prepareGate.promise;
+                      return project;
+                    }}
+                    onOpen={async () => {
+                      onOpened();
+                    }}
+                    onPanel={vi.fn()}
+                    persistentEditor={bridge}
+                  />
+                ) : (
+                  <Composer
+                    key={`${project.id}:${thread.id}`}
+                    project={project}
+                    thread={thread}
+                    action={action}
+                    readAction={readAction}
+                    onPanel={vi.fn()}
+                    onNew={vi.fn()}
+                    executionBlocked={false}
+                    persistentEditor={bridge}
+                  />
+                )}
+                <PersistentChatPromptEditor bridge={bridge} />
+              </ComposerDock>
+            </div>
+          </section>
+        </ApplicationIntlProvider>
+      );
+    }
+
+    const rerender = (phase: Phase) => {
+      currentPhase = phase;
+      flushSync(() =>
+        root.render(
+          <Harness
+            phase={phase}
+            onOpened={() => {
+              rerender("active-no-config");
+            }}
+          />,
+        ),
+      );
+    };
+    rerender("draft");
+
+    // Settle initial layout & start rAF geometric + DOM identity sampler
+    const waitFrames = async (count = 4) => {
+      for (let i = 0; i < count; i++) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+    };
+    const inputEl = host.querySelector<HTMLElement>('[data-testid="chat-input"]')!;
+    await userEvent.click(inputEl);
+    await userEvent.keyboard("first prompt");
+    await waitFrames(4);
+
+    type RectSample = {
+      id: number;
+      left: number;
+      top: number;
+      bottom: number;
+      width: number;
+      opacity: number;
+      disabled: boolean;
+      text: string;
+      mode?: string;
+    };
+    type FrameSample = {
+      phase: Phase;
+      postSend: boolean;
+      inputId: number | null;
+      surfaceBottom: number | null;
+      surfaceTop: number | null;
+      toolbarTop: number | null;
+      permission: RectSample | null;
+      model: RectSample | null;
+      effort: RectSample | null;
+      meter: RectSample | null;
+      primary: RectSample | null;
+      adjacentStop: boolean;
+      placeholder: boolean;
+      unknownModelText: boolean;
+      compactAttr: string | null;
+      modelMaxWidth: string;
+      queueGap: number | null;
+      queueSurfaceRadius: string | null;
+    };
+
+    const nodeIds = new WeakMap<Element, number>();
+    let nextNodeId = 0;
+    const idOf = (el: Element | null) => {
+      if (!el) return null;
+      let id = nodeIds.get(el);
+      if (!id) {
+        id = ++nextNodeId;
+        nodeIds.set(el, id);
+      }
+      return id;
+    };
+    const sampleEl = (el: Element | null): RectSample | null => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        id: idOf(el)!,
+        left: r.left,
+        top: r.top,
+        bottom: r.bottom,
+        width: r.width,
+        opacity: Number(getComputedStyle(el).opacity),
+        disabled: el instanceof HTMLButtonElement ? el.disabled : false,
+        text: (el.textContent ?? "").trim(),
+        mode: el instanceof HTMLElement ? el.dataset.actionMode : undefined,
+      };
+    };
+
+    const frames: FrameSample[] = [];
+    let sampling = true;
+    let inPostSend = false;
+    const recordFrame = () => {
+      const bar = host.querySelector<HTMLElement>(".composer-toolbar:not([inert])");
+      const surface = host.querySelector<HTMLElement>(".composer-surface");
+      const queue = host.querySelector<HTMLElement>(".composer-queue");
+      const permWrap = bar?.querySelector<HTMLElement>('[data-composer-collapse-priority="0"]');
+      const permBtn = permWrap?.querySelector("button") ?? null;
+      const modelBtn = bar?.querySelector('[data-testid="composer-model-trigger"]') ?? null;
+      const effortBtn = bar?.querySelector('button[aria-label^="选择思考强度"]') ?? null;
+      const meterBtn = bar?.querySelector('[data-testid="context-meter"]') ?? null;
+      const primaryBtn =
+        bar?.querySelector(
+          '[data-testid="chat-send-button"], [data-action-mode="stop"]:not([data-testid="chat-adjacent-stop-button"]), [data-testid="chat-continue-button"]',
+        ) ?? null;
+      const surfaceRect = surface?.getBoundingClientRect();
+      const queueRect = queue?.getBoundingClientRect();
+      frames.push({
+        phase: currentPhase,
+        postSend: inPostSend,
+        inputId: idOf(host.querySelector('[data-testid="chat-input"]')),
+        surfaceBottom: surfaceRect?.bottom ?? null,
+        surfaceTop: surfaceRect?.top ?? null,
+        toolbarTop: bar?.getBoundingClientRect().top ?? null,
+        permission: sampleEl(permBtn),
+        model: sampleEl(modelBtn),
+        effort: sampleEl(effortBtn),
+        meter: sampleEl(meterBtn),
+        primary: sampleEl(primaryBtn),
+        adjacentStop: Boolean(bar?.querySelector('[data-testid="chat-adjacent-stop-button"]')),
+        placeholder: Boolean(
+          bar?.querySelector('[data-testid="composer-placeholder"], .w-20, .w-32'),
+        ),
+        unknownModelText: (bar?.textContent ?? "").includes("历史默认模型未知"),
+        compactAttr: permWrap?.getAttribute("data-composer-compact") ?? null,
+        modelMaxWidth: bar?.style.getPropertyValue("--composer-model-max-width") ?? "",
+        queueGap: queueRect && surfaceRect ? Math.abs(surfaceRect.top - queueRect.bottom) : null,
+        queueSurfaceRadius: queue && surface ? getComputedStyle(surface).borderTopLeftRadius : null,
+      });
+      if (sampling) requestAnimationFrame(recordFrame);
+    };
+    requestAnimationFrame(recordFrame);
+    await waitFrames(3);
+
+    // 1. Click Send on Draft (hold prepareProject across 3 rAF frames to observe F1 vs F2)
+    inPostSend = true;
+    await userEvent.click(
+      host.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')!,
+    );
+    await waitFrames(3);
+    prepareGate.resolve({});
+    await vi.waitFor(() => expect(readAction).toHaveBeenCalledWith("create", expect.anything()));
+    await waitFrames(3);
+
+    // 2. While Draft is creating, type follow-up and submit to queue
+    await userEvent.keyboard("queued while creating");
+    await waitFrames(3);
+    await userEvent.keyboard("{Enter}");
+    await waitFrames(3);
+
+    // 3. Resolve create -> triggers onOpen -> active-no-config -> active-open -> active-inspected
+    const createReqId = (readAction as ReturnType<typeof vi.fn>).mock.calls.find(
+      (call) => call[0] === "create",
+    )![1].requestId;
+    createGate.resolve({
+      requestId: createReqId,
+      commandId: createReqId,
+      threadId,
+      turnId: "t1",
+    });
+    await vi.waitFor(() => expect(currentPhase).toBe("active-no-config"));
+    await waitFrames(3);
+    rerender("active-open");
+    await waitFrames(3);
+    rerender("active-inspected");
+    await waitFrames(3);
+
+    // 4. Complete Turn 1 -> Idle -> Send Turn 2 (hold send receipt before turn projects!)
+    inPostSend = false;
+    activeTurnStatus = "completed";
+    rerender("active-idle");
+    await waitFrames(3);
+    await userEvent.click(host.querySelector<HTMLElement>('[data-testid="chat-input"]')!);
+    await userEvent.keyboard("second prompt");
+    await waitFrames(2);
+    inPostSend = true;
+    await userEvent.click(
+      host.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')!,
+    );
+    await waitFrames(3);
+    secondSendGate.resolve({ threadId, turnId: "t2" });
+    await waitFrames(3);
+    activeTurnId = "t2";
+    activeTurnStatus = "inProgress";
+    rerender("active-inspected");
+    await waitFrames(3);
+
+    // 5. While Turn 2 is running, type follow-up & queue submit
+    await userEvent.keyboard("running follow up");
+    await waitFrames(3);
+    await userEvent.keyboard("{Enter}");
+    await waitFrames(3);
+    queueSendGate.resolve({ threadId, queued: true, queueItemId: "q2" });
+    await waitFrames(3);
+
+    sampling = false;
+    await waitFrames(2);
+
+    const span = (values: number[]) =>
+      values.length ? Number((Math.max(...values) - Math.min(...values)).toFixed(2)) : 999;
+
+    const dx = {
+      permission: span(frames.flatMap((f) => (f.permission ? [f.permission.left] : []))),
+      model: span(frames.flatMap((f) => (f.model ? [f.model.left] : []))),
+      effort: span(frames.flatMap((f) => (f.effort ? [f.effort.left] : []))),
+      meter: span(frames.flatMap((f) => (f.meter ? [f.meter.left] : []))),
+      primary: span(frames.flatMap((f) => (f.primary ? [f.primary.left] : []))),
+    };
+    const dw = {
+      permission: span(frames.flatMap((f) => (f.permission ? [f.permission.width] : []))),
+      model: span(frames.flatMap((f) => (f.model ? [f.model.width] : []))),
+      effort: span(frames.flatMap((f) => (f.effort ? [f.effort.width] : []))),
+      meter: span(frames.flatMap((f) => (f.meter ? [f.meter.width] : []))),
+      primary: span(frames.flatMap((f) => (f.primary ? [f.primary.width] : []))),
+    };
+    const dySurfaceBottom = span(
+      frames.flatMap((f) => (f.surfaceBottom !== null ? [f.surfaceBottom] : [])),
+    );
+    const dyToolbarTop = span(frames.flatMap((f) => (f.toolbarTop !== null ? [f.toolbarTop] : [])));
+    const distinctNodes = {
+      input: new Set(frames.map((f) => f.inputId).filter(Boolean)).size,
+      permission: new Set(frames.map((f) => f.permission?.id).filter(Boolean)).size,
+      model: new Set(frames.map((f) => f.model?.id).filter(Boolean)).size,
+      effort: new Set(frames.map((f) => f.effort?.id).filter(Boolean)).size,
+      meter: new Set(frames.map((f) => f.meter?.id).filter(Boolean)).size,
+      primary: new Set(frames.map((f) => f.primary?.id).filter(Boolean)).size,
+    };
+    const placeholderFrames = frames.filter((f) => f.placeholder).length;
+    const unknownModelFrames = frames.filter((f) => f.unknownModelText).length;
+    const firstDimFrame = (key: "permission" | "model" | "effort") =>
+      frames.findIndex((f) => (f[key]?.opacity ?? 1) < 0.9);
+    const dimSyncDelta = Math.max(
+      Math.abs(firstDimFrame("permission") - firstDimFrame("model")),
+      Math.abs(firstDimFrame("effort") - firstDimFrame("model")),
+    );
+    const disabledSendFlashFrames = frames.filter(
+      (f) => f.postSend && f.primary?.mode === "send" && f.primary.disabled,
+    ).length;
+    const compactToggles = frames.reduce(
+      (count, f, i) => (i > 0 && f.compactAttr !== frames[i - 1].compactAttr ? count + 1 : count),
+      0,
+    );
+    const maxWidthToggles = frames.reduce(
+      (count, f, i) =>
+        i > 0 && f.modelMaxWidth !== frames[i - 1].modelMaxWidth ? count + 1 : count,
+      0,
+    );
+    const maxQueueGap = Math.max(
+      0,
+      ...frames.flatMap((f) => (f.queueGap !== null ? [f.queueGap] : [])),
+    );
+    const badQueueRadius = frames.filter(
+      (f) => f.queueSurfaceRadius !== null && f.queueSurfaceRadius !== "0px",
+    ).length;
+    const adjacentStopFrames = frames.filter((f) => f.adjacentStop).length;
+
+    const metrics = {
+      label,
+      totalFrames: frames.length,
+      G1_dx: dx,
+      G1_dw: dw,
+      G2_dySurfaceBottom: dySurfaceBottom,
+      G2_dyToolbarTop: dyToolbarTop,
+      G3_distinctNodes: distinctNodes,
+      G4_placeholderFrames: placeholderFrames,
+      G4_unknownModelFrames: unknownModelFrames,
+      G5_dimSyncDelta: dimSyncDelta,
+      G5_disabledSendFlashFrames: disabledSendFlashFrames,
+      G7_maxQueueGap: Number(maxQueueGap.toFixed(2)),
+      G7_badQueueRadius: badQueueRadius,
+      G8_compactToggles: compactToggles,
+      G8_maxWidthToggles: maxWidthToggles,
+      adjacentStopFrames,
+    };
+    console.log(`[G1-G8 METRICS ${label}]`, JSON.stringify(metrics));
+
+    // G1: Horizontal zero-shift
+    for (const [ctrl, val] of Object.entries(dx))
+      expect.soft(val, `G1 dx.${ctrl}`).toBeLessThanOrEqual(1);
+    for (const [ctrl, val] of Object.entries(dw))
+      expect.soft(val, `G1 dw.${ctrl}`).toBeLessThanOrEqual(1);
+    // G2: Vertical bottom-edge lock
+    expect.soft(dySurfaceBottom, "G2 surfaceBottom").toBeLessThanOrEqual(1);
+    expect.soft(dyToolbarTop, "G2 toolbarTop").toBeLessThanOrEqual(1);
+    // G3: Zero unmount/remount
+    for (const [ctrl, count] of Object.entries(distinctNodes))
+      expect.soft(count, `G3 node.${ctrl}`).toBe(1);
+    // G4: Zero placeholder / fallback flash
+    expect.soft(placeholderFrames, "G4 placeholders").toBe(0);
+    expect.soft(unknownModelFrames, "G4 unknownModel").toBe(0);
+    // G5: Single-wave synchronized dimming + direct Send->Stop
+    expect.soft(dimSyncDelta, "G5 dimSyncDelta").toBe(0);
+    expect.soft(disabledSendFlashFrames, "G5 disabledSendFlash").toBe(0);
+    // G7: Queue-Surface attachment integrity
+    expect.soft(maxQueueGap, "G7 queueGap").toBeLessThanOrEqual(1);
+    expect.soft(badQueueRadius, "G7 queueRadius").toBe(0);
+    // G8: Zero toolbarFit churn
+    expect.soft(compactToggles, "G8 compactToggles").toBe(0);
+    expect.soft(maxWidthToggles, "G8 maxWidthToggles").toBe(0);
+    expect.soft(adjacentStopFrames, "M1 adjacentStopFrames").toBe(0);
+  },
+);
+
+test("G3, G4, G6, M8: cold/persisted thread send retains monotonic ContextMeter percentage and permission across connect + active + inspect", async () => {
+  await page.viewport(1440, 900);
+  const host = document.createElement("div");
+  host.className = "aui-root light";
+  document.body.append(host);
+  const root = createRoot(host);
+  const projectId = `proj-cold-${crypto.randomUUID()}`;
+  const threadId = `thread-cold-${crypto.randomUUID()}`;
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+
+  const contextGate1 = deferredReceipt();
+  const contextGate2 = deferredReceipt();
+  let contextCalls = 0;
+  const action = vi.fn(async () => ({ threadId, turnId: "t2" })) as unknown as Action;
+  const readAction = vi.fn(async (name: string, params: Data) => {
+    if (name === "manage" && params.operation === "context") {
+      contextCalls += 1;
+      return contextCalls === 1 ? contextGate1.promise : contextGate2.promise;
+    }
+    return { data: [] };
+  }) as unknown as Action;
+
+  const historyTurn: Data = {
+    id: "t1",
+    status: "completed",
+    configuration: { contextWindow: { windowTokens: 10000 } },
+    usage: { inputTokens: 4000, outputTokens: 200 },
+    generation: { usageRequests: 1 },
+    items: [{ id: "m1", type: "agentMessage", text: "Done" }],
+  };
+
+  const renderState = (state: {
+    connected: boolean;
+    persistedHistory: boolean;
+    active: boolean;
+    hasConfig: boolean;
+    hasPermissions: boolean;
+    hasResolvedParams: boolean;
+    connectionGeneration: number;
+  }) => {
+    const turns = state.active
+      ? [historyTurn, { id: "t2", status: "inProgress", items: [] }]
+      : [historyTurn];
+    const thread: Data = {
+      id: threadId,
+      persistedHistory: state.persistedHistory,
+      turns,
+      desktop: {
+        configuration: state.hasConfig
+          ? {
+              revision: 1,
+              model: { providerId: "test", modelId: "claude-sonnet-4-6" },
+              parameters: {},
+              ...(state.hasResolvedParams
+                ? {
+                    resolvedParameters: { reasoningEffort: "medium" },
+                    modelName: "claude-sonnet-4-6",
+                  }
+                : {}),
+              options: { permissionPreset: "autoReview" },
+              ...(state.hasPermissions
+                ? {
+                    permissions: {
+                      reviewer: "model",
+                      fullAccessAvailable: true,
+                      resources: "deployment",
+                    },
+                  }
+                : {}),
+            }
+          : undefined,
+      },
+    };
+    const project: Data = {
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      outcomes: {},
+      models: [
+        {
+          providerId: "test",
+          modelId: "claude-sonnet-4-6",
+          available: true,
+          contextWindowTokens: 10000,
+          effectiveContextWindowTokens: 10000,
+          reasoningEffortOptions: ["low", "medium", "high"],
+        },
+      ],
+      core: {
+        instanceId: "inst-cold",
+        connectionGeneration: state.connectionGeneration,
+        features: state.connected
+          ? { permissionPresets: true, permissionFullAccess: true, ordinaryTurnSubmit: true }
+          : undefined,
+      },
+      configurations: thread.desktop.configuration
+        ? { [threadId]: thread.desktop.configuration }
+        : {},
+      state: {
+        connected: state.connected,
+        threads: { [threadId]: thread },
+        queues: { [threadId]: { revision: 1, items: [] } },
+        interactions: {},
+      },
+    };
+    flushSync(() =>
+      root.render(
+        <ApplicationIntlProvider>
+          <Composer
+            project={project}
+            thread={thread}
+            action={action}
+            readAction={readAction}
+            onPanel={vi.fn()}
+            onNew={vi.fn()}
+            executionBlocked={false}
+          />
+        </ApplicationIntlProvider>,
+      ),
+    );
+  };
+
+  renderState({
+    connected: false,
+    persistedHistory: true,
+    active: false,
+    hasConfig: true,
+    hasPermissions: false,
+    hasResolvedParams: false,
+    connectionGeneration: 1,
+  });
+
+  const sample = () => {
+    const ring = host.querySelector<SVGCircleElement>(".context-ring-value");
+    const percent =
+      ring && getComputedStyle(ring).strokeOpacity !== "0"
+        ? Math.round(parseFloat(ring.getAttribute("stroke-dasharray") ?? "0"))
+        : 0;
+    const perm = host.querySelector<HTMLButtonElement>(
+      '[data-composer-collapse-priority="0"] button',
+    );
+    const meter = host.querySelector<HTMLButtonElement>('[data-testid="context-meter"]');
+    const placeholder = Boolean(
+      host.querySelector('[data-testid="composer-placeholder"], .w-20, .w-32'),
+    );
+    return {
+      percent,
+      permText: perm?.textContent?.trim() ?? "",
+      meterNode: meter,
+      placeholder,
+    };
+  };
+
+  const waitFrames = async (count = 3) => {
+    for (let i = 0; i < count; i++) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+  };
+
+  await waitFrames(2);
+  const s0 = sample();
+  expect(s0.percent).toBe(42);
+  expect(s0.permText).toBe("帮我审批");
+
+  const samples: Array<ReturnType<typeof sample>> = [s0];
+  let runningSample = true;
+  const tick = () => {
+    samples.push(sample());
+    if (runningSample) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  // Step 1: Connect flips true, persistedHistory flips false, permissions not yet hydrated (M8 window)
+  renderState({
+    connected: true,
+    persistedHistory: false,
+    active: false,
+    hasConfig: true,
+    hasPermissions: false,
+    hasResolvedParams: false,
+    connectionGeneration: 2,
+  });
+  await waitFrames(3);
+
+  // Step 2: Turn becomes inProgress; manage/context returns awaitingRequest (G6 cold->active drop)
+  renderState({
+    connected: true,
+    persistedHistory: false,
+    active: true,
+    hasConfig: true,
+    hasPermissions: true,
+    hasResolvedParams: false,
+    connectionGeneration: 2,
+  });
+  await vi.waitFor(() => expect(contextCalls).toBeGreaterThanOrEqual(1));
+  contextGate1.resolve({
+    threadId,
+    contextUsage: {
+      kind: "unavailable",
+      reason: "awaitingRequest",
+      basis: {
+        provider: "test",
+        model: "claude-sonnet-4-6",
+        configurationRevision: 1,
+        defaultModelRevision: null,
+        turnId: "t2",
+      },
+      budget: {
+        windowTokens: 10000,
+        outputReserveTokens: 1000,
+        inputLimitTokens: 9000,
+        windowSource: "model",
+      },
+    },
+    sessionUsage: {
+      scope: "ownTurns",
+      usage: null,
+      generation: {
+        outputTokens: 0,
+        durationMs: 0,
+        measuredRequests: 0,
+        unmeasuredRequests: 0,
+        usageRequests: 0,
+        missingUsageRequests: 0,
+      },
+      knownTurns: 1,
+      unknownTurns: 0,
+      partialTurns: 0,
+    },
+  });
+  await waitFrames(3);
+
+  // Step 3: refreshInspections arrives with resolvedParameters (M4 scopeKey reset)
+  renderState({
+    connected: true,
+    persistedHistory: false,
+    active: true,
+    hasConfig: true,
+    hasPermissions: true,
+    hasResolvedParams: true,
+    connectionGeneration: 2,
+  });
+  await waitFrames(3);
+
+  // Step 4: Live ready context returns 45%
+  contextGate2.resolve({
+    threadId,
+    contextUsage: {
+      kind: "ready",
+      basis: {
+        provider: "test",
+        model: "claude-sonnet-4-6",
+        configurationRevision: 1,
+        defaultModelRevision: null,
+        turnId: "t2",
+      },
+      budget: {
+        windowTokens: 10000,
+        outputReserveTokens: 1000,
+        inputLimitTokens: 9000,
+        windowSource: "model",
+      },
+      scope: { kind: "assembledRequest", sequence: 1 },
+      estimate: {
+        tokens: 4500,
+        parts: [{ kind: "conversation", name: "对话", estimatedTokens: 4500 }],
+      },
+    },
+    sessionUsage: {
+      scope: "ownTurns",
+      usage: null,
+      generation: {
+        outputTokens: 0,
+        durationMs: 0,
+        measuredRequests: 0,
+        unmeasuredRequests: 0,
+        usageRequests: 0,
+        missingUsageRequests: 0,
+      },
+      knownTurns: 2,
+      unknownTurns: 0,
+      partialTurns: 0,
+    },
+  });
+  await waitFrames(4);
+  runningSample = false;
+  await waitFrames(2);
+
+  const minPercent = Math.min(...samples.map((s) => s.percent));
+  const maxPercent = Math.max(...samples.map((s) => s.percent));
+  const distinctMeters = new Set(samples.map((s) => s.meterNode).filter(Boolean)).size;
+  const unsupportedPermFrames = samples.filter((s) => s.permText !== "帮我审批").length;
+  const placeholderFrames = samples.filter((s) => s.placeholder).length;
+  console.log(
+    "[G6/M8 COLD METRICS]",
+    JSON.stringify({
+      minPercent,
+      maxPercent,
+      finalPercent: samples.at(-1)?.percent,
+      distinctMeters,
+      unsupportedPermFrames,
+      placeholderFrames,
+    }),
+  );
+
+  expect.soft(minPercent, "G6 monotonic percent >= 42").toBeGreaterThanOrEqual(42);
+  expect.soft(samples.at(-1)?.percent, "G6 live updated to 45").toBe(45);
+  expect.soft(distinctMeters, "G3 meter single node").toBe(1);
+  expect.soft(unsupportedPermFrames, "M8 permission stays 帮我审批").toBe(0);
+  expect.soft(placeholderFrames, "G4 zero placeholder").toBe(0);
 });

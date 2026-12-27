@@ -625,6 +625,111 @@ describe("useContextUsage stability during active turns", () => {
       estimate: { tokens: 70_000 },
     });
   });
+
+  it("does not wipe ready reading when refreshInspections hydrates resolvedParameters on same revision and model", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const project = makeProject({ id: "proj-inspect", revision: 1, modelId: "qwen38" });
+    project.configurations.t1 = {
+      revision: 1,
+      model: { providerId: "p", modelId: "qwen38" },
+    };
+    const thread = makeThread({ id: "t1", status: "inProgress" });
+    const harness = mountHook({ project, thread, action });
+    queue[0].resolve(makeReadyResponse(52_000, { threadId: "t1", revision: 1, model: "qwen38" }));
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 52_000 },
+    });
+
+    // refreshInspections 补齐 resolvedParameters.reasoningEffort，不得重置 scopeKey 或清空读数。
+    const inspectedProject = {
+      ...project,
+      configurations: {
+        ...project.configurations,
+        t1: {
+          ...project.configurations.t1,
+          modelName: "qwen38",
+          resolvedParameters: { reasoningEffort: "high" },
+        },
+      },
+    };
+    harness.update({ project: inspectedProject });
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 52_000 },
+    });
+    expect(queue).toHaveLength(1);
+  });
+
+  it("retains historical context across cold->live connect and active awaitingRequest until live ready arrives", async () => {
+    const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
+    const action = vi.fn(() => {
+      const next = deferred<ContextUsageResponse>();
+      queue.push(next);
+      return next.promise;
+    }) as unknown as Action;
+
+    const completedTurn: Data = {
+      id: "turn-1",
+      status: "completed",
+      configuration: { contextWindow: { windowTokens: 100_000 } },
+      usage: { inputTokens: 40_000, outputTokens: 2_000 },
+      generation: { usageRequests: 1 },
+      items: [],
+    };
+    const coldProject = makeProject({
+      id: "proj-cold-monotonic",
+      connected: false,
+      revision: 1,
+      modelId: "qwen38",
+      windowTokens: 100_000,
+    });
+    const coldThread: Data = { id: "t1", turns: [completedTurn] };
+    const harness = mountHook({ project: coldProject, thread: coldThread, action });
+    expect(harness.current().historical).toEqual({ tokens: 42_000, windowTokens: 100_000 });
+    expect(queue).toHaveLength(0);
+
+    // 连接建立且新轮次立即进入 inProgress，首请求未完成前必须保持 42% 历史读数不归零。
+    const liveProject = {
+      ...coldProject,
+      state: { connected: true },
+      core: { instanceId: "inst-1", connectionGeneration: 2 },
+    };
+    const activeThread: Data = {
+      id: "t1",
+      turns: [completedTurn, { id: "turn-2", status: "inProgress", items: [] }],
+    };
+    harness.update({ project: liveProject, thread: activeThread });
+    expect(harness.current().historical).toEqual({ tokens: 42_000, windowTokens: 100_000 });
+    expect(queue).toHaveLength(1);
+
+    queue[0].resolve(makeUnavailableResponse("awaitingRequest", { threadId: "t1", revision: 1 }));
+    await flushMicrotasks();
+    expect(harness.current().historical).toEqual({ tokens: 42_000, windowTokens: 100_000 });
+
+    vi.advanceTimersByTime(1500);
+    expect(queue).toHaveLength(2);
+    queue[1].resolve(
+      makeReadyResponse(45_000, {
+        threadId: "t1",
+        revision: 1,
+        model: "qwen38",
+        windowTokens: 100_000,
+      }),
+    );
+    await flushMicrotasks();
+    expect(harness.current().result?.contextUsage).toMatchObject({
+      kind: "ready",
+      estimate: { tokens: 45_000 },
+    });
+  });
 });
 
 it("uses the last recorded request, never cumulative multi-request usage, for historical context", async () => {

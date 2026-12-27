@@ -283,7 +283,8 @@ describe("Host stop receipts and manual retry", () => {
         async () => {},
         async () => {},
       );
-      return control!.props.children.props;
+      const inner = control!.props.children;
+      return (inner.type === "span" ? inner.props.children : inner).props;
     }
     function escape() {
       const pane = { getClientRects: () => [1], querySelector: () => null };

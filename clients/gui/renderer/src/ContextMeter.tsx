@@ -7,7 +7,7 @@ import {
   PopoverTrigger,
 } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ContextPart } from "../../packages/runtime-client/core.js";
 import { contextLabels, tokenCount, useContextUsage } from "./contextUsage.js";
 import { CloseIcon } from "./interfaceIcons.js";
@@ -68,6 +68,14 @@ export function ContextMeter({
     configured,
   );
   const [open, setOpen] = useState(false);
+  const contextScope = `${project.id}:${thread?.id ?? ""}`;
+  const prevContextScope = useRef(contextScope);
+  useEffect(() => {
+    if (prevContextScope.current !== contextScope) {
+      prevContextScope.current = contextScope;
+      setOpen(false);
+    }
+  }, [contextScope]);
   const reading = configured ? result?.contextUsage : undefined,
     budget = reading?.budget,
     estimate = reading?.kind === "ready" ? reading.estimate : null;

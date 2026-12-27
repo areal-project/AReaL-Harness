@@ -19,15 +19,18 @@ export async function checkComposerTransitions(browser, url, evidence) {
     const node = (el) => {
       if (!el) return null;
       if (!ids.has(el)) ids.set(el, ++next);
-      const { left, width, height } = el.getBoundingClientRect();
+      const { left, top, bottom, width, height } = el.getBoundingClientRect();
       return {
         id: ids.get(el),
         text: el.textContent,
         left,
+        top,
+        bottom,
         width,
         height,
         opacity: Number(getComputedStyle(el).opacity),
         disabled: el.disabled,
+        mode: el.dataset?.actionMode,
       };
     };
     probe.frames = [];
@@ -35,19 +38,29 @@ export async function checkComposerTransitions(browser, url, evidence) {
       const bar = document.querySelector(
         '[data-testid="chat-view"] .composer-toolbar:not([inert])',
       );
+      const surface = document.querySelector('[data-testid="chat-view"] .composer-surface');
       const find = (selector) => bar?.querySelector(selector);
+      const permWrap = find('[data-composer-collapse-priority="0"]');
       const ring = find(".context-ring-value");
+      const primaryEl = find(
+        '[data-testid="chat-send-button"], [data-action-mode="stop"]:not([data-testid="chat-adjacent-stop-button"]), [data-testid="chat-continue-button"]',
+      );
       probe.frames.push({
         ms,
         thread: document.querySelector("[data-thread-id][data-view]")?.dataset.threadId,
         bar: node(bar),
+        surface: node(surface),
         placeholder:
           !!find('[data-testid="composer-placeholder"]') ||
           bar?.dataset.testid === "composer-placeholder",
         model: node(find('[data-testid="composer-model-trigger"]')),
         effort: node(find('button[aria-label^="选择思考强度"]')),
-        permission: node(find('[data-composer-collapse-priority="0"] button')),
+        permission: node(permWrap?.querySelector("button")),
         meter: node(find('[data-testid="context-meter"]')),
+        primary: node(primaryEl),
+        adjacentStop: !!find('[data-testid="chat-adjacent-stop-button"]'),
+        compact: permWrap?.getAttribute("data-composer-compact") ?? null,
+        modelMaxWidth: bar?.style.getPropertyValue("--composer-model-max-width") ?? "",
         percent:
           ring && getComputedStyle(ring).strokeOpacity !== "0"
             ? Math.round(parseFloat(ring.getAttribute("stroke-dasharray")))
@@ -221,13 +234,19 @@ export async function checkComposerTransitions(browser, url, evidence) {
     const check = (ok, label) => {
       if (!ok) failures.push(name + " " + label);
     };
+    const span = (values) => (values.length ? Math.max(...values) - Math.min(...values) : 0);
     const positions = rows.flatMap((row) => (row.model ? [row.model.left] : []));
-    const delta = Math.max(...positions) - Math.min(...positions);
+    const delta = span(positions);
+    const dyBottom = span(rows.flatMap((row) => (row.surface ? [row.surface.bottom] : [])));
+    const dyBarTop = span(rows.flatMap((row) => (row.bar ? [row.bar.top] : [])));
     const transitions = (key) =>
       rows.map((row) => row[key]?.opacity).filter((v, i, a) => i === 0 || v !== a[i - 1]);
+    const firstDimIndex = (key) => rows.findIndex((row) => (row[key]?.opacity ?? 1) < 0.9);
     report[name] = {
       frames: rows.length,
       delta,
+      dyBottom,
+      dyBarTop,
       opacity: transitions("model"),
       placeholders: rows.filter((r) => r.placeholder).length,
     };
@@ -240,27 +259,60 @@ export async function checkComposerTransitions(browser, url, evidence) {
         rows.every((r) => r.model?.text === longModel && !r.bar.text.includes("检查操作状态")),
         "fallback or recovery",
       );
-      check(delta === 0 && rows.every((r) => !(r.send && r.stop)), "spurious dual actions");
+      check(delta <= 1 && rows.every((r) => !(r.send && r.stop)), "spurious dual actions");
+      for (const ctrl of ["permission", "model", "effort", "meter", "primary"]) {
+        check(
+          span(rows.flatMap((r) => (r[ctrl] ? [r[ctrl].left] : []))) <= 1,
+          ctrl + " horizontal shift",
+        );
+        check(
+          span(rows.flatMap((r) => (r[ctrl] ? [r[ctrl].width] : []))) <= 1,
+          ctrl + " width shift",
+        );
+        check(new Set(rows.map((r) => r[ctrl]?.id).filter(Boolean)).size === 1, ctrl + " remount");
+      }
+      check(dyBottom <= 1 && dyBarTop <= 1, "vertical bottom-edge shift");
       for (const key of ["model", "effort", "permission"])
         check(transitions(key).join(",") === "1,0.45", key + " flicker");
+      check(
+        firstDimIndex("permission") === firstDimIndex("model") &&
+          firstDimIndex("effort") === firstDimIndex("model"),
+        "staggered dim wave",
+      );
+      check(
+        rows.every((r) => !(r.primary?.mode === "send" && r.primary.disabled)),
+        "disabled send flash",
+      );
       check(rows.at(-1).stop, "missing pause");
       check(
         rows.every((r) => r.permission?.text === "请求审批" && r.effort?.text === "高"),
         "choice changed",
       );
-      check(
-        new Set(rows.map((r) => r.model?.id)).size <= (name === "first" ? 2 : 1),
-        "unexpected remount",
-      );
     } else if (name === "queue") {
-      // 运行中非空输入时，次级停止按钮与主发送/排队按钮并排常驻；提交清空后恢复单停止按钮。
+      // 运行中非空输入在固定 28×28 主动作槽位原地切换为发送，零相邻停止按钮与零水平位移；提交清空后原地切回停止。
       check(
         rows[0].send &&
-          rows[0].stop &&
-          rows.every((row) => row.stop) &&
+          !rows[0].stop &&
+          rows.every((row) => !row.adjacentStop) &&
           rows.at(-1).stop &&
           !rows.at(-1).send,
         "queue controls",
+      );
+      for (const ctrl of ["permission", "model", "effort", "meter", "primary"]) {
+        check(
+          span(rows.flatMap((r) => (r[ctrl] ? [r[ctrl].left] : []))) <= 1,
+          ctrl + " horizontal shift",
+        );
+        check(
+          span(rows.flatMap((r) => (r[ctrl] ? [r[ctrl].width] : []))) <= 1,
+          ctrl + " width shift",
+        );
+        check(new Set(rows.map((r) => r[ctrl]?.id).filter(Boolean)).size === 1, ctrl + " remount");
+      }
+      check(
+        new Set(rows.map((r) => r.compact)).size <= 1 &&
+          new Set(rows.map((r) => r.modelMaxWidth)).size <= 1,
+        "toolbar fit churn",
       );
     } else {
       for (const r of rows) {

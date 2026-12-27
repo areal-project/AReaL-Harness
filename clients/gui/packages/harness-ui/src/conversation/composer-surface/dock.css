@@ -122,10 +122,11 @@ button.composer-project:hover > svg,
   margin-inline: auto;
 }
 .composer-dock {
+  --composer-dock-padding-bottom: var(--spacing-field);
   margin: 0 auto;
   width: 100%;
   max-width: var(--thread-reading-width, var(--reading-width-expanded));
-  padding: var(--spacing-inline) var(--spacing-field) var(--spacing-field);
+  padding: var(--spacing-inline) var(--spacing-field) var(--composer-dock-padding-bottom);
 }
 @container composer-column (max-width: 820px) {
   .active-composer .composer-project-bar {
@@ -143,7 +144,9 @@ button.composer-project:hover > svg,
 /* A narrow host uses a navigation page; hidden main content cannot take focus. */
 @media (max-width: 1100px) {
   .composer-dock {
-    padding: calc(var(--spacing-inline) * 3 / 2) var(--spacing-field);
+    --composer-dock-padding-bottom: calc(var(--spacing-inline) * 3 / 2);
+    padding: calc(var(--spacing-inline) * 3 / 2) var(--spacing-field)
+      var(--composer-dock-padding-bottom);
   }
 }
 .composer-input-stack {

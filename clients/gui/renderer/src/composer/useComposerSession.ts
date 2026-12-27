@@ -1,7 +1,11 @@
 import { nextUnknownDraftRequestId, updateDraft, useOutbox } from "./outbox.js";
 import { useReadOnly, useConversationSubmitReadOnly } from "../PlatformReadContext.js";
 import { uploadComposerFiles } from "../ComposerUploads.js";
-import { pendingMessageProjected, usePendingMessage } from "../pendingMessage.js";
+import {
+  getPendingMessage,
+  pendingMessageProjected,
+  usePendingMessage,
+} from "../pendingMessage.js";
 import { parseMentionMarkdown } from "../mentions/mentionMarkdown.js";
 import { runningCompaction } from "../conversationEvents.js";
 import { stopConversationTurn, releaseSettledStops, useTurnStopping } from "../conversationStop.js";
@@ -34,6 +38,7 @@ import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
 import type { ComposerContext } from "./types.js";
 import { useComposerDraft, useComposerDraftRestoration } from "./useComposerDraft.js";
 import { isLocalSend, markSending, subscribeSending } from "./sending.js";
+import { resolveComposerConfig } from "./handoffConfig.js";
 
 export function useComposerSession({
   project,
@@ -195,18 +200,43 @@ export function useComposerSession({
   const desktopUnsupported =
     conversationSubmitReadOnly ||
     (!readOnly && project.desktopCapabilities?.currentCommands === false);
+  // 首条发送或已受理但回合尚未投影时，直接进入停止态，避免发送按钮先闪成置灰发送再切停止。
+  const startingTurn = Boolean(
+    !running &&
+    !compacting &&
+    !queueEditor.edit &&
+    ((activeDraft && !activeDraft.steer) || projectionPending),
+  );
   const stop = () => {
     if (executionBlocked) return;
-    if (running)
+    if (running) {
       void stopConversationTurn(action, project, thread).catch((cause: unknown) => {
         if (!wasReported(cause)) setDeliveryNotice(presentError(t, cause));
       });
+      return;
+    }
+    if (startingTurn) {
+      const pendingSend = getPendingMessage(key);
+      if (pendingSend?.cancel) {
+        pendingSend.cancel();
+        return;
+      }
+      if (pendingSend?.turnId) {
+        void stopConversationTurn(action, project, {
+          ...thread,
+          turns: [{ id: pendingSend.turnId, status: "inProgress" }],
+        }).catch((cause: unknown) => {
+          if (!wasReported(cause)) setDeliveryNotice(presentError(t, cause));
+        });
+      }
+    }
   };
   const saveQueueEdit = async () => {
     if (disabled || draft.workspaceReferencePending || sending.has(key)) return;
     await queueEditor.save();
   };
-  const config = project.configurations?.[thread.id];
+  const authoritativeConfig = project.configurations?.[thread.id];
+  const config = resolveComposerConfig(project.id, thread.id, authoritativeConfig, project.models);
   const skills = useComposerSkills({
     project,
     threadId: thread.id,
@@ -286,9 +316,12 @@ export function useComposerSession({
         options: planModeOptions(false, config?.options),
       })
     : permission;
-  // 持久快照可能只有请求的预设。仅展示已知偏好，执行权限仍由实时配置确认。
+  // 持久快照或冷启切在线尚未回填 permissions 时保留已知预设展示，不误闪“不支持”。
   const cachedPermission =
-    executionPermission === "unsupported" && (thread.persistedHistory || thread.staleHistory)
+    executionPermission === "unsupported" &&
+    (thread.persistedHistory ||
+      thread.staleHistory ||
+      (!config?.permissions && project.core?.features?.permissionPresets === true))
       ? permissionChoices.find((choice) => choice.id === config?.options?.permissionPreset)?.id
       : undefined;
   const planReady = canExecutePlan(config ?? {}, thread, project.state?.queues?.[thread.id]);
@@ -359,6 +392,7 @@ export function useComposerSession({
     showDeliveryNotice,
     inspection,
     running,
+    startingTurn,
     stopping,
     compacting,
     archived,
@@ -385,6 +419,7 @@ export function useComposerSession({
     desktopUnsupported,
     stop,
     saveQueueEdit,
+    authoritativeConfig,
     config,
     skills,
     plugins,

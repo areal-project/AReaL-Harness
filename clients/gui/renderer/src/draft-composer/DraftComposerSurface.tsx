@@ -355,36 +355,12 @@ export function renderDraftComposerSurface(
             canQueueFollowUp && canStopCreation ? (
               !hasFollowUpDraft ? (
                 <ControlHintTooltip title={stopLabel} shortcut="Esc">
-                  <ComposerActionButton
-                    type="button"
-                    variant="secondary"
-                    size="icon"
-                    mode="stop"
-                    aria-label={stopLabel}
-                    aria-busy={cancellingCreation || undefined}
-                    disabled={cancellingCreation}
-                    onClick={() => {
-                      stopCreation();
-                      api.current?.focus();
-                    }}
-                  >
-                    {cancellingCreation ? (
-                      <Spinner className="size-4" />
-                    ) : (
-                      <StopIcon className="size-4" />
-                    )}
-                  </ComposerActionButton>
-                </ControlHintTooltip>
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <ControlHintTooltip title={stopLabel} shortcut="Esc">
+                  <span className="inline-flex">
                     <ComposerActionButton
                       type="button"
                       variant="secondary"
                       size="icon"
                       mode="stop"
-                      emphasis="secondary"
-                      data-testid="chat-adjacent-stop-button"
                       aria-label={stopLabel}
                       aria-busy={cancellingCreation || undefined}
                       disabled={cancellingCreation}
@@ -396,18 +372,19 @@ export function renderDraftComposerSurface(
                       {cancellingCreation ? (
                         <Spinner className="size-4" />
                       ) : (
-                        <StopIcon className="size-3.5" />
+                        <StopIcon className="size-4" />
                       )}
                     </ComposerActionButton>
-                  </ControlHintTooltip>
-                  <ControlHintTooltip
-                    title={
-                      desktopUnsupported
-                        ? t("backend.updateRequired")
-                        : t("chat.composer.queueSend")
-                    }
-                    shortcut={prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
-                  >
+                  </span>
+                </ControlHintTooltip>
+              ) : (
+                <ControlHintTooltip
+                  title={
+                    desktopUnsupported ? t("backend.updateRequired") : t("chat.composer.queueSend")
+                  }
+                  shortcut={prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
+                >
+                  <span className="inline-flex">
                     <ComposerActionButton
                       type="submit"
                       size="icon"
@@ -418,8 +395,8 @@ export function renderDraftComposerSurface(
                     >
                       <SendMessageIcon className="size-5" />
                     </ComposerActionButton>
-                  </ControlHintTooltip>
-                </span>
+                  </span>
+                </ControlHintTooltip>
               )
             ) : undefined;
           const editorProps: PersistentChatPromptEditorProps = {
@@ -631,8 +608,9 @@ export function renderDraftComposerSurface(
                 {!executionReady && preparationStatus}
                 {!readOnly && (
                   <ComposerPermissionMenu
+                    key="permission"
                     value={chosenProfile?.readOnly ? "readOnly" : permission}
-                    disabled={editLocked}
+                    disabled={editLocked || busy}
                     capabilitiesPending={!executionReady || project.core?.features == null}
                     permissionsSupported={project.core?.features?.permissionPresets === true}
                     fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
@@ -642,31 +620,44 @@ export function renderDraftComposerSurface(
                   />
                 )}
                 {goalMode && (
-                  <ComposerGoalMode disabled={editLocked} onExit={() => changeGoalMode(false)} />
+                  <ComposerGoalMode
+                    key="goal"
+                    disabled={editLocked || busy}
+                    onExit={() => changeGoalMode(false)}
+                  />
                 )}
                 {plan && (
                   <ComposerPlanMode
-                    disabled={editLocked || chosenProfile?.readOnly === true}
+                    key="plan"
+                    disabled={editLocked || busy || chosenProfile?.readOnly === true}
                     onExit={() => setPlanMode(false)}
                   />
                 )}
               </>
             ),
-            betweenCancelAndSubmitAction: modelReady && (
+            betweenCancelAndSubmitAction: (
               <>
-                <ComposerModelMenu
-                  value={effectiveModel}
-                  disabled={modelSelectionDisabled}
-                  effort={effort}
-                  serviceTier={serviceTier}
-                  onServiceTierChange={controls.changeServiceTier}
-                  onEffortChange={controls.changeEffort}
-                  options={models.options}
-                  onChange={controls.changeModel}
-                  onClose={() => api.current?.focus()}
-                />
+                {modelReady && (
+                  <ComposerModelMenu
+                    key="model"
+                    value={effectiveModel}
+                    disabled={modelSelectionDisabled}
+                    effort={effort}
+                    serviceTier={serviceTier}
+                    onServiceTierChange={controls.changeServiceTier}
+                    onEffortChange={controls.changeEffort}
+                    options={models.options}
+                    onChange={controls.changeModel}
+                    onClose={() => api.current?.focus()}
+                  />
+                )}
                 {!readOnly && (
-                  <ContextMeter project={project} action={readAction} anchor={menuAnchor} />
+                  <ContextMeter
+                    key="context-meter"
+                    project={project}
+                    action={readAction}
+                    anchor={menuAnchor}
+                  />
                 )}
               </>
             ),
