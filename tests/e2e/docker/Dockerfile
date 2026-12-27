@@ -23,6 +23,7 @@ COPY upstream/pins.json ./upstream/pins.json
 COPY Cargo.toml Cargo.lock ./
 COPY core ./core
 COPY clients/client-core ./clients/client-core
+COPY clients/client-transport ./clients/client-transport
 COPY clients/cli ./clients/cli
 COPY clients/tui ./clients/tui
 COPY runtime ./runtime
@@ -40,6 +41,7 @@ COPY upstream/pins.json ./upstream/pins.json
 COPY Cargo.toml Cargo.lock ./
 COPY core ./core
 COPY clients/client-core ./clients/client-core
+COPY clients/client-transport ./clients/client-transport
 COPY clients/cli ./clients/cli
 COPY clients/tui ./clients/tui
 COPY runtime ./runtime
