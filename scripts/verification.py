@@ -2,6 +2,7 @@
 """Record matching test artifacts, deploy an idle fixed slot, and diagnose startup."""
 
 import argparse
+import ast
 from contextlib import contextmanager
 import hashlib
 import importlib.util
@@ -9,10 +10,15 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
 
 from package import UNKNOWN_NOGIT_HASH, source_input_hash, private_shell_info
 from install import TARGETS, verify_bundle
@@ -35,6 +41,124 @@ BUILD_FLAG_KEYS = frozenset(
 PROFILES = frozenset(("debug", "release", "release-local"))
 
 
+# Ubuntu 22.04 的 Python 3.10 没有 tomllib。只接受构建配置常用的 TOML 子集，
+# 未识别的语法一律报错，避免漏算 include 或忽略 build 输出目录。
+_TOML_TOKEN = re.compile(
+    r"""[ \t]+|#[^\n]*|\n|[\[\]{},=.]|[A-Za-z0-9_-]+|"""
+    r''''[^'\n]*'|"(?:[^"\\\n]|\\(?:[btnfr"\\]|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))*"'''
+)
+
+
+def _load_toml(source):
+    if tomllib is not None:
+        return tomllib.loads(source)
+    source = source.replace("\r\n", "\n")
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f]", source):
+        raise ValueError("invalid TOML control character")
+    pos = 0
+    tokens = []
+    while pos < len(source):
+        match = _TOML_TOKEN.match(source, pos)
+        if not match:
+            raise ValueError(f"unsupported TOML at offset {pos}")
+        pos = match.end()
+        if match[0][0] not in " \t#":
+            tokens.append(match[0])
+    tokens.reverse()
+
+    def accept(token):
+        if tokens and tokens[-1] == token:
+            tokens.pop()
+            return True
+        return False
+
+    def require(token):
+        if not accept(token):
+            raise ValueError(f"expected TOML {token!r}")
+
+    def lines():
+        while accept("\n"):
+            pass
+
+    def atom(key=False):
+        if not tokens:
+            raise ValueError("incomplete TOML")
+        token = tokens.pop()
+        if token.startswith("'"):
+            return token[1:-1]
+        if token.startswith('"'):
+            try:
+                value = ast.literal_eval(token)
+                value.encode("utf-8")
+                return value
+            except (SyntaxError, UnicodeError) as error:
+                raise ValueError("invalid TOML string") from error
+        if key and re.fullmatch(r"[A-Za-z0-9_-]+", token):
+            return token
+        if not key:
+            if token in ("true", "false"):
+                return token == "true"
+            if re.fullmatch(r"[+-]?(0|[1-9][0-9]*)", token):
+                return int(token)
+        raise ValueError("unsupported TOML atom")
+
+    def assign(table):
+        key = atom(key=True)
+        require("=")
+        if key in table:
+            raise ValueError("duplicate TOML key")
+        table[key] = value()
+
+    def value():
+        if accept("["):
+            items = []
+            lines()
+            while not accept("]"):
+                items.append(value())
+                lines()
+                if accept("]"):
+                    break
+                require(",")
+                lines()
+            return items
+        if accept("{"):
+            table = {}
+            if not accept("}"):
+                assign(table)
+                while accept(","):
+                    assign(table)
+                require("}")
+            return table
+        return atom()
+
+    root = current = {}
+    tables, declared = set(), set()
+    lines()
+    while tokens:
+        if accept("["):
+            current = root
+            path = ()
+            while True:
+                key = atom(key=True)
+                path += (key,)
+                if key in current and path not in tables:
+                    raise ValueError("TOML table conflicts with existing value")
+                tables.add(path)
+                current = current.setdefault(key, {})
+                if not accept("."):
+                    break
+            require("]")
+            if path in declared:
+                raise ValueError("duplicate TOML table")
+            declared.add(path)
+        else:
+            assign(current)
+        if tokens:
+            require("\n")
+            lines()
+    return root
+
+
 def _expand_cargo_config(path, anchor, seen):
     # 按 Cargo include 语义递归展开配置（先低优先级的被包含文件，后当前文件），循环或畸形条目一律拒绝。
     try:
@@ -43,12 +167,14 @@ def _expand_cargo_config(path, anchor, seen):
             raise ValueError(f"Cargo config include cycle detected: {path}")
         seen.add(rp)
         raw_bytes = rp.read_bytes()
-        parsed = tomllib.loads(raw_bytes.decode("utf-8"))
-    except (OSError, RuntimeError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        parsed = _load_toml(raw_bytes.decode("utf-8"))
+    except (OSError, RuntimeError, ValueError) as error:
         raise ValueError(f"unable to parse Cargo config {path}: {error}") from error
     entries = []
     if "include" in parsed:
         includes = parsed["include"]
+        if isinstance(includes, str):
+            includes = [includes]
         if not isinstance(includes, list):
             raise ValueError(f"invalid Cargo config include in {path}: expected list")
         for item in includes:
@@ -202,7 +328,7 @@ def build_recipe(root, profile, env=None, *, auto_install_rustc=True):
     cfg = _cargo_build_config(root, active, entries)
     cfg_rc = cfg["rustc"][0] if "rustc" in cfg and isinstance(cfg["rustc"][0], str) else None
     tc = root / "rust-toolchain.toml"
-    ch = tomllib.loads(tc.read_text()).get("toolchain", {}).get("channel") if tc.is_file() else None
+    ch = _load_toml(tc.read_text()).get("toolchain", {}).get("channel") if tc.is_file() else None
     probe_env = active if auto_install_rustc else {**active, "RUSTUP_AUTO_INSTALL": "0"}
     try:
         cmd = [active.get("RUSTC") or active.get("CARGO_BUILD_RUSTC") or cfg_rc or "rustc", "-Vv"]
