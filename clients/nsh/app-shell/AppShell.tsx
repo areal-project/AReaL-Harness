@@ -126,6 +126,8 @@ import {
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
 import { NativeTasksWorkspace } from "../features/tasks";
+import { NativeBotsAuthView } from "../features/surfaces/NativeBotsAuthView";
+import { ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
 import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
@@ -872,8 +874,60 @@ export function AppShell(props: AppShellProps) {
   let languageChosen = false;
   const surfaceOwner = signal<WorkspaceSurfaceOwner>("chat");
   const slotSession = signal<ManageWindowSession | null>(null);
-  // 用布尔派生隔离子槽与原生 Tasks 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
+  // 用布尔派生隔离子槽与原生 Tasks / Bots 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
   const nativeTasksActive = computed(() => surfaceOwner() === "tasks");
+  const nativeBotsActive = computed(() => surfaceOwner() === "bots" && !slotSession());
+  type NavHistoryEntry =
+    | { kind: "thread"; target: Target }
+    | { kind: "tasks" }
+    | { kind: "bots" };
+  const navHistory = signal<NavHistoryEntry[]>([]);
+  const navHistoryIndex = signal(-1);
+  let navigatingHistory = false;
+  const recordNavEntry = (entry: NavHistoryEntry) => {
+    if (navigatingHistory) return;
+    const list = navHistory();
+    const idx = navHistoryIndex();
+    const cur = idx >= 0 ? list[idx] : undefined;
+    const same =
+      cur &&
+      cur.kind === entry.kind &&
+      (cur.kind !== "thread" ||
+        (entry.kind === "thread" &&
+          cur.target.projectId === entry.target.projectId &&
+          cur.target.threadId === entry.target.threadId));
+    if (same) return;
+    const next = [...list.slice(0, idx + 1), entry].slice(-32);
+    navHistory.set(next);
+    navHistoryIndex.set(next.length - 1);
+  };
+  const canGoBack = () => navHistoryIndex() > 0;
+  const canGoForward = () => navHistoryIndex() >= 0 && navHistoryIndex() < navHistory().length - 1;
+  const navigateHistoryDelta = (delta: -1 | 1) => {
+    const nextIdx = navHistoryIndex() + delta;
+    const list = navHistory();
+    if (nextIdx < 0 || nextIdx >= list.length) return;
+    navHistoryIndex.set(nextIdx);
+    const entry = list[nextIdx];
+    navigatingHistory = true;
+    try {
+      if (entry.kind === "thread") void select(entry.target);
+      else if (entry.kind === "tasks") void openSurface("tasks");
+      else if (entry.kind === "bots") void openSurface("bots");
+    } finally {
+      navigatingHistory = false;
+    }
+  };
+  effect(() => {
+    const owner = surfaceOwner();
+    const target = owner === "chat" ? active() : null;
+    queueMicrotask(() => {
+      if (disposed) return;
+      if (owner === "tasks") recordNavEntry({ kind: "tasks" });
+      else if (owner === "bots") recordNavEntry({ kind: "bots" });
+      else if (target) recordNavEntry({ kind: "thread", target });
+    });
+  });
   void Storage.getItem("areal:nsh:settings-locale")
     .then((raw) => {
       if (!disposed && (raw === "en" || raw === "zh-CN") && !props.nativeLocale && !languageChosen) {
@@ -1462,6 +1516,11 @@ export function AppShell(props: AppShellProps) {
     const target = buildSurfaceTarget(kind, session);
     if (!target) return notify(() => tr("Select a conversation"));
     if (managementUnavailable()) {
+      if (kind === "bots") {
+        manageUnavailable.set(null);
+        setActiveSlotSession("bots", null);
+        return;
+      }
       showManageUnavailable(kind, "missing_capability");
       return;
     }
@@ -1573,6 +1632,11 @@ export function AppShell(props: AppShellProps) {
       return;
     }
     slotReturnToken = undefined;
+    if (kind === "bots") {
+      manageUnavailable.set(null);
+      setActiveSlotSession("bots", null);
+      return;
+    }
     if (outcome.kind === "unavailable") {
       showManageUnavailable(kind, outcome.reason);
       return;
@@ -2291,6 +2355,21 @@ export function AppShell(props: AppShellProps) {
     return null;
   };
 
+  const canWorkProjectless = () => {
+    const authCaps = host.authority?.()?.capabilities;
+    return Boolean(
+      host.prepareProjectless &&
+        (authCaps?.canChooseProjectlessDirectory ||
+          authCaps?.writeMethods?.includes("projectless.command")),
+    );
+  };
+  const isProjectlessEmpty = () =>
+    !active() &&
+    !draftTarget() &&
+    connectionPhase() === "connected" &&
+    groups().length === 0 &&
+    canWorkProjectless();
+
   const renderEmptyWorkspace = () => {
     const phase = connectionPhase();
     const scheme = colorScheme();
@@ -2355,6 +2434,39 @@ export function AppShell(props: AppShellProps) {
     }
     const primaryProject = groups()[0]?.name;
     const hasAnyProject = groups().length > 0;
+    if (!hasAnyProject && canWorkProjectless()) {
+      return (
+        <ProjectlessEmptyComposer
+          host={host}
+          canAddProject={canAddProject()}
+          busy={!!busy()}
+          onAddProject={() => void addProject()}
+          onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+          onPreparedSend={async (projectId, initialText) => {
+            await host.refreshShell?.().catch(() => {});
+            const preparedGroup = groups().find((g) => g.project.projectId === projectId);
+            const createNav = ++navEpoch;
+            let gen = preparedGroup?.project.serviceGeneration ?? getLiveServiceGeneration(projectId);
+            if (!gen && host.activateProject) {
+              const res = await host.activateProject(projectId, () => !disposed && navEpoch === createNav);
+              gen = res.serviceGeneration;
+            }
+            if (disposed || navEpoch !== createNav || !gen) return;
+            draftTarget.set({
+              project: {
+                projectId,
+                serviceGeneration: gen,
+                alias: preparedGroup?.project.alias,
+              },
+              name: preparedGroup?.name || tr("Work outside a project"),
+              sourceRoot: preparedGroup?.project.workspace ?? "",
+              navEpoch: createNav,
+              initialText,
+            });
+          }}
+        />
+      );
+    }
     return (
       <View
         testID="workspace.empty"
@@ -2489,6 +2601,11 @@ export function AppShell(props: AppShellProps) {
               !!host.authority?.()?.capabilities.canManage
             }
             onCollapseSidebar={props.demo ? undefined : () => sidebarCollapsed.set(true)}
+            onOpenPlugins={props.demo ? undefined : () => void openNativeSettingsWindow("plugins")}
+            canGoBack={props.demo ? undefined : canGoBack}
+            canGoForward={props.demo ? undefined : canGoForward}
+            onGoBack={props.demo ? undefined : () => navigateHistoryDelta(-1)}
+            onGoForward={props.demo ? undefined : () => navigateHistoryDelta(1)}
             botsEnabled={botsEnabled}
             onOpenSurface={props.demo ? undefined : (kind) => void openSurface(kind)}
             activeSurface={surfaceOwner()}
@@ -2618,6 +2735,27 @@ export function AppShell(props: AppShellProps) {
               />
             );
           }
+          if (nativeBotsActive()) {
+            return (
+              <NativeBotsAuthView
+                host={host}
+                sidebarVisible={sidebarVisible()}
+                headerPaddingLeft={workspaceHeaderPaddingLeft({
+                  sidebarVisible: sidebarVisible(),
+                  windowMode: windowState()?.mode,
+                  titleBarLeftInset: titleBar()?.left,
+                })}
+                onExpandSidebar={() => {
+                  sidebarCollapsed.set(false);
+                  if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                    inspectorOpen.set(false);
+                  }
+                }}
+                onOpenMobileSettings={() => void openNativeSettingsWindow("mobile")}
+                onBackToChat={() => void leaveWorkspaceSlot("button_close", true)}
+              />
+            );
+          }
           if (nativeTasksActive()) {
             return (
               <NativeTasksWorkspace
@@ -2688,7 +2826,7 @@ export function AppShell(props: AppShellProps) {
                   testID="workspace.titlebar"
             style={{
               height: TITLE_BAR_HEIGHT,
-              borderBottomWidth: 1,
+              borderBottomWidth: active() || draftTarget() ? 1 : 0,
               borderColor: surfacePalette(colorScheme()).border,
               backgroundColor: surfacePalette(colorScheme()).bg,
               paddingLeft: workspaceHeaderPaddingLeft({
@@ -2781,107 +2919,113 @@ export function AppShell(props: AppShellProps) {
                 gap: 2,
               }}
             >
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="changes.toggle"
-                accessibilityLabel={tr("Changes")}
-                tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
-                selected={inspectorOpen() && inspectorMode() === "changes"}
-                disabled={!threadVisible()}
-                onPress={() => {
-                  if (inspectorOpen() && inspectorMode() === "changes") {
-                    inspectorOpen.set(false);
-                  } else {
-                    inspectorMode.set("changes");
-                    inspectorOpen.set(true);
-                  }
-                }}
-              >
-                <Icon
-                  icon={GitCompareArrows}
-                  size={16}
-                  class={iconClassFor(
-                    colorScheme(),
-                    inspectorOpen() && inspectorMode() === "changes" ? "default" : "muted",
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="browser.toggle"
-                accessibilityLabel={tr("Browser")}
-                tooltip={<Tooltip>{tr("Browser")}</Tooltip>}
-                selected={inspectorOpen() && inspectorMode() === "browser"}
-                disabled={missing().includes("Browser")}
-                onPress={() => {
-                  if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
-                  else void showBrowser();
-                }}
-              >
-                <Icon
-                  icon={Globe}
-                  size={16}
-                  class={iconClassFor(
-                    colorScheme(),
-                    inspectorOpen() && inspectorMode() === "browser" ? "default" : "muted",
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="side.toggle"
-                accessibilityLabel={tr("Side Chat")}
-                tooltip={<Tooltip>{tr("Side Chat")}</Tooltip>}
-                selected={inspectorOpen() && inspectorMode() === "side"}
-                disabled={!active()}
-                onPress={() => {
-                  if (sideOpen() && inspectorOpen()) inspectorOpen.set(false);
-                  else {
-                    inspectorMode.set("side");
-                    inspectorOpen.set(true);
-                  }
-                }}
-              >
-                <Icon
-                  icon={MessageSquare}
-                  size={16}
-                  class={iconClassFor(
-                    colorScheme(),
-                    inspectorOpen() && inspectorMode() === "side" ? "default" : "muted",
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="terminal.toggle"
-                accessibilityLabel={tr("Terminal")}
-                tooltip={<Tooltip>{missing().includes("Terminal") ? tr("Terminal") + tr(" unavailable. ") : tr("Terminal")}</Tooltip>}
-                selected={terminalOpen()}
-                disabled={
-                  !threadVisible() ||
-                  host.authority?.()?.capabilities.canTerminal === false ||
-                  missing().includes("Terminal")
-                }
-                onPress={() => terminalOpen.set(!terminalOpen())}
-              >
-                <Icon
-                  icon={Terminal}
-                  size={16}
-                  class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
-                />
-              </Button>
+              {() =>
+                !isProjectlessEmpty() ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="changes.toggle"
+                      accessibilityLabel={tr("Changes")}
+                      tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "changes"}
+                      disabled={!threadVisible()}
+                      onPress={() => {
+                        if (inspectorOpen() && inspectorMode() === "changes") {
+                          inspectorOpen.set(false);
+                        } else {
+                          inspectorMode.set("changes");
+                          inspectorOpen.set(true);
+                        }
+                      }}
+                    >
+                      <Icon
+                        icon={GitCompareArrows}
+                        size={16}
+                        class={iconClassFor(
+                          colorScheme(),
+                          inspectorOpen() && inspectorMode() === "changes" ? "default" : "muted",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="browser.toggle"
+                      accessibilityLabel={tr("Browser")}
+                      tooltip={<Tooltip>{tr("Browser")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "browser"}
+                      disabled={missing().includes("Browser")}
+                      onPress={() => {
+                        if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
+                        else void showBrowser();
+                      }}
+                    >
+                      <Icon
+                        icon={Globe}
+                        size={16}
+                        class={iconClassFor(
+                          colorScheme(),
+                          inspectorOpen() && inspectorMode() === "browser" ? "default" : "muted",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="side.toggle"
+                      accessibilityLabel={tr("Side Chat")}
+                      tooltip={<Tooltip>{tr("Side Chat")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "side"}
+                      disabled={!active()}
+                      onPress={() => {
+                        if (sideOpen() && inspectorOpen()) inspectorOpen.set(false);
+                        else {
+                          inspectorMode.set("side");
+                          inspectorOpen.set(true);
+                        }
+                      }}
+                    >
+                      <Icon
+                        icon={MessageSquare}
+                        size={16}
+                        class={iconClassFor(
+                          colorScheme(),
+                          inspectorOpen() && inspectorMode() === "side" ? "default" : "muted",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="terminal.toggle"
+                      accessibilityLabel={tr("Terminal")}
+                      tooltip={<Tooltip>{missing().includes("Terminal") ? tr("Terminal") + tr(" unavailable. ") : tr("Terminal")}</Tooltip>}
+                      selected={terminalOpen()}
+                      disabled={
+                        !threadVisible() ||
+                        host.authority?.()?.capabilities.canTerminal === false ||
+                        missing().includes("Terminal")
+                      }
+                      onPress={() => terminalOpen.set(!terminalOpen())}
+                    >
+                      <Icon
+                        icon={Terminal}
+                        size={16}
+                        class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
+                      />
+                    </Button>
+                  </>
+                ) : null
+              }
               <DropdownMenu
                 placement="bottom"
                 align="end"

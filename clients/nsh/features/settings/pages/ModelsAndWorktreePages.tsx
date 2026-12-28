@@ -12,7 +12,6 @@ import {
   Badge,
   Button,
   Input,
-  Switch,
   Textarea,
 } from "nsh-longbridge";
 import type {
@@ -24,6 +23,7 @@ import {
   SettingsGroup,
   SettingsNotice,
   SettingsRow,
+  SettingsSwitch,
 } from "../../../components/settings-kit";
 import { tokens } from "../../../ui-kit/desktopTokens";
 import { createWorktreeController } from "../controls";
@@ -479,7 +479,7 @@ export function WorktreePage(props: {
           description={props.ctx.copy().worktree.fetchDesc}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.worktree.fetch.switch"
               size="sm"
               checked={defaults().fetchBeforeCreate}
@@ -496,7 +496,7 @@ export function WorktreePage(props: {
           description={props.ctx.copy().worktree.autoCleanupDesc}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.worktree.autoCleanup.switch"
               size="sm"
               checked={defaults().autoCleanup}

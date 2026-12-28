@@ -138,18 +138,28 @@ export function TerminalPane(props: {
     session?.stop();
   });
 
-  const showStatusStrip = () =>
-    Boolean(rejection()) ||
-    state() === "Cleanup unknown" ||
-    partialOutput();
+  const showFailureBody = () =>
+    Boolean(rejection()) || state() === "Cleanup unknown";
 
-  const statusSummary = () => {
-    const parts: string[] = [];
-    if (state() === "Cleanup unknown") {
-      parts.push(tr("Cleanup unconfirmed · verify before restarting"));
+  const formattedRejection = () =>
+    rejection()
+      .split(" (")[0]
+      .split(" · ")
+      .map((part) =>
+        /^(connect|hello|capability|attach|processStart)\/[A-Z_]+$/.test(part)
+          ? part
+          : statusText(part),
+      )
+      .join(" · ");
+
+  const retryStart = () => {
+    if (state() === "Ready") {
+      void start();
+    } else if (state() !== "Starting" && state() !== "Checking") {
+      void check().then(() => {
+        if (!lifetime.signal.aborted && state() === "Ready") void start();
+      });
     }
-    if (partialOutput()) parts.push(tr("Output truncated or gapped"));
-    return parts.join(" · ");
   };
 
   return (
@@ -233,22 +243,6 @@ export function TerminalPane(props: {
           ) : null
         }
         <View style={{ flex: 1 }} />
-        {() =>
-          state() === "Ready" && rejection() && retryAllowed() ? (
-            <Button
-              variant="outline"
-              size="xs"
-              testID="terminal.start"
-              onPress={() => void start()}
-            >
-              {tr("Retry")}
-            </Button>
-          ) : state() === "Cleanup unknown" || reconcileAllowed() ? (
-            <Button variant="outline" size="xs" disabled={state() === "Checking"} onPress={() => void check()}>
-              {reconcileAllowed() ? tr("Check submission") : tr("Check again")}
-            </Button>
-          ) : null
-        }
         <Button
           variant="ghost"
           size="xs"
@@ -273,83 +267,118 @@ export function TerminalPane(props: {
         </Button>
       </View>
 
-      {/* 独立运行状态、退出码、清理与阶段诊断行（对齐 Electron 状态条） */}
+      {/* 非故障态仅在输出被截断时显示克制中性提示；启动失败与清理未决改入正文区静默呈现 */}
       {() => {
-        if (!showStatusStrip()) return null;
+        if (!partialOutput() || showFailureBody()) return null;
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
-        const isWarning = Boolean(rejection()) || state() === "Cleanup unknown";
         return (
           <View
             testID="terminal.status"
             style={{
               flexDirection: "row",
-              flexWrap: "wrap",
               alignItems: "center",
-              gap: 10,
               paddingLeft: 12,
               paddingRight: 12,
-              paddingTop: 5,
-              paddingBottom: 5,
+              paddingTop: 4,
+              paddingBottom: 4,
               borderBottomWidth: hairlineTokens(scheme).width,
-              borderColor: isWarning ? calmNoticeColors(scheme).border : hairlineTokens(scheme).resting,
-              backgroundColor: isWarning ? calmNoticeColors(scheme).bg : elevationLadder(scheme).L1,
+              borderColor: hairlineTokens(scheme).resting,
+              backgroundColor: elevationLadder(scheme).L1,
             }}
           >
             <Text
               role="status"
               style={{
                 fontSize: tokens.typography.micro,
-                color: isWarning ? calmNoticeColors(scheme).text : palette.muted,
+                color: surfacePalette(scheme).muted,
               }}
             >
-              {statusSummary()}
+              {tr("Output truncated or gapped")}
             </Text>
-            {rejection() ? (
-              <Text
-                testID="terminal.diagnostic"
-                role="alert"
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: calmNoticeColors(scheme).text,
-                }}
-              >
-                {rejection().split(" (")[0].split(" · ").map(part => /^(connect|hello|capability|attach|processStart)\/[A-Z_]+$/.test(part) ? part : statusText(part)).join(" · ")}
-              </Text>
-            ) : null}
-            {reconcileAllowed() ? (
-              <Text
-                testID="terminal.reconcile-hint"
-                style={{ fontSize: tokens.typography.micro, color: calmNoticeColors(scheme).text }}
-              >
-                {tr("The original terminal request is still being reconciled. It will clear only after confirmed cleanup.")}
-              </Text>
-            ) : null}
           </View>
         );
       }}
 
-      {/* 终端视口区（带克制内边距，避免文字紧贴面板边缘） */}
-      <View style={{ flex: 1, padding: 8, backgroundColor: surfacePalette(colorScheme()).bg }}>
-        <Terminal
-          ref={(value) => {
-            ref = value;
-            if (value && props.initialPreview?.output) {
-              value.write(props.initialPreview.output);
-            }
-          }}
-          style={{ flex: 1 }}
-          accessibilityLabel={tr("Local terminal")}
-          sendComposing={terminalOptions.sendComposing}
-          readOnly={state() !== "Running"}
-          onData={({ data }) => {
-            if (state() === "Running") session?.input.write(data);
-          }}
-          onResize={(value) => {
-            size = value;
-            if (state() === "Running") session?.input.resize(value);
-          }}
-        />
+      {/* 终端视口区（失败态直接于正文内静默展示消息 + 重试按钮，1:1 对齐 Electron） */}
+      <View style={{ flex: 1, padding: showFailureBody() ? 12 : 8, backgroundColor: surfacePalette(colorScheme()).bg }}>
+        {() => {
+          if (!showFailureBody()) return null;
+          const scheme = colorScheme();
+          const palette = surfacePalette(scheme);
+          const failureText = rejection()
+            ? formattedRejection()
+            : tr("Cleanup unconfirmed · verify before restarting");
+          return (
+            <View
+              testID="terminal.failure"
+              style={{
+                gap: tokens.spacing.sm,
+                alignItems: "flex-start",
+              }}
+            >
+              <Text
+                testID="terminal.diagnostic"
+                role="alert"
+                style={{
+                  fontSize: tokens.typography.body,
+                  color: palette.text,
+                }}
+              >
+                {failureText}
+              </Text>
+              {reconcileAllowed() ? (
+                <Text
+                  testID="terminal.reconcile-hint"
+                  style={{ fontSize: tokens.typography.meta, color: palette.muted }}
+                >
+                  {tr("The original terminal request is still being reconciled. It will clear only after confirmed cleanup.")}
+                </Text>
+              ) : null}
+              {state() === "Cleanup unknown" || reconcileAllowed() ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  testID="terminal.check"
+                  disabled={state() === "Checking"}
+                  onPress={() => void check()}
+                >
+                  {reconcileAllowed() ? tr("Check submission") : tr("Check again")}
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  testID="terminal.start"
+                  disabled={state() === "Starting" || state() === "Checking" || (state() !== "Ready" && !retryAllowed())}
+                  onPress={retryStart}
+                >
+                  {tr("Retry starting terminal")}
+                </Button>
+              )}
+            </View>
+          );
+        }}
+        <View style={showFailureBody() ? { height: 0, overflow: "hidden" } : { flex: 1 }}>
+          <Terminal
+            ref={(value) => {
+              ref = value;
+              if (value && props.initialPreview?.output) {
+                value.write(props.initialPreview.output);
+              }
+            }}
+            style={{ flex: 1 }}
+            accessibilityLabel={tr("Local terminal")}
+            sendComposing={terminalOptions.sendComposing}
+            readOnly={state() !== "Running"}
+            onData={({ data }) => {
+              if (state() === "Running") session?.input.write(data);
+            }}
+            onResize={(value) => {
+              size = value;
+              if (state() === "Running") session?.input.resize(value);
+            }}
+          />
+        </View>
       </View>
     </View>
   );

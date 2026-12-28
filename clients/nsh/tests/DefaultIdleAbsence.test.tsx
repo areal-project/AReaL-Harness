@@ -71,9 +71,14 @@ test("the General language selector updates both windows in both directions", as
   await app.waitFor("text:新会话");
   await app.waitFor("text:模型设置");
   for (const page of ["常规", "外观", "使用情况", "插件", "SnapShots", "浏览器", "工作树", "钩子",
-    "模型设置", "会话配置", "云端", "数据飞轮", "手机连接", "Labs", "高级诊断"]) {
+    "模型设置", "会话配置", "云端", "数据飞轮", "手机连接", "Labs"]) {
     expect(app.texts()).toContain(page);
   }
+  await app.press("id:settings.general.openDiagnostics");
+  await app.waitFor("text:高级诊断");
+  expect(app.texts()).toContain("返回常规");
+  await app.press("id:settings.diagnostics.backToGeneral");
+  await app.waitFor("id:settings.general.locale.select");
   expect(app.texts().includes("New conversation")).toBe(false);
   expect(app.texts().includes("Models")).toBe(false);
   await app.press("id:settings.general.locale.select");

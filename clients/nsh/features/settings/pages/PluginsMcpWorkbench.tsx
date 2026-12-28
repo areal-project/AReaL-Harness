@@ -39,7 +39,6 @@ import {
   Select,
   Separator,
   Spinner,
-  Switch,
   ToggleGroup,
   ToggleGroupItem,
 } from "nsh-longbridge";
@@ -55,6 +54,9 @@ import {
   SettingsGroup,
   SettingsNotice,
   SettingsRow,
+  SettingsSearchInput,
+  SettingsSwitch,
+  elevatedTabPillColors,
 } from "../../../components/settings-kit";
 import { iconClassFor } from "../../../ui-kit/design";
 import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
@@ -420,7 +422,7 @@ function PluginDetailPanel(props: {
                     title={tr("Enable Plugin")}
                     description={tr("Toggle plugin availability for this scope.")}
                     control={
-                      <Switch
+                      <SettingsSwitch
                         testID="settings.plugins.detail.enableSwitch"
                         size="sm"
                         checked={detail.enabled}
@@ -497,7 +499,7 @@ function PluginDetailPanel(props: {
                         title={sk.name || sk.id}
                         description={tr("Skill · {0}", sk.description || sk.id)}
                         control={
-                          <Switch
+                          <SettingsSwitch
                             testID={`settings.plugins.component.skillSwitch.${sk.id}`}
                             size="sm"
                             checked={enabled}
@@ -528,7 +530,7 @@ function PluginDetailPanel(props: {
                         title={srv.serverId}
                         description={tr("MCP Server · {0}", srv.config.transport === "stdio" ? tr("Standard I/O") : tr("Streamable HTTP"))}
                         control={
-                          <Switch
+                          <SettingsSwitch
                             testID={`settings.plugins.component.mcpSwitch.${srv.serverId}`}
                             size="sm"
                             checked={enabled}
@@ -614,7 +616,7 @@ function PluginDetailPanel(props: {
                                 />
                               </View>
                             ) : def.type === "boolean" ? (
-                              <Switch
+                              <SettingsSwitch
                                 testID={`settings.plugins.config.bool.${key}`}
                                 size="sm"
                                 checked={Boolean(curVal)}
@@ -1056,7 +1058,7 @@ function PluginDetailPanel(props: {
                         title={hookTitle}
                         description={tr("Status: {0} · Trust: {1} · {2} hook(s)", hookEnabled ? tr("Active") : tr("Disabled"), hookTrusted ? tr("Trusted") : tr("Review required"), h.definitions.length)}
                         control={
-                          <Switch
+                          <SettingsSwitch
                             testID={`settings.plugins.hookSwitch.${h.pluginId}`}
                             size="sm"
                             checked={hookEnabled}
@@ -1635,22 +1637,36 @@ export function PluginsMcpPage(props: {
       <View testID="settings.plugins.tabs" style={{ gap: tokens.spacing.md }}>
         <View
           testID="settings.plugins.tabsList"
-          style={{ flexDirection: "row", alignSelf: "flex-start", alignItems: "center", gap: 2, padding: 3, borderRadius: tokens.radius.pill, backgroundColor: surfacePalette(colorScheme()).surface }}
+          style={{
+            flexDirection: "row",
+            alignSelf: "flex-start",
+            alignItems: "center",
+            gap: 2,
+            padding: 3,
+            borderRadius: tokens.radius.pill,
+            borderWidth: hairlineTokens(colorScheme()).width,
+            borderColor: hairlineTokens(colorScheme()).resting,
+            backgroundColor: surfacePalette(colorScheme()).surface,
+          }}
         >
-          {() => (["plugins", "mcp", "skills", "marketplaces"] as const).map(id => (
-            <Button
-              testID={`settings.plugins.tab.${id}`}
-              variant={activeSegment() === id ? "default" : "ghost"}
-              style={activeSegment() === id ? { backgroundColor: surfacePalette(colorScheme()).accent, borderRadius: tokens.radius.pill } : undefined}
-              labelStyle={activeSegment() === id ? { color: surfacePalette(colorScheme()).accentText } : undefined}
-              accessibilityState={{ selected: activeSegment() === id }}
-              size="xs"
-              onPress={() => activeSegment.set(id)}
-            >
-              {{ plugins: tr("Plugins"), mcp: l("MCP", "MCP 服务"), skills: tr("Skills"),
-                 marketplaces: l("Marketplace", "市场") }[id]}
-            </Button>
-          ))}
+          {() => (["plugins", "mcp", "skills", "marketplaces"] as const).map(id => {
+            const active = activeSegment() === id;
+            const pill = elevatedTabPillColors(colorScheme(), active);
+            return (
+              <Button
+                testID={`settings.plugins.tab.${id}`}
+                variant="ghost"
+                style={pill.style}
+                labelStyle={pill.labelStyle}
+                accessibilityState={{ selected: active }}
+                size="xs"
+                onPress={() => activeSegment.set(id)}
+              >
+                {{ plugins: tr("Plugins"), mcp: l("MCP", "MCP 服务"), skills: tr("Skills"),
+                   marketplaces: l("Marketplace", "市场") }[id]}
+              </Button>
+            );
+          })}
         </View>
 
         {/* 分段 1：Plugins 市场 & 详情 */}
@@ -1688,7 +1704,7 @@ export function PluginsMcpPage(props: {
               <View style={{ gap: tokens.spacing.sm }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.xs }}>
                   <View style={{ flex: 1, minWidth: 180 }}>
-                    <Input testID="settings.plugins.search" size="sm" role="search"
+                    <SettingsSearchInput testID="settings.plugins.search" size="sm"
                       placeholder={tr("Search plugins…")} value={pluginQuery()} onChange={(e) => pluginQuery.set(e.value)} />
                   </View>
                   {marketView() === "managed" ? (
@@ -1788,7 +1804,7 @@ export function PluginsMcpPage(props: {
                                     </View>
                                   </Button>
                                   {item.installed && !row.blocked && !catalog.userOnly ? (
-                                    <Switch size="sm" accessibilityLabel={title} checked={item.enabled}
+                                    <SettingsSwitch size="sm" accessibilityLabel={title} checked={item.enabled}
                                       testID={`settings.plugins.toggle.${item.id}`}
                                       disabled={!getCanWrite() || Boolean(pluginCtrl.pending) || busy()}
                                       onChange={e => void togglePlugin(item, e.checked)} />

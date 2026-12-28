@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { contrastRatio, surfacePalette } from "../ui-kit/desktopTokens";
-import { settingsIndicators } from "../components/settings-kit/SettingsControls";
+import { elevatedTabPillColors, settingsIndicators } from "../components/settings-kit/SettingsControls";
 
 test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", {
@@ -933,7 +933,7 @@ for (const theme of ["light", "dark"] as const) test("R2 Plugins active tab in "
     for (const id of tabs) {
       const selector = "id:settings.plugins.tab." + id;
       const fill = app.viewStyle(selector)?.backgroundColor?.slice(0, 7).toLowerCase();
-      expect(fill === surfacePalette(theme).accent.toLowerCase()).toBe(id === tab);
+      expect(fill === elevatedTabPillColors(theme, true).bg.toLowerCase()).toBe(id === tab);
       expect(app.accessibility(selector)?.selected).toBe(id === tab);
     }
   }

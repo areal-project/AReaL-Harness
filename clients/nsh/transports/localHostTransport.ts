@@ -1766,6 +1766,41 @@ export function createOrdinaryHostWsAdapter(
         directory: typeof result?.directory === "string" ? result.directory : path,
       };
     },
+    async prepareProjectless(requestId: string) {
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        !active.scopes.includes("manage") ||
+        !active.methods.includes("projectless.command")
+      ) throw preDispatchError("Projectless workspace unavailable");
+      const result = await active.native.write(
+        "projectless.command",
+        { operation: "prepare", requestId },
+        requestId,
+      );
+      if (closed || socket !== active.ws) {
+        throw Error("Host connection changed");
+      }
+      const projectId = typeof result?.projectId === "string" ? result.projectId : "";
+      if (!projectId) throw Error("Invalid projectless prepare response");
+      return { projectId };
+    },
+    async projectlessCatalog() {
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        !active.methods.includes("projectless.command")
+      ) throw preDispatchError("Projectless catalog unavailable");
+      const result = await active.native.read("projectless.command", { operation: "catalog" });
+      if (closed || socket !== active.ws) {
+        throw Error("Host connection changed");
+      }
+      return (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+    },
     settingsLocalAvailable: !!options?.settingsLocalCall,
     async settingsRequest(target, call) {
       const route = settingsRoute(call);

@@ -42,7 +42,6 @@ import {
   SheetHeader,
   SheetTitle,
   Spinner,
-  Switch,
   Textarea,
   ToggleGroup,
   ToggleGroupItem,
@@ -57,6 +56,8 @@ import type {
 import {
   SettingsGroup,
   SettingsNotice,
+  SettingsSearchInput,
+  SettingsSwitch,
 } from "../../../components/settings-kit";
 import {
   iconClassFor,
@@ -667,7 +668,7 @@ export function McpServersSection(props: {
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
             <View style={{ width: 220 }}>
-              <Input testID="settings.mcp.search" size="sm" role="search" placeholder={l("Search MCP servers…", "搜索 MCP 服务…")} value={query()} onChange={(e) => query.set(e.value)} />
+              <SettingsSearchInput testID="settings.mcp.search" size="sm" placeholder={l("Search MCP servers…", "搜索 MCP 服务…")} value={query()} onChange={(e) => query.set(e.value)} />
             </View>
             <Button variant="default" size="xs" testID="settings.mcp.addServer"
               disabled={!props.canWrite() || Boolean(props.controller().pending) || !props.data().direct}
@@ -1338,7 +1339,7 @@ export function SkillsSection(props: {
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
             <View style={{ width: 220 }}>
-              <Input testID="settings.skills.search" size="sm" role="search" placeholder={l("Search skills…", "搜索技能…")} value={query()} onChange={(e) => query.set(e.value)} />
+              <SettingsSearchInput testID="settings.skills.search" size="sm" placeholder={l("Search skills…", "搜索技能…")} value={query()} onChange={(e) => query.set(e.value)} />
             </View>
             <Button variant="default" size="xs" testID="settings.skills.create"
               disabled={!props.canWrite() || !props.ctx.host.settingsDesktop || Boolean(props.controller().pending) || !standaloneCapabilities.create}
@@ -1385,7 +1386,7 @@ export function SkillsSection(props: {
                     </View>
                     <View style={cardActions}>
                       {isStandalone ? (
-                        <Switch accessibilityLabel={row.name?.trim() || row.id} testID={`settings.skills.toggle.${row.scope}.${row.id}`}
+                        <SettingsSwitch accessibilityLabel={row.name?.trim() || row.id} testID={`settings.skills.toggle.${row.scope}.${row.id}`}
                           size="sm" checked={row.enabled} disabled={!writable || locked || isBusy() || Boolean(row.error) || !standaloneCapabilities.toggle}
                           onChange={(e) => void handleToggle(row, e.checked)} />
                       ) : null}

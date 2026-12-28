@@ -5,6 +5,8 @@ import { Button as BaseButton, TitleBar } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { Icon } from "nsh-icon";
 import {
+  ArrowLeft,
+  ArrowRight,
   Bot,
   ChevronDown,
   ChevronRight,
@@ -13,6 +15,7 @@ import {
   ListTodo,
   PanelLeft,
   Pin,
+  Plug,
   Plus,
   Search,
   SquarePen,
@@ -64,6 +67,11 @@ export function Sidebar(props: {
   busy: string;
   demo?: boolean;
   onCollapseSidebar?: () => void;
+  onOpenPlugins?: () => void;
+  canGoBack?: () => boolean;
+  canGoForward?: () => boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
   botsEnabled?: () => boolean;
   onOpenSurface?: (kind: "tasks" | "bots") => void;
   activeSurface?: "chat" | "tasks" | "bots" | "trajectory";
@@ -409,14 +417,15 @@ export function Sidebar(props: {
 
   return (
     <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-      {/* 46pt 无边框窗口顶栏：左侧由 TitleBar 自动避让交通灯，右侧放置收起侧栏按钮 */}
+      {/* 46pt 无边框窗口顶栏：左侧预留 macOS 交通灯安全区后放收起侧栏，右侧放后退/前进历史箭头（1:1 对齐 Electron） */}
       <TitleBar
         testID="sidebar.titlebar"
         style={{
           height: TITLE_BAR_HEIGHT,
+          paddingLeft: 78,
           paddingRight: 10,
           alignItems: "center",
-          justifyContent: "flex-end",
+          justifyContent: "space-between",
         }}
       >
         {props.onCollapseSidebar ? (
@@ -431,7 +440,33 @@ export function Sidebar(props: {
           >
             <Icon icon={PanelLeft} size={15} class={iconClassFor(colorScheme(), "muted")} />
           </Button>
-        ) : null}
+        ) : <View />}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          <Button
+            variant="ghost"
+            size="xs"
+            iconOnly
+            testID="sidebar.nav.back"
+            disabled={!props.canGoBack?.()}
+            accessibilityLabel={tr("Back")}
+            tooltip={<Tooltip>{tr("Back")}</Tooltip>}
+            onPress={() => props.onGoBack?.()}
+          >
+            <Icon icon={ArrowLeft} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            iconOnly
+            testID="sidebar.nav.forward"
+            disabled={!props.canGoForward?.()}
+            accessibilityLabel={tr("Forward")}
+            tooltip={<Tooltip>{tr("Forward")}</Tooltip>}
+            onPress={() => props.onGoForward?.()}
+          >
+            <Icon icon={ArrowRight} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          </Button>
+        </View>
       </TitleBar>
 
       {/* 品牌行与紧凑图标工具（Filter/Sort + Search） */}
@@ -596,6 +631,32 @@ export function Sidebar(props: {
             </Text>
           </BaseButton>
         ) : null}
+        {props.onOpenPlugins ? (
+          <BaseButton
+            testID="surface.plugins"
+            accessibilityLabel={tr("Plugins")}
+            onPress={props.onOpenPlugins}
+            class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+            style={{
+              height: 30,
+              borderRadius: 8,
+            }}
+          >
+            <Icon icon={Plug} size={15} class={iconClassFor(colorScheme(), "muted")} />
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 13,
+                fontWeight: "400",
+                color: surfacePalette(colorScheme()).text,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+            >
+              {tr("Plugins")}
+            </Text>
+          </BaseButton>
+        ) : null}
         {() => props.onOpenSurface && props.botsEnabled?.() === true ? (
           <BaseButton
             testID="surface.bots"
@@ -697,11 +758,11 @@ export function Sidebar(props: {
         <View style={{ gap: tokens.spacing.sm, paddingBottom: tokens.spacing.sm }}>
           {() => {
             const visibleGroups = props.groups.filter((g) => !g.hidden);
-            if (props.activeSurface !== "chat" && visibleGroups.length === 0 && props.onAddProject) {
+            if (visibleGroups.length === 0 && props.onAddProject) {
               return (
                 <BaseButton
                   testID="sidebar.emptyAddProject"
-                  accessibilityLabel={tr("Open project")}
+                  accessibilityLabel={tr("Open a project (optional)")}
                   disabled={props.canAddProject === false || !!props.busy}
                   onPress={props.onAddProject}
                   class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
@@ -711,17 +772,16 @@ export function Sidebar(props: {
                     opacity: props.canAddProject === false || props.busy ? 0.5 : 1,
                   }}
                 >
-                  <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "muted")} />
                   <Text
                     style={{
                       flex: 1,
-                      fontSize: 13,
+                      fontSize: 12.5,
                       color: surfacePalette(colorScheme()).muted,
                       numberOfLines: 1,
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {tr("Open project")}
+                    {tr("Open a project (optional)")}
                   </Text>
                 </BaseButton>
               );
