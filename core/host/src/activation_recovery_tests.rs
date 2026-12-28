@@ -2159,39 +2159,7 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
     let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
     host.bin = bin.parent().unwrap().canonicalize()?;
     let host = Rc::new(host);
-    let r = host.slots.borrow()[project].registration.clone();
-    let config = host.home.join("config.toml");
-    std::fs::write(
-        &config,
-        r#"schema_version = 1
-[model]
-name = "fixture"
-[model.providers.default]
-protocol = "chat-completions"
-endpoint = "http://127.0.0.1:9"
-"#,
-    )?;
-    let inputs = LaunchInputs {
-        workspace: r.workspace.clone(),
-        cwd: r.workspace.clone(),
-        config_home: host.home.clone(),
-        homedir: Some(host.home.clone()),
-        config_path: Some(config),
-        deployment_path: None,
-        schedule_preparation: None,
-        environment: BTreeMap::new(),
-        credential_names: vec![],
-        options: areal_local_service::LocalArgs {
-            data_dir: Some(r.data_dir),
-            ..Default::default()
-        },
-    };
-    let launch = host
-        .home
-        .join("host/launch")
-        .join(storage::digest(project.as_bytes()));
-    storage::private_dir(&launch)?;
-    storage::write(&launch.join("inputs.json"), &inputs)?;
+    write_activation_inputs(&host, project)?;
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
     let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
     session.set_activation_errors(true);
@@ -2312,5 +2280,135 @@ async fn post_cutover_cold_failure_allows_retry_and_shutdown() -> Result<()> {
         }
         assert_eq!(std::fs::read(path)?, bytes);
     }
+    Ok(())
+}
+
+fn write_activation_inputs(host: &Host, project: &str) -> Result<()> {
+    let r = host.slots.borrow()[project].registration.clone();
+    let config = host.home.join("config.toml");
+    std::fs::write(
+        &config,
+        r#"schema_version = 1
+[model]
+name = "fixture"
+[model.providers.default]
+protocol = "chat-completions"
+endpoint = "http://127.0.0.1:9"
+"#,
+    )?;
+    let inputs = LaunchInputs {
+        workspace: r.workspace.clone(),
+        cwd: r.workspace.clone(),
+        config_home: host.home.clone(),
+        homedir: Some(host.home.clone()),
+        config_path: Some(config),
+        deployment_path: None,
+        schedule_preparation: None,
+        environment: BTreeMap::new(),
+        credential_names: vec![],
+        options: areal_local_service::LocalArgs {
+            data_dir: Some(r.data_dir),
+            ..Default::default()
+        },
+    };
+    let launch = host
+        .home
+        .join("host/launch")
+        .join(storage::digest(project.as_bytes()));
+    storage::private_dir(&launch)?;
+    storage::write(&launch.join("inputs.json"), &inputs)?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
+async fn deferred_real_cold_restart_accepts_one_original_turn() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send())).await
+}
+
+async fn real_cold_send() -> Result<()> {
+    let root = tempfile::tempdir_in("/tmp")?;
+    let mut host = schedules::tests::fixture(root.path());
+    let _lease = hold_host_lease(&mut host);
+    host.bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap())
+        .parent()
+        .unwrap()
+        .canonicalize()?;
+    host.gateway.enable_deferred.set(true);
+    let host = Rc::new(host);
+    write_activation_inputs(&host, "project")?;
+    let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
+    let outcome =
+        tokio::time::timeout(Duration::from_secs(60), Box::pin(exercise_cold_send(&host))).await;
+    let mut stop = quit(&host);
+    stop.strategy = StopStrategy::Cancel;
+    let stopped = host.stop_host(stop).await?;
+    runner.abort();
+    ensure!(stopped["state"] == "completed", "{stopped}");
+    outcome?
+}
+
+async fn exercise_cold_send(host: &Rc<Host>) -> Result<()> {
+    let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
+    session.set_deferred_send(true);
+    let context = json!({"projectId":"project"});
+    let activated = session
+        .request(
+            &json!({"id":"activate","method":"project.activate","context":context,"params":{}}),
+        )
+        .await?;
+    ensure!(activated["state"] == "ready", "{activated}");
+    let service = host.slots.borrow()["project"].service.clone().unwrap();
+    let created = areal_local_service::rpc(
+        &service,
+        "areal/thread/start",
+        json!({"requestId":id(),"cwd":service.identity.workspace}),
+    )
+    .await?;
+    let thread = &created["thread"]["id"];
+    let mut stop = quit(host);
+    stop.project_id = Some("project".into());
+    stop.suppress_scheduling = false;
+    stop.service_generation = Some(service.identity.generation.clone());
+    let stopped = host.stop_project(stop).await?;
+    ensure!(
+        stopped["state"] == "completed" && host.ready_generation("project").is_none(),
+        "{stopped}"
+    );
+    let command = id();
+    let request = json!({"id":"cold","method":"session.sendDeferred","context":context,"commandId":command,"params":{"executionProjectId":"project","threadId":thread,"draftRevision":1,"text":"one cold turn","expectedConfigRevision":created["thread"]["desktop"]["configuration"]["revision"]}});
+    let start = std::time::Instant::now();
+    let stored = session.request(&request).await?;
+    let elapsed = start.elapsed();
+    ensure!(
+        stored["preparationPhase"] == "stored" && host.ready_generation("project").is_none(),
+        "{stored}"
+    );
+    let mut changes = host.changes.subscribe();
+    let accepted = loop {
+        let receipt=session.request(&json!({"id":"receipt","method":"command.read","context":context,"params":{"commandId":command}})).await?;
+        match receipt["preparationPhase"].as_str() {
+            Some("accepted") => break receipt,
+            Some("stored" | "preparing" | "dispatching") => changes.changed().await?,
+            _ => anyhow::bail!("{receipt}"),
+        }
+    };
+    eprintln!(
+        "cold send stored={elapsed:?} accepted={:?}",
+        start.elapsed()
+    );
+    let next = host.slots.borrow()["project"].service.clone().unwrap();
+    ensure!(next.identity.generation != service.identity.generation);
+    ensure!(session.request(&request).await? == accepted);
+    let read = areal_local_service::rpc(
+        &next,
+        "thread/read",
+        json!({"threadId":thread,"includeTurns":true}),
+    )
+    .await?;
+    let turns = read["thread"]["turns"]
+        .as_array()
+        .context("missing turns")?;
+    ensure!(turns.len() == 1 && turns[0]["id"] == accepted["turnId"]);
     Ok(())
 }
