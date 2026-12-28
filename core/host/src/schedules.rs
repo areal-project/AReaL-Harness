@@ -486,6 +486,13 @@ pub(super) mod tests {
     }
 
     pub(in crate::server) fn fixture(root: &Path) -> Host {
+        fixture_with_schedules(root, Schedules::load)
+    }
+
+    pub(super) fn fixture_with_schedules(
+        root: &Path,
+        load: fn(&Path) -> Result<Schedules>,
+    ) -> Host {
         let root = root.canonicalize().unwrap();
         let home = root.join("home");
         for path in [
@@ -538,7 +545,7 @@ pub(super) mod tests {
             loopback: super::loopback::Loopback::default(),
             journal: crate::journal::Journal::new(&home).unwrap(),
             remote: crate::remote_state::RemoteState::new(&home),
-            schedules: Schedules::load(&home).unwrap(),
+            schedules: load(&home).unwrap(),
             bots: super::bots::Bots::load(&home).unwrap(),
         }
     }
@@ -877,3 +884,7 @@ pub(super) mod tests {
         assert!(host.schedules.suppressed("project"));
     }
 }
+
+#[cfg(test)]
+#[path = "upgrade_capsule_tests.rs"]
+mod upgrade_capsule_tests;

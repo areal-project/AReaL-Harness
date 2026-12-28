@@ -1,0 +1,13 @@
+schema_version = 2
+
+[model]
+provider = "example"
+name = "reader"
+
+[model.providers.example]
+endpoint = "https://model.invalid/v1/responses"
+protocol = "responses"
+models = [{ id = "reader", parameters = { max_output_tokens = 8192 } }]
+
+[storage]
+session_catalog = "sqlite-lazy"

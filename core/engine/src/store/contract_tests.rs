@@ -1528,3 +1528,22 @@ async fn history_compat_archived_unarchive_roundtrip_normalizes_stale_queue_paus
         task.await.unwrap();
     }
 }
+
+#[test]
+fn upgrade_capsule_preserves_the_complete_idle_thread() -> Result<()> {
+    let bytes = include_bytes!("../../../../tests/fixtures/upgrade-capsule/session.json");
+    let record: serde_json::Value = serde_json::from_slice(bytes)?;
+    let thread = &record["thread"];
+    let dir = tempfile::tempdir()?;
+    let id = uuid::Uuid::parse_str(thread["id"].as_str().unwrap())?;
+    let path = dir.path().join(format!("{id}.json"));
+    std::fs::write(&path, bytes)?;
+    for _ in 0..2 {
+        let store = Store::open(dir.path())?;
+        let loaded = store.load(1, 0)?;
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(&serde_json::to_value(&loaded[0])?, thread);
+        assert_eq!(std::fs::read(&path)?, bytes);
+    }
+    Ok(())
+}
