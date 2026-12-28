@@ -1,3 +1,4 @@
+import { tr } from "../../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
 import type { ShellHostAdapter } from "../../chat/types";
 import type {
@@ -292,6 +293,20 @@ export class PluginController extends CrudSession {
     requireValue(Array.isArray(r.data));
     return r;
   }
+  async changeMcp(
+    input: Extract<StoreWrite, { operation: "mcpSave" | "mcpRemove" }>,
+    expectedRevision: number,
+    reload: () => Promise<Direct | null>,
+  ) {
+    const receipt = await this.store(input, expectedRevision);
+    const current = await reload();
+    requireValue(
+      current && current.revision >= receipt.revision &&
+        current.data.some(row => row.name === input.name && row.id === input.name + "@local-mcp") ===
+          (input.operation === "mcpSave"),
+      tr("Could not confirm the MCP change. Refresh the server list before editing again."),
+    );
+  }
   connections() {
     return this.read<Connections>("manage.read", {
       operation: "pluginMcp",
@@ -361,8 +376,8 @@ export class PluginController extends CrudSession {
         ...(input.scope === "project" && { projectId: this.project() }),
       };
     else if (op === "mcpSave")
-      params = { operation: op, name: input.name, server: mcpConfig(input.server) };
-    else if (op === "pluginInstall" || op === "pluginResolve")
+      params = { operation: op, projectId: this.target.projectId, name: input.name, server: mcpConfig(input.server) };
+    else if (op === "pluginInstall" || op === "pluginResolve" || op === "mcpRemove")
       params = { ...input, projectId: this.target.projectId };
     else params = input;
     const detailId =

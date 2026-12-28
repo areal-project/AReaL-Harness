@@ -61,7 +61,7 @@ Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均�
 - `workspace.resolve` 接收规范项目和可选线程，返回实际执行项目与根目录。默认要求目录存在。指定 `canonical: true` 时执行项目必须与请求一致，返回 `hidden` 及可用的 `projectName`，允许目录暂时离线。窗口侧使用 `side.*`、`workspace.command` 等专用接口。项目登记、资源修改、归档导入和项目外目录写带 `commandId`，丢失响应时用 `native.receipt` 查询原操作，未知结果不可重放。
 - `resources.status` 和 `resources.command` 的 `status` 操作返回同一资源状态。`blocksLifecycle` 表示是否阻塞生命周期操作，`blockScope` 表示阻塞范围。零项目时可直接保存用户技能、钩子和反馈偏好，首次写入由 Host 创建私有工作台目录。
 - 用 `resources.command` 读取托管项目技能时，传入 `operation=skills`、`scope=project` 和 `includeDefaultSelection=true` 可同时获取 `defaultSelection`。普通条目包含 `id`、`revision`、`name` 和 `description`，内建的 `openai-skill-creator` 只含 `id` 和 `revision`。项目同名项覆盖用户项后，Host 排除禁用或不可读的技能。`data` 仍是项目目录。省略该选项、传入 `false` 或使用自定义部署时，结果中没有 `defaultSelection`。
-- 直接添加 MCP 服务使用 `plugins.command` 的 `mcpSave` 操作，携带 `expectedRevision`。成功响应直接返回 `receipt`。插件写入不登记到 `native.receipt`，丢失响应时用 `plugins.read` 的 `mcp` 操作核对登记和修订号，不重放原命令。
+- 直接添加或删除 MCP 服务使用 `plugins.command` 的 `mcpSave` 或 `mcpRemove`，携带 `expectedRevision`。读取、写入和复查须传相同的 `projectId` 选择项目配置目录，或全部省略以使用 Host 插件库。成功响应直接返回 `receipt`。插件写入不登记到 `native.receipt`，丢失响应时用 `plugins.read` 的 `mcp` 操作核对登记和修订号，不重放原命令。
 
 ## 回环 WebSocket 与共享读路径
 

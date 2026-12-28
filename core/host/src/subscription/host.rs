@@ -453,8 +453,17 @@ impl Host {
                         None => match host.load_subscription(&input.source_id, true).await {
                             Ok(source) => source,
                             Err(failure) => {
+                                // 初始化可能已写入凭据。原操作查询必须保留同一个未知结果。
+                                let code = if failure
+                                    .downcast_ref::<wire::Error>()
+                                    .is_some_and(|e| e.code == "outcomeUnknown")
+                                {
+                                    "outcomeUnknown"
+                                } else {
+                                    "subscriptionUnavailable"
+                                };
                                 let _ = host.subscription_save_operation(&input.request_id, &digest,
-                                    json!({"requestId":input.request_id,"method":"subscription.command","state":"blocked","error":{"code":"subscriptionUnavailable","message":failure.to_string()}}));
+                                    json!({"requestId":input.request_id,"method":"subscription.command","state":"blocked","error":{"code":code,"message":failure.to_string()}}));
                                 return;
                             }
                         },

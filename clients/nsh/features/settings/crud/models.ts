@@ -1,3 +1,4 @@
+import { tr } from "../../../shared/i18n";
 import type { ShellHostAdapter } from "../../chat/types";
 import type {
   WorkbenchProviderStatus as Status,
@@ -17,6 +18,7 @@ import {
   CrudSession,
   endpoint,
   subscriptionResult,
+  subscriptionUnknown,
   record,
   requireValue,
   safeObject,
@@ -45,6 +47,20 @@ export const credentialProblems: Record<NonNullable<Status["credentialErrors"]>[
   checkUnavailable: "Credential checks are unavailable. Retry the check.",
   migrationPending: "Finish credential migration before editing.",
 };
+export function providerApplyNotice(result: Pick<Status, "projects" | "revision" | "pendingApply">, projectId?: string) {
+  const row = projectId ? result.projects?.find(item => item.projectId === projectId) : undefined;
+  const application = row?.application;
+  const warning = (message: string) => ({ message, tone: "warning" as const });
+  if (application && application.revision === result.revision) {
+    if (row?.applied && application.kind === "applied") return { message: tr("Provider saved and applied."), tone: "success" as const };
+    if (application.kind === "failed") return warning(tr("Provider saved. Could not apply it to this project."));
+    if (application.kind === "saved") return warning(tr("Provider saved. It has not been applied to this project."));
+    if (application.kind === "deferred") return warning(tr("Provider saved. Application to this project is pending."));
+  }
+  if (!row && result.pendingApply) return warning(tr("Provider saved. Application is pending."));
+  return warning(tr("Provider saved. Application to this project is unconfirmed."));
+}
+
 export function providerGroups(status: Status, query = "") {
   const matches = status.data.filter((p) =>
     [p.id, p.name, p.baseUrl, ...p.models.map((m) => m.id)]
@@ -340,16 +356,19 @@ class SubscriptionMutation extends CrudSession {
           record(r) &&
             r.method === method &&
             r.requestId === requestId &&
-            (r.state === "acceptedPending" ||
+            (r.state === "acceptedPending" || r.state === "outcomeUnknown" ||
               (r.state === "completed" && subscriptionResult(r.result, operation, sourceId)) ||
               (r.state === "blocked" && record(r.error))),
           "Check subscription receipt",
         );
-        return r as MutationReceipt;
+        const receipt = r as MutationReceipt;
+        return r.state === "blocked" && subscriptionUnknown(r.error)
+          ? { ...receipt, state: "outcomeUnknown" }
+          : receipt;
       },
       undefined,
       (r) =>
-        r.state === "acceptedPending" ||
+        r.state === "acceptedPending" || r.state === "outcomeUnknown" ||
         (r.state === "blocked" && r.error?.code !== "subscriptionUnavailable"),
     );
   }

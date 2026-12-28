@@ -601,6 +601,12 @@ export function McpServersSection(props: {
   const errorText = signal("");
   const noticeText = signal("");
 
+  const reloadDirect = async (owner: PluginController) => {
+    if (owner !== props.controller()) return null;
+    await props.onChanged();
+    return owner === props.controller() ? props.data().direct : null;
+  };
+
   const handleSave = async (name: string, server: Record<string, unknown>) => {
     const direct = props.data().direct;
     const ctrl = props.controller();
@@ -609,10 +615,11 @@ export function McpServersSection(props: {
     errorText.set("");
     noticeText.set("");
     try {
-      await ctrl.store({ operation: "mcpSave", name, server }, direct.revision);
+      await ctrl.changeMcp({ operation: "mcpSave", name, server }, direct.revision, () => reloadDirect(ctrl));
+      if (ctrl !== props.controller()) return;
+      query.set("");
       editorTarget.set(null);
       noticeText.set(tr("MCP server \"{0}\" saved.", name));
-      await props.onChanged();
     } finally {
       saving.set(false);
     }
@@ -626,10 +633,10 @@ export function McpServersSection(props: {
     errorText.set("");
     noticeText.set("");
     try {
-      await ctrl.store({ operation: "mcpRemove", name }, direct.revision);
+      await ctrl.changeMcp({ operation: "mcpRemove", name }, direct.revision, () => reloadDirect(ctrl));
+      if (ctrl !== props.controller()) return;
       deleteTarget.set(null);
       noticeText.set(tr("MCP server \"{0}\" removed.", name));
-      await props.onChanged();
     } catch (error) {
       errorText.set(errMsg(error));
     } finally {

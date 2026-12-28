@@ -1097,6 +1097,26 @@ const CODE_THEME_ITEMS = [
   "catppuccin-mocha",
 ].map((v) => ({ value: v, title: v }));
 
+function AppearanceSegment(props: {
+  group: string;
+  value: string;
+  selected: string;
+  children: string;
+}) {
+  const palette = () => surfacePalette(colorScheme());
+  const active = () => props.value === props.selected;
+  return (
+    <ToggleGroupItem
+      testID={`settings.appearance.${props.group}.${props.value}`}
+      value={props.value}
+      style={active() ? { backgroundColor: palette().accent, borderColor: palette().accent } : {}}
+      labelStyle={{ color: active() ? palette().accentText : palette().text }}
+    >
+      {props.children}
+    </ToggleGroupItem>
+  );
+}
+
 export function AppearancePage(props: {
   ctx?: SharedSettingsPageContext;
   copy: () => SettingsCopy;
@@ -1247,15 +1267,15 @@ export function AppearancePage(props: {
                 }
               }}
             >
-              <ToggleGroupItem testID="settings.appearance.theme.system" value="system">
+              <AppearanceSegment group="theme" value="system" selected={props.appearance().theme}>
                 {props.copy().appearance.themeSystem}
-              </ToggleGroupItem>
-              <ToggleGroupItem testID="settings.appearance.theme.light" value="light">
+              </AppearanceSegment>
+              <AppearanceSegment group="theme" value="light" selected={props.appearance().theme}>
                 {props.copy().appearance.themeLight}
-              </ToggleGroupItem>
-              <ToggleGroupItem testID="settings.appearance.theme.dark" value="dark">
+              </AppearanceSegment>
+              <AppearanceSegment group="theme" value="dark" selected={props.appearance().theme}>
                 {props.copy().appearance.themeDark}
-              </ToggleGroupItem>
+              </AppearanceSegment>
             </ToggleGroup>
           }
         />
@@ -1386,12 +1406,12 @@ export function AppearancePage(props: {
                 }
               }}
             >
-              <ToggleGroupItem value="color">
+              <AppearanceSegment group="diffMarkers" value="color" selected={prefs().diffMarkers}>
                 {props.copy().appearance.diffMarkersColor}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="signs">
+              </AppearanceSegment>
+              <AppearanceSegment group="diffMarkers" value="signs" selected={prefs().diffMarkers}>
                 {props.copy().appearance.diffMarkersSigns}
-              </ToggleGroupItem>
+              </AppearanceSegment>
             </ToggleGroup>
           }
         />
@@ -1414,12 +1434,12 @@ export function AppearancePage(props: {
               }
             }}
           >
-            <ToggleGroupItem testID="settings.appearance.variant.light" value="light">
+            <AppearanceSegment group="variant" value="light" selected={editingVariant()}>
               {props.copy().appearance.editingLight}
-            </ToggleGroupItem>
-            <ToggleGroupItem testID="settings.appearance.variant.dark" value="dark">
+            </AppearanceSegment>
+            <AppearanceSegment group="variant" value="dark" selected={editingVariant()}>
               {props.copy().appearance.editingDark}
-            </ToggleGroupItem>
+            </AppearanceSegment>
           </ToggleGroup>
         }
       >

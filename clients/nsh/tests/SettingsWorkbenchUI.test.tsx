@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { surfacePalette } from "../ui-kit/desktopTokens";
 
 test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", {
@@ -776,3 +777,46 @@ for (const width of [800, 1180]) test(`Extension cards and server inspection at 
   await app.press("id:settings.mcp.openPlugin." + git);
   await app.waitFor("id:settings.plugins.detailPanel");
 });
+
+test("a credential write timeout stays locked after dismissing the safe sign-in notice", async () => {
+  const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+  await app.waitFor(modelId("chatgptEntry"));
+  await app.press(modelId("chatgptEntry"));
+  await app.waitFor(modelId("chatgpt.beginLogin"));
+  await app.press("id:probe.subModeUnknown");
+  await app.press(modelId("chatgpt.beginLogin"));
+  await app.waitFor(modelId("chatgpt.error"));
+  expect(app.texts().some(t => /read-header|Some\(9\)|outcomeUnknown/.test(t))).toBe(false);
+  expect(app.texts().some(t => /Reference: [\da-f-]{36}/.test(t))).toBe(true);
+  await app.press(modelId("chatgpt.dismiss"));
+  await app.waitUntil(() => !app.count(modelId("chatgpt.error")));
+  expect(app.accessibility(modelId("chatgpt.beginLogin"))?.disabled).toBe(true);
+  expect(app.count(modelId("chatgpt.checkPending"))).toBe(1);
+});
+
+test("Save & Apply reports a deferred project even if the aggregate says applied", async () => {
+  const app = await open("./ProviderLifecycleProbe.tsx", { platform: "macos", width: 1160, height: 820 });
+  await app.waitFor(modelId("saveApplyProvider"));
+  await app.press(modelId("saveApplyProvider"));
+  await app.waitFor(modelId("saved"));
+  expect(app.texts()).toContain("Provider saved. Application to this project is pending.");
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`Appearance uses the selected fill on each independent group in ${theme}`, async () => {
+    const app = await open("./visual/ProdNativeSettingsModelsApp.tsx", { platform: "macos", width: 1080, height: 900, colorScheme: theme });
+    await app.waitFor("id:settings.nav.appearance");
+    await app.press("id:settings.nav.appearance");
+    const id = (key: string) => "id:settings.appearance." + key;
+    await app.waitFor(id("theme.system"));
+    const fill = (key: string) => app.viewStyle(id(key))?.backgroundColor?.slice(0, 7).toLowerCase();
+    const active = surfacePalette(theme).accent.toLowerCase();
+    await app.waitUntil(() => fill("theme.system") === active);
+    for (const key of ["theme.dark", "diffMarkers.signs", "variant.dark"]) {
+      await app.press(id(key));
+      await app.waitUntil(() => fill(key) === active);
+    }
+    for (const key of ["theme.system", "diffMarkers.color", "variant.light"])
+      expect(fill(key) === active).toBe(false);
+  });
+}
