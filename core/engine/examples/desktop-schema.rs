@@ -202,7 +202,7 @@ fn desktop_schema() -> Value {
     add!("areal/thread/configure", ConfigureThread);
     add!("areal/turn/start", TurnStart);
     add!("areal/turn/enqueue", TurnStart);
-    add!("areal/turn/submit", TurnSubmit);
+    add!("areal/turn/submit", TurnSubmitParams);
     add!("areal/queue/steer", QueueSteer);
     add!(
         "areal/task/tools/ready",
