@@ -1,6 +1,6 @@
 // 此函数由 Playwright 注入页面，必须保持独立于模块作用域。
 export function installHostTransportBarrier(Socket = globalThis.WebSocket) {
-  globalThis.createHostTransportBarrier = (select) => {
+  globalThis.createHostTransportBarrier = (select, shouldDropEvent) => {
     const original = Socket.prototype.send;
     const sockets = new Map();
     const held = new Set();
@@ -22,6 +22,13 @@ export function installHostTransportBarrier(Socket = globalThis.WebSocket) {
       sockets.set(socket, state);
       state.handler = function (event) {
         const reply = parse(event.data);
+        // WebSocket 上后注册的捕获监听器可能晚于原 onmessage，必须在转交前拦截推送。
+        if (
+          reply?.version === 1 &&
+          typeof reply.method === "string" &&
+          shouldDropEvent?.(reply, socket)
+        )
+          return;
         const entry = reply && state.pending.get(reply.id);
         if (!entry) return state.onmessage?.call(socket, event);
         state.pending.delete(reply.id);

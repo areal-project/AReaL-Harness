@@ -437,6 +437,45 @@ try {
         candidates: [],
       });
       const sockets = new WeakMap();
+      function shouldDropEvent(message, socket) {
+        const value = message.params;
+        const target = fixture.target;
+        if (!target || message.method !== "session.updated") return false;
+        if (fixture.candidates.length < 64) {
+          fixture.candidates.push({
+            projectId: value?.projectId,
+            serviceGeneration: value?.serviceGeneration,
+            connectionId: value?.connectionId,
+            subscriptionId: value?.subscriptionId,
+            threadId: value?.threadId,
+            turns: value?.patch?.turns?.map((turn) => ({
+              id: turn.id,
+              status: turn.head?.status,
+            })),
+          });
+        }
+        if (
+          fixture.omitted ||
+          value?.projectId !== target.projectId ||
+          value.serviceGeneration !== target.serviceGeneration ||
+          value.connectionId !== target.connectionId ||
+          value.subscriptionId !== target.subscriptionId ||
+          value.threadId !== target.threadId
+        )
+          return false;
+        const turn = value.patch?.turns?.find(
+          (item) => item.id === target.turnId && item.head?.status === "interrupted",
+        );
+        if (!turn) return false;
+        fixture.omitted = {
+          ...target,
+          turnId: turn.id,
+          sequence: value.sequence,
+          status: turn.head.status,
+        };
+        socket.close();
+        return true;
+      }
       globalThis.createHostTransportBarrier((frame, socket) => {
         if (frame.method !== "session.open" || frame.params?.view !== "conversation") return;
         const request = frame.params;
@@ -446,61 +485,6 @@ try {
           socket.addEventListener("close", () => {
             fixture.sessions = fixture.sessions.filter((entry) => entry.socket !== id);
           });
-          socket.addEventListener(
-            "message",
-            (event) => {
-              if (typeof event.data !== "string") return;
-              let message;
-              try {
-                message = JSON.parse(event.data);
-              } catch {
-                return;
-              }
-              const value = message.params;
-              const target = fixture.target;
-              if (
-                target &&
-                message.method === "session.updated" &&
-                fixture.candidates.length < 64
-              ) {
-                fixture.candidates.push({
-                  projectId: value?.projectId,
-                  serviceGeneration: value?.serviceGeneration,
-                  connectionId: value?.connectionId,
-                  subscriptionId: value?.subscriptionId,
-                  threadId: value?.threadId,
-                  turns: value?.patch?.turns?.map((turn) => ({
-                    id: turn.id,
-                    status: turn.head?.status,
-                  })),
-                });
-              }
-              if (
-                !target ||
-                fixture.omitted ||
-                message.method !== "session.updated" ||
-                value?.projectId !== target.projectId ||
-                value.serviceGeneration !== target.serviceGeneration ||
-                value.connectionId !== target.connectionId ||
-                value.subscriptionId !== target.subscriptionId ||
-                value.threadId !== target.threadId
-              )
-                return;
-              const turn = value.patch?.turns?.find(
-                (item) => item.id === target.turnId && item.head?.status === "interrupted",
-              );
-              if (!turn) return;
-              fixture.omitted = {
-                ...target,
-                turnId: turn.id,
-                sequence: value.sequence,
-                status: turn.head.status,
-              };
-              event.stopImmediatePropagation();
-              socket.close();
-            },
-            true,
-          );
         }
         return {
           onResponse(message) {
@@ -529,7 +513,7 @@ try {
             }
           },
         };
-      });
+      }, shouldDropEvent);
     }
     // 单个初始化脚本保证首个 session.open 之前已安装观察器。
     await page.addInitScript({

@@ -202,15 +202,22 @@ NON_JOURNEY_HOST_FILES = {
 
 def validate_service_coverage(manifest, tracked_paths):
     """反向核对受控服务源码，孤立边界不能代替实际旅程。"""
+    tracked = set(tracked_paths)
+    exempt = {f"core/host/src/{name}" for name in NON_JOURNEY_HOST_FILES}
+    untracked = exempt - tracked
+    if untracked:
+        raise ValueError(f"untracked Host exemptions: {', '.join(sorted(untracked))}")
+    covered = sorted(path for path in exempt if affected([path], manifest))
+    if covered:
+        raise ValueError(f"Host exemptions already covered by journeys: {', '.join(covered)}")
+
     missing = []
-    for path in tracked_paths:
+    for path in tracked - exempt:
         if not path.startswith(("core/host/src/", "core/local-service/src/")) or not path.endswith(
             ".rs"
         ):
             continue
         if path.endswith(("/tests.rs", "_tests.rs")) or "/tests/" in path:
-            continue
-        if path.removeprefix("core/host/src/") in NON_JOURNEY_HOST_FILES:
             continue
         if not affected([path], manifest):
             missing.append(path)

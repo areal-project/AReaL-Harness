@@ -39,6 +39,39 @@ test("matches request and response identity, holds and releases only the selecte
   assert.equal(socket.onmessage, handler);
 });
 
+test("drops a selected push before the onmessage handler bound before session.open", () => {
+  installHostTransportBarrier(Socket);
+  const socket = new Socket();
+  const received = [];
+  const handler = (event) => received.push(JSON.parse(event.data));
+  socket.onmessage = handler;
+  const inspected = [];
+  const barrier = createHostTransportBarrier(
+    (frame) => (frame.method === "session.open" ? {} : null),
+    (message, source) => {
+      assert.equal(source, socket);
+      inspected.push(message);
+      return message.method === "session.updated" && message.params.threadId === "target";
+    },
+  );
+  const opened = { version: 1, id: 1, result: {} };
+  const other = { version: 1, method: "session.updated", params: { threadId: "other" } };
+  const terminal = { ...other, params: { threadId: "target" } };
+  try {
+    socket.send(JSON.stringify({ id: 1, method: "session.open" }));
+    socket.reply(opened);
+    socket.reply(terminal);
+    socket.reply(other);
+    assert.deepEqual(received, [opened, other]);
+    assert.deepEqual(inspected, [terminal, other]);
+  } finally {
+    barrier.restore();
+  }
+  assert.equal(socket.onmessage, handler);
+  socket.reply(terminal);
+  assert.deepEqual(received, [opened, other, terminal]);
+});
+
 test("rejects before send, replaces only a successful matching response, and restores held gates", async () => {
   installHostTransportBarrier(Socket);
   const rejected = { reject: { code: "DENIED" } };

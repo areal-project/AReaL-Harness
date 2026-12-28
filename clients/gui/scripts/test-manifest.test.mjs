@@ -181,6 +181,24 @@ test("the setup command requires Electron through a dynamic support import", asy
   assert.match(run().stderr, /test:one.*provider-setup.*omits "electron"/);
 });
 
+test("an inline environment assignment enables the optional Electron branch without --setup", async (t) => {
+  const run = await fixture(t, [one, two]);
+  await writeFile(
+    join(run.root, "scripts/one.mjs"),
+    'if (process.argv.includes("--setup") || process.env.AREAL_SETUP_TEST_HOST) await import("./two.mjs");',
+  );
+  const file = join(run.root, "package.json");
+  const pkg = JSON.parse(await readFile(file, "utf8"));
+  pkg.scripts["test:one"] = "AREAL_SETUP_TEST_HOST_OTHER=1 node scripts/one.mjs";
+  await writeFile(file, JSON.stringify(pkg));
+  assert.equal(run().status, 0);
+  pkg.scripts["test:one"] = "AREAL_SETUP_TEST_HOST=1 node scripts/one.mjs";
+  await writeFile(file, JSON.stringify(pkg));
+  const missing = run();
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /test:one.*two\.mjs.*omits "electron"/);
+});
+
 test("only --setup reaches the real provider setup Electron driver", async () => {
   const { auditManifestRequirements } = await import("./support/manifest-requirements.mts");
   const entries = JSON.parse(await readFile(new URL("./test-manifest.json", import.meta.url)));

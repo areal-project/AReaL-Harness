@@ -42,6 +42,21 @@ class ArchitectureAndJourneys(unittest.TestCase):
         journeys.validate_service_coverage(manifest, tracked)
         journeys.validate_recipes(manifest, ROOT, tracked)
 
+    @patch.object(journeys, "NON_JOURNEY_HOST_FILES", {"feature.rs"})
+    def test_host_exemptions_must_be_tracked_and_outside_journeys(self):
+        path = "core/host/src/feature.rs"
+        manifest = {"journeys": []}
+        journeys.validate_service_coverage(manifest, [path])
+        with self.subTest("deleted"), self.assertRaisesRegex(ValueError, f"untracked.*{path}"):
+            journeys.validate_service_coverage(manifest, [])
+        manifest["journeys"].append({"id": "feature", "paths": [path]})
+        with (
+            self.subTest("covered"),
+            self.assertRaisesRegex(ValueError, f"already covered.*{path}"),
+        ):
+            journeys.validate_service_coverage(manifest, [path])
+
+    @patch.object(journeys, "NON_JOURNEY_HOST_FILES", set())
     def test_split_service_module_needs_a_reachable_journey(self):
         manifest = journeys.load_manifest()
         for path in ("core/host/src/new_owner.rs", "core/local-service/src/new_owner.rs"):

@@ -73,19 +73,21 @@ function scriptReference(node, bindings) {
 function optionalFlag(node) {
   if (!ts.isIfStatement(node)) return;
   const condition = node.expression;
-  const check =
+  const envVar =
     ts.isBinaryExpression(condition) &&
     condition.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
-    condition.right.getText().startsWith("process.env.")
-      ? condition.left
-      : condition;
+    ts.isPropertyAccessExpression(condition.right) &&
+    condition.right.expression.getText() === "process.env"
+      ? condition.right.name.text
+      : undefined;
+  const check = envVar ? condition.left : condition;
   if (
     ts.isCallExpression(check) &&
     check.expression.getText() === "process.argv.includes" &&
     check.arguments[0] &&
     ts.isStringLiteralLike(check.arguments[0])
   )
-    return check.arguments[0].text;
+    return { flag: check.arguments[0].text, envVar };
 }
 
 function expandCommand(scripts, name, seen = new Set()) {
@@ -97,6 +99,7 @@ function expandCommand(scripts, name, seen = new Set()) {
 }
 
 async function inspectScriptGraph(entryFiles, scriptsRoot, root, command, declared) {
+  const tokens = command.split(/\s+/);
   const visited = new Set();
   const unitOnly = entryFiles.every(isTestUnitFile);
   const queue = [...entryFiles];
@@ -122,8 +125,12 @@ async function inspectScriptGraph(entryFiles, scriptsRoot, root, command, declar
     const inspectElectron =
       !unitOnly || isUnit || declared.includes(rel) || rel.startsWith("scripts/support/");
     const visit = (node) => {
-      const flag = optionalFlag(node);
-      if (flag && !command.split(/\s+/).includes(flag)) {
+      const option = optionalFlag(node);
+      if (
+        option &&
+        !tokens.includes(option.flag) &&
+        !(option.envVar && tokens.some((token) => token.startsWith(`${option.envVar}=`)))
+      ) {
         if (node.elseStatement) visit(node.elseStatement);
         return;
       }
