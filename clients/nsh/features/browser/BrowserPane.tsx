@@ -683,19 +683,9 @@ export function BrowserPane(props: BrowserPaneProps) {
             textOverflow: "ellipsis",
           }}
         >
-          {tr("Host Browser")}
+          {tr("Browser")}
         </Text>
-        <StatusPill
-          label={
-            state()
-              ? human()
-                ? tr("Human control")
-                : tr("Agent control")
-              : R6B_INTERACTIVE_PARITY_VERIFIED && props.browser?.interactive
-                ? tr("Interactive")
-                : tr("Remote preview")
-          }
-        />
+        {state() ? <StatusPill label={human() ? tr("Human control") : tr("Agent control")} /> : null}
         <Button
           variant="ghost"
           size="xs"
@@ -1290,7 +1280,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             <View
               testID="browser.empty"
               role="group"
-              accessibilityLabel={tr("Host Chromium preview")}
+              accessibilityLabel={tr("Browser")}
               accessibilityValue={{ text: canOpenPage() ? "ready" : "pending" }}
               style={{
                 flex: 1,
@@ -1310,11 +1300,11 @@ export function BrowserPane(props: BrowserPaneProps) {
                         class={iconClassFor(colorScheme(), "muted")}
                       />
                     </EmptyMedia>
-                    <EmptyTitle>{tr("Host Chromium preview")}</EmptyTitle>
+                    <EmptyTitle>{tr("Browser")}</EmptyTitle>
                     <EmptyDescription>
                       {props.browser
-                        ? tr("Enter a domain or URL above to browse with Host Chromium alongside this conversation.")
-                        : tr("Connect this conversation to open Host Chromium.")}
+                        ? tr("Enter a domain or URL above to browse alongside this conversation.")
+                        : tr("Connect this conversation to open the browser.")}
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>

@@ -28,12 +28,12 @@ export function composerCardStyle(
   const borderColor = options.composing
     ? palette.warningText
     : options.focused
-      ? surface.focusBorder
+      ? line.strong
       : surface.border;
   return {
     borderRadius: 20,
     borderCurve: "continuous",
-    borderWidth: options.composing || options.focused ? 1 : line.width,
+    borderWidth: options.composing ? 1 : line.width,
     borderColor,
     backgroundColor: surface.bg,
     boxShadow: [...surfaceShadows(scheme).composer],

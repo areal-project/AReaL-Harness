@@ -968,18 +968,19 @@ test("Thirteen project failures collapse and retain per-project retries", async 
 
 test("Labs Bots switch updates the live sidebar in both directions", async () => {
   const app = await open("./visual/ProdNativeTasksApp.tsx", { platform: "macos", width: 1280, height: 900 });
-  await app.waitFor("id:surface.bots");
-  await app.press("id:surface.bots");
-  await app.waitFor("id:slot.surface.bots");
+  await app.waitFor("id:surface.settings");
+  expect(app.count("id:surface.bots")).toBe(0);
   await app.press("id:surface.settings");
   await app.waitUntil(() => app.windowIds().includes("native-settings"));
   await app.press("id:settings.nav.labs");
   await app.waitFor("id:settings.labs.bots.switch");
   await app.press("id:settings.labs.bots.switch");
+  await app.waitFor("id:surface.bots");
+  await app.press("id:surface.bots");
+  await app.waitFor("id:slot.surface.bots");
+  await app.press("id:settings.labs.bots.switch");
   await app.waitUntil(() => app.count("id:surface.bots") === 0);
   expect(app.count("id:slot.surface.bots")).toBe(0);
-  await app.press("id:settings.labs.bots.switch");
-  await app.waitFor("id:surface.bots");
 });
 
 test("Partial Host keeps supported Settings writable and explains only missing methods", async () => {

@@ -37,7 +37,6 @@ import {
   MoreHorizontal,
   PanelLeft,
   Settings,
-  Sparkles,
   Terminal,
   WifiOff,
   X,
@@ -776,7 +775,7 @@ export function AppShell(props: AppShellProps) {
   };
   const sideSelections = new Map<string, SideSelectionState>();
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
-  const newConversation = () => {
+  const newConversation = (targetProjectId?: string) => {
     if (disposed || focusGuard.isComposing()) return;
     // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
     const createNav = ++navEpoch;
@@ -784,7 +783,7 @@ export function AppShell(props: AppShellProps) {
     if (slotSession() || surfaceOwner() !== "chat") {
       void leaveWorkspaceSlot("surface_switch", false, createNav);
     }
-    const group = groups().find((g) => g.project.projectId === active()?.projectId) ?? groups()[0];
+    const group = (targetProjectId ? groups().find((g) => g.project.projectId === targetProjectId) : undefined) ?? groups().find((g) => g.project.projectId === active()?.projectId) ?? groups()[0];
     const authCaps = host.authority?.()?.capabilities;
     if (!group) {
       if (canAddProject()) {
@@ -946,7 +945,7 @@ export function AppShell(props: AppShellProps) {
     if (labsKey === targetKey) return;
     unsubscribeLabs?.();
     labsKey = targetKey;
-    const labs = createLabsController(context, true);
+    const labs = createLabsController(context, false);
     const sync = () => {
       const prefs = labs.snapshot().values.preferences as { bots?: boolean };
       if (labsKey !== targetKey) return;
@@ -2357,57 +2356,24 @@ export function AppShell(props: AppShellProps) {
     const primaryProject = groups()[0]?.name;
     const hasAnyProject = groups().length > 0;
     return (
-      <View
-        testID="workspace.empty"
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: tokens.spacing.xl,
-        }}
-      >
-        <View style={{ width: "100%", maxWidth: 420 }}>
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Icon icon={hasAnyProject ? Sparkles : Folder} size={20} class={iconClassFor(scheme, "muted")} />
-              </EmptyMedia>
-              <EmptyTitle>
-                {hasAnyProject ? tr("Start a conversation") : tr("Open a project to get started")}
-              </EmptyTitle>
-              <EmptyDescription>
-                {primaryProject
-                  ? tr("No conversations available in {0} yet. Start a new conversation to begin working.", primaryProject)
-                  : tr("Choose a local folder to add as a project and start a conversation.")}
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <View style={{ flexDirection: "row", justifyContent: "center", gap: tokens.spacing.sm }}>
-                {hasAnyProject ? (
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="empty.newConversation"
-                    disabled={!!busy()}
-                    onPress={newConversation}
-                  >
-                    {tr("New conversation")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="empty.addProject"
-                    disabled={!canAddProject() || !!busy()}
-                    onPress={() => void addProject()}
-                  >
-                    {tr("Open project")}
-                  </Button>
-                )}
-              </View>
-            </EmptyContent>
-          </Empty>
+      <View testID="workspace.empty" style={{ flex: 1, alignItems: "center", justifyContent: "space-between", padding: tokens.spacing.xl }}>
+        <View style={{ flex: 1, justifyContent: "center", alignItems: "center", gap: tokens.spacing.md }}>
+          <Text style={{ fontSize: 26, fontWeight: "500", color: palette.text, textAlign: "center" }}>
+            {primaryProject ? tr("What should we build in {0} ?", primaryProject) : tr("What would you like to build?")}
+          </Text>
+          {hasAnyProject ? <Button variant="default" size="md" testID="empty.newConversation" disabled={!!busy()} onPress={() => newConversation()}>{tr("New conversation")}</Button> : null}
         </View>
+        {!hasAnyProject ? (
+          <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 6, borderTopLeftRadius: 14, borderTopRightRadius: 14, backgroundColor: palette.surface }}>
+              <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{tr("Work outside a project")}</Text>
+              <Button variant="ghost" size="xs" testID="empty.addProject" disabled={!canAddProject() || !!busy()} onPress={() => void addProject()}>{tr("Open project")}</Button>
+            </View>
+            <View style={{ borderRadius: 18, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.composerBg, padding: 14 }}>
+              <Text style={{ fontSize: tokens.typography.body, color: palette.muted }}>{tr("Describe the task, @ to reference files, / for commands")}</Text>
+            </View>
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -2450,10 +2416,7 @@ export function AppShell(props: AppShellProps) {
                 gap: tokens.spacing.sm,
                 backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
               }
-            : {
-                padding: 0,
-                backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
-              }
+            : { padding: 0, backgroundColor: colorScheme() === "light" ? "#f9f9fa" : sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true) }
         }
       >
         {props.demo && (
@@ -2477,7 +2440,8 @@ export function AppShell(props: AppShellProps) {
             active={active()}
             select={select}
             actions={actions}
-            newConversation={newConversation}
+            newConversation={() => newConversation()}
+            onNewProjectConversation={(projectId) => newConversation(projectId)}
             onAddProject={props.demo ? undefined : () => void addProject()}
             canAddProject={canAddProject()}
             open={palette()}
@@ -3243,7 +3207,7 @@ export function AppShell(props: AppShellProps) {
                       ) : null}
                       <Button testID="workspace.startDraft" size="sm"
                         disabled={connectionPhase() !== "connected" || startupComposing() || !groups().length}
-                        onPress={newConversation}>{tr("New conversation")}</Button>
+                        onPress={() => newConversation()}>{tr("New conversation")}</Button>
                     </View>
                   </View>
                 </View>

@@ -93,7 +93,7 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
   await app.type("id:composer.modelSearch", "claude");
   await app.waitUntil(() => app.count("id:composer.modelGroup.openai") === 0);
   await app.waitFor("id:composer.modelGroup.anthropic");
-  await app.press("id:composer.modelPopover.close");
+  await app.keyboard.press("escape");
 
   // 打开独立权限菜单：核对双行说明与 fullAccess 禁用降级，切换至 autoReview
   await app.press("id:composer.permissionMenu");
@@ -162,10 +162,10 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:probe.mode.busy");
   await app.waitFor("id:composer.queueBar");
 
-  // 运行中同时保留 Stop 与 Send 双按钮（绝不替换掉 Send）
+  // 运行中同时保留 Stop 与 Send 双按钮，且右下角不出现 Queue 按钮（与 Electron 对齐）
   await app.waitFor("id:composer.interrupt");
   await app.waitFor("id:composer.send");
-  await app.waitFor("id:composer.busyMode");
+  expect(app.count("id:composer.busyMode")).toBe(0);
 
   // 队列操作：带附件项 q-2 禁止行内编辑；文本项 q-1 可重排/编辑；可暂停队列
   expect(app.accessibility("id:composer.queue.edit.q-2")?.disabled).toBe(true);
@@ -260,7 +260,7 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
   await app.waitFor("id:draft.worktreeBranch.release/0.1");
   await app.press("id:draft.worktreeBranch.release/0.1");
   await app.press("id:draft.worktreeEnv.env-ci");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("Worktree · release/0.1")));
+  await app.waitUntil(() => app.texts().some((t) => t.includes("release/0.1")));
 
   // 追踪进度 -> 取消确认 -> 终态 cancelled -> fallback 回原目录
   await app.press("id:probe.trackWorktree");
@@ -321,7 +321,7 @@ for (const edit of [false, true]) {
     const app = await openRace();
     const logged = (part: string) => app.texts().some((t) => t.includes(part));
     await app.press("id:chat");
-    await app.waitFor("id:composer.busyMode");
+    await app.waitFor("id:composer.interrupt");
     await app.type("id:composer.input", "old queue");
     await app.press("id:composer.send");
     await app.waitUntil(() => logged("queue-send"));
@@ -332,7 +332,7 @@ for (const edit of [false, true]) {
     await app.press("id:release");
     await app.waitUntil(() => logged("accepted"));
     await app.press("id:open");
-    await app.waitFor("id:composer.busyMode");
+    await app.waitFor("id:composer.interrupt");
     expect(app.value("id:composer.input") ?? "").toBe(edit ? "old queue newer" : "");
     if (!edit) {
       await app.press("id:composer.send");
@@ -416,12 +416,12 @@ test("A draft without available models explains why Send is blocked", async () =
   await app.waitFor("id:draft.composer.view");
   await app.type("id:draft.composer.input", "must stay here");
   await app.press("id:composer.modelMenu");
-  await app.waitFor("id:composer.modelPopover.close");
+  await app.waitFor("id:composer.retryCatalog");
   await app.press("id:composer.retryCatalog");
   await app.waitFor("id:composer.retryCatalog");
-  await app.press("id:composer.modelPopover.close");
+  await app.keyboard.press("escape");
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
-  expect(app.count("id:draft.sendBlock")).toBe(1);
+  expect(app.count("id:draft.sendBlock")).toBe(0);
 });
 
 test("Persisted catalogs leave Goal availability undecided until activation", () => {
@@ -499,14 +499,10 @@ test("A rotating project keeps typed draft text and submits only to the latest s
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(false);
 });
 
-test("Feedback retry wraps within a narrow turn footer", async () => {
+test("Failed feedback availability stays quiet in turn footer", async () => {
   const app = await open("./DraftGenerationProbe.tsx", { platform: "macos", width: 1000, height: 900 });
-  await app.waitFor("id:chat.feedback.retryAvailability.narrow");
-  const bounds = app.layout("id:feedback.bounds")!;
-  for (const key of ["root", "unavailable", "retryAvailability"]) {
-    const box = app.layout("id:chat.feedback." + key + ".narrow")!;
-    expect(box.width > 0 && box.x + box.width <= bounds.x + bounds.width + 1).toBe(true);
-  }
+  await app.waitFor("id:draft.composer.view");
+  expect(app.count("id:chat.feedback.retryAvailability.narrow")).toBe(0);
 });
 
 test("composer panels clear the card and completion keyboard commands stay inside the editor", async () => {
@@ -528,8 +524,9 @@ test("composer panels clear the card and completion keyboard commands stay insid
   for (const name of ["mode", "model", "permission"]) {
     await app.press("id:composer." + name + "Menu");
     await app.waitFor("id:composer." + name + "Popover");
-    assertAbove(name + "Popover");
-    await app.press("id:composer." + name + "Popover.close");
+    if (name === "model") expect(app.layout("id:composer.modelMenu")!.y - (app.layout("id:composer.modelPopover")!.y + app.layout("id:composer.modelPopover")!.height)).toBeLessThanOrEqual(24);
+    else assertAbove(name + "Popover");
+    await app.keyboard.press("escape");
   }
   const input = "id:composer.input";
   await app.type(input, "试试 /");

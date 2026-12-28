@@ -95,7 +95,6 @@ import {
   AlertAction,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
   Tooltip,
 } from "nsh-longbridge";
@@ -294,6 +293,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   // 整张输入卡是弹层的安全边界，底栏按钮的位置会随行数与换行变化。
   const cardWidth = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
+  const modelAnchor = signal<ViewRef | undefined>(undefined);
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
@@ -2576,7 +2576,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
           catalogState={catalogState}
-          anchor={cardAnchor}
+          anchor={() => modelAnchor() ?? cardAnchor()}
           selection={() => ({
             model: effectiveConfig()?.model ?? undefined,
             effort:
@@ -2758,7 +2758,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               placeholder={
                 goalMode()
                   ? tr("Describe the autonomous goal (text only)…")
-                  : tr("Ask anything… (/ commands, $ skills, @ files)")
+                  : tr("Describe the task, @ to reference files, / for commands")
               }
               onFocusChange={(focused) => {
                 composerFocused.set(focused);
@@ -2811,7 +2811,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               placeholder={
                 goalMode()
                   ? tr("Describe the autonomous goal (text only)…")
-                  : tr("Ask anything… (/ commands, $ skills, @ files)")
+                  : tr("Describe the task, @ to reference files, / for commands")
               }
               value={composerState().draft}
               onFocus={() => {
@@ -3018,6 +3018,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                       open={() => openOverlay() === "model"}
                       disabled={() => Boolean(opening || cfg?.profile?.readOnly || submissionPending())}
                       pending={configuring}
+                      anchorRef={node => { if (node) queueMicrotask(() => { if (!disposed && modelAnchor() !== node) modelAnchor.set(node); }); }}
                       onToggle={() => {
                         const next = openOverlay() === "model" ? "none" : "model";
                         openOverlay.set(next);
@@ -3071,7 +3072,6 @@ export function ChatFeature(props: ChatFeatureProps) {
 
                 {() => {
                   const turn = runningTurn();
-                  const showRunningChrome = Boolean(turn) && actionHysteresis.visualRunning();
                   const scheme = colorScheme();
                   const palette = surfacePalette(scheme);
                   const sendDisabled =
@@ -3099,33 +3099,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         gap: COMPOSER_CLUSTER_GAPS.ringToActionGap,
                       }}
                     >
-                      {showRunningChrome && composerReady() && stageAComposer ? (
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          testID="composer.busyMode"
-                          tooltip={
-                            <Tooltip>
-                              {busyMode() === "queue"
-                                ? tr("Enter queues while running (click to switch to Steer)")
-                                : tr("Enter steers running turn (click to switch to Queue)")}
-                            </Tooltip>
-                          }
-                          onPress={() => {
-                            const next = busyMode() === "queue" ? "steer" : "queue";
-                            busyMode.set(next);
-                            void prefs.save("busy", next).catch((e) => {
-                              if (!disposed) error.set(e instanceof Error ? e.message : String(e));
-                            });
-                          }}
-                        >
-                          <Badge variant={busyMode() === "steer" ? "info" : "secondary"}>
-                            {busyMode() === "steer" ? tr("Steer") : tr("Queue")}
-                          </Badge>
-                        </Button>
-                      ) : null}
-
-                      {/* 运行中同时保留 Stop 与 Send 双按钮，绝不用 Stop 替换掉 Send！ */}
+                      {/* 与 Electron 对齐：运行中仅保留 Stop 与 Send，不在右下角渲染 Queue 按钮 */}
                       {turn && props.capabilities.canInterrupt ? (
                         <BaseButton
                           testID="composer.interrupt"

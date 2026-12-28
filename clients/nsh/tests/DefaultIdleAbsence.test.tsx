@@ -32,7 +32,7 @@ test("model picker stays closed at idle and excludes send preferences", async ()
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.modelGroup.openai");
   expect(app.count("id:composer.sendShortcutGroup")).toBe(0);
-  await app.press("id:composer.modelPopover.close");
+  await app.keyboard.press("escape");
   await app.waitUntil(() => app.count("id:composer.modelPopover") === 0);
 });
 

@@ -75,7 +75,7 @@ export function UserFeedbackBar(props: UserFeedbackBarProps) {
         const isLocked = isPending || isUnknown;
         const isSubmitted = entry?.draft?.state === "submitted" && !entry.draft.submissionUnknown;
 
-        if (!snap.availability && !snap.reads.availability && !entry?.draft && !isLocked) return null;
+        if (!snap.availability && !entry?.draft && !isLocked) return null;
         const unavailable = feedbackUnavailableReason(snap.availability, snap.reads.availability);
         const canInteract = !unavailable && !isLocked && !isSubmitted;
         const selectedRating = entry?.rating;

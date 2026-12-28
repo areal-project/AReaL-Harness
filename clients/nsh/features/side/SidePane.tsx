@@ -289,7 +289,6 @@ export function SidePane(props: SidePaneProps) {
           testID="side.context.toggle"
           selected={contextOpen()}
           accessibilityLabel={tr("Context and discussions")}
-          tooltip={<Tooltip>{tr("Context & discussions")}</Tooltip>}
           onPress={() => contextOpen.set(!contextOpen())}
         >
           <Icon

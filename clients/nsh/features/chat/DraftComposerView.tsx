@@ -6,13 +6,12 @@ import { Text, View, cleanup, colorScheme, effect, signal, untracked, type Input
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { ArrowUp, Sparkles, X } from "nsh-icon-lucide";
+import { ArrowUp } from "nsh-icon-lucide";
 import {
   Alert,
   AlertAction,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
   Spinner,
 } from "nsh-longbridge";
@@ -38,7 +37,7 @@ import {
   type CatalogLoadState,
 } from "./ComposerControls";
 import { ComposerCandidateMenu, ComposerChipStrip } from "./ComposerTriggerMenu";
-import { WorktreeStarterPanel, WorktreeStarterTrigger } from "./WorktreeStarterPopover";
+import { WorktreeStarterPanel } from "./WorktreeStarterPopover";
 import {
   expand,
   loadCatalog,
@@ -140,6 +139,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   // 整张输入卡是弹层的安全边界，底栏按钮的位置会随行数与换行变化。
   const cardWidth = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
+  const modelAnchor = signal<ViewRef | undefined>(undefined);
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
@@ -686,38 +686,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       >
         {() => {
           void tick();
-          const scheme = colorScheme();
-          const palette = surfacePalette(scheme);
-          return (
-            <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, gap: 6 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Icon icon={Sparkles} size={18} class={iconClassFor(scheme, "default")} />
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.title,
-                      fontWeight: "600",
-                      color: palette.text,
-                    }}
-                  >
-                    {tr("New conversation")}
-                  </Text>
-                  <Badge variant="outline" testID="draft.projectBadge">
-                    {props.projectName}
-                  </Badge>
-                </View>
-                {props.onCancel ? (
-                  <Button variant="ghost" size="xs" testID="draft.cancel" onPress={props.onCancel}>
-                    <Icon icon={X} size={13} class={iconClassFor(scheme, "muted")} />
-                    {tr("Close")}
-                  </Button>
-                ) : null}
-              </View>
-              <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
-                {tr("Configure model, reasoning effort, permissions, mode, or a new git worktree before sending the first message.")}
-              </Text>
-            </View>
-          );
+          return <Text style={{ fontSize: 26, fontWeight: "500", color: surfacePalette(colorScheme()).text, textAlign: "center" }}>{tr("What should we build in {0} ?", props.projectName)}</Text>;
         }}
       </View>
 
@@ -741,15 +710,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           const pending = ctrl.submissions.pending;
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
             !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
-          const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
             <View style={{ gap: tokens.spacing.xs }}>
-              {blocked && !err ? (
-                <Text testID="draft.sendBlock" style={{ color: surfacePalette(scheme).muted, fontSize: tokens.typography.meta }}>
-                  {blocked}
-                </Text>
-              ) : null}
               {err ? (
                 <Alert variant="destructive" testID="draft.error">
                   <AlertTitle>{tr("Creation notice")}</AlertTitle>
@@ -934,7 +897,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
           catalogState={catalogState}
-          anchor={cardAnchor}
+          anchor={() => modelAnchor() ?? cardAnchor()}
           selection={() => {
             void tick();
             return {
@@ -1191,7 +1154,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             accessibilityLabel={tr("New conversation message")}
             multiline
             submitBehavior={sendShortcut() === "enter" ? "submit" : "newline"}
-            placeholder={tr("Start a new conversation… Use / for commands, $ for skills, @ for files")}
+            placeholder={tr("Describe the task, @ to reference files, / for commands")}
             value={(() => {
               void tick();
               return ctrl.draft.text;
@@ -1306,17 +1269,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   bump();
                 }}
               />
-
-              <WorktreeStarterTrigger
-                tree={ctrl.tree}
-                tick={tick}
-                open={() => openOverlay() === "worktree"}
-                onToggle={() => {
-                  const next = openOverlay() === "worktree" ? "none" : "worktree";
-                  openOverlay.set(next);
-                  if (next === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
-                }}
-              />
             </View>
 
             <View
@@ -1342,6 +1294,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   return ctrl.draft.tier ?? "default";
                 }}
                 open={() => openOverlay() === "model"}
+                anchorRef={node => { if (node) queueMicrotask(() => { if (!disposed && modelAnchor() !== node) modelAnchor.set(node); }); }}
                 onToggle={() => {
                   const next = openOverlay() === "model" ? "none" : "model";
                   openOverlay.set(next);

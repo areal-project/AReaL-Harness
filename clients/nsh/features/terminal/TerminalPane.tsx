@@ -56,6 +56,7 @@ export function TerminalPane(props: {
   const reconcileAllowed = signal(false);
   const lastExitCode = signal<number | null>(props.initialPreview?.exitCode ?? null);
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
+  let autoStarted = false;
   const check = async (terminated?: string) => {
     if (lifetime.signal.aborted) return;
     state.set("Checking");
@@ -73,6 +74,7 @@ export function TerminalPane(props: {
         rejection.set("");
       }
       state.set(clear ? "Ready" : "Cleanup unknown");
+      if (clear && !terminated && !rejection() && !autoStarted && !props.initialPreview) { autoStarted = true; void start(); }
     }
   };
   const start = async () => {
@@ -128,20 +130,19 @@ export function TerminalPane(props: {
   });
 
   const showStatusStrip = () =>
-    state() !== "Running" ||
     Boolean(rejection()) ||
+    state() === "Cleanup unknown" ||
     lastExitCode() !== null ||
     partialOutput();
 
   const statusSummary = () => {
     const parts: string[] = [];
-    if (state() === "Running") parts.push(tr("Running"));
-    else if (state() === "Starting") parts.push(tr("Starting shell…"));
-    else if (state() === "Checking") parts.push(tr("Checking cleanup…"));
-    else if (state() === "Cleanup unknown") {
+    if (state() === "Cleanup unknown") {
       parts.push(tr("Cleanup unconfirmed · verify before restarting"));
-    } else {
-      parts.push(lastExitCode() !== null ? tr("Exited (code {0}) · Cleanup confirmed", lastExitCode()) : tr("Ready"));
+    } else if (lastExitCode() !== null) {
+      parts.push(tr("Exited (code {0}) · Cleanup confirmed", lastExitCode()));
+    } else if (rejection()) {
+      parts.push(tr("Could not start terminal"));
     }
     if (partialOutput()) parts.push(tr("Output truncated or gapped"));
     return parts.join(" · ");
@@ -213,30 +214,16 @@ export function TerminalPane(props: {
             ) : null
           }
         </View>
-        {() =>
-          state() === "Running" ? (
-            <Text
-              testID="terminal.running.label"
-              style={{
-                fontSize: tokens.typography.micro,
-                color: surfacePalette(colorScheme()).muted,
-                marginLeft: 4,
-              }}
-            >
-              {tr("Running")}
-            </Text>
-          ) : null
-        }
         <View style={{ flex: 1 }} />
         {() =>
-          state() === "Ready" ? (
+          state() === "Ready" && rejection() && retryAllowed() ? (
             <Button
               variant="outline"
               size="xs"
               testID="terminal.start"
               onPress={() => void start()}
             >
-              {rejection() && retryAllowed() ? tr("Retry") : tr("Start shell")}
+              {tr("Retry")}
             </Button>
           ) : state() === "Cleanup unknown" || reconcileAllowed() ? (
             <Button variant="outline" size="xs" disabled={state() === "Checking"} onPress={() => void check()}>
@@ -300,18 +287,6 @@ export function TerminalPane(props: {
             >
               {statusSummary()}
             </Text>
-            {rejection() ? (
-              <Text
-                testID="terminal.diagnostic"
-                role="alert"
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: calmNoticeColors(scheme).text,
-                }}
-              >
-                {rejection().split(" (")[0].split(" · ").map(part => /^(connect|hello|capability|attach|processStart)\/[A-Z_]+$/.test(part) ? part : statusText(part)).join(" · ")}
-              </Text>
-            ) : null}
             {reconcileAllowed() ? (
               <Text
                 testID="terminal.reconcile-hint"

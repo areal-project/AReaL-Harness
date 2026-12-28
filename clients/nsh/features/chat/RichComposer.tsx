@@ -134,7 +134,7 @@ export function RichComposer(props: RichComposerProps) {
         testID="composer.input"
         role="textbox"
         accessibilityLabel={tr("Message")}
-        placeholder={props.placeholder ?? tr("Ask anything… (/ commands, $ skills, @ files)")}
+        placeholder={props.placeholder ?? tr("Describe the task, @ to reference files, / for commands")}
         style={composerEditorStyle(colorScheme())}
         onFocus={() => props.onFocusChange?.(true)}
         onBlur={() => props.onFocusChange?.(false)}

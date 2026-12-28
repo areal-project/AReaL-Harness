@@ -1010,8 +1010,7 @@ test("[Track B / R1 P2-5] all 4 management surfaces stay strictly in-app with ac
     await app.press("id:surface.tasks");
     await assertInAppUnavailable("Tasks unavailable");
 
-    await app.press("id:surface.bots");
-    await assertInAppUnavailable("Bots unavailable");
+    expect(app.count("id:surface.bots")).toBe(0);
 
     await app.press("id:workspace.more");
     await app.waitFor("id:surface.trajectory");
@@ -2963,10 +2962,9 @@ test("[R5b-R1 P1-1/P1-3/P1-4/P2-1/P2-2/P2-3] real production AppShell + LocalHos
 
   await app.waitFor("Loaded thr-a");
 
-  // 1. P1-3: 打开真实 TerminalPane 并启动 Shell，切 Chat -> Tasks -> Bots -> Chat 零 processTerminate 且持续输出；显式关闭后 terminate=1 & cleanup confirmed=1。
+  // 1. P1-3: 打开真实 TerminalPane 自动启动 Shell（无手动 Start shell 按钮），切 Chat -> Tasks -> Bots -> Chat 零 processTerminate 且持续输出；显式关闭后 terminate=1 & cleanup confirmed=1。
   await app.press("id:terminal.toggle");
-  await app.waitFor("id:terminal.start");
-  await app.press("id:terminal.start");
+  expect(app.count("id:terminal.start")).toBe(0);
   await app.press("id:probe.run.p1-3");
   await app.waitUntil(
     () => app.texts().some((t) => t.startsWith("pass:p1-3:") || t.startsWith("fail:p1-3:")),
@@ -2977,10 +2975,10 @@ test("[R5b-R1 P1-1/P1-3/P1-4/P2-1/P2-2/P2-3] real production AppShell + LocalHos
   expect(app.texts()).toContain("ptyTerms=0");
   await app.press("id:terminal.close");
   await app.waitFor("ptyTerms=1");
-  // 重新打开终端面板验证原 requestId 经 processSubmission 确认清理完成并回到 Ready（且随后关闭终端）。
+  // 重新打开终端面板验证原 requestId 经 processSubmission 确认清理完成并自动重连（且随后关闭终端）。
   await app.press("id:terminal.toggle");
   await app.waitFor("ptyCleaned=1");
-  await app.waitFor("id:terminal.start");
+  expect(app.count("id:terminal.start")).toBe(0);
   await app.press("id:terminal.close");
 
   // 2. P1-1 + P1-3: 统一导航纪元（含 delayed revoke / reverse / consecutive / reload / same-thread reopen / same-gen blocked open ok & fail / openThread error / mismatched gen / 异步 newConversation 双向竞态）。
