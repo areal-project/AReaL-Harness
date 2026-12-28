@@ -573,3 +573,182 @@ async fn deferred_other_peer_keeps_normal_receipt_with_same_command_id() {
         })
         .await;
 }
+
+#[test]
+fn deferred_expired_is_a_public_error() {
+    assert_eq!(error_code("EXPIRED"), "EXPIRED");
+}
+
+async fn observe(f: &mut Fixture, state: Value) {
+    f.call("areal/server/status").await.reply(ready());
+    f.call("areal/capabilities").await.reply(caps());
+    f.call("areal/thread/observe").await.reply(state);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_observed_disconnect_retries_original_input() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let req = send(&f, "survive");
+            enabled(&f, "a").request(&req).await.unwrap();
+            let mut state = Fixture::idle_thread(2);
+            state["thread"]["dynamicTools"] = json!([areal_protocol::desktop::browser_v1_tool()]);
+            observe(&mut f, state).await;
+            let detach = f.call("areal/thread/tools/attach").await;
+            assert_eq!(detach.request["params"]["threadId"], "thread");
+            detach.disconnect();
+            let row = durable_phase(&f, "stored").await;
+            assert_eq!(row["input"]["params"]["text"], "survive");
+            assert!(row["fence"].is_null());
+            f.reconnect().await;
+            let call = submit(&mut f).await;
+            assert_eq!(
+                call.request["params"]["intent"]["input"][0]["text"],
+                "survive"
+            );
+            call.reply(json!({"turn":{"id":"once"}}));
+            assert_eq!(phase(&f, &req, "accepted").await["turnId"], "once");
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_cancel_waits_for_prepared_execution_drop() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        f.host.gateway.workbench.test_source(&f.source);
+        let mut session = enabled(&f,"a");
+        let first = send(&f,"first");
+        let second = send(&f,"next");
+        session.request(&first).await.unwrap();
+        observe(&mut f, Fixture::idle_thread(2)).await;
+        let held = f.call("thread/read").await;
+        assert_eq!(held.request["params"]["threadId"],"thread");
+        assert_eq!(session.request(&second).await.unwrap()["preparationPhase"],"stored");
+        assert_eq!(session.request(&cancel(&first)).await.unwrap()["outcome"],"cancelled");
+        f.host.resume_deferred(None);
+        assert!(tokio::time::timeout(Duration::from_millis(250),f.calls.recv()).await.is_err(),"second worker overlapped prepared execution");
+        let root = f.host.slots.borrow()["project"].registration.workspace.clone();
+        held.reply(json!({"thread":{"id":"thread","sessionId":"thread","cwd":root,"desktop":{"configuration":{"options":{}}}}}));
+        f.call("areal/task/list").await.reply(json!({"data":[],"nextCursor":null,"hasMore":false}));
+        let call = submit(&mut f).await;
+        assert_eq!(call.request["params"]["intent"]["input"][0]["text"],"next");
+        call.reply(json!({"turn":{"id":"next"}}));
+        phase(&f,&second,"accepted").await;
+        phase(&f,&first,"cancelled").await;
+        assert!(f.calls.try_recv().is_err());
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_source_change_before_rpc_does_not_leave_unknown() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let mut session = enabled(&f, "a");
+            let req = send(&f, "first");
+            session.request(&req).await.unwrap();
+            observe(&mut f, Fixture::idle_thread(2)).await;
+            f.workspace_admission().await;
+            f.host.gateway.workbench.test_source("replaced");
+            let row = durable_phase(&f, "rejected").await;
+            assert_eq!(row["phase"]["error"]["code"], "RESYNC_REQUIRED");
+            assert!(row["fence"].is_object() && row["input"].is_null());
+            assert!(f.calls.try_recv().is_err());
+            f.host.gateway.workbench.test_source(&f.source);
+            let next = send(&f, "next");
+            session.request(&next).await.unwrap();
+            submit(&mut f).await.reply(json!({"turn":{"id":"next"}}));
+            phase(&f, &next, "accepted").await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_retry_coalesces_wakes_and_connection_churn() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let req = send(&f, "retry");
+            enabled(&f, "a").request(&req).await.unwrap();
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"executionReady":false}));
+            let stored = durable_phase(&f, "stored").await;
+            for _ in 0..20 {
+                f.host.resume_deferred(Some("project"));
+                f.host.schedules.connections.changed.notify_waiters();
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), f.calls.recv())
+                    .await
+                    .is_err(),
+                "retry skipped backoff"
+            );
+            assert_eq!(persisted(&f)["receiptSequence"], stored["receiptSequence"]);
+            submit(&mut f).await.reply(json!({"turn":{"id":"done"}}));
+            phase(&f, &req, "accepted").await;
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_refused_host_cancel_resumes_parked_head() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        let req = send(&f,"parked");
+        enabled(&f,"a").request(&req).await.unwrap();
+        let call = f.call("areal/server/status").await;
+        let mut stop = json!({"method":"host.stop","strategy":"cancel","state":"acceptedPending","projects":[]});
+        f.host.publish_host_stop(&stop).unwrap();
+        call.reply(ready());
+        let row = durable_phase(&f,"stored").await;
+        assert_eq!(row["input"]["params"]["text"],"parked");
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        assert!(f.calls.try_recv().is_err());
+        stop["state"] = json!("blocked");
+        stop["hostBlocked"] = json!(true);
+        f.host.publish_host_stop(&stop).unwrap();
+        assert!(f.host.stop.borrow().is_none());
+        submit(&mut f).await.reply(json!({"turn":{"id":"resumed"}}));
+        phase(&f,&req,"accepted").await;
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_cold_unknown_activates_before_reconciling_and_advancing() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        let mut session = enabled(&f,"a");
+        let first = send(&f,"unknown");
+        let second = send(&f,"behind");
+        session.request(&first).await.unwrap();
+        let call = submit(&mut f).await;
+        session.request(&second).await.unwrap();
+        let fence = persisted(&f)["fence"].clone();
+        call.reply(json!({}));
+        durable_phase(&f,"unknown").await;
+        let cold = f.host.install_live_ensure("project",&uuid::Uuid::new_v4().to_string()).unwrap();
+        f.host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
+        f.host.resume_deferred(None);
+        assert!(tokio::time::timeout(Duration::from_millis(200),f.calls.recv()).await.is_err());
+        f.host.slots.borrow_mut().get_mut("project").unwrap().state = "ready".into();
+        drop(cold);
+        f.call("areal/capabilities").await.reply(caps());
+        let read = f.call("areal/request/read").await;
+        assert_eq!(read.request["params"]["requestId"],fence["requestId"]);
+        read.reply(json!({"data":[{"requestId":fence["requestId"],"method":"areal/turn/submit","threadId":"thread","identity":"store","digest":fence["digest"],"operation":{"method":"areal/turn/submit","requestId":fence["requestId"],"target":{"kind":"thread","threadId":"thread"}},"status":"completed","result":{"turn":{"id":"original"}}}]}));
+        let call = submit(&mut f).await;
+        assert_eq!(call.request["params"]["intent"]["input"][0]["text"],"behind");
+        call.reply(json!({"turn":{"id":"second"}}));
+        phase(&f,&second,"accepted").await;
+        assert_eq!(phase(&f,&first,"accepted").await["turnId"],"original");
+        assert!(f.calls.try_recv().is_err());
+    }).await;
+}

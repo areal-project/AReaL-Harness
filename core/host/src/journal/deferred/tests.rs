@@ -540,3 +540,56 @@ async fn deferred_claim_at_expiry_rejects_and_scrubs() -> Result<()> {
     assert!(row.input.is_none() && row.fence.is_none() && row.settled_at.is_some());
     Ok(())
 }
+
+#[tokio::test]
+async fn deferred_blocks_native_admission_only_on_unsettled_target() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("first")).await?;
+    let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
+    let native = json!({"operationId":Uuid::new_v4(),"method":"areal/turn/submit","params":{"threadId":"thread"}});
+    journal.native_preflight("project", &native, true).await?;
+    let proof = fence();
+    let token = proof.ownership_token;
+    journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, proof))
+        .await?;
+    for unknown in [false, true] {
+        if unknown {
+            journal
+                .deferred(&k, Finish(Completion::Dispatched(token), Phase::Unknown))
+                .await?;
+        }
+        journal.native_preflight("project", &native, false).await?;
+        let mut other = native.clone();
+        other["params"]["threadId"] = json!("other");
+        journal.native_preflight("project", &other, true).await?;
+        assert!(
+            journal
+                .native_preflight("project", &native, true)
+                .await
+                .unwrap_err()
+                .is::<PendingTarget>()
+        );
+        assert!(
+            journal
+                .native_admit("project", native.clone(), true)
+                .await
+                .unwrap_err()
+                .is::<PendingTarget>()
+        );
+    }
+    journal
+        .deferred(
+            &k,
+            Finish(
+                Completion::Dispatched(token),
+                Phase::Accepted {
+                    target: Target::TurnId("turn".into()),
+                },
+            ),
+        )
+        .await?;
+    journal.native_admit("project", native, true).await
+}

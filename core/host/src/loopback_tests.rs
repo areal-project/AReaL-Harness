@@ -5642,6 +5642,14 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
                     .contains(&json!(method)),
                 negotiated
             );
+            if negotiated {
+                let fresh = uuid::Uuid::new_v4();
+                write(&mut socket,json!({"version":1,"id":"invalid","method":method,"commandId":fresh,"context":{"projectId":"project"},"params":{}})).await;
+                let invalid = read(&mut socket).await;
+                assert_eq!(invalid["error"]["code"], "INVALID_PARAMS", "{invalid}");
+                assert_eq!(invalid["error"]["commandId"], json!(fresh));
+                assert_eq!(invalid["error"]["submissionUnknown"], false);
+            }
             let params = if method == "command.cancel" {
                 json!({"executionProjectId":"project","threadId":"thread"})
             } else {
@@ -5661,6 +5669,11 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
             }
         }
         if negotiated {
+            write(&mut socket,json!({"version":1,"id":"duplicate","method":"session.sendDeferred","commandId":command,"context":{"projectId":"project"},"params":{}})).await;
+            let duplicate = read(&mut socket).await;
+            assert_eq!(duplicate["error"]["code"], "INVALID_PARAMS");
+            assert_eq!(duplicate["error"]["commandId"], json!(command));
+            assert_eq!(duplicate["error"]["submissionUnknown"], true);
             write(&mut socket,json!({"version":1,"id":"lookup","method":"command.read","context":{"projectId":"project"},"params":{"commandId":command}})).await;
             let reply = read(&mut socket).await;
             assert_eq!(reply["result"]["preparationPhase"], "cancelled", "{reply}");
