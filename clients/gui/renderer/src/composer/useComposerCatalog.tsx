@@ -60,6 +60,7 @@ export function useComposerCatalog(
         active: session.planActive,
         disabled:
           disabled ||
+          !!session.cold.local ||
           session.taskManagement ||
           !!running ||
           !config ||

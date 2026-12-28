@@ -30,6 +30,7 @@ import { readReviewComments, reviewCommentKey, writeReviewComments } from "../re
 import { attachmentDrafts } from "../composerDraftAttachments.js";
 import { nextDraftKey } from "../draft-composer/firstTurn.js";
 import { DraftComposer } from "../DraftComposer.js";
+import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { Composer } from "../Composer.js";
 import {
   releaseSettledStops,
@@ -61,6 +62,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       deferred?: ComposerProps["deferred"];
       persisted?: boolean;
       warming?: boolean;
+      submitOnly?: boolean;
       catalogOnly?: boolean;
       stageSend?: ComposerProps["stageSend"];
       outcomes?: Data;
@@ -135,20 +137,22 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
     flushSync(() =>
       root.render(
         <ApplicationIntlProvider>
-          <FollowUpContext.Provider value={options.followUp}>
-            <Composer
-              key={id}
-              deferred={options.deferred}
-              stageSend={options.stageSend}
-              project={project}
-              thread={thread}
-              action={action as unknown as Action}
-              readAction={readAction}
-              onPanel={vi.fn()}
-              onNew={vi.fn()}
-              executionBlocked={false}
-            />
-          </FollowUpContext.Provider>
+          <PlatformReadProvider readOnly={options.submitOnly} conversationSubmitReadOnly={false}>
+            <FollowUpContext.Provider value={options.followUp}>
+              <Composer
+                key={id}
+                deferred={options.deferred}
+                stageSend={options.stageSend}
+                project={project}
+                thread={thread}
+                action={action as unknown as Action}
+                readAction={readAction}
+                onPanel={vi.fn()}
+                onNew={vi.fn()}
+                executionBlocked={false}
+              />
+            </FollowUpContext.Provider>
+          </PlatformReadProvider>
         </ApplicationIntlProvider>,
       ),
     );
@@ -393,6 +397,7 @@ test("cold deferred uses the last catalog before configuration without submittin
   composerDraftStorage.setItem(draftKey, "start");
   render("a", "completed", [], false, {
     warming: true,
+    submitOnly: true,
     catalogOnly: true,
     modelId: "known",
     deferred: api.deferred,
@@ -401,6 +406,9 @@ test("cold deferred uses the last catalog before configuration without submittin
     "known",
   );
   expect(host.querySelector('button[aria-label^="选择思考强度"]')?.ariaLabel).toContain("高");
+  expect(host.querySelector<HTMLButtonElement>('button[aria-label^="更改权限"]')!.disabled).toBe(
+    false,
+  );
   await userEvent.click(send());
   await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
   expect(api.send.mock.calls[0][2]).toEqual({ ...api.target, text: "start", draftRevision: 0 });
