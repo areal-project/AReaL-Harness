@@ -132,6 +132,7 @@ export function createHostCommandLifecycle(
     project: { id: string; configurations: Record<string, unknown> },
     requestId: string,
     fallbackOwner: string,
+    logicalOwner?: string,
   ) {
     const connection = client.snapshot();
     if (connection.connection !== "ready") throw new Error("Host unavailable");
@@ -140,10 +141,27 @@ export function createHostCommandLifecycle(
       if (client.snapshot() !== connection) throw new Error("Host command read cancelled");
     };
     const gatewayOwner = commandOwners.get(pendingOwnerKey(hostId, requestId));
-    const owner = chooseReceiptOwner(gatewayOwner, fallbackOwner);
-    const result = await client.commandStatus(owner, requestId);
-    checkConnection();
-    let outcome = hostCommandOutcome(result, requestId);
+    let owner = chooseReceiptOwner(gatewayOwner, logicalOwner ?? fallbackOwner);
+    const read = async () => {
+      const result = await client.commandStatus(owner, requestId);
+      checkConnection();
+      const outcome = hostCommandOutcome(result, requestId);
+      if (
+        typeof outcome.executionProjectId === "string" &&
+        (owner !== logicalOwner ||
+          typeof outcome.threadId !== "string" ||
+          target({ projectId: project.id, threadId: outcome.threadId })?.hostProjectId !==
+            outcome.executionProjectId)
+      )
+        throw new Error("Host command identity changed");
+      return outcome;
+    };
+    let outcome = await read();
+    // 重载后没有内存中的归属记录。待发送按逻辑项目查询，普通命令仍按执行项目找回。
+    if (!gatewayOwner && owner !== fallbackOwner && outcome.admissionState === "notFound") {
+      owner = fallbackOwner;
+      outcome = await read();
+    }
     const request = { projectId: project.id, requestId };
     const draftThreads = Object.entries(project.configurations).flatMap(([id, configuration]) =>
       taskDraftTimeZone(configuration) ? [id] : [],

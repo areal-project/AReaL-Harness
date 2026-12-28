@@ -170,7 +170,7 @@ export function useComposerRecovery(
   };
   useAutoReconcile(
     unknown,
-    project.state?.connected === true,
+    project.state?.connected === true || !!session.cold.local,
     () => reconcileUnknown(false),
     () => {
       // 自动核对结束只提示；原身份和草稿仍由权威回执结算。

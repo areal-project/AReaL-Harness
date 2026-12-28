@@ -1869,7 +1869,12 @@ export function createHostReadServices(
             : project.hostProjectId;
         return {
           routed: true,
-          value: await commands.reconcile(project, params.requestId, fallbackOwner),
+          value: await commands.reconcile(
+            project,
+            params.requestId,
+            fallbackOwner,
+            client.deferredCommands() ? project.hostProjectId : undefined,
+          ),
         };
       }
       const persistedThreadId =

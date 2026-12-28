@@ -34,7 +34,7 @@ export function composerLeadingActions({
           type="button"
           variant="ghost"
           size="sm"
-          disabled={!project.state?.connected || reconciling}
+          disabled={(!project.state?.connected && !session.cold.local) || reconciling}
           onClick={() => void reconcileUnknown(true)}
         >
           {t(reconciling ? "recovery.checkingOriginal" : "recovery.checkOriginal")}
@@ -47,7 +47,8 @@ export function composerLeadingActions({
           value={cachedPermission ?? session.executionPermission}
           configuration={config}
           capabilitiesPending={
-            !!cachedPermission || (!project.core?.features && !config?.permissions)
+            (!project.core?.features && !config?.permissions) ||
+            (!!cachedPermission && !session.cold.preset)
           }
           permissionsSupported={project.core?.features?.permissionPresets === true}
           fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
