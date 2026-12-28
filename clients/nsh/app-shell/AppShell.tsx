@@ -80,7 +80,6 @@ import {
 import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
-import { reviewCommentText } from "../features/diff/reviewComments";
 import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
@@ -440,7 +439,7 @@ export function AppShell(props: AppShellProps) {
     props: Parameters<typeof ChatFeature>[0] & ChatActions,
   ) => ReturnType<typeof ChatFeature> = props.slots?.chat ?? ChatFeature;
   const host: WorkbenchHost = props.adapter;
-  let activeComposerHandle: ChatComposerHandle | null = null;
+  let activeComposer: { instance: number; key: string; handle: ChatComposerHandle } | undefined;
   const sidebarWidth = signal<number>(
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
@@ -3352,7 +3351,10 @@ export function AppShell(props: AppShellProps) {
                 if (activeChatInstanceId === chatInstanceId) activateBrowser = activate;
               }}
               onComposerObserver={(handle) => {
-                activeComposerHandle = handle;
+                if (handle && activeChatInstanceId === chatInstanceId)
+                  activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
+                else if (!handle && activeComposer?.instance === chatInstanceId)
+                  activeComposer = undefined;
                 props.browserObserver?.onComposerReady?.(keyOf(target), handle);
               }}
               onDispose={() => {
@@ -3771,12 +3773,11 @@ export function AppShell(props: AppShellProps) {
                 project={project}
                 turns={turns()}
                 close={() => inspectorOpen.set(false)}
-                onSendComments={(batch) => {
-                  if (!activeComposerHandle) return false;
-                  activeComposerHandle.pasteText(batch.comments.map(reviewCommentText).join("\n\n"));
-                  activeComposerHandle.send();
-                  return true;
-                }}
+                onSendComments={(batch) =>
+                  activeComposer?.instance === activeChatInstanceId &&
+                  activeComposer.key === keyOf(target) &&
+                  activeComposer.handle.sendReview(batch)
+                }
               />
             );
           return null;

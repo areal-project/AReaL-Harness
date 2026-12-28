@@ -1,3 +1,4 @@
+import type { ReviewBatch } from "../diff/reviewComments";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
@@ -127,6 +128,7 @@ export type ChatComposerHandle = {
   pasteText: (text: string) => void;
   selectText: (selection: Selection) => void;
   send: () => void;
+  sendReview: (batch: ReviewBatch) => boolean;
   checkReceipt: () => void;
   draftRevision: () => number;
   sending: () => boolean;
@@ -1512,19 +1514,51 @@ export function ChatFeature(props: ChatFeatureProps) {
     }
   };
 
+  const sendBlocked = () =>
+    disposed ||
+    !props.capabilities.canSend ||
+    !snapshot().canSend ||
+    sending() ||
+    picking() ||
+    configuring() ||
+    snapshot().pendingUnknownCount ||
+    submissionPending() ||
+    sidePending() ||
+    compactPending();
+
+  const submitMessage = (
+    message: Parameters<Composer["send"]>[1],
+    mode: "queue" | "steer",
+    onAccepted?: () => void,
+  ) => {
+    const cfg = effectiveConfig();
+    if (!stageAComposer || !cfg) return false;
+    const activeTurn = runningTurn();
+    sending.set(true);
+    error.set("");
+    void liveConfiguration(cfg.revision)
+      .then(({ current, config }) => current.send(
+        config.revision,
+        message,
+        activeTurn ? { turnId: activeTurn.id, mode } : undefined,
+      ))
+      .then(() => {
+        if (!disposed) onAccepted?.();
+      })
+      .catch((e) => {
+        if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!disposed) {
+          sending.set(false);
+          syncSubmissionPending();
+        }
+      });
+    return true;
+  };
+
   const handleSend = (overrideBusyMode?: "queue" | "steer") => {
-    if (
-      !props.capabilities.canSend ||
-      !snapshot().canSend ||
-      sending() ||
-      picking() ||
-      configuring() ||
-      snapshot().pendingUnknownCount ||
-      submissionPending() ||
-      sidePending() ||
-      compactPending()
-    )
-      return;
+    if (sendBlocked()) return;
     const state = composer.snapshot();
     if (state.isComposing) return;
     if (pendingUploads().length) {
@@ -1626,42 +1660,23 @@ export function ChatFeature(props: ChatFeatureProps) {
     }
 
     // 运行中 Busy-Enter（Queue vs Steer）或携带划词引用时走 Stage A `Composer.send`。
-    const activeTurn = runningTurn();
-    const cfg = effectiveConfig();
     const capturedQuotes = advancedChat?.captureReferences();
     const hasQuotes = Boolean(capturedQuotes && capturedQuotes.conversationQuotes.length > 0);
-    if ((activeTurn || hasQuotes) && stageAComposer && cfg) {
-      const mode = overrideBusyMode ?? busyMode();
-      sending.set(true);
-      error.set("");
-      const files = attachments();
-      void liveConfiguration(cfg.revision)
-        .then(({ current, config }) => current.send(
-          config.revision,
-          {
-            text,
-            attachments: files,
-            ...(hasQuotes ? { conversationQuotes: capturedQuotes!.conversationQuotes } : {}),
-            draftRevision: draftRev,
-          },
-          activeTurn ? { turnId: activeTurn.id, mode } : undefined,
-        ))
-        .then(() => {
-          if (!disposed) {
-            if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
-            clearSubmittedDraft(draftRev);
-          }
-        })
-        .catch((e) => {
-          if (!disposed) error.set(e instanceof Error ? e.message : String(e));
-        })
-        .finally(() => {
-          if (!disposed) {
-            sending.set(false);
-            syncSubmissionPending();
-          }
-        });
-      return;
+    if (runningTurn() || hasQuotes) {
+      const started = submitMessage(
+        {
+          text,
+          attachments: attachments(),
+          ...(hasQuotes ? { conversationQuotes: capturedQuotes!.conversationQuotes } : {}),
+          draftRevision: draftRev,
+        },
+        overrideBusyMode ?? busyMode(),
+        () => {
+          if (hasQuotes) advancedChat?.consumeReferences(capturedQuotes!.ids);
+          clearSubmittedDraft(draftRev);
+        },
+      );
+      if (started) return;
     }
 
     // 普通空闲发送沿用既有 Rust 跨进程账本路径，一个动作仅调用一条发送路径。
@@ -1847,6 +1862,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     pasteText: handlePasteText,
     selectText,
     send: handleSend,
+    sendReview: (review) => !sendBlocked() && submitMessage({ review }, busyMode()),
     checkReceipt: handleReconcile,
     draftRevision: () => workflow.currentDraftRevision(),
     sending: () => sending(),

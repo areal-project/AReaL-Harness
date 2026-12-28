@@ -684,9 +684,12 @@ export class Composer {
   edit(queue: Queue, edit: Edit) {
     return this.control(queueControl(this.owner.threadId, queue, edit));
   }
-  send(revision: number, message: Message, busy?: { turnId: string; mode: "queue" | "steer" }) {
+  send(revision: number, message: Message | { review: ReviewBatch }, busy?: { turnId: string; mode: "queue" | "steer" }) {
     this.requireLive();
-    const { text, attachments, conversationQuotes, draftRevision, review } = message;
+    // 单独发送审查评论不拥有输入框草稿，确认后也不能清空它。
+    const { review } = message;
+    const { text, attachments, conversationQuotes, draftRevision } =
+      "text" in message ? message : { text: "" };
     const context = review?.comments.length ? { contextParts: reviewContextParts(review.comments) } : {};
     const { threadId } = this.owner;
     if (
@@ -695,7 +698,7 @@ export class Composer {
       (busy && (!busy.turnId || !["queue", "steer"].includes(busy.mode))) ||
       revision < 0 ||
       !Number.isSafeInteger(revision) ||
-      !Number.isSafeInteger(draftRevision)
+      ("text" in message && !Number.isSafeInteger(draftRevision))
     )
       throw Error("Invalid message");
     if (busy?.mode === "steer")

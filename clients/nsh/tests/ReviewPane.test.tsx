@@ -62,3 +62,29 @@ test("Git buttons read back the new state and review after each confirmed operat
   await app.waitFor("original.ts +1 −1");
   expect(app.count("id:review.git.stage")).toBe(0);
 });
+
+test("AppShell sends structured review comments once and waits for the original Composer receipt", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1440, height: 960 });
+  await app.waitFor("Loaded thread thread-main");
+  await app.type("id:composer.input", "unrelated draft");
+  await app.press("id:changes.toggle");
+  await app.waitFor("id:review.patch");
+  await app.press("after");
+  await app.type("id:review.comment.draft", "fix this");
+  await app.press("id:review.comment.save");
+  await app.press("id:review.comment.send");
+  const sent = "proj-areal/thread-main/2//1/reviewComment/patch-1/src/file.ts/additions/7/after/fix this";
+  await app.waitFor("text:" + sent);
+  await app.waitFor("id:composer.submissionCheck");
+  expect(app.enabled("id:review.comment.send")).toBe(false);
+  await app.press("id:composer.submissionCheck");
+  await app.waitFor(sent + ",check-1");
+  expect(app.enabled("id:review.comment.send")).toBe(false);
+  expect(app.count("fix this")).toBe(1);
+  await app.press("id:composer.submissionCheck");
+  await app.waitFor("id:composer.submissionLock", { state: "gone" });
+  expect(app.texts()).toContain(sent + ",check-1,check-2");
+  expect(app.count("id:review.comment.send")).toBe(0);
+  expect(app.count("fix this")).toBe(0);
+  expect(app.value("id:composer.input")).toBe("unrelated draft");
+});
