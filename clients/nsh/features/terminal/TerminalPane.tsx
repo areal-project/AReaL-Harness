@@ -7,14 +7,11 @@ import { Button, Tooltip } from "nsh-longbridge";
 import type { WindowFocusGuard } from "../../shared/focusGuard";
 import { iconClassFor, statusDotColors } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
-import { Session, StartRejected, reconcile } from "./session";
+import { Session, StartRejected, reconcile, type Channel } from "./session";
 
 export const terminalOptions = { sendComposing: false } as const;
 
-export type TerminalChannelLike = {
-  call(operation: string, params: string): Promise<string>;
-  close(): void;
-};
+export type TerminalChannelLike = Channel;
 
 type TerminalProps = {
   hostId: string;
@@ -46,16 +43,19 @@ function createTab(slot: number, preview?: TerminalProps["initialPreview"]) {
   };
 }
 type TerminalTab = ReturnType<typeof createTab>;
+type ClosingSlot = { requestId?: string; done?: Promise<void> };
 
 const maxTabs = 4;
 export function TerminalPane(props: TerminalProps) {
   const first = createTab(1, props.initialPreview);
   const tabs = signal([first]);
   const active = signal(first);
+  const closingSlots = new Map<number, ClosingSlot>();
   function add() {
     if (tabs().length >= maxTabs) return;
-    let slot = 1;
-    while (tabs().some(t => t.slot === slot)) slot++;
+    const available = Array.from({ length: maxTabs }, (_, i) => i + 1)
+      .filter(slot => !tabs().some(t => t.slot === slot));
+    const slot = available.find(slot => !closingSlots.get(slot)?.done) ?? available[0];
     const tab = createTab(slot, props.initialPreview);
     tabs.set([...tabs(), tab]);
     active.set(tab);
@@ -125,14 +125,19 @@ export function TerminalPane(props: TerminalProps) {
       </View>
       <Each of={tabs()}>
         {(tab) => (
-          <TerminalSession owner={props} tab={tab()} selected={() => tab() === active()} />
+          <TerminalSession owner={props} tab={tab()} closingSlots={closingSlots} selected={() => tab() === active()} />
         )}
       </Each>
     </View>
   );
 }
 
-function TerminalSession(options: { owner: TerminalProps; tab: TerminalTab; selected(): boolean }) {
+function TerminalSession(options: {
+  owner: TerminalProps;
+  tab: TerminalTab;
+  closingSlots: Map<number, ClosingSlot>;
+  selected(): boolean;
+}) {
   const props = options.owner;
   const tab = options.tab;
   const target = { projectId: props.projectId, threadId: props.threadId };
@@ -230,11 +235,20 @@ function TerminalSession(options: { owner: TerminalProps; tab: TerminalTab; sele
     effect(() => {
       if (state() === "Ready" && visible() && !autoStarted && !rejection()) void start();
     });
-    void Promise.resolve().then(() => check());
+    // 旧窗口释放前，新窗口无权查询它的请求。释放后仍需等待 Core 回收 PTY。
+    const previous = options.closingSlots.get(tab.slot);
+    void (previous?.done ?? Promise.resolve()).then(async () => {
+      await check(previous?.requestId);
+      if (!lifetime.signal.aborted && previous && options.closingSlots.get(tab.slot) === previous)
+        options.closingSlots.delete(tab.slot);
+    });
   }
   cleanup(() => {
     lifetime.abort();
-    session?.stop();
+    if (!session) return;
+    const closing: ClosingSlot = { requestId: session.requestId };
+    closing.done = session.stop().then(() => { closing.done = undefined; });
+    options.closingSlots.set(tab.slot, closing);
   });
 
   const showFailureBody = () =>

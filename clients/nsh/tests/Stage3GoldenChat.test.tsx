@@ -55,6 +55,7 @@ test("Stage 3A: RichComposer renders with etaCopyAround cross-NSView Cmd+C guard
     expect(app.texts()).toContain("ts");
     await app.press("id:chat.code.copy");
     await app.waitUntil(() => app.clipboard() === "const result = 42;");
+    await app.waitFor("Copy failed");
 
     // 外部选区生命周期校验。
     const other = {};
@@ -65,6 +66,19 @@ test("Stage 3A: RichComposer renders with etaCopyAround cross-NSView Cmd+C guard
   } finally {
     resetShownSelectionForTest();
   }
+});
+
+test("code block shows Copied only for its own confirmed clipboard write", async () => {
+  const app = await open("./Stage3GoldenChatProbe.tsx", {
+    platform: "macos", width: 900, height: 640, storage: { confirmCopy: "yes" },
+  });
+  await app.waitFor("id:deferred.load.chat.turn/turn-def/a-def-md");
+  await app.press("id:deferred.load.chat.turn/turn-def/a-def-md");
+  await app.waitFor("id:chat.code.copy");
+  await app.press("id:chat.code.copy");
+  await app.waitUntil(() => app.clipboard() === "const result = 42;");
+  await app.waitFor("Copied");
+  expect(app.count("Copied")).toBe(1);
 });
 
 test("Stage 3A: #433 Option 1 gaps and 250ms Send/Stop action hysteresis", async () => {

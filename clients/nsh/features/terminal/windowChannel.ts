@@ -65,7 +65,7 @@ export function windowChannel(
   unregisterDrain = registerAppTerminalDrain(drain);
   return {
     close() {
-      void drain().catch(onError);
+      return drain().catch(onError);
     },
     async call(op: string, raw: string): Promise<string> {
       if (closed || !current()) throw Error("Terminal disconnected");

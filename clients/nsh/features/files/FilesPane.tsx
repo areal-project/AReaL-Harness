@@ -41,6 +41,7 @@ export function FilesPane(props: Scope & { close(): void }) {
     try {
       const result = await listFolder(props, folder);
       if (current !== generation) return;
+      treeError.set("");
       if (result.truncated) truncated.set(true);
       folders.set(folder, result.entries.map(entry => {
         const id = folder ? folder + "/" + entry.name : entry.name;

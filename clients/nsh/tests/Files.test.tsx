@@ -47,6 +47,22 @@ test("Files opens lazy folders and reads only bounded text in the active thread"
   expect(app.count("id:files.tree")).toBe(0);
 });
 
+test("Files clears a failed listing after collapsing and successfully expanding the same folder", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", {
+    platform: "macos", width: 1180, height: 820, storage: { failFirstListing: "yes" },
+  });
+  await app.waitFor("Loaded thread thread-main");
+  await app.press("id:files.toggle");
+  await app.waitFor("src");
+  await app.press("src");
+  const error = "Could not list src. Refresh to retry.";
+  await app.waitFor(error);
+  await app.press("src");
+  await app.press("src");
+  await app.waitFor("hello.ts");
+  expect(app.count(error)).toBe(0);
+});
+
 test("switching to a different project draft unmounts the previous workspace and terminals", async () => {
   const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1300, height: 820 });
   await app.waitFor("Loaded thread thread-main");

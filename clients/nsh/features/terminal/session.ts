@@ -1,6 +1,6 @@
 type Target = { projectId: string; threadId: string };
 type Request = Target & { requestId: string };
-type Channel = { call(operation: string, params: string): Promise<string>; close(): void };
+export type Channel = { call(operation: string, params: string): Promise<string>; close(): void | Promise<void> };
 type Store = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
@@ -262,6 +262,8 @@ export class Session {
   private channel?: Channel;
   private output?: Output;
   private stopped = false;
+  private stopping?: Promise<void>;
+  get requestId() { return this.request?.requestId; }
   private poll?: ReturnType<typeof setTimeout>;
   readonly input = new InputQueue(
     async (value) => {
@@ -365,16 +367,17 @@ export class Session {
     }
   }
   stop() {
-    if (this.stopped) return;
+    if (this.stopping) return this.stopping;
     this.stopped = true;
     clearTimeout(this.poll);
     this.input.close();
     this.output?.flush();
-    const finish = () => {
-      this.channel?.close();
-      this.ended(this.lease ? this.request?.requestId : undefined);
+    const finish = async () => {
+      await this.channel?.close();
+      this.ended(this.lease ? this.requestId : undefined);
     };
-    if (this.lease) void this.rpc("processTerminate", {}).then(finish, finish);
-    else finish();
+    // 即使终止响应丢失，仍须释放窗口并用原启动请求查询清理回执。
+    this.stopping = this.lease ? this.rpc("processTerminate", {}).then(finish, finish) : finish();
+    return this.stopping;
   }
 }

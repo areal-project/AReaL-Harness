@@ -19,15 +19,41 @@ test("terminal tabs retain sessions, cap starts and tear down only their own PTY
     await app.press("id:terminal.close");
     await app.waitFor("start1,start2,stop1");
     expect(app.count("id:terminal.tab.2")).toBe(1);
-    for (let i = 3; i <= 5; i++) {
+    for (let i = 3; i <= 4; i++) {
         await app.press("id:terminal.add");
+        expect(app.count("id:terminal.tab." + i)).toBe(1);
         await app.waitUntil(() => app.texts().some(t => t.endsWith("start" + i)));
     }
+    await app.press("id:terminal.add");
+    await app.waitFor("id:terminal.tab.1");
     expect(app.enabled("id:terminal.add")).toBe(false);
+    await app.press("Terminate");
+    await app.waitFor("settling");
+    await app.press("Settle");
+    await app.waitFor("start1,start2,stop1,start3,start4,reaping,confirmed,start5");
+    expect(app.count("id:terminal.failure")).toBe(0);
     await app.press("Unmount");
-    await app.waitUntil(() => app.texts().some(t => t.split(",").length === 10));
+    await app.waitUntil(() => app.texts().some(t => t.split(",").length === 12));
     const events = app.texts().find(t => t.startsWith("start1"))!.split(",");
     expect(events.filter(e => e.startsWith("stop")).sort()).toEqual(["stop1","stop2","stop3","stop4","stop5"]);
+});
+test("immediate reuse at the four-tab limit waits for termination, settlement and Core reap", async () => {
+    const app = await open("./TerminalTabsProbe.tsx", { platform: "macos", width: 680, height: 420 });
+    for (let i = 1; i <= 4; i++) {
+        if (i > 1) await app.press("id:terminal.add");
+        await app.waitUntil(() => app.texts().some(t => t.endsWith("start" + i)));
+    }
+    await app.press("id:terminal.tab.1");
+    await app.press("id:terminal.close");
+    await app.waitFor("start1,start2,start3,start4,stop1");
+    await app.press("id:terminal.add");
+    await app.waitFor("id:terminal.tab.1");
+    await app.press("Terminate");
+    await app.waitFor("settling");
+    expect(app.texts()).toContain("start1,start2,start3,start4,stop1");
+    await app.press("Settle");
+    await app.waitFor("start1,start2,start3,start4,stop1,reaping,confirmed,start5");
+    expect(app.count("id:terminal.failure")).toBe(0);
 });
 function fixture() {
     let text = "";

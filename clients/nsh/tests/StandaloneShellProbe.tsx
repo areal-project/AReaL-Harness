@@ -21,6 +21,7 @@ host.subscribeShell = listener => subscribe(frame => {
   publish = () => listener({ ...frame, sequence: 2 });
 });
 const sent = signal<string[]>([]);
+let firstListing = true;
 host.composerControl = async (_, id, params) => {
   if (params.operation === "steer") sent.set(["steer/" + params.values.expectedTurnId]);
   throw Error(id);
@@ -36,6 +37,10 @@ host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
         throw Error("Bad file request");
       const path = request.path;
       if (request.operation === "list") {
+        if (path === "src" && firstListing && await Storage.getItem("failFirstListing") === "yes") {
+          firstListing = false;
+          throw Error("COMMAND_FAILED");
+        }
         const names = path === "" ? ["src"] : path === "src" ? ["hello.ts", "huge", "binary", "gone"] : [];
         return { path, truncated: false, total: names.length, entries: names.map(name => ({
           name, dir: name === "src", size: name === "huge" ? 2097153 : 12, hidden: false,

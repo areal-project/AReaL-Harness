@@ -155,8 +155,11 @@ export function Transcript(props: {
   const selectionOwner = {};
   takeShownCopies(selectionOwner);
 
-  const renderCode = (block: TextViewCodeBlock) => {
-    const key = crypto.randomUUID();
+  const codeRenderer = (rowKey: string) => {
+    let index = 0;
+    return (block: TextViewCodeBlock) => renderCode(block, JSON.stringify([rowKey, block.id ?? index++]));
+  };
+  const renderCode = (block: TextViewCodeBlock, key: string) => {
     const palette = () => surfacePalette(colorScheme());
     return (
       <View style={{ width: "100%", backgroundColor: palette().codeBlockBg, borderRadius: tokens.radius.md }}>
@@ -167,7 +170,10 @@ export function Transcript(props: {
           </Text>
           <Button size="xs" variant="ghost" testID="chat.code.copy"
             onPress={() => void copyController.copy(key, block.code, chat.clipboardWriter)}>
-            {copyFeedback()?.key === key ? statusText(copyFeedback()!.label) : tr("Copy")}
+            {() => {
+              const feedback = copyFeedback();
+              return feedback?.key === key ? statusText(feedback.label) : tr("Copy");
+            }}
           </Button>
         </View>
         <TextView selectable codeBlockLanguageLabel={false}
@@ -176,6 +182,22 @@ export function Transcript(props: {
       </View>
     );
   };
+
+  // 仅在按钮内部订阅反馈，避免重建相邻的 Markdown 视图并丢失文本选区。
+  function messageCopyButton(key: string, copy: () => void) {
+    const feedback = () => {
+      const current = copyFeedback();
+      return current?.key === key ? current : null;
+    };
+    const label = () => feedback() ? statusText(feedback()!.label) : null;
+    return (
+      <Button variant="ghost" size="xs" iconOnly={!feedback()} testID={`copy.${key}`}
+        accessibilityLabel={label() ?? tr("Copy message")} onPress={copy}>
+        <Icon icon={feedback()?.ok ? Check : Copy} size={13} class={iconClassFor(colorScheme(), "muted")} />
+        {() => label()}
+      </Button>
+    );
+  }
 
   function deferredDocumentFor(rowKey: string, text: string): TextViewDocument {
     const cached = deferredMarkdownCache.get(rowKey);
@@ -1281,9 +1303,6 @@ export function Transcript(props: {
                       );
                     }
                     if (loadedView.kind === "agentMessage") {
-                      const feedback = copyFeedback();
-                      const isThis = feedback?.key === r.key;
-                      const copied = isThis && feedback.label === "Copied";
                       return (
                         <View testID={`deferred.loaded.${r.key}`} style={{ width: "100%", gap: 4 }}>
                           <TextView
@@ -1293,7 +1312,7 @@ export function Transcript(props: {
                             style={{ width: "100%" }}
                             styles={markdownViewStyles(scheme)}
                             links="report"
-                            renderCodeBlock={renderCode}
+                            renderCodeBlock={codeRenderer(r.key)}
                             onSelectionChange={(event) => {
                               const selected = event.text ?? "";
                               if (selected.trim()) {
@@ -1320,21 +1339,7 @@ export function Transcript(props: {
                               paddingTop: 2,
                             }}
                           >
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              iconOnly={!isThis}
-                              testID={`copy.${r.key}`}
-                              accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
-                              onPress={() => void handleCopyText(r.key, loadedView.text)}
-                            >
-                              <Icon
-                                icon={copied ? Check : Copy}
-                                size={13}
-                                class={iconClassFor(scheme, "muted")}
-                              />
-                              {isThis ? statusText(feedback.label) : null}
-                            </Button>
+                            {() => messageCopyButton(r.key, () => void handleCopyText(r.key, loadedView.text))}
                           </View>
                         </View>
                       );
@@ -1595,9 +1600,6 @@ export function Transcript(props: {
                 }
 
                 if (view.kind === "agentMessage") {
-                  const feedback = copyFeedback();
-                  const isThis = feedback?.key === r.key;
-                  const copied = isThis && feedback.label === "Copied";
                   const adv = props.advanced;
                   const durationLabel = formatDurationMs(
                     r.turn?.durationMs ??
@@ -1621,7 +1623,7 @@ export function Transcript(props: {
                         style={{ width: "100%" }}
                         styles={markdownViewStyles(scheme)}
                         links="report"
-                        renderCodeBlock={renderCode}
+                        renderCodeBlock={codeRenderer(r.key)}
                         onSelectionChange={(event) => {
                           const selected = event.text ?? "";
                           if (selected.trim()) {
@@ -1670,21 +1672,7 @@ export function Transcript(props: {
                           paddingTop: 2,
                         }}
                       >
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          iconOnly={!isThis}
-                          testID={`copy.${r.key}`}
-                          accessibilityLabel={isThis ? statusText(feedback.label) : tr("Copy message")}
-                          onPress={() => void handleCopyRow(r)}
-                        >
-                          <Icon
-                            icon={copied ? Check : Copy}
-                            size={13}
-                            class={iconClassFor(scheme, "muted")}
-                          />
-                          {isThis ? statusText(feedback.label) : null}
-                        </Button>
+                        {() => messageCopyButton(r.key, () => void handleCopyRow(r))}
                         {durationLabel ? (
                           <Text
                             style={{
