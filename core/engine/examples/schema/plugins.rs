@@ -54,9 +54,12 @@ pub fn projections(responses: &mut Map<String, Value>, notifications: &mut Map<S
         &["plugin/setup"],
         object(json!({"thread":schema::<Thread>(),"turn":schema::<Turn>(),"requestId":string})),
     );
+    let mut started = object(json!({"turn":schema::<Turn>()}));
+    started["properties"]["turnId"] = string.clone();
+    started["properties"]["configRevision"] = number.clone();
     insert(
         &["turn/submit"],
-        json!({"oneOf":[object(json!({"turn":schema::<Turn>()})),object(json!({"queueRevision":number,"configRevision":number,"queueItemId":nullable(string.clone())}))]}),
+        json!({"oneOf":[started,object(json!({"queueRevision":number,"configRevision":number,"queueItemId":nullable(string.clone())}))]}),
     );
     let hooks = data(object(json!({
         "pluginId":string,"installedDigest":string,"definitionDigest":string,

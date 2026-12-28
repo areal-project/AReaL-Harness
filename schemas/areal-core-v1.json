@@ -32210,6 +32210,30 @@
             }
           ]
         },
+        "ModelRef": {
+          "additionalProperties": false,
+          "properties": {
+            "modelId": {
+              "type": "string"
+            },
+            "providerId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "providerId",
+            "modelId"
+          ],
+          "type": "object"
+        },
+        "PermissionPreset": {
+          "enum": [
+            "ask",
+            "autoReview",
+            "fullAccess"
+          ],
+          "type": "string"
+        },
         "PluginCommandRef": {
           "additionalProperties": false,
           "properties": {
@@ -32386,10 +32410,40 @@
               "type": "object"
             }
           ]
+        },
+        "TurnSubmitOptions": {
+          "additionalProperties": false,
+          "properties": {
+            "permissionPreset": {
+              "$ref": "#/$defs/PermissionPreset"
+            }
+          },
+          "required": [
+            "permissionPreset"
+          ],
+          "type": "object"
+        },
+        "TurnSubmitParameters": {
+          "additionalProperties": false,
+          "properties": {
+            "reasoningEffort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serviceTier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
         }
       },
       "additionalProperties": false,
-      "description": "features.ordinaryTurnSubmit 为 true 时，session.send 省略 enqueue 或传 true 使用 message。\nCore 在锁内选择空闲且无待处理项时直接启动，否则追加到队尾并恢复队列。显式 false 使用受保护的 areal/turn/start。",
+      "description": "普通消息可在同一次准入中更新配置。省略所有增量时保留原请求的序列化顺序和摘要。",
       "properties": {
         "expectedConfigRevision": {
           "format": "uint64",
@@ -32398,6 +32452,36 @@
         },
         "intent": {
           "$ref": "#/$defs/TurnSubmitIntent"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnSubmitOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnSubmitParameters"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "requestId": {
           "type": "string"
@@ -32412,7 +32496,7 @@
         "expectedConfigRevision",
         "intent"
       ],
-      "title": "TurnSubmit",
+      "title": "TurnSubmitParams",
       "type": "object"
     },
     "areal/work/overview": {
@@ -131665,6 +131749,10 @@
         {
           "additionalProperties": true,
           "properties": {
+            "configRevision": {
+              "minimum": 0,
+              "type": "integer"
+            },
             "turn": {
               "$defs": {
                 "AgentMessagePhase": {
@@ -133782,6 +133870,9 @@
               ],
               "title": "Turn",
               "type": "object"
+            },
+            "turnId": {
+              "type": "string"
             }
           },
           "required": [

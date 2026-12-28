@@ -1,4 +1,5 @@
 use super::*;
+mod submit_config;
 
 impl Engine {
     // 已封口的轮次可能仍在清理，失败结算也可能暂停旧队列。释放两把锁等它结算，
@@ -29,7 +30,31 @@ impl Engine {
         identity: String,
         request: TurnSubmit,
     ) -> Result<Value> {
-        let hash = digest(&request)?;
+        self.submit_turn_with_config(
+            identity,
+            TurnSubmitParams {
+                submission: request,
+                model: None,
+                parameters: None,
+                options: None,
+            },
+        )
+        .await
+    }
+
+    pub async fn submit_turn_with_config(
+        self: &Arc<Self>,
+        identity: String,
+        params: TurnSubmitParams,
+    ) -> Result<Value> {
+        let hash = digest(&params)?;
+        let TurnSubmitParams {
+            submission: request,
+            model,
+            parameters,
+            options,
+        } = params;
+        let with_config = model.is_some() || parameters.is_some() || options.is_some();
         {
             let cell = self.cell(&request.thread_id).await?;
             let state = cell.state.lock().await;
@@ -48,10 +73,20 @@ impl Engine {
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&request.thread_id).await?;
             let message = matches!(request.intent, TurnSubmitIntent::Message { .. });
-            let (_gate, mut state) = if message {
-                engine.follow_up_admission(&cell).await
-            } else {
-                engine.turn_admission(&cell).await
+            let (_gate, mut state, _catalog) = loop {
+                let (gate, state) = if message {
+                    engine.follow_up_admission(&cell).await
+                } else {
+                    engine.turn_admission(&cell).await
+                };
+                if !with_config { break (gate, state, None); }
+                // 目录写者可能正在等待会话锁，不能持锁反向等待目录。
+                if let Ok(catalog) = engine.desktop.catalog_write.try_lock() {
+                    break (gate, state, Some(catalog));
+                }
+                drop(state);
+                drop(gate);
+                drop(engine.desktop.catalog_write.lock().await);
             };
             cell.ensure_unarchived(&state)?;
             let method = "areal/turn/submit";
@@ -74,6 +109,17 @@ impl Engine {
             if state.thread.is_side() && !matches!(&request.intent, TurnSubmitIntent::Message { .. }) {
                 return Err(invalid("SIDE_POLICY_VIOLATION"));
             }
+            let configured = if with_config {
+                if !message { return Err(invalid("configuration changes require message intent")); }
+                let config = engine.prepare_submit_config(&data.configuration, model, parameters, options)?;
+                let mut source = state.thread.clone();
+                engine.record_model_change(&mut source, &config);
+                let staged = source.desktop.get_or_insert_with(Default::default);
+                staged.configuration = config;
+                staged.prompt_prediction = None;
+                data = staged.clone();
+                Some(source)
+            } else { None };
             let command = match &request.intent {
                 TurnSubmitIntent::Message { command, .. } | TurnSubmitIntent::Edit { command, .. } => command.clone(),
                 TurnSubmitIntent::Continue { .. } => None,
@@ -127,10 +173,15 @@ impl Engine {
                 let queue_item = if continued_from.is_none() {
                     if data.queue.items.len() >= 128 { return Err(Error::Exhausted("queue history capacity reached".into())); }
                     let mut configuration = engine.next_request_configuration(data.configuration.clone());
-            engine.check_configuration_plugin_profile(&configuration)?;
+                    engine.check_configuration_plugin_profile(&configuration)?;
                     engine.select_plugin_attachments(&mut configuration, &input, true)?;
                     let configuration = engine.freeze_configuration(configuration);
-                    engine.validate_thread_input(&state.thread, &input, &engine.configured_model(&configuration)?.capabilities())?;
+                    let model = engine.configured_model(&configuration)?;
+                    if let Some(source) = &configured {
+                        engine.check_selected_plugin_tools(source, &configuration)?;
+                        engine.validate_fork_model_compatibility(source, model.as_ref())?;
+                    }
+                    engine.validate_thread_input(&state.thread, &input, &model.capabilities())?;
                     accepted_configuration = Some(configuration.clone());
                     let item = QueueItem {queued_at_ms:Some(crate::execution_trace::now_ms()), id: id(), input, configuration, submitted_by: identity.clone(), status: "pending".into(), turn_id: None };
                     let item_id = item.id.clone();
@@ -141,10 +192,10 @@ impl Engine {
                 data.queue.revision += 1;
                 result = json!({"queueRevision": data.queue.revision, "configRevision": data.configuration.revision,
                     "queueItemId": queue_item});
-                candidate = state.thread.clone();
+                candidate = configured.unwrap_or_else(|| state.thread.clone());
                 candidate.desktop = Some(data);
             } else {
-                let (mut prepared, mut turn) = engine.prepare_turn(edit_source.as_ref().unwrap_or(&state.thread), input)?;
+                let (mut prepared, mut turn) = engine.prepare_turn(edit_source.as_ref().or(configured.as_ref()).unwrap_or(&state.thread), input)?;
                 turn.continued_from_turn_id = continued_from;
                 *prepared.turns.last_mut().unwrap() = turn.clone();
                 let queue = &mut prepared.desktop.get_or_insert_with(Default::default).queue;
@@ -154,6 +205,10 @@ impl Engine {
                 let permit = engine.reserve_active_turn()?;
                 accepted_configuration = turn.configuration.clone();
                 result = json!({"turn": turn});
+                if with_config {
+                    result["turnId"] = json!(turn.id);
+                    result["configRevision"] = json!(data.configuration.revision);
+                }
                 candidate = prepared;
                 activation = Some((turn, permit));
             }
@@ -166,6 +221,11 @@ impl Engine {
             remember(candidate.desktop.as_mut().unwrap(), &identity, &request.request_id, method, hash, result.clone());
             engine.persist(&candidate).await?;
             state.thread = candidate;
+            if with_config {
+                crate::prompt_prediction::invalidate(&mut state);
+                let data = state.thread.desktop.as_ref().unwrap();
+                cell.emit("areal/thread/configured", json!({"threadId": request.thread_id, "configuration": data.configuration, "modelChanges": data.model_changes}));
+            }
             if model_changed { engine.emit_model_catalog_changed(); }
             if edit_source.is_some() {
                 // A deletion is explicit, unlike partial turn/completed events.
@@ -1041,3 +1101,6 @@ mod compaction_and_queue_steer_tests {
         engine.shutdown().await;
     }
 }
+
+#[cfg(test)]
+mod atomic_submit_tests;

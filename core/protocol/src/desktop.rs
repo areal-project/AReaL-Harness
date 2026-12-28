@@ -962,6 +962,38 @@ pub struct TurnSubmit {
     pub intent: TurnSubmitIntent,
 }
 
+/// 普通消息可在同一次准入中更新配置。省略所有增量时保留原请求的序列化顺序和摘要。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TurnSubmitParams {
+    #[serde(flatten)]
+    pub submission: TurnSubmit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<TurnSubmitParameters>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<TurnSubmitOptions>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TurnSubmitParameters {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TurnSubmitOptions {
+    pub permission_preset: PermissionPreset,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1182,5 +1214,46 @@ mod settlement_reason_tests {
         }))
         .unwrap();
         assert_eq!(interaction.settlement_reason, None);
+    }
+}
+
+#[cfg(test)]
+mod atomic_submit_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn atomic_submit_preserves_original_digest_bytes_and_binds_delta() {
+        let original = json!({"threadId":"t","requestId":"r","expectedConfigRevision":7,
+            "intent":{"type":"message","input":[{"type":"text","text":"hello","text_elements":[]}]}});
+        let old: TurnSubmit = serde_json::from_value(original.clone()).unwrap();
+        let new: TurnSubmitParams = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&new).unwrap(),
+            serde_json::to_vec(&old).unwrap()
+        );
+        let mut changed = original;
+        changed["model"] = json!({"providerId":"fixture","modelId":"new"});
+        changed["parameters"] = json!({"reasoningEffort":"high","serviceTier":"fast"});
+        changed["options"] = json!({"permissionPreset":"ask"});
+        let parsed: TurnSubmitParams = serde_json::from_value(changed.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), changed);
+        for (key, value) in [
+            ("unknown", json!(true)),
+            ("parameters", json!({"serviceTier":true})),
+            ("options", json!({"permissionPreset":"invalid"})),
+            (
+                "options",
+                json!({"permissionPreset":"ask","preapprovedTools":["shell"]}),
+            ),
+            ("options", json!({"planMode":false})),
+        ] {
+            let mut invalid = changed.clone();
+            invalid[key] = value;
+            assert!(
+                serde_json::from_value::<TurnSubmitParams>(invalid).is_err(),
+                "{key}"
+            );
+        }
     }
 }

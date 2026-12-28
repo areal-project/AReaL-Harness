@@ -1257,8 +1257,8 @@ impl Connection {
                 self.subscribe(engine, &p.thread_id).await?;
             }
             if method == "areal/turn/submit" {
-                let p: areal_protocol::desktop::TurnSubmit = parse(params.clone())?;
-                self.subscribe(engine, &p.thread_id).await?;
+                let p: areal_protocol::desktop::TurnSubmitParams = parse(params.clone())?;
+                self.subscribe(engine, &p.submission.thread_id).await?;
             }
             let scoped_request_search =
                 method == "areal/request/read" && self.principal.thread_ids.is_some();
@@ -1439,6 +1439,7 @@ impl Connection {
                         "ordinaryTurnSubmit":true,"editLastMessage":true,"turnStartAdmissionGuard":true,"turnEnqueueAdmissionGuard":true,"turnInterruptAdmissionGuard":true,"threadStartAdmissionGuard":true,"taskPauseRunGuard":true,"taskModes":true,"taskChannels":true,"asyncQuestions":true,"headlessInteractions":true,"goals":true,"dynamicTools":true,"mediaOutput":true,"durableSubmissionDeduplication":true,"profiles":true,"skills":true,"plans":true,"interactions":true,"queue":true,"providerConfiguration":true,"modelReset":true,"toolMedia":true,"blobUpload":true}),
                     "limits":{"frameBytes":MAX_FRAME_BYTES,"responseBytes":MAX_RESPONSE_BYTES,"subscriptions":128,"sendQueue":256,"threadEventWindow":areal_engine::THREAD_EVENT_WINDOW},
                     "runtime":engine.runtime_capabilities()});
+                capabilities["features"]["atomicTurnSubmitConfig"] = json!(true);
                 capabilities["features"]["idleQueueSteer"] = json!(true);
                 capabilities["features"]["submissionReceiptReconciliation"] = json!(true);
                 capabilities["features"]["taskDirectoryPreparation"] = json!(true);
