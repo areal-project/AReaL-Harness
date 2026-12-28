@@ -58,7 +58,46 @@ const model = createServer(async (request, response) => {
     'data: {"choices":[{"index":0,"delta":{"content":"Ready."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
   );
 });
-let target, socket;
+let target, socket, primaryError;
+const owned = new Set();
+async function attempt(action) {
+  try {
+    await action();
+  } catch (error) {
+    primaryError ??= error;
+  }
+}
+function signal(pid, value = 0) {
+  try {
+    process.kill(pid, value);
+    return true;
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+    return false;
+  }
+}
+async function waitForExit() {
+  const deadline = Date.now() + 10000;
+  do {
+    for (const pid of owned) if (!signal(pid)) owned.delete(pid);
+    if (!owned.size) return;
+    await delay(50);
+  } while (Date.now() < deadline);
+  if (!primaryError) assert.fail("processes still running: " + [...owned].join(", "));
+}
+// setsid 后按隔离目录补齐脱离的进程，再收集命令行没有路径的后代。
+async function collect() {
+  if (target?.pid > 1) owned.add(target.pid);
+  const { stdout } = await promisify(execFile)("ps", ["-axww", "-o", "pid=,ppid=,command="], {
+    maxBuffer: 32 << 20,
+  });
+  const rows = [...stdout.matchAll(/^ *(\d+) +(\d+) +(.*)$/gm)];
+  for (const [, pid, , command] of rows) if (command.includes(root + "/")) owned.add(Number(pid));
+  for (let size = 0; size !== owned.size;) {
+    size = owned.size;
+    for (const [, pid, parent] of rows) if (owned.has(Number(parent))) owned.add(Number(pid));
+  }
+}
 try {
   for (const path of [home, cwd, env.AREAL_CORE_HOME, env.AREAL_GUI_USER_DATA])
     await mkdir(path, { mode: 0o700 });
@@ -193,10 +232,14 @@ spool_dir="${root}/spool"
     const deadline = Date.now() + 10000;
     while (!output.includes("result=731") && Date.now() < deadline) await delay(50);
     assert(output.includes("result=731"), "missing PTY output");
+  } catch (error) {
+    primaryError = error;
   } finally {
-    await drainAppTerminals();
-    session.stop();
+    await attempt(collect);
+    await attempt(drainAppTerminals);
+    await attempt(() => session.stop());
   }
+  if (primaryError) throw primaryError;
   assert(settled, "terminal cleanup not confirmed");
   const rss = [];
   for (let i = 0; i < 28; i++) {
@@ -211,32 +254,37 @@ spool_dir="${root}/spool"
     samples: rss.length,
   });
   assert(Math.max(...rss) < 250, "packaged Host RSS reached 250 MiB");
-  console.log("PASS packaged CLI thread, NSH terminal output and window cleanup");
+} catch (error) {
+  primaryError = error;
 } finally {
-  socket?.destroy();
-  model.close();
-  if (target) {
-    const stopped = await cli(
-      "host",
-      "stop",
-      "--expected-generation",
-      target.generation,
-      "--cancel",
-      "--json",
-    );
-    assert.equal(stopped.state, "completed");
-    const deadline = Date.now() + 10000;
-    while (Date.now() < deadline) {
-      try {
-        process.kill(target.pid, 0);
-      } catch (error) {
-        if (error.code === "ESRCH") break;
-        throw error;
-      }
-      await delay(50);
+  try {
+    await attempt(collect);
+    await attempt(() => socket?.destroy());
+    await attempt(() => model.close());
+    await attempt(() => model.closeAllConnections());
+    if (target) {
+      await attempt(async () => {
+        const stopped = await cli(
+          "host",
+          "stop",
+          "--expected-generation",
+          target.generation,
+          "--cancel",
+          "--json",
+        );
+        if (!primaryError) assert.equal(stopped.state, "completed");
+        if (stopped.state === "completed") await waitForExit();
+      });
     }
-    assert.throws(() => process.kill(target.pid, 0), { code: "ESRCH" });
+    if (primaryError) {
+      await attempt(collect);
+      for (const pid of owned) if (pid > 1) await attempt(() => signal(pid, "SIGKILL"));
+      await attempt(waitForExit);
+    }
+  } finally {
+    await attempt(() => promisify(execFile)("chmod", ["-R", "u+w", root]));
+    await attempt(() => rm(root, { recursive: true, force: true }));
   }
-  await promisify(execFile)("chmod", ["-R", "u+w", root]);
-  await rm(root, { recursive: true });
 }
+if (primaryError) throw primaryError;
+console.log("PASS packaged CLI thread, NSH terminal output and window cleanup");
