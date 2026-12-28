@@ -796,7 +796,10 @@ export class HostClient {
     return transport.write(
       method,
       params,
-      ["project.models", "project.activate"].includes(method)
+      ["project.models", "project.activate"].includes(method) ||
+        (method === "command.read" &&
+          this.#state.connection === "ready" &&
+          this.#state.identity.deferredSendV1)
         ? { projectId }
         : this.#commandContext(projectId),
     );
@@ -1671,6 +1674,11 @@ export class HostClient {
           this.#deferredListeners.delete(originalHost);
         };
       },
+      submissionFlag,
+      () =>
+        this.#state.connection === "ready" &&
+        this.#state.identity.connectionId === connectionId &&
+        this.#state.identity.hostId === hostId,
     );
   }
   #onEvent(event: unknown) {

@@ -1,3 +1,4 @@
+import { deferredReceipt } from "./deferred.js";
 import { record as object } from "./bootstrap.js";
 import type { JsonObject } from "./read-state.js";
 
@@ -32,6 +33,37 @@ export function commandOutcome(
 ): { errorCode: "invalidResult" | "identityChanged" | "invalidState" } | { outcome: JsonObject } {
   if (!object(result)) return { errorCode: "invalidResult" };
   if (result.commandId !== requestId) return { errorCode: "identityChanged" };
+  if ("preparationPhase" in result) {
+    const row = deferredReceipt(result, requestId);
+    if (!row) return { errorCode: "invalidResult" };
+    const { preparationPhase: phase, threadId, executionProjectId } = row;
+    const error =
+      phase === "rejected"
+        ? row.error
+        : phase === "cancelled"
+          ? { code: "CANCELLED", message: "Cancelled" }
+          : undefined;
+    return {
+      outcome: {
+        threadId,
+        executionProjectId,
+        operation: { method: "turn/start", requestId, target: { kind: "thread", threadId } },
+        admissionState: error
+          ? "rejected"
+          : phase === "accepted" || phase === "unknown"
+            ? phase
+            : "pending",
+        ...(error ? { accepted: false, status: "failed", error, message: error.message } : {}),
+        ...(phase === "accepted"
+          ? {
+              accepted: true,
+              status: "completed",
+              ...("turnId" in row ? { turnId: row.turnId } : { queueItemId: row.queueItemId }),
+            }
+          : {}),
+      },
+    };
+  }
   if (
     typeof result.admissionState !== "string" ||
     !["accepted", "rejected", "pending", "unknown", "notFound"].includes(result.admissionState)

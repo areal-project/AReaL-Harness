@@ -208,7 +208,14 @@ function coldHost() {
   const deferred = {
     projectId: "logical",
     executionProjectId: target.executionProjectId,
-    commands: { hostId: crypto.randomUUID(), send, cancel, read, watch: () => () => {} },
+    commands: {
+      hostId: crypto.randomUUID(),
+      originalConnection: () => false,
+      send,
+      cancel,
+      read,
+      watch: () => () => {},
+    },
   };
   return { deferred, send, cancel, read, target };
 }

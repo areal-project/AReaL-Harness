@@ -4,6 +4,7 @@ import type { ReadTransport } from "./index.js";
 import type {
   RemoteCommandCancelParams as Target,
   RemoteCommandCancelResult,
+  RemoteCommandResult,
   RemoteDeferredReceipt,
   RemoteSessionSendDeferredParams,
 } from "./protocol.js";
@@ -12,20 +13,25 @@ const counter = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const binding = (value: unknown) =>
   typeof value === "string" && value.length > 0 && new TextEncoder().encode(value).length <= 128;
-function receipt(value: unknown, id: string, target: Target): RemoteDeferredReceipt {
+export function deferredReceipt(
+  value: unknown,
+  id: string,
+  target?: Target,
+): RemoteDeferredReceipt | undefined {
   if (
     !record(value) ||
     !isHostUuid(id) ||
-    !binding(target.threadId) ||
-    !binding(target.executionProjectId) ||
+    !binding(value.threadId) ||
+    !binding(value.executionProjectId) ||
     value.commandId !== id ||
-    value.threadId !== target.threadId ||
-    value.executionProjectId !== target.executionProjectId ||
+    (target &&
+      (value.threadId !== target.threadId ||
+        value.executionProjectId !== target.executionProjectId)) ||
     !counter(value.receiptSequence) ||
     !counter(value.storedAtMs) ||
     ("cancelRequested" in value && typeof value.cancelRequested !== "boolean")
   )
-    throw new Error("Invalid deferred identity");
+    return;
   const phase = value.preparationPhase;
   const fields = [
     "commandId",
@@ -49,10 +55,15 @@ function receipt(value: unknown, id: string, target: Target): RemoteDeferredRece
     typeof phase !== "string" ||
     !["stored", "preparing", "dispatching", "unknown", "cancelled"].includes(phase)
   )
-    throw new Error("Invalid deferred phase");
-  if (Object.keys(value).some((key) => !fields.includes(key)))
-    throw new Error("Invalid deferred fields");
+    return;
+  if (Object.keys(value).some((key) => !fields.includes(key))) return;
   return value as RemoteDeferredReceipt;
+}
+
+function receipt(value: unknown, id: string, target: Target) {
+  const parsed = deferredReceipt(value, id, target);
+  if (!parsed) throw new Error("Invalid deferred receipt");
+  return parsed;
 }
 
 export type DeferredCommands = ReturnType<typeof deferredCommands>;
@@ -60,14 +71,28 @@ export function deferredCommands(
   hostId: string,
   write: NonNullable<ReadTransport["write"]>,
   subscribe: (listener: (value: unknown) => void) => () => void,
+  submissionFlag: (result: unknown) => unknown,
+  originalConnection: () => boolean,
 ) {
   return {
     hostId,
+    originalConnection,
     async send(projectId: string, id: string, params: RemoteSessionSendDeferredParams) {
       return receipt(await write("session.sendDeferred", params, { projectId }, id), id, params);
     },
     async read(projectId: string, id: string, target: Target) {
-      return receipt(await write("command.read", { commandId: id }, { projectId }), id, target);
+      const value = await write("command.read", { commandId: id }, { projectId });
+      if (
+        record(value) &&
+        isHostUuid(id) &&
+        value.commandId === id &&
+        !("preparationPhase" in value) &&
+        (value.admissionState === "notFound" || value.admissionState === "unknown") &&
+        typeof submissionFlag(value) === "boolean" &&
+        (value.threadId === undefined || value.threadId === target.threadId)
+      )
+        return value as RemoteCommandResult;
+      return receipt(value, id, target);
     },
     async cancel(projectId: string, id: string, target: Target) {
       const value = await write("command.cancel", target, { projectId }, id);
@@ -84,14 +109,9 @@ export function deferredCommands(
     },
     watch(id: string, target: Target, listener: (result: RemoteDeferredReceipt) => void) {
       return subscribe((value) => {
-        if (
-          !record(value) ||
-          value.commandId !== id ||
-          value.threadId !== target.threadId ||
-          value.executionProjectId !== target.executionProjectId
-        )
-          return;
-        listener(receipt(value, id, target));
+        // 无效推送不影响连接，仍由原命令的主动查询核对。
+        const parsed = deferredReceipt(value, id, target);
+        if (parsed) listener(parsed);
       });
     },
   };
