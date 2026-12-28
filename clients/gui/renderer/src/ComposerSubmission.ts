@@ -255,8 +255,9 @@ export async function submitMessage(
     });
     // 附件与参数准备完成后才登记消息身份，登记失败不得派发。
     options.onSendStart?.();
-    sent =
-      submission.action === "send"
+    sent = options.deferred
+      ? await options.deferred(submission.params.text, attachments)
+      : submission.action === "send"
         ? await action("send", submission.params as CommandParams<"send">)
         : await action("steer", submission.params as CommandParams<"steer">);
   } catch (cause) {

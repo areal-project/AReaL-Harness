@@ -224,13 +224,18 @@ export function useComposerSession({
     !silentWarming;
   // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
   // 上下文压缩期间保持输入可提交并平滑降级为 Queue，不再禁用发送。
-  const controlsDisabled = editorDisabled || executionBlocked || localExecutionBlocked || stopping;
+  const controlsDisabled =
+    !!activeDraft?.deferred ||
+    editorDisabled ||
+    executionBlocked ||
+    localExecutionBlocked ||
+    stopping;
   const disabled = controlsDisabled || configuring;
   const compatibilityDescription = useId();
   const desktopUnsupported =
     conversationSubmitReadOnly ||
     (!cold.local && !readOnly && project.desktopCapabilities?.currentCommands === false);
-  const { startingTurn, selectorsLocked } = composerControls({
+  const { startingTurn: pendingTurn, selectorsLocked } = composerControls({
     activeDraft,
     projectionPending,
     compacting,
@@ -238,6 +243,7 @@ export function useComposerSession({
     editing: !!queueEditor.edit,
     cached: cached && !cold.local,
   });
+  const startingTurn = pendingTurn && !activeDraft?.deferred;
   const stop = () => {
     if (executionBlocked) return;
     if (running || startingTurn) {

@@ -58,6 +58,8 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
     options: {
       queue?: Data;
       idleQueueSteer?: boolean;
+      deferred?: ComposerProps["deferred"];
+      persisted?: boolean;
       stageSend?: ComposerProps["stageSend"];
       outcomes?: Data;
       id?: string;
@@ -84,13 +86,28 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
     const thread = {
       id,
       staleHistory,
+      persistedHistory: options.persisted,
+      executionLocalReady: options.persisted ? false : undefined,
       turns: [{ id: turnId, status, items: options.items ?? [] }],
     };
     const project = {
       id: projectId,
       outcomes: options.outcomes,
       models: options.configured
-        ? [{ ...model, available: true, reasoningEffortOptions: ["low", "high"] }]
+        ? [
+            { ...model, available: true, reasoningEffortOptions: ["low", "high"] },
+            ...(options.deferred
+              ? [
+                  {
+                    ...model,
+                    modelId: "other",
+                    available: true,
+                    reasoningEffortOptions: ["low", "high"],
+                    defaultReasoningEffort: "high",
+                  },
+                ]
+              : []),
+          ]
         : [],
       pending: options.pending ?? [],
       configurations: options.configured ? { [id]: config } : {},
@@ -102,7 +119,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
         },
       },
       state: {
-        connected: !staleHistory,
+        connected: !staleHistory && !options.persisted,
         queues: { [id]: options.queue },
         threads: { [id]: thread },
         interactions: { thread: { data: cards } },
@@ -114,6 +131,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
           <FollowUpContext.Provider value={options.followUp}>
             <Composer
               key={id}
+              deferred={options.deferred}
               stageSend={options.stageSend}
               project={project}
               thread={thread}
@@ -148,6 +166,110 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
     draftKey: "areal-gui:draft:" + projectId + ":thread",
   };
 }
+
+function coldHost() {
+  const target = { executionProjectId: "checkout", threadId: "thread" };
+  const stored = (commandId: string) => ({
+    ...target,
+    commandId,
+    receiptSequence: 1,
+    storedAtMs: 10,
+    preparationPhase: "stored" as const,
+  });
+  const send = vi.fn(async (_project: string, id: string, _params: Data) => stored(id));
+  const cancel = vi.fn(async (_project: string, commandId: string) => ({
+    commandId,
+    receiptSequence: 2,
+    outcome: "cancelled" as const,
+  }));
+  const read = vi.fn(async (_project: string, id: string) => ({
+    ...stored(id),
+    preparationPhase: "accepted" as const,
+    receiptSequence: 2,
+    queueItemId: "q",
+  }));
+  const deferred = {
+    projectId: "logical",
+    executionProjectId: target.executionProjectId,
+    commands: { hostId: "host", send, cancel, read, watch: () => () => {} },
+  };
+  return { deferred, send, cancel, read, target };
+}
+
+test("cold deferred selectors survive refresh and cancellation restores only the original draft", async () => {
+  const { render, host, input, send, action, draftKey } = mount();
+  const api = coldHost();
+  const options = { configured: true, persisted: true, deferred: api.deferred };
+  composerDraftStorage.setItem(draftKey, "你好 **世界**");
+  render("a", "completed", [], false, options);
+  const model = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!;
+  const effort = () => host.querySelector<HTMLButtonElement>('button[aria-label^="选择思考强度"]')!;
+  const permission = () => host.querySelector<HTMLButtonElement>('button[aria-label^="更改权限"]')!;
+  for (const button of [model(), effort(), permission(), send()])
+    expect(button.disabled).toBe(false);
+  await userEvent.click(model());
+  await userEvent.click(page.getByText("other", { exact: true }));
+  await userEvent.click(effort());
+  const slider = document.querySelector<HTMLInputElement>(".composer-slider-shell input");
+  if (slider) {
+    slider.focus();
+    await userEvent.keyboard("{Home}");
+  } else await userEvent.click(page.getByRole("button", { name: "低", exact: true }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(permission());
+  await userEvent.click(page.getByText("请求审批", { exact: true }));
+  render("a", "completed", [], false, {
+    ...options,
+    persisted: false,
+    revision: 8,
+    modelId: "late",
+  });
+  expect(model().textContent).toContain("other");
+  expect(effort().ariaLabel).toContain("低");
+  expect(permission().ariaLabel).toContain("请求审批");
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  const [project, id, params] = api.send.mock.calls[0];
+  expect(project).toBe("logical");
+  expect(params).toMatchObject({
+    ...api.target,
+    expectedConfigRevision: 1,
+    draftRevision: expect.any(Number),
+    text: "你好 **世界**",
+    model: { providerId: "test", modelId: "other" },
+    parameters: { reasoningEffort: "low" },
+    options: { permissionPreset: "ask" },
+  });
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  expect(api.cancel).toHaveBeenCalledWith(project, id, api.target);
+  await vi.waitFor(() => expect(input().textContent).toContain("世界"));
+  expect(readOutbox(draftKey)).toEqual([]);
+  expect(action).not.toHaveBeenCalled();
+});
+
+test("cold deferred read settles A while B is being edited", async () => {
+  const { render, input, send, draftKey } = mount();
+  const api = coldHost();
+  const options = { configured: true, persisted: true, deferred: api.deferred };
+  composerDraftStorage.setItem(draftKey, "first");
+  render("a", "completed", [], false, options);
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  render("b", "completed", [], false, { id: "b" });
+  await userEvent.click(input());
+  await userEvent.keyboard("second");
+  await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.queueItemId).toBe("q"));
+  expect(input().textContent).toBe("second");
+  expect(api.read).toHaveBeenCalledWith("logical", api.send.mock.calls[0][1], api.target);
+  render("a", "completed", [], false, {
+    ...options,
+    persisted: false,
+    queue: { items: [{ id: "q", status: "pending", text: "first" }] },
+  });
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
+  expect(input().textContent).not.toContain("second");
+});
 
 function key(target: HTMLElement, values: KeyboardEventInit, type = "keydown") {
   target.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, ...values }));
