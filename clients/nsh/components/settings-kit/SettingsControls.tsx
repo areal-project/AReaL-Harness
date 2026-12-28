@@ -1,16 +1,60 @@
 import { colorScheme } from "nsh";
-import { Switch, type SwitchProps } from "nsh-longbridge";
-import { hairlineTokens, surfacePalette } from "../../ui-kit/desktopTokens";
+import { Icon } from "nsh-icon";
+import { Search } from "nsh-icon-lucide";
+import {
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  Switch,
+  type InputProps,
+  type SwitchProps,
+} from "nsh-longbridge";
+import { iconClassFor } from "../../ui-kit/design";
+import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import indicators from "./indicatorTokens.json";
 
 export const settingsIndicators = (scheme: "light" | "dark") => indicators[scheme];
 
-export function SettingsSwitch(props: Pick<SwitchProps, "checked" | "disabled" | "size" | "accessibilityLabel" | "testID" | "onChange">) {
+export function SettingsSwitch(props: Omit<SwitchProps, "trackStyle" | "thumbStyle">) {
   const colors = () => settingsIndicators(colorScheme());
   return <Switch {...props} trackStyle={{
     backgroundColor: props.checked ? colors().track : surfacePalette(colorScheme()).borderStrong,
     borderColor: props.checked ? "transparent" : hairlineTokens(colorScheme()).resting,
   }} thumbStyle={{ backgroundColor: colors().thumb }} />;
+}
+
+export function SettingsSearchInput(props: Omit<InputProps, "role">) {
+  return (
+    <InputGroup size={props.size ?? "sm"}>
+      <InputGroupAddon align="inlineStart">
+        <Icon icon={Search} size={13} class={iconClassFor(colorScheme(), "muted")} />
+      </InputGroupAddon>
+      <Input {...props} role="search" />
+    </InputGroup>
+  );
+}
+
+export function elevatedTabPillColors(scheme: "light" | "dark", active: boolean) {
+  const p = surfacePalette(scheme);
+  const h = hairlineTokens(scheme);
+  const bg = active ? (scheme === "dark" ? "#333336" : p.bg) : "transparent";
+  const fg = active ? p.text : p.muted;
+  return {
+    bg,
+    fg,
+    style: active
+      ? {
+          backgroundColor: bg,
+          borderWidth: h.width,
+          borderColor: h.resting,
+          borderRadius: tokens.radius.pill,
+        }
+      : { borderRadius: tokens.radius.pill },
+    labelStyle: {
+      color: fg,
+      fontWeight: (active ? "600" : "400") as "600" | "400",
+    },
+  };
 }
 
 export function segmentedItemStyle(active: boolean) {

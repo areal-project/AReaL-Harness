@@ -656,7 +656,7 @@ export class DraftComposer {
     return true;
   }
 
-  async submit(catalog: Catalog) {
+  async submit(catalog: Catalog, options?: { preserveText: boolean }) {
     if (
       this.disposed ||
       this.shared.submitting ||
@@ -674,7 +674,7 @@ export class DraftComposer {
       throw Error("Draft unavailable");
     const draft = this.shared.draft,
       revision = this.shared.revision;
-    const submitText = composeDraftText(draft);
+    const submitText = options?.preserveText && !draft.pastedBlocks?.length ? draft.text : composeDraftText(draft);
     const params = creationParams(draft, catalog, this.tree.selection);
     this.shared.submitting = true;
     this.shared.phase = "creating";

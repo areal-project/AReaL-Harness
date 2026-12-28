@@ -1766,6 +1766,42 @@ export function createOrdinaryHostWsAdapter(
         directory: typeof result?.directory === "string" ? result.directory : path,
       };
     },
+    async prepareProjectless(requestId: string) {
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        !active.scopes.includes("manage") ||
+        !active.methods.includes("projectless.command")
+      ) throw preDispatchError("Projectless workspace unavailable");
+      const result = await active.native.write(
+        "projectless.command",
+        { operation: "prepare", requestId },
+        requestId,
+      );
+      if (closed || socket !== active.ws) {
+        throw Error("Host connection changed");
+      }
+      const projectId = typeof result?.projectId === "string" ? result.projectId : "";
+      if (!projectId) throw Error("Invalid projectless prepare response");
+      return { projectId };
+    },
+    async projectlessCatalog() {
+      const active = current && (await current);
+      if (
+        !active ||
+        closed ||
+        socket !== active.ws ||
+        !active.methods.includes("projectless.command")
+      ) throw preDispatchError("Projectless catalog unavailable");
+      const result = await active.native.read("projectless.command", { operation: "catalog" });
+      if (closed || socket !== active.ws) {
+        throw Error("Host connection changed");
+      }
+      if (!isPlainRecord(result) || !Array.isArray(result.models)) throw Error("Invalid projectless catalog");
+      return result;
+    },
     settingsLocalAvailable: !!options?.settingsLocalCall,
     async settingsRequest(target, call) {
       const route = settingsRoute(call);
@@ -1824,6 +1860,8 @@ export function createOrdinaryHostWsAdapter(
         }
       }
       if (closed || socket !== active.ws || !currentProject()) throw Error("Settings target changed");
+      if (method === "bots.command" && (!isPlainRecord(result) || result.method !== method || result.commandId !== commandId))
+        throw Object.assign(Error("Unconfirmed Bot command"), { commandId, submissionUnknown: true });
       return result;
     },
     async localSettings(method, params, connectionId) {
@@ -2099,12 +2137,10 @@ export function createOrdinaryHostWsAdapter(
       if (refreshingShell) return refreshingShell;
       const run = (async () => {
         const active = current && (await current);
-        if (!active || closed || socket !== active.ws || !shell) return;
+        if (!active || closed || socket !== active.ws || !shell) throw preDispatchError("Host unavailable");
         try {
           const fresh = await active.rpc<ShellFrame>("shell.subscribe", {});
-          if (!active.adoptShell(fresh) && !closed && socket === active.ws) {
-            active.scheduleShellRecovery(0);
-          }
+          if (!active.adoptShell(fresh)) throw Error("RESYNC_REQUIRED");
         } catch (error) {
           if (!closed && socket === active.ws) {
             active.scheduleShellRecovery(shellRecoveryDelayMs);

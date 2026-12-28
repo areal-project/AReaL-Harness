@@ -45,7 +45,6 @@ import {
   Select,
   Separator,
   Spinner,
-  Switch,
   ToggleGroup,
   ToggleGroupItem,
 } from "nsh-longbridge";
@@ -62,6 +61,8 @@ import {
   SettingsGroup,
   SettingsNotice,
   SettingsRow,
+  SettingsSearchInput,
+  SettingsSwitch,
 } from "../../../components/settings-kit";
 import { iconClassFor, navSelectedFill } from "../../../ui-kit/design";
 import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
@@ -305,7 +306,7 @@ function ModelEditorDialog(props: {
                     </Text>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.md }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Switch
+                        <SettingsSwitch
                           testID="settings.models.modelEditor.enabled"
                           size="sm"
                           checked={enabledDraft()}
@@ -314,7 +315,7 @@ function ModelEditorDialog(props: {
                         <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>{tr("Enabled")}</Text>
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Switch
+                        <SettingsSwitch
                           testID="settings.models.modelEditor.tools"
                           size="sm"
                           checked={toolsDraft()}
@@ -323,7 +324,7 @@ function ModelEditorDialog(props: {
                         <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>{tr("Tools")}</Text>
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Switch
+                        <SettingsSwitch
                           testID="settings.models.modelEditor.vision"
                           size="sm"
                           checked={visionDraft()}
@@ -332,7 +333,7 @@ function ModelEditorDialog(props: {
                         <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>{tr("Vision")}</Text>
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Switch
+                        <SettingsSwitch
                           testID="settings.models.modelEditor.reasoning"
                           size="sm"
                           checked={reasoningDraft()}
@@ -1716,10 +1717,9 @@ export function ModelsPage(props: {
                 <Icon icon={RefreshCw} size={13} class={iconClassFor(colorScheme(), "muted")} />
               </Button>
             </View>
-            <Input
+            <SettingsSearchInput
               testID="settings.models.search"
               size="sm"
-              role="search"
               accessibilityLabel={l("Search providers", "搜索供应商")}
               placeholder={l("Search providers", "搜索供应商")}
               value={providerQuery()}
@@ -1988,7 +1988,7 @@ export function ModelsPage(props: {
                               ) : null}
                             </View>
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                              <Switch
+                              <SettingsSwitch
                                 testID="settings.models.editor.enabled"
                                 accessibilityLabel={l("Enable provider", "启用供应商")}
                                 size="sm"
@@ -2418,7 +2418,7 @@ export function ModelsPage(props: {
                           </Button>
                         </View>
                         <View style={{ gap: tokens.spacing.xs }}>
-                          <Input testID="settings.models.modelSearch" size="sm" role="search" disabled={providerDisabled}
+                          <SettingsSearchInput testID="settings.models.modelSearch" size="sm" disabled={providerDisabled}
                             accessibilityLabel={l("Search model name or ID", "搜索模型名称或 ID")}
                             placeholder={l("Search model name or ID", "搜索模型名称或 ID")} value={modelSearch()} onChange={e => modelSearch.set(e.value)} />
                             {() => filteredModels().length === 0 ? (
@@ -2462,7 +2462,7 @@ export function ModelsPage(props: {
                                           <Icon icon={direction === "up" ? ChevronUp : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
                                         </Button>
                                       )) : null}
-                                      <Switch
+                                      <SettingsSwitch
                                         testID={`settings.models.modelToggle.${m.id}`}
                                         size="sm"
                                         checked={m.enabled !== false}

@@ -1,7 +1,7 @@
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
-import { Badge, Button, Input, Switch } from "nsh-longbridge";
-import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
+import { Badge, Button, Input } from "nsh-longbridge";
+import { SettingsGroup, SettingsNotice, SettingsRow, SettingsSwitch } from "../../../components/settings-kit";
 import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { createLabsController, createMobileController } from "../controls";
 import type { NativeSettingsProjectItem } from "../settingsController";
@@ -182,7 +182,7 @@ export function MobilePage(props: {
           divider
           title={props.ctx.copy().mobile.directMode}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.mobile.directMode.switch"
               size="sm"
               checked={gateway().directEnabled === true}
@@ -482,7 +482,7 @@ export function LabsPage(props: { ctx: SharedSettingsPageContext }) {
           title={props.ctx.copy().labs.botsTitle}
           description={props.ctx.copy().labs.botsDesc}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.labs.bots.switch"
               size="sm"
               checked={botsEnabled()}

@@ -6,12 +6,13 @@ import { Text, View, cleanup, colorScheme, effect, signal, untracked, type Input
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton, Input } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { ArrowUp } from "nsh-icon-lucide";
+import { ArrowUp, Folder, GitFork, Laptop, Settings } from "nsh-icon-lucide";
 import {
   Alert,
   AlertAction,
   AlertDescription,
   AlertTitle,
+  Badge,
   Button,
   Spinner,
 } from "nsh-longbridge";
@@ -34,10 +35,11 @@ import {
   ComposerModelTrigger,
   ComposerPermissionPanel,
   ComposerPermissionTrigger,
+  ContextMeterTrigger,
   type CatalogLoadState,
 } from "./ComposerControls";
 import { ComposerCandidateMenu, ComposerChipStrip } from "./ComposerTriggerMenu";
-import { WorktreeStarterPanel, WorktreeStarterTrigger } from "./WorktreeStarterPopover";
+import { WorktreeStarterPanel } from "./WorktreeStarterPopover";
 import {
   expand,
   loadCatalog,
@@ -64,6 +66,7 @@ import {
   createPastedBlockId,
   detectMiddlePaste,
   replaceTriggerRange,
+  worktreePhaseMeta,
   type PastedBlock,
   type SelectedReferenceChip,
 } from "./composer/uiHelpers";
@@ -93,6 +96,7 @@ export type DraftComposerViewProps = {
   onOpenModelsSettings?: () => void;
   onOpenWorktreeSettings?: () => void;
   existingDraft?: DraftComposer;
+  initialSubmission?: { catalog: Catalog; completion: Promise<boolean> };
   initialText?: string;
   initialSkillBinding?: SkillDraftBinding;
   initialWorktreeOpen?: boolean;
@@ -289,7 +293,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   };
 
   let catalogRequest = 0;
-  let restoredPermission = false;
+  let restoredPermission = !!props.initialSubmission;
   const refreshCatalog = async () => {
     if (disposed || !props.host.composerModels) return;
     const request = ++catalogRequest;
@@ -376,7 +380,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     tick();
     if (ctrl.rebindGeneration(generation)) untracked(() => void refreshCatalog());
   });
-  void refreshCatalog();
+  // 工作台在用户按下发送时已启动首发。重挂载只订阅共享控制器，不重放操作。
+  if (props.initialSubmission) {
+    catalogState.set({ kind: "ready", catalog: props.initialSubmission.catalog });
+    void props.initialSubmission.completion.then(ok => {
+      if (!disposed && !ok) {
+        error.set(ctrl.phase === "unknown" ? tr("Previous creation status is unconfirmed. Use Check status before retrying.") : tr("New conversation unavailable"));
+        bump();
+      }
+    });
+  } else void refreshCatalog();
   cleanup(prefs.watchSendShortcut(
     (value) => sendShortcut.set(value),
     (e) => error.set(e instanceof Error ? e.message : String(e)),
@@ -1033,11 +1046,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           onClose={() => openOverlay.set("none")}
         />
 
-        <WorktreeStarterTrigger tree={ctrl.tree} tick={tick} open={() => openOverlay() === "worktree"}
-          onToggle={() => {
-            openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
-            if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
-          }} />
         <WorktreeStarterPanel
           tree={ctrl.tree}
           tick={tick}
@@ -1096,6 +1104,91 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             onClose: () => openOverlay.set("none"),
           }}
         />
+
+        {/* 贴合式环境条 + 圆角 20pt 草稿输入卡（1:1 对齐 Electron composer-project-bar） */}
+        <View style={{ gap: 0 }}>
+          {() => {
+            void tick();
+            const scheme = colorScheme();
+            const palette = surfacePalette(scheme);
+            const sel = ctrl.tree.selection;
+            const rec = ctrl.tree.record;
+            const envLabel = sel ? tr("Worktree · {0}", sel.ref || "HEAD") : tr("Local");
+            const phase = rec ? worktreePhaseMeta(rec.state) : null;
+            return (
+              <View
+                testID="draft.envStrip"
+                style={{
+                  marginLeft: 12,
+                  marginRight: 12,
+                  height: 34,
+                  paddingLeft: 12,
+                  paddingRight: 8,
+                  borderTopLeftRadius: 12,
+                  borderTopRightRadius: 12,
+                  borderWidth: 1,
+                  borderBottomWidth: 0,
+                  borderColor: composerSurfaceColors(scheme).border,
+                  backgroundColor: palette.surface,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: tokens.spacing.xs,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
+                    <Icon icon={Folder} size={13} class={iconClassFor(scheme, "muted")} />
+                    <Text
+                      style={{
+                        fontSize: tokens.typography.meta,
+                        color: palette.muted,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {props.projectName}
+                    </Text>
+                  </View>
+                  <Button
+                    variant={openOverlay() === "worktree" || sel ? "secondary" : "ghost"}
+                    size="xs"
+                    testID="draft.worktreeTrigger"
+                    accessibilityLabel={tr("Worktree settings · {0}", envLabel)}
+                    onPress={() => {
+                      openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
+                      if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
+                    }}
+                    labelStyle={{ fontSize: tokens.typography.meta, color: sel ? palette.text : palette.muted }}
+                  >
+                    <Icon icon={sel ? GitFork : Laptop} size={13} class={iconClassFor(scheme, sel ? "default" : "muted")} />
+                    {envLabel}
+                    {phase ? (
+                      <Badge variant={phase.variant} testID="draft.worktreeTrigger.phase">
+                        {phase.label}
+                      </Badge>
+                    ) : null}
+                  </Button>
+                </View>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  iconOnly
+                  testID="draft.envSettings"
+                  accessibilityLabel={tr("Worktree settings")}
+                  onPress={() => {
+                    if (props.onOpenWorktreeSettings) props.onOpenWorktreeSettings();
+                    else {
+                      openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
+                      if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
+                    }
+                  }}
+                >
+                  <Icon icon={Settings} size={13} class={iconClassFor(scheme, "muted")} />
+                </Button>
+              </View>
+            );
+          }}
 
         {/* 圆角 20pt 草稿输入卡 */}
         <View
@@ -1348,6 +1441,13 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   if (next === "effort" && catalogState().kind === "idle") void refreshCatalog();
                 }}
               />
+
+              <ContextMeterTrigger
+                usage={() => ({ kind: "idle" })}
+                open={() => false}
+                disabled={() => true}
+                onToggle={() => {}}
+              />
             </View>
 
             {() => {
@@ -1402,6 +1502,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
               );
             }}
           </View>
+        </View>
         </View>
       </View>
     </View>

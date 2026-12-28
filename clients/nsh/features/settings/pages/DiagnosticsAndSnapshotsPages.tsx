@@ -1,5 +1,7 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { View, cleanup, signal } from "nsh";
+import { View, cleanup, colorScheme, signal } from "nsh";
+import { Icon } from "nsh-icon";
+import { ArrowLeft } from "nsh-icon-lucide";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,13 +15,13 @@ import {
   Button,
   Input,
   Select,
-  Switch,
 } from "nsh-longbridge";
 import type {
   WorkbenchSnapShotSettings,
   WorkbenchSnapShotShortcut,
 } from "../../../../gui/packages/client/generated/host-protocol";
-import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
+import { SettingsGroup, SettingsNotice, SettingsRow, SettingsSwitch } from "../../../components/settings-kit";
+import { iconClassFor } from "../../../ui-kit/design";
 import { tokens } from "../../../ui-kit/desktopTokens";
 import {
   checkSnapShotShortcut,
@@ -133,6 +135,20 @@ export function DiagnosticsPage(props: {
 
   return (
     <View testID="settings.page.diagnostics" style={{ gap: tokens.spacing.lg }}>
+      {props.ctx.onNavigate ? (
+        <View style={{ alignItems: "flex-start" }}>
+          <Button
+            testID="settings.diagnostics.backToGeneral"
+            variant="outline"
+            size="xs"
+            onPress={() => props.ctx.onNavigate?.("general")}
+          >
+            <Icon icon={ArrowLeft} size={13} class={iconClassFor(colorScheme(), "muted")} />
+            {tr("Back to General")}
+          </Button>
+        </View>
+      ) : null}
+
       <ControllerOperationBar
         olderHost={props.ctx.caps().olderHost}
         testIDPrefix="settings.diagnostics.ctrl"
@@ -184,11 +200,15 @@ export function DiagnosticsPage(props: {
         />
       </SettingsGroup>
 
-      <SettingsGroup title={props.ctx.copy().diagnostics.exportGroup}>
+      <SettingsGroup title={tr("Local diagnostics")}>
         <SettingsRow
           testID="settings.diagnostics.collect"
-          title={props.ctx.copy().diagnostics.exportGroup}
-          description={bundle()?.path ? `${bundle()!.path}` : undefined}
+          title={tr("Diagnostics archive")}
+          description={
+            bundle()?.path
+              ? `${bundle()!.path}`
+              : tr("Save local connection and process failure records, exportable even when offline.")
+          }
           control={
             <Button
               testID="settings.diagnostics.collect.button"
@@ -203,7 +223,7 @@ export function DiagnosticsPage(props: {
         />
       </SettingsGroup>
 
-      <SettingsGroup title={props.ctx.copy().diagnostics.reclaimGroup}>
+      <SettingsGroup title={tr("Storage maintenance")}>
         <SettingsRow
           testID="settings.diagnostics.reclaim"
           title={props.ctx.copy().diagnostics.reclaimGroup}
@@ -237,7 +257,7 @@ export function DiagnosticsPage(props: {
         />
       </SettingsGroup>
 
-      <SettingsGroup title={props.ctx.copy().diagnostics.pluginsGroup}>
+      <SettingsGroup title={props.ctx.copy().plugins.pluginsGroup}>
         <SettingsRow
           testID="settings.diagnostics.plugins"
           title={props.ctx.copy().diagnostics.pluginsGroup}
@@ -420,7 +440,7 @@ export function SnapShotsPage(props: {
           description={props.ctx.copy().snapshots.enableDesc}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.snapshots.enabled.switch"
               size="sm"
               checked={draft().snapShotEnabled}
@@ -436,7 +456,7 @@ export function SnapShotsPage(props: {
           title={props.ctx.copy().snapshots.includeAccessibilityTitle}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               size="sm"
               checked={draft().snapShotIncludeAccessibility}
               disabled={!canWrite()}
@@ -453,7 +473,7 @@ export function SnapShotsPage(props: {
           title={props.ctx.copy().snapshots.flashTitle}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               size="sm"
               checked={draft().snapShotFlash}
               disabled={!canWrite()}
@@ -468,7 +488,7 @@ export function SnapShotsPage(props: {
           title={props.ctx.copy().snapshots.animationsTitle}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               size="sm"
               checked={draft().snapShotAnimations}
               disabled={!canWrite()}
@@ -661,7 +681,7 @@ export function SnapShotsPage(props: {
           title={props.ctx.copy().snapshots.playSoundTitle}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               size="sm"
               checked={draft().snapShotPlaySound}
               disabled={!canWrite()}

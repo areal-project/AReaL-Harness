@@ -1,0 +1,519 @@
+import { Text, View, cleanup, colorScheme, signal, untracked } from "nsh";
+import { Button as BaseButton, Input } from "nsh/base";
+import { windowState } from "nsh/desktop";
+import { Icon } from "nsh-icon";
+import { ArrowUp, Check, ChevronDown, FolderPlus, Plus, ShieldCheck, X } from "nsh-icon-lucide";
+import { Button, DropdownMenu, DropdownMenuItem, Spinner } from "nsh-longbridge";
+import { statusText, tr } from "../../shared/i18n";
+import {
+  BREAKPOINTS,
+  composerSurfaceColors,
+  iconClassFor,
+  transcriptHorizontalPadding,
+} from "../../ui-kit/design";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { ContextMeterTrigger } from "./ComposerControls";
+import { SessionBridge } from "areal-nsh-native";
+import { MAX_ATTACHMENTS } from "./composer/uiHelpers";
+import type { Draft } from "./composer/draft";
+import { isPlainRecord } from "../../shared/hostRpcError";
+import { modelAvailable, type Catalog } from "./composer/catalog";
+import type { Model, ShellHostAdapter, Upload } from "./types";
+
+type Choice = Model & { label: string };
+type CatalogState = "loading" | "error" | "empty" | "unavailable" | "ready";
+
+export function createProjectlessDraft() {
+  const initial = (): Draft => ({ text: "", permission: "autoReview", files: [] });
+  const value = signal(initial());
+  const preparing = signal(false);
+  const error = signal("");
+  const allocation = signal<{
+    requestId: string;
+    projectId?: string;
+    hostId: string;
+    principal: string;
+  } | null>(null);
+  let revision = 0;
+  const change = (fields: Partial<Draft>) => {
+    revision++;
+    value.set({ ...untracked(value), ...fields });
+  };
+  return {
+    value,
+    change,
+    preparing,
+    error,
+    allocation,
+    snapshot: () => ({ draft: value(), revision }),
+    remainder(submitted: { draft: Draft; revision: number }) {
+      if (revision === submitted.revision) return "";
+      const text = value().text;
+      return text.startsWith(submitted.draft.text) ? text.slice(submitted.draft.text.length) : text;
+    },
+    reset() {
+      allocation.set(null);
+      value.set(initial());
+      error.set("");
+      revision++;
+    },
+  };
+}
+
+/**
+ * 无项目工作台就绪态（1:1 对齐 Electron ProjectlessDraft）：
+ * - 居中单行欢迎标题 + 底部圆角输入卡 + 贴合顶部的 "Work outside a project" 环境条；
+ * - 真实接入 Host `projectless.command`（catalog 读取可用模型，提交时 prepare 申请真实项目外目录），绝不伪造输入。
+ */
+export function ProjectlessEmptyComposer(props: {
+  host: ShellHostAdapter;
+  canAddProject: boolean;
+  busy: boolean;
+  onAddProject: () => void;
+  state: ReturnType<typeof createProjectlessDraft>;
+  onSubmit: () => Promise<void>;
+  pickUploads?: () => Promise<string>;
+  onOpenModelsSettings?: () => void;
+}) {
+  const { value, change, preparing, error } = props.state;
+  const text = () => value().text;
+  const picking = signal(false);
+  const composing = signal(false);
+  const catalog = signal<CatalogState>("loading");
+  const models = signal<Choice[]>([]);
+  const selection = () => value().model;
+  const selected = () =>
+    models().find((m) => m.providerId === selection()?.providerId && m.modelId === selection()?.modelId);
+  let disposed = false;
+
+  cleanup(() => {
+    disposed = true;
+  });
+
+  const loadModels = async () => {
+    catalog.set("loading");
+    try {
+      const raw = await props.host.projectlessCatalog?.();
+      if (disposed) return;
+      if (!raw || !Array.isArray(raw.models)) throw Error("Invalid catalog");
+      const choices: Choice[] = [];
+      for (const row of raw.models) {
+        if (
+          !isPlainRecord(row) ||
+          typeof row.modelId !== "string" ||
+          (row.providerId !== null && typeof row.providerId !== "string")
+        )
+          throw Error("Invalid model");
+        if (row.providerId && modelAvailable(row as Catalog["models"][number])) {
+          const label = typeof row.displayName === "string" ? row.displayName.trim() : "";
+          choices.push({ providerId: row.providerId, modelId: row.modelId, label: label || row.modelId });
+        }
+      }
+      models.set(choices);
+      const last = isPlainRecord(raw.lastAcceptedModel) ? raw.lastAcceptedModel.model : null;
+      const preferred =
+        isPlainRecord(last) &&
+        choices.find((m) => m.providerId === last.providerId && m.modelId === last.modelId);
+      if (!selection() && choices.length) change({ model: preferred || choices[0] });
+      catalog.set(!raw.models.length ? "empty" : choices.length ? "ready" : "unavailable");
+    } catch {
+      if (!disposed) catalog.set("error");
+    }
+  };
+  void loadModels();
+
+  const disabled = () =>
+    catalog() !== "ready" ||
+    !selected() ||
+    (!text().trim() && !value().files?.length) ||
+    preparing() ||
+    picking() ||
+    composing() ||
+    props.busy;
+  const handleSubmit = () => {
+    if (!disabled()) void props.onSubmit();
+  };
+  const attach = async () => {
+    if (picking() || preparing()) return;
+    picking.set(true);
+    try {
+      const raw = await (props.pickUploads ? props.pickUploads() : SessionBridge.pickUploads());
+      if (!raw || disposed) return;
+      const files: Upload[] = JSON.parse(raw);
+      const next = [...(value().files ?? []), ...files];
+      if (next.length > MAX_ATTACHMENTS) return error.set(tr("Select up to 16 files"));
+      change({ files: next });
+      error.set("");
+    } catch {
+      if (!disposed) error.set(tr("Missing attachments in draft"));
+    } finally {
+      if (!disposed) picking.set(false);
+    }
+  };
+
+  const horizontalPadding = () => transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
+
+  return (
+    <View
+      testID="workspace.empty"
+      style={{
+        flex: 1,
+        backgroundColor: surfacePalette(colorScheme()).bg,
+        justifyContent: "space-between",
+      }}
+    >
+      {/* 居中欢迎标题 */}
+      <View
+        style={{
+          flex: 1,
+          justifyContent: "center",
+          alignItems: "center",
+          paddingLeft: horizontalPadding(),
+          paddingRight: horizontalPadding(),
+        }}
+      >
+        <Text
+          style={{
+            fontSize: 26,
+            fontWeight: "500",
+            color: surfacePalette(colorScheme()).text,
+            textAlign: "center",
+          }}
+        >
+          {tr("What would you like to build?")}
+        </Text>
+      </View>
+
+      {/* 底部居中贴合式 "Work outside a project" 环境条 + 圆角 20pt 输入卡 */}
+      <View
+        style={{
+          width: "100%",
+          maxWidth: BREAKPOINTS.chatTrackWidth,
+          alignSelf: "center",
+          paddingLeft: horizontalPadding(),
+          paddingRight: horizontalPadding(),
+          paddingTop: 6,
+          paddingBottom: 20,
+          gap: 0,
+        }}
+      >
+        {() =>
+          error() ? (
+            <View
+              style={{
+                paddingBottom: tokens.spacing.xs,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: tokens.spacing.sm,
+              }}
+            >
+              <Text
+                testID="projectless.error"
+                role="alert"
+                style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).warningText }}
+              >
+                {statusText(error())}
+              </Text>
+              {props.state.allocation() ? (
+                <Button
+                  testID="projectless.retry"
+                  variant="ghost"
+                  size="xs"
+                  disabled={disabled()}
+                  onPress={handleSubmit}
+                >
+                  {tr("Retry")}
+                </Button>
+              ) : null}
+            </View>
+          ) : null
+        }
+
+        {() => {
+          const phase = catalog();
+          if (phase === "ready") return null;
+          const label =
+            phase === "loading"
+              ? tr("Loading available models…")
+              : phase === "error"
+                ? tr("Could not load model catalog")
+                : phase === "empty"
+                  ? tr("No models configured.")
+                  : tr("No models available.");
+          return (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+              <Text
+                testID={"projectless.catalog." + phase}
+                style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}
+              >
+                {label}
+              </Text>
+              {phase !== "loading" ? (
+                <Button
+                  testID="projectless.catalog.retry"
+                  variant="ghost"
+                  size="xs"
+                  onPress={() => void loadModels()}
+                >
+                  {tr("Retry")}
+                </Button>
+              ) : null}
+              {props.onOpenModelsSettings && phase !== "loading" ? (
+                <Button variant="ghost" size="xs" onPress={props.onOpenModelsSettings}>
+                  {tr("Open Models settings")}
+                </Button>
+              ) : null}
+            </View>
+          );
+        }}
+
+        {/* 贴合在输入卡顶部的项目外环境条 */}
+        <View
+          testID="projectless.envStrip"
+          style={{
+            marginLeft: 12,
+            marginRight: 12,
+            height: 34,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderTopLeftRadius: 12,
+            borderTopRightRadius: 12,
+            borderWidth: 1,
+            borderBottomWidth: 0,
+            borderColor: composerSurfaceColors(colorScheme()).border,
+            backgroundColor: surfacePalette(colorScheme()).surface,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <DropdownMenu
+            placement="top"
+            align="start"
+            contentStyle={{
+              backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
+              borderColor: surfacePalette(colorScheme()).borderStrong,
+              borderWidth: 1,
+            }}
+            trigger={
+              <Button
+                variant="ghost"
+                size="xs"
+                testID="projectless.envTrigger"
+                accessibilityLabel={tr("Work outside a project")}
+                labelStyle={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}
+              >
+                <Icon icon={X} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                {tr("Work outside a project")}
+              </Button>
+            }
+          >
+            <DropdownMenuItem
+              testID="empty.addProject"
+              disabled={!props.canAddProject || props.busy}
+              labelStyle={{ color: surfacePalette(colorScheme()).text }}
+              onSelect={props.onAddProject}
+            >
+              <Icon icon={FolderPlus} size={13} class={iconClassFor(colorScheme(), "muted")} />
+              {tr("Open project")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              testID="projectless.stayProjectless"
+              labelStyle={{ color: surfacePalette(colorScheme()).text }}
+              onSelect={() => {}}
+            >
+              <Icon icon={Check} size={13} class={iconClassFor(colorScheme(), "default")} />
+              {tr("Work outside a project")}
+            </DropdownMenuItem>
+          </DropdownMenu>
+          {() =>
+            preparing() ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Spinner size="sm" />
+                <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).muted }}>
+                  {tr("Preparing workspace…")}
+                </Text>
+              </View>
+            ) : null
+          }
+        </View>
+
+        {/* 圆角 20pt 输入卡 */}
+        <View
+          testID="projectless.composer.card"
+          style={{
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: composerSurfaceColors(colorScheme()).border,
+            backgroundColor: composerSurfaceColors(colorScheme()).bg,
+            paddingLeft: 12,
+            paddingRight: 8,
+            paddingTop: 12,
+            paddingBottom: 8,
+            gap: 0,
+          }}
+        >
+          {() =>
+            (value().files ?? []).map((file, index) => (
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={preparing()}
+                onPress={() => change({ files: value().files?.filter((f) => f !== file) })}
+                testID={"projectless.file." + index}
+              >
+                {file.name}
+                <Icon icon={X} size={12} class={iconClassFor(colorScheme(), "muted")} />
+              </Button>
+            ))
+          }
+          <Input
+            testID="projectless.composer.input"
+            role="textbox"
+            accessibilityLabel={tr("New conversation message")}
+            multiline
+            submitBehavior="submit"
+            placeholder={tr("Describe the task, @ to reference files, / for commands")}
+            value={text()}
+            onCompositionChange={(e) => composing.set(e.composing)}
+            onChange={(e) => change({ text: e.value })}
+            onSubmit={() => void handleSubmit()}
+            style={{
+              minHeight: 44,
+              paddingTop: 4,
+              paddingBottom: 4,
+              fontSize: tokens.typography.body,
+              color: surfacePalette(colorScheme()).text,
+            }}
+          />
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                testID="projectless.attach"
+                accessibilityLabel={tr("Attach files")}
+                disabled={preparing() || picking() || props.busy}
+                onPress={() => void attach()}
+              >
+                <Icon icon={Plus} size={15} class={iconClassFor(colorScheme(), "muted")} />
+              </Button>
+              <DropdownMenu
+                placement="top"
+                align="start"
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    testID="projectless.permission"
+                    disabled={preparing()}
+                    labelStyle={{
+                      fontSize: tokens.typography.meta,
+                      color: surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    <Icon icon={ShieldCheck} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                    {value().permission === "ask" ? tr("Ask") : tr("Review for me")}
+                  </Button>
+                }
+              >
+                {(["ask", "autoReview"] as const).map((permission) => (
+                  <DropdownMenuItem
+                    testID={"projectless.permission." + permission}
+                    onSelect={() => change({ permission })}
+                  >
+                    {permission === "ask" ? tr("Ask") : tr("Review for me")}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenu>
+            </View>
+
+            <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 2 }}>
+              {() =>
+                models().length ? (
+                  <DropdownMenu
+                    placement="top"
+                    align="end"
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        testID="projectless.modelLabel"
+                        disabled={preparing()}
+                        labelStyle={{
+                          fontSize: tokens.typography.meta,
+                          fontWeight: "500",
+                          color: surfacePalette(colorScheme()).text,
+                        }}
+                      >
+                        {selected()?.label ?? tr("Select an available model before sending.")}
+                        <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                      </Button>
+                    }
+                  >
+                    {models().map((model) => (
+                      <DropdownMenuItem
+                        testID={"projectless.model." + model.providerId + "." + model.modelId}
+                        onSelect={() => change({ model })}
+                      >
+                        {model.label + " · " + model.providerId}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenu>
+                ) : null
+              }
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 3,
+                  paddingLeft: 6,
+                  paddingRight: 6,
+                  height: 26,
+                }}
+              >
+                <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+                  {tr("Default")}
+                </Text>
+                <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
+              </View>
+              <ContextMeterTrigger
+                usage={() => ({ kind: "idle" })}
+                open={() => false}
+                disabled={() => true}
+                onToggle={() => {}}
+              />
+            </View>
+
+            {() => {
+              const scheme = colorScheme();
+              const palette = surfacePalette(scheme);
+              const blocked = disabled();
+              return (
+                <BaseButton
+                  testID="projectless.composer.send"
+                  accessibilityLabel={tr("Send")}
+                  disabled={blocked}
+                  onPress={() => void handleSubmit()}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: 999,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: palette.accent,
+                    opacity: blocked ? 0.38 : 1,
+                  }}
+                >
+                  <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
+                </BaseButton>
+              );
+            }}
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}

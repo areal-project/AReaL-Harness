@@ -15,12 +15,11 @@ import {
   Checkbox,
   Input,
   Select,
-  Switch,
   Textarea,
   ToggleGroup,
   ToggleGroupItem,
 } from "nsh-longbridge";
-import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
+import { SettingsGroup, SettingsNotice, SettingsRow, SettingsSwitch } from "../../../components/settings-kit";
 import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import type { Permission } from "../../chat/types";
 import {
@@ -533,7 +532,7 @@ export function BrowserPage(props: {
           title={props.ctx.copy().browser.prefetchTitle}
           description={props.ctx.copy().browser.prefetchDesc}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.browser.prefetch.switch"
               size="sm"
               checked={prefetchEnabled()}
@@ -594,7 +593,7 @@ export function BrowserPage(props: {
           description={props.ctx.copy().browser.fullUrlDesc}
           disabled={!props.ctx.caps().canWriteLibrary}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.browser.fullUrl.switch"
               size="sm"
               checked={setting("browserFullAddress") === true}
@@ -1058,7 +1057,7 @@ export function SessionConfigPage(props: {
                       description={props.ctx.copy().session.readOnlyModeDesc}
                       disabled={!canEdit() || profileReadOnly()}
                       control={
-                        <Switch
+                        <SettingsSwitch
                           testID="settings.session.readOnly.switch"
                           size="sm"
                           checked={d.options.readOnly}

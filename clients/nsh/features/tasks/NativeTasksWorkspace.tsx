@@ -994,8 +994,6 @@ export function NativeTasksWorkspace(props: NativeTasksWorkspaceProps) {
         testID="tasks.titlebar"
         style={{
           height: TITLE_BAR_HEIGHT,
-          borderBottomWidth: hairlineTokens(colorScheme()).width,
-          borderColor: hairlineTokens(colorScheme()).resting,
           backgroundColor: palette().bg,
           paddingLeft: props.chrome.headerPaddingLeft,
           paddingRight: tokens.spacing.md,
@@ -1413,7 +1411,7 @@ export function NativeTasksWorkspace(props: NativeTasksWorkspaceProps) {
                           </Empty>
                         </View>
 
-                        {/* 空态 6 个内置自动化模板卡片（整卡可点，去重 Per-card New task 按钮） */}
+                        {/* 空态 6 个内置自动化模板卡片（整卡可点，完整多行换行不截断不溢出） */}
                         <View testID="tasks.templates" style={{ width: "100%", maxWidth: 660, alignSelf: "center", flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.md, justifyContent: "center" }}>
                           {localizedTaskTemplates(locale()).map((tpl, idx) => {
                             const TplIcon = TEMPLATE_ICONS[idx % TEMPLATE_ICONS.length];
@@ -1421,13 +1419,13 @@ export function NativeTasksWorkspace(props: NativeTasksWorkspaceProps) {
                               <Button testID={`tasks.template.${idx}`} variant="ghost" disabled={!writeCaps().canCreate}
                                 accessibilityLabel={`${tpl.title} ${tpl.objective}`}
                                 onPress={() => previewTemplate.set({ title: tpl.title, objective: tpl.objective, index: idx })}
-                                style={{ width: 320, height: "auto", padding: tokens.spacing.md, justifyContent: "flex-start", alignItems: "flex-start",
+                                style={{ width: 320, minHeight: 88, height: "auto", padding: 14, justifyContent: "flex-start", alignItems: "flex-start",
                                   backgroundColor: palette().surface, borderColor: palette().border, borderWidth: tokens.border.hairline, borderRadius: tokens.radius.md }}>
-                                <View style={{ flex: 1, flexDirection: "row", alignItems: "flex-start", gap: tokens.spacing.sm }}>
+                                <View style={{ flex: 1, width: "100%", flexDirection: "row", alignItems: "flex-start", gap: tokens.spacing.sm }}>
                                   <View style={{ paddingTop: 2 }}><Icon icon={TplIcon} size={15} class={iconClassFor(colorScheme(), "muted")} /></View>
                                   <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                                    <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette().text }}>{tpl.title}</Text>
-                                    <Text style={{ fontSize: tokens.typography.micro, color: palette().muted, lineHeight: 16, numberOfLines: 2 }}>{tpl.objective}</Text>
+                                    <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette().text, lineHeight: 18, numberOfLines: 2 }}>{tpl.title}</Text>
+                                    <Text style={{ fontSize: tokens.typography.micro, color: palette().muted, lineHeight: 16, numberOfLines: 4 }}>{tpl.objective}</Text>
                                   </View>
                                 </View>
                               </Button>

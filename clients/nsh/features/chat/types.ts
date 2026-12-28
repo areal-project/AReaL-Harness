@@ -535,6 +535,8 @@ export type ShellHostAdapter = ChatHostAdapter & {
     path: string,
     expectedConnectionId: string,
   ): Promise<{ directory: string }>;
+  prepareProjectless?(requestId: string): Promise<{ projectId: string }>;
+  projectlessCatalog?(): Promise<Record<string, unknown>>;
   readWorkbenchCommandReceipt?(
     commandId: string,
     expectedMethod: WorkbenchCommandMethod,

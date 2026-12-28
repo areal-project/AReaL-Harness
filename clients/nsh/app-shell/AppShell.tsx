@@ -126,13 +126,16 @@ import {
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
 import { NativeTasksWorkspace } from "../features/tasks";
+import { NativeBotsAuthView, type PendingBotCommand } from "../features/surfaces/NativeBotsAuthView";
+import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
 import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
 import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
 import { DraftComposerView } from "../features/chat/DraftComposerView";
-import type { Project as ComposerProject } from "../features/chat/composer/catalog";
+import { creationParams, DraftComposer } from "../features/chat/composer/draft";
+import { loadCatalog, type Catalog, type Project as ComposerProject } from "../features/chat/composer/catalog";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
@@ -224,6 +227,7 @@ export type AppShellProps = {
   > & { chat?: typeof ChatFeature };
   adapter: ShellHostAdapter;
   demo: boolean;
+  pickUploads?: () => Promise<string>;
   pickProjectlessDirectory?: () => Promise<string | null>;
   manageObserver?: AppShellManageObserver;
   browserObserver?: AppShellBrowserObserver;
@@ -709,7 +713,9 @@ export function AppShell(props: AppShellProps) {
     } else busy.set(message);
   });
   let preOverlayToken: FocusToken | undefined;
+  const projectless = createProjectlessDraft();
   const draftTarget = signal<{
+    initialSubmission?: { catalog: Catalog; completion: Promise<boolean>; remainder: string };
     project: ComposerProject;
     name: string;
     sourceRoot: string;
@@ -872,8 +878,68 @@ export function AppShell(props: AppShellProps) {
   let languageChosen = false;
   const surfaceOwner = signal<WorkspaceSurfaceOwner>("chat");
   const slotSession = signal<ManageWindowSession | null>(null);
-  // 用布尔派生隔离子槽与原生 Tasks 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
+  // 用布尔派生隔离子槽与原生 Tasks / Bots 切换，避免 setActiveSlotSession 双写触发 WorkspaceSlot 误卸载。
   const nativeTasksActive = computed(() => surfaceOwner() === "tasks");
+  const nativeBotsActive = computed(() => surfaceOwner() === "bots" && !slotSession());
+  type NavHistoryEntry =
+    | { kind: "thread"; target: Target }
+    | { kind: "empty" | "tasks" | "bots" };
+  const navHistory = signal<NavHistoryEntry[]>([]);
+  const navHistoryIndex = signal(-1);
+  const navigatingHistory = signal(false);
+  const currentEntry = (): NavHistoryEntry | undefined => {
+    if (connectionPhase() !== "connected") return;
+    const owner = surfaceOwner();
+    if (owner === "tasks" || owner === "bots") return { kind: owner };
+    if (owner !== "chat" || draftTarget()) return;
+    const target = active();
+    return target ? { kind: "thread", target } : { kind: "empty" };
+  };
+  const matches = (a?: NavHistoryEntry, b?: NavHistoryEntry) =>
+    a && b && a.kind === b.kind && (a.kind !== "thread" || (b.kind === "thread" && keyOf(a.target) === keyOf(b.target)));
+  const enabled = (entry: NavHistoryEntry) => {
+    if (entry.kind === "bots") return botsEnabled();
+    if (entry.kind === "tasks") return !tasksUnavailable();
+    if (entry.kind === "thread") return !!locate(groups(), entry.target);
+    return !active() && !draftTarget();
+  };
+  const historyIndex = (delta: -1 | 1) => {
+    if (navigatingHistory() || connectionPhase() !== "connected") return -1;
+    const list = navHistory();
+    for (let i = navHistoryIndex() + delta; i >= 0 && i < list.length; i += delta) {
+      if (enabled(list[i]) && !matches(list[i], currentEntry())) return i;
+    }
+    return -1;
+  };
+  const canGoBack = () => historyIndex(-1) >= 0;
+  const canGoForward = () => historyIndex(1) >= 0;
+  const navigateHistoryDelta = async (delta: -1 | 1) => {
+    const index = historyIndex(delta);
+    if (index < 0) return;
+    const entry = navHistory()[index];
+    navigatingHistory.set(true);
+    try {
+      if (entry.kind === "thread") await select(entry.target);
+      else if (entry.kind === "empty") await leaveWorkspaceSlot();
+      else await openSurface(entry.kind);
+      if (!disposed && enabled(entry) && matches(entry, currentEntry())) navHistoryIndex.set(index);
+    } finally {
+      navigatingHistory.set(false);
+    }
+  };
+  effect(() => {
+    const entry = currentEntry();
+    if (!entry || untracked(navigatingHistory)) return;
+    queueMicrotask(() => {
+      if (disposed || navigatingHistory() || !matches(entry, currentEntry())) return;
+      const list = navHistory();
+      const index = navHistoryIndex();
+      if (matches(entry, list[index])) return;
+      const next = [...list.slice(0, index + 1), entry].slice(-32);
+      navHistory.set(next);
+      navHistoryIndex.set(next.length - 1);
+    });
+  });
   void Storage.getItem("areal:nsh:settings-locale")
     .then((raw) => {
       if (!disposed && (raw === "en" || raw === "zh-CN") && !props.nativeLocale && !languageChosen) {
@@ -935,6 +1001,7 @@ export function AppShell(props: AppShellProps) {
     };
   };
   // 桌面已提供 Bots 入口；与 Labs 共用同一 Host、来源和持久化偏好。
+  const pendingBotCommands = new Map<string, PendingBotCommand>();
   const botsEnabled = signal(false);
   let labsKey = "";
   let unsubscribeLabs: (() => void) | undefined;
@@ -1454,6 +1521,7 @@ export function AppShell(props: AppShellProps) {
     return true;
   }
   async function openWorkspaceSlot(kind: WorkspaceSlotSurface) {
+    if (kind === "bots" && !botsEnabled()) return;
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     returning = undefined;
@@ -1462,6 +1530,11 @@ export function AppShell(props: AppShellProps) {
     const target = buildSurfaceTarget(kind, session);
     if (!target) return notify(() => tr("Select a conversation"));
     if (managementUnavailable()) {
+      if (kind === "bots") {
+        manageUnavailable.set(null);
+        setActiveSlotSession("bots", null);
+        return;
+      }
       showManageUnavailable(kind, "missing_capability");
       return;
     }
@@ -1573,6 +1646,11 @@ export function AppShell(props: AppShellProps) {
       return;
     }
     slotReturnToken = undefined;
+    if (kind === "bots") {
+      manageUnavailable.set(null);
+      setActiveSlotSession("bots", null);
+      return;
+    }
     if (outcome.kind === "unavailable") {
       showManageUnavailable(kind, outcome.reason);
       return;
@@ -2291,6 +2369,107 @@ export function AppShell(props: AppShellProps) {
     return null;
   };
 
+  const canWorkProjectless = () => {
+    const authCaps = host.authority?.()?.capabilities;
+    return Boolean(
+      host.prepareProjectless &&
+        (authCaps?.canChooseProjectlessDirectory ||
+          authCaps?.writeMethods?.includes("projectless.command")),
+    );
+  };
+  const isProjectlessEmpty = () =>
+    !active() &&
+    !draftTarget() &&
+    connectionPhase() === "connected" &&
+    (groups().length === 0 || !!projectless.allocation()) &&
+    canWorkProjectless();
+
+  effect(() => {
+    if (!startupEditing() || startupComposing() || !isProjectlessEmpty()) return;
+    queueMicrotask(() => {
+      if (disposed || !startupEditing() || startupComposing() || !isProjectlessEmpty()) return;
+      batch(() => {
+        projectless.change({ text: startupText() });
+        startupText.set("");
+        startupEditing.set(false);
+      });
+    });
+  });
+
+  const submitProjectless = async () => {
+    const owner = host.connectionIdentity?.();
+    const authority = host.authority?.();
+    if (projectless.preparing() || !owner || !authority || !host.prepareProjectless || !isProjectlessEmpty()) return;
+    const myNav = ++navEpoch;
+    const sameHost = () => host.authority?.()?.hostId === authority.hostId && host.authority?.()?.principal === authority.principal;
+    const current = () => !disposed && navEpoch === myNav && surfaceOwner() === "chat" && isProjectlessEmpty() && sameHost() &&
+      connection === owner.connectionId && generation === owner.generation &&
+      host.connectionIdentity?.()?.connectionId === owner.connectionId && host.connectionIdentity?.()?.generation === owner.generation;
+    const submitted = projectless.snapshot();
+    const allocation = projectless.allocation() ?? {
+      requestId: crypto.randomUUID(), hostId: authority.hostId, principal: authority.principal,
+    };
+    if (allocation.hostId !== authority.hostId || allocation.principal !== authority.principal) {
+      projectless.error.set(tr("New conversation unavailable"));
+      return;
+    }
+    projectless.allocation.set(allocation);
+    projectless.preparing.set(true);
+    projectless.error.set("");
+    try {
+      if (!allocation.projectId) {
+        const prepared = await host.prepareProjectless(allocation.requestId);
+        if (disposed || !sameHost() || projectless.allocation() !== allocation || connection !== owner.connectionId) return;
+        allocation.projectId = prepared.projectId;
+      }
+      if (!current()) return;
+      const projectId = allocation.projectId;
+      const latest = () => groups().find(g => g.project.projectId === projectId);
+      if (!host.refreshShell || !host.composerModels || !host.command || !host.composerSend) throw Error("Unavailable");
+      await host.refreshShell();
+      if (!current()) return;
+      let serviceGeneration = latest()?.project.serviceGeneration;
+      if (!serviceGeneration) {
+        if (!host.activateProject) throw Error("Activation unavailable");
+        const result = await host.activateProject(projectId, current);
+        if (!current()) return;
+        if (result.connectionId !== owner.connectionId) throw Error("Connection changed");
+        serviceGeneration = result.serviceGeneration;
+      }
+      const root = authority.nativeDesktop && host.resolveWorkspace ? await host.resolveWorkspace(projectId) : latest()?.project.workspace;
+      if (!current()) return;
+      if (!root || !serviceGeneration || latest()?.project.serviceGeneration !== serviceGeneration) throw Error("Workspace unavailable");
+      const project = { projectId, serviceGeneration, alias: latest()?.project.alias };
+      const catalog = await loadCatalog(host, project);
+      if (!current()) return;
+      const group = latest();
+      const caps = host.authority?.()?.capabilities;
+      if (!group || group.project.serviceGeneration !== serviceGeneration || getLiveServiceGeneration(projectId) !== serviceGeneration ||
+          !caps?.canCreate || !caps.canSend || catalog.projectId !== projectId || catalog.serviceGeneration !== serviceGeneration)
+        throw Error("Project changed");
+      // 前置检查失败仍归无项目草稿。首发一经登记即由普通草稿控制器跨重挂载核对原回执。
+      creationParams(submitted.draft, catalog);
+      const ctrl = new DraftComposer(host, project, root);
+      if (ctrl.phase !== "editing" || ctrl.submissions.pending) {
+        ctrl.dispose();
+        throw Error("Draft unavailable");
+      }
+      ctrl.change(submitted.draft);
+      const completion = ctrl.submit(catalog, { preserveText: true }).then(result => !!result, () => false).finally(() => ctrl.dispose());
+      if (!ctrl.submissions.pending) throw Error("Submission unavailable");
+      const remainder = projectless.remainder(submitted);
+      batch(() => {
+        draftTarget.set({ project, name: group.name, sourceRoot: root, navEpoch: myNav,
+          initialSubmission: { catalog, completion, remainder } });
+        projectless.reset();
+      });
+    } catch {
+      if (current()) projectless.error.set(tr("Could not prepare the workspace. Try again."));
+    } finally {
+      if (!disposed) projectless.preparing.set(false);
+    }
+  };
+
   const renderEmptyWorkspace = () => {
     const phase = connectionPhase();
     const scheme = colorScheme();
@@ -2355,6 +2534,20 @@ export function AppShell(props: AppShellProps) {
     }
     const primaryProject = groups()[0]?.name;
     const hasAnyProject = groups().length > 0;
+    if (isProjectlessEmpty()) {
+      return (
+        <ProjectlessEmptyComposer
+          host={host}
+          canAddProject={canAddProject()}
+          busy={!!busy()}
+          onAddProject={() => void addProject()}
+          onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+          state={projectless}
+          pickUploads={props.pickUploads}
+          onSubmit={submitProjectless}
+        />
+      );
+    }
     return (
       <View
         testID="workspace.empty"
@@ -2489,6 +2682,11 @@ export function AppShell(props: AppShellProps) {
               !!host.authority?.()?.capabilities.canManage
             }
             onCollapseSidebar={props.demo ? undefined : () => sidebarCollapsed.set(true)}
+            onOpenPlugins={props.demo ? undefined : () => void openNativeSettingsWindow("plugins")}
+            canGoBack={props.demo ? undefined : canGoBack}
+            canGoForward={props.demo ? undefined : canGoForward}
+            onGoBack={props.demo ? undefined : () => navigateHistoryDelta(-1)}
+            onGoForward={props.demo ? undefined : () => navigateHistoryDelta(1)}
             botsEnabled={botsEnabled}
             onOpenSurface={props.demo ? undefined : (kind) => void openSurface(kind)}
             activeSurface={surfaceOwner()}
@@ -2618,6 +2816,28 @@ export function AppShell(props: AppShellProps) {
               />
             );
           }
+          if (nativeBotsActive()) {
+            return (
+              <NativeBotsAuthView
+                pending={pendingBotCommands}
+                host={host}
+                sidebarVisible={sidebarVisible()}
+                headerPaddingLeft={workspaceHeaderPaddingLeft({
+                  sidebarVisible: sidebarVisible(),
+                  windowMode: windowState()?.mode,
+                  titleBarLeftInset: titleBar()?.left,
+                })}
+                onExpandSidebar={() => {
+                  sidebarCollapsed.set(false);
+                  if (inspectorOpen() && !sidebarFitsWithInspector()) {
+                    inspectorOpen.set(false);
+                  }
+                }}
+                onOpenMobileSettings={() => void openNativeSettingsWindow("mobile")}
+                onBackToChat={() => void leaveWorkspaceSlot("button_close", true)}
+              />
+            );
+          }
           if (nativeTasksActive()) {
             return (
               <NativeTasksWorkspace
@@ -2688,7 +2908,7 @@ export function AppShell(props: AppShellProps) {
                   testID="workspace.titlebar"
             style={{
               height: TITLE_BAR_HEIGHT,
-              borderBottomWidth: 1,
+              borderBottomWidth: active() || draftTarget() ? 1 : 0,
               borderColor: surfacePalette(colorScheme()).border,
               backgroundColor: surfacePalette(colorScheme()).bg,
               paddingLeft: workspaceHeaderPaddingLeft({
@@ -2781,107 +3001,113 @@ export function AppShell(props: AppShellProps) {
                 gap: 2,
               }}
             >
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="changes.toggle"
-                accessibilityLabel={tr("Changes")}
-                tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
-                selected={inspectorOpen() && inspectorMode() === "changes"}
-                disabled={!threadVisible()}
-                onPress={() => {
-                  if (inspectorOpen() && inspectorMode() === "changes") {
-                    inspectorOpen.set(false);
-                  } else {
-                    inspectorMode.set("changes");
-                    inspectorOpen.set(true);
-                  }
-                }}
-              >
-                <Icon
-                  icon={GitCompareArrows}
-                  size={16}
-                  class={iconClassFor(
-                    colorScheme(),
-                    inspectorOpen() && inspectorMode() === "changes" ? "default" : "muted",
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="browser.toggle"
-                accessibilityLabel={tr("Browser")}
-                tooltip={<Tooltip>{tr("Browser")}</Tooltip>}
-                selected={inspectorOpen() && inspectorMode() === "browser"}
-                disabled={missing().includes("Browser")}
-                onPress={() => {
-                  if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
-                  else void showBrowser();
-                }}
-              >
-                <Icon
-                  icon={Globe}
-                  size={16}
-                  class={iconClassFor(
-                    colorScheme(),
-                    inspectorOpen() && inspectorMode() === "browser" ? "default" : "muted",
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="side.toggle"
-                accessibilityLabel={tr("Side Chat")}
-                tooltip={<Tooltip>{tr("Side Chat")}</Tooltip>}
-                selected={inspectorOpen() && inspectorMode() === "side"}
-                disabled={!active()}
-                onPress={() => {
-                  if (sideOpen() && inspectorOpen()) inspectorOpen.set(false);
-                  else {
-                    inspectorMode.set("side");
-                    inspectorOpen.set(true);
-                  }
-                }}
-              >
-                <Icon
-                  icon={MessageSquare}
-                  size={16}
-                  class={iconClassFor(
-                    colorScheme(),
-                    inspectorOpen() && inspectorMode() === "side" ? "default" : "muted",
-                  )}
-                />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                style={{ width: 28, height: 28 }}
-                testID="terminal.toggle"
-                accessibilityLabel={tr("Terminal")}
-                tooltip={<Tooltip>{missing().includes("Terminal") ? tr("Terminal") + tr(" unavailable. ") : tr("Terminal")}</Tooltip>}
-                selected={terminalOpen()}
-                disabled={
-                  !threadVisible() ||
-                  host.authority?.()?.capabilities.canTerminal === false ||
-                  missing().includes("Terminal")
-                }
-                onPress={() => terminalOpen.set(!terminalOpen())}
-              >
-                <Icon
-                  icon={Terminal}
-                  size={16}
-                  class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
-                />
-              </Button>
+              {() =>
+                !isProjectlessEmpty() ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="changes.toggle"
+                      accessibilityLabel={tr("Changes")}
+                      tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "changes"}
+                      disabled={!threadVisible()}
+                      onPress={() => {
+                        if (inspectorOpen() && inspectorMode() === "changes") {
+                          inspectorOpen.set(false);
+                        } else {
+                          inspectorMode.set("changes");
+                          inspectorOpen.set(true);
+                        }
+                      }}
+                    >
+                      <Icon
+                        icon={GitCompareArrows}
+                        size={16}
+                        class={iconClassFor(
+                          colorScheme(),
+                          inspectorOpen() && inspectorMode() === "changes" ? "default" : "muted",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="browser.toggle"
+                      accessibilityLabel={tr("Browser")}
+                      tooltip={<Tooltip>{tr("Browser")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "browser"}
+                      disabled={missing().includes("Browser")}
+                      onPress={() => {
+                        if (browserOpen() && inspectorOpen()) inspectorOpen.set(false);
+                        else void showBrowser();
+                      }}
+                    >
+                      <Icon
+                        icon={Globe}
+                        size={16}
+                        class={iconClassFor(
+                          colorScheme(),
+                          inspectorOpen() && inspectorMode() === "browser" ? "default" : "muted",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="side.toggle"
+                      accessibilityLabel={tr("Side Chat")}
+                      tooltip={<Tooltip>{tr("Side Chat")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "side"}
+                      disabled={!active()}
+                      onPress={() => {
+                        if (sideOpen() && inspectorOpen()) inspectorOpen.set(false);
+                        else {
+                          inspectorMode.set("side");
+                          inspectorOpen.set(true);
+                        }
+                      }}
+                    >
+                      <Icon
+                        icon={MessageSquare}
+                        size={16}
+                        class={iconClassFor(
+                          colorScheme(),
+                          inspectorOpen() && inspectorMode() === "side" ? "default" : "muted",
+                        )}
+                      />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      style={{ width: 28, height: 28 }}
+                      testID="terminal.toggle"
+                      accessibilityLabel={tr("Terminal")}
+                      tooltip={<Tooltip>{missing().includes("Terminal") ? tr("Terminal") + tr(" unavailable. ") : tr("Terminal")}</Tooltip>}
+                      selected={terminalOpen()}
+                      disabled={
+                        !threadVisible() ||
+                        host.authority?.()?.capabilities.canTerminal === false ||
+                        missing().includes("Terminal")
+                      }
+                      onPress={() => terminalOpen.set(!terminalOpen())}
+                    >
+                      <Icon
+                        icon={Terminal}
+                        size={16}
+                        class={iconClassFor(colorScheme(), terminalOpen() ? "default" : "muted")}
+                      />
+                    </Button>
+                  </>
+                ) : null
+              }
               <DropdownMenu
                 placement="bottom"
                 align="end"
@@ -2998,6 +3224,7 @@ export function AppShell(props: AppShellProps) {
                 projectName={currentDraft.name}
                 sourceRoot={currentDraft.sourceRoot}
                 initialText={currentDraft.initialText}
+                initialSubmission={currentDraft.initialSubmission}
                 initialSkillBinding={currentDraft.initialSkillBinding}
                 projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
                   threadId: row.summary.id,
@@ -3009,6 +3236,11 @@ export function AppShell(props: AppShellProps) {
                 onCancel={() => draftTarget.set(null)}
                 onCreated={async (created, preservedDraft, isCurrent) => {
                   if (disposed) return false;
+                  const remainder = currentDraft.initialSubmission?.remainder;
+                  if (remainder) {
+                    const draft = typeof preservedDraft === "string" ? { text: preservedDraft } : preservedDraft;
+                    preservedDraft = { ...draft, text: (draft?.text ?? "") + remainder };
+                  }
                   if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
                   if (!isCurrent()) return false;
                   if (disposed || draftTarget() !== currentDraft) return true;

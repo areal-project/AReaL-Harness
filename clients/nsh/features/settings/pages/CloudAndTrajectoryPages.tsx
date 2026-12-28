@@ -1,7 +1,7 @@
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
-import { Badge, Button, Input, Switch } from "nsh-longbridge";
-import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
+import { Badge, Button, Input } from "nsh-longbridge";
+import { SettingsGroup, SettingsNotice, SettingsRow, SettingsSwitch } from "../../../components/settings-kit";
 import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { createCloudController, createTrajectoryController } from "../controls";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
@@ -283,7 +283,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
           description={props.ctx.copy().trajectory.feedbackDesc}
           disabled={!canWrite("feedback.command")}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.trajectory.feedback.switch"
               size="sm"
               checked={feedbackObj().opted_in === true}
@@ -302,7 +302,7 @@ export function TrajectoryPage(props: { ctx: SharedSettingsPageContext }) {
           description={props.ctx.copy().trajectory.flywheelDesc}
           disabled={!canWrite()}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.trajectory.enabled.switch"
               size="sm"
               checked={statusObj().enabled === true}
