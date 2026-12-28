@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { signCoreTools, signNativeBrowser } from "../clients/gui/scripts/macos-signing-paths.mjs";
@@ -96,7 +97,13 @@ export function inventory(app, signed) {
     }
   }
   visit("");
-  return { files, links };
+  const sha256 = Object.fromEntries(
+    Object.keys(files)
+      .filter((name) => name.startsWith(resources))
+      .sort()
+      .map((name) => [name.slice(resources.length), files[name]]),
+  );
+  return { files, links, sha256 };
 }
 
 const pins = read(join(root, "schemas/areal-browser-runtime-v1.json")).properties.pins.properties;
@@ -131,6 +138,7 @@ export function verify(app, revision) {
   assert.equal(info.signed, signed);
   for (const name of new Set([...Object.keys(actual.files), ...Object.keys(info.files)]))
     assert.equal(actual.files[name], info.files[name], "inventory mismatch: " + name);
+  assert.deepEqual(info.sha256, actual.sha256, "sha256 mismatch");
   assert.deepEqual(actual.links, info.links, "link mismatch");
   const core = read(join(res, "areal-core/manifest.json"));
   if (core.sourceRevision)
@@ -171,8 +179,8 @@ function assembleInputs(args, app) {
   }
 }
 
-async function build(args, stage) {
-  const env = { ...process.env, NSH_HOME: join(stage, "home") };
+async function build(args, stage, home) {
+  const env = { ...process.env, NSH_HOME: home };
   const command = (cmd, ...argv) => run(cmd, argv, { cwd: root, env, stdio: "inherit" });
   const head = () => run("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   args.revision ??= head();
@@ -200,7 +208,14 @@ export async function assemble(args) {
   fs.mkdirSync(out, { recursive: true });
   const stage = fs.mkdtempSync(join(out, ".nsh-"));
   try {
-    if (args.build) await build(args, stage);
+    if (args.build) {
+      const home = fs.mkdtempSync(join(tmpdir(), "nsh-home-"));
+      try {
+        await build(args, stage, home);
+      } finally {
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    }
     const name = basename(args["nsh-app"]);
     const app = join(stage, name),
       dest = join(out, name);

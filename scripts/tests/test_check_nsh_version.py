@@ -629,7 +629,7 @@ class PrepareLongbridgeDigestTests(unittest.TestCase):
             base = Path(td)
             repo, rev = self._create_mock_longbridge_repo(base)
 
-            nsh_root = base / "clients/nsh"
+            nsh_root = base / "repo/clients/nsh"
             (nsh_root / "scripts").mkdir(parents=True)
             shutil.copy2(ROOT / "clients/nsh/scripts/nsh.sh", nsh_root / "scripts/nsh.sh")
             (nsh_root / "nsh.lock").write_text(
@@ -678,6 +678,34 @@ class PrepareLongbridgeDigestTests(unittest.TestCase):
             dest = nsh_root / ".nsh" / f"nsh-longbridge-{rev[:12]}-{ver}"
             self.assertIn('"clean"', (dest / "src/lib.rs").read_text(encoding="utf-8"))
             self.assertIn(f'version = "={ver}"', (dest / "Cargo.toml").read_text(encoding="utf-8"))
+
+            user, private = base / "user", base / "private"
+            user.mkdir()
+
+            def stage(home, flag="--stage-home"):
+                isolated = dict(env, HOME=str(user))
+                isolated.pop("NSH_HOME")
+                if home is not None:
+                    isolated["NSH_HOME"] = str(home)
+                cmd = ["bash", str(nsh_root / "scripts/nsh.sh"), "prepare-longbridge", flag]
+                return subprocess.run(cmd, env=isolated, capture_output=True, text=True)
+
+            self.assertNotEqual(stage(private, "--stage-hom").returncode, 0)
+            default = user / ".nsh"
+            invalid = (None, "", ".", user, default, default / "sub", base / "repo", nsh_root)
+            for home in invalid:
+                with self.subTest(home=home):
+                    result = stage(home)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("expected private absolute NSH_HOME", result.stderr)
+            result = stage(private)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            staged = private / "nshms/local/nsh-longbridge" / rev[:12]
+            self.assertEqual(
+                (staged / "src/lib.rs").read_bytes(), (dest / "src/lib.rs").read_bytes()
+            )
+            self.assertFalse(any(user.iterdir()))
+            self.assertFalse(list((base / "repo").rglob("nshms")))
 
             # 篡改已生成目录中的 src/lib.rs（保持 Cargo.toml 不变），再次准备应自动重建干净源码
             (dest / "src/lib.rs").write_text(
