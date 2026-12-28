@@ -233,44 +233,56 @@ if [[ "$(uname)" == Darwin ]]; then
   export NSH_MACOS_SOURCE="$PWD/.nsh/$crate-$digest"
   unpack_crate nsh-platform-macos 0.11.1 0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03 "$NSH_MACOS_SOURCE" "$patch"
 
-  # NSH 辅助程序路径校验要求原生 target 布局；若 PATH 前置了重定向目标目录的自定义 Cargo，自动优先切回 stock rustup cargo 并隔离 CARGO_TARGET_DIR。
+  # NSH 辅助程序路径校验要求原生 target 布局；仅在当前 Cargo 为 huacnlee/cargo 或缺失/不可用时，
+  # 经 clients/nsh 目录实测可用后再切回 stock rustup cargo，并延迟由 Cargo 按需创建隔离的 CARGO_TARGET_DIR。
   prefer_rustup_cargo() {
-    local rustup_cargo="" rustup_bin="" current_cargo="" current_dir="" current_ver="" candidate=""
-    if command -v rustup >/dev/null 2>&1; then
-      rustup_cargo="$(rustup which cargo 2>/dev/null || true)"
+    local nsh_dir="$PWD"
+    local current_cargo="" current_ver="" need_override=0
+    current_cargo="$(command -v cargo 2>/dev/null || true)"
+    if [[ -z "$current_cargo" ]]; then
+      need_override=1
+    elif ! current_ver="$(cd "$nsh_dir" && "$current_cargo" --version 2>/dev/null)"; then
+      need_override=1
+    elif [[ "$current_cargo" == *huacnlee* || "$current_ver" == *huacnlee* ]]; then
+      need_override=1
     fi
-    if [[ -z "$rustup_cargo" || ! -x "$rustup_cargo" ]]; then
-      for candidate in "${HOME:+$HOME/.rustup/bin/cargo}" "/opt/homebrew/opt/rustup/bin/cargo" "${HOME:+$HOME/.cargo/bin/cargo}"; do
-        if [[ -n "$candidate" && -x "$candidate" ]]; then
-          rustup_cargo="$candidate"
-          break
+
+    if [[ "$need_override" -eq 1 ]]; then
+      local rustup_which="" candidate="" candidate_ver="" candidate_dir=""
+      if command -v rustup >/dev/null 2>&1; then
+        rustup_which="$(cd "$nsh_dir" && rustup which cargo 2>/dev/null || true)"
+      fi
+      for candidate in \
+        "$rustup_which" \
+        "${HOME:+$HOME/.rustup/bin/cargo}" \
+        "/opt/homebrew/opt/rustup/bin/cargo" \
+        "${HOME:+$HOME/.cargo/bin/cargo}"; do
+        [[ -n "$candidate" && -x "$candidate" ]] || continue
+        [[ "$candidate" != *huacnlee* ]] || continue
+        if ! candidate_ver="$(cd "$nsh_dir" && "$candidate" --version 2>/dev/null)"; then
+          continue
         fi
-      done
-    fi
-    if [[ -n "$rustup_cargo" && -x "$rustup_cargo" ]]; then
-      current_cargo="$(command -v cargo 2>/dev/null || true)"
-      if [[ -n "$current_cargo" ]]; then
-        current_dir="$(dirname "$current_cargo")"
-        if [[ "$current_cargo" != "$rustup_cargo" && ! -x "$current_dir/rustup" ]]; then
-          current_ver="$("$current_cargo" --version 2>/dev/null || true)"
-          if [[ "$current_ver" == cargo\ * ]]; then
-            rustup_bin="$(dirname "$rustup_cargo")"
-            case ":$PATH:" in
-              ":$rustup_bin:"*) ;;
-              *) export PATH="$rustup_bin:$PATH" ;;
-            esac
+        if [[ "$candidate_ver" != cargo\ * || "$candidate_ver" == *huacnlee* ]]; then
+          continue
+        fi
+        candidate_dir="$(dirname "$candidate")"
+        if [[ -x "$candidate_dir/rustc" ]]; then
+          if ! (cd "$nsh_dir" && "$candidate_dir/rustc" --version >/dev/null 2>&1); then
+            continue
           fi
         fi
-      else
-        rustup_bin="$(dirname "$rustup_cargo")"
-        export PATH="$rustup_bin:$PATH"
-      fi
+        case ":$PATH:" in
+          ":$candidate_dir:"*) ;;
+          *) export PATH="$candidate_dir:$PATH" ;;
+        esac
+        break
+      done
     fi
+
     if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
       local cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
       if [[ -n "$cargo_home" ]]; then
         export CARGO_TARGET_DIR="$cargo_home/nsh-target"
-        mkdir -p "$CARGO_TARGET_DIR"
       fi
     fi
   }
