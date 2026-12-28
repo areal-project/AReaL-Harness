@@ -151,6 +151,8 @@ export class RemoteConnection {
         if (this.closed || !this.isCurrent()) continue;
         if (
           message.event?.startsWith("session.") ||
+          (message.event === "command.updated" &&
+            this.ready?.negotiatedCapabilities?.includes("deferredSendV1")) ||
           (this.ready?.negotiatedCapabilities?.includes("gui-read-v1") &&
             message.event?.startsWith("shell."))
         ) {

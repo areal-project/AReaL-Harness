@@ -202,9 +202,9 @@ export async function connectWebSocket(
         const error = clientError("DISCONNECTED", "Connection unavailable");
         // 与配对通道一致，只在调用 send 之前报告本次停止未发出。
         if (method === "turn.stop") return reject(Object.assign(error, { code: "LOCAL_NOT_SENT" }));
-        // 只证明本次附件分块未发送；更早已发出的末块仍须由上传方核对。
+        // 只证明本次请求未发出；更早的附件分块仍由上传方核对。
         return reject(
-          method === "attachment.upload"
+          method === "attachment.upload" || method === "session.sendDeferred"
             ? Object.assign(error, { submissionUnknown: false })
             : error,
         );

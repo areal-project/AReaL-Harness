@@ -43,6 +43,10 @@ export function remoteReadConnection(
     Array.isArray(ready.methods) &&
     typeof grantRevision === "number" &&
     record(ready.writeLimits);
+  const deferredSendV1 =
+    writable && canSubmit && ready.negotiatedCapabilities.includes("deferredSendV1");
+  // 远程方法表固定，待发送的两个写方法只通过能力协商。
+  const deferredMethods = ["session.sendDeferred", "command.cancel"];
   const transport: ReadTransport = {
     request: (method, params, context) =>
       connection.request({
@@ -92,17 +96,20 @@ export function remoteReadConnection(
       hostGeneration: ready.hostGeneration,
       connectionId: ready.connectionId,
       gatewayGeneration,
-      deferredSendV1:
-        writable && canSubmit && ready.negotiatedCapabilities.includes("deferredSendV1"),
+      deferredSendV1,
       sessionOpenAuto: ready.negotiatedCapabilities.includes("sessionOpenAutoV1"),
       ...(writable
         ? {
-            writeMethods: (ready.methods as unknown[]).filter(
-              (method): method is string =>
-                typeof method === "string" &&
-                (canSubmit ||
-                  !["session.send", "session.control", "session.create"].includes(method)),
-            ),
+            writeMethods: [
+              ...(ready.methods as unknown[]).filter(
+                (method): method is string =>
+                  typeof method === "string" &&
+                  !deferredMethods.includes(method) &&
+                  (canSubmit ||
+                    !["session.send", "session.control", "session.create"].includes(method)),
+              ),
+              ...(deferredSendV1 ? deferredMethods : []),
+            ],
             writeLimits: Object.fromEntries(
               Object.entries(ready.writeLimits as Record<string, unknown>).filter(
                 (entry): entry is [string, number] => typeof entry[1] === "number",
