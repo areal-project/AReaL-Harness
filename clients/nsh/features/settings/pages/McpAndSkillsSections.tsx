@@ -428,7 +428,7 @@ function McpEditorDialog(props: {
                             </Text>
                             <Textarea
                               testID="settings.mcp.editor.args"
-                              placeholder="-y&#10;@modelcontextprotocol/server-github"
+                              placeholder={"-y\n@modelcontextprotocol/server-github"}
                               value={argsDraft()}
                               onChange={(e) => argsDraft.set(e.value)}
                               style={{ minHeight: 70 }}

@@ -11,6 +11,7 @@ export interface SettingsWorkbenchFixtureOptions {
   zeroThreadProject?: boolean;
   userOnly?: boolean;
   subscriptionOwner?: "nativeV1" | "legacy";
+  freshSubscription?: boolean;
   subscriptionPendingLogin?: boolean;
   unknownNextMethod?: string;
   reconcileOutcome?: "accepted" | "rejected" | "stillUnknown";
@@ -674,15 +675,15 @@ export function createSettingsWorkbenchFixture(
     sourceId: "src-s3",
     generation: "gen-s3",
     owner: subscriptionOwner,
-    accountRevision,
-    transportRevision,
-    accountEpoch,
+    accountRevision: options.freshSubscription ? 0 : accountRevision,
+    transportRevision: options.freshSubscription && !subscriptionPendingLogin ? 0 : transportRevision,
+    accountEpoch: options.freshSubscription ? 0 : accountEpoch,
     authenticated: subscriptionAuthed,
     state: subscriptionAuthed
       ? "ready"
       : subscriptionPendingLogin
         ? "pending"
-        : "signedOut",
+        : "signed_out",
     email: subscriptionAuthed ? "dev@areal-labs.ai" : null,
     planType: subscriptionAuthed ? "Pro" : null,
     activeAccountId: subscriptionAuthed ? "acct-pro-1" : null,
@@ -822,6 +823,7 @@ export function createSettingsWorkbenchFixture(
         const action = (params.action ?? {}) as { kind?: string };
         maybeArmUnknown("subscription.command", reqId);
         if (action.kind === "begin") {
+          subscriptionOwner = "nativeV1";
           subscriptionPendingLogin = true;
           subscriptionAuthed = false;
         } else if (action.kind === "cancel") {

@@ -8,10 +8,7 @@ import {
   CommandDialog,
   ContextMenu,
   DropdownMenuItem,
-  ThemeScope,
   setTranslator,
-  Toaster,
-  toast,
   type CommandItem,
 } from "nsh-longbridge";
 import { useLayerEntry } from "./layerStack";
@@ -84,67 +81,39 @@ export function Notices(props?: { topOffset?: number; windowId?: NoticeWindow })
   const id = props?.windowId ?? "main";
   const notice = signal<Notice | null>(null);
   cleanup(router.register(id, next => notice.set(next)));
-  // Longbridge 只绘制全局首个 Toaster，设置窗需在本窗根节点挂载独立的原生 Toast。
-  if (id === "native-settings") {
-    const dismiss = () => notice.set(null);
+  // Longbridge 的全局提示会被最上层对话框接管，两窗都在各自根节点绘制。
+  const prefix = id === "native-settings" ? "settings" : "shell";
+  if (id === "main") {
     effect(() => {
-      if (!notice()) return;
-      const timer = setTimeout(dismiss, 5000);
-      cleanup(() => clearTimeout(timer));
+      const close = tr("Close");
+      setTranslator((key) => (key === "close" ? close : null));
     });
-    return () => {
-      const current = notice();
-      if (!current) return null;
-      const text = noticeText(current);
-      return (
-        <Overlay style={{ top: 52, right: tokens.spacing.lg }}>
-          <ToastStack placement="topRight" style={{ width: 356 }} onCancel={dismiss}>
-            <Toast testID="settings.notice" accessibilityLabel={text} transitionStatus="present"
-              onDismissRequest={dismiss} style={{ ...floatingMaterialStyle(colorScheme()),
-                borderRadius: tokens.radius.sm, padding: tokens.spacing.md, flexDirection: "row",
-                alignItems: "center", gap: tokens.spacing.sm }}>
-              <Text style={{ flex: 1, color: surfacePalette(colorScheme()).text }}>{text}</Text>
-              <SurfaceButton testID="settings.notice.close" label={tr("Close")} variant="ghost"
-                compact onPress={dismiss} />
-            </Toast>
-          </ToastStack>
-        </Overlay>
-      );
-    };
   }
-  const clear = ({ id }: { id: string }) => {
-    if (id === "workbench") notice.set(null);
-  };
+  const dismiss = () => notice.set(null);
   effect(() => {
-    const close = tr("Close");
-    setTranslator((key) => (key === "close" ? close : null));
+    if (!notice()) return;
+    const timer = setTimeout(dismiss, 5000);
+    cleanup(() => clearTimeout(timer));
   });
-  effect(() => {
+  return () => {
     const current = notice();
-    if (!current) return;
+    if (!current) return null;
     const text = noticeText(current);
-    // 同一 id 原位更新，关闭或超时后切换语言不会重放旧消息。
-    void toast(text, {
-      id: "workbench",
-      testID: "shell.notice",
-      accessibilityLabel: text,
-      closeTestID: "shell.notice.close",
-    });
-  });
-  return (
-    <ThemeScope tokens={{ "toast-placement": 1, "toast-close-button-visible": 2 }}>
-      <Toaster
-        visibleToasts={1}
-        onDismiss={clear}
-        onAutoClose={clear}
-        offset={{ top: props?.topOffset ?? 12 }}
-        toastStyle={{
-          ...floatingMaterialStyle(colorScheme()),
-          borderRadius: tokens.radius.sm,
-        }}
-      />
-    </ThemeScope>
-  );
+    return (
+      <Overlay style={{ top: props?.topOffset ?? 52, right: tokens.spacing.lg }}>
+        <ToastStack placement="topRight" style={{ width: 356 }} onCancel={dismiss}>
+          <Toast testID={prefix + ".notice"} accessibilityLabel={text} transitionStatus="present"
+            onDismissRequest={dismiss} style={{ ...floatingMaterialStyle(colorScheme()),
+              borderRadius: tokens.radius.sm, padding: tokens.spacing.md, flexDirection: "row",
+              alignItems: "center", gap: tokens.spacing.sm }}>
+            <Text style={{ flex: 1, color: surfacePalette(colorScheme()).text }}>{text}</Text>
+            <SurfaceButton testID={prefix + ".notice.close"} label={tr("Close")} accessibilityLabel={tr("Close")}
+              compact onPress={dismiss} />
+          </Toast>
+        </ToastStack>
+      </Overlay>
+    );
+  };
 }
 
 type RowAction = { label: string; disabled?: boolean; onSelect: () => void };

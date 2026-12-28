@@ -1,5 +1,5 @@
 import { createWindowToastRouter } from "../ui-kit/windowToastRouter";
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type LayoutTreeNode } from "nsh/test";
 import { createMainWindowLifecycle } from "../app-shell/windowLifecycle";
 
 test("a second desktop launch focuses the existing main window and releases its listener", () => {
@@ -57,4 +57,17 @@ test("late unmount cannot unregister a replacement host or redirect closed-windo
   stopMain();
   router.notify("late");
   expect(seen).toEqual(["settings saved", "main ready"]);
+});
+
+test("main errors stay in the main window while a Settings dialog is open", async () => {
+  const app = await open("./WindowNoticesProbe.tsx", { platform: "macos", width: 1200, height: 800, clock: {} });
+  await app.press("Fail");
+  await app.clock!.runFor(300);
+  await app.waitFor("Add MCP Server");
+  expect(app.accessibility("id:shell.notice")?.label).toBe("Main error");
+  const inDialog = (nodes: LayoutTreeNode[], modal = false): boolean => nodes.some(node =>
+    (modal && node.testID === "shell.notice") || inDialog(node.children, modal || node.type === "modal"));
+  expect(inDialog(app.layoutTree()[0].children)).toBe(false);
+  expect(app.layout("id:shell.notice")!.x).toBeGreaterThan(640);
+  expect(app.layout("id:shell.notice.close")!.width).toBeGreaterThan(0);
 });
