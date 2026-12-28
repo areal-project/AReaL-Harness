@@ -36,8 +36,19 @@ test("G6 reading away from the bottom", async () => {
     const id = first();
     const before = app.layout(id)!;
     await app.press("id:append");
-    const after = app.layout(id)!;
-    if (!after || Math.abs(after.y - before.y) > 2 || !app.count("id:chat.jumpToBottom"))
-        throw Error("G6 anchor moved");
+    // 收到增量时同一个回底操作切换为未读提示。等待它出现后再测量，避免在补丁生效前误判。
+    const unread = "id:chat.newMessages";
+    await app.waitFor(unread);
+    const after = app.layout(id);
+    if (!after || after.hidden || Math.abs(after.y - before.y) > 2)
+        throw Error("G6 anchor moved " + JSON.stringify({ id, before, after }));
+    if (app.count(unread) !== 1 || app.count("id:chat.jumpToBottom") !== 0)
+        throw Error("G6 expected a single unread action");
+    await app.press(unread);
+    await app.waitUntil(() => app.texts().some((t) => t.endsWith(" tick")));
+    const tail = app.layout("id:chat.turn/turn-c-running/a-c-2");
+    if (!tail || tail.hidden || tail.y + tail.height > list.y + list.height + 1 ||
+        app.count(unread) || app.count("id:chat.jumpToBottom"))
+        throw Error("G6 unread action did not return to the tail");
     console.log("L1_EVENT " + JSON.stringify({ name: "G6.scroll", id, dy: after.y - before.y }));
 });

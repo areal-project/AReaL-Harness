@@ -95,12 +95,82 @@ function fixture(options: { interactive?: boolean; owner?: "agent" | "human" } =
     false,
     interactive,
   );
-  return { client, pending, seen, calls };
+  return { client, pending, seen, calls, rpc };
 }
 
 async function flush() {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 }
+
+for (const admissionState of ["accepted", "rejected", "notFound", "failed"]) {
+  test("Browser reconciles the disconnected write before resuming a newer page: " + admissionState, async () => {
+    const original = fixture();
+    const method = "browser.page.command";
+    const first = new Viewport(target, (name, params, id) => {
+      if (name !== method) return original.rpc(name, params, id);
+      first.disconnect();
+      return Promise.reject(Error("disconnected"));
+    });
+    await first.open("");
+    const resumePage = first.view.state!.fence.page;
+    await expect(first.command(method, { op: "navigate", url: "https://example.org" })).rejects.toThrow("disconnected");
+    const pendingCommand = first.view.pendingCommand!;
+    expect(pendingCommand.state).toBe("unknown");
+    const host = fixture({ owner: "human" });
+    const calls: string[] = [];
+    const request: Request = async <T,>(name: string, params: Record<string, unknown>) => {
+      calls.push(name);
+      if (name !== "command.read") return host.rpc<T>(name, params);
+      expect(params.commandId).toBe(pendingCommand.commandId);
+      return {
+        commandId: params.commandId, method,
+        browserResult: { admissionState, submissionUnknown: false, state: agentState },
+      } as T;
+    };
+    const vp = new Viewport(target, request, undefined, { pages: [], pendingCommand },
+      false, false, undefined, false, resumePage);
+    const canResume = vp.hasSubscriptionTarget;
+    if (admissionState === "notFound") vp.onChange = () => {};
+    else await vp.show();
+    const beforeRead = [canResume, calls.length, vp.view.state];
+    expect((await vp.checkPendingCommand())?.admissionState).toBe(admissionState);
+    expect(beforeRead).toEqual([false, 0, undefined]);
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.error).toBe(admissionState === "accepted" ? undefined : "Browser command rejected");
+    expect(calls).toEqual(["command.read", "browser.session.subscribe"]);
+    expect(vp.hasActiveSubscription).toBe(true);
+    expect(vp.view.state?.revision).toBe(humanState.revision);
+  });
+}
+
+for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "invalid", "HOST_TIMEOUT"]) {
+  test("Browser retains the resume page only on transient subscription failure: " + code, async () => {
+    const request: Request = async <T,>(method: string) => {
+      if (method === "subscription.close") return {} as T;
+      if (code === "invalid") return { subscriptionId: "invalid" } as T;
+      if (code === "STALE_GENERATION") throw Error(code);
+      throw Object.assign(Error(code), { rpcError: true, code });
+    };
+    const vp = new Viewport(target, request, undefined, undefined, false, false, undefined, false, page);
+    const error = await vp.show().catch(String);
+    expect(error).toBe("Error: " + (code === "invalid" ? "Invalid browser subscription" : code));
+    expect(vp.hasSubscriptionTarget).toBe(code === "HOST_TIMEOUT");
+    expect(vp.hasActiveSubscription).toBe(false);
+  });
+}
+
+test("Browser ignores a late resume rejection after hide", async () => {
+  let reject!: (error: Error) => void;
+  const request: Request = () => new Promise((_, fail) => { reject = fail; });
+  const vp = new Viewport(target, request, undefined, undefined, false, false, undefined, false, page);
+  const attempt = vp.show().catch(String);
+  await flush();
+  await vp.hide();
+  reject(Object.assign(Error("FORBIDDEN"), { rpcError: true, code: "FORBIDDEN" }));
+  await attempt;
+  expect(vp.hasSubscriptionTarget).toBe(true);
+  expect(vp.hasActiveSubscription).toBe(false);
+});
 
 test("Browser coalesces slow frames and revocation fences late decode", async () => {
   const { client, pending, seen } = fixture();
@@ -1253,7 +1323,7 @@ test("[R6-R1 P2-2] resolveBrowserProviderSummary separates disk configuredMode f
   }
 });
 
-function browserSocketFixture() {
+function browserSocketFixture(acceptOpen = false) {
   const ticket: LocalTicket = {
     origin: "http://127.0.0.1:43199",
     websocketUrl: "ws://127.0.0.1:43199/host/socket",
@@ -1268,6 +1338,7 @@ function browserSocketFixture() {
   let conn2OpenCount = 0;
   let conn2ReadCommandId = "";
   let conn2Subscribed = false;
+  let disconnect!: () => void;
 
   let deliver!: (event: typeof agentState) => void;
   const openFakeSocket = async () => {
@@ -1284,6 +1355,7 @@ function browserSocketFixture() {
         queue.push(raw);
       }
     };
+    disconnect = () => enqueue(null);
     deliver = (state) => enqueue(JSON.stringify({
       version: 1,
       method: "browser.updated",
@@ -1380,6 +1452,11 @@ function browserSocketFixture() {
         if (method === "browser.session.open") {
           if (myConn === 1) {
             capturedCommandId = String(frame.commandId ?? "");
+            if (acceptOpen) {
+              sendOk(frame.id, { commandId: capturedCommandId, admissionState: "accepted",
+                submissionUnknown: false, state: agentState });
+              return;
+            }
             sendOk(frame.id, {
               commandId: capturedCommandId,
               admissionState: "pending",
@@ -1414,11 +1491,12 @@ function browserSocketFixture() {
           return;
         }
         if (method === "browser.session.subscribe") {
-          conn2Subscribed = true;
+          conn2Subscribed = myConn === 2;
+          expect(params.page).toEqual(page);
           sendOk(frame.id, {
-            subscriptionId: "sub-reconnected-p11",
+            subscriptionId: "sub-reconnected-p11-" + myConn,
             sequence: 0,
-            state: agentState,
+            state: acceptOpen && myConn === 2 ? humanState : agentState,
             pages: [page],
             stream: { streamId: "stream-r2", codec: "hybrid", maxBytes: 8388608, maxFps: 60 },
           });
@@ -1444,9 +1522,41 @@ function browserSocketFixture() {
     () => ({ ...ticket }),
     openFakeSocket,
   );
-  return {adapter, notify: (state: typeof agentState) => deliver(state), reads: () => ({
+  return {adapter, ticket, disconnect: () => disconnect(), notify: (state: typeof agentState) => deliver(state), reads: () => ({
     capturedCommandId, conn1ReadCount, conn2OpenCount, conn2ReadCommandId, conn2Subscribed,
   })};
+}
+
+for (const rotate of [false, true]) {
+  test("Browser resubscribes only in the same Host generation, rotate=" + rotate, async () => {
+    const { adapter, ticket, disconnect, reads } = browserSocketFixture(true);
+    const connect = async () => {
+      await adapter.subscribeShell(() => {});
+      await adapter.openThread(target.projectId, target.threadId, target.serviceGeneration);
+      return adapter.browser(target.projectId, target.threadId)!;
+    };
+    try {
+      const initial = await connect();
+      await initial.open("");
+      expect(initial.view.state?.owner).toBe("agent");
+      const offline = new Promise<void>((resolve) => adapter.onDisconnect!(() => resolve()));
+      disconnect();
+      await offline;
+      expect(initial.view.state).toBe(undefined);
+      if (rotate) ticket.generation = "gw-r2-2";
+      const next = await connect();
+      expect(next.view.state).toBe(undefined);
+      expect(next.view.pages).toEqual([]);
+      expect(next.view.picture).toBe(undefined);
+      await next.show();
+      expect(reads().conn2Subscribed).toBe(!rotate);
+      expect(next.hasActiveSubscription).toBe(!rotate);
+      expect(next.view.state?.owner).toBe(rotate ? undefined : "human");
+      expect(reads().conn2OpenCount).toBe(0);
+    } finally {
+      adapter.close();
+    }
+  });
 }
 
 test("Unsolicited browser.updated without an active browser.session.subscribe is ignored", async () => {
