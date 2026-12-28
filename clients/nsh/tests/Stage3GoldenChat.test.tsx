@@ -51,6 +51,10 @@ test("Stage 3A: RichComposer renders with etaCopyAround cross-NSView Cmd+C guard
     const rawVisible = app.texts().join("\n");
     expect(rawVisible).not.toContain("### Deferred Rich Heading");
     expect(rawVisible).not.toContain("**formatted**");
+    await app.waitFor("id:chat.code.copy");
+    expect(app.texts()).toContain("ts");
+    await app.press("id:chat.code.copy");
+    await app.waitUntil(() => app.clipboard() === "const result = 42;");
 
     // 外部选区生命周期校验。
     const other = {};

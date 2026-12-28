@@ -116,16 +116,15 @@ export function ReviewPane(
       const applied = await writeGit(props, state, review, tree(), action, current);
       if (!current()) return;
       if (action.operation === "gitCommit") message.set("");
-      receipt.set(
+      const confirmation =
         action.operation === "gitPush"
           ? tr("Pushed {0} to {1}/{2}", state.head.slice(0, 8), action.remote, action.targetBranch)
           : action.operation === "gitCommit"
             ? tr("Committed {0}", applied.head?.slice(0, 8))
             : action.operation === "gitStage"
               ? tr("Staged all changes")
-              : tr("Unstaged all changes"),
-      );
-      await load();
+              : tr("Unstaged all changes");
+      await load(undefined, confirmation);
     } catch (cause) {
       if (!current()) return;
       git.set(null);
@@ -157,7 +156,8 @@ export function ReviewPane(
     epoch++;
   });
 
-  async function load(turnId?: string) {
+  async function load(turnId?: string, confirmation = "") {
+    receipt.set(confirmation);
     const id = ++epoch;
     git.set(null);
     draft.set({ comments: [] });

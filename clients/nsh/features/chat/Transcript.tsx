@@ -1,6 +1,5 @@
 import { statusText, tr } from "../../shared/i18n";
 import {
-  Clipboard,
   List,
   Text,
   View,
@@ -19,8 +18,7 @@ import { MarkdownDocument } from "areal-nsh-native";
 import {
   Input,
   TextView,
-  type TextViewCodeAction,
-  type TextViewCodeActionEvent,
+  type TextViewCodeBlock,
   type TextViewDocument,
   type TextViewRange,
   type TextViewRef,
@@ -33,6 +31,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Code,
   Copy,
   Minimize2,
   RotateCcw,
@@ -156,11 +155,26 @@ export function Transcript(props: {
   const selectionOwner = {};
   takeShownCopies(selectionOwner);
 
-  const codeBlockActions = (): TextViewCodeAction[] => [{ id: "copy", label: tr("Copy") }];
-  const handleCodeBlockAction = (event: TextViewCodeActionEvent) => {
-    if (event.id === "copy" && event.code.code) {
-      void Clipboard.writeText(event.code.code).catch(() => {});
-    }
+  const renderCode = (block: TextViewCodeBlock) => {
+    const key = crypto.randomUUID();
+    const palette = () => surfacePalette(colorScheme());
+    return (
+      <View style={{ width: "100%", backgroundColor: palette().codeBlockBg, borderRadius: tokens.radius.md }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 10, paddingTop: 4 }}>
+          <Icon icon={Code} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette().muted, numberOfLines: 1 }}>
+            {block.language || tr("Code")}
+          </Text>
+          <Button size="xs" variant="ghost" testID="chat.code.copy"
+            onPress={() => void copyController.copy(key, block.code, chat.clipboardWriter)}>
+            {copyFeedback()?.key === key ? statusText(copyFeedback()!.label) : tr("Copy")}
+          </Button>
+        </View>
+        <TextView selectable codeBlockLanguageLabel={false}
+          document={{ blocks: [{ ...block, type: "codeBlock", wrap: true }] }}
+          styles={markdownViewStyles(colorScheme())} style={{ width: "100%" }} />
+      </View>
+    );
   };
 
   function deferredDocumentFor(rowKey: string, text: string): TextViewDocument {
@@ -1279,8 +1293,7 @@ export function Transcript(props: {
                             style={{ width: "100%" }}
                             styles={markdownViewStyles(scheme)}
                             links="report"
-                            codeBlockActions={codeBlockActions()}
-                            onCodeBlockAction={handleCodeBlockAction}
+                            renderCodeBlock={renderCode}
                             onSelectionChange={(event) => {
                               const selected = event.text ?? "";
                               if (selected.trim()) {
@@ -1608,8 +1621,7 @@ export function Transcript(props: {
                         style={{ width: "100%" }}
                         styles={markdownViewStyles(scheme)}
                         links="report"
-                        codeBlockActions={codeBlockActions()}
-                        onCodeBlockAction={handleCodeBlockAction}
+                        renderCodeBlock={renderCode}
                         onSelectionChange={(event) => {
                           const selected = event.text ?? "";
                           if (selected.trim()) {

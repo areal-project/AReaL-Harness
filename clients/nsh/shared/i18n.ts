@@ -4,6 +4,9 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 // NSH 的主窗与设置窗共享同一个运行时。英文原文即键，中文逐项配对。
 export const uiLocale = signal<SettingsLocale>("en");
 const zhCN = {
+  "Code": "代码",
+  "Use up to 32 comments and 65,536 characters per field.": "最多添加 32 条评论，每个字段最多 65,536 个字符。",
+  "New terminal": "新建终端",
   "Recovering journal entry {0}…": "正在核对请求 {0}…",
   "Recovered executable side-chat ({0}) in list.": "已恢复列表中的执行会话（{0}）。",
   "Recovered side discussion ({0}).": "已恢复侧边聊天（{0}）。",

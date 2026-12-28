@@ -22,6 +22,10 @@ const DEFERRED_MD = [
   "### Deferred Rich Heading",
   "",
   "Confirmed **formatted** deferred body with `renderToken()`.",
+  "",
+  "```ts",
+  "const result = 42;",
+  "```",
 ].join("\n");
 
 export const copiedPayloads: string[] = [];

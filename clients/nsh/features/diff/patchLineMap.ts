@@ -20,21 +20,14 @@ export function unquoteGitPath(raw: string): string {
   if (decoded.startsWith('"') && decoded.endsWith('"')) {
     const body = decoded.slice(1, -1);
     const bytes: number[] = [];
-    for (let i = 0; i < body.length; i += 1) {
-      if (body[i] !== "\\") {
-        bytes.push(body.charCodeAt(i));
-        continue;
-      }
-      const octal = body.slice(i + 1).match(/^[0-7]{3}/)?.[0];
-      if (octal) {
-        bytes.push(Number.parseInt(octal, 8));
-        i += 3;
-      } else {
-        const escaped = body[i + 1];
-        if (escaped !== undefined) {
-          bytes.push(escaped === "n" ? 10 : escaped === "t" ? 9 : escaped.charCodeAt(0));
-          i += 1;
-        }
+    const encoder = new TextEncoder();
+    const escapes: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+    for (const part of body.match(/\\[0-7]{3}|\\.|[^\\]+|\\$/gs) ?? []) {
+      if (part.startsWith("\\") && part.length === 4) bytes.push(parseInt(part.slice(1), 8));
+      else if (part.startsWith("\\") && part[1] in escapes) bytes.push(escapes[part[1]]);
+      else {
+        const text = part.startsWith("\\") && part.length > 1 ? part.slice(1) : part;
+        for (const byte of encoder.encode(text)) bytes.push(byte);
       }
     }
     decoded = new TextDecoder().decode(new Uint8Array(bytes));
