@@ -108,7 +108,11 @@ export function windowChannel(
           if (typeof result.receipt?.id !== "string" || !result.receipt.id)
             throw Error("Missing receipt");
           id = result.receipt.id;
-          if (closed) throw Error("Terminal closed during start");
+          if (closed) {
+            // 原生窗口通过 settle 回收。共享连接仍在使用时，只终止迟到回执中的进程。
+            if (!window && current()) await terminate().catch(onError);
+            throw Error("Terminal closed during start");
+          }
           return JSON.stringify({ leaseId: id, streamGeneration: connection });
         } catch (err) {
           const failure = err as {

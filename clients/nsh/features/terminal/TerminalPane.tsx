@@ -1,11 +1,11 @@
 import { statusText, tr } from "../../shared/i18n";
 import { Storage, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
-import { Terminal, type TerminalRef } from "nsh/base";
+import { Tab, Tabs, Terminal, type TerminalRef } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { Eraser, Terminal as TerminalIcon, X } from "nsh-icon-lucide";
+import { Eraser, Plus, Terminal as TerminalIcon, X } from "nsh-icon-lucide";
 import { Button, Tooltip } from "nsh-longbridge";
 import type { WindowFocusGuard } from "../../shared/focusGuard";
-import { calmNoticeColors, iconClassFor, statusDotColors } from "../../ui-kit/design";
+import { iconClassFor, statusDotColors } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { Session, StartRejected, reconcile } from "./session";
 
@@ -16,7 +16,7 @@ export type TerminalChannelLike = {
   close(): void;
 };
 
-export function TerminalPane(props: {
+type TerminalProps = {
   hostId: string;
   principal: string;
   projectId: string;
@@ -34,7 +34,105 @@ export function TerminalPane(props: {
     exitCode?: number | null;
     truncated?: boolean;
   };
-}) {
+};
+
+type TerminalState = "Checking" | "Ready" | "Starting" | "Running" | "Cleanup unknown";
+function createTab(slot: number, preview?: TerminalProps["initialPreview"]) {
+  return {
+    slot,
+    state: signal<TerminalState>(preview?.state ?? "Checking"),
+    exitCode: signal<number | null>(preview?.exitCode ?? null),
+    ref: undefined as TerminalRef | undefined,
+  };
+}
+type TerminalTab = ReturnType<typeof createTab>;
+
+const maxTabs = 4;
+export function TerminalPane(props: TerminalProps) {
+  const first = createTab(1, props.initialPreview);
+  const tabs = signal([first]);
+  const active = signal(first);
+  function add() {
+    if (tabs().length >= maxTabs) return;
+    let slot = 1;
+    while (tabs().some(t => t.slot === slot)) slot++;
+    const tab = createTab(slot, props.initialPreview);
+    tabs.set([...tabs(), tab]);
+    active.set(tab);
+  }
+  function close() {
+    if (tabs().length === 1) return props.close();
+    const index = tabs().indexOf(active());
+    const remaining = tabs().filter(t => t !== active());
+    active.set(remaining[Math.min(index, remaining.length - 1)]);
+    tabs.set(remaining);
+  }
+  return (
+    <View testID="terminal.pane" accessibilityLabel={tr("Terminal") + " · " + statusText(active().state())}
+      style={{ height: 224, borderTopWidth: hairlineTokens(colorScheme()).width,
+        borderColor: hairlineTokens(colorScheme()).resting, backgroundColor: surfacePalette(colorScheme()).bg }}>
+      <View testID="terminal.header" style={{
+        height: 36, flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs,
+        paddingLeft: 10, paddingRight: 8, borderBottomWidth: hairlineTokens(colorScheme()).width,
+        borderColor: hairlineTokens(colorScheme()).resting, backgroundColor: elevationLadder(colorScheme()).L1,
+      }}>
+        <Tabs orientation="horizontal" accessibilityLabel={tr("Terminal")}
+          style={{ flexDirection: "row", gap: 2 }}
+          indicatorStyle={{ top: 0, bottom: 0, borderRadius: 6, backgroundColor: elevationLadder(colorScheme()).L2 }}>
+          <Each of={tabs()}>
+            {(tab) => (
+              <Tab testID={"terminal.tab." + tab().slot} selected={active() === tab()}
+                accessibilityLabel={tr("Terminal") + " " + tab().slot}
+                style={{ flexDirection: "row", height: 24, paddingLeft: 6, paddingRight: 6, alignItems: "center", gap: 4 }}
+                class="hover:bg-muted focus-visible:border-foreground focus-visible:border"
+                onPress={() => active.set(tab())}>
+                <Icon icon={TerminalIcon} size={13} class={iconClassFor(colorScheme(), "muted")} />
+                <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).text }}>
+                  {tabs().length === 1 ? tr("Terminal") : String(tab().slot)}
+                </Text>
+                {() => tab().state() === "Running" ? (
+                  <View testID="terminal.statusDot" style={{ width: 6, height: 6, borderRadius: tokens.radius.pill,
+                    backgroundColor: statusDotColors(colorScheme()).running }} />
+                ) : null}
+              </Tab>
+            )}
+          </Each>
+        </Tabs>
+        <Button variant="ghost" size="xs" iconOnly testID="terminal.add"
+          accessibilityLabel={tr("New terminal")} tooltip={<Tooltip>{tr("New terminal")}</Tooltip>}
+          disabled={tabs().length >= maxTabs} onPress={add}>
+          <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "muted")} />
+        </Button>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {() => active().state() === "Ready" && active().exitCode() !== null ? (
+            <Text testID="terminal.exit.label" style={{ fontSize: tokens.typography.micro,
+              color: surfacePalette(colorScheme()).muted, numberOfLines: 1 }}>
+              {tr("Exited (code {0}) · Cleanup confirmed", active().exitCode())}
+            </Text>
+          ) : null}
+        </View>
+        <Button variant="ghost" size="xs" iconOnly testID="terminal.clear"
+          accessibilityLabel={tr("Clear terminal")} tooltip={<Tooltip>{tr("Clear terminal")}</Tooltip>}
+          onPress={() => active().ref?.reset()}>
+          <Icon icon={Eraser} size={13} class={iconClassFor(colorScheme(), "muted")} />
+        </Button>
+        <Button variant="ghost" size="xs" iconOnly testID="terminal.close"
+          accessibilityLabel={tr("Close terminal")} tooltip={<Tooltip>{tr("Close terminal")}</Tooltip>} onPress={close}>
+          <Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} />
+        </Button>
+      </View>
+      <Each of={tabs()}>
+        {(tab) => (
+          <TerminalSession owner={props} tab={tab()} selected={() => tab() === active()} />
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function TerminalSession(options: { owner: TerminalProps; tab: TerminalTab; selected(): boolean }) {
+  const props = options.owner;
+  const tab = options.tab;
   const target = { projectId: props.projectId, threadId: props.threadId };
   const key = JSON.stringify([
     "areal:nsh",
@@ -43,19 +141,18 @@ export function TerminalPane(props: {
     "terminal",
     target.projectId,
     target.threadId,
+    // 首标签沿用原键，复用槽位前仍须核对上次请求的清理回执。
+    ...(tab.slot === 1 ? [] : [tab.slot]),
   ]);
   const connect = props.connectChannel ?? (() => { throw Error("Terminal unavailable"); });
-  const state = signal<"Checking" | "Ready" | "Starting" | "Running" | "Cleanup unknown">(
-    props.initialPreview ? props.initialPreview.state : "Checking",
-  );
+  const state = tab.state;
   let session: Session | undefined;
-  let ref: TerminalRef | undefined;
   let size: { cols: number; rows: number } | undefined;
   const lifetime = new AbortController();
   const rejection = signal(props.initialPreview?.rejection ?? "");
   const retryAllowed = signal(false);
   const reconcileAllowed = signal(false);
-  const lastExitCode = signal<number | null>(props.initialPreview?.exitCode ?? null);
+  const lastExitCode = tab.exitCode;
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
   const visible = () => !lifetime.signal.aborted && (props.visible?.() ?? true);
   let autoStarted = false;
@@ -88,14 +185,14 @@ export function TerminalPane(props: {
     lastExitCode.set(null);
     partialOutput.set(false);
     state.set("Starting");
-    ref?.reset();
+    tab.ref?.reset();
     const current = new Session(
       Storage,
       key,
       target,
       connect,
       (text) => {
-        if (!lifetime.signal.aborted && text) ref?.write(text);
+        if (!lifetime.signal.aborted && text) tab.ref?.write(text);
       },
       (terminated) => {
         session = undefined;
@@ -117,7 +214,7 @@ export function TerminalPane(props: {
       if (lifetime.signal.aborted || session !== current) return;
       state.set("Running");
       if (size) current.input.resize(size);
-      if (visible()) props.focusGuard.restoreIfSafe(token, () => ref?.focus(), "terminal");
+      if (visible() && options.selected()) props.focusGuard.restoreIfSafe(token, () => tab.ref?.focus(), "terminal");
     } catch (error) {
       if (!lifetime.signal.aborted && error instanceof StartRejected) {
         rejection.set(error.message);
@@ -163,110 +260,7 @@ export function TerminalPane(props: {
   };
 
   return (
-    <View
-      testID="terminal.pane"
-      accessibilityLabel={`${tr("Terminal")} · ${statusText(state())}`}
-      style={{
-        height: 224,
-        borderTopWidth: hairlineTokens(colorScheme()).width,
-        borderColor: hairlineTokens(colorScheme()).resting,
-        backgroundColor: surfacePalette(colorScheme()).bg,
-      }}
-    >
-      {/* 紧凑单行顶栏（对标 Electron TerminalPane panel-toolbar，0.5pt 细线 + 状态圆点 + 清屏） */}
-      <View
-        testID="terminal.header"
-        style={{
-          height: 36,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: tokens.spacing.xs,
-          paddingLeft: 10,
-          paddingRight: 8,
-          borderBottomWidth: hairlineTokens(colorScheme()).width,
-          borderColor: hairlineTokens(colorScheme()).resting,
-          backgroundColor: elevationLadder(colorScheme()).L1,
-        }}
-      >
-        <View
-          testID="terminal.tab"
-          style={{
-            height: 24,
-            paddingLeft: 8,
-            paddingRight: 10,
-            borderRadius: 6,
-            borderCurve: "continuous",
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            backgroundColor: elevationLadder(colorScheme()).L2,
-            borderWidth: hairlineTokens(colorScheme()).width,
-            borderColor: hairlineTokens(colorScheme()).resting,
-          }}
-        >
-          <Icon icon={TerminalIcon} size={13} class={iconClassFor(colorScheme(), "muted")} />
-          <Text
-            style={{
-              fontSize: tokens.typography.meta,
-              fontWeight: "500",
-              color: surfacePalette(colorScheme()).text,
-            }}
-          >
-            {tr("Terminal")}
-          </Text>
-          {() =>
-            state() === "Running" ? (
-              <View
-                testID="terminal.statusDot"
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: tokens.radius.pill,
-                  backgroundColor: statusDotColors(colorScheme()).running,
-                }}
-              />
-            ) : null
-          }
-        </View>
-        {() =>
-          state() === "Ready" && lastExitCode() !== null ? (
-            <Text
-              testID="terminal.exit.label"
-              style={{
-                fontSize: tokens.typography.micro,
-                color: surfacePalette(colorScheme()).muted,
-                marginLeft: 4,
-              }}
-            >
-              {tr("Exited (code {0}) · Cleanup confirmed", lastExitCode())}
-            </Text>
-          ) : null
-        }
-        <View style={{ flex: 1 }} />
-        <Button
-          variant="ghost"
-          size="xs"
-          iconOnly
-          testID="terminal.clear"
-          accessibilityLabel={tr("Clear terminal")}
-          tooltip={<Tooltip>{tr("Clear terminal")}</Tooltip>}
-          onPress={() => ref?.reset()}
-        >
-          <Icon icon={Eraser} size={13} class={iconClassFor(colorScheme(), "muted")} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="xs"
-          iconOnly
-          testID="terminal.close"
-          accessibilityLabel={tr("Close terminal")}
-          tooltip={<Tooltip>{tr("Close terminal")}</Tooltip>}
-          onPress={props.close}
-        >
-          <Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} />
-        </Button>
-      </View>
-
+    <View style={{ flex: 1, display: options.selected() ? "flex" : "none" }}>
       {/* 非故障态仅在输出被截断时显示克制中性提示；启动失败与清理未决改入正文区静默呈现 */}
       {() => {
         if (!partialOutput() || showFailureBody()) return null;
@@ -361,7 +355,7 @@ export function TerminalPane(props: {
         <View style={showFailureBody() ? { height: 0, overflow: "hidden" } : { flex: 1 }}>
           <Terminal
             ref={(value) => {
-              ref = value;
+              tab.ref = value;
               if (value && props.initialPreview?.output) {
                 value.write(props.initialPreview.output);
               }
@@ -369,11 +363,12 @@ export function TerminalPane(props: {
             style={{ flex: 1 }}
             accessibilityLabel={tr("Local terminal")}
             sendComposing={terminalOptions.sendComposing}
-            readOnly={state() !== "Running"}
+            readOnly={!options.selected() || state() !== "Running"}
             onData={({ data }) => {
-              if (state() === "Running") session?.input.write(data);
+              if (options.selected() && state() === "Running") session?.input.write(data);
             }}
             onResize={(value) => {
+              if (!options.selected() || value.cols < 1 || value.rows < 1) return;
               size = value;
               if (state() === "Running") session?.input.resize(value);
             }}
