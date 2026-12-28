@@ -1,4 +1,9 @@
 import type {
+  RemoteDeferredReceipt,
+  RemoteCommandCancelParams,
+  RemoteCommandCancelResult,
+  RemoteCommandReadResult,
+  RemoteSessionSendDeferredParams,
   LocalSchedulesChanged,
   NativeTerminalsSettleResult,
   RemoteMethodMap,
@@ -391,7 +396,16 @@ export type ReceiptCheckResult =
   | { outcome: "rejected"; code: string; message: string; noMutation: boolean }
   | { outcome: "stillUnknown" };
 
+export type DeferredCommands = {
+  connectionId: string;
+  send(projectId: string, id: string, params: RemoteSessionSendDeferredParams): Promise<RemoteDeferredReceipt>;
+  read(projectId: string, id: string, target: RemoteCommandCancelParams): Promise<RemoteCommandReadResult>;
+  cancel(projectId: string, id: string, target: RemoteCommandCancelParams): Promise<RemoteCommandCancelResult>;
+  watch(id: string, target: RemoteCommandCancelParams, listener: (r: RemoteDeferredReceipt) => void): () => void;
+};
+
 export type ChatHostAdapter = {
+  deferred?(): DeferredCommands | undefined;
   actions?(identity: OpenSessionResult["identity"]): SessionActions;
   activateProject?(
     projectId: string,

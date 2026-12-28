@@ -80,8 +80,12 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
       async close() {
         deliver(null);
       },
-      async write(raw) {
+      write(raw) {
         const frame = JSON.parse(raw);
+        if (frame.method === "session.sendDeferred" && options?.failWrite) throw Error("closed");
+        return this.respond(frame);
+      },
+      async respond(frame) {
         const { id, method, commandId } = frame;
         if (commandId && hello.writeMethods.includes(method)) frames.push(frame);
         const error = replyError?.(frame);
@@ -120,7 +124,7 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
   );
   t.after(() => host.close());
   await host.subscribeShell(() => {});
-  return { host, frames };
+  return { host, frames, push: frame => deliver(JSON.stringify(frame)) };
 }
 
 test("projectless refresh rejects a foreign subscription and malformed catalog", async t => {
@@ -458,4 +462,156 @@ test("rename requires a workbench owner and sends the schema-defined library req
   assert.deepEqual(frames[0].params, {
     sourceId: "source", projectId: "owner", threadId: "t", operation: "renameThread", title: "New",
   });
+});
+
+const deferredHello = {
+  ...hello,
+  writeMethods: [...hello.writeMethods, "session.sendDeferred", "command.cancel"],
+  negotiatedCapabilities: [...hello.negotiatedCapabilities, "deferredSendV1"],
+};
+const original = "11111111-1111-4111-8111-111111111111";
+const target = { threadId: "thread", executionProjectId: "checkout" };
+const stored = {
+  ...target,
+  commandId: original,
+  preparationPhase: "stored",
+  receiptSequence: 1,
+  storedAtMs: 42,
+};
+const message = {
+  ...target,
+  text: "one",
+  draftRevision: 2,
+  expectedConfigRevision: 0,
+  options: { permissionPreset: "ask" },
+};
+
+test("deferred hello requires writable negotiation and both new methods", async (t) => {
+  for (const h of [
+    hello,
+    { ...deferredHello, scopes: ["observe"] },
+    { ...deferredHello, negotiatedCapabilities: hello.negotiatedCapabilities },
+    ...["command.cancel", "session.sendDeferred", "command.read"].map((m) => ({
+      ...deferredHello,
+      writeMethods: deferredHello.writeMethods.filter((v) => v !== m),
+    })),
+    deferredHello,
+  ]) {
+    let offered;
+    const { host } = await transport(t, {}, undefined, h, undefined, undefined, (frame) => {
+      if (frame.method === "hello") offered = frame.params.capabilities;
+    });
+    assert.ok(offered.includes("deferredSendV1"));
+    assert.equal(Boolean(host.deferred()), h === deferredHello);
+  }
+});
+
+test("deferred requests and updates use the original identity and logical project, including notFound", async (t) => {
+  const requests = [];
+  let result = stored;
+  const { host, push } = await transport(
+    t,
+    {},
+    undefined,
+    deferredHello,
+    undefined,
+    undefined,
+    (frame) => {
+      if (["command.read", "command.cancel", "session.sendDeferred"].includes(frame.method)) {
+        requests.push(frame);
+        return result;
+      }
+    },
+  );
+  const commands = host.deferred();
+  const updates = [];
+  const off = commands.watch(original, target, (r) => updates.push(r));
+  assert.deepEqual(await commands.send("parent", original, message), stored);
+  for (const receipt of [
+    { ...stored, receiptSequence: -1 },
+    { ...stored, threadId: "foreign" },
+    { ...stored, extra: true },
+    stored,
+  ]) {
+    push({ version: 1, method: "command.updated", params: { event: "command.updated", receipt } });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  off();
+  assert.deepEqual(updates, [stored]);
+  for (const branch of [
+    stored,
+    ...["notFound", "unknown"].map((admissionState) => ({
+      commandId: original,
+      admissionState,
+      submissionUnknown: true,
+    })),
+  ]) {
+    result = branch;
+    assert.deepEqual(await commands.read("parent", original, target), branch);
+  }
+  result = { commandId: original, outcome: "cancelRequested", receiptSequence: 2 };
+  assert.deepEqual(await commands.cancel("parent", original, target), result);
+  assert.deepEqual(
+    requests.map((f) => f.method),
+    ["session.sendDeferred", "command.read", "command.read", "command.read", "command.cancel"],
+  );
+  for (const { version, ...req } of requests) {
+    assert.equal(version, 1);
+    const validate = ajv.compile({
+      $defs: protocol.$defs,
+      $ref: protocol["x-current"].remote.methods[req.method].request,
+    });
+    assert.ok(validate(req), ajv.errorsText(validate.errors));
+    assert.equal(req.context.projectId, "parent");
+    if (req.method === "command.read") {
+      assert.equal(req.commandId, undefined);
+      assert.deepEqual(req.params, { commandId: original });
+    } else assert.equal(req.commandId, original);
+  }
+  assert.deepEqual(requests[0].params, message);
+  assert.deepEqual(requests.at(-1).params, target);
+});
+
+test("invalid deferred payloads never write, malformed replies never settle, sync socket failures are definite", async (t) => {
+  let result,
+    writes = 0;
+  const { host } = await transport(t, {}, undefined, deferredHello, undefined, undefined, (f) => {
+    if (["command.read", "command.cancel", "session.sendDeferred"].includes(f.method)) {
+      writes++;
+      return result;
+    }
+  });
+  const c = host.deferred();
+  for (const bad of [
+    { ...message, expectedConfigRevision: undefined },
+    { ...message, text: "你".repeat(22000) },
+    { ...message, extra: true },
+    { ...message, attachments: [{ type: "file", url: "file:///tmp/a" }] },
+    { ...message, parameters: { reasoningEffort: "other" } },
+  ])
+    await assert.rejects(c.send("parent", original, bad), { submissionUnknown: false });
+  assert.equal(writes, 0);
+  for (const bad of [
+    { ...stored, executionProjectId: "foreign" },
+    { ...stored, preparationPhase: "accepted", turnId: "t", queueItemId: "q" },
+    {
+      ...stored,
+      preparationPhase: "rejected",
+      error: { code: "BAD", message: "bad", extra: true },
+    },
+    { ...stored, storedAtMs: 1.5 },
+    { commandId: original, admissionState: "notFound", submissionUnknown: 1 },
+    { commandId: original, admissionState: "unknown", submissionUnknown: true, extra: true },
+  ]) {
+    result = bad;
+    await assert.rejects(c.read("parent", original, target));
+  }
+  result = { commandId: original, outcome: "cancelled", receiptSequence: -1 };
+  await assert.rejects(c.cancel("parent", original, target));
+  const broken = await transport(t, {}, { failWrite: true }, deferredHello);
+  await assert.rejects(broken.host.deferred().send("parent", original, message), {
+    submissionUnknown: false,
+  });
+  host.close();
+  await assert.rejects(c.send("parent", original, message), { submissionUnknown: false });
 });

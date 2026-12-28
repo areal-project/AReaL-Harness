@@ -1,3 +1,4 @@
+import { canDefer, deferredCommands, notSent } from "./deferred";
 import { declaredCommandIds, LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
 import { terminalWindow } from "./windowTerminal";
@@ -475,6 +476,7 @@ export function createOrdinaryHostWsAdapter(
       return () => scheduleListeners.delete(listener);
     },
   };
+  let deferred: ReturnType<typeof deferredCommands> | undefined;
   let socket: Socket | undefined;
   let releaseParent: (() => void) | undefined;
   let closed = false;
@@ -682,9 +684,14 @@ export function createOrdinaryHostWsAdapter(
             reject(e);
           },
         });
-        void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
-          pending.get(id)?.reject(Error("Host communication failed. Try again."));
-        });
+        try {
+          if (closed || socket !== ws) throw preDispatchError("Host unavailable");
+          void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
+            pending.get(id)?.reject(Error("Host communication failed. Try again."));
+          });
+        } catch (error) {
+          pending.get(id)?.reject(method === "session.sendDeferred" || method === "command.cancel" ? notSent() : error);
+        }
       });
     }
     async function receive() {
@@ -698,6 +705,14 @@ export function createOrdinaryHostWsAdapter(
             continue;
           }
           const frame = JSON.parse(raw);
+          if (frame.method === "command.updated") {
+            // 推送不含订阅身份，按本连接的命令与目标核对。坏帧只丢弃本次提示，查询仍可继续。
+            if (frame.version === 1 && !frame.id) {
+              try { deferred?.update(frame.params); }
+              catch { options?.onNotice?.("Invalid command update"); }
+            }
+            continue;
+          }
           if (frame.version !== 1) break;
           if (frame.id) {
             const waiter = pending.get(frame.id);
@@ -838,6 +853,7 @@ export function createOrdinaryHostWsAdapter(
           browser?.disconnect();
           browser = undefined;
           current = undefined;
+          deferred = undefined;
           socket = undefined;
           selected = live = shell = authority = undefined;
           staged.clear();
@@ -859,7 +875,7 @@ export function createOrdinaryHostWsAdapter(
     try {
       const capabilities = [
         "gui-read-v1",
-        "gui-write-v1", "sideCreateWatchV1",
+        "gui-write-v1", "sideCreateWatchV1", "deferredSendV1",
         "persistedHistoryV1",
         "sessionOpenAutoV1",
         "activationErrorV1",
@@ -955,6 +971,9 @@ export function createOrdinaryHostWsAdapter(
         submit && manage && !blocked && local?.includes("nativeDesktopV2") === true &&
         (!invalid || localDesktop) && permitted("manage.command") && permitted("manage.read");
       const writable = !blocked && submit && permitted("session.send") && permitted("command.read");
+      deferred = writable && canDefer(hello)
+        ? deferredCommands(hello.connectionId, rpc, () => !closed && socket === ws)
+        : undefined;
       const canSurfaceBootstrap =
         !blocked && (!invalid || localDesktop) && manage &&
         hello.negotiatedCapabilities.includes("gui-write-v1") &&
@@ -2253,6 +2272,7 @@ export function createOrdinaryHostWsAdapter(
         (method, params) => scoped(false, method, params, identity),
         (method, params) => scoped(true, method, params, identity),
       ),
+    deferred: () => closed ? undefined : deferred?.commands,
     authority: () => authority,
     async subscribeShell(listener) {
       shellListener = listener;
@@ -2428,7 +2448,7 @@ export function createOrdinaryHostWsAdapter(
       }
       return {
         snapshot,
-        writable: writable && (live !== undefined || permitted("project.activate")),
+        writable: writable && (live !== undefined || permitted("project.activate") || !!deferred),
         access: access ?? { kind: "live" },
         identity,
       };
