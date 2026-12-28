@@ -79,76 +79,64 @@ async fn submit(engine: &Arc<Engine>, params: &Value) -> Result<Value> {
         .await
 }
 
-fn update_local_provider(engine: &Arc<Engine>, update: impl FnOnce(&mut Provider)) {
-    let mut configured = engine.desktop.configured_models.read().unwrap().clone();
-    let provider = configured
-        .providers
-        .iter_mut()
-        .find(|provider| provider.id == "local")
+fn local_model(name: &str) -> ModelRef {
+    ModelRef {
+        provider_id: "local".into(),
+        model_id: name.into(),
+    }
+}
+
+async fn configured_thread(engine: &Arc<Engine>, name: &str, effort: Option<&str>) -> String {
+    let mut data = DesktopState::default();
+    data.configuration.model = Some(local_model(name));
+    data.configuration.parameters.reasoning_effort = effort.map(str::to_owned);
+    data.configuration.options.automatic_session_name = Some(false);
+    let (thread, _) = engine
+        .create_inner(engine.default_cwd(), None, None, vec![], None, Some(data))
+        .await
         .unwrap();
-    update(provider);
-    engine.install_configured_models(configured).unwrap();
+    thread.id
+}
+
+fn delta(thread: &str, key: &str) -> Value {
+    json!({"requestId":key,"threadId":thread,"expectedConfigRevision":1,
+        "intent":{"type":"message","input":[Input::text(key)]}})
 }
 
 #[tokio::test]
 async fn atomic_submit_clears_provider_reasoning_default_on_plain_model_switch() {
     let root = tempfile::tempdir().unwrap();
     let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
-    update_local_provider(&engine, |provider| {
-        provider.parameters.reasoning_effort = Some("high".into());
-    });
-
-    let mut params = message(&thread, "plain-switch", 1);
-    params["model"]["modelId"] = json!("plain");
-    params["parameters"] = Value::Null;
+    let mut catalog = engine.desktop.configured_models.read().unwrap().clone();
+    let local = catalog
+        .providers
+        .iter_mut()
+        .find(|p| p.id == "local")
+        .unwrap();
+    local.parameters.reasoning_effort = Some("high".into());
+    engine.install_configured_models(catalog).unwrap();
+    let mut params = delta(&thread, "plain-switch");
+    params["model"] = json!(local_model("plain"));
     let result = submit(&engine, &params).await.unwrap();
     assert_eq!(result["configRevision"], 2);
-    let configuration = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
-    assert_eq!(configuration.model.as_ref().unwrap().model_id, "plain");
-    assert_eq!(configuration.parameters.reasoning_effort, None);
+    let snapshot = engine.read(&thread, true).await.unwrap();
+    let config = desktop(&snapshot).configuration;
+    assert_eq!(config.model, Some(local_model("plain")));
+    assert_eq!(config.parameters.reasoning_effort, None);
+    let frozen = snapshot.turns[0].configuration.as_ref().unwrap();
+    assert_eq!(frozen.parameters.reasoning_effort, None);
     engine.shutdown().await;
 }
 
 #[tokio::test]
 async fn atomic_submit_clears_inherited_plain_reasoning_for_options_only_delta() {
     let root = tempfile::tempdir().unwrap();
-    let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
-    engine
-        .configure_thread(ConfigureThread {
-            request_id: Some("configure-plain".into()),
-            options: None,
-            thread_id: thread.clone(),
-            expected_revision: 1,
-            agent_profile: None,
-            model: Some(ModelRef {
-                provider_id: "local".into(),
-                model_id: "plain".into(),
-            }),
-            reset_model: false,
-            parameters: Some(ModelParameters {
-                reasoning_effort: Some("high".into()),
-                ..Default::default()
-            }),
-            selected_skills: None,
-        })
-        .await
-        .unwrap();
+    let (engine, _) = fixture(root.path(), "http://127.0.0.1:9/").await;
+    let thread = configured_thread(&engine, "plain", Some("high")).await;
     let before = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
-    assert_eq!(before.revision, 2);
-    assert_eq!(before.model.as_ref().unwrap().model_id, "plain");
     assert_eq!(before.parameters.reasoning_effort.as_deref(), Some("high"));
-
-    let mut options_only = message(&thread, "plain-options", 2);
-    options_only["model"] = Value::Null;
-    options_only["parameters"] = Value::Null;
-    let result = submit(&engine, &options_only).await.unwrap();
-    assert_eq!(result["configRevision"], 3);
-    let configuration = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
-    assert_eq!(configuration.parameters.reasoning_effort, None);
-
-    let mut explicit = message(&thread, "plain-explicit", 3);
-    explicit["model"] = Value::Null;
-    explicit["parameters"] = json!({"reasoningEffort": "high"});
+    let mut explicit = delta(&thread, "plain-explicit");
+    explicit["parameters"] = json!({"reasoningEffort":"high"});
     let error = submit(&engine, &explicit).await.unwrap_err();
     assert!(
         error
@@ -156,64 +144,65 @@ async fn atomic_submit_clears_inherited_plain_reasoning_for_options_only_delta()
             .contains("MODEL_REASONING_EFFORT_UNSUPPORTED")
     );
     assert_eq!(
-        desktop(&engine.read(&thread, true).await.unwrap())
-            .configuration
-            .revision,
-        3
+        desktop(&engine.read(&thread, true).await.unwrap()).configuration,
+        before
     );
+    let mut params = delta(&thread, "plain-options");
+    params["options"] = json!({"permissionPreset":"ask"});
+    submit(&engine, &params).await.unwrap();
+    let config = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
+    assert_eq!(
+        config.options.permission_preset,
+        Some(PermissionPreset::Ask)
+    );
+    assert_eq!(config.parameters.reasoning_effort, None);
     engine.shutdown().await;
 }
 
 #[tokio::test]
 async fn atomic_submit_refreshes_provider_before_merging_model_parameters() {
     let root = tempfile::tempdir().unwrap();
-    let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
-    update_local_provider(&engine, |provider| {
-        provider.protocol = "chatCompletions".into();
-        provider.parameters.reasoning_effort = Some("high".into());
-    });
+    let (engine, _) = fixture(root.path(), "http://127.0.0.1:9/").await;
+    let mut provider = engine.provider("local").unwrap();
     engine
-        .configure_thread(ConfigureThread {
-            request_id: Some("configure-chat".into()),
-            options: None,
-            thread_id: thread.clone(),
-            expected_revision: 1,
-            agent_profile: None,
-            model: Some(ModelRef {
-                provider_id: "local".into(),
-                model_id: "plain".into(),
-            }),
-            reset_model: false,
-            parameters: Some(ModelParameters {
-                reasoning_effort: Some("high".into()),
-                ..Default::default()
-            }),
-            selected_skills: None,
-        })
-        .await
+        .install_configured_models(ConfiguredModels::default())
         .unwrap();
+    provider.protocol = "chatCompletions".into();
+    provider.parameters.reasoning_effort = Some("high".into());
+    provider.parameters.max_output_tokens = Some(40);
+    let mut provider = engine.upsert_provider(provider, 0).await.unwrap();
+    // 旧快照尚未把供应商默认值写入会话参数，重新合并时只能采用当前目录。
+    let thread = configured_thread(&engine, "one", None).await;
+    let repair_thread = configured_thread(&engine, "one", Some("high")).await;
     let previous = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
-    assert_eq!(
-        previous.provider.as_ref().unwrap().protocol,
-        "chatCompletions"
-    );
-    assert_eq!(
-        previous.parameters.reasoning_effort.as_deref(),
-        Some("high")
-    );
-
-    update_local_provider(&engine, |provider| {
-        provider.protocol = "responses".into();
-        provider.parameters = ModelParameters::default();
-    });
-    let mut params = message(&thread, "provider-refresh", previous.revision);
-    params["model"] = Value::Null;
-    params["parameters"] = json!({"serviceTier": "default"});
-    let result = submit(&engine, &params).await.unwrap();
-    assert_eq!(result["configRevision"], previous.revision + 1);
+    assert_eq!(previous.provider.as_ref(), Some(&provider));
+    assert_eq!(previous.parameters, ModelParameters::default());
+    provider.protocol = "responses".into();
+    provider.parameters = ModelParameters::default();
+    let caps = provider.model_capabilities.get_mut("one").unwrap();
+    caps.reasoning_effort_options = Some(vec!["medium".into()]);
+    let live = engine.upsert_provider(provider, 1).await.unwrap();
+    let mut params = delta(&thread, "provider-refresh");
+    params["parameters"] = json!({"serviceTier":"fast"});
+    submit(&engine, &params).await.unwrap();
     let updated = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
-    assert_eq!(updated.provider.as_ref().unwrap().protocol, "responses");
-    assert_eq!(updated.parameters.reasoning_effort, None);
+    assert_eq!(updated.provider, Some(live));
+    assert_eq!(
+        updated.parameters,
+        ModelParameters {
+            service_tier: Some("fast".into()),
+            ..Default::default()
+        }
+    );
+    // 同一目录切换也可能使会话显式保存的旧档位失效，允许在提交时修正。
+    let mut repair = delta(&repair_thread, "repair-effort");
+    repair["parameters"] = json!({"reasoningEffort":"medium"});
+    submit(&engine, &repair).await.unwrap();
+    let repaired = desktop(&engine.read(&repair_thread, true).await.unwrap()).configuration;
+    assert_eq!(
+        repaired.parameters.reasoning_effort.as_deref(),
+        Some("medium")
+    );
     engine.shutdown().await;
 }
 

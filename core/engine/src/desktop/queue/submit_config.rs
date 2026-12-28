@@ -43,29 +43,24 @@ impl Engine {
             config.provider = resolved.provider;
             config.parameters = resolved.parameters;
             config.context_window = resolved.context_window;
-            self.validate_config_model(&config)?;
         } else {
-            // 先换成当前目录中的 provider，再按活跃 provider 合并参数。这样目录热切换后，
-            // 旧快照中的协议专属参数不会在补丁应用前触发错误。
-            {
+            // 先刷新默认值来源，等补丁修正旧参数后再校验。合并函数会自行获取配置读锁。
+            if let Some(model) = &config.model {
                 let _configuration = self.desktop.model_configuration.read().unwrap();
-                if let Some(model) = &config.model {
-                    let provider = self.provider(&model.provider_id).map_err(|error| match error {
-                        Error::NotFound => invalid(format!(
-                            "MODEL_NOT_CONFIGURED: provider '{}' is unavailable in this Core; select a configured API model or connect to a Core with this provider available",
-                            model.provider_id
-                        )),
-                        error => error,
-                    })?;
-                    config.provider = Some(provider);
-                }
-                self.update_model_parameters(&mut config, values);
+                let provider = self.provider(&model.provider_id).map_err(|error| match error {
+                    Error::NotFound => invalid(format!(
+                        "MODEL_NOT_CONFIGURED: provider '{}' is unavailable in this Core; select a configured API model or connect to a Core with this provider available",
+                        model.provider_id
+                    )),
+                    error => error,
+                })?;
+                config.provider = Some(provider);
             }
+            self.update_model_parameters(&mut config, values);
             self.pin_desktop_default(&mut config);
-            self.validate_config_model(&config)?;
         }
-        // 部分适配器会静默移除不支持的推理参数，提交时必须明确拒绝显式参数，
-        // 同时清掉 provider 或旧线程配置继承的参数。
+        self.validate_config_model(&config)?;
+        // 适配器会静默忽略不支持的推理参数，准入时只拒绝本次显式指定的档位。
         if self
             .configured_model(&config)?
             .capabilities()
