@@ -312,6 +312,62 @@ test.each(["EXPIRED", "TARGET_CHANGED", "FORBIDDEN"])(
   },
 );
 
+test("cold deferred cancelRequested keeps the row until a newer accepted event wins", async () => {
+  const { render, send, draftKey, input } = mount();
+  const api = coldHost();
+  const unwatch = vi.fn();
+  let publish: Parameters<NonNullable<ComposerProps["deferred"]>["commands"]["watch"]>[2];
+  const commands: NonNullable<ComposerProps["deferred"]>["commands"] = {
+    ...api.deferred.commands,
+    watch: (_id, _target, listener) => {
+      publish = listener;
+      return unwatch;
+    },
+    cancel: async (_project, commandId) => ({
+      commandId,
+      outcome: "cancelRequested",
+      receiptSequence: 3,
+    }),
+    read: async (_project, commandId) => ({
+      ...api.target,
+      commandId,
+      storedAtMs: 10,
+      receiptSequence: 2,
+      preparationPhase: "cancelled",
+    }),
+  };
+  composerDraftStorage.setItem(draftKey, "before");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: { ...api.deferred, commands },
+  });
+  await userEvent.click(send());
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.preparation?.cancel).toBeUndefined());
+  expect(readOutbox(draftKey)[0]?.status).toBe("active");
+  const commandId = api.send.mock.calls[0][1];
+  publish!({
+    ...api.target,
+    commandId,
+    storedAtMs: 10,
+    receiptSequence: 4,
+    preparationPhase: "accepted",
+    turnId: "accepted",
+    cancelRequested: true,
+  });
+  await vi.waitFor(() =>
+    expect(getPendingMessage(draftKey)).toMatchObject({
+      accepted: true,
+      commandId,
+      turnId: "accepted",
+    }),
+  );
+  expect(input().textContent).not.toContain("before");
+  expect(readOutbox(draftKey)).toEqual([]);
+  expect(unwatch).toHaveBeenCalledOnce();
+});
+
 test("cold deferred lost acknowledgement only reads the original command", async () => {
   const { render, send, draftKey, action } = mount();
   const api = coldHost();
