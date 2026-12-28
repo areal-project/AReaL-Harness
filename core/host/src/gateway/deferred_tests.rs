@@ -1116,3 +1116,52 @@ async fn deferred_connection_lost_after_fence_before_rpc_is_retryable() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_catalog_only_uses_observed_revision_for_plain_input_only() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let mut session = enabled(&f, "a");
+            let mut req = send(&f, "catalog only");
+            req["params"]
+                .as_object_mut()
+                .unwrap()
+                .remove("expectedConfigRevision");
+            session.request(&req).await.unwrap();
+            let call = submit(&mut f).await;
+            assert_eq!(call.request["params"]["expectedConfigRevision"], 2);
+            call.reply(json!({"turn":{"id":"cold"}}));
+            assert_eq!(phase(&f, &req, "accepted").await["turnId"], "cold");
+            assert!(persisted(&f)["input"].is_null());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_missing_base_rejects_each_config_override_and_scrubs_input() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for field in ["model", "parameters", "options"] {
+                let mut f = Fixture::new().await;
+                let mut session = enabled(&f, "a");
+                let mut req = send(&f, "private");
+                req["params"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("expectedConfigRevision");
+                req["params"][field] = configured_send(&f, "private")["params"][field].clone();
+                session.request(&req).await.unwrap();
+                f.call("areal/server/status").await.reply(ready());
+                f.call("areal/capabilities").await.reply(atomic_caps());
+                f.call("areal/thread/observe")
+                    .await
+                    .reply(Fixture::idle_thread(2));
+                let receipt = phase(&f, &req, "rejected").await;
+                assert_eq!(receipt["error"]["code"], "TARGET_CHANGED");
+                assert!(persisted(&f)["input"].is_null());
+                assert!(f.calls.try_recv().is_err());
+            }
+        })
+        .await;
+}
