@@ -794,7 +794,7 @@ async fn dispatch_inner(
             .await
             .map_err(atomic_mutation_error),
         "areal/turn/submit" => engine
-            .submit_turn(identity.into(), parse(params)?)
+            .submit_turn_with_config(identity.into(), parse(params)?)
             .await
             .map_err(atomic_mutation_error),
         "areal/queue/steer" => engine

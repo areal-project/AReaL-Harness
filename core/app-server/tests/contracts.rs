@@ -732,6 +732,7 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     let (caps, _) = call(&mut socket, 2, "areal/capabilities", json!({})).await;
     for feature in [
         "ordinaryTurnSubmit",
+        "atomicTurnSubmitConfig",
         "idleQueueSteer",
         "turnStartAdmissionGuard",
         "turnInterruptAdmissionGuard",
@@ -1108,6 +1109,86 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
         .unwrap()
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn atomic_submit_rpc_admits_once_and_recovers_the_queue_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open(dir.path(), Arc::new(TextModel), Limits::default()).unwrap();
+    let _deferred = engine.defer_goal_scheduler().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(areal_app_server::serve(
+        listener,
+        engine.clone(),
+        stop.clone(),
+    ));
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+        .await
+        .unwrap();
+    call(
+        &mut socket,
+        1,
+        "initialize",
+        json!({"clientInfo":{"name":"submit-contract","version":"1"}}),
+    )
+    .await;
+    socket
+        .send(Wire::Text(
+            json!({"method":"initialized"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    let provider = serde_json::from_value(json!({"id":"local","revision":0,"endpoint":"http://127.0.0.1:1/","protocol":"responses","models":["fixture"]})).unwrap();
+    engine.upsert_provider(provider, 0).await.unwrap();
+    let (created, _) = call(
+        &mut socket,
+        2,
+        "areal/thread/start",
+        json!({"requestId":"create"}),
+    )
+    .await;
+    let id = &created["result"]["thread"]["id"];
+    let (queued, _) = call(
+        &mut socket,
+        3,
+        "areal/turn/enqueue",
+        json!({"threadId":id,"requestId":"first","input":[{"type":"text","text":"first"}]}),
+    )
+    .await;
+    assert!(queued["result"]["queueItemId"].is_string(), "{queued}");
+    let mut params = json!({"threadId":id,"requestId":"second","expectedConfigRevision":0,
+        "intent":{"type":"message","input":[{"type":"text","text":"second"}]},
+        "model":{"providerId":"local","modelId":"fixture"},"parameters":{"reasoningEffort":"high"}});
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/areal-core-v1.json")).unwrap();
+    let request = jsonschema::validator_for(&schema["requests"]["areal/turn/submit"]).unwrap();
+    assert!(request.is_valid(&params));
+    let (stale, _) = call(&mut socket, 4, "areal/turn/submit", params.clone()).await;
+    assert_eq!(stale["error"]["code"], -32009, "{stale}");
+    assert_eq!(stale["error"]["data"]["outcome"]["kind"], "rejected");
+    params["expectedConfigRevision"] = json!(1);
+    let (accepted, _) = call(&mut socket, 5, "areal/turn/submit", params.clone()).await;
+    let result = &accepted["result"];
+    assert_eq!(result["configRevision"], 2, "{accepted}");
+    assert!(result["queueItemId"].is_string() && result.get("turnId").is_none());
+    assert_ne!(result["queueItemId"], queued["result"]["queueItemId"]);
+    let (retry, _) = call(&mut socket, 6, "areal/turn/submit", params.clone()).await;
+    assert_eq!(retry["result"], *result);
+    let (read,_) = call(&mut socket,7,"areal/request/read",json!({"threadId":id,"requestId":"second","expectedSubmission":{"method":"areal/turn/submit","params":params,"strict":true}})).await;
+    assert_eq!(
+        read["result"]["matchedReceipt"]["result"], *result,
+        "{read}"
+    );
+    let queue = engine.queue(id.as_str().unwrap()).await.unwrap();
+    assert_eq!(queue.items.len(), 2);
+    assert_eq!(queue.items[0].configuration.revision, 1);
+    assert_eq!(queue.items[1].configuration.revision, 2);
+    socket.close(None).await.unwrap();
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    engine.shutdown().await;
 }
 
 #[test]
