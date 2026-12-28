@@ -195,7 +195,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
   };
 }
 
-function coldHost() {
+function coldHost(readPhase: "stored" | "accepted" = "stored") {
   const target = { executionProjectId: "checkout", threadId: "thread" };
   const stored = (commandId: string) => ({
     ...target,
@@ -210,12 +210,16 @@ function coldHost() {
     receiptSequence: 2,
     outcome: "cancelled" as const,
   }));
-  const read = vi.fn(async (_project: string, id: string) => ({
-    ...stored(id),
-    preparationPhase: "accepted" as const,
-    receiptSequence: 2,
-    queueItemId: "q",
-  }));
+  // 查询本身不推进命令状态，只有验证入队的用例才在查询时返回已受理。
+  const read = vi.fn(async (_project: string, id: string) => {
+    if (readPhase === "stored") return stored(id);
+    return {
+      ...stored(id),
+      preparationPhase: "accepted" as const,
+      receiptSequence: 2,
+      queueItemId: "q",
+    };
+  });
   const deferred = {
     projectId: "logical",
     executionProjectId: target.executionProjectId,
@@ -276,6 +280,8 @@ test("cold deferred selectors survive refresh and cancellation restores only the
     parameters: { reasoningEffort: "low" },
     options: { permissionPreset: "ask" },
   });
+  await vi.waitFor(() => expect(api.read).toHaveBeenCalledWith(project, id, api.target));
+  expect(readOutbox(draftKey)[0]?.status).toBe("active");
   await userEvent.click(page.getByRole("button", { name: "取消发送" }));
   expect(api.cancel).toHaveBeenCalledWith(project, id, api.target);
   await vi.waitFor(() => expect(input().textContent).toContain("世界"));
@@ -285,7 +291,7 @@ test("cold deferred selectors survive refresh and cancellation restores only the
 
 test("cold deferred read settles A while B is being edited", async () => {
   const { render, input, send, draftKey } = mount();
-  const api = coldHost();
+  const api = coldHost("accepted");
   const options = { configured: true, persisted: true, deferred: api.deferred };
   composerDraftStorage.setItem(draftKey, "first");
   render("a", "completed", [], false, options);
@@ -370,6 +376,7 @@ test("cold deferred cancelRequested keeps the row until a newer accepted event w
   const { render, send, draftKey, input } = mount();
   const api = coldHost();
   const unwatch = vi.fn();
+  let cancelRequested = false;
   let publish: Parameters<NonNullable<ComposerProps["deferred"]>["commands"]["watch"]>[2];
   const commands: NonNullable<ComposerProps["deferred"]>["commands"] = {
     ...api.deferred.commands,
@@ -377,18 +384,20 @@ test("cold deferred cancelRequested keeps the row until a newer accepted event w
       publish = listener;
       return unwatch;
     },
-    cancel: async (_project, commandId) => ({
-      commandId,
-      outcome: "cancelRequested",
-      receiptSequence: 3,
-    }),
-    read: async (_project, commandId) => ({
-      ...api.target,
-      commandId,
-      storedAtMs: 10,
-      receiptSequence: 2,
-      preparationPhase: "cancelled",
-    }),
+    cancel: async (_project, commandId) => {
+      cancelRequested = true;
+      return { commandId, outcome: "cancelRequested", receiptSequence: 3 };
+    },
+    read: async (project, commandId) => {
+      if (!cancelRequested) return api.read(project, commandId);
+      return {
+        ...api.target,
+        commandId,
+        storedAtMs: 10,
+        receiptSequence: 2,
+        preparationPhase: "cancelled",
+      };
+    },
   };
   composerDraftStorage.setItem(draftKey, "before");
   render("a", "completed", [], false, {
@@ -425,7 +434,7 @@ test("cold deferred cancelRequested keeps the row until a newer accepted event w
 
 test("cold deferred lost acknowledgement only reads the original command", async () => {
   const { render, send, draftKey, action } = mount();
-  const api = coldHost();
+  const api = coldHost("accepted");
   api.send.mockRejectedValueOnce(new Error("disconnected"));
   composerDraftStorage.setItem(draftKey, "lost");
   render("a", "completed", [], false, {
@@ -616,7 +625,7 @@ test.each([
   "cold deferred notFound uncertainty %s on original connection %s never resubmits",
   async (submissionUnknown, originalConnection) => {
     const { render, draftKey, send, input, host } = mount();
-    const api = coldHost();
+    const api = coldHost("accepted");
     api.send.mockRejectedValueOnce(
       Object.assign(new Error("lost"), { clientCode: "DISCONNECTED" }),
     );
@@ -656,7 +665,7 @@ test.each([
 
 test("cold deferred cancel queues an immediate read behind a stale in-flight reply", async () => {
   const { render, draftKey, send } = mount();
-  const api = coldHost();
+  const api = coldHost("accepted");
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
