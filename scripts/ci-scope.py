@@ -16,6 +16,7 @@ spec = importlib.util.spec_from_file_location(
 )
 journey_registry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journey_registry)
+_ORACLE_MOD = None
 CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
 GUI_WORKSPACE_PREFIXES = (
     "clients/gui/",
@@ -540,6 +541,22 @@ def gate_delta_paths(paths):
         for path in map(_normalize_posix_path, paths)
         if path.endswith(".rs") or path in (BUNDLE_BUDGET, READING_P0, REFERENCES_BASELINE)
     ]
+
+
+def oracle_escalation_paths(root, paths, base=None):
+    global _ORACLE_MOD
+    path = ROOT / "scripts/check-oracle-escalation.py"
+    if not path.is_file():
+        return []
+    if _ORACLE_MOD is None:
+        ms = importlib.util.spec_from_file_location("oracle_escalation", path)
+        _ORACLE_MOD = importlib.util.module_from_spec(ms)
+        ms.loader.exec_module(_ORACLE_MOD)
+    norm = [_normalize_posix_path(p) for p in paths]
+    opts = {"base": base, "allow_missing": True, "fallback_to_base": True}
+    oracles = _ORACLE_MOD.load_effective_oracles(root, **opts)
+    hits = {m["path"] for m in _ORACLE_MOD.evaluate_paths(norm, oracles)["matched"]}
+    return sorted(hits | ({_ORACLE_MOD.MANIFEST_REL} & set(norm)))
 
 
 def select_journeys(paths, registry=None):
@@ -1491,14 +1508,22 @@ def build_plan(
         add("docs", ["python3", "scripts/check-docs.py"], "early", phase="commit")
         add("fault-isolation", ["python3", "scripts/check-fault-isolation-gates.py"], "early")
         add("nsh-version", ["python3", "scripts/check-nsh-version.py"], "early", phase="commit")
+    has_oracle = bool(oracle_escalation_paths(root, selection, base=comparison_base))
     if gate_delta_paths(selection):
+        gate_cmd = ["python3", "scripts/check-gate-delta.py", "--base", comparison_base or ""]
         add(
             "gate-delta",
-            ["python3", "scripts/check-gate-delta.py", "--base", comparison_base or ""],
+            [*gate_cmd, *(["--no-oracle"] if has_oracle else [])],
             "early",
             phase="commit",
             requires_comparison_base=True,
         )
+    if has_oracle:
+        cmd = [
+            *"python3 scripts/check-oracle-escalation.py --validate-manifest --base".split(),
+            comparison_base or "",
+        ]
+        add("oracle-escalation", cmd, "early", phase="commit", requires_comparison_base=True)
     if affected["audit"]:
         add(
             "dependency-audit",

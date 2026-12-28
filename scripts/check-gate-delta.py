@@ -13,6 +13,7 @@ import sys
 SCRIPTS = Path(__file__).resolve().parent
 scope = runpy.run_path(str(SCRIPTS / "ci-scope.py"))
 advance = runpy.run_path(str(SCRIPTS / "check-fault-isolation-gates.py"))["_advance_rust_non_code"]
+oracle = runpy.run_path(str(SCRIPTS / "check-oracle-escalation.py"))
 BUDGET = scope["BUNDLE_BUDGET"]
 P0 = scope["READING_P0"]
 REFERENCES_BASELINE = scope["REFERENCES_BASELINE"]
@@ -177,6 +178,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--files", nargs="+")
+    parser.add_argument("--no-oracle", action="store_true")
     args = parser.parse_args()
     root = Path.cwd()
     git = scope["git"]
@@ -190,13 +192,22 @@ def main():
         )
         if base == git(root, "rev-parse", "HEAD").decode().strip():
             raise ValueError("comparison base equals HEAD")
-        paths = scope["gate_delta_paths"](args.files or scope["changed_paths"](root, base))
+        changed = args.files or scope["changed_paths"](root, base)
+        paths = scope["gate_delta_paths"](changed)
         errors = list(check(root, base, paths))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"gate-delta: cannot compare base: {exc}", file=sys.stderr)
         return 2
     for error in errors:
         print(error, file=sys.stderr)
+    if not args.no_oracle:
+        try:
+            oracles = oracle["load_effective_oracles"](root, base=base, allow_missing=True)
+            oracle_report = oracle["evaluate_paths"](changed, oracles) if oracles else None
+            if oracle_report and oracle_report["oracle_escalation"]:
+                oracle["emit_notice"](oracle_report)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"gate-delta: warning: oracle escalation skipped: {exc}", file=sys.stderr)
     return int(bool(errors))
 
 

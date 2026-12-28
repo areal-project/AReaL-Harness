@@ -556,6 +556,7 @@ def select_checks(plan, phase, failures):
         "architecture-boundary",
         "journey-registry",
         "gate-delta",
+        "oracle-escalation",
         "gui-check",
         "rust-lint",
     }

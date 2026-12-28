@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "oracles": [
+    {"pattern": "schemas/*contract-vectors*.json", "reason": "Cross-layer protocol and client state contract test vectors"},
+    {"pattern": "schemas/architecture-manifest.json", "reason": "Machine-enforced module ownership and dependency boundaries"},
+    {"pattern": "schemas/protected-oracles.json", "reason": "Protected verification and contract oracle manifest"},
+    {"pattern": "scripts/check-architecture.py", "reason": "Architecture boundary enforcement gate"},
+    {"pattern": "scripts/check-fault-isolation-gates.py", "reason": "Fault isolation static gate verifier"},
+    {"pattern": "scripts/check-gate-delta.py", "reason": "Regression ratchet for test ignores, bundle budgets, and allowlists"},
+    {"pattern": "scripts/check-oracle-escalation.py", "reason": "Soft oracle escalation detector and manifest validator"},
+    {"pattern": "clients/gui/scripts/host-protocol-conformance.test.mjs", "reason": "Host protocol wire conformance oracle tests"},
+    {"pattern": "core/engine/tests/fault_isolation.rs", "reason": "Core engine fault isolation contract tests"}
+  ]
+}
