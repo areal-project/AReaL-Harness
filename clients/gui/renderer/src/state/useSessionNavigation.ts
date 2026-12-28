@@ -828,7 +828,7 @@ export function useSessionNavigation(
   ) => {
     explicitSelection.current = true;
     const epoch = ++selectionEpoch.current;
-    services.reads?.cancelSessionRecovery?.();
+    services.reads?.cancelSessionRecovery?.({ projectId: pid, threadId: id });
     beginSessionLoad(id);
     if (id) void preloadMessageResponse();
     const logicalBefore = snapshotRef.current.projects.find((item) => item.id === pid);

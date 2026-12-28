@@ -575,10 +575,10 @@ export class HostClient {
     )
       throw new Error("Invalid shell baseline");
     const shell: ShellRead = { ...value, snapshot: readShell(value.snapshot) };
-    this.#acceptShell(shell);
+    this.#acceptShell(shell, true);
     return shell;
   }
-  #acceptShell(value: ShellRead) {
+  #acceptShell(value: ShellRead, fullSnapshot = false) {
     const find = (shell: ShellRead | undefined, id: string | undefined) =>
       shell?.snapshot.projects.find((project) => project.projectId === id);
     const selected = (shell?: ShellRead) => find(shell, this.#target?.projectId);
@@ -629,7 +629,7 @@ export class HostClient {
         before?.serviceGeneration === after?.serviceGeneration &&
         before?.state === after?.state
       ) {
-        this.#sessionRetry.resume?.();
+        if (fullSnapshot || before !== after) this.#sessionRetry.resume?.();
         return;
       }
       // 即使 auto 请求不限定服务代次，旧代重试也不能接管新代选择。
@@ -1067,9 +1067,14 @@ export class HostClient {
   recoveringSession(error: unknown) {
     return !!this.#sessionRetry && this.#sessionRetry.error === error;
   }
-  cancelSessionRecovery() {
-    if (this.#sessionRetry || (this.#opening && this.#reads.session.state !== "fresh"))
-      void this.selectSession(null);
+  shouldCancelSessionRecovery(next?: SessionTarget) {
+    if (
+      next &&
+      next.projectId === this.#target?.projectId &&
+      next.threadId === this.#target.threadId
+    )
+      return false;
+    return !!this.#sessionRetry || (!!this.#opening && this.#reads.session.state !== "fresh");
   }
   async selectSession(
     target: (SessionTarget & { reconnect?: boolean; holdPrevious?: boolean }) | null,
@@ -1482,9 +1487,9 @@ export class HostClient {
         )
       ) {
         // 选择序号在切换会话、换连接及每次新读取时递增。恢复只重订阅，绝不重放调用方。
-        const retry: SessionRetry = { error };
-        this.#sessionRetry = retry;
         if (attempt < 3) {
+          const retry: SessionRetry = { error };
+          this.#sessionRetry = retry;
           retry.resume = () => {
             if (selection !== this.#selection || transport !== this.#transport || !retry.resume)
               return;

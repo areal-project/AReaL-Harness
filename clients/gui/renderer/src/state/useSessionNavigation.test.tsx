@@ -604,6 +604,7 @@ it("leaves a recovering read failure with the observation and cancels it on exit
   expect(f.command).not.toHaveBeenCalled();
   f.navigation.selectDraft(owner.projectId);
   f.navigation.dispose();
+  expect(cancel).toHaveBeenCalledWith({ projectId: owner.projectId, threadId: owner.threadId });
   expect(cancel).toHaveBeenCalledTimes(3);
 });
 

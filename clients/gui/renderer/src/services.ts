@@ -183,7 +183,7 @@ export type { NotificationTarget, QuitProgress } from "./desktop-services.js";
 export interface PlatformReadServices {
   status(): import("@areal/client").HostReadState;
   canPrewarm?(): boolean;
-  cancelSessionRecovery?(): void;
+  cancelSessionRecovery?(next?: { projectId: string; threadId: string }): void;
   recoveringSession?(error: unknown): boolean;
   /** 目标本地会话是否已命中同步展示缓存（内存或已预热的持久缓存镜像）。 */
   hasCachedSession?(target: { projectId: string; threadId: string }): boolean;

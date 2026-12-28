@@ -541,11 +541,18 @@ describe("bounded read recovery", () => {
             ...connection,
             writeMethods: ["session.send", "session.configure"],
             sessionOpenAuto: true,
+            persistedHistory: true,
           },
           transport: {
             ...base.transport,
             write,
             async request(method, params, context) {
+              if (method === "session.openPersisted")
+                return {
+                  ...identity,
+                  snapshot: observation,
+                  access: { kind: "persisted", readOnly: true, snapshotId: "saved" },
+                };
               if (method === "session.open") await open();
               return base.transport.request(method, params, context);
             },
@@ -651,6 +658,77 @@ describe("bounded read recovery", () => {
       navigation: { upsert: [], remove: [] },
     },
   });
+  it("upgrades persisted history on a later refresh after exhausting live retries", async () => {
+    const { reads, current, open, wire } = await setup();
+    const stopped = shellUpdate("core-gen");
+    wire.send({
+      ...stopped,
+      delta: {
+        ...stopped.delta,
+        projects: { upsert: [{ ...project, state: "stopped" }], remove: [] },
+      },
+    });
+    await reads.selectSession({ ...target, persisted: true });
+    expect((await current()).state.threads.thread).toMatchObject({ persistedHistory: true });
+    open.mockRejectedValue(busy);
+    await reads.refreshProjects!();
+    await vi.advanceTimersByTimeAsync(1750);
+    expect(open).toHaveBeenCalledTimes(4);
+    open.mockResolvedValue(undefined);
+    await reads.refreshProjects!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(5);
+    expect((await current()).conversationReads.thread.state).toBe("fresh");
+  });
+
+  it("reports exhaustion to a selection joining the final retry", async () => {
+    const { reads, open, invalidate } = await setup();
+    await reads.selectSession(target);
+    await invalidate();
+    let reject!: (error: unknown) => void;
+    open
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, fail) => {
+            reject = fail;
+          }),
+      );
+    await vi.advanceTimersByTimeAsync(1750);
+    const joined = reads.selectSession(target);
+    expect(open).toHaveBeenCalledTimes(5);
+    const last = { ...busy };
+    reject(last);
+    await expect(joined).rejects.toBe(last);
+    expect(reads.recoveringSession?.(last)).toBe(false);
+  });
+
+  it("preserves backoff across unrelated navigation updates", async () => {
+    const { reads, open, invalidate, wire } = await setup();
+    await reads.selectSession(target);
+    await invalidate();
+    wire.send({
+      ...shellUpdate("core-gen"),
+      delta: {
+        projects: { upsert: [], remove: [] },
+        navigation: { upsert: [{ ...navigation, sidebarRevision: 2 }], remove: [] },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(249);
+    expect(open).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(open).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the stale preview when reselecting the same aliased thread", async () => {
+    const { reads, current, invalidate } = await setup();
+    await reads.selectSession(target);
+    await invalidate();
+    reads.cancelSessionRecovery?.(target);
+    expect((await current()).conversationReads.thread?.state).toBe("stale");
+  });
+
   it("handles a shell update while publishing the failure", async () => {
     const { reads, current, open, wire } = await setup();
     await reads.selectSession(target);

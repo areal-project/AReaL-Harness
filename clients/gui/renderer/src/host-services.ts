@@ -681,7 +681,10 @@ export function createHostReadServices(
   let opening: { projectId: string; threadId: string; promise: Promise<void> } | undefined;
   const reads: PlatformReadServices = {
     status: client.serviceStatus,
-    cancelSessionRecovery: () => client.cancelSessionRecovery(),
+    cancelSessionRecovery(next) {
+      const target = next && watchedTargetFor(next, ids, threadTargets);
+      if (client.shouldCancelSessionRecovery(target)) void reads.selectSession(null);
+    },
     recoveringSession: (error) => client.recoveringSession(error),
     canPrewarm: () => {
       const connection = client.snapshot();
