@@ -1,3 +1,4 @@
+import type { AppUpdates } from "../../shared/appUpdates";
 import { tr, uiLocale } from "../../shared/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -123,6 +124,7 @@ export type NativeSettingsViewProps = {
   readOnly?: boolean;
   storage?: SettingsStorage;
   native?: SettingsContext["native"];
+  appUpdates?: AppUpdates;
   networkPolicy?: Record<string, unknown>;
   power?: Record<string, unknown>;
   onAppearanceChange: (pref: ScopedAppearancePreference) => void;
@@ -245,6 +247,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
     onTrySkillInDraft: props.onTrySkillInDraft,
     storage: props.storage,
     native: props.native,
+    appUpdates: props.appUpdates,
     networkPolicy: () => props.networkPolicy,
     power: () => props.power,
     onNavigate: selectPage,
@@ -625,6 +628,7 @@ export function NativeSettingsWindow(props: NativeSettingsWindowProps) {
         readOnly={props.readOnly}
         storage={props.storage}
         native={props.native}
+        appUpdates={props.appUpdates}
         networkPolicy={props.networkPolicy}
         power={props.power}
         onAppearanceChange={props.onAppearanceChange}

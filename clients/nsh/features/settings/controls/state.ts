@@ -31,7 +31,7 @@ export type SettingsContext = {
       | "registerShortcut"
       | "loginItem"
       | "notificationStatus",
-      (request: Fields) => Promise<Fields>
+      (request: Fields, owner: Pick<SettingsContext, "host" | "target">) => Promise<Fields>
     >
   >;
 };
@@ -404,9 +404,15 @@ export function page(ctx: SettingsContext, name: string, initial: Fields = {}, d
   function native(action: keyof NonNullable<SettingsContext["native"]>, params: Fields = {}) {
     const invoke = ctx.native?.[action];
     requireValue(invoke, "Native capability unavailable");
+    const owner = { host, target: t };
+    // 本机能力读取与即时反馈没有 Host 写回执，失败不能把整个资料库锁在未知态。
+    if (action !== "relaunch" && action !== "screenAccess" && action !== "accessibility") {
+      if (state.loading.has(action)) return Promise.resolve(false);
+      return read(action, () => invoke(params, owner), raw => ({ [action]: object(raw) }));
+    }
     return write(
       action,
-      (id) => invoke({ ...params, requestId: id }),
+      (id) => invoke({ ...params, requestId: id }, owner),
       (raw) => ({ [action]: object(raw) }),
     );
   }

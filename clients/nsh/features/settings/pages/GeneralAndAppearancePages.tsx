@@ -1,3 +1,4 @@
+import type { AppUpdates } from "../../../shared/appUpdates";
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import {
@@ -66,6 +67,7 @@ export type SharedSettingsPageContext = {
   onTrySkillInDraft?: (binding: SkillDraftBinding) => void;
   storage?: SettingsStorage;
   native?: SettingsContext["native"];
+  appUpdates?: AppUpdates;
   networkPolicy?: () => Record<string, unknown> | undefined;
   power?: () => Record<string, unknown> | undefined;
   onNavigate?: (page: SettingsPageId) => void;
@@ -113,6 +115,47 @@ const FILE_OPEN_TARGETS = [
   { value: "cursor", en: "Cursor", zh: "Cursor" },
 ] as const;
 
+function AppUpdateRow(props: { updates: AppUpdates; beta: boolean; locked: boolean }) {
+  const updates = props.updates;
+  const phase = () => {
+    const current = updates.state();
+    if (!updates.enabled(props.beta)) return "unavailable";
+    if (current.beta !== undefined && props.beta !== current.beta) return "idle";
+    return current.phase;
+  };
+  const description = () => {
+    const version = updates.state().version;
+    switch (phase()) {
+      case "unavailable": return tr("This build has no signed update feed for this channel.");
+      case "checking": return tr("Checking…");
+      case "current": return tr("The app is up to date.");
+      case "available": return tr("Version {0} is available.", version);
+      case "manual": return tr("Version {0} requires manual installation.", version);
+      case "checkFailed": return tr("Could not check for updates. Try again.");
+      case "downloading": return tr("Downloading version {0}…", version);
+      case "blocked": return tr("Installation blocked. Check the app signature and close other processes using the app.");
+      case "restarting": return tr("Restarting the app…");
+      case "installFailed": return tr("Could not download or install the update. Check again.");
+      case "idle": return props.beta ? tr("Beta channel") : tr("Stable channel");
+    }
+  };
+  return (
+    <SettingsRow testID="settings.general.appUpdate" divider title={tr("App updates")}
+      description={description()}
+      control={
+        <Button size="xs" variant="outline"
+          testID={phase() === "available" ? "settings.general.appUpdate.install" : "settings.general.appUpdate.check"}
+          disabled={props.locked || updates.busy() || !updates.enabled(props.beta)}
+          onPress={() => {
+            if (phase() === "available") void updates.install(props.beta);
+            else void updates.check(props.beta);
+          }}>
+          {phase() === "available" ? tr("Install and restart") : tr("Check for updates")}
+        </Button>
+      } />
+  );
+}
+
 export function GeneralPage(props: {
   ctx: SharedSettingsPageContext;
   librarySettings: () => Record<string, unknown>;
@@ -130,6 +173,9 @@ export function GeneralPage(props: {
         props.ctx.networkPolicy?.() ?? { state: "ready" },
         props.ctx.power?.() ?? {},
       );
+      const native = ctrl.snapshot().native;
+      if (native.includes("loginItem")) void ctrl.loginItem();
+      if (native.includes("notificationStatus")) void ctrl.notificationStatus();
       if (canRemote) {
         if (ctrl.snapshot().localAvailable) {
           void ctrl.status();
@@ -233,7 +279,7 @@ export function GeneralPage(props: {
       if (ok) {
         props.onSavedLibrary(key, value);
         savedNotice.set(props.ctx.copy().saved);
-        void props.ctx.onRefreshShell?.().catch(() => {});
+        void props.ctx.onRefreshShell?.().catch(shortcutError);
       }
     } catch (error) {
       if (!disposed) {
@@ -318,6 +364,8 @@ export function GeneralPage(props: {
     !props.ctx.caps().canWriteLibrary || opLocked() || !transportAvailable();
 
   const hasNative = (cap: string) => snapshot().native.includes(cap);
+  const notification = () =>
+    (snapshot().values.notificationStatus as { permission?: string } | undefined)?.permission;
   const networkPolicy = () =>
     (snapshot().values.networkPolicy as { state?: string; detail?: string } | undefined) ??
     props.ctx.networkPolicy?.();
@@ -350,7 +398,7 @@ export function GeneralPage(props: {
     savedNotice.set("");
     try {
       const ok = await fn();
-      if (!disposed && ok) savedNotice.set(props.ctx.copy().saved);
+      if (!disposed && !ok) errorText.set(statusText(Object.values(snapshot().errors).at(-1) ?? "UNAVAILABLE"));
     } catch (error) {
       if (!disposed) errorText.set(error instanceof Error ? error.message : String(error));
     }
@@ -451,7 +499,17 @@ export function GeneralPage(props: {
 
       <SettingsGroup title={props.ctx.copy().general.networkGroup}>
         {() =>
-          networkDegraded() ? (
+          hasNative("retryNetworkPolicy") ? (
+            <SettingsRow testID="settings.general.proxyCheck" title={tr("Proxy configuration")}
+              description={snapshot().errors.retryNetworkPolicy ? statusText(snapshot().errors.retryNetworkPolicy)
+                : snapshot().values.retryNetworkPolicy ? tr("Configuration and CA checks passed.")
+                : networkDegraded() ? String(networkPolicy()?.detail ?? props.ctx.copy().general.networkDegradedTitle) : undefined}
+              control={<Button testID="settings.general.retryNetwork" variant="outline" size="xs"
+                disabled={opLocked() || snapshot().loading.includes("retryNetworkPolicy") || !transportAvailable()}
+                onPress={() => void triggerNative(() => controller().retryNetworkPolicy())}>
+                {tr("Check proxy settings")}
+              </Button>} />
+          ) : networkDegraded() ? (
             <View style={{ paddingTop: tokens.spacing.md }}>
               <SettingsNotice
                 testID="settings.general.networkDegraded"
@@ -957,15 +1015,21 @@ export function GeneralPage(props: {
           testID="settings.general.notificationStatus"
           divider
           title={props.ctx.copy().general.systemNotificationStatus}
+          description={snapshot().errors.notificationStatus ? statusText(snapshot().errors.notificationStatus)
+            : notification() === "granted" ? tr("Granted")
+            : notification() === "denied" ? tr("Denied")
+            : notification() === "default" ? tr("Not requested") : undefined}
           control={
             hasNative("notificationStatus") ? (
               <Button
                 testID="settings.general.notificationStatus.check"
                 variant="outline"
                 size="xs"
-                onPress={() => void triggerNative(() => controller().notificationStatus())}
+                disabled={opLocked() || snapshot().loading.includes("notificationStatus")}
+                onPress={() => void triggerNative(() => controller().notificationStatus(true))}
               >
-                {props.ctx.copy().refresh}
+                {notification() === "denied" ? tr("Open System Settings")
+                  : notification() === "default" ? tr("Allow notifications") : props.ctx.copy().refresh}
               </Button>
             ) : (
               <NativeCapabilityBadge
@@ -993,7 +1057,7 @@ export function GeneralPage(props: {
                     (snapshot().values.loginItem as { enabled?: boolean } | undefined)?.enabled,
                   )
                 }
-                disabled={opLocked()}
+                disabled={opLocked() || snapshot().loading.includes("loginItem") || !snapshot().values.loginItem}
                 accessibilityLabel={props.ctx.copy().general.loginItemTitle}
                 onChange={(e) => void triggerNative(() => controller().loginItem(e.checked))}
               />
@@ -1017,12 +1081,15 @@ export function GeneralPage(props: {
               testID="settings.general.betaUpdates.switch"
               size="sm"
               checked={setting("betaUpdates") === true}
-              disabled={generalDisabled()}
+              disabled={generalDisabled() || !!props.ctx.appUpdates?.busy()}
               accessibilityLabel={props.ctx.copy().general.betaUpdatesTitle}
               onChange={(e) => void saveGeneralKey("betaUpdates", e.checked)}
             />
           }
         />
+        {props.ctx.appUpdates ? (
+          <AppUpdateRow updates={props.ctx.appUpdates} beta={setting("betaUpdates") === true} locked={opLocked()} />
+        ) : null}
         <SettingsRow
           testID="settings.general.hostUpdates"
           divider

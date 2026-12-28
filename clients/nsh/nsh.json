@@ -35,6 +35,7 @@
   },
   "capabilities": {
     "application": true,
+    "audio": true,
     "clipboard": true,
     "notifications": true,
     "openUrl": {

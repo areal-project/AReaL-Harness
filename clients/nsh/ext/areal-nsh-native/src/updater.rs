@@ -71,6 +71,14 @@ fn find_holders(bundle: &Path, self_pid: u32, entries: &[(u32, PathBuf)]) -> Vec
         .collect()
 }
 
+pub(crate) fn installed_bundle(exe: &Path) -> Option<&Path> {
+    if !exe.is_absolute() || !exe.ends_with("Contents/MacOS/AReaLHarnessNSH") {
+        return None;
+    }
+    let bundle = exe.ancestors().nth(3)?;
+    (bundle.extension()? == "app").then_some(bundle)
+}
+
 pub(crate) fn check_bundle_holders(bundle_path: &str) -> Result<String, String> {
     let raw = Path::new(bundle_path);
     if bundle_path.is_empty() || !raw.is_absolute() {
@@ -123,6 +131,23 @@ pub(crate) fn verify_bundle_codesign(bundle_path: &str) -> Result<String, String
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn installed_bundle_excludes_development_helpers() {
+        assert_eq!(
+            installed_bundle(Path::new(
+                "/Applications/Example.app/Contents/MacOS/AReaLHarnessNSH"
+            )),
+            Some(Path::new("/Applications/Example.app"))
+        );
+        for path in [
+            "/tmp/nsh-app-test",
+            "/tmp/Example.app/Contents/MacOS/nsh-app-test",
+            "/tmp/stage/Contents/MacOS/AReaLHarnessNSH",
+        ] {
+            assert_eq!(installed_bundle(Path::new(path)), None);
+        }
+    }
 
     #[test]
     fn bundle_holder_detects_active_holder_and_ignores_self_and_sibling_prefix() {

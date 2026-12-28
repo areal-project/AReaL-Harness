@@ -17,6 +17,9 @@ import {
   type UpdateProgress,
 } from "nsh/updater";
 import { SessionBridge } from "areal-nsh-native";
+import { appInfo, signal } from "nsh";
+import manifest from "../nsh.json";
+import type { UpdateState } from "../shared/appUpdates";
 
 export type BundleHolder = {
   pid: number;
@@ -384,6 +387,23 @@ export const defaultNativeBundleSecurity: NativeBundleSecurityBridge = {
   },
 };
 
+type Installation = { bundlePath: string | null; stable: boolean; beta: boolean };
+
+function installation(): Installation {
+  const disabled = { bundlePath: null, stable: false, beta: false };
+  if (appInfo().development) return disabled;
+  // 未配置更新源时 NSH 也会返回 null，不能误报为已是最新版。
+  const feed = (manifest as { updater?: {
+    publicKey?: string; github?: string; url?: string; channels?: { beta?: string };
+  } }).updater;
+  if (!feed?.publicKey) return disabled;
+  return {
+    bundlePath: SessionBridge.installedBundlePath(),
+    stable: Boolean(feed.github || feed.url),
+    beta: Boolean(feed.channels?.beta),
+  };
+}
+
 export function createStandaloneUpdater(deps?: {
   runtime?: NshUpdaterRuntime;
   security?: NativeBundleSecurityBridge;
@@ -392,6 +412,54 @@ export function createStandaloneUpdater(deps?: {
   const security = deps?.security ?? defaultNativeBundleSecurity;
 
   return {
+    settings(config?: Installation) {
+      const state = signal<UpdateState>({ phase: "idle" });
+      let disposed = false;
+      let target: Installation;
+      try {
+        target = config ?? installation();
+      } catch {
+        target = { bundlePath: null, stable: false, beta: false };
+        state.set({ phase: "checkFailed" });
+      }
+      const enabled = (beta: boolean) => Boolean(target.bundlePath && (beta ? target.beta : target.stable));
+      const busy = () => ["checking", "downloading", "restarting"].includes(state().phase);
+      const publish = (value: UpdateState) => { if (!disposed) state.set(value); };
+      const check = async (beta: boolean) => {
+        if (disposed || busy()) return;
+        if (!enabled(beta)) return publish({ phase: "unavailable", beta });
+        publish({ phase: "checking", beta });
+        try {
+          const update = await this.checkAppUpdate(beta ? { channel: "beta" } : null);
+          if (!update) return publish({ phase: "current", beta });
+          publish({ phase: update.canInstall ? "available" : "manual", beta, version: update.version });
+        } catch {
+          publish({ phase: "checkFailed", beta });
+        }
+      };
+      const install = async (beta: boolean) => {
+        const { phase, beta: checked, version } = state();
+        const path = target.bundlePath;
+        if (disposed || phase !== "available" || beta !== checked || !enabled(beta) || !path) return;
+        publish({ phase: "downloading", beta, version });
+        try {
+          await this.downloadAppUpdate();
+          if (disposed) return;
+          // 整包由 NSH 验签、核对下载摘要和新包签名；另在切换前检查当前包和占用。
+          const signature = security.verifyBundleCodesign(path);
+          const holders = security.checkBundleHolders(path);
+          if (signature.valid !== true || signature.bundlePath !== path ||
+              holders.bundlePath !== path || holders.blocked !== false || holders.holders.length)
+            return publish({ phase: "blocked", beta, version });
+          publish({ phase: "restarting", beta, version });
+          await runtime.installAndRestart();
+        } catch {
+          publish({ phase: "installFailed", beta, version });
+        }
+      };
+      return { state, busy, enabled, check, install, dispose: () => { disposed = true; } };
+    },
+
     getRuntimeVersions(): { shell: ShellInfo | null; pkg: RunningPackage | null } {
       try {
         return { shell: runtime.shellInfo(), pkg: runtime.runningPackage() };

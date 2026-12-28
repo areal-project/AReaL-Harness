@@ -317,3 +317,84 @@ test("4C: stopDiagnosticsV1 negotiates structured stop receipts without degradin
   expect(unnegotiated.unstructuredFallback).toBe(true);
   expect(unnegotiated.detail.category).toBe("legacyUnknown");
 });
+
+function updateFixture() {
+  const calls: string[] = [];
+  const runtime = stubRuntime(calls);
+  let held = false;
+  const app = { version: "0.2.0", url: "https://example.invalid/app", canInstall: true, shell: true };
+  runtime.checkForUpdate = async (options) => { calls.push(options?.channel ?? "stable"); return app; };
+  runtime.downloadUpdate = async () => { calls.push("download"); };
+  const updater = createStandaloneUpdater({
+    runtime,
+    security: {
+      checkBundleHolders: (bundlePath) => ({ blocked: held, holders: [], bundlePath }),
+      verifyBundleCodesign: (bundlePath) => ({ valid: true, detail: "", bundlePath }),
+    },
+  });
+  const config = { bundlePath: "/Applications/Test.app", stable: true, beta: true };
+  return { updater, calls, runtime, app, config, hold: () => { held = true; } };
+}
+
+test("app update checks on demand, honors beta and downloads only on explicit install", async () => {
+  const { updater, calls, config } = updateFixture();
+  const session = updater.settings(config);
+  expect(calls).toEqual([]);
+  await session.install(false);
+  expect(calls).toEqual([]);
+  const checking = session.check(true);
+  expect(session.state().phase).toBe("checking");
+  await checking;
+  expect(session.state().phase).toBe("available");
+  expect(session.state().version).toBe("0.2.0");
+  await session.install(false);
+  expect(calls).toEqual(["beta"]);
+  await session.install(true);
+  expect(calls).toEqual(["beta", "download", "installAndRestart"]);
+});
+
+test("app update reports up-to-date, unavailable, failed check and failed download", async () => {
+  const { updater, runtime, config, app, calls } = updateFixture();
+  const session = updater.settings(config);
+  runtime.checkForUpdate = async () => null;
+  await session.check(false);
+  expect(session.state().phase).toBe("current");
+  runtime.checkForUpdate = async () => { throw Error("offline"); };
+  await session.check(false);
+  expect(session.state().phase).toBe("checkFailed");
+  runtime.checkForUpdate = async () => ({ ...app, canInstall: false });
+  await session.check(false);
+  expect(session.state().phase).toBe("manual");
+  await session.install(false);
+  expect(calls.length).toBe(0);
+  runtime.checkForUpdate = async () => app;
+  runtime.downloadUpdate = async () => { throw Error("failed"); };
+  await session.check(false);
+  await session.install(false);
+  expect(session.state().phase).toBe("installFailed");
+  expect(calls.length).toBe(0);
+});
+
+test("app update checks target occupancy after download and fences cleanup", async () => {
+  const { updater, runtime, calls, config, hold } = updateFixture();
+  const session = updater.settings(config);
+  await session.check(false);
+  runtime.downloadUpdate = async () => { hold(); };
+  await session.install(false);
+  expect(session.state().phase).toBe("blocked");
+  expect(calls).toEqual(["stable"]);
+  session.dispose();
+  await session.check(false);
+  expect(calls).toEqual(["stable"]);
+});
+
+test("headless, unbundled and missing feed checks never contact the network", async () => {
+  const { updater, calls, config } = updateFixture();
+  for (const session of [updater.settings(), updater.settings({ ...config, bundlePath: null }),
+      updater.settings({ ...config, stable: false, beta: false })]) {
+    await session.check(false);
+    await session.install(false);
+    expect(session.state().phase).toBe("unavailable");
+  }
+  expect(calls).toEqual([]);
+});

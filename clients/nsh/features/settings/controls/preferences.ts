@@ -246,8 +246,8 @@ export function createGeneralController(ctx: SettingsContext) {
       api.update({ [key]: captureShortcut(event) }),
     resetShortcut: (key: keyof typeof shortcuts) => api.update({ [key]: shortcuts[key] }),
     retryNetworkPolicy: () => p.native("retryNetworkPolicy"),
-    loginItem: (enabled: boolean) => p.native("loginItem", { enabled }),
-    notificationStatus: () => p.native("notificationStatus"),
+    loginItem: (enabled?: boolean) => p.native("loginItem", { enabled }),
+    notificationStatus: (request = false) => p.native("notificationStatus", { request }),
     status: () => p.query("updates", { method: "host.updateStatus", params: {} }),
     updateHost(action: "prepare" | "apply", targetVersion: string, strategy?: "ifIdle" | "cancel") {
       text(targetVersion);
