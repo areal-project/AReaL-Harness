@@ -93,11 +93,7 @@ export function sendDeferred(
             return;
           case "rejected":
             finish();
-            reject(
-              Object.assign(new Error(result.error.message), result.error, {
-                submissionUnknown: false,
-              }),
-            );
+            reject({ ...result.error, submissionUnknown: false });
             return;
           default:
             pending(result.preparationPhase === "unknown");
