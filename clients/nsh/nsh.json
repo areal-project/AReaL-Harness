@@ -35,10 +35,11 @@
   },
   "capabilities": {
     "application": true,
+    "audio": true,
     "clipboard": true,
     "notifications": true,
     "openUrl": {
-      "schemes": ["http", "https"]
+      "schemes": ["http", "https", "x-apple.systempreferences"]
     },
     "picker": true,
     "webview": {
