@@ -395,6 +395,15 @@ host-release-soak-test:
 packaged-terminal-smoke: ## 在指定的 macOS 发行目录验证 CLI 会话的 NSH 窗口终端
 	node --experimental-transform-types scripts/packaged-terminal.mjs "$(APP)"
 
+# make nsh-package-local [OUT=新目录]，AREAL_PREBUILT_CORE=1 复用同提交 release，
+# NSH_HELPER_IDENTITY 指定本机签名身份。需安装 NSH、GUI 依赖与 Playwright Chromium。
+.PHONY: nsh-package-local package-nsh-local-test
+nsh-package-local: ## 组装并校验本机 macOS NSH .app，不公证
+	node scripts/package-nsh-local.mjs --build --out-dir "$(or $(OUT),target/nsh-local)" $(ARGS)
+
+package-nsh-local-test:
+	node --test scripts/tests/test_package_nsh_local.mjs
+
 .PHONY: nsh-release-test
 nsh-release-test:
 	node --test scripts/tests/test_assemble_nsh_release.mjs

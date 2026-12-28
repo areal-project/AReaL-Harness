@@ -191,6 +191,10 @@ def build_steps(
     if canary.intersection(changed):
         steps.append({"id": "host-canary-sweep-test", "cmd": ["make", "host-canary-sweep-test"]})
 
+    local_package = {"scripts/package-nsh-local.mjs", "scripts/tests/test_package_nsh_local.mjs"}
+    if local_package.intersection(changed):
+        steps.append({"id": "package-nsh-local-test", "cmd": ["make", "package-nsh-local-test"]})
+
     assembly = {"scripts/assemble-nsh-release.mjs", "scripts/tests/test_assemble_nsh_release.mjs"}
     if assembly.intersection(changed):
         steps.append({"id": "nsh-release-test", "cmd": ["make", "nsh-release-test"]})
