@@ -1485,3 +1485,22 @@ test("Composer sends review context across files once and reconciles only the ma
   expect(readReviewComments(key).submission).toBe(undefined);
   expect(writes).toBe(1);
 });
+
+test("review-only steer omits blank text and consumes the batch on admission", async () => {
+  const key = reviewCommentKey(owner.projectId, owner.threadId, "patch");
+  const { comments } = addReviewComment(key, {
+    id: "review-1", path: "file.ts", root: "/repo", scope: "unstaged", ref: "", token: "patch",
+    head: "head", base: "base", side: "additions", start: 7, end: 7, snippet: "after", body: "fix this",
+  });
+  let sent: unknown;
+  const target = { threadId: owner.threadId, operation: "steer", expectedRevision: 2 };
+  const host = adapter({
+    composerControl: async (_: unknown, commandId: string, params: unknown) => {
+      sent = JSON.parse(JSON.stringify(params));
+      return { commandId, method: "session.control", target, admissionState: "accepted", submissionUnknown: false };
+    },
+  });
+  await new Composer(host, owner).send(2, { review: { key, comments } }, { turnId: "active", mode: "steer" });
+  expect(sent).toEqual({ ...target, values: { expectedTurnId: "active", contextParts: reviewContextParts(comments) } });
+  expect(readReviewComments(key).comments).toHaveLength(0);
+});

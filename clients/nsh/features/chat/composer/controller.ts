@@ -707,7 +707,14 @@ export class Composer {
           threadId,
           operation: "steer",
           expectedRevision: revision,
-          values: { text, attachments, conversationQuotes, ...context, expectedTurnId: busy.turnId },
+          // steer 的 text 可省略，但协议禁止传空白字符串。
+          values: {
+            ...(text.trim() ? { text } : {}),
+            attachments,
+            conversationQuotes,
+            ...context,
+            expectedTurnId: busy.turnId,
+          },
         },
         draftRevision,
         review,
