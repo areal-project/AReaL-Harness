@@ -62,3 +62,20 @@ test("review comments survive edits, batch attach, and UNKNOWN reconciliation", 
   expect(readReviewComments(key).comments).toHaveLength(0);
   consumeReviewComments(key, []);
 });
+
+test("multi-file patches keep literal deletion headers and never join disjoint hunks", () => {
+  const multi = patch + ["diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts",
+    "@@ -12 +19 @@", "--- literal", "+++ replacement", "@@ -30 +40 @@", "-end", "+last", ""].join("\n");
+  const map = buildPatchLineMap(multi);
+  expect(patchPaths(multi)).toEqual([{ oldPath: "old.ts", newPath: "old.ts" }, { oldPath: "b.ts", newPath: "b.ts" }]);
+  expect(map.oldVirtualToReal).toEqual([3, 4, 5, 12, 30]);
+  expect(map.newVirtualToReal).toEqual([4, 5, 6, 7, 19, 40]);
+  expect(map.oldLines[3]).toBe("-- literal");
+  expect(map.newLines[4]).toBe("++ replacement");
+  let blocked = false;
+  try {
+    captureReviewComment("b.ts", multi, { side: "old", start: 3, end: 4 },
+      { root: "/repo", scope: "staged", ref: "", token: "v", head: "head", base: "base" });
+  } catch { blocked = true; }
+  expect(blocked).toBe(true);
+});

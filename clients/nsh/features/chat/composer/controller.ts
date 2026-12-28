@@ -1,3 +1,5 @@
+import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
+  type ReviewBatch } from "../../diff/reviewComments";
 import {
   composerReceipt, isConfirmedDefiniteRejection, recoverableSendId,
 } from "../../../../client-ts/src/composer-session/index.ts";
@@ -49,6 +51,7 @@ type Pending = {
   operation?: Control["operation"];
   revision?: number;
   draftRevision?: number;
+  review?: ReviewBatch;
   sending: boolean;
 };
 export type SubmissionEvent =
@@ -106,6 +109,7 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
   if (locks.get(key) !== p) return;
   const result = composerReceipt(p, r);
   if (!result) return;
+  if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, result === "accepted");
   if (result === "rejected") {
     locks.delete(key);
     notifyKey(key);
@@ -163,6 +167,7 @@ export class Submissions {
       commandId: crypto.randomUUID(),
       sending: true,
     };
+    if (p.review) recordUnknownReviewSubmission(p.review.key, p.commandId, p.review.comments);
     locks.set(this.key, p);
     notifyKey(this.key);
     try {
@@ -172,6 +177,7 @@ export class Submissions {
       return confirmed;
     } catch (error) {
       if (locks.get(this.key) === p && isConfirmedDefiniteRejection(error, p.commandId)) {
+        if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, false);
         locks.delete(this.key);
       }
       throw error;
@@ -277,6 +283,7 @@ export function queueControl(threadId: string, queue: Queue, edit: Edit): Contro
   }
 }
 export type Message = {
+  review?: ReviewBatch;
   text: string;
   attachments?: Attachment[];
   conversationQuotes?: RemoteSessionSendParams["conversationQuotes"];
@@ -347,7 +354,7 @@ export class Composer {
     if (!Number.isSafeInteger(data.configuration?.revision)) throw Error("Missing revision");
     return data;
   }
-  private control(params: Control, draftRevision?: number) {
+  private control(params: Control, draftRevision?: number, review?: ReviewBatch) {
     this.requireLive();
     if (!Number.isSafeInteger(params.expectedRevision) || params.expectedRevision < 0)
       throw Error("Missing revision");
@@ -357,6 +364,7 @@ export class Composer {
           method: "session.control",
           threadId: this.owner.threadId,
           operation: params.operation,
+          review,
           revision: params.expectedRevision,
           draftRevision,
         },
@@ -678,10 +686,11 @@ export class Composer {
   }
   send(revision: number, message: Message, busy?: { turnId: string; mode: "queue" | "steer" }) {
     this.requireLive();
-    const { text, attachments, conversationQuotes, draftRevision } = message;
+    const { text, attachments, conversationQuotes, draftRevision, review } = message;
+    const context = review?.comments.length ? { contextParts: reviewContextParts(review.comments) } : {};
     const { threadId } = this.owner;
     if (
-      (!text.trim() && !attachments?.length) ||
+      (!text.trim() && !attachments?.length && !review?.comments.length) ||
       missingAttachments(attachments ?? []).length ||
       (busy && (!busy.turnId || !["queue", "steer"].includes(busy.mode))) ||
       revision < 0 ||
@@ -695,20 +704,22 @@ export class Composer {
           threadId,
           operation: "steer",
           expectedRevision: revision,
-          values: { text, attachments, conversationQuotes, expectedTurnId: busy.turnId },
+          values: { text, attachments, conversationQuotes, ...context, expectedTurnId: busy.turnId },
         },
         draftRevision,
+        review,
       );
     const params: RemoteSessionSendParams = {
       threadId,
       text,
       attachments,
       conversationQuotes,
+      ...context,
       expectedConfigRevision: revision,
       ...(busy && { enqueue: true, expectedTurnId: busy.turnId }),
     };
     return this.submissions
-      .dispatch({ method: "session.send", threadId, draftRevision, revision }, (id) =>
+      .dispatch({ method: "session.send", threadId, draftRevision, revision, review }, (id) =>
         this.host.composerSend!(this.owner, id, params),
       )
       .then(async (r) => {

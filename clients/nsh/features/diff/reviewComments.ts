@@ -1,21 +1,8 @@
-import { buildPatchLineMap, realLineForVirtual } from "./patchLineMap";
+import { buildPatchLineMap, realLineForVirtual, isRangeInSinglePatchHunk } from "./patchLineMap";
 
-export type ReviewComment = {
-  id: string;
-  path: string;
-  root: string;
-  scope: string;
-  ref: string;
-  token: string;
-  head: string;
-  base: string;
-  side: "additions" | "deletions";
-  start: number;
-  end: number;
-  snippet: string;
-  body: string;
-};
-export type ContextPart = { type: "reviewComment"; comment: ReviewComment };
+import type { ContextPart, ReviewComment } from "../../../gui/packages/client/generated/host-protocol";
+export type { ReviewComment };
+export type ReviewBatch = { key: string; comments: ReviewComment[] };
 export type ReviewCommentDraft = {
   comments: ReviewComment[];
   editing?: ReviewComment;
@@ -26,9 +13,14 @@ export type ReviewVersion = Pick<
   ReviewComment,
   "root" | "scope" | "ref" | "token" | "head" | "base"
 >;
+const listeners = new Set<(key: string, draft: ReviewCommentDraft) => void>();
+export function observeReviewComments(listener: (key: string, draft: ReviewCommentDraft) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 const memory = new Map<string, ReviewCommentDraft>();
 export const reviewCommentKey = (projectId: string, threadId: string, token?: string) =>
-  "areal-nsh:review-comments:" + projectId + ":" + threadId + (token ? ":" + token : "");
+  JSON.stringify([projectId, threadId, token]);
 const clone = (value: ReviewCommentDraft): ReviewCommentDraft =>
   JSON.parse(JSON.stringify(value)) as ReviewCommentDraft;
 const empty = (): ReviewCommentDraft => ({ comments: [], attachedIds: [] });
@@ -78,7 +70,9 @@ export function readReviewComments(key: string): ReviewCommentDraft {
 }
 export function writeReviewComments(key: string, draft: ReviewCommentDraft): void {
   if (!validDraft(draft)) throw Error("Invalid review comment draft");
-  memory.set(key, clone(draft));
+  if (!draft.comments.length && !draft.editing && !draft.submission) memory.delete(key);
+  else memory.set(key, clone(draft));
+  for (const listener of listeners) listener(key, draft);
 }
 export function updateReviewComments(
   key: string,
@@ -173,7 +167,8 @@ export function captureReviewComment(
     hiVirtual = Math.max(range.start, range.end),
     first = realLineForVirtual(map, mapSide, loVirtual),
     last = realLineForVirtual(map, mapSide, hiVirtual);
-  if (first === undefined || last === undefined)
+  if (first === undefined || last === undefined || last - first !== hiVirtual - loVirtual ||
+      !isRangeInSinglePatchHunk(map, mapSide, first, last))
     throw Error("Selected review lines are not in the patch");
   const lines =
     historicalText === undefined
@@ -224,19 +219,4 @@ export function reconcileReviewSubmission(key: string, requestId: string, accept
   accepted
     ? consumeReviewComments(key, draft.submission.comments)
     : updateReviewComments(key, (value) => ({ ...value, submission: undefined }));
-}
-export function transferNewReviewComments(projectId: string, threadId: string): void {
-  const source = reviewCommentKey(projectId, "new"),
-    target = reviewCommentKey(projectId, threadId),
-    incoming = readReviewComments(source),
-    current = readReviewComments(target),
-    comments = new Map(current.comments.map((comment) => [comment.id, comment]));
-  for (const comment of incoming.comments)
-    comments.set(comment.id, comments.get(comment.id) ?? comment);
-  writeReviewComments(target, {
-    comments: [...comments.values()],
-    editing: current.editing ?? incoming.editing,
-    attachedIds: [...new Set([...(current.attachedIds ?? []), ...(incoming.attachedIds ?? [])])],
-  });
-  memory.delete(source);
 }
