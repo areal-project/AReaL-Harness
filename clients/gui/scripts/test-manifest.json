@@ -183,6 +183,7 @@
   },
   {
     "script": "test:stop-turn",
+    "testFiles": ["scripts/application-fixture.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle"],
