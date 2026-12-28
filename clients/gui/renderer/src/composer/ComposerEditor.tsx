@@ -64,6 +64,7 @@ export function renderComposerEditor({
         )
       }
       deferredConfig={!!session.cold.local}
+      allowImplicitReset={session.cold.implicit}
       modelConfig={config}
       modelControl={
         config ? undefined : (

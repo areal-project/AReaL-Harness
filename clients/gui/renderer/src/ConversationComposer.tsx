@@ -24,6 +24,7 @@ type ConversationComposerProps = Omit<
   modelDisabled?: boolean;
   modelPending?: boolean;
   deferredConfig?: boolean;
+  allowImplicitReset?: boolean;
   onConfigureModel: (values: Data) => void | Promise<void>;
   persistentEditor?: PersistentEditorBridge;
 };
@@ -36,6 +37,7 @@ export function ConversationComposer({
   modelDisabled,
   modelPending,
   deferredConfig,
+  allowImplicitReset,
   onConfigureModel,
   contextControl,
   modelControl,
@@ -61,6 +63,7 @@ export function ConversationComposer({
     .filter(
       (item: Data) =>
         item.providerId ||
+        allowImplicitReset ||
         (!deferredConfig &&
           !project.models.some((candidate: Data) => candidate.providerId && candidate.isDefault)),
     )

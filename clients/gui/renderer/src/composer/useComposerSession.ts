@@ -99,7 +99,8 @@ export function useComposerSession({
     attempt: number;
   } | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<
-    (Pick<PresentedError, "message" | "detail"> & { inline?: boolean }) | null
+    | (Pick<PresentedError, "message" | "detail"> & { inline?: boolean; resetSelection?: boolean })
+    | null
   >(null);
   // 已有专门说明的失败（待确认、需要设置等）用 recoveryMessage，原始文字只进详情。
   const showDeliveryNotice = (cause: unknown) => {
@@ -162,12 +163,15 @@ export function useComposerSession({
       !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
   const authoritativeConfig = project.configurations?.[thread.id];
-  const summary = dataItems(project.summaries).find((item: Data) => item.id === thread.id);
-  const base = resolveComposerConfig(
-    project.id,
-    thread.id,
-    authoritativeConfig ?? thread.desktop?.configuration ?? summary?.desktop?.configuration,
-  );
+  const live = resolveComposerConfig(project.id, thread.id, authoritativeConfig);
+  const summary =
+    deferred && !authoritativeConfig
+      ? dataItems(project.summaries).find((item: Data) => item.id === thread.id)
+      : undefined;
+  const base =
+    deferred && !authoritativeConfig
+      ? (thread.desktop?.configuration ?? summary?.desktop?.configuration ?? live)
+      : live;
   const cached = thread.persistedHistory === true || thread.staleHistory === true;
   const canDefer =
     !conversationSubmitReadOnly &&
@@ -188,7 +192,7 @@ export function useComposerSession({
         (thread.executionLocalReady ?? project.localExecutionReady) === false ||
         !base),
   );
-  const config = cold.config;
+  const config = cold.local ? cold.config : live;
   const connectionUnavailable =
     !cold.local &&
     ((!project.state?.connected &&

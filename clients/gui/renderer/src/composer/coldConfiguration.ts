@@ -62,14 +62,17 @@ export function useColdConfiguration(
         options: { ...base?.options, ...delta?.options },
       }
     : base;
+  const revision =
+    base && Number.isSafeInteger(base.revision) && base.revision >= 0 ? base.revision : undefined;
   function edit(values: Data) {
     const current = edits.get(key);
     const dirtyModel = values.model;
     const dirtyParameters = values.parameters?.reasoningEffort;
     const dirtyOptions = values.options?.permissionPreset;
-    edits.set(key, {
-      ...(current ??
-        (Number.isSafeInteger(base?.revision) ? { expectedConfigRevision: base?.revision } : {})),
+    const next: Delta = {
+      ...current,
+      // 仅显式重新编辑才采用已上线的新版本，迟到的快照不能改变原选择。
+      expectedConfigRevision: cold ? (current?.expectedConfigRevision ?? revision) : revision,
       ...(dirtyModel
         ? { model: { providerId: dirtyModel.providerId, modelId: dirtyModel.modelId } }
         : {}),
@@ -77,10 +80,16 @@ export function useColdConfiguration(
         ? { parameters: { reasoningEffort: dirtyParameters ?? "default" } }
         : {}),
       ...(dirtyOptions ? { options: { permissionPreset: dirtyOptions } } : {}),
-    });
+    };
+    if (dirtyModel === null) {
+      delete next.model;
+      delete next.parameters;
+    }
+    if (next.model || next.parameters || next.options) edits.set(key, next);
+    else edits.delete(key);
     publish();
   }
-  function accepted() {
+  function reset() {
     if (delta && edits.get(key) === delta) {
       edits.delete(key);
       publish();
@@ -90,10 +99,10 @@ export function useColdConfiguration(
     local,
     config,
     edit,
-    accepted,
-    delta:
-      delta ??
-      (Number.isSafeInteger(base?.revision) ? { expectedConfigRevision: base?.revision } : {}),
+    reset,
+    dirty: !!delta,
+    implicit: !!local && base?.model === null,
+    delta: { ...delta, expectedConfigRevision: delta?.expectedConfigRevision ?? revision },
     preset: delta?.options?.permissionPreset,
   };
 }
