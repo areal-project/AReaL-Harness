@@ -180,6 +180,12 @@ class ArchitectureTests(unittest.TestCase):
             ),
             ("core/example/src/g.rs", "use electron::Shell;", "core-runtime-authority-boundary", 1),
             (
+                "core/host-protocol/generated/host_protocol.rs",
+                "use std::fs;",
+                "host-protocol-purity",
+                1,
+            ),
+            (
                 "clients/client-core/src/h.rs",
                 "fn open() { let _ = std::net::TcpStream::connect; }",
                 "client-core-purity",
@@ -249,6 +255,7 @@ const url = "https://example.invalid"; export * from "./allowed";
 
     def test_real_metadata_resolves_renamed_target_and_workspace_dependencies(self):
         members = [
+            "core/host-protocol",
             "runtime/lower",
             "core/upper",
             "clients/client-core",
@@ -261,6 +268,7 @@ const url = "https://example.invalid"; export * from "./allowed";
             f'[workspace]\nmembers = {members!r}\nresolver = "2"\n[workspace.dependencies]\nup = {{ package = "upper", path = "core/upper" }}\n',
         )
         deps = [
+            '[dependencies]\nhttp = { package = "reqwest", path = "../../vendor/reqwest" }',
             "[target.'cfg(unix)'.dependencies]\nup.workspace = true",
             '[dev-dependencies]\nnative = { package = "exec-native", path = "../../runtime/exec-native" }\ntransport = { package = "client-transport", path = "../../clients/client-transport" }',
             '[dependencies]\nhttp = { package = "reqwest", path = "../../vendor/reqwest", optional = true }',
@@ -279,6 +287,7 @@ const url = "https://example.invalid"; export * from "./allowed";
         self.assertCountEqual(
             [(r["rule"], r["path"], r["dependency"]) for r in rows],
             [
+                ("host-protocol-purity", "core/host-protocol/Cargo.toml", "reqwest"),
                 ("runtime-product-boundary", "runtime/lower/Cargo.toml", "upper"),
                 ("core-runtime-authority-boundary", "core/upper/Cargo.toml", "exec-native"),
                 ("client-core-purity", "clients/client-core/Cargo.toml", "reqwest"),

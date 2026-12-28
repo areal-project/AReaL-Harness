@@ -431,7 +431,9 @@ host-protocol-fast: ## 秒级检查 A0 协议生成物一致性与桌面契约�
 	test -f core/host/assets/desktop-profile.json
 	python3 scripts/generate-host-protocol.py --check
 	python3 clients/gui/scripts/generate-management-contracts.py --check
-	python3 -m unittest scripts.tests.test_host_protocol_schema.HostProtocolSchemaTests.test_opacity_redaction_and_exclusions_negative_vectors
+	python3 -m unittest \
+		scripts.tests.test_host_protocol_schema.HostProtocolSchemaTests.test_rust_output_is_the_host_protocol_crate_root \
+		scripts.tests.test_host_protocol_schema.HostProtocolSchemaTests.test_opacity_redaction_and_exclusions_negative_vectors
 	node --test clients/client-ts/src/host-protocol/receipts.test.ts
 	cd clients/gui && node scripts/desktop-contract-types.test.cjs
 

@@ -327,7 +327,7 @@ def schema_fingerprint():
 
 
 def build_generators(destination):
-    command = ["cargo", "build", "--locked", "-q", "--message-format=json"]
+    command = ["cargo", "build", "--locked", "--features", "schema", "-q", "--message-format=json"]
     generators = dict.fromkeys((package, example) for package, example, *_ in GENERATORS)
     for package, example in generators:
         command.extend(["-p", package, "--example", example])

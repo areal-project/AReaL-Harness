@@ -95,14 +95,16 @@ pub(crate) trait FileBroker: Sync {
     async fn process(&self, command: ProcessCommand) -> rt::Result<Value>;
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeHostReady {
     protocol_version: u32,
     tools: Vec<areal_protocol::ToolDefinition>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -348,7 +350,8 @@ impl PluginHost {
     }
 }
 
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "op",
     rename_all = "camelCase",

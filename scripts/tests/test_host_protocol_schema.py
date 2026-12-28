@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 
@@ -30,6 +31,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
         roots = (
             "core/host/src",
             "core/protocol",
+            "core/host-protocol",
             "clients/cli/src",
             "clients/gui/app/src",
             "clients/gui/packages",
@@ -225,6 +227,12 @@ class HostProtocolSchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "loopback.added"):
                 GEN.check_inventory(self.schema, root)
             shutil.copyfile(ROOT / "core/host/src/loopback.rs", source)
+
+    def test_rust_output_is_the_host_protocol_crate_root(self):
+        crate = Path("core/host-protocol")
+        manifest = tomllib.loads((ROOT / crate / "Cargo.toml").read_text())
+        self.assertEqual(manifest["package"]["name"], "areal-host-protocol")
+        self.assertEqual(crate / manifest["lib"]["path"], GEN.OUTPUTS[0])
 
     def test_generator_is_deterministic_and_check_never_repairs_stale_files(self):
         with tempfile.TemporaryDirectory() as directory:

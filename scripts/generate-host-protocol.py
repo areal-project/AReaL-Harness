@@ -13,7 +13,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = Path("schemas/areal-host-protocol-v1.json")
 OUTPUTS = (
-    Path("core/protocol/generated/host_protocol.rs"),
+    Path("core/host-protocol/generated/host_protocol.rs"),
     Path("clients/gui/packages/client/generated/host-protocol.d.ts"),
     Path("clients/client-ts/generated/host-protocol.ts"),
 )

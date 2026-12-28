@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
 
 PROTOCOL_TRIGGERS = (
+    "core/host-protocol/",
+    "scripts/generate-host-protocol.py",
     "schemas/areal-host-protocol-v1.json",
     "core/host/src/gateway/control.rs",
     "core/host/src/remote_commands.rs",

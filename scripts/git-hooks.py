@@ -175,7 +175,7 @@ def precommit():
             or path == "clients/gui/packages/workbench/client/desktop-contract.ts"
             or path.startswith(
                 (
-                    "core/protocol/generated/",
+                    "core/host-protocol/generated/",
                     "clients/gui/packages/client/generated/",
                     "clients/gui/packages/workbench/client/desktop-contract/",
                 )
