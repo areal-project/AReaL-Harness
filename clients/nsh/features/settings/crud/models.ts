@@ -367,6 +367,13 @@ class LoginCancellation extends SubscriptionMutation {
     });
   }
 }
+export function isFirstSignIn(snapshot: SubscriptionSnapshot) {
+  // 过渡：到 0.2.0 删。无 owner 的空来源也沿用旧枚举，只有首次登录可触发 Host 初始化。
+  return snapshot.owner === "legacy" && snapshot.state === "signed_out" &&
+    snapshot.accountRevision === 0 && snapshot.transportRevision === 0 &&
+    snapshot.accountEpoch === 0 && snapshot.authenticated === false && !snapshot.login;
+}
+
 export class SubscriptionController extends SubscriptionMutation {
   readonly cancellation: LoginCancellation;
   constructor(host: ShellHostAdapter, target: SettingsTarget) {
@@ -394,7 +401,7 @@ export class SubscriptionController extends SubscriptionMutation {
   }
   handoff(snapshot: SubscriptionSnapshot, migrationId: string, network: SubscriptionNetwork) {
     // 过渡：到 0.2.0 删。跟随订阅迁移移除旧所有权。
-    requireValue(snapshot.owner === "legacy");
+    requireValue(snapshot.owner === "legacy" && !isFirstSignIn(snapshot));
     text(migrationId);
     revision(snapshot.accountRevision);
     revision(snapshot.transportRevision);
@@ -406,7 +413,7 @@ export class SubscriptionController extends SubscriptionMutation {
     });
   }
   action(snapshot: SubscriptionSnapshot, action: SubscriptionAction) {
-    requireValue(snapshot.owner === "nativeV1");
+    requireValue(snapshot.owner === "nativeV1" || (action.kind === "begin" && isFirstSignIn(snapshot)));
     revision(snapshot.accountEpoch);
     if (action.kind === "cancel") {
       text(action.loginId);

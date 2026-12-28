@@ -74,6 +74,7 @@ import {
   ProviderEditor,
   SettingsReader,
   SubscriptionController,
+  isFirstSignIn,
   editModel,
   providerDraft,
   providerGroups,
@@ -787,10 +788,10 @@ function ChatGPTSubscriptionPanel(props: {
                     }
                     control={
                       <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                        <Badge variant={snap.owner === "nativeV1" ? "info" : "warning"}>
+                        {isFirstSignIn(snap) ? null : <Badge variant={snap.owner === "nativeV1" ? "info" : "warning"}>
                           {/* 过渡：到 0.2.0 删。跟随订阅迁移移除旧所有权。 */}
                           {snap.owner === "nativeV1" ? tr("Managed V1") : tr("Legacy ownership")}
-                        </Badge>
+                        </Badge>}
                         <Badge variant={snap.authenticated ? "success" : "secondary"}>
                           {snap.authenticated ? tr("Signed in") : tr("Signed out")}
                         </Badge>
@@ -799,7 +800,7 @@ function ChatGPTSubscriptionPanel(props: {
                   />
 
                   {/* 过渡：到 0.2.0 删。跟随订阅迁移移除旧所有权。 */}
-                  {snap.owner === "legacy" ? (
+                  {snap.owner === "legacy" && !isFirstSignIn(snap) ? (
                     <SettingsRow
                       divider
                       testID="settings.models.chatgpt.handoffRow"
@@ -808,8 +809,8 @@ function ChatGPTSubscriptionPanel(props: {
                       description={tr("Complete handoff to Native V1 before signing in or refreshing models.")}
                       detail={
                         <View style={{ gap: tokens.spacing.xs }}>
-                          <View style={{ flexDirection: "row", gap: tokens.spacing.xs }}>
-                            <View style={{ flex: 1 }}>
+                          <View style={{ gap: tokens.spacing.sm }}>
+                            <View>
                               <Input
                                 testID="settings.models.chatgpt.migrationId"
                                 size="sm"
@@ -818,7 +819,7 @@ function ChatGPTSubscriptionPanel(props: {
                                 onChange={(e) => migrationIdDraft.set(e.value)}
                               />
                             </View>
-                            <View style={{ flex: 1 }}>
+                            <View>
                               <Input
                                 testID="settings.models.chatgpt.proxyUrl"
                                 size="sm"
