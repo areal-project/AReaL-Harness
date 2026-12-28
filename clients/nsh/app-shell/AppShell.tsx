@@ -80,6 +80,7 @@ import {
 import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
+import { FilesPane } from "../features/files/FilesPane";
 import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
@@ -444,7 +445,7 @@ export function AppShell(props: AppShellProps) {
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
   const sidebarCollapsed = signal(false);
-  const inspectorMode = signal<"changes" | "browser" | "side">("changes");
+  const inspectorMode = signal<"changes" | "browser" | "side" | "files">("changes");
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
@@ -729,6 +730,14 @@ export function AppShell(props: AppShellProps) {
     initialSkillBinding?: SkillDraftBinding;
   } | null>(null);
   const threadVisible = () => surfaceOwner() === "chat" && !draftTarget() && !!active();
+  function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
+    // 草稿首发前 active 仍指向原线程，不能继续展示旧文件或保留另一项目的终端。
+    batch(() => {
+      if (inspectorMode() === "files") inspectorOpen.set(false);
+      if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
+      draftTarget.set(draft);
+    });
+  }
   const modelsCatalogRevision = signal(0);
   const addingProject = signal(false);
   const canAddProject = () => {
@@ -830,7 +839,7 @@ export function AppShell(props: AppShellProps) {
             !host.authority?.()?.capabilities.canCreate) {
           return notify(() => tr("New conversation unavailable"));
         }
-        draftTarget.set({
+        enterDraft({
           project: { projectId, serviceGeneration: generation, alias: latest.project.alias },
           name: latest.name,
           sourceRoot: root ?? latest.project.workspace ?? "",
@@ -2464,7 +2473,7 @@ export function AppShell(props: AppShellProps) {
       if (!ctrl.submissions.pending) throw Error("Submission unavailable");
       const remainder = projectless.remainder(submitted);
       batch(() => {
-        draftTarget.set({ project, name: group.name, sourceRoot: root, navEpoch: myNav,
+        enterDraft({ project, name: group.name, sourceRoot: root, navEpoch: myNav,
           initialSubmission: { catalog, completion, remainder } });
         projectless.reset();
       });
@@ -3038,6 +3047,23 @@ export function AppShell(props: AppShellProps) {
                       />
                     </Button>
                     <Button
+                      variant="ghost" size="sm" iconOnly style={{ width: 28, height: 28 }}
+                      testID="files.toggle" accessibilityLabel={tr("Files")}
+                      tooltip={<Tooltip>{tr("Files")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "files"}
+                      disabled={!threadVisible()}
+                      onPress={() => {
+                        if (inspectorOpen() && inspectorMode() === "files") inspectorOpen.set(false);
+                        else {
+                          inspectorMode.set("files");
+                          inspectorOpen.set(true);
+                        }
+                      }}
+                    >
+                      <Icon icon={Folder} size={16} class={iconClassFor(colorScheme(),
+                        inspectorOpen() && inspectorMode() === "files" ? "default" : "muted")} />
+                    </Button>
+                    <Button
                       variant="ghost"
                       size="sm"
                       iconOnly
@@ -3602,7 +3628,7 @@ export function AppShell(props: AppShellProps) {
                 if (slotSession() || surfaceOwner() !== "chat") {
                   void leaveWorkspaceSlot("surface_switch", false, createNav);
                 }
-                draftTarget.set({
+                enterDraft({
                   project: {
                     projectId: group.project.projectId,
                     serviceGeneration: group.project.serviceGeneration,
@@ -3705,6 +3731,13 @@ export function AppShell(props: AppShellProps) {
             return (
               <BrowserPane
                 browser={activeRouteABrowser()}
+                prepareCitation={(vp) => {
+                  const owner = activeComposer;
+                  if (!owner || owner.instance !== activeChatInstanceId || owner.key !== keyOf(vp.target) ||
+                      activeRouteABrowser() !== vp) return;
+                  return (uri) => activeComposer === owner && owner.instance === activeChatInstanceId &&
+                    activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri);
+                }}
                 connecting={browserConnecting()}
                 onReconnect={() => void showBrowser()}
                 providerEffective={browserProviderEffective()}
@@ -3729,6 +3762,11 @@ export function AppShell(props: AppShellProps) {
           const project = untracked(() =>
             projects().find((p) => p.projectId === target?.projectId),
           );
+          if (inspectorMode() === "files") {
+            return target && project
+              ? <FilesPane host={host} target={target} project={project} close={() => inspectorOpen.set(false)} />
+              : <SurfaceButton label={tr("Close files")} onPress={() => inspectorOpen.set(false)} />;
+          }
           if (sideOpen()) {
             if (!target) {
               return (

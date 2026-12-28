@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { Clipboard, mount, signal, Storage, Text, View } from "nsh";
 import { MarkdownDocument } from "areal-nsh-native";
 import { TextView } from "nsh/base";
 import { RichComposer } from "../features/chat/RichComposer";
@@ -22,6 +22,10 @@ const DEFERRED_MD = [
   "### Deferred Rich Heading",
   "",
   "Confirmed **formatted** deferred body with `renderToken()`.",
+  "",
+  "```ts",
+  "const result = 42;",
+  "```",
 ].join("\n");
 
 export const copiedPayloads: string[] = [];
@@ -124,6 +128,12 @@ mount(() => {
             adapter,
             projectId: "proj-3a",
             threadId: "thread-3a",
+            clipboardWriter: async (text) => {
+              const result = await Clipboard.writeText(text);
+              // 无头引擎仅报告 requested，测试显式模拟平台确认成功的分支。
+              if (result === "requested" && await Storage.getItem("confirmCopy") === "yes") return "written";
+              return result;
+            },
             capabilities: {
               canSend: true,
               canInterrupt: false,

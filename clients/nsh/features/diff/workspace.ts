@@ -37,9 +37,9 @@ export type Scope = {
   project: ShellProjectRow;
 };
 
-function workspace(scope: Scope, fields: Record<string, unknown>) {
+export function workspace(scope: Scope, fields: Record<string, unknown>) {
   const { project, target } = scope;
-  if (project.projectId !== target.projectId) throw Error("Review unavailable");
+  if (project.projectId !== target.projectId) throw Error("Workspace unavailable");
   return {
     ...target,
     sourceId: project.alias?.sourceId,

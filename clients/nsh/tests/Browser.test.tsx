@@ -396,6 +396,9 @@ test("R6b Probes 1, 2, 3 & 5: IME single commit, out-of-viewport MouseUp release
 
   // Probe 2: Out-of-viewport MouseUp release (drag starts inside, pointer leaves viewport -> synthesized mouseReleased).
   const noMods = { control: false, alt: false, shift: false, platform: false, altGraph: false };
+  adapter.handleWheel({ position: { x: 120, y: 140 }, pagePosition: { x: 420, y: 380 },
+    deltaMode: "lines", delta: { x: -1, y: 3 }, modifiers: noMods });
+  expect(emitted.pop()).toEqual({ kind: "wheel", x: 120, y: 140, deltaX: -16, deltaY: 48, modifiers: 0 });
   adapter.handlePressDown({
     position: { x: 100, y: 120 },
     pagePosition: { x: 100, y: 120 },
@@ -1177,6 +1180,11 @@ test("[R6-R1 P2-1] Frozen capture preserves narrow (400x600) and wide (1280x720)
             state: humanState,
           } as T;
         }
+        if (method === "browser.select") {
+          expect(params).toEqual({ fence: humanState.fence, op: "pick", captureId: "cap-1", point: dim.expectedCenter });
+          return { commandId, admissionState: "accepted", submissionUnknown: false, state: humanState,
+            selectionId: "01234567-89ab-cdef-0123-456789abcdef", rect: { x: 10, y: 20, width: 50, height: 25 } } as T;
+        }
         if (method === "browser.capture") {
           return {
             commandId,
@@ -1225,6 +1233,9 @@ test("[R6-R1 P2-1] Frozen capture preserves narrow (400x600) and wide (1280x720)
       pic.viewport,
     );
     expect(center).toEqual(dim.expectedCenter);
+    await vp.command("browser.select", { op: "pick", captureId: pic.captureId, point: center });
+    expect(vp.view.picture?.selectionId).toBe("01234567-89ab-cdef-0123-456789abcdef");
+    expect(vp.sendInput({ kind: "insertText", text: "frozen" })).toBe(false);
   }
 });
 
@@ -1725,6 +1736,26 @@ test("[R6a] BrowserPane Enter enforces exact Open page / Go admission checks and
   await app.waitUntil(() =>
     app.texts().some((t) => t.includes("browser.page.command:navigate")),
   );
+});
+
+test("interactive picker attaches only the selected element to the active draft without sending", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
+  await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await app.press("id:browser.toggle");
+  await app.press("id:probe.agent.triggerA");
+  await app.waitFor("id:browser.viewport");
+  await app.press("id:browser.control.toggle");
+  await app.waitFor("id:browser.freeze");
+  await app.press("id:browser.picker");
+  await app.waitFor("id:browser.frame");
+  await app.press("id:browser.viewport");
+  await app.waitFor("id:browser.cite");
+  expect(app.count("id:composer.attachment.0")).toBe(0);
+  await app.press("id:browser.cite");
+  await app.waitFor("id:composer.attachment.0");
+  expect(app.count("id:browser.cite")).toBe(0);
+  expect(app.texts().some(t => t.includes("capture-element"))).toBe(true);
+  expect(app.texts().some(t => t.includes("sent-turn"))).toBe(false);
 });
 
 test("[R6-R1 P1-2/P1-3/P1-4] Real component integration: Agent auto-open from closed pane, worker crash recovery, older-Host zero write buttons, and cross-thread isolation", async () => {

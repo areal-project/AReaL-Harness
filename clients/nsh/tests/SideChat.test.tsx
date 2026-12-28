@@ -546,7 +546,7 @@ test("(a2) rapid re-watch and stale in-flight watch cancellation release watched
 });
 
 // =============================================================================
-// (c) Strict desktop.command/side allowlist & untouched workspace review allowlist
+// (c) 旁聊和工作区命令分别校验。
 // =============================================================================
 
 test("(c) validateSideDesktopCommand and transport strictly reject out-of-allowlist ops, malformed args, unauthorized workspace ops, and executable ops when sideExecutableV2 is absent", async () => {
@@ -664,7 +664,7 @@ test("(c) validateSideDesktopCommand and transport strictly reject out-of-allowl
     /sideExecutableV2/i,
   );
 
-  // 传输层验证：workspace review 白名单未被放宽，desktop.command/side 独立走白名单且无外层 context/commandId。
+  // 旁聊使用独立白名单且无外层 context/commandId。
   const fakeNoV2 = createFakeHostSocket({ sideExecutableV2: false });
   const adapterNoV2 = createOrdinaryHostWsAdapter(
     () => makeTicket(),
@@ -683,8 +683,28 @@ test("(c) validateSideDesktopCommand and transport strictly reject out-of-allowl
   });
   expect((rev as { token?: string }).token).toBe("rev-1");
 
-  // 越权 workspace 操作与非 workspace 命令必须继续被拒绝（绝未放宽 review 白名单）。
+  // 文件读取只允许相对路径，只有目录列表可用空路径表示根目录。
+  for (const [operation, path] of [["list", ""], ["read", "src/a.ts"]]) {
+    const request = { projectId: "proj-1", threadId: "main-thread", operation, path };
+    await adapterNoV2.request!("desktop.command", {
+      projectId: "proj-1", threadId: "main-thread", serviceGeneration: "svc-1",
+      command: "workspace", request,
+    });
+    expect(fakeNoV2.sent.at(-1)?.params).toEqual({ command: "workspace", request });
+  }
+
+  // 越权 workspace 操作与非 workspace 命令必须继续被拒绝。
   for (const badParams of [
+    ...[
+      { operation: "list", path: "", showAll: true },
+      { operation: "read", path: "" },
+      { operation: "read", path: "../other" },
+      { operation: "read", path: "/outside" },
+      { operation: "write", path: "file" },
+    ].map(fields => ({
+      projectId: "proj-1", threadId: "main-thread", serviceGeneration: "svc-1",
+      command: "workspace", request: { projectId: "proj-1", threadId: "main-thread", ...fields },
+    })),
     {
       projectId: "proj-1",
       threadId: "main-thread",

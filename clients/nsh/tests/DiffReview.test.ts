@@ -79,3 +79,27 @@ test("multi-file patches keep literal deletion headers and never join disjoint h
   } catch { blocked = true; }
   expect(blocked).toBe(true);
 });
+
+test("Git paths preserve mixed literal Unicode, octal bytes and C escapes", () => {
+  expect(unquoteGitPath(String.raw`"b/中🦀\346\265\213\r\b\f\v\a"`)).toBe("中🦀测\r\b\f\v\x07");
+});
+
+test("review drafts enforce range, field and batch limits without partial writes", () => {
+  const key = reviewCommentKey("p", "t", "limit");
+  const version = { root: "/", scope: "staged", ref: "", token: "limit", head: "h", base: "b" };
+  const large = "@@ -0,0 +1,1001 @@\n" + "+a\n".repeat(1001);
+  const capture = (end: number) => captureReviewComment("file", large, { start: 0, end }, version);
+  const comment = capture(999);
+  const rejects = (fn: () => unknown) => {
+    let rejected = false;
+    try { fn(); } catch { rejected = true; }
+    expect(rejected).toBe(true);
+  };
+  rejects(() => capture(1000));
+  rejects(() => addReviewComment(key, { ...comment, end: 1001 }));
+  rejects(() => addReviewComment(key, { ...comment, snippet: "x".repeat(65537) }));
+  addReviewComment(key, { ...comment, body: "x".repeat(65536) });
+  for (let i = 1; i < 32; i++) addReviewComment(key, { ...comment, id: String(i) });
+  rejects(() => addReviewComment(key, { ...comment, id: "33" }));
+  expect(readReviewComments(key).comments).toHaveLength(32);
+});

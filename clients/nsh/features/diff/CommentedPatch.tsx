@@ -64,10 +64,17 @@ export function CommentedPatch(props: {
     const comment = editor.active(),
       body = editor.text().trim();
     if (!comment || !body) return;
-    if (cards().some((c) => c.id === comment.id))
-      editReviewComment(props.draftKey, comment.id, body);
-    else addReviewComment(props.draftKey, { ...comment, body });
-    editor.open(null);
+    try {
+      if (cards().some((c) => c.id === comment.id))
+        editReviewComment(props.draftKey, comment.id, body);
+      else addReviewComment(props.draftKey, { ...comment, body });
+      editor.open(null);
+      props.report("");
+      return true;
+    } catch {
+      props.report(tr("Use up to 32 comments and 65,536 characters per field."));
+      return false;
+    }
   }
   function render({ id }: DiffAnnotation) {
     if (id === "draft")
@@ -76,8 +83,7 @@ export function CommentedPatch(props: {
           style={{ padding: 6, gap: 4, backgroundColor: palette().surface }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && e.modifiers?.platform && editor.text().trim()) {
-              save();
-              props.send();
+              if (save()) props.send();
             }
           }}
         >

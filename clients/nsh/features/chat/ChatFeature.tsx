@@ -124,6 +124,7 @@ import type {
 import { ExistingThreadWorkflow } from "./workflows";
 
 export type ChatComposerHandle = {
+  attachBrowserElement: (url: string) => boolean;
   setDraft: (text: string) => void;
   pasteText: (text: string) => void;
   selectText: (selection: Selection) => void;
@@ -1858,6 +1859,13 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   props.onComposerObserver?.({
+    attachBrowserElement: (url) => {
+      if (sendBlocked() || composer.snapshot().isComposing || !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(url))
+        return false;
+      if (fileCount() >= MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
+      saveFiles([...attachments(), { type: "image", name: "browser-element.png", mimeType: "image/png", url }]);
+      return true;
+    },
     setDraft: handleDraftChange,
     pasteText: handlePasteText,
     selectText,

@@ -122,6 +122,24 @@ export function mountBrowserR1FixesProbe() {
     targetA,
     async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
       pushLog(`shell:${method}`);
+      const media = "areal://blob/" + "a".repeat(64);
+      const captureId = "01234567-89ab-cdef-0123-456789abcdef";
+      const selectionId = "11234567-89ab-cdef-0123-456789abcdef";
+      const receipt = { commandId, admissionState: "accepted", submissionUnknown: false, state: stateHumanA };
+      if (method === "browser.capture") {
+        if (params.userIntent !== true || (params.mode === "element" && params.selectionId !== selectionId))
+          throw Error("Missing capture intent or selection");
+        pushLog("capture-" + params.mode);
+        return { ...receipt, captureId, mediaRef: params.mode === "element" ?
+          "areal://blob/" + "b".repeat(64) : media, mime: "image/png", width: 1, height: 1 } as T;
+      }
+      if (method === "attachment.read" && params.uri === media) {
+        const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        return { ...targetA, uri: media, mimeType: "image/png", offset: 0, nextOffset: null,
+          base64, totalBytes: atob(base64).length } as T;
+      }
+      if (method === "browser.select" && params.op === "pick" && params.captureId === captureId)
+        return { ...receipt, selectionId, rect: { x: 0, y: 0, width: 1, height: 1 } } as T;
       if (method === "browser.runtime.status") return readyStatus as T;
       if (method === "browser.session.open") {
         return {
@@ -267,6 +285,7 @@ export function mountBrowserR1FixesProbe() {
       };
     },
     async sendTurn() {
+      pushLog("sent-turn");
       return { outcome: "accepted", turnId: "t-1" };
     },
     async checkCommandReceipt() {

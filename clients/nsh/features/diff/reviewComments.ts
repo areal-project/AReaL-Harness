@@ -24,8 +24,10 @@ export const reviewCommentKey = (projectId: string, threadId: string, token?: st
 const clone = (value: ReviewCommentDraft): ReviewCommentDraft =>
   JSON.parse(JSON.stringify(value)) as ReviewCommentDraft;
 const empty = (): ReviewCommentDraft => ({ comments: [], attachedIds: [] });
-export const reviewContextParts = (comments: readonly ReviewComment[]): ContextPart[] =>
-  comments.map((comment) => ({ type: "reviewComment", comment }));
+export const reviewContextParts = (comments: readonly ReviewComment[]): ContextPart[] => {
+  if (!validBatch(comments)) throw Error("Invalid review comment batch");
+  return comments.map((comment) => ({ type: "reviewComment", comment }));
+};
 export const reviewCommentsFromContextParts = (parts: unknown): ReviewComment[] =>
   Array.isArray(parts)
     ? parts.flatMap((part) => {
@@ -38,21 +40,22 @@ const validComment = (value: unknown): value is ReviewComment => {
   const v = value as Record<string, unknown>;
   return (
     ["id", "path", "root", "scope", "ref", "token", "head", "base", "snippet", "body"].every(
-      (key) => typeof v[key] === "string",
+      (key) => typeof v[key] === "string" && (v[key].length <= 65536 || Array.from(v[key]).length <= 65536),
     ) &&
     (v.side === "additions" || v.side === "deletions") &&
     Number.isSafeInteger(v.start) &&
     Number.isSafeInteger(v.end) &&
     Number(v.start) > 0 &&
-    Number(v.end) >= Number(v.start)
+    Number(v.end) >= Number(v.start) && Number(v.end) - Number(v.start) <= 999
   );
 };
+const validBatch = (comments: readonly ReviewComment[]) =>
+  Array.isArray(comments) && comments.length <= 32 && comments.every(validComment);
 const validDraft = (value: unknown): value is ReviewCommentDraft => {
   if (!value || typeof value !== "object") return false;
   const draft = value as ReviewCommentDraft;
   return (
-    Array.isArray(draft.comments) &&
-    draft.comments.every(validComment) &&
+    validBatch(draft.comments) &&
     (!draft.editing || validComment(draft.editing)) &&
     (!draft.attachedIds ||
       draft.attachedIds.every(
@@ -60,7 +63,7 @@ const validDraft = (value: unknown): value is ReviewCommentDraft => {
       )) &&
     (!draft.submission ||
       (typeof draft.submission.requestId === "string" &&
-        draft.submission.comments.every(validComment)))
+        validBatch(draft.submission.comments)))
   );
 };
 export function readReviewComments(key: string): ReviewCommentDraft {
@@ -167,6 +170,7 @@ export function captureReviewComment(
     hiVirtual = Math.max(range.start, range.end),
     first = realLineForVirtual(map, mapSide, loVirtual),
     last = realLineForVirtual(map, mapSide, hiVirtual);
+  if (hiVirtual - loVirtual > 999) throw Error("Select at most 1,000 lines");
   if (first === undefined || last === undefined || last - first !== hiVirtual - loVirtual ||
       !isRangeInSinglePatchHunk(map, mapSide, first, last))
     throw Error("Selected review lines are not in the patch");
@@ -176,7 +180,7 @@ export function captureReviewComment(
       : historicalText.split("\n").slice(first - 1, last);
   if (lines.length !== hiVirtual - loVirtual + 1)
     throw Error("Selected review lines are not in the patch");
-  return {
+  const comment: ReviewComment = {
     ...version,
     id: "review-" + Date.now() + "-" + Math.random().toString(36).slice(2),
     path,
@@ -186,6 +190,8 @@ export function captureReviewComment(
     snippet: lines.join("\n"),
     body: "",
   };
+  if (!validComment(comment)) throw Error("Select a shorter snippet (65,536 characters maximum)");
+  return comment;
 }
 export function detachReviewComments(key: string): void {
   updateReviewComments(key, (draft) => ({ ...draft, attachedIds: [] }));

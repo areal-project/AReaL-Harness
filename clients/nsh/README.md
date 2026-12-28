@@ -118,9 +118,17 @@ bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
 
 媒体入口需要 ffprobe 和 GUI 的 pnpm 依赖，仅传入本次隔离窗口的连续录像。每次生成独立的 .nsh/video-*/media-manifest.json，调用 audit:video 时同时指定 R-FLOW-015、任务、输出目录和 --dry-run。离线 fallback 的 verified:false 只证明格式兼容，不上传或认定视觉验收通过。
 
+## 会话工作台
+
+- **Terminal** 最多同时运行四个终端。点加号创建，用方向键切换标签，清屏和关闭只作用于当前标签。切换项目或线程会卸载原会话的全部终端。上次请求未确认清理时先点 **Check again** 核对。
+- **Files** 按需展开文件夹，沿用 Host 默认过滤，每个目录最多显示 1,000 项。选中文件可只读查看不超过 2 MiB 的 UTF-8 文本。拖动分隔条调整阅读空间，**Copy path** 复制项目相对路径。
+- 助手消息和已展开的历史消息在代码块上方显示语言与 **Copy**。逐行评审单条最多覆盖 1,000 行，每个字段最多 65,536 个字符，每组最多 32 条。
+
 ## Host 浏览器预览
 
-打开已连接的线程，从侧栏选择 Browser，再输入 HTTP(S) 地址并点 Open page。留空会打开空白页。预览只展示 Host 画面，默认每秒 5 帧。Take over 后在 Chromium 原窗口操作，Return to agent 等待 Host 返回新控制代次。Freeze 后点击画面选择元素，End selection 清除底图。Hide browser 只退订。需要结束页面时先点 Close page。断线、切换线程或撤权会清屏，重连只在原 Host、项目服务代次和设备身份下重新订阅已知页面。不会重放写命令。
+打开已连接的线程，从工具栏选择 **Browser**，输入 HTTP(S) 地址后按回车。协商到 `browserInteractiveV1` 时，客户端请求 2× 画面，**Take over** 后可直接在侧栏使用鼠标、滚轮、键盘和输入法。未协商时使用默认每秒 5 帧的预览。**Return to agent** 等待 Host 返回新控制代次。
+
+点选取按钮或 **Freeze** 冻结画面，再点击目标元素。出现选框后，**Add element to draft** 将 Host 返回的元素截图作为 PNG 附件加入当前会话草稿，发送前可预览或移除。**End selection** 退出选取。关闭侧栏只退订，需要结束页面时点 **Close page**。断线、切换线程或撤权会清屏，重连只在原 Host、项目服务代次和设备身份下重新订阅已知页面。不会重放写命令。
 
 内置提供方默认拒绝配对设备。Host 所有者必须单独批准本机设备的 observe、submit，并在服务目录的 host/browser-permissions.json 为该设备、项目、规范工作区和当前代次显式授予 view、browse、capture。冻结 PNG 的 attachment.read 还需要 manage，普通预览不需要。不要给不可信设备管理权限。由 Host 所有者在私有目录原子替换该文件，权限 0600，保留其他项目的条目。示意字段如下，设备 ID 取自配对批准结果，其余取自本代 Host 描述和项目状态。
 

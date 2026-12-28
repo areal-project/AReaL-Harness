@@ -44,10 +44,14 @@ test("Git buttons read back the new state and review after each confirmed operat
   await app.waitFor("id:review.git.stage");
   await app.press("id:review.git.stage");
   await app.waitFor("Staged all changes");
+  await app.press("id:review.refresh");
+  await app.waitFor("id:review.git.unstage");
+  expect(app.count("id:review.git.receipt")).toBe(0);
   await app.press("id:review.git.unstage");
   await app.waitFor("Unstaged all changes");
   await app.press("id:review.scope.uncommitted");
   await app.waitFor("uncommitted.ts +1 −1");
+  expect(app.count("id:review.git.receipt")).toBe(0);
   await app.press("id:review.git.commit");
   await app.waitFor("id:review.git.message");
   await app.type("id:review.git.message", "save");
