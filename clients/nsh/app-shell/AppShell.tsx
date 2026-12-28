@@ -879,53 +879,61 @@ export function AppShell(props: AppShellProps) {
   const nativeBotsActive = computed(() => surfaceOwner() === "bots" && !slotSession());
   type NavHistoryEntry =
     | { kind: "thread"; target: Target }
-    | { kind: "tasks" }
-    | { kind: "bots" };
+    | { kind: "empty" | "tasks" | "bots" };
   const navHistory = signal<NavHistoryEntry[]>([]);
   const navHistoryIndex = signal(-1);
-  let navigatingHistory = false;
-  const recordNavEntry = (entry: NavHistoryEntry) => {
-    if (navigatingHistory) return;
-    const list = navHistory();
-    const idx = navHistoryIndex();
-    const cur = idx >= 0 ? list[idx] : undefined;
-    const same =
-      cur &&
-      cur.kind === entry.kind &&
-      (cur.kind !== "thread" ||
-        (entry.kind === "thread" &&
-          cur.target.projectId === entry.target.projectId &&
-          cur.target.threadId === entry.target.threadId));
-    if (same) return;
-    const next = [...list.slice(0, idx + 1), entry].slice(-32);
-    navHistory.set(next);
-    navHistoryIndex.set(next.length - 1);
+  const navigatingHistory = signal(false);
+  const currentEntry = (): NavHistoryEntry | undefined => {
+    if (connectionPhase() !== "connected") return;
+    const owner = surfaceOwner();
+    if (owner === "tasks" || owner === "bots") return { kind: owner };
+    if (owner !== "chat" || draftTarget()) return;
+    const target = active();
+    return target ? { kind: "thread", target } : { kind: "empty" };
   };
-  const canGoBack = () => navHistoryIndex() > 0;
-  const canGoForward = () => navHistoryIndex() >= 0 && navHistoryIndex() < navHistory().length - 1;
-  const navigateHistoryDelta = (delta: -1 | 1) => {
-    const nextIdx = navHistoryIndex() + delta;
+  const matches = (a?: NavHistoryEntry, b?: NavHistoryEntry) =>
+    a && b && a.kind === b.kind && (a.kind !== "thread" || (b.kind === "thread" && keyOf(a.target) === keyOf(b.target)));
+  const enabled = (entry: NavHistoryEntry) => {
+    if (entry.kind === "bots") return botsEnabled();
+    if (entry.kind === "tasks") return !tasksUnavailable();
+    if (entry.kind === "thread") return !!locate(groups(), entry.target);
+    return !active() && !draftTarget();
+  };
+  const historyIndex = (delta: -1 | 1) => {
+    if (navigatingHistory() || connectionPhase() !== "connected") return -1;
     const list = navHistory();
-    if (nextIdx < 0 || nextIdx >= list.length) return;
-    navHistoryIndex.set(nextIdx);
-    const entry = list[nextIdx];
-    navigatingHistory = true;
+    for (let i = navHistoryIndex() + delta; i >= 0 && i < list.length; i += delta) {
+      if (enabled(list[i]) && !matches(list[i], currentEntry())) return i;
+    }
+    return -1;
+  };
+  const canGoBack = () => historyIndex(-1) >= 0;
+  const canGoForward = () => historyIndex(1) >= 0;
+  const navigateHistoryDelta = async (delta: -1 | 1) => {
+    const index = historyIndex(delta);
+    if (index < 0) return;
+    const entry = navHistory()[index];
+    navigatingHistory.set(true);
     try {
-      if (entry.kind === "thread") void select(entry.target);
-      else if (entry.kind === "tasks") void openSurface("tasks");
-      else if (entry.kind === "bots") void openSurface("bots");
+      if (entry.kind === "thread") await select(entry.target);
+      else if (entry.kind === "empty") await leaveWorkspaceSlot();
+      else await openSurface(entry.kind);
+      if (!disposed && enabled(entry) && matches(entry, currentEntry())) navHistoryIndex.set(index);
     } finally {
-      navigatingHistory = false;
+      navigatingHistory.set(false);
     }
   };
   effect(() => {
-    const owner = surfaceOwner();
-    const target = owner === "chat" ? active() : null;
+    const entry = currentEntry();
+    if (!entry || untracked(navigatingHistory)) return;
     queueMicrotask(() => {
-      if (disposed) return;
-      if (owner === "tasks") recordNavEntry({ kind: "tasks" });
-      else if (owner === "bots") recordNavEntry({ kind: "bots" });
-      else if (target) recordNavEntry({ kind: "thread", target });
+      if (disposed || navigatingHistory() || !matches(entry, currentEntry())) return;
+      const list = navHistory();
+      const index = navHistoryIndex();
+      if (matches(entry, list[index])) return;
+      const next = [...list.slice(0, index + 1), entry].slice(-32);
+      navHistory.set(next);
+      navHistoryIndex.set(next.length - 1);
     });
   });
   void Storage.getItem("areal:nsh:settings-locale")
@@ -1509,6 +1517,7 @@ export function AppShell(props: AppShellProps) {
     return true;
   }
   async function openWorkspaceSlot(kind: WorkspaceSlotSurface) {
+    if (kind === "bots" && !botsEnabled()) return;
     const myNav = ++navEpoch;
     cancelPendingCoreJump();
     returning = undefined;

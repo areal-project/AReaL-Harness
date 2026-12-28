@@ -1,7 +1,7 @@
 import { Scroll, Text, View, cleanup, colorScheme, signal } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { AlertCircle, Bot, PanelLeft } from "nsh-icon-lucide";
+import { AlertCircle, ArrowLeft, Bot, PanelLeft } from "nsh-icon-lucide";
 import { Button, Input, Spinner, Tooltip } from "nsh-longbridge";
 import { isConfirmedDefiniteRejection } from "../../../client-ts/src/composer-session/index.ts";
 import { isPlainRecord } from "../../shared/hostRpcError";
@@ -238,6 +238,10 @@ export function NativeBotsAuthView(props: {
             </Button>
           ) : null
         }
+        <Button variant="ghost" size="sm" testID="bots.backToChat" onPress={props.onBackToChat}>
+          <Icon icon={ArrowLeft} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          {tr("Back to chat")}
+        </Button>
         <Text
           style={{
             fontSize: tokens.typography.body,
