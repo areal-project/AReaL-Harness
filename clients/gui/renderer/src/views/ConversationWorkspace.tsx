@@ -929,12 +929,24 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
         }
       : undefined;
 
+  const deferred =
+    isActiveView &&
+    project &&
+    thread &&
+    !conversationSubmitReadOnly &&
+    !thread.cloud &&
+    !startup.restorationFailed
+      ? services.writes?.deferred?.(project.id, thread.id)
+      : undefined;
   if (
     isActiveView &&
     (!project ||
       !thread ||
       conversationSubmitReadOnly ||
-      ("persistedHistory" in thread && thread.persistedHistory === true && platformReadOnly) ||
+      ("persistedHistory" in thread &&
+        thread.persistedHistory === true &&
+        platformReadOnly &&
+        !deferred) ||
       (thread.cloud && readOnly))
   ) {
     return null;
@@ -951,15 +963,6 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
       ? sideChats.creationError(project.id, thread.id)
       : undefined;
 
-  const deferred =
-    isActiveView &&
-    project &&
-    thread &&
-    !conversationSubmitReadOnly &&
-    !thread.cloud &&
-    !startup.restorationFailed
-      ? services.writes?.deferred?.(project.id, thread.id)
-      : undefined;
   const activeComposerProps: Omit<
     React.ComponentProps<typeof Composer>,
     "persistentEditor"

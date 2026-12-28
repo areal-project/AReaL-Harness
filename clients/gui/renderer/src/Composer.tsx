@@ -610,7 +610,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           unsupportedEffort ||
           preDispatchAbortOrBlock ||
           (!sendStarted && files.length)) &&
-        (deferred || isCurrent()) &&
+        ((deferred && e instanceof SendCancelled) || isCurrent()) &&
         draftVersion() === submittedDraftVersion &&
         !composerDraftStorage.getItem(key) &&
         !attachmentDrafts.get(key)?.some((file) => !files.includes(file)) &&
@@ -745,7 +745,14 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   };
 
   const configure = async (values: Data) => {
-    if (readOnly || session.selectorsLocked || disabled || sending.has(key) || !config) return;
+    if (
+      (readOnly && !session.cold.local) ||
+      session.selectorsLocked ||
+      disabled ||
+      sending.has(key) ||
+      !config
+    )
+      return;
     if (session.cold.local) {
       session.cold.edit(values);
       return;

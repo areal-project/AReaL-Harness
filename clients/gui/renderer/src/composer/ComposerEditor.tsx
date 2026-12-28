@@ -71,7 +71,7 @@ export function renderComposerEditor({
         )
       }
       modelDisabled={
-        session.readOnly ||
+        (session.readOnly && !session.cold.local) ||
         editorDisabled ||
         executionBlocked ||
         session.compacting ||
