@@ -79,6 +79,144 @@ async fn submit(engine: &Arc<Engine>, params: &Value) -> Result<Value> {
         .await
 }
 
+fn update_local_provider(engine: &Arc<Engine>, update: impl FnOnce(&mut Provider)) {
+    let mut configured = engine.desktop.configured_models.read().unwrap().clone();
+    let provider = configured
+        .providers
+        .iter_mut()
+        .find(|provider| provider.id == "local")
+        .unwrap();
+    update(provider);
+    engine.install_configured_models(configured).unwrap();
+}
+
+#[tokio::test]
+async fn atomic_submit_clears_provider_reasoning_default_on_plain_model_switch() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
+    update_local_provider(&engine, |provider| {
+        provider.parameters.reasoning_effort = Some("high".into());
+    });
+
+    let mut params = message(&thread, "plain-switch", 1);
+    params["model"]["modelId"] = json!("plain");
+    params["parameters"] = Value::Null;
+    let result = submit(&engine, &params).await.unwrap();
+    assert_eq!(result["configRevision"], 2);
+    let configuration = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
+    assert_eq!(configuration.model.as_ref().unwrap().model_id, "plain");
+    assert_eq!(configuration.parameters.reasoning_effort, None);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn atomic_submit_clears_inherited_plain_reasoning_for_options_only_delta() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
+    engine
+        .configure_thread(ConfigureThread {
+            request_id: Some("configure-plain".into()),
+            options: None,
+            thread_id: thread.clone(),
+            expected_revision: 1,
+            agent_profile: None,
+            model: Some(ModelRef {
+                provider_id: "local".into(),
+                model_id: "plain".into(),
+            }),
+            reset_model: false,
+            parameters: Some(ModelParameters {
+                reasoning_effort: Some("high".into()),
+                ..Default::default()
+            }),
+            selected_skills: None,
+        })
+        .await
+        .unwrap();
+    let before = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
+    assert_eq!(before.revision, 2);
+    assert_eq!(before.model.as_ref().unwrap().model_id, "plain");
+    assert_eq!(before.parameters.reasoning_effort.as_deref(), Some("high"));
+
+    let mut options_only = message(&thread, "plain-options", 2);
+    options_only["model"] = Value::Null;
+    options_only["parameters"] = Value::Null;
+    let result = submit(&engine, &options_only).await.unwrap();
+    assert_eq!(result["configRevision"], 3);
+    let configuration = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
+    assert_eq!(configuration.parameters.reasoning_effort, None);
+
+    let mut explicit = message(&thread, "plain-explicit", 3);
+    explicit["model"] = Value::Null;
+    explicit["parameters"] = json!({"reasoningEffort": "high"});
+    let error = submit(&engine, &explicit).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("MODEL_REASONING_EFFORT_UNSUPPORTED")
+    );
+    assert_eq!(
+        desktop(&engine.read(&thread, true).await.unwrap())
+            .configuration
+            .revision,
+        3
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn atomic_submit_refreshes_provider_before_merging_model_parameters() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, thread) = fixture(root.path(), "http://127.0.0.1:9/").await;
+    update_local_provider(&engine, |provider| {
+        provider.protocol = "chatCompletions".into();
+        provider.parameters.reasoning_effort = Some("high".into());
+    });
+    engine
+        .configure_thread(ConfigureThread {
+            request_id: Some("configure-chat".into()),
+            options: None,
+            thread_id: thread.clone(),
+            expected_revision: 1,
+            agent_profile: None,
+            model: Some(ModelRef {
+                provider_id: "local".into(),
+                model_id: "plain".into(),
+            }),
+            reset_model: false,
+            parameters: Some(ModelParameters {
+                reasoning_effort: Some("high".into()),
+                ..Default::default()
+            }),
+            selected_skills: None,
+        })
+        .await
+        .unwrap();
+    let previous = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
+    assert_eq!(
+        previous.provider.as_ref().unwrap().protocol,
+        "chatCompletions"
+    );
+    assert_eq!(
+        previous.parameters.reasoning_effort.as_deref(),
+        Some("high")
+    );
+
+    update_local_provider(&engine, |provider| {
+        provider.protocol = "responses".into();
+        provider.parameters = ModelParameters::default();
+    });
+    let mut params = message(&thread, "provider-refresh", previous.revision);
+    params["model"] = Value::Null;
+    params["parameters"] = json!({"serviceTier": "default"});
+    let result = submit(&engine, &params).await.unwrap();
+    assert_eq!(result["configRevision"], previous.revision + 1);
+    let updated = desktop(&engine.read(&thread, true).await.unwrap()).configuration;
+    assert_eq!(updated.provider.as_ref().unwrap().protocol, "responses");
+    assert_eq!(updated.parameters.reasoning_effort, None);
+    engine.shutdown().await;
+}
+
 #[tokio::test]
 async fn atomic_submit_rejections_leave_snapshot_and_ledger_untouched() {
     let root = tempfile::tempdir().unwrap();
