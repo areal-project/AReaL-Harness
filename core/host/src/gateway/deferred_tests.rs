@@ -484,6 +484,27 @@ async fn worktree_binding() {
         phase(&f, &req, "preparing").await["executionProjectId"],
         "checkout"
     );
+    let mut queued = req.clone();
+    queued["commandId"] = json!(uuid::Uuid::new_v4());
+    session.request(&queued).await.unwrap();
+    let mut cancellation = cancel(&queued);
+    assert_eq!(
+        session
+            .request(&cancellation)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "NOT_FOUND"
+    );
+    cancellation["params"]["executionProjectId"] = json!("checkout");
+    assert_eq!(
+        session.request(&cancellation).await.unwrap()["outcome"],
+        "cancelled"
+    );
+    assert_eq!(
+        phase(&f, &queued, "cancelled").await["executionProjectId"],
+        "checkout"
+    );
     catalog[1]["logicalProjectId"] = json!("unrelated");
     storage::write(&projects, &catalog).unwrap();
     let mut service = f.host.slots.borrow()["project"].service.clone().unwrap();
