@@ -63,6 +63,7 @@ export function renderComposerEditor({
           />
         )
       }
+      deferredConfig={!!session.cold.local}
       modelConfig={config}
       modelControl={
         config ? undefined : (

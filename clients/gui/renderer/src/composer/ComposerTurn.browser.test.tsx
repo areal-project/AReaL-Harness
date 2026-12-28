@@ -60,6 +60,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       idleQueueSteer?: boolean;
       deferred?: ComposerProps["deferred"];
       persisted?: boolean;
+      warming?: boolean;
       stageSend?: ComposerProps["stageSend"];
       outcomes?: Data;
       id?: string;
@@ -120,6 +121,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       },
       state: {
         connected: !staleHistory && !options.persisted,
+        hostState: options.warming ? "starting" : undefined,
         queues: { [id]: options.queue },
         threads: { [id]: thread },
         interactions: { thread: { data: cards } },
@@ -269,6 +271,72 @@ test("cold deferred read settles A while B is being edited", async () => {
   });
   await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
   expect(input().textContent).not.toContain("second");
+});
+
+test.each(["EXPIRED", "TARGET_CHANGED", "FORBIDDEN"])(
+  "cold deferred %s restores text and attachments",
+  async (code) => {
+    const { render, input, send, draftKey, action } = mount();
+    const api = coldHost();
+    api.send.mockRejectedValueOnce(
+      Object.assign(new Error(code), { code, submissionUnknown: false }),
+    );
+    const file = new File(["note"], "note.txt", { type: "text/plain" });
+    attachmentDrafts.set(draftKey, [file]);
+    action.mockResolvedValueOnce({ uri: "areal://blob/note", mimeType: "text/plain" });
+    composerDraftStorage.setItem(draftKey, "我的草稿");
+    render("a", "completed", [], false, {
+      configured: true,
+      persisted: true,
+      deferred: api.deferred,
+    });
+    await userEvent.click(send());
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+    expect(api.send.mock.calls[0][2]).toEqual({
+      ...api.target,
+      draftRevision: 0,
+      expectedConfigRevision: 1,
+      text: "我的草稿",
+      attachments: [
+        { type: "file", url: "areal://blob/note", name: "note.txt", mimeType: "text/plain" },
+      ],
+    });
+    await vi.waitFor(() => expect(input().textContent).toContain("我的草稿"));
+    expect(attachmentDrafts.get(draftKey)).toEqual([file]);
+    expect(api.read).not.toHaveBeenCalled();
+  },
+);
+
+test("cold deferred lost acknowledgement only reads the original command", async () => {
+  const { render, send, draftKey, action } = mount();
+  const api = coldHost();
+  api.send.mockRejectedValueOnce(new Error("disconnected"));
+  composerDraftStorage.setItem(draftKey, "lost");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.preparation?.unknown).toBe(true));
+  expect(send().disabled).toBe(true);
+  await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.queueItemId).toBe("q"));
+  expect(api.read).toHaveBeenCalledWith("logical", api.send.mock.calls[0][1], api.target);
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(action).not.toHaveBeenCalled();
+});
+
+test("cold deferred fallback uses ordinary send when negotiation is absent", async () => {
+  const { render, send, draftKey, action, host } = mount();
+  composerDraftStorage.setItem(draftKey, "ordinary");
+  render("a", "completed", [], false, { configured: true, persisted: true, warming: true });
+  expect(
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!.disabled,
+  ).toBe(false);
+  await userEvent.click(send());
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith("send", expect.objectContaining({ text: "ordinary" })),
+  );
 });
 
 function key(target: HTMLElement, values: KeyboardEventInit, type = "keydown") {

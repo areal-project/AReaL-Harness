@@ -162,7 +162,7 @@ export function useComposerSession({
       !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
   const authoritativeConfig = project.configurations?.[thread.id];
-  const summary = project.summaries?.find((item: Data) => item.id === thread.id);
+  const summary = dataItems(project.summaries).find((item: Data) => item.id === thread.id);
   const base = resolveComposerConfig(
     project.id,
     thread.id,
@@ -174,18 +174,18 @@ export function useComposerSession({
     !thread.cloud &&
     !draft.creatingGoal &&
     isOrdinaryConversation(thread, base) &&
-    !running &&
     !compacting;
   const cold = useColdConfiguration(
     canDefer ? deferred : undefined,
     thread.id,
     base,
-    cached ||
-      wakeable ||
-      silentWarming ||
-      !project.state?.connected ||
-      (thread.executionLocalReady ?? project.localExecutionReady) === false ||
-      !base,
+    !running &&
+      (cached ||
+        wakeable ||
+        silentWarming ||
+        !project.state?.connected ||
+        (thread.executionLocalReady ?? project.localExecutionReady) === false ||
+        !base),
   );
   const config = cold.config;
   const connectionUnavailable =
@@ -241,7 +241,8 @@ export function useComposerSession({
     compacting,
     running,
     editing: !!queueEditor.edit,
-    cached: cached && !cold.local,
+    cached:
+      cached && !cold.local && !(canDefer && authoritativeConfig && (wakeable || silentWarming)),
   });
   const startingTurn = pendingTurn && !activeDraft?.deferred;
   const stop = () => {
@@ -327,7 +328,8 @@ export function useComposerSession({
     emptyDraft &&
     !draft.creatingGoal &&
     !queueEditor.edit;
-  const permission = config ? permissionMode(config) : undefined;
+  const permission =
+    cold.local && !base && !cold.preset ? "custom" : config ? permissionMode(config) : undefined;
   const planActive = permission === "plan";
   const executionPermission = planActive
     ? permissionMode({
