@@ -61,6 +61,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       deferred?: ComposerProps["deferred"];
       persisted?: boolean;
       warming?: boolean;
+      catalogOnly?: boolean;
       stageSend?: ComposerProps["stageSend"];
       outcomes?: Data;
       id?: string;
@@ -94,22 +95,26 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
     const project = {
       id: projectId,
       outcomes: options.outcomes,
-      models: options.configured
-        ? [
-            { ...model, available: true, reasoningEffortOptions: ["low", "high"] },
-            ...(options.deferred
-              ? [
-                  {
-                    ...model,
-                    modelId: "other",
-                    available: true,
-                    reasoningEffortOptions: ["low", "high"],
-                    defaultReasoningEffort: "high",
-                  },
-                ]
-              : []),
-          ]
-        : [],
+      models:
+        options.configured || options.catalogOnly
+          ? [
+              { ...model, available: true, reasoningEffortOptions: ["low", "high"] },
+              ...(options.deferred
+                ? [
+                    {
+                      ...model,
+                      modelId: "other",
+                      available: true,
+                      reasoningEffortOptions: ["low", "high"],
+                      defaultReasoningEffort: "high",
+                    },
+                  ]
+                : []),
+            ]
+          : [],
+      lastAcceptedModel: options.catalogOnly
+        ? { model, modelId: model.modelId, reasoningEffort: "high" }
+        : undefined,
       pending: options.pending ?? [],
       configurations: options.configured ? { [id]: config } : {},
       core: {
@@ -120,7 +125,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
         },
       },
       state: {
-        connected: !staleHistory && !options.persisted,
+        connected: !staleHistory && !options.persisted && !options.warming,
         hostState: options.warming ? "starting" : undefined,
         queues: { [id]: options.queue },
         threads: { [id]: thread },
@@ -326,13 +331,45 @@ test("cold deferred lost acknowledgement only reads the original command", async
   expect(action).not.toHaveBeenCalled();
 });
 
+test("cold deferred uses the last catalog before configuration without submitting display defaults", async () => {
+  const { host, render, draftKey, send } = mount();
+  const api = coldHost();
+  composerDraftStorage.setItem(draftKey, "start");
+  render("a", "completed", [], false, {
+    warming: true,
+    catalogOnly: true,
+    modelId: "known",
+    deferred: api.deferred,
+  });
+  expect(host.querySelector('[data-testid="composer-model-trigger"]')?.textContent).toContain(
+    "known",
+  );
+  expect(host.querySelector('button[aria-label^="选择思考强度"]')?.ariaLabel).toContain("高");
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  expect(api.send.mock.calls[0][2]).toEqual({ ...api.target, text: "start", draftRevision: 0 });
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+});
+
+test("cold deferred selectors are enabled during warm-up before the history arrives", async () => {
+  const { render, host } = mount();
+  render("a", "completed", [], false, {
+    configured: true,
+    warming: true,
+    deferred: coldHost().deferred,
+  });
+  expect(
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!.disabled,
+  ).toBe(false);
+});
+
 test("cold deferred fallback uses ordinary send when negotiation is absent", async () => {
   const { render, send, draftKey, action, host } = mount();
   composerDraftStorage.setItem(draftKey, "ordinary");
   render("a", "completed", [], false, { configured: true, persisted: true, warming: true });
-  expect(
-    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!.disabled,
-  ).toBe(false);
+  expect(host.querySelector<HTMLButtonElement>('button[aria-label^="更改权限"]')!.disabled).toBe(
+    true,
+  );
   await userEvent.click(send());
   await vi.waitFor(() =>
     expect(action).toHaveBeenCalledWith("send", expect.objectContaining({ text: "ordinary" })),

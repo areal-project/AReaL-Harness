@@ -178,6 +178,7 @@ export function useComposerSession({
   const cold = useColdConfiguration(
     canDefer ? deferred : undefined,
     thread.id,
+    project,
     base,
     !running &&
       (cached ||
@@ -241,8 +242,7 @@ export function useComposerSession({
     compacting,
     running,
     editing: !!queueEditor.edit,
-    cached:
-      cached && !cold.local && !(canDefer && authoritativeConfig && (wakeable || silentWarming)),
+    cached: cached && !cold.local,
   });
   const startingTurn = pendingTurn && !activeDraft?.deferred;
   const stop = () => {

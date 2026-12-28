@@ -1,3 +1,4 @@
+import { resolveNewConversationModel } from "@areal/workbench/model-selection";
 import type { RemoteSessionSendDeferredParams } from "@areal/client/protocol";
 import { useSyncExternalStore } from "react";
 import type { Data } from "../services.js";
@@ -23,6 +24,7 @@ function publish() {
 export function useColdConfiguration(
   owner: ComposerProps["deferred"],
   threadId: string,
+  project: Data,
   base: Data | undefined,
   cold: boolean,
 ) {
@@ -38,12 +40,25 @@ export function useColdConfiguration(
     () => undefined,
   );
   const local = owner && (cold || delta) ? owner : undefined;
+  // 未取得线程配置时只借用同项目目录作展示，不将展示默认值塞进提交差量。
+  const fallback =
+    local && !base && !delta?.model
+      ? resolveNewConversationModel(project.models, project.lastAcceptedModel)
+      : undefined;
   const config: Data | undefined = local
     ? {
         ...base,
-        model: delta?.model ?? base?.model ?? null,
+        model:
+          delta?.model ??
+          base?.model ??
+          (fallback?.candidate?.providerId ? fallback.candidate : null),
+        modelName: base?.modelName ?? fallback?.candidate?.modelId,
         parameters: { ...base?.parameters, ...delta?.parameters },
-        resolvedParameters: { ...base?.resolvedParameters, ...delta?.parameters },
+        resolvedParameters: {
+          reasoningEffort: fallback?.rememberedEffort,
+          ...base?.resolvedParameters,
+          ...delta?.parameters,
+        },
         options: { ...base?.options, ...delta?.options },
       }
     : base;
