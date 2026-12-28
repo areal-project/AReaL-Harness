@@ -19,17 +19,24 @@ export async function openHostPreview(page, url) {
 
 export async function openMigrationPreview(page, url, mode) {
   if (mode === "bundled") return openHostPreview(page, url);
-  assert.equal(mode, "external");
+  assert.ok(mode === "external" || mode === "unavailable");
   // 首次检查期间也可能短暂显示地址栏，不能据此判断浏览器已安装。
   await page.getByRole("heading", { name: "浏览器运行时", exact: true }).waitFor();
   await page
     .getByRole("status")
     .filter({
-      hasText: /^首次使用需下载约 [1-9]\d* MiB，安装后约占 [1-9]\d* MiB。$/,
+      hasText:
+        mode === "unavailable"
+          ? /^此版本不支持安装浏览器，请换用含浏览器运行时的版本。$/
+          : /^首次使用需下载约 [1-9]\d* MiB，安装后约占 [1-9]\d* MiB。$/,
     })
     .waitFor();
   for (const name of ["下载并安装", "离线导入已签名介质"]) {
     const action = page.getByRole("button", { name, exact: true });
+    if (mode === "unavailable") {
+      assert.equal(await action.count(), 0, name);
+      continue;
+    }
     await action.waitFor();
     assert.ok(await action.isEnabled(), name);
   }

@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { storedThreadReader } from "./support/smoke-projects.mts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
+import {
+  migrationSelection,
+  runMigration,
+  migrationRequest,
+  migrationPreviewMode,
+} from "./migration-scenarios.mjs";
 
 const plans = {
   resources: ["resources", "background", "restoreChildren"],
@@ -99,4 +104,84 @@ test("migration reads the original thread only from its Host registration", asyn
   await assert.rejects(read, /thread ID/);
   for (const rows of [[], [project, project], [{ ...project, workspace: root }]])
     assert.throws(() => storedThreadReader(rows, "p", workspace, "t"));
+});
+
+const guidance = "AReaL runtime context (not a user request):\nbrowser_v1";
+
+test("migration matches the second user turn before browser guidance and keeps tool boundaries", () => {
+  const msgs = [
+    { role: "user", content: "检查当前项目" },
+    { role: "tool", content: "previous result" },
+    { role: "user", content: [{ type: "text", text: "启动子任务" }, { type: "image_url" }] },
+    { role: "user", content: guidance },
+  ];
+  const request = { last: 2, text: "启动子任务" };
+  assert.deepEqual(migrationRequest(msgs), request);
+  msgs.push({ role: "tool", content: "spawned" }, { role: "user", content: guidance });
+  assert.deepEqual(migrationRequest(msgs), request);
+});
+
+test("migration ignores multipart guidance but preserves quoted context in user text", () => {
+  const context = { role: "user", content: [{ type: "text", text: guidance }] };
+  assert.deepEqual(migrationRequest([context]), { last: -1, text: "" });
+  const text = "Explain " + guidance;
+  assert.deepEqual(migrationRequest([{ role: "user", content: text }, context]), { last: 0, text });
+});
+
+async function previewFixture(t, bundled = false) {
+  const root = await mkdtemp(join(tmpdir(), "migration-preview-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "areal-core"));
+  if (bundled) await mkdir(join(root, "areal-browser"));
+  return async (build, core) => {
+    await writeFile(join(root, "desktop-build.json"), JSON.stringify(build));
+    await writeFile(join(root, "areal-core/manifest.json"), JSON.stringify(core));
+    return migrationPreviewMode(root);
+  };
+}
+
+const external = { browserRuntimeMode: "external" };
+const local = { profile: "release-local" };
+const digest = "a".repeat(64);
+const pinned = { ...external, browserRuntime: { descriptorSha256: digest } };
+
+test("slim local apps without signed media expect the unsupported preview", async (t) => {
+  const preview = await previewFixture(t);
+  assert.equal(await preview(external, local), "unavailable");
+  assert.equal(await preview(external, { profile: "debug" }), "unavailable");
+});
+
+test("migration rejects missing release pins, partial contracts and mismatched browser resources", async (t) => {
+  const preview = await previewFixture(t);
+  const core = { profile: "release", browserRuntimeDescriptorSha256: digest };
+  assert.equal(await preview(pinned, core), "external");
+  await assert.rejects(preview(external, { profile: "release" }), assert.AssertionError);
+  await assert.rejects(
+    preview(external, { ...local, browserRuntimeDescriptorSha256: digest }),
+    assert.AssertionError,
+  );
+  await assert.rejects(preview({ ...external, browserRuntime: {} }, local), assert.AssertionError);
+  await assert.rejects(
+    preview(
+      { ...external, browserRuntime: { descriptorSha256: "bad" } },
+      { ...local, browserRuntimeDescriptorSha256: "bad" },
+    ),
+    assert.AssertionError,
+  );
+  await assert.rejects(preview(pinned, local), assert.AssertionError);
+  await assert.rejects(
+    preview(pinned, { ...core, browserRuntimeDescriptorSha256: "b".repeat(64) }),
+    assert.AssertionError,
+  );
+  await assert.rejects(preview({ browserRuntimeMode: "bundled" }, local), assert.AssertionError);
+});
+
+test("bundled preview needs the matching mode and no external runtime", async (t) => {
+  const preview = await previewFixture(t, true);
+  assert.equal(await preview({ browserRuntimeMode: "bundled" }, local), "bundled");
+  await assert.rejects(preview(external, local), assert.AssertionError);
+  await assert.rejects(
+    preview({ ...pinned, browserRuntimeMode: "bundled" }, local),
+    assert.AssertionError,
+  );
 });

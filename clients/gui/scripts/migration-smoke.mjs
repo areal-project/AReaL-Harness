@@ -1,6 +1,11 @@
 import { storedThreadReader } from "./support/smoke-projects.mts";
 import { evaluateFrames } from "./support/frame-wait.mjs";
-import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
+import {
+  migrationSelection,
+  runMigration,
+  migrationRequest,
+  migrationPreviewMode,
+} from "./migration-scenarios.mjs";
 import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
@@ -170,17 +175,8 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" } }] }));
     return;
   }
-  const msgs = body.messages ?? [],
-    last = msgs.findLastIndex(
-      (m) =>
-        m.role === "user" &&
-        (!journey ||
-          typeof m.content !== "string" ||
-          !m.content.startsWith("AReaL runtime context (not a user request):")),
-    ),
-    content = msgs[last]?.content;
-  const text =
-    typeof content === "string" ? content : (content ?? []).map((x) => x.text ?? "").join("");
+  const msgs = body.messages ?? [];
+  const { last, text } = migrationRequest(msgs);
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   const send = (delta, finish_reason = null) =>
     res.write(
@@ -1730,27 +1726,9 @@ try {
           await openPanel("预览");
           const { openMigrationPreview, closeHostPreview } =
             await import("./conversation-native.mjs");
-          let mode = "bundled";
-          if (packagedResources) {
-            const build = JSON.parse(
-              await readFile(join(packagedResources, "desktop-build.json"), "utf8"),
-            );
-            mode = build.browserRuntimeMode;
-            assert.equal(
-              mode,
-              existsSync(join(packagedResources, "areal-browser")) ? "bundled" : "external",
-            );
-            if (mode === "external") {
-              const core = JSON.parse(
-                await readFile(join(packagedResources, "areal-core/manifest.json"), "utf8"),
-              );
-              assert.match(build.browserRuntime?.descriptorSha256, /^[a-f0-9]{64}$/);
-              assert.equal(
-                core.browserRuntimeDescriptorSha256,
-                build.browserRuntime.descriptorSha256,
-              );
-            }
-          }
+          const mode = packagedResources
+            ? await migrationPreviewMode(packagedResources)
+            : "bundled";
           await openMigrationPreview(page, previewUrl, mode);
           if (mode === "bundled") {
             await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
@@ -1759,7 +1737,9 @@ try {
           } else {
             assert.deepEqual(previewLoads, []);
             checks.push(
-              "External browser offers download and signed offline import before first use",
+              mode === "unavailable"
+                ? "Local build without signed browser media reports installation unavailable"
+                : "External browser offers download and signed offline import before first use",
             );
           }
           await shot("06-preview");
