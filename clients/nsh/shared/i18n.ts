@@ -1702,6 +1702,11 @@ const zhCN = {
   "Bot service URL": "Bot 服务地址",
   "Review for me": "自动审查",
   "Preparing workspace…": "正在准备工作区…",
+  "Unable to read Bot service status.": "无法读取 Bot 服务状态。",
+  "Bot request unconfirmed. Refresh to check status.": "Bot 请求结果尚未确认，请刷新查看状态。",
+  "Bot service declined the request.": "Bot 服务拒绝了请求。",
+  "Sign-in status changed. Refresh and try again.": "登录状态已变化，请刷新后重试。",
+  "Incorrect username or password.": "用户名或密码错误。",
   "Bots service is configured and signed in.": "Bot 服务已配置并登录。",
   "Open Bots settings": "打开 Bots 设置",
   "Context usage starts after the first message": "发送首条消息后显示上下文用量"

@@ -126,7 +126,7 @@ import {
 } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
 import { NativeTasksWorkspace } from "../features/tasks";
-import { NativeBotsAuthView } from "../features/surfaces/NativeBotsAuthView";
+import { NativeBotsAuthView, type PendingBotCommand } from "../features/surfaces/NativeBotsAuthView";
 import { ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
 import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
@@ -989,6 +989,7 @@ export function AppShell(props: AppShellProps) {
     };
   };
   // 桌面已提供 Bots 入口；与 Labs 共用同一 Host、来源和持久化偏好。
+  const pendingBotCommands = new Map<string, PendingBotCommand>();
   const botsEnabled = signal(false);
   let labsKey = "";
   let unsubscribeLabs: (() => void) | undefined;
@@ -2738,6 +2739,7 @@ export function AppShell(props: AppShellProps) {
           if (nativeBotsActive()) {
             return (
               <NativeBotsAuthView
+                pending={pendingBotCommands}
                 host={host}
                 sidebarVisible={sidebarVisible()}
                 headerPaddingLeft={workspaceHeaderPaddingLeft({
