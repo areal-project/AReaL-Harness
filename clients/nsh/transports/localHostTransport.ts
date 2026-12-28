@@ -1221,7 +1221,7 @@ export function createOrdinaryHostWsAdapter(
         params.command !== "workspace" ||
         !(write
           ? ["gitStage", "gitUnstage", "gitCommit", "gitPush"]
-          : ["review", "turnReview", "gitState"]).includes(String(request.operation))
+          : ["review", "turnReview", "gitState", "list", "read"]).includes(String(request.operation))
       )
         throw Error("Review target changed");
       delete params.threadId;

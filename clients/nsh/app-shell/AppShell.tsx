@@ -80,6 +80,7 @@ import {
 import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
+import { FilesPane } from "../features/files/FilesPane";
 import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
@@ -444,7 +445,7 @@ export function AppShell(props: AppShellProps) {
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
   const sidebarCollapsed = signal(false);
-  const inspectorMode = signal<"changes" | "browser" | "side">("changes");
+  const inspectorMode = signal<"changes" | "browser" | "side" | "files">("changes");
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
@@ -3038,6 +3039,23 @@ export function AppShell(props: AppShellProps) {
                       />
                     </Button>
                     <Button
+                      variant="ghost" size="sm" iconOnly style={{ width: 28, height: 28 }}
+                      testID="files.toggle" accessibilityLabel={tr("Files")}
+                      tooltip={<Tooltip>{tr("Files")}</Tooltip>}
+                      selected={inspectorOpen() && inspectorMode() === "files"}
+                      disabled={!threadVisible()}
+                      onPress={() => {
+                        if (inspectorOpen() && inspectorMode() === "files") inspectorOpen.set(false);
+                        else {
+                          inspectorMode.set("files");
+                          inspectorOpen.set(true);
+                        }
+                      }}
+                    >
+                      <Icon icon={Folder} size={16} class={iconClassFor(colorScheme(),
+                        inspectorOpen() && inspectorMode() === "files" ? "default" : "muted")} />
+                    </Button>
+                    <Button
                       variant="ghost"
                       size="sm"
                       iconOnly
@@ -3729,6 +3747,11 @@ export function AppShell(props: AppShellProps) {
           const project = untracked(() =>
             projects().find((p) => p.projectId === target?.projectId),
           );
+          if (inspectorMode() === "files") {
+            return target && project
+              ? <FilesPane host={host} target={target} project={project} close={() => inspectorOpen.set(false)} />
+              : <SurfaceButton label={tr("Close files")} onPress={() => inspectorOpen.set(false)} />;
+          }
           if (sideOpen()) {
             if (!target) {
               return (

@@ -4,6 +4,16 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 // NSH 的主窗与设置窗共享同一个运行时。英文原文即键，中文逐项配对。
 export const uiLocale = signal<SettingsLocale>("en");
 const zhCN = {
+  "Files": "文件",
+  "Close files": "关闭文件面板",
+  "Copy path": "复制路径",
+  "Select a file": "选择文件",
+  "Empty folder": "空文件夹",
+  "File exceeds 2 MiB": "文件超过 2 MiB",
+  "Cannot display binary data": "无法显示二进制数据",
+  "Could not read this file. Check that it is accessible UTF-8 text up to 2 MiB.": "读取失败，请确认文件可访问、为 UTF-8 文本且不超过 2 MiB。",
+  "Could not list {0}. Refresh to retry.": "无法列出 {0}，请刷新重试。",
+  "Showing up to 1,000 entries per folder": "每个文件夹最多显示 1,000 项",
   "Code": "代码",
   "Use up to 32 comments and 65,536 characters per field.": "最多添加 32 条评论，每个字段最多 65,536 个字符。",
   "New terminal": "新建终端",

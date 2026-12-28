@@ -27,8 +27,24 @@ host.composerControl = async (_, id, params) => {
 };
 const record = (kind: string, target: Record<string, unknown>) =>
   sent.set([...sent(), kind + "/" + target.projectId + "/" + target.threadId]);
-host.request = async <T,>(_: string, params?: Record<string, unknown>) => {
+host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
   if (params?.command === "workspace" && params.threadId === "thread-main") {
+    const request = params.request as Record<string, unknown>;
+    if (request.operation === "list" || request.operation === "read") {
+      if (method !== "desktop.command" || request.threadId !== "thread-main" ||
+          request.projectId !== "proj-areal" || request.showAll || typeof request.path !== "string")
+        throw Error("Bad file request");
+      const path = request.path;
+      if (request.operation === "list") {
+        const names = path === "" ? ["src"] : path === "src" ? ["hello.ts", "huge", "binary", "gone"] : [];
+        return { path, truncated: false, total: names.length, entries: names.map(name => ({
+          name, dir: name === "src", size: name === "huge" ? 2097153 : 12, hidden: false,
+        })) } as T;
+      }
+      record("read/" + path, params);
+      if (path === "src/gone") throw Error("COMMAND_FAILED");
+      return { path, text: path === "src/binary" ? "a\0b" : "const n = 1;", revision: "a".repeat(64) } as T;
+    }
     return {
       root: "/repo", token: "patch-1", scope: "unstaged", head: "head", base: "base", git: false,
       files: [{ path: "src/file.ts", additions: 1, deletions: 1, hunks: [{
