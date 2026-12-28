@@ -22,6 +22,7 @@ scripts/nsh.sh build . -o .nsh/live-app
 bash scripts/smoke.sh
 scripts/nsh.sh build-macos-backend
 ../gui/node_modules/.bin/tsc --noEmit -p tsconfig.json
+python3 ../../scripts/sync-nsh-types.py --check --require-live --typecheck
 bash verification/verify.sh verify-graph
 git diff --exit-code -- nsh.lock
 bash verification/verify.sh rust-tests

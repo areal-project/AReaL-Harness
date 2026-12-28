@@ -43,6 +43,7 @@ jobs:
     outputs:
       host_matrix: ${{ steps.plan.outputs.host_matrix }}
       host_protocol: ${{ steps.plan.outputs.host_protocol }}
+      nsh_typecheck: ${{ steps.plan.outputs.nsh_typecheck }}
       verify_build: ${{ steps.plan.outputs.verify_build }}
       verify_native_schema: ${{ steps.plan.outputs.verify_native_schema }}
       verify_tests: ${{ steps.plan.outputs.verify_tests }}
@@ -161,6 +162,47 @@ jobs:
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-host-protocol
           path: target/ci/checks/host-protocol/
+          if-no-files-found: warn
+          retention-days: 7
+
+  nsh-typecheck:
+    name: Linux NSH typecheck
+    needs: plan
+    if: ${{ needs.plan.outputs.nsh_typecheck == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '11.7.0'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
+      - name: Install locked TypeScript toolchain without Electron binary
+        run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - name: Typecheck NSH against checked-in native declarations
+        run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups nsh-typecheck --output target/ci/checks/nsh-typecheck
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-nsh-typecheck
+          path: target/ci/checks/nsh-typecheck/
           if-no-files-found: warn
           retention-days: 7
 
@@ -1222,7 +1264,7 @@ jobs:
   # 保留原检查名；矩阵和容器必须全部成功，不能把跳过或取消视为通过。
   linux:
     name: Linux checks and container Runtime
-    needs: [plan, host-protocol, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, native-macos, container, container-full, dependencies]
+    needs: [plan, host-protocol, nsh-typecheck, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, native-macos, container, container-full, dependencies]
     if: always()
     permissions:
       contents: read
