@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
@@ -502,6 +502,234 @@ it("registers a browser-selected project through Host and refreshes the Shell", 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe("bounded read recovery", () => {
+  const target = { projectId: "alias", threadId: "thread" };
+  const verified = {
+    projects: [],
+    verifiedDesktopHost: { hostId: connection.hostId, generation: connection.hostGeneration },
+  };
+  const busy = { code: "RESOURCE_BUSY", message: "busy" };
+  let services: PlatformServices;
+  afterEach(() => {
+    disposeHostReadServices(services);
+    vi.useRealTimers();
+  });
+  async function setup(snapshot = vi.fn<() => Promise<Snapshot>>().mockResolvedValue(verified)) {
+    vi.useFakeTimers();
+    const wire = transport();
+    const write = vi.fn();
+    const open = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    let push!: (value: Snapshot) => void;
+    let disconnect!: () => void;
+    services = createHostReadServices(
+      {
+        snapshot,
+        onState(listener) {
+          push = listener;
+          return () => {};
+        },
+        theme: async () => ({ dark: true, id: "dark" }),
+        onTheme: () => () => {},
+      },
+      options(async (lifecycle) => {
+        disconnect = lifecycle.onClose;
+        const base = await wire.factory(lifecycle);
+        return {
+          identity: {
+            ...connection,
+            writeMethods: ["session.send", "session.configure"],
+            sessionOpenAuto: true,
+          },
+          transport: {
+            ...base.transport,
+            write,
+            async request(method, params, context) {
+              if (method === "session.open") await open();
+              return base.transport.request(method, params, context);
+            },
+          },
+        };
+      }),
+    );
+    await until(services);
+    const reads = services.reads!;
+    const current = async () => (await services.snapshot()).projects[0];
+    const invalidate = async (error = busy) => {
+      open.mockRejectedValueOnce(error);
+      wire.send({ ...identity, event: "session.invalidated", sequence: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await current()).observationErrors.thread).toMatchObject({
+        code: error.code,
+        connectionGeneration: "core-gen",
+      });
+    };
+    return { reads, current, invalidate, open, write, push, wire, disconnect };
+  }
+
+  it("recovers the same generation with read-only exponential backoff", async () => {
+    const { reads, current, invalidate, open, write } = await setup();
+    await reads.selectSession(target);
+    await invalidate();
+    open.mockRejectedValueOnce(busy);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(open).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(open).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await current()).observationErrors).toEqual({});
+    expect((await current()).conversationReads.thread.state).toBe("fresh");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("recovers a cached preview and releases only its own failure", async () => {
+    const { reads, current, open } = await setup();
+    await reads.selectSession(target);
+    await reads.selectSession(null);
+    open.mockRejectedValueOnce(busy);
+    await expect(reads.selectSession(target)).rejects.toBe(busy);
+    expect((await current()).conversationReads.thread.state).toBe("stale");
+    expect(reads.recoveringSession?.(busy)).toBe(true);
+    expect(reads.recoveringSession?.({ ...busy })).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(reads.recoveringSession?.(busy)).toBe(false);
+    expect((await current()).observationErrors).toEqual({});
+  });
+
+  it("drops pending retries on navigation cancellation and disposal", async () => {
+    const snapshot = vi.fn<() => Promise<Snapshot>>().mockRejectedValue(busy);
+    const { reads, invalidate, open } = await setup(snapshot);
+    await reads.selectSession(target);
+    await invalidate();
+    reads.cancelSessionRecovery?.();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(open).toHaveBeenCalledTimes(2);
+    disposeHostReadServices(services);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("accelerates on fresh shell, coalesces and drops late A after A → B → A", async () => {
+    const { reads, invalidate, open, wire, current } = await setup();
+    const visit = async () => {
+      await reads.selectSession({ ...target, threadId: "other" });
+      await reads.selectSession(target);
+    };
+    await reads.selectSession(target);
+    await invalidate();
+    await visit();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(open).toHaveBeenCalledTimes(4);
+    await invalidate();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    open.mockReturnValueOnce(pending);
+    await reads.refreshProjects!();
+    await reads.refreshProjects!();
+    expect(open).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(open).toHaveBeenCalledTimes(6);
+    await visit();
+    const closes = () => wire.requests.filter((req) => req.method === "subscription.close").length;
+    const before = closes();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closes()).toBe(before + 1);
+    expect((await current()).conversationReads.thread.state).toBe("fresh");
+  });
+
+  const shellUpdate = (serviceGeneration: string) => ({
+    ...identity,
+    subscriptionId: "shell",
+    event: "shell.updated",
+    sequence: 1,
+    delta: {
+      projects: { upsert: [{ ...project, serviceGeneration }], remove: [] },
+      navigation: { upsert: [], remove: [] },
+    },
+  });
+  it("handles a shell update while publishing the failure", async () => {
+    const { reads, current, open, wire } = await setup();
+    await reads.selectSession(target);
+    services.onState((state) => {
+      if (state.projects[0]?.observationErrors.thread) wire.send(shellUpdate("core-gen"));
+    });
+    open.mockRejectedValueOnce(busy);
+    wire.send({ ...identity, event: "session.invalidated", sequence: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await current()).conversationReads.thread.state).toBe("fresh");
+  });
+
+  it.each(["connection", "generation"])(
+    "replaces an in-flight auto retry on %s change",
+    async (change) => {
+      const { reads, current, invalidate, open, wire, disconnect } = await setup();
+      await reads.selectSession({ ...target, mode: "auto" });
+      await invalidate();
+      let reject!: (error: unknown) => void;
+      const pending = new Promise<void>((_, fail) => {
+        reject = fail;
+      });
+      open.mockReturnValueOnce(pending);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(open).toHaveBeenCalledTimes(3);
+      if (change === "connection") disconnect();
+      else wire.send(shellUpdate("next"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open).toHaveBeenCalledTimes(4);
+      reject(busy);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(open).toHaveBeenCalledTimes(4);
+      expect((await current()).conversationReads.thread).toMatchObject({
+        state: "fresh",
+        connectionGeneration: change === "connection" ? "core-gen" : "next",
+      });
+    },
+  );
+
+  it.each(["UNAUTHORIZED", "THREAD_ARCHIVED", "CORRUPT", "RESOURCE_BUSY"])(
+    "bounds retries for %s and retains the failure",
+    async (code) => {
+      const { reads, current, invalidate, open } = await setup();
+      await reads.selectSession(target);
+      await invalidate({ ...busy, code });
+      open.mockRejectedValue({ ...busy, code });
+      await vi.advanceTimersByTimeAsync(60000);
+      await reads.refreshProjects!();
+      expect(open).toHaveBeenCalledTimes(code === "RESOURCE_BUSY" ? 5 : 2);
+      expect((await current()).observationErrors.thread.code).toBe(code);
+    },
+  );
+
+  it("ignores a late initial Main snapshot after a verified push", async () => {
+    let resolve!: (value: Snapshot) => void;
+    const initial = new Promise<Snapshot>((done) => {
+      resolve = done;
+    });
+    const { reads, push } = await setup(vi.fn(() => initial));
+    push(verified);
+    resolve({ projects: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads.canPrewarm!()).toBe(true);
+    push({ projects: [] });
+    expect(reads.canPrewarm!()).toBe(false);
+  });
+
+  it.each([true, false])(
+    "bounds initial Main retries with eventual success %s",
+    async (recover) => {
+      const snapshot = vi.fn<() => Promise<Snapshot>>().mockRejectedValue(busy);
+      const { reads } = await setup(snapshot);
+      expect(reads.canPrewarm!()).toBe(false);
+      if (recover) snapshot.mockResolvedValue(verified);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(snapshot).toHaveBeenCalledTimes(recover ? 2 : 4);
+      expect(reads.canPrewarm!()).toBe(recover);
+    },
+  );
 });
 
 it("projects a failed initial read with its owner and clears it on a successful retry", async () => {

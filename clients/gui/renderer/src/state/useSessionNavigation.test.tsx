@@ -586,6 +586,27 @@ it("does not activate execution for an observe-only desktop", async () => {
   expect(f.command).not.toHaveBeenCalled();
 });
 
+it("leaves a recovering read failure with the observation and cancels it on exit", async () => {
+  seed.snapshot = {
+    connection: { state: "ready" },
+    projects: [{ id: owner.projectId, root: "/fixture", state: { connected: true, threads: {} } }],
+  };
+  const f = fixture(true, async () => {});
+  const busy = Object.assign(Error("busy"), { code: "RESOURCE_BUSY" });
+  const cancel = vi.fn();
+  Object.assign(f.services.reads!, {
+    cancelSessionRecovery: cancel,
+    recoveringSession: (cause: unknown) => cause === busy,
+  });
+  f.selectSession.mockRejectedValueOnce(busy);
+  await f.navigation.selectConversation(owner.projectId, owner.threadId);
+  expect(seed.restoration).toMatchObject({ pending: false, error: "" });
+  expect(f.command).not.toHaveBeenCalled();
+  f.navigation.selectDraft(owner.projectId);
+  f.navigation.dispose();
+  expect(cancel).toHaveBeenCalledTimes(3);
+});
+
 it("recovers from stale open Project Core unavailable by refreshing and connecting on retry", async () => {
   seed.snapshot = {
     connection: { state: "ready" },

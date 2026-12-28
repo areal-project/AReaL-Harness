@@ -681,6 +681,8 @@ export function createHostReadServices(
   let opening: { projectId: string; threadId: string; promise: Promise<void> } | undefined;
   const reads: PlatformReadServices = {
     status: client.serviceStatus,
+    cancelSessionRecovery: () => client.cancelSessionRecovery(),
+    recoveringSession: (error) => client.recoveringSession(error),
     canPrewarm: () => {
       const connection = client.snapshot();
       return (
@@ -1177,6 +1179,7 @@ export function createHostReadServices(
     if (status.connection === "ready") markRendererStartup("host_client_ready");
     else publish();
   });
+  let stopDesktop: (() => void) | undefined;
   if (desktop) {
     // 外壳只提供窗口、电源、菜单栏、生命周期和代理设置；项目、会话、任务与其余设置都从 Host 读。
     const accept = (value: Snapshot) => {
@@ -1185,14 +1188,38 @@ export function createHostReadServices(
       shellExtras = shellSnapshot(value);
       publish();
     };
-    desktop.onState(accept);
-    void desktop
-      .snapshot()
-      .then(accept)
-      .catch(() => {});
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = desktop.onState((value) => {
+      clearTimeout(timer);
+      if (!disposed) accept(value);
+    });
+    // 首次快照只补空缺，任何推送（包括撤销验证）都优先于在途读取。
+    const readInitial = (attempt: number) => {
+      if (disposed || desktopSnapshot) return;
+      void desktop
+        .snapshot()
+        .then(
+          (value) => {
+            if (!disposed && !desktopSnapshot) accept(value);
+          },
+          () => {
+            if (!disposed && !desktopSnapshot && attempt < 3)
+              timer = setTimeout(() => readInitial(attempt + 1), 250 * 2 ** attempt);
+          },
+        )
+        .catch(() => {});
+    };
+    readInitial(0);
+    stopDesktop = () => {
+      disposed = true;
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }
   client.retry();
   const dispose = () => {
+    stopDesktop?.();
     frame.cancel();
     clearTimeout(cacheTimer);
     clearTimeout(auxRefreshTimer);

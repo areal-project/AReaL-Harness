@@ -245,6 +245,7 @@ type SessionTarget = {
   mode?: SessionOpenMode;
 };
 
+type SessionRetry = { error: unknown; timer?: ReturnType<typeof setTimeout>; resume?: () => void };
 type SessionOpening = {
   mode: SessionOpenMode;
   generation?: string;
@@ -281,6 +282,7 @@ export class HostClient {
   #attempt = 0;
   #target?: SessionTarget;
   #opening?: SessionOpening;
+  #sessionRetry?: SessionRetry;
   #sessionCache = new Map<string, { value: SessionRead; expires: number }>();
   #watched = new WatchedSessionSet({
     transport: () => this.#transport,
@@ -309,6 +311,7 @@ export class HostClient {
   #mediaQueue = Promise.resolve();
   #wake = () => {
     if (this.#state.connection === "offline") this.retry();
+    else this.#sessionRetry?.resume?.();
   };
   #restore = (event: PageTransitionEvent) => {
     if (event.persisted) this.retry();
@@ -457,6 +460,7 @@ export class HostClient {
     }
     this.#retainSession();
     clearTimeout(this.#timer);
+    this.#clearSessionRetry();
     const epoch = ++this.#epoch;
     this.#abort?.abort();
     const abort = (this.#abort = new AbortController());
@@ -513,6 +517,7 @@ export class HostClient {
     })().catch(() => {
       if (!current()) return;
       ++this.#epoch;
+      this.#clearSessionRetry();
       abort.abort();
       this.#transport?.close();
       this.#transport = undefined;
@@ -615,6 +620,23 @@ export class HostClient {
     });
     const canReadPersisted =
       this.#state.connection === "ready" && this.#state.identity.persistedHistory === true;
+    if (this.#sessionRetry) {
+      const archived = after?.summaries.items.some(
+        (item) => item.id === this.#target?.threadId && item.desktop?.archived,
+      );
+      if (
+        !archived &&
+        before?.serviceGeneration === after?.serviceGeneration &&
+        before?.state === after?.state
+      ) {
+        this.#sessionRetry.resume?.();
+        return;
+      }
+      // 即使 auto 请求不限定服务代次，旧代重试也不能接管新代选择。
+      this.#clearSessionRetry();
+      ++this.#selection;
+      if (archived) return;
+    }
     const cloudTarget = isCloudProject(after, this.#target?.projectId);
     if (this.#target && cloudTarget) {
       if (after && after.state !== "ready") {
@@ -1038,6 +1060,17 @@ export class HostClient {
           : value.access === undefined && value.serviceGeneration === generation))
     );
   }
+  #clearSessionRetry() {
+    clearTimeout(this.#sessionRetry?.timer);
+    this.#sessionRetry = undefined;
+  }
+  recoveringSession(error: unknown) {
+    return !!this.#sessionRetry && this.#sessionRetry.error === error;
+  }
+  cancelSessionRecovery() {
+    if (this.#sessionRetry || (this.#opening && this.#reads.session.state !== "fresh"))
+      void this.selectSession(null);
+  }
   async selectSession(
     target: (SessionTarget & { reconnect?: boolean; holdPrevious?: boolean }) | null,
   ) {
@@ -1081,6 +1114,7 @@ export class HostClient {
       return this.#openSession(reconnect, request);
     }
     this.#retainSession();
+    this.#clearSessionRetry();
     this.#target = normalizedTarget;
     ++this.#selection;
     const userSelection = ++this.#userSelection;
@@ -1146,7 +1180,7 @@ export class HostClient {
     }
     if (normalizedTarget && this.#transport) await this.#openSession(reconnect);
   }
-  async #openSession(reconnect = false, target = this.#target): Promise<void> {
+  async #openSession(reconnect = false, target = this.#target, attempt = 0): Promise<void> {
     if (!target) return;
     const startEpoch = this.#epoch;
     const startUserSelection = this.#userSelection;
@@ -1162,6 +1196,8 @@ export class HostClient {
     // 与 live 交错时先等在途请求，只有结果满足调用方要求才能共用。
     if (
       reconnect ||
+      // 发布失败时可能同步收到目录更新，此时原请求已失败，尚未从 #opening 移除。
+      attempt > 0 ||
       !opening ||
       opening.selection !== this.#selection ||
       (opening.mode === mode
@@ -1169,7 +1205,7 @@ export class HostClient {
         : opening.mode === "persisted" || mode === "persisted")
     ) {
       const previousOpening = opening;
-      const promise = this.#readSession(reconnect, target);
+      const promise = this.#readSession(reconnect, target, attempt);
       opening = { mode, generation, selection: this.#selection, promise };
       // 后继可能先于旧请求的取消响应结算，保留其结果供同一次选择中的等待者核对。
       if (previousOpening) previousOpening.successor = opening;
@@ -1205,7 +1241,8 @@ export class HostClient {
       return this.#openSession(false, target);
     }
   }
-  async #readSession(reconnect = false, target = this.#target): Promise<void> {
+  async #readSession(reconnect = false, target = this.#target, attempt = 0): Promise<void> {
+    if (!attempt) this.#clearSessionRetry();
     const transport = this.#transport,
       selection = ++this.#selection;
     if (!transport || !target) return;
@@ -1223,11 +1260,14 @@ export class HostClient {
     this.#publishReads({
       ...this.#reads,
       sessionTarget: { ...target, serviceGeneration: project?.serviceGeneration },
-      session: previousSession
-        ? samePreviousTarget
-          ? { state: "stale", value: previousSession }
-          : { state: "loading", previous: previousSession }
-        : { state: "loading" },
+      // 后台重读期间保留失败屏障，只有新基线通过校验后才恢复。
+      session: attempt
+        ? this.#reads.session
+        : previousSession
+          ? samePreviousTarget
+            ? { state: "stale", value: previousSession }
+            : { state: "loading", previous: previousSession }
+          : { state: "loading" },
     });
     const staleForCurrentTarget = (failure: ReadFailure): Fresh<SessionRead> => {
       // 当 Host 权威报告历史源已不存在/不可用/归属不匹配时，无论缓存先到还是后到都必须清除旧正文并淘汰缓存；
@@ -1328,6 +1368,7 @@ export class HostClient {
         view: "conversation",
         snapshot: value.snapshot,
       };
+      this.#clearSessionRetry();
       timing?.mark("baseline");
       this.#publishReads({
         ...this.#reads,
@@ -1416,9 +1457,49 @@ export class HostClient {
           return this.#readSession();
         }
       }
+      const failure = readFailure(error);
+      const latest = previous(this.#reads.shell)?.snapshot.projects.find(
+        (value) => value.projectId === target.projectId,
+      );
+      if (
+        !persisted &&
+        !cloudTarget &&
+        latest?.state === "ready" &&
+        latest.serviceGeneration === project?.serviceGeneration &&
+        !(record(error) && (error.submissionUnknown || error.outcome)) &&
+        failure.retryable !== false &&
+        [
+          "RESOURCE_BUSY",
+          "TIMEOUT",
+          "REQUEST_TIMEOUT",
+          "CORE_CONNECTION_TIMEOUT",
+          "CORE_UNAVAILABLE",
+          "RESYNC_REQUIRED",
+          "scheduleHostUnavailable",
+        ].includes(failure.code ?? "") &&
+        !latest.summaries.items.some(
+          (item) => item.id === target.threadId && item.desktop?.archived,
+        )
+      ) {
+        // 选择序号在切换会话、换连接及每次新读取时递增。恢复只重订阅，绝不重放调用方。
+        const retry: SessionRetry = { error };
+        this.#sessionRetry = retry;
+        if (attempt < 3) {
+          retry.resume = () => {
+            if (selection !== this.#selection || transport !== this.#transport || !retry.resume)
+              return;
+            clearTimeout(retry.timer);
+            retry.resume = undefined;
+            void this.#openSession(false, target, attempt + 1).catch(() => {
+              if (this.#sessionRetry === retry) this.#clearSessionRetry();
+            });
+          };
+          retry.timer = setTimeout(retry.resume, 250 * 2 ** attempt);
+        }
+      }
       this.#publishReads({
         ...this.#reads,
-        session: staleForCurrentTarget(readFailure(error)),
+        session: staleForCurrentTarget(failure),
       });
       throw error;
     }
@@ -1730,6 +1811,7 @@ export class HostClient {
   }
   close() {
     this.#closed = true;
+    this.#clearSessionRetry();
     ++this.#epoch;
     ++this.#selection;
     ++this.#shellEpoch;
