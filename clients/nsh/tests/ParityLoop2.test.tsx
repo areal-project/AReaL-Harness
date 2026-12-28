@@ -175,3 +175,95 @@ test("P2-7: Tasks header omits hairline border and template cards wrap multi-lin
   const card = app.layout("id:tasks.template.0")!;
   expect(card.height).toBeGreaterThanOrEqual(84);
 });
+
+async function toggleBots(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("id:surface.settings");
+  await app.waitFor("id:settings.nav.labs");
+  await app.press("id:settings.nav.labs");
+  await app.press("id:settings.labs.bots.switch");
+  await app.window("native-settings").pressClose();
+}
+
+async function botsApp(scenario: string, scene = "seeded") {
+  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene, scenario } });
+  await app.waitFor("id:surface.settings");
+  await toggleBots(app);
+  await app.waitFor("id:surface.bots");
+  await app.press("id:surface.bots");
+  await app.waitFor("id:bots.auth.card");
+  return app;
+}
+
+async function credentials(app: Awaited<ReturnType<typeof open>>) {
+  await app.type("id:bots.auth.username", "alex");
+  await app.type("id:bots.auth.password", "test-value");
+}
+
+test("Bots status rejection blocks configuration until an authoritative retry", async () => {
+  const app = await botsApp("readFail");
+  expect(app.count("id:bots.auth.configureUrl")).toBe(0);
+  await app.press("id:bots.auth.retry");
+  await app.waitFor("https://bots.example.test");
+  await app.press("id:bots.auth.configureUrl");
+  await app.waitFor("id:bots.auth.gatewayUrlInput");
+});
+
+test("Bots refresh failure hides stale signed-in controls and retries", async () => {
+  const app = await botsApp("refresh");
+  await app.waitFor("id:bots.auth.signedIn");
+  await app.press("id:bots.auth.refresh");
+  await app.waitFor("id:bots.auth.retry");
+  expect(app.count("id:bots.auth.signedIn")).toBe(0);
+  await app.press("id:bots.auth.retry");
+  await app.waitFor("Alex Doe");
+});
+
+test("Bots read-only status never offers a gateway mutation", async () => {
+  const app = await botsApp("readonly");
+  await app.waitFor("https://bots.example.test");
+  await credentials(app);
+  expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(true);
+  expect(app.count("id:bots.auth.configureUrl")).toBe(0);
+});
+
+test("Bots accepted wrong-password receipt preserves input and maps the business error", async () => {
+  const app = await botsApp("wrong");
+  await credentials(app);
+  await app.press("id:bots.auth.submit");
+  await app.waitFor("Incorrect username or password.");
+  expect(app.texts()).not.toContain("private detail");
+  expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(false);
+});
+
+test("Bots login and logout take their status from the command receipt", async () => {
+  const app = await botsApp("login");
+  await credentials(app);
+  await app.press("id:bots.auth.submit");
+  await app.waitFor("Alex Doe");
+  await app.press("Sign out");
+  await app.waitFor("id:bots.auth.username");
+  expect(app.accessibility("id:probe.calls")?.name?.split("bots.read:status").length).toBe(2);
+});
+
+test("Bots logout rejection remains visible while signed in", async () => {
+  const app = await botsApp("logoutFail");
+  await app.press("Sign out");
+  await app.waitFor("id:bots.auth.error");
+  expect(app.texts()).toContain("Alex Doe");
+});
+
+for (const scenario of ["unknown", "disconnect", "foreign"]) {
+  test('Bots registration checks status without replay after ' + scenario, async () => {
+    const app = await botsApp(scenario);
+    await app.press("id:bots.auth.tab.register");
+    await credentials(app);
+    await app.press("id:bots.auth.submit");
+    await app.waitFor("id:bots.auth.error");
+    await app.press("id:bots.auth.refresh");
+    expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(true);
+    const log = app.accessibility("id:probe.calls")?.name ?? "";
+    expect(log.split("bots.command:register").length).toBe(2);
+    expect(log.split("bots.read:status").length).toBe(4);
+    expect(app.texts()).not.toContain("private detail");
+  });
+}

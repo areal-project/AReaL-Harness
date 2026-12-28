@@ -5,12 +5,25 @@ import { createMockWorkbenchHost } from "./NativeSettingsTasksProbe";
 import { makeComposerCatalog } from "./visual/composerFixtures";
 
 const calls = signal<string[]>([]);
+const scenario = Storage.getItem("scenario");
+let reads = 0;
+let signedIn = false;
 let savedGatewayUrl = "";
+const status = () => ({
+  gatewayUrl: savedGatewayUrl, signedIn, user: signedIn ? { username: "alex", displayName: "Alex Doe" } : null,
+  streamState: { phase: "idle" }, authEpoch: 1,
+});
 
 const base = createMockWorkbenchHost({
   workbench: Storage.getItem("scene"),
 });
 const baseAuth = base.authority!()!;
+let readOnly = false;
+void scenario.then((mode) => {
+  readOnly = mode === "readonly";
+  signedIn = mode === "refresh" || mode === "logoutFail";
+  if (mode) savedGatewayUrl = "https://bots.example.test";
+});
 base.authority = () => ({
   ...baseAuth,
   capabilities: {
@@ -21,7 +34,7 @@ base.authority = () => ({
       ...(baseAuth.capabilities.writeMethods ?? []),
       "projectless.command",
       "worktree.project.add",
-      "bots.command",
+      ...(readOnly ? [] : ["bots.command"]),
     ],
     readMethods: [
       ...(baseAuth.capabilities.readMethods ?? []),
@@ -42,16 +55,34 @@ const host = Object.assign(base, {
     return { projectId: "proj-projectless" };
   },
   projectlessCatalog: async () => makeComposerCatalog(),
-  settingsRequest: async (_target: unknown, call: { method: string; params: Record<string, unknown> }) => {
+  settingsRequest: async (_target: unknown, call: { commandId?: string; method: string; params: Record<string, unknown> }) => {
     calls.set([...calls(), `${call.method}:${String(call.params?.operation ?? "")}`]);
+    const mode = await scenario;
     if (call.method === "bots.read") {
-      return { gatewayUrl: savedGatewayUrl, signedIn: false, streamState: { phase: "idle" } };
+      reads++;
+      if ((mode === "readFail" && reads === 1) || (mode === "refresh" && reads === 2)) throw Error("private detail");
+      return status();
     }
     if (call.method === "bots.command") {
-      if (call.params.operation === "configureGateway" && typeof call.params.gatewayUrl === "string") {
-        savedGatewayUrl = call.params.gatewayUrl;
+      const operation = call.params.operation;
+      const unknown = mode === "unknown";
+      if (mode === "disconnect") throw Error("private detail");
+      let receipt: Record<string, unknown>;
+      if (operation === "configureGateway") {
+        savedGatewayUrl = String(call.params.gatewayUrl).replace(/\/$/, "");
+        receipt = { status: status() };
+      } else if (unknown) {
+        receipt = { ok: false, status: 0, submissionUnknown: true };
+      } else if (mode === "wrong" || mode === "logoutFail") {
+        receipt = { ok: false, status: 401, code: "invalid_credentials", error: "private detail" };
+      } else {
+        signedIn = operation !== "logout";
+        receipt = signedIn ? { ok: true, status: 200, gatewayStatus: status() } : { ok: true, status: status() };
       }
-      return { ok: true, gatewayUrl: savedGatewayUrl };
+      return {
+        method: call.method, commandId: mode === "foreign" ? "foreign" : call.commandId,
+        admissionState: unknown ? "unknown" : "accepted", submissionUnknown: unknown, receipt,
+      };
     }
     return {};
   },
