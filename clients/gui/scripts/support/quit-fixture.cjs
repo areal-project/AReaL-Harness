@@ -87,7 +87,7 @@ function quitFixture(overrides = {}) {
       }
       return { response: overrides.dialogResponse ?? 2 };
     },
-    diagnostics: { record: () => {} },
+    diagnostics: overrides.diagnostics ?? { record: () => {} },
     confirmHostStop: overrides.confirmHostStop ?? confirmHostStop,
     sendDesktopEvent: (target, channel, value) => {
       events.push({ channel, value });

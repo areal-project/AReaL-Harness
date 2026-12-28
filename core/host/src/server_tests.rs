@@ -1722,16 +1722,16 @@ async fn restored_host_does_not_settle_an_old_relay_without_original_exit_eviden
         loopback: loopback::Loopback::default(),
     };
     let mut original = json!({"requestId":"original-stop","hostId":"same-host","generation":"original-generation","projects":[],"localRelay":{"state":"acceptedPending"}});
-    host.settle_local_relay(&mut original).await;
+    host.settle_host_services(&mut original).await;
     assert_eq!(original["localRelay"]["state"], "settlementIncomplete");
     assert_eq!(json!(aggregate(&original)), "settlementIncomplete");
     let mut completed = original.clone();
     completed["localRelay"]["state"] = json!("completed");
-    host.settle_local_relay(&mut completed).await;
+    host.settle_host_services(&mut completed).await;
     assert_eq!(completed["localRelay"]["state"], "completed");
     let mut current = original.clone();
     current["generation"] = json!(host.identity.generation);
-    host.settle_local_relay(&mut current).await;
+    host.settle_host_services(&mut current).await;
     assert_eq!(current["localRelay"]["state"], "completed");
 }
 
@@ -4368,5 +4368,99 @@ fn epoch_verifies_nested_generation_and_token_under_named_lease() -> Result<()> 
     write(&host.identity, &host.token)?;
     storage::write(&dir.join("host.json"), &other)?;
     host.verify_epoch()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_stop_reclaims_only_its_trajectory_workers() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(home) = std::env::var_os("TEST_UPLOAD_HOME") {
+        let home = PathBuf::from(home);
+        let pid = std::process::id();
+        let leader = unsafe { libc::getpgrp() };
+        storage::write(&home.join("pids"), &(pid, leader))?;
+        return areal_trajectory::run_worker(home.join("trajectory")).await;
+    }
+    let root = tempfile::tempdir()?;
+    let binary = root.path().join("worker");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\nexec \"$TEST_BINARY\" --exact server::tests::host_stop_reclaims_only_its_trajectory_workers\n",
+    )?;
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))?;
+    let spawn = |home: &std::path::Path| -> Result<[i32; 2]> {
+        storage::private_dir(home)?;
+        std::fs::write(
+            home.join("config.toml"),
+            "schema_version=2\n[trajectory]\nenabled=true\nendpoint='http://127.0.0.1:1'\n",
+        )?;
+        let inputs = areal_config::ConfigInputs {
+            cwd: home.into(),
+            env: [
+                ("TEST_BINARY".into(), std::env::current_exe()?.into()),
+                ("TEST_UPLOAD_HOME".into(), home.into()),
+                ("AREAL_HARNESS_SERVICE_HOME".into(), home.into()),
+                ("AREAL_HARNESS_HOME".into(), home.into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let config = areal_config::load_management_config(&inputs)?;
+        areal_trajectory::configure_with_runtime(&config.trajectory, (&binary, &inputs.env))?;
+        storage::read(&home.join("pids"))
+    };
+    let home = root.path().join("a");
+    let a = spawn(&home)?;
+    let b = spawn(&root.path().join("b"))?;
+    let alive = |pid: &i32| unsafe { libc::kill(*pid, 0) == 0 };
+    let stop = async {
+        let client = loop {
+            if let Ok(client) = Client::connect_at(home.clone()).await {
+                break client;
+            }
+            tokio::task::yield_now().await;
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let generation = &client.identity().generation;
+        let receipt = client.stop(&id, generation, StopStrategy::IfIdle).await?;
+        ensure!(receipt["state"] == "completed" && b.iter().all(alive));
+        ensure!(
+            !a.iter().any(alive),
+            "worker or wrapper survived host.stop: {a:?}"
+        );
+        Ok(())
+    };
+    let host = run(RunOptions {
+        home: home.clone(),
+        bin_dir: root.path().into(),
+    });
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::try_join!(host, stop)
+    })
+    .await;
+    for pid in [a[0], b[0]].into_iter().filter(alive) {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+    ensure!(matches!(result??.0, HostExit::Stopped));
+    Ok(())
+}
+
+#[tokio::test]
+async fn worker_stop_failure_still_stops_relay_and_persists_incomplete() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    host.slots.borrow_mut().clear();
+    std::fs::write(host.home.join("trajectory-workers"), [])?;
+    host.gateway.local_relay.block_source().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let input =
+        json!({"requestId":id,"expectedGeneration":host.identity.generation,"strategy":"ifIdle"});
+    let result = host.stop_host(serde_json::from_value(input)?).await;
+    assert_eq!(host.gateway.local_relay.state()["phase"], "stopped");
+    assert_eq!(result?["localRelay"]["state"], "settlementIncomplete");
+    let saved: Value = storage::read(&host.home.join("host/stop.json"))?;
+    assert_eq!(saved["state"], "settlementIncomplete");
     Ok(())
 }

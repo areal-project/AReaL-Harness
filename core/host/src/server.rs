@@ -5017,7 +5017,7 @@ impl Host {
             )?;
         }
         self.verify_epoch()?;
-        self.settle_local_relay(&mut receipt).await;
+        self.settle_host_services(&mut receipt).await;
         for held in retirement_guards.locks.borrow().values() {
             held.verify()?;
         }
@@ -5038,7 +5038,7 @@ impl Host {
         }
         Ok(receipt)
     }
-    async fn settle_local_relay(&self, receipt: &mut Value) {
+    async fn settle_host_services(&self, receipt: &mut Value) {
         if receipt.get("localRelay").is_none()
             || ReceiptState::is(&receipt["localRelay"], ReceiptState::Completed)
         {
@@ -5053,7 +5053,9 @@ impl Host {
         if !all_projects_completed(receipt) {
             return;
         }
-        receipt["localRelay"]["state"] = json!(if self.gateway.local_relay.stop().await.is_ok() {
+        let workers_stopped = areal_trajectory::stop_workers(&self.home).await.is_ok();
+        let relay_stopped = self.gateway.local_relay.stop().await.is_ok();
+        receipt["localRelay"]["state"] = json!(if workers_stopped && relay_stopped {
             "completed"
         } else {
             "settlementIncomplete"
@@ -5325,7 +5327,7 @@ impl Host {
                 self.write_operation(id, &record)?;
             }
             if record.evidence.get("retirementPending").is_none() {
-                self.settle_local_relay(&mut record.receipt).await;
+                self.settle_host_services(&mut record.receipt).await;
                 for held in plan.locks.borrow().values() {
                     held.verify()?;
                 }

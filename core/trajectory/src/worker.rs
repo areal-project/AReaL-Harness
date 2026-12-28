@@ -359,6 +359,17 @@ pub(super) fn settle(config: &TrajectoryConfig, record: &Record, outcome: Outcom
 
 /// 独立进程持有一把跨进程租约；单次请求、固定速率和全局退避隔离补传洪峰。
 pub async fn run_worker(root: PathBuf) -> Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate())?;
+    #[cfg(not(test))]
+    let _registration = lifecycle::register()?;
+    let idle_window = Duration::from_millis(
+        std::env::var("AREAL_TRAJECTORY_IDLE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60_000)
+            .max(100),
+    );
     let mut worker = {
         let _probe = queue::lock(&root, ".worker-probe.lock", true)?;
         queue::lock(&root, ".worker.lock", false)?
@@ -396,7 +407,6 @@ pub async fn run_worker(root: PathBuf) -> Result<()> {
         }
         let selected = pick(&config)?;
         if let Some(record) = selected {
-            idle = Instant::now();
             let result = match queue::payload(&root, &record, config.max_batch_bytes) {
                 Ok(bytes) => {
                     // 网络await前再次检查控制，关闭和切换地址不会把队列送到新目的地。
@@ -409,18 +419,23 @@ pub async fn run_worker(root: PathBuf) -> Result<()> {
                 Err(_) => Outcome::Failed("payload_unavailable"),
             };
             settle(&config, &record, result)?;
-        } else if idle.elapsed() > Duration::from_secs(60) {
+            idle = Instant::now();
+        } else if idle.elapsed() >= idle_window {
             // 有退避中的积压就继续存活；空闲或全部失败时退出，下一次入队会重新唤醒。
             let _spawn = queue::lock(&root, ".spawn.lock", true)?;
             let pending = queue_index::has_pending(&root)?;
             if !pending {
+                // 正常退租不受崩溃重启限流；和最后一次入队唤醒在启动锁内交接。
+                queue::atomic(&root, "spawned_at.json", b"0")?;
                 drop(worker.take());
                 return Ok(());
             }
         }
-        tokio::time::sleep(Duration::from_millis(
-            config.upload_interval_ms.clamp(100, 5000),
-        ))
-        .await;
+        // TERM 等本次上传结算，再退出；强制中断留下的 uploading 由下次领取恢复。
+        let delay = Duration::from_millis(config.upload_interval_ms.clamp(100, 5000));
+        tokio::select! {
+            _ = term.recv() => return Ok(()),
+            _ = tokio::time::sleep(delay.min(idle_window)) => {}
+        }
     }
 }

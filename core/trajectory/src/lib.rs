@@ -2,6 +2,8 @@
 pub mod feedback;
 mod health;
 mod json;
+mod lifecycle;
+pub use lifecycle::stop_workers;
 mod processor;
 mod queue;
 mod queue_index;
@@ -231,7 +233,7 @@ fn ensure_worker_with_runtime(
     explicit: bool,
     runtime: Option<WorkerRuntime<'_>>,
 ) -> Result<()> {
-    if cfg!(test) {
+    if cfg!(test) && runtime.is_none() {
         return Ok(());
     }
     use std::{
@@ -264,8 +266,19 @@ fn ensure_worker_with_runtime(
     let mut command = {
         // 与可信 launcher 保持相同的 macOS 启动路径；Python 持有实际 Rust 子进程。
         let mut c = Command::new("/usr/bin/python3");
-        c.args(["-I","-S","-c","import subprocess,sys; p=subprocess.run(sys.argv[1:]); sys.exit(p.returncode if p.returncode>=0 else 128-p.returncode)"])
-            .arg(&exe);
+        c.args([
+            "-I",
+            "-S",
+            "-c",
+            r#"import fcntl,signal,subprocess,sys,tempfile
+signal.signal(signal.SIGTERM, lambda *_: None)
+with tempfile.NamedTemporaryFile(dir=sys.argv[1], prefix="wrapper-") as lease:
+    fcntl.lockf(lease, fcntl.LOCK_EX)
+    p=subprocess.run(sys.argv[2:])
+    sys.exit(p.returncode if p.returncode>=0 else 128-p.returncode)"#,
+        ])
+        .arg(lifecycle::registry(runtime)?)
+        .arg(&exe);
         c
     };
     #[cfg(not(target_os = "macos"))]

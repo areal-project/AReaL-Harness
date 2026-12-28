@@ -11,8 +11,12 @@ const nativeRecheck = new (require("node:async_hooks").AsyncLocalStorage)();
 const psOptions = { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } };
 /** @param {string} path */
 const canonical = (path) => realpath(path).catch(() => null);
-/** @param {string} message */
-const blocked = (message) => Object.assign(new Error(message), { code: "LIFECYCLE_BLOCKED" });
+/** @param {string} message @param {ReturnType<typeof processes>} [children] */
+const blocked = (message, children = []) =>
+  Object.assign(new Error(message), {
+    code: "LIFECYCLE_BLOCKED",
+    blockers: children.map(({ pid, executable }) => ({ pid, name: basename(executable) })),
+  });
 /** @param {string[]} args */
 const processList = (args) =>
   execute("/bin/ps", ["-ww", ...args], psOptions).then(({ stdout }) => stdout);
@@ -243,8 +247,8 @@ async function isProvablyUnrelatedPsLine(
   return actual !== bundle && !actual.startsWith(bundle + "/");
 }
 /** @typedef {{packaged?:boolean,repair?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
-/** @param {PackageOptions} [options] */
-async function assertPackageUsersReleased(options = {}) {
+/** @param {PackageOptions} [options] @returns {Promise<void>} */
+async function assertPackageUsersReleased(options = {}, retry = true) {
   const { packaged, executable = process.execPath, profile, home } = options;
   if (!packaged || process.platform !== "darwin") return;
   const actual = await realpath(executable);
@@ -318,7 +322,7 @@ async function assertPackageUsersReleased(options = {}) {
         child,
       ))
     )
-      throw blocked("无法核对运行程序的安装来源。进程 " + child.pid);
+      throw blocked("无法核对运行程序的安装来源。进程 " + child.pid, [child]);
   }
   for (;;) {
     const before = current.size;
@@ -365,6 +369,9 @@ async function assertPackageUsersReleased(options = {}) {
     )
       continue;
     if (basename(child.executable) === "ShipIt" || (path && basename(path) === "ShipIt")) {
+      // launchd 刚拉起的 ShipIt 可能尚未降权。重新全量核对一次，绝不放行 root。
+      if (retry && shipIt && path === shipIt && child.parent === 1 && child.uid === 0)
+        return assertPackageUsersReleased(options, false);
       const actual = kernel[child.pid];
       if (
         shipIt &&
@@ -396,6 +403,7 @@ async function assertPackageUsersReleased(options = {}) {
     throw blocked(
       "这份安装包仍被其他应用会话或独立 CLI 使用。请从其原配置目录安全退出后重试安装。进程 " +
         blockers.map((child) => child.pid).join("、"),
+      blockers,
     );
 }
 // 所有用户共享同一内核目录身份，别名、配置目录和 HOME 均不参与键。

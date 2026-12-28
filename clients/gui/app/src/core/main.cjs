@@ -594,12 +594,13 @@ function startDesktop() {
             },
             hasWork: () => installBlocked() || serviceBackend.hasUpdateWork(),
             onState: (state) => {
-              if (state?.status === "error") {
+              const blocked = state?.diagnosticCode === "LIFECYCLE_BLOCKED";
+              if (state?.status === "error" || blocked) {
                 diagnostics.record({
                   type: "operation",
                   name: "updater",
                   outcome: "failed",
-                  code: "UPDATER_ERROR",
+                  code: blocked ? "LIFECYCLE_BLOCKED" : "UPDATER_ERROR",
                 });
               }
               const window = windowController.getWindow();

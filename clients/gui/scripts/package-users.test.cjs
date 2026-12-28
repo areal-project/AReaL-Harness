@@ -115,6 +115,7 @@ async function fixture(t, scenario = "main") {
     }
     if (args[1] === "executable-paths" || _file === "/usr/bin/osascript") {
       lookups.push(_file);
+      if (holder.uid === 0) delete holder.uid;
       if (holder.executable) return { stdout: JSON.stringify({ [pid]: holder.kernel }) };
       if (scenario === "broken binary" && _file === cli)
         throw Object.assign(new Error(), { code: "ENOENT" });
@@ -208,6 +209,7 @@ async function fixture(t, scenario = "main") {
 
 for (const scenario of [
   "own",
+  "launchd",
   "early",
   "foreign",
   "misplaced",
@@ -262,7 +264,10 @@ for (const scenario of [
     const { githubFeedUrl, githubReleaseUrl } = require("../app/src/update/config.cjs");
     const url = githubReleaseUrl + "/gui-v0.1.41/AReaLHarness-0.1.41-macos-arm64.zip";
     const files = [{ url, size: 123, sha512: Buffer.alloc(64).toString("base64") }];
-    const native = t.mock.fn(async () => (f.holder.executable = occupant));
+    const native = t.mock.fn(async () => {
+      f.holder.executable = occupant;
+      if (scenario === "launchd") f.holder.uid = 0;
+    });
     const updater = Object.assign(new (require("node:events").EventEmitter)(), {
       setFeedURL() {},
       checkForUpdates: async () => ({ updateInfo: { version: "0.1.41", files } }),
@@ -300,7 +305,7 @@ for (const scenario of [
     await controller.check();
     assert.equal((await controller.download()).status, "ready");
     const result = await controller.install();
-    const allowed = ["own", "foreign", "exited", "alias"].includes(scenario);
+    const allowed = ["own", "launchd", "foreign", "exited", "alias"].includes(scenario);
     assert.equal(result.status, allowed ? "installing" : "error");
     if (!allowed) assert.equal(blocked?.code, "LIFECYCLE_BLOCKED");
     assert.equal(native.mock.callCount(), scenario === "early" ? 0 : 1);
@@ -332,7 +337,10 @@ for (const scenario of [
     const f = await fixture(t, scenario);
     await assert.rejects(
       f.run(),
-      (error) => error.code === "LIFECYCLE_BLOCKED" && error.message.includes(String(f.pid)),
+      (error) =>
+        error.code === "LIFECYCLE_BLOCKED" &&
+        error.message.includes(String(f.pid)) &&
+        (scenario !== "cli" || error.blockers?.some((p) => p.pid === f.pid && p.name === "areal")),
     );
   });
 

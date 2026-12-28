@@ -290,6 +290,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       import("@areal/workbench/node/diagnostics").Incident,
       { type: "quit-stage" }
     >["stage"],
+    error?: unknown,
   ) {
     if (quitAttempt !== attempt) return;
     options.diagnostics.record({
@@ -297,6 +298,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       attempt: attempt.id,
       elapsedMs: Math.floor(performance.now() - attempt.startedAt),
       stage,
+      ...(modelRecord(error) ? { code: error.code, blockers: error.blockers } : {}),
     });
   }
 
@@ -579,7 +581,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       },
       (error) => {
         if (exitReady) return;
-        recordQuitStage(attempt, "failed");
+        recordQuitStage(attempt, "failed", error);
         // 菜单退出与设置页退出共用主进程状态，关闭设置不丢失拒绝原因。
         if (attempt.intent === "application" || attempt.intent === "stop")
           options.getBackend()?.reportLifecycleError(error);

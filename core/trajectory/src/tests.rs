@@ -1276,3 +1276,80 @@ fn hot_worker_observes_other_producers_and_rebuilds_after_log_rotation() {
     assert_eq!(second.turn_id, "second");
     assert_eq!(queue::stats(dir.path()).uploaded, 1);
 }
+
+#[test]
+fn drained_worker_exits_and_next_enqueue_wakes_it() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(root) = std::env::var_os("TEST_UPLOAD_ROOT") {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(run_worker(root.into()));
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let binary = root.join("worker");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\nexec \"$TEST_BINARY\" --exact tests::drained_worker_exits_and_next_enqueue_wakes_it\n",
+    )?;
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))?;
+    let env = [
+        ("TEST_BINARY".into(), std::env::current_exe()?.into()),
+        ("TEST_UPLOAD_ROOT".into(), root.into()),
+        ("AREAL_HARNESS_SERVICE_HOME".into(), root.into()),
+        ("AREAL_TRAJECTORY_IDLE_MS".into(), "300".into()),
+    ]
+    .into();
+    let mut c = config(root);
+    for i in 1..=2 {
+        c.endpoint = http_fixture(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-protobuf\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+        configure(&c)?;
+        queue::enqueue(&c, &event(&i.to_string(), true, 0), None)?;
+        ensure_worker_with_runtime(root, false, Some((&binary, &env)))?;
+        let start = std::time::Instant::now();
+        while worker_running(root) && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(status(&c)?["queue"]["uploaded"], i);
+        assert!(!worker_running(root), "drained worker still owns lease");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_reaps_unregistered_child_and_signals_late_worker() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let home = tempfile::tempdir()?;
+    let dir = home.path().join("trajectory-workers");
+    queue::directory(&dir)?;
+    let script = r#"import fcntl, os, subprocess, time
+from signal import *
+os.setsid()
+lease = open('wrapper-test','w')
+fcntl.lockf(lease, fcntl.LOCK_EX)
+subprocess.Popen(['sleep','6'])
+pthread_sigmask(SIG_BLOCK, {SIGTERM})
+alarm(6)
+print('ready', flush=True)
+sigwait({SIGTERM})
+if not os.fork():
+    signal(SIGTERM, lambda *_: open('terminated','w').close())
+    pthread_sigmask(SIG_UNBLOCK, {SIGTERM})
+    worker = open('worker-late','w')
+    fcntl.lockf(worker, fcntl.LOCK_EX)
+time.sleep(6)"#;
+    let mut wrapper = tokio::process::Command::new("python3")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .args(["-ISc", script])
+        .spawn()?;
+    let mut lines = BufReader::new(wrapper.stdout.take().unwrap()).lines();
+    assert_eq!(lines.next_line().await?.as_deref(), Some("ready"));
+    let (result, status) = tokio::join!(stop_workers(home.path()), wrapper.wait());
+    status?;
+    result?;
+    tokio::time::timeout(Duration::from_secs(1), lines.next_line()).await??;
+    assert!(dir.join("terminated").exists());
+    Ok(())
+}
