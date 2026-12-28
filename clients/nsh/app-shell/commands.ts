@@ -39,6 +39,8 @@ export function commands(
     const { projectId, alias, serviceGeneration } = group.project;
     const row = change?.row;
     if (row && locate(groups(), row.target) !== row) return;
+    // 仅由 CLI 登记的线程没有工作台写入归属，不可用项目 ID 猜测资料库来源。
+    if (change?.operation === "renameThread" && (!alias?.projectId || !alias.sourceId)) return;
     const title = change?.operation === "renameThread" ? change.title.trim() : undefined;
     if (title !== undefined && (!title || title.length > 200 || title === row?.title)) return;
     const rename = title === undefined ? undefined : { title, commandId: crypto.randomUUID() };

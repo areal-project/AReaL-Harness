@@ -1,10 +1,11 @@
+import { Window } from "nsh/desktop";
 import { mount, Text, View, signal } from "nsh";
 import { Sidebar } from "../features/sidebar/Sidebar";
 import { projectIndex } from "../features/sidebar";
 
 export default function ThreadRenameProbe() {
   const result = signal("");
-  const groups = projectIndex([{ projectId: "p", summaries: { items: [{ id: "t", name: "Before" }] } }], []);
+  const groups = projectIndex([{ projectId: "p", alias: { sourceId: "src", projectId: "owner" }, summaries: { items: [{ id: "t", name: "Before" }] } }], []);
   return (
     <View style={{ flex: 1 }}>
       <Sidebar demo groups={groups} active={null} select={() => {}} actions={[]} open={false}
@@ -15,5 +16,4 @@ export default function ThreadRenameProbe() {
     </View>
   );
 }
-import { Window } from "nsh/desktop";
 mount(() => <Window id="main" title="Rename"><ThreadRenameProbe /></Window>);

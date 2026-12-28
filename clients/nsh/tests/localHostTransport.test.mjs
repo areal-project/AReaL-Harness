@@ -440,3 +440,22 @@ test("blocked project activation reports the workspace error without returning H
     error.code === "WORKSPACE_MISSING" && !error.message.includes("private path"));
   assert.ok(capabilities.includes("activationErrorV1"));
 });
+
+test("rename requires a workbench owner and sends the schema-defined library request", async (t) => {
+  const { host, frames } = await transport(t);
+  const row = { target: { projectId: "p", threadId: "t" }, summary: { id: "t" }, title: "Old", key: "owner:t" };
+  const project = { projectId: "p", serviceGeneration: "service" };
+  const group = { project, rows: [row] };
+  const queue = commands(host, () => [group], () => {}, () => {});
+  const change = { row, operation: "renameThread", title: " New " };
+  await queue.run(group, change);
+  assert.equal(frames.length, 0);
+  project.alias = { sourceId: "source", projectId: "owner" };
+  await queue.run(group, change);
+  assert.equal(frames.length, 1);
+  checkFrame(frames[0], "library.command");
+  assert.equal(frames[0].context, undefined);
+  assert.deepEqual(frames[0].params, {
+    sourceId: "source", projectId: "owner", threadId: "t", operation: "renameThread", title: "New",
+  });
+});

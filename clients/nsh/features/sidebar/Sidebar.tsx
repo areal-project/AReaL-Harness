@@ -124,7 +124,7 @@ export function Sidebar(props: {
       </View>
     );
   }
-  function menu(row: Row, rows: Row[], limit: number, manual: boolean) {
+  function menu(row: Row, rows: Row[], limit: number, manual: boolean, canRename: boolean) {
     const item = (direction: "up" | "down") => {
       const adjacent = rows[rows.indexOf(row) + (direction === "up" ? -1 : 1)];
       return {
@@ -145,6 +145,7 @@ export function Sidebar(props: {
       },
       {
         label: tr("Rename"),
+        disabled: !canRename,
         onSelect: () => {
           draft.set(row.title);
           editing.set(row.id);
@@ -213,7 +214,7 @@ export function Sidebar(props: {
               />
             );
             return props.manage && !props.busy ? (
-              <RowMenu trigger={trigger} items={menu(row, rows, limit, mode === "manual")} />
+              <RowMenu trigger={trigger} items={menu(row, rows, limit, mode === "manual", !!g.project.alias)} />
             ) : (
               trigger
             );
@@ -339,7 +340,7 @@ export function Sidebar(props: {
               </BaseButton>
             );
             return props.manage && !props.busy ? (
-              <RowMenu trigger={trigger} items={menu(row, rows, limit, mode === "manual")} />
+              <RowMenu trigger={trigger} items={menu(row, rows, limit, mode === "manual", !!g.project.alias)} />
             ) : (
               trigger
             );
