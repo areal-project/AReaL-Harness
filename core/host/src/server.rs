@@ -1077,6 +1077,7 @@ async fn run_local_mode_inner(
     }
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
+    host.resume_deferred(None);
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());
     let gateway = gateway_owner::run(host.clone());

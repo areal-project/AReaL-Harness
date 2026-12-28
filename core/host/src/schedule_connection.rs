@@ -683,6 +683,7 @@ fn unavailable() -> anyhow::Error {
 }
 
 fn task_connection_ready(host: &Rc<Host>, session: &Rc<CoreSession>) {
+    host.resume_deferred(Some(&session.project_id));
     host.schedules
         .connections
         .frontend_project_ready(host, &session.project_id);

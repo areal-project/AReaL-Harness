@@ -2,6 +2,8 @@ use super::*;
 
 fn enabled(f: &Fixture, peer: &str) -> Session {
     let mut session = f.session(peer);
+    f.host.gateway.enable_deferred.set(true);
+    session.deferred_send = f.host.gateway.deferred_enabled();
     session.gui_read = true;
     session.gui_write = true;
     session
@@ -23,13 +25,14 @@ fn cancel(req: &Value) -> Value {
     req["params"] = json!({"executionProjectId":"project","threadId":"thread"});
     req
 }
+fn ready() -> Value {
+    json!({"executionReady":true,"acceptingWork":true,"runtime":{"runtimeEpoch":"runtime"}})
+}
 fn caps() -> Value {
     json!({"features":{"ordinaryTurnSubmit":true,"atomicObserveOwnership":true,"threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},"methods":["areal/turn/submit","areal/request/read"]})
 }
 async fn submit(f: &mut Fixture) -> CoreCall {
-    f.call("areal/server/status")
-        .await
-        .reply(json!({"executionReady":true}));
+    f.call("areal/server/status").await.reply(ready());
     f.call("areal/capabilities").await.reply(caps());
     f.call("areal/thread/observe")
         .await

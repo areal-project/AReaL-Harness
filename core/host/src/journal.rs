@@ -259,8 +259,6 @@ fn record_stamp(path: &Path) -> Result<RecordStamp> {
     record_stamp_metadata(&std::fs::symlink_metadata(path)?)
 }
 
-// Slice 5 接入调度与路由之前不对外开放。
-#[allow(dead_code)]
 pub(crate) mod deferred;
 mod lane;
 pub(crate) use lane::Journal;
