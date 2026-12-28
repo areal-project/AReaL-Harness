@@ -7,6 +7,10 @@ mod schedule_store {
 mod server {
     mod tests;
 }
+#[path = "host_boundary/service"]
+mod service {
+    mod tests;
+}
 
 // 使用独立进程启动真正的 Host，并从另一 PID 验证本地控制面和原请求恢复。
 use areal_host::{Client, HostExit, RunOptions, StopStrategy};
