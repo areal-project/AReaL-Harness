@@ -72,6 +72,7 @@ import {
   type SettingsTarget,
 } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
+import { ExtensionCard, ExtensionGrid, cardActions, extensionName, selectedFill } from "./ExtensionCards";
 import { McpServersSection, SkillsSection } from "./McpAndSkillsSections";
 
 function errMsg(error: unknown): string {
@@ -91,6 +92,8 @@ function statusBadgeVariant(
 
 const COMPONENT_KIND_LABELS: Record<string, string> = {
   get skills() { return tr("Skills"); },
+  get mcp() { return tr("MCP Servers"); },
+  get tools() { return tr("Tools"); },
   get mcpServers() { return tr("MCP Servers"); },
   hooks: "Hooks",
   get agents() { return tr("Agents"); },
@@ -346,7 +349,7 @@ function PluginDetailPanel(props: {
 
             {/* 头部概览与安装/启停/Setup */}
             <SettingsGroup
-              title={detail.displayName || detail.name}
+              title={extensionName(detail.displayName?.trim() || detail.name, detail.id)}
               subtitle={detail.description?.trim() || tr("No description")}
               action={
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -1434,6 +1437,21 @@ export function PluginsMcpPage(props: {
     if (!disposed) void loadAll();
   });
 
+  const togglePlugin = async (item: WorkbenchManagedPluginDetail, enabled: boolean) => {
+    const owner = pluginCtrl;
+    if (!getCanWrite() || owner.pending || busy() || getCatalog()?.data.includes(item) !== true) return;
+    busy.set(true);
+    errorText.set("");
+    try {
+      await owner.store({ operation: "pluginConfigure", id: item.id, scope: "project", enabled }, item.revision);
+      if (!disposed && owner === pluginCtrl) await loadAll();
+    } catch (error) {
+      if (!disposed && owner === pluginCtrl) errorText.set(errMsg(error));
+    } finally {
+      if (!disposed) busy.set(false);
+    }
+  };
+
   const handleUploadZip = async () => {
     if (busy() || pluginCtrl.pending || !getCanWrite()) return;
     const owner = pluginCtrl;
@@ -1647,11 +1665,11 @@ export function PluginsMcpPage(props: {
       }}
 
       <View testID="settings.plugins.tabs" style={{ gap: tokens.spacing.md }}>
-        <View testID="settings.plugins.tabsList" style={{ flexDirection: "row", gap: 4 }}>
+        <View testID="settings.plugins.tabsList" style={cardActions}>
           {() => (["plugins", "mcp", "skills", "marketplaces"] as const).map(id => (
             <Button
               testID={`settings.plugins.tab.${id}`}
-              variant={activeSegment() === id ? "secondary" : "ghost"}
+              variant="ghost" style={selectedFill(activeSegment() === id)}
               accessibilityState={{ selected: activeSegment() === id }}
               size="sm"
               onPress={() => activeSegment.set(id)}
@@ -1732,13 +1750,13 @@ export function PluginsMcpPage(props: {
                         }
                       }}
                     >
-                      <ToggleGroupItem value="managed" testID="settings.plugins.view.managed">
+                      <ToggleGroupItem style={selectedFill(marketView() === "managed")} value="managed" testID="settings.plugins.view.managed">
                         {props.ctx.copy().plugins.installed}
                       </ToggleGroupItem>
-                      <ToggleGroupItem value="public" testID="settings.plugins.view.public">
+                      <ToggleGroupItem style={selectedFill(marketView() === "public")} value="public" testID="settings.plugins.view.public">
                         {tr("Public Market")}
                       </ToggleGroupItem>
-                      <ToggleGroupItem value="personal" testID="settings.plugins.view.personal">
+                      <ToggleGroupItem style={selectedFill(marketView() === "personal")} value="personal" testID="settings.plugins.view.personal">
                         {tr("Personal Market")}
                       </ToggleGroupItem>
                     </ToggleGroup>
@@ -1799,24 +1817,29 @@ export function PluginsMcpPage(props: {
                                 </Text>
                               );
                             }
-                            return rows.map((row, idx) => {
+                            return <ExtensionGrid>{rows.map(row => {
                               const item = row.item;
-                              const conn = connections?.data.find((c) => c.pluginId === item.id);
+                              const conn = connections?.data.find(c => c.pluginId === item.id && c.installedDigest === item.installedDigest);
+                              const title = extensionName(item.displayName?.trim() || item.name, item.id);
                               return (
-                                <SettingsRow
+                                <ExtensionCard
                                   testID={`settings.plugins.item.${item.id}`}
-                                  divider={idx > 0}
-                                  title={item.displayName || item.name}
+                                  title={title}
                                   description={
                                     row.blocked
                                       ? blockedSummary(row.reasons)
                                       : item.description?.trim() || tr("No description")
                                   }
-                                  control={
-                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                      {!row.blocked && !item.description?.trim() && item.components?.length ? (
+                                  detail={
+                                    <View style={cardActions}>
+                                      <Badge variant="secondary">{item.id.split("@")[1] || tr("Local")}</Badge>
+                                      {item.components?.length ? (
                                         <Badge variant="outline">{formatComponentKinds(item.components)}</Badge>
                                       ) : null}
+                                    </View>
+                                  }
+                                  control={
+                                    <View style={cardActions}>
                                       {item.version || item.installedVersion ? (
                                         <Badge variant="outline">
                                           {`v${item.installedVersion ?? item.version}`}
@@ -1833,6 +1856,12 @@ export function PluginsMcpPage(props: {
                                           {item.installed ? (item.enabled ? tr("Enabled") : tr("Disabled")) : tr("Available")}
                                         </Badge>
                                       )}
+                                      {item.installed && !row.blocked && !catalog.userOnly ? (
+                                        <Switch size="sm" accessibilityLabel={title} checked={item.enabled}
+                                          testID={`settings.plugins.toggle.${item.id}`}
+                                          disabled={!getCanWrite() || Boolean(pluginCtrl.pending) || busy()}
+                                          onChange={e => void togglePlugin(item, e.checked)} />
+                                      ) : null}
                                       <Button
                                         variant="outline"
                                         size="xs"
@@ -1845,7 +1874,7 @@ export function PluginsMcpPage(props: {
                                   }
                                 />
                               );
-                            });
+                            })}</ExtensionGrid>;
                           })()
                         ) : null}
                       </View>

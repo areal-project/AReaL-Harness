@@ -107,6 +107,7 @@ test("PluginsMcpPage 4 segments: Plugins detail/config/components/connections/ho
   await app.press("id:settings.plugins.detail.back");
   await app.press("id:settings.plugins.view.public");
   await app.waitFor("id:settings.plugins.item.linear-triage@areal-official");
+  expect(app.texts()).toContain("Linear Triage");
 
   // Segment 2: MCP Servers unified Direct + Plugin list + Form <-> JSON editor
   await app.press("id:settings.plugins.tab.mcp");
@@ -516,6 +517,7 @@ test("Installed plugins can be inspected without a project and show readable rea
   await app.waitFor(inspect);
   expect(app.texts().includes("Installed")).toBe(true);
   expect(app.texts().includes("Inspect")).toBe(true);
+  expect(app.count("id:settings.plugins.toggle.github-review@areal-official")).toBe(0);
   expect(app.texts().includes("No description")).toBe(true);
   expect(app.texts().includes("Skills, MCP Servers, Hooks")).toBe(true);
   const checkReasons = () => {
@@ -729,4 +731,48 @@ test("imported subscription requires handoff and shows both fields at Settings w
   await app.type("id:settings.models.chatgpt.migrationId", "confirmed-import");
   await app.press("id:settings.models.chatgpt.handoff");
   await app.waitFor("id:settings.models.chatgpt.beginLogin");
+});
+
+
+for (const width of [800, 1180]) test(`Extension cards and server inspection at ${width}pt`, async () => {
+  const app = await open("./visual/ProdSettingsPluginsApp.tsx", { platform: "macos", width, height: 1000 });
+  const left = (id: string) => app.layout("id:settings." + id)!.x;
+  const git = "github-review@areal-official";
+  await app.waitFor("id:settings.plugins.item." + git);
+  expect(app.texts()).toContain("GitHub PR & Issue Suite");
+  expect(app.texts().join(" ").includes(git)).toBe(false);
+  expect(left("plugins.item.legacy-sync@team-local") > left("plugins.item." + git)).toBe(width > 800);
+  const toggle = "id:settings.plugins.toggle." + git;
+  await app.press(toggle);
+  await app.waitUntil(() => app.accessibility(toggle)?.checked === "false");
+  await app.press(toggle);
+  await app.waitUntil(() => app.accessibility(toggle)?.checked === "true");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  await app.press("id:settings.skills.scope.project");
+  await app.waitFor("id:settings.skills.item.project.tdd-guard");
+  expect(app.count("id:settings.skills.item.user.tdd-guard")).toBe(0);
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.mcp.edit.filesystem");
+  expect(left("mcp.inspector") > left("mcp.list")).toBe(width > 800);
+  expect(app.texts()).toContain("Changes not applied");
+  await app.press("id:settings.mcp.select.docs-search@local-mcp.docs-search");
+  expect(app.texts()).toContain("Connection failed");
+  expect(app.texts()).toContain("HTTP · https://mcp.areal.internal");
+  expect(app.texts()).toContain("Allowed tools · 1");
+  await app.press("id:settings.mcp.edit.docs-search");
+  await app.waitFor("id:settings.mcp.error");
+  expect(app.count("id:settings.mcp.editorDialog")).toBe(0);
+  expect(app.texts().join(" ").includes("private-marker")).toBe(false);
+  await app.press("id:settings.mcp.select." + git + ".github-api");
+  expect(app.texts()).toContain("Connected");
+  expect(app.texts()).not.toContain("Authentication problem");
+  await app.press("id:settings.mcp.select." + git + ".github-actions");
+  expect(app.texts()).toContain("Sign in required");
+  expect(app.texts()).toContain("Authentication problem");
+  expect(app.count("id:settings.mcp.edit.docs-search")).toBe(0);
+  await app.press("id:settings.mcp.connect");
+  await app.waitUntil(() => app.texts().includes("Connected"));
+  await app.press("id:settings.mcp.openPlugin." + git);
+  await app.waitFor("id:settings.plugins.detailPanel");
 });
