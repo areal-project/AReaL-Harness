@@ -1,7 +1,7 @@
 use super::*;
 use crate::subscription::{
     SourceSubscription,
-    network::{Network, NetworkInput},
+    network::{Failure, Network, NetworkInput},
 };
 use areal_protocol::desktop::Provider;
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,20 @@ struct Command {
     source_id: String,
     expected_account_epoch: u64,
     action: Value,
+}
+
+fn blocked_command(request: &str, failure: anyhow::Error) -> Value {
+    // 初始化和后续凭据写入都可能已生效，原回执必须保留未知结果。
+    let code = failure
+        .downcast_ref::<wire::Error>()
+        .map(|e| e.code)
+        .or_else(|| failure.downcast_ref::<Failure>().map(Failure::code));
+    let error = if code == Some("outcomeUnknown") {
+        json!({"code":"outcomeUnknown","message":"Credential write outcome unknown. Check the current state before retrying."})
+    } else {
+        json!({"code":"subscriptionUnavailable","message":failure.to_string()})
+    };
+    json!({"requestId":request,"method":"subscription.command","state":"blocked","error":error})
 }
 
 impl Host {
@@ -453,17 +467,11 @@ impl Host {
                         None => match host.load_subscription(&input.source_id, true).await {
                             Ok(source) => source,
                             Err(failure) => {
-                                // 初始化可能已写入凭据。原操作查询必须保留同一个未知结果。
-                                let code = if failure
-                                    .downcast_ref::<wire::Error>()
-                                    .is_some_and(|e| e.code == "outcomeUnknown")
-                                {
-                                    "outcomeUnknown"
-                                } else {
-                                    "subscriptionUnavailable"
-                                };
-                                let _ = host.subscription_save_operation(&input.request_id, &digest,
-                                    json!({"requestId":input.request_id,"method":"subscription.command","state":"blocked","error":{"code":code,"message":failure.to_string()}}));
+                                let _ = host.subscription_save_operation(
+                                    &input.request_id,
+                                    &digest,
+                                    blocked_command(&input.request_id, failure),
+                                );
                                 return;
                             }
                         },
@@ -532,9 +540,7 @@ impl Host {
                         Ok(value) => {
                             json!({"requestId":input.request_id,"method":"subscription.command","state":"completed","result":value})
                         }
-                        Err(failure) => {
-                            json!({"requestId":input.request_id,"method":"subscription.command","state":"blocked","error":{"code":"subscriptionUnavailable","message":failure.to_string()}})
-                        }
+                        Err(failure) => blocked_command(&input.request_id, failure),
                     };
                     let _ = host.subscription_save_operation(&input.request_id, &digest, receipt);
                 });
@@ -1856,6 +1862,17 @@ impl Host {
 mod chatgpt_tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn blocked_command_preserves_unknown_storage_writes() {
+        let unknown = || wire::error("outcomeUnknown", "timeout");
+        for failure in [unknown(), Failure::storage(unknown()).into()] {
+            assert_eq!(
+                blocked_command("login", failure)["error"]["code"],
+                "outcomeUnknown"
+            );
+        }
+    }
 
     fn host_with_registered_source(base: &Path) -> (Rc<Host>, String) {
         let mut host = crate::server::schedules::tests::fixture(base);

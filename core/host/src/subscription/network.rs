@@ -85,6 +85,7 @@ impl Failure {
                 Some("storageMissing") => "storage_missing",
                 Some("storageAuthorizationRequired") => "storage_authorization_required",
                 Some("storageLocked") => "storage_locked",
+                Some("outcomeUnknown") => "outcomeUnknown",
                 _ => "storage_invalid",
             },
             "storage",

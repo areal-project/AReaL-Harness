@@ -581,6 +581,25 @@ test("New MCP JSON mode accepts a snippet from a blank form and blocks inline va
   }
 });
 
+test("a late MCP deletion leaves the next project untouched", async () => {
+  const app = await open("./visual/ProdSettingsR1PluginsApp.tsx", { platform: "macos", width: 1180, height: 1500 });
+  await app.waitFor("id:settings.plugins.tab.mcp");
+  await app.press("id:settings.plugins.tab.mcp");
+  const edit = "id:settings.mcp.edit.filesystem";
+  await app.waitFor(edit);
+  await app.press("id:probe.armSlowToggle");
+  await app.press("id:settings.mcp.delete.filesystem");
+  await app.press("id:settings.mcp.deleteConfirm");
+  await app.press("id:settings.plugins.project.select");
+  await app.press("text:Zero-Thread Sandbox");
+  expect(app.accessibility(edit)?.disabled).toBe(true);
+  await app.press("id:probe.resolveSlowToggle");
+  await app.waitUntil(() => app.accessibility(edit)?.disabled === false);
+  expect(app.count("id:settings.mcp.error")).toBe(0);
+  expect(app.count("id:settings.mcp.notice")).toBe(0);
+  expect(app.count("id:settings.mcp.deleteDialog")).toBe(0);
+});
+
 test("A named snippet cannot redirect an edit to a different server", async () => {
   const app = await open("./visual/ProdSettingsPluginsApp.tsx", { platform: "macos", width: 1160, height: 820 });
   await app.waitFor("id:settings.plugins.tab.mcp");

@@ -48,6 +48,7 @@ export const credentialProblems: Record<NonNullable<Status["credentialErrors"]>[
   migrationPending: "Finish credential migration before editing.",
 };
 export function providerApplyNotice(result: Pick<Status, "projects" | "revision" | "pendingApply">, projectId?: string) {
+  if (!projectId && !result.pendingApply && !result.projects?.length) return { tone: "success" as const, message: tr("Provider saved.") };
   const row = projectId ? result.projects?.find(item => item.projectId === projectId) : undefined;
   const application = row?.application;
   const warning = (message: string) => ({ message, tone: "warning" as const });

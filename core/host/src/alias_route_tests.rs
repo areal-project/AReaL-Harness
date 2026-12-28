@@ -391,6 +391,33 @@ async fn direct_plugins_reject_quarantined_ids_before_store_mutation() {
     }
     let store =
         areal_plugins::Store::open_user(config_home.join("plugins"), Some(root.clone())).unwrap();
+    let manage = &host.gateway.workbench.manage_service;
+    let read = |params| manage.read_rpc(&host, &source, params);
+    let global = json!({"operation":"mcp"});
+    let project = json!({"operation":"mcp","projectId":H});
+    let save = |id: &str| {
+        json!({"operation":"mcpSave","projectId":id,"name":"local",
+        "server":{"command":"docs-mcp"},"expectedRevision":0})
+    };
+    for id in [A, "unknown"] {
+        let result = manage.command_rpc(&host, &source, REQUEST, save(id)).await;
+        assert_eq!(result.unwrap_err().to_string(), "RESOURCE_UNAVAILABLE");
+    }
+    let saved = manage
+        .command_rpc(&host, &source, REQUEST, save(H))
+        .await
+        .unwrap();
+    assert_eq!(
+        read(project.clone()).await.unwrap()["data"][0]["name"],
+        "local"
+    );
+    let remove = json!({"operation":"mcpRemove","projectId":H,"name":"local","expectedRevision":saved["revision"]});
+    manage
+        .desktop_command(&host, "local", &source, &remove)
+        .await
+        .unwrap();
+    assert_eq!(read(project).await.unwrap()["data"], json!([]));
+    assert_eq!(read(global).await.unwrap(), json!({"revision":0,"data":[]}));
     let plugin = store
         .save_local_mcp(
             "docs",

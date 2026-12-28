@@ -58,6 +58,13 @@ const baseDesktop = fx.host.settingsDesktop!.bind(fx.host);
 const baseRead = fx.host.workbenchRead!.bind(fx.host);
 
 const wrappedHost = Object.assign(Object.create(fx.host), {
+  async workbenchWrite(...args: Parameters<NonNullable<typeof fx.host.workbenchWrite>>) {
+    if (holdToggle && args[0] === "plugins.command") {
+      holdToggle = false;
+      await new Promise<void>(resolve => { resolveHoldToggle = resolve; });
+    }
+    return fx.host.workbenchWrite!(...args);
+  },
   async sendTurn(...args: unknown[]) {
     sendTurnCount.set(sendTurnCount() + 1);
     return (fx.host.sendTurn as (...a: unknown[]) => Promise<unknown>)(...args);

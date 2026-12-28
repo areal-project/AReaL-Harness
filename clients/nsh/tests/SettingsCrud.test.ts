@@ -1209,6 +1209,7 @@ test("provider application requires a matching target and saved revision", () =>
   const project = { projectId: "other", root: "/other", connected: true, error: null, applied: true,
     application: { kind: "applied" as const, revision: "r" } };
   const status = { projects: [project], revision: "r", pendingApply: false };
+  expect(providerApplyNotice({ ...status, projects: [] })).toEqual({ tone: "success", message: "Provider saved." });
   expect(providerApplyNotice(status, "other").tone).toBe("success");
   expect(providerApplyNotice(status, "project").tone).toBe("warning");
   expect(providerApplyNotice({ ...status, revision: "next" }, "other").tone).toBe("warning");
