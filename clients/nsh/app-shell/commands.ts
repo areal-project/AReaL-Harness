@@ -3,12 +3,13 @@ import type { Mutation } from "../features/sidebar/Sidebar";
 import type { Target, WorkbenchHost } from "./contracts";
 
 type Receipt = {
+  method?: string;
   commandId?: string;
   projectId?: string;
   admissionState: string;
   submissionUnknown?: boolean;
   threadId?: string;
-  receipt?: { threadId?: string; result?: { threadId?: string } };
+  receipt?: { threads?: Record<string, { title?: string }>; threadId?: string; result?: { threadId?: string } };
 };
 export function commands(
   host: WorkbenchHost,
@@ -38,6 +39,9 @@ export function commands(
     const { projectId, alias, serviceGeneration } = group.project;
     const row = change?.row;
     if (row && locate(groups(), row.target) !== row) return;
+    const title = change?.operation === "renameThread" ? change.title.trim() : undefined;
+    if (title !== undefined && (!title || title.length > 200 || title === row?.title)) return;
+    const rename = title === undefined ? undefined : { title, commandId: crypto.randomUUID() };
     const manage = change?.operation === "archive" || change?.operation === "unarchive";
     const method = !change ? "session.create" : manage ? "manage.command" : "library.command";
     const fields = change
@@ -45,6 +49,7 @@ export function commands(
           sourceId: alias?.sourceId,
           threadId: change.row.summary.id,
           operation: change.operation,
+          ...rename,
           ...(change.operation === "pinThread" ? { pinned: !change.row.pinned } : {}),
           ...(change.operation === "orderSidebarThread" ? { before: change.before } : {}),
         }
@@ -183,7 +188,12 @@ export function commands(
         ...fields,
       });
       if (pending !== token) return;
+      if (rename && (result?.commandId !== rename.commandId || result.method !== method ||
+          result.submissionUnknown !== false)) return settle("Outcome unknown · check before retrying");
       if (result.admissionState === "rejected") return settle("Request declined");
+      if (rename && (result.admissionState !== "accepted" ||
+          result.receipt?.threads?.[change.row.key]?.title !== rename.title))
+        return settle("Outcome unknown · check before retrying");
       if (result.admissionState !== "accepted" || result.submissionUnknown) {
         report("Outcome unknown · check before retrying");
         return;
@@ -191,6 +201,7 @@ export function commands(
       token.confirm = () => {
         const next = locate(groups(), change.row.target);
         if (!next) return false;
+        if (change.operation === "renameThread") return next.title === title;
         if (manage) return next.archived === (change.operation === "archive");
         if (change.operation === "pinThread") return next.pinned !== change.row.pinned;
         const order =
@@ -206,6 +217,7 @@ export function commands(
       if (pending !== token) return;
       if ((error as { submissionUnknown?: boolean }).submissionUnknown === false)
         settle("Request declined");
+      else if (rename) settle("Outcome unknown · check before retrying");
       else report("Outcome unknown · check before retrying");
     }
   }

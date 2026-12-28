@@ -22,6 +22,7 @@ import {
 } from "nsh-icon-lucide";
 import {
   Button,
+  Input,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuLabel,
@@ -44,7 +45,7 @@ import { materialPalette } from "../../ui-kit/material";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { move, ordered, page, search, type Target, type Group, type Row, type Sort } from "./index";
 
-export type Mutation = {
+export type Mutation = { row: Row; operation: "renameThread"; title: string } | {
   row: Row;
   operation: "pinThread" | "archive" | "unarchive" | "orderSidebarThread";
   before?: string | null;
@@ -91,6 +92,38 @@ export function Sidebar(props: {
     next.set(id, value);
     collapsed.set(next);
   }
+  const editing = signal<string | null>(null);
+  const draft = signal("");
+  function editor(row: Row) {
+    const invalid = () => !draft().trim() || draft().trim().length > 200;
+    const cancel = () => editing.set(null);
+    const save = () => {
+      if (props.busy || !props.manage || invalid()) return;
+      const title = draft().trim();
+      cancel();
+      if (title !== row.title) props.change({ row, operation: "renameThread", title });
+    };
+    return (
+      <View style={{ gap: tokens.spacing.xs }}>
+        <Input testID="sidebar.rename.input" size="sm" autoFocus
+          accessibilityLabel={tr("Rename")} value={draft()}
+          onChange={(e) => draft.set(e.value)}
+          onKeyPress={(e) => { if (e.key === "Escape") cancel(); }}
+          onSubmit={save} />
+        {() => invalid() ? (
+          <Text role="alert" style={{ color: surfacePalette(colorScheme()).warningText }}>
+            {tr("Enter a title of 1–200 characters.")}
+          </Text>
+        ) : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: tokens.spacing.xs }}>
+          <Button size="xs" variant="ghost" onPress={cancel}>{tr("Cancel")}</Button>
+          <Button size="xs" disabled={invalid() || !!props.busy || !props.manage} onPress={save}>
+            {tr("Save")}
+          </Button>
+        </View>
+      </View>
+    );
+  }
   function menu(row: Row, rows: Row[], limit: number, manual: boolean) {
     const item = (direction: "up" | "down") => {
       const adjacent = rows[rows.indexOf(row) + (direction === "up" ? -1 : 1)];
@@ -109,6 +142,13 @@ export function Sidebar(props: {
       {
         label: row.pinned ? tr("Unpin") : tr("Pin"),
         onSelect: () => props.change({ row, operation: "pinThread" }),
+      },
+      {
+        label: tr("Rename"),
+        onSelect: () => {
+          draft.set(row.title);
+          editing.set(row.id);
+        },
       },
       {
         label: row.archived ? tr("Unarchive") : tr("Archive"),
@@ -146,6 +186,7 @@ export function Sidebar(props: {
         />
         {!closed &&
           visible.map((row) => {
+            if (editing() === row.id) return editor(row);
             const selected =
               props.active?.projectId === id && props.active.threadId === row.summary.id;
             const prefix = row.attention
@@ -238,6 +279,7 @@ export function Sidebar(props: {
         </View>
         {!closed &&
           visible.map((row) => {
+            if (editing() === row.id) return editor(row);
             const selected =
               (!props.activeSurface || props.activeSurface === "chat") &&
               props.active?.projectId === id &&

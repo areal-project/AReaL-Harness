@@ -686,6 +686,8 @@ const zhCN = {
   "Partial list": "部分列表",
   "Resume": "继续",
   "Pause": "暂停",
+  "Rename": "重命名",
+  "Enter a title of 1–200 characters.": "请输入 1–200 个字符的标题。",
   "Save": "保存",
   "Cancel edit": "取消编辑",
   "Truncated": "已截断",
