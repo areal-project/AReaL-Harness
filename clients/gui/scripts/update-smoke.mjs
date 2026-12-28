@@ -892,13 +892,16 @@ try {
 } finally {
   try {
     stopWorker?.();
+  } catch {}
+  try {
     if (instance) await close(instance);
-  } finally {
+  } catch {}
+  try {
     // 只清理本次 CFFIXED_USER_HOME 下的交接文件。
-    for await (const state of glob("native/user/Library/Caches/*.ShipIt/ShipItState.plist", {
-      cwd: scratch,
-    }))
-      await rm(join(scratch, state), { force: true });
-    if (candidateServer) await new Promise((resolve) => candidateServer.close(resolve));
-  }
+    const pattern = "native/user/Library/Caches/*.ShipIt/ShipItState.plist";
+    for await (const state of glob(pattern, { cwd: scratch }))
+      await rm(join(scratch, state), { force: true }).catch(() => {});
+  } catch {}
+  if (candidateServer)
+    await new Promise((resolve) => candidateServer.close(resolve)).catch(() => {});
 }

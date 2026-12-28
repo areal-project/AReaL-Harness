@@ -1722,16 +1722,16 @@ async fn restored_host_does_not_settle_an_old_relay_without_original_exit_eviden
         loopback: loopback::Loopback::default(),
     };
     let mut original = json!({"requestId":"original-stop","hostId":"same-host","generation":"original-generation","projects":[],"localRelay":{"state":"acceptedPending"}});
-    host.settle_host_services(&mut original).await.unwrap();
+    host.settle_host_services(&mut original).await;
     assert_eq!(original["localRelay"]["state"], "settlementIncomplete");
     assert_eq!(json!(aggregate(&original)), "settlementIncomplete");
     let mut completed = original.clone();
     completed["localRelay"]["state"] = json!("completed");
-    host.settle_host_services(&mut completed).await.unwrap();
+    host.settle_host_services(&mut completed).await;
     assert_eq!(completed["localRelay"]["state"], "completed");
     let mut current = original.clone();
     current["generation"] = json!(host.identity.generation);
-    host.settle_host_services(&mut current).await.unwrap();
+    host.settle_host_services(&mut current).await;
     assert_eq!(current["localRelay"]["state"], "completed");
 }
 
@@ -4444,5 +4444,23 @@ async fn host_stop_reclaims_only_its_trajectory_workers() -> Result<()> {
         }
     }
     ensure!(matches!(result??.0, HostExit::Stopped));
+    Ok(())
+}
+
+#[tokio::test]
+async fn worker_stop_failure_still_stops_relay_and_persists_incomplete() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    host.slots.borrow_mut().clear();
+    std::fs::write(host.home.join("trajectory-workers"), [])?;
+    host.gateway.local_relay.block_source().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let input =
+        json!({"requestId":id,"expectedGeneration":host.identity.generation,"strategy":"ifIdle"});
+    let result = host.stop_host(serde_json::from_value(input)?).await;
+    assert_eq!(host.gateway.local_relay.state()["phase"], "stopped");
+    assert_eq!(result?["localRelay"]["state"], "settlementIncomplete");
+    let saved: Value = storage::read(&host.home.join("host/stop.json"))?;
+    assert_eq!(saved["state"], "settlementIncomplete");
     Ok(())
 }

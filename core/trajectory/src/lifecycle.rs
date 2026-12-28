@@ -1,6 +1,7 @@
 //! 独立上传器按服务目录登记。只信内核返回的当前写锁持有者，不信磁盘上的 PID。
 use super::*;
 use std::{
+    collections::{BTreeMap, btree_map::Entry},
     fs::File,
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt},
@@ -37,11 +38,8 @@ fn owner(file: &File, op: i32) -> Result<i32> {
     if unsafe { libc::fcntl(file.as_raw_fd(), op, &mut lock) } < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
-    Ok(if lock.l_type == libc::F_WRLCK as libc::c_short {
-        lock.l_pid
-    } else {
-        0
-    })
+    let locked = lock.l_type == libc::F_WRLCK as libc::c_short;
+    Ok(if locked { lock.l_pid } else { 0 })
 }
 
 #[cfg(not(test))]
@@ -53,13 +51,8 @@ pub(super) fn register() -> Result<tempfile::NamedTempFile> {
     Ok(file)
 }
 
-pub async fn stop_workers(home: &Path) -> Result<()> {
-    let dir = home.join(REGISTRY);
-    if !dir.try_exists()? {
-        return Ok(());
-    }
-    queue::directory(&dir)?;
-    let mut targets = Vec::new();
+fn scan(dir: &Path, targets: &mut BTreeMap<i32, (File, PathBuf, bool)>) -> Result<()> {
+    queue::directory(dir)?;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -80,30 +73,42 @@ pub async fn stop_workers(home: &Path) -> Result<()> {
             continue;
         }
         let pid = owner(&file, libc::F_GETLK)?;
-        if pid > 1 {
-            if name.starts_with("worker-") {
-                unsafe {
-                    libc::kill(pid, libc::SIGTERM);
-                }
+        if pid > 1
+            && let Entry::Vacant(slot) = targets.entry(pid)
+        {
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
             }
-            targets.push((pid, file, entry.path()));
+            slot.insert((file, entry.path(), name.starts_with("wrapper-")));
         }
     }
-    // 中转先留在原地回收子进程；强制退出前对原文件描述符重验租约，避免陈旧 PID。
+    Ok(())
+}
+
+pub async fn stop_workers(home: &Path) -> Result<()> {
+    let dir = home.join(REGISTRY);
+    if !dir.try_exists()? {
+        return Ok(());
+    }
+    let mut targets = BTreeMap::new();
     let start = std::time::Instant::now();
-    let mut forced = false;
-    while !targets.is_empty() {
-        targets.retain(|(pid, _, _)| unsafe { libc::kill(*pid, 0) == 0 });
-        if !forced && start.elapsed() >= Duration::from_millis(1500) {
-            for (pid, file, path) in &targets {
-                if owner(file, libc::F_GETLK)? == *pid {
+    loop {
+        targets.retain(|pid, _| unsafe { libc::kill(*pid, 0) == 0 });
+        scan(&dir, &mut targets)?;
+        if targets.is_empty() {
+            return Ok(());
+        }
+        // 中转等待子进程退出；强杀前重验原租约和组长身份，覆盖尚未登记的子进程。
+        if start.elapsed() >= Duration::from_millis(1500) {
+            for (&pid, (file, path, wrapper)) in &targets {
+                if owner(file, libc::F_GETLK)? == pid {
+                    let group = *wrapper && unsafe { libc::getpgid(pid) == pid };
                     unsafe {
-                        libc::kill(*pid, libc::SIGKILL);
+                        libc::kill(if group { -pid } else { pid }, libc::SIGKILL);
                     }
                     let _ = std::fs::remove_file(path);
                 }
             }
-            forced = true;
         }
         anyhow::ensure!(
             start.elapsed() < Duration::from_secs(3),
@@ -111,5 +116,4 @@ pub async fn stop_workers(home: &Path) -> Result<()> {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    Ok(())
 }

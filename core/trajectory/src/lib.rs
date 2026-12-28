@@ -270,7 +270,8 @@ fn ensure_worker_with_runtime(
             "-I",
             "-S",
             "-c",
-            r#"import fcntl,subprocess,sys,tempfile
+            r#"import fcntl,signal,subprocess,sys,tempfile
+signal.signal(signal.SIGTERM, lambda *_: None)
 with tempfile.NamedTemporaryFile(dir=sys.argv[1], prefix="wrapper-") as lease:
     fcntl.lockf(lease, fcntl.LOCK_EX)
     p=subprocess.run(sys.argv[2:])

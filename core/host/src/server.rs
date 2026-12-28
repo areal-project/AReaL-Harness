@@ -5017,7 +5017,7 @@ impl Host {
             )?;
         }
         self.verify_epoch()?;
-        self.settle_host_services(&mut receipt).await?;
+        self.settle_host_services(&mut receipt).await;
         for held in retirement_guards.locks.borrow().values() {
             held.verify()?;
         }
@@ -5038,28 +5038,28 @@ impl Host {
         }
         Ok(receipt)
     }
-    async fn settle_host_services(&self, receipt: &mut Value) -> Result<()> {
+    async fn settle_host_services(&self, receipt: &mut Value) {
         if receipt.get("localRelay").is_none()
             || ReceiptState::is(&receipt["localRelay"], ReceiptState::Completed)
         {
-            return Ok(());
+            return;
         }
         if receipt["hostId"] != self.identity.host_id
             || receipt["generation"] != self.identity.generation
         {
             receipt["localRelay"]["state"] = json!(ReceiptState::SettlementIncomplete);
-            return Ok(());
+            return;
         }
         if !all_projects_completed(receipt) {
-            return Ok(());
+            return;
         }
-        areal_trajectory::stop_workers(&self.home).await?;
-        receipt["localRelay"]["state"] = json!(if self.gateway.local_relay.stop().await.is_ok() {
+        let workers_stopped = areal_trajectory::stop_workers(&self.home).await.is_ok();
+        let relay_stopped = self.gateway.local_relay.stop().await.is_ok();
+        receipt["localRelay"]["state"] = json!(if workers_stopped && relay_stopped {
             "completed"
         } else {
             "settlementIncomplete"
         });
-        Ok(())
     }
     // 在 finish 成功且仍持有命名锁时给原停止回执补充离线退出证据。沿用原操作的保留期。
     fn record_clean_stop_exit(&self) -> Result<()> {
@@ -5327,7 +5327,7 @@ impl Host {
                 self.write_operation(id, &record)?;
             }
             if record.evidence.get("retirementPending").is_none() {
-                self.settle_host_services(&mut record.receipt).await?;
+                self.settle_host_services(&mut record.receipt).await;
                 for held in plan.locks.borrow().values() {
                     held.verify()?;
                 }

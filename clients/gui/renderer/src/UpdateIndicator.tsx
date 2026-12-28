@@ -97,7 +97,7 @@ export function UpdateIndicator({
   const needsResources = update.status === "deferred" && Boolean(update.downloaded);
   const diagnostic =
     typeof code === "string" &&
-    /^(ERR_NETWORK_CHANGED|UPDATE_(CHECK|DOWNLOAD|INSTALL|SIGNATURE|CHECKSUM|TIMEOUT|BLOCKED|BUSY|STOP_UNKNOWN|RECOVERY))$/.test(
+    /^(ERR_NETWORK_CHANGED|LIFECYCLE_BLOCKED|UPDATE_(CHECK|DOWNLOAD|INSTALL|SIGNATURE|CHECKSUM|TIMEOUT|BLOCKED|BUSY|STOP_UNKNOWN|RECOVERY))$/.test(
       code,
     )
       ? code

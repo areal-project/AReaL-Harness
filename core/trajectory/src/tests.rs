@@ -1316,3 +1316,40 @@ fn drained_worker_exits_and_next_enqueue_wakes_it() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn shutdown_reaps_unregistered_child_and_signals_late_worker() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let home = tempfile::tempdir()?;
+    let dir = home.path().join("trajectory-workers");
+    queue::directory(&dir)?;
+    let script = r#"import fcntl, os, subprocess, time
+from signal import *
+os.setsid()
+lease = open('wrapper-test','w')
+fcntl.lockf(lease, fcntl.LOCK_EX)
+subprocess.Popen(['sleep','6'])
+pthread_sigmask(SIG_BLOCK, {SIGTERM})
+alarm(6)
+print('ready', flush=True)
+sigwait({SIGTERM})
+if not os.fork():
+    signal(SIGTERM, lambda *_: open('terminated','w').close())
+    pthread_sigmask(SIG_UNBLOCK, {SIGTERM})
+    worker = open('worker-late','w')
+    fcntl.lockf(worker, fcntl.LOCK_EX)
+time.sleep(6)"#;
+    let mut wrapper = tokio::process::Command::new("python3")
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .args(["-ISc", script])
+        .spawn()?;
+    let mut lines = BufReader::new(wrapper.stdout.take().unwrap()).lines();
+    assert_eq!(lines.next_line().await?.as_deref(), Some("ready"));
+    let (result, status) = tokio::join!(stop_workers(home.path()), wrapper.wait());
+    status?;
+    result?;
+    tokio::time::timeout(Duration::from_secs(1), lines.next_line()).await??;
+    assert!(dir.join("terminated").exists());
+    Ok(())
+}
