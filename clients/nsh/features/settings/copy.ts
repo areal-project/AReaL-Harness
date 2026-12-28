@@ -814,7 +814,7 @@ const EN_COPY: SettingsCopy = {
     readOnlyHint: "Plugin and MCP state is read-only when write permission is not granted.",
   },
   usage: {
-    summaryGroup: "Usage Overview",
+    summaryGroup: "Local records · All workspaces",
     activeTime: "Active time",
     totalTokens: "Total tokens",
     activeDays: "Active days",
@@ -1276,7 +1276,7 @@ const ZH_COPY: SettingsCopy = {
     readOnlyHint: "缺少管理写权限时插件与 MCP 列表以只读方式展示。",
   },
   usage: {
-    summaryGroup: "用量总览",
+    summaryGroup: "本地记录 · 全部工作区",
     activeTime: "活跃时长",
     totalTokens: "总 Token 消耗",
     activeDays: "活跃天数",

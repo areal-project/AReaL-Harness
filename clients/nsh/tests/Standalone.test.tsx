@@ -97,6 +97,7 @@ test("zh-CN renders localized tool panes, approval and settings, with nested Esc
   expect(app.accessibility("id:browser.hide")?.label).toBe("关闭浏览器");
   await verify("approval", "composer.permission.autoReview", "由审批模型审核额外请求");
   await verify("settings", "settings.appearance.theme.system", "外观");
+  expect(app.texts()).toContain("阅读示例。清晨的阳光穿过树叶。");
   expect(app.count("id:settings.nav.search")).toBe(0);
   await app.keyboard.press("escape");
   await app.waitFor("id:closed");

@@ -1,22 +1,23 @@
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import {
+  Accordion, AccordionItem, AccordionPanel, AccordionTrigger,
   Badge,
   Button,
   Checkbox,
   Input,
   Select,
-  Switch,
   Textarea,
   ToggleGroup,
   ToggleGroupItem,
 } from "nsh-longbridge";
 import {
-  SettingsDisclosure,
+  InlinePathField,
   SettingsGroup,
   SettingsNotice,
   SettingsRow,
   SettingsSwitch,
+  settingsIndicators,
   segmentedItemStyle,
   type SettingsLocale,
 } from "../../../components/settings-kit";
@@ -411,13 +412,16 @@ export function GeneralPage(props: {
           title={props.ctx.copy().general.taskFolderTitle}
           description={props.ctx.copy().general.taskFolderDesc}
           control={
-            <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
-              <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted, maxWidth: 200, numberOfLines: 1, textOverflow: "ellipsis" }}>
-                {taskFolderConfigured() ? taskFolder() : props.ctx.copy().general.taskFolderPlaceholder}
-              </Text>
-              <Button testID="settings.general.taskFolder.field.browse" variant="outline" size="xs" disabled={!props.ctx.caps().canChooseTaskFolder || !props.onPickFolder} onPress={() => void pickTaskFolder()}>
-                {props.ctx.copy().chooseFolder}
-              </Button>
+            <View style={{ width: 232 }}>
+            <InlinePathField
+              testID="settings.general.taskFolder.field"
+              value={taskFolderConfigured() ? taskFolder() : ""}
+              placeholder={props.ctx.copy().general.taskFolderPlaceholder}
+              browseLabel={props.ctx.copy().chooseFolder}
+              readonly
+              disabled={!props.ctx.caps().canChooseTaskFolder}
+              onPickFolder={props.onPickFolder ? () => void pickTaskFolder() : undefined}
+            />
             </View>
           }
         />
@@ -698,7 +702,7 @@ export function GeneralPage(props: {
           title={props.ctx.copy().general.nextPromptTitle}
           description={props.ctx.copy().general.nextPromptDesc}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.general.nextPromptSuggestions.switch"
               size="sm"
               checked={prefs().nextPromptSuggestions}
@@ -740,7 +744,7 @@ export function GeneralPage(props: {
           title={props.ctx.copy().general.bottomPanelTitle}
           description={props.ctx.copy().general.bottomPanelDesc}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.general.showBottomPanelControl.switch"
               size="sm"
               checked={prefs().showBottomPanelControl}
@@ -843,7 +847,7 @@ export function GeneralPage(props: {
           description={props.ctx.copy().general.inheritTerminalDesc}
           disabled={!props.ctx.caps().canWriteLibrary}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.general.inheritTerminal.switch"
               size="sm"
               checked={setting("terminalInheritSystemProfile") !== false}
@@ -938,7 +942,7 @@ export function GeneralPage(props: {
             title={labelFn()}
             disabled={!props.ctx.caps().canWriteLibrary}
             control={
-              <Switch
+              <SettingsSwitch
                 testID={`settings.general.${key}.switch`}
                 size="sm"
                 checked={setting(key) !== false}
@@ -981,7 +985,7 @@ export function GeneralPage(props: {
           description={props.ctx.copy().general.loginItemDesc}
           control={
             hasNative("loginItem") ? (
-              <Switch
+              <SettingsSwitch
                 testID="settings.general.loginItem.switch"
                 size="sm"
                 checked={
@@ -1009,7 +1013,7 @@ export function GeneralPage(props: {
           description={props.ctx.copy().general.betaUpdatesDesc}
           disabled={generalDisabled()}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.general.betaUpdates.switch"
               size="sm"
               checked={setting("betaUpdates") === true}
@@ -1092,12 +1096,14 @@ const CODE_THEME_ITEMS = [
 ].map((v) => ({ value: v, title: v }));
 
 function ThemeMiniHalf(props: { dark: boolean }) {
-  const b = props.dark ? "#52525b" : "#d4d4d8";
-  return <View style={{ flex: 1, flexDirection: "row", height: "100%", backgroundColor: props.dark ? "#18181b" : "#ffffff" }}><View style={{ width: "28%", height: "100%", backgroundColor: props.dark ? "#232327" : "#f5f5f7" }} /><View style={{ flex: 1, justifyContent: "center", gap: 4, paddingLeft: 6, paddingRight: 6 }}><View style={{ height: 3, width: "70%", borderRadius: 2, backgroundColor: b }} /><View style={{ height: 3, width: "90%", borderRadius: 2, backgroundColor: "#3a83f7" }} /><View style={{ height: 3, width: "50%", borderRadius: 2, backgroundColor: b }} /></View></View>;
-}
-
-function ThemePreviewCard(props: { mode: "system" | "light" | "dark"; label: string; selected: boolean; onSelect: () => void }) {
-  return <Button testID={`settings.appearance.theme.${props.mode}`} variant="ghost" size="xs" role="radio" accessibilityLabel={props.label} accessibilityState={{ checked: props.selected }} onPress={props.onSelect} style={{ width: 72, height: 48, padding: 0, borderRadius: 10, borderCurve: "continuous", overflow: "hidden", borderWidth: props.selected ? 2 : 1, borderColor: props.selected ? "#3a83f7" : hairlineTokens(colorScheme()).strong }}><View style={{ flexDirection: "row", width: "100%", height: "100%" }}>{props.mode === "system" ? (<><ThemeMiniHalf dark={false} /><ThemeMiniHalf dark={true} /></>) : <ThemeMiniHalf dark={props.mode === "dark"} />}</View></Button>;
+  const p = surfacePalette(props.dark ? "dark" : "light");
+  return <View style={{ flex: 1, flexDirection: "row", height: "100%", backgroundColor: p.bg }}>
+    <View style={{ width: "28%", backgroundColor: p.sidebarBg }} />
+    <View style={{ flex: 1, justifyContent: "center", gap: tokens.spacing.xs, paddingHorizontal: 6 }}>
+      {(["70%", "90%", "50%"] as const).map((width, i) =>
+        <View style={{ height: 3, width, borderRadius: 2, backgroundColor: i === 1 ? p.focusBorder : p.borderStrong }} />)}
+    </View>
+  </View>;
 }
 
 function AppearanceSegment(props: {
@@ -1106,8 +1112,25 @@ function AppearanceSegment(props: {
   selected: string;
   children: string;
 }) {
-  const seg = () => segmentedItemStyle(props.value === props.selected);
-  return <ToggleGroupItem testID={`settings.appearance.${props.group}.${props.value}`} value={props.value} style={seg().style} labelStyle={seg().labelStyle}>{props.children}</ToggleGroupItem>;
+  const active = () => props.value === props.selected;
+  const preview = props.group === "theme";
+  return (
+    <ToggleGroupItem
+      testID={`settings.appearance.${props.group}.${props.value}`}
+      value={props.value}
+      accessibilityLabel={props.children}
+      style={preview ? {
+        width: 72, height: 48, padding: 0, borderRadius: 10, overflow: "hidden",
+        borderWidth: active() ? 2 : 1, borderColor: active() ? settingsIndicators(colorScheme()).outline : hairlineTokens(colorScheme()).strong,
+      } : segmentedItemStyle(active()).style}
+      labelStyle={segmentedItemStyle(active()).labelStyle}
+    >
+      {preview ? <View style={{ flexDirection: "row", width: "100%", height: "100%" }}>
+        {props.value !== "dark" ? <ThemeMiniHalf dark={false} /> : null}
+        {props.value !== "light" ? <ThemeMiniHalf dark={true} /> : null}
+      </View> : props.children}
+    </ToggleGroupItem>
+  );
 }
 
 export function AppearancePage(props: {
@@ -1116,6 +1139,7 @@ export function AppearancePage(props: {
   appearance: () => ScopedAppearancePreference;
   onAppearanceChange: (next: ScopedAppearancePreference) => void;
 }) {
+  const expanded = signal<string[]>([]);
   const { controller, snapshot } = useScopedController({
     resolve: () =>
       props.ctx
@@ -1243,11 +1267,33 @@ export function AppearancePage(props: {
           title={props.copy().appearance.themeTitle}
           description={props.copy().appearance.themeDesc}
           control={
-            <View testID="settings.appearance.theme.toggle" role="radiogroup" accessibilityLabel={props.copy().appearance.themeTitle} style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
-              <ThemePreviewCard mode="system" label={props.copy().appearance.themeSystem} selected={props.appearance().theme === "system"} onSelect={() => props.onAppearanceChange({ ...props.appearance(), theme: "system" })} />
-              <ThemePreviewCard mode="light" label={props.copy().appearance.themeLight} selected={props.appearance().theme === "light"} onSelect={() => props.onAppearanceChange({ ...props.appearance(), theme: "light" })} />
-              <ThemePreviewCard mode="dark" label={props.copy().appearance.themeDark} selected={props.appearance().theme === "dark"} onSelect={() => props.onAppearanceChange({ ...props.appearance(), theme: "dark" })} />
-            </View>
+            <ToggleGroup
+              testID="settings.appearance.theme.toggle"
+              spacing={2}
+              size="sm"
+              role="radiogroup"
+              accessibilityLabel={props.copy().appearance.themeTitle}
+              value={[props.appearance().theme]}
+              onChange={(e) => {
+                const next = e.value[0];
+                if (next === "system" || next === "light" || next === "dark") {
+                  props.onAppearanceChange({
+                    ...props.appearance(),
+                    theme: next,
+                  });
+                }
+              }}
+            >
+              <AppearanceSegment group="theme" value="system" selected={props.appearance().theme}>
+                {props.copy().appearance.themeSystem}
+              </AppearanceSegment>
+              <AppearanceSegment group="theme" value="light" selected={props.appearance().theme}>
+                {props.copy().appearance.themeLight}
+              </AppearanceSegment>
+              <AppearanceSegment group="theme" value="dark" selected={props.appearance().theme}>
+                {props.copy().appearance.themeDark}
+              </AppearanceSegment>
+            </ToggleGroup>
           }
         />
         <SettingsRow
@@ -1279,7 +1325,7 @@ export function AppearancePage(props: {
         <SettingsRow
           testID="settings.appearance.contentSize"
           title={props.copy().appearance.contentSizeTitle}
-          detail={<Text testID="settings.appearance.readingSample" style={{ fontSize: prefs().contentSize, color: palette().muted }}>{(props.ctx?.locale() ?? "en") === "zh-CN" ? "阅读示例。正文字号调整会立即应用到对话文本。" : "Reading sample. Content size changes apply to conversation text immediately."}</Text>}
+          detail={<Text testID="settings.appearance.readingSample" style={{ fontSize: prefs().contentSize, color: palette().muted }}>{(props.ctx?.locale() ?? "en") === "zh-CN" ? "阅读示例。清晨的阳光穿过树叶。" : "Reading sample. Morning light filters through the leaves."}</Text>}
           control={
             <Select
               testID="settings.appearance.contentSize.select"
@@ -1389,8 +1435,10 @@ export function AppearancePage(props: {
         />
       </SettingsGroup>
 
-      <SettingsDisclosure testID="settings.appearance.customizeColors" title={props.copy().appearance.modeProfileGroup}>
-      <View style={{ gap: tokens.spacing.lg }}>
+      <Accordion value={expanded()} onChange={e => expanded.set(e.value)}>
+      <AccordionItem value="colors">
+      <AccordionTrigger testID="settings.appearance.customizeColors.toggle">{props.copy().appearance.modeProfileGroup}</AccordionTrigger>
+      <AccordionPanel style={{ gap: tokens.spacing.lg }}>
       <SettingsGroup
         title={props.copy().appearance.modeProfileGroup}
         action={
@@ -1620,7 +1668,7 @@ export function AppearancePage(props: {
           divider
           title={props.copy().appearance.translucentSidebarTitle}
           control={
-            <Switch
+            <SettingsSwitch
               size="sm"
               checked={activeTheme().palette.translucentSidebar}
               accessibilityLabel={props.copy().appearance.translucentSidebarTitle}
@@ -1779,8 +1827,9 @@ export function AppearancePage(props: {
           }
         />
       </SettingsGroup>
-      </View>
-      </SettingsDisclosure>
+      </AccordionPanel>
+      </AccordionItem>
+      </Accordion>
     </View>
   );
 }

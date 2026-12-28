@@ -1,0 +1,4 @@
+{
+  "light": { "thumb": "#ffffff", "track": "#0066d6", "outline": "#0066d6", "segment": "#eef0f4" },
+  "dark": { "thumb": "#ffffff", "track": "#0872df", "outline": "#4095ff", "segment": "#3a3a40" }
+}

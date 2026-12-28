@@ -1,12 +1,12 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { Text, View, cleanup, colorScheme, signal } from "nsh";
+import { View, cleanup, effect, signal } from "nsh";
 import { Badge, Button, Input, Select, Textarea } from "nsh-longbridge";
 import type {
   LocalDesktopResourceHook as Hook,
   WorkbenchAnalyticsSummary,
 } from "../../../../gui/packages/client/generated/host-protocol";
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
-import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
+import { tokens } from "../../../ui-kit/desktopTokens";
 import { createHooksController, createUsageController, validateHooks } from "../controls";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import {
@@ -30,7 +30,6 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
 
   const searchQuery = signal("");
   const errorText = signal("");
-  const noticeText = signal("");
 
   let disposed = false;
   cleanup(() => {
@@ -41,16 +40,23 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
   const details = () => controller().details(summary()?.today ?? "", searchQuery().trim());
   const opLocked = () => {
     const st = snapshot().operation?.state;
-    return st === "pending" || st === "unknown";
+    return st === "pending" || st === "unknown" || snapshot().loading.includes("summary");
   };
+
+  effect(() => {
+    const owner = controller();
+    if (!transportAvailable() || !summary()?.syncing || snapshot().errors.summary || opLocked()) return;
+    const timer = setTimeout(() => {
+      if (owner === controller()) void owner.refresh();
+    }, 2000);
+    cleanup(() => clearTimeout(timer));
+  });
 
   const handleSync = async () => {
     if (!transportAvailable() || opLocked()) return;
     errorText.set("");
-    noticeText.set("");
     try {
-      const ok = await controller().sync();
-      if (!disposed && ok) noticeText.set(props.ctx.copy().saved);
+      await controller().sync();
     } catch (err) {
       if (!disposed) errorText.set(err instanceof Error ? err.message : String(err));
     }
@@ -66,35 +72,61 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
         copy={props.ctx.copy}
         locale={props.ctx.locale}
         localError={errorText}
-        localNotice={noticeText}
       />
 
       {() => summary()?.error?.trim() ? (
         <SettingsNotice compact testID="settings.usage.error" tone="warning" message={summary()!.error!} />
       ) : null}
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.sm }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: surfacePalette(colorScheme()).successText }} />
-          <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
-            {props.ctx.locale() === "zh-CN" ? "本地记录 · 全部工作区" : "Local records · All workspaces"}
-          </Text>
-        </View>
-        <Button testID="settings.usage.sync" variant="outline" size="xs" disabled={!transportAvailable() || opLocked() || summary()?.syncing || props.ctx.caps().readOnly} onPress={() => void handleSync()}>
-          {summary()?.syncing ? props.ctx.copy().usage.syncing : props.ctx.copy().usage.syncNow}
-        </Button>
-      </View>
-      <UsageStats ctx={props.ctx} summary={summary} />
+      <SettingsGroup
+        title={props.ctx.copy().usage.summaryGroup}
+        action={
+          snapshot().errors.summary ? (
+            <Button
+              testID="settings.usage.refresh"
+              variant="outline"
+              size="xs"
+              disabled={!transportAvailable() || opLocked()}
+              onPress={() => void controller().refresh()}
+            >
+              {props.ctx.copy().refresh}
+            </Button>
+          ) : (
+            <Button
+              testID="settings.usage.sync"
+              variant="outline"
+              size="xs"
+              disabled={!transportAvailable() || opLocked() || summary()?.syncing || props.ctx.caps().readOnly}
+              onPress={() => void handleSync()}
+            >
+              {summary()?.syncing ? props.ctx.copy().usage.syncing : props.ctx.copy().usage.syncNow}
+            </Button>
+          )
+        }
+      >
+        <UsageStats ctx={props.ctx} summary={summary} />
+      </SettingsGroup>
 
       <UsageChart ctx={props.ctx} summary={summary} />
 
       <SettingsGroup
         title={props.ctx.copy().usage.skillsGroup}
-        action={(summary()?.skills.length ?? 0) > 0 ? <Input testID="settings.usage.skillsSearch.input" size="xs" style={{ width: 180 }} value={searchQuery()} placeholder={props.ctx.copy().usage.searchPlaceholder} accessibilityLabel={props.ctx.copy().usage.searchPlaceholder} onChange={(e) => searchQuery.set(e.value)} /> : undefined}
+        action={summary()?.skills.length ? (
+            <Input
+              testID="settings.usage.skillsSearch.input"
+              size="xs" style={{ width: 180 }}
+              value={searchQuery()}
+              placeholder={props.ctx.copy().usage.searchPlaceholder}
+              accessibilityLabel={props.ctx.copy().usage.searchPlaceholder}
+              onChange={(e) => searchQuery.set(e.value)}
+            />
+        ) : undefined}
       >
         {() => {
           const skills = details().skills;
           if (skills.length === 0) {
-            return <SettingsRow title={summary() ? (props.ctx.locale() === "zh-CN" ? "暂无技能调用记录" : "No skill calls yet") : tr("Unavailable")} />;
+            const zh = props.ctx.locale() === "zh-CN";
+            if (summary()?.skills.length) return <SettingsRow title={zh ? "无匹配技能" : "No matching skills"} />;
+            return <SettingsRow title={summary() ? (zh ? "暂无技能调用记录" : "No skill calls yet") : tr("Unavailable")} />;
           }
           return (
             <View>

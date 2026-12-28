@@ -19,31 +19,37 @@ const count = (n?: number) => n?.toLocaleString("en-US") ?? "—";
 
 function Stat(props: { id: string; icon: string; title: string; value: string; detail?: string }) {
   return (
-    <View testID={"settings.usage." + props.id} style={{ flex: 1, minWidth: 180, gap: spacing.xs, padding: spacing.md, borderRadius: tokens.radius.md, borderCurve: "continuous", backgroundColor: palette().bg, borderColor: hairlineTokens(colorScheme()).resting, borderWidth: tokens.border.hairline }}>
+    <View testID={"settings.usage." + props.id} style={{ flex: 1, minWidth: 124, gap: spacing.xs,
+      padding: spacing.md, borderRadius: tokens.radius.sm, backgroundColor: palette().bg,
+      borderColor: palette().borderStrong, borderWidth: tokens.border.hairline }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon icon={props.icon} size={14} class={iconClassFor(colorScheme(), "muted")} />
         <Text style={{ fontSize: typography.meta, color: palette().muted }}>{props.title}</Text>
       </View>
       <Text style={{ fontSize: typography.title, fontWeight: "600", color: palette().text }}>{props.value}</Text>
-      <If when={!!props.detail}><Text style={{ fontSize: typography.micro, color: palette().muted }}>{props.detail}</Text></If>
+      <If when={!!props.detail}>
+        <Text style={{ fontSize: typography.micro, color: palette().muted }}>{props.detail}</Text>
+      </If>
     </View>
   );
 }
 
 export function UsageStats(props: UsageProps) {
-  const s = props.summary, copy = () => props.ctx.copy().usage, zh = () => props.ctx.locale() === "zh-CN";
-  const today = () => s()?.days[s()!.today], yest = () => s()?.yesterday ? s()?.days[s()!.yesterday] : undefined;
+  const summary = props.summary;
+  const copy = () => props.ctx.copy().usage;
+  const zh = () => props.ctx.locale() === "zh-CN";
+  const dayTokens = (day?: string) => count(summary() && day ? summary()!.days[day]?.tokens ?? 0 : undefined);
   return (
     <View style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: "row", gap: spacing.sm }}>
-        <Stat id="activeTime" icon={Clock3} title={zh() ? "累计使用" : "Total time"} value={s() ? formatDurationMs(s()!.activeMs, props.ctx.locale()) : "—"} detail={s() ? (zh() ? `${count(s()?.activeDays)} 个活跃日` : `${count(s()?.activeDays)} active days`) : ""} />
-        <Stat id="streak" icon={Flame} title={zh() ? "连续使用" : "Current streak"} value={s() ? (zh() ? `${s()!.streak} 天` : `${s()!.streak}d`) : "—"} detail={s() ? (zh() ? `最长 ${s()!.longestStreak} 天` : `Longest: ${s()!.longestStreak}d`) : ""} />
-        <Stat id="tokens" icon={Zap} title={copy().totalTokens} value={count(s()?.tokens)} detail={s() ? (zh() ? `${count(s()?.reportedTurns)} 轮` : `${count(s()?.reportedTurns)} turns`) : ""} />
+        <Stat id="activeTime" icon={Clock3} title={zh() ? "累计使用" : "Total time"} value={summary() ? formatDurationMs(summary()!.activeMs, props.ctx.locale()) : "—"} detail={summary() ? (zh() ? `${count(summary()?.activeDays)} 个活跃日` : `${count(summary()?.activeDays)} active days`) : ""} />
+        <Stat id="streak" icon={Flame} title={zh() ? "连续使用" : "Current streak"} value={summary() ? (zh() ? `${summary()!.streak} 天` : `${summary()!.streak}d`) : "—"} detail={summary() ? (zh() ? `最长 ${summary()!.longestStreak} 天` : `Longest: ${summary()!.longestStreak}d`) : ""} />
+        <Stat id="tokens" icon={Zap} title={copy().totalTokens} value={count(summary()?.tokens)} detail={summary() ? (zh() ? `${count(summary()?.reportedTurns)} 轮` : `${count(summary()?.reportedTurns)} turns`) : ""} />
       </View>
       <View style={{ flexDirection: "row", gap: spacing.sm }}>
-        <Stat id="todayTokens" icon={Activity} title={zh() ? "今日 Token" : "Today's tokens"} value={count(today()?.tokens ?? 0)} detail={s()?.today ?? ""} />
-        <Stat id="yesterdayTokens" icon={Activity} title={zh() ? "昨日 Token" : "Yesterday's tokens"} value={count(yest()?.tokens ?? 0)} detail={s()?.yesterday ?? ""} />
-        <Stat id="skillCalls" icon={Sparkles} title={copy().skillCalls} value={count(s()?.skillCalls)} detail={s() ? (zh() ? `${s()!.skills.length} 个技能` : `${s()!.skills.length} skills`) : ""} />
+        <Stat id="todayTokens" icon={Activity} title={zh() ? "今日 Token" : "Today's tokens"} value={dayTokens(summary()?.today)} detail={summary()?.today ?? ""} />
+        <Stat id="yesterdayTokens" icon={Activity} title={zh() ? "昨日 Token" : "Yesterday's tokens"} value={dayTokens(summary()?.yesterday)} detail={summary()?.yesterday ?? ""} />
+        <Stat id="skillCalls" icon={Sparkles} title={copy().skillCalls} value={count(summary()?.skillCalls)} detail={summary() ? (zh() ? `${summary()!.skills.length} 个技能` : `${summary()!.skills.length} skills`) : ""} />
       </View>
     </View>
   );
@@ -75,7 +81,7 @@ export function UsageChart(props: UsageProps) {
   };
   const readout = () => {
     const day = usageReadoutDay(series(), hovered(), index());
-    if (!day) return copy().noDayActivity;
+    if (!day) return props.summary() ? copy().noDayActivity : "—";
     const time = formatDurationMs(Math.round(day.activeMinutes * 60000), props.ctx.locale());
     return `${day.date} — ${count(day.tokens)} tokens, ${time}, ${count(day.skillCalls)} skills`;
   };

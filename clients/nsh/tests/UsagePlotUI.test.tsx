@@ -32,6 +32,28 @@ async function openRollover() {
   return app;
 }
 
+test("usage fits both metric rows at minimum width", async () => {
+  const app = await open("./visual/ProdSettingsSlice5AUsageApp.tsx", { platform: "macos", width: 780, height: 860 });
+  await app.waitFor("id:settings.usage.plot");
+  for (const key of ["tokens", "skillCalls"]) {
+    const card = app.layout("id:settings.usage." + key)!;
+    expect(card.x + card.width).toBeLessThanOrEqual(780 - 24);
+  }
+});
+
+test("usage retries a failed read without write access and distinguishes empty days", async () => {
+  const app = await open("./visual/UsageRetryApp.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:settings.usage.ctrl.error");
+  for (const key of ["todayTokens", "yesterdayTokens"]) expect(app.texts("id:settings.usage." + key)[0]).toContain("—");
+  await app.press("id:settings.usage.refresh");
+  await app.waitFor("text:Syncing…");
+  await app.waitFor("id:settings.usage.ctrl.error");
+  await app.press("id:settings.usage.refresh");
+  await app.waitFor("text:No skill calls yet");
+  for (const key of ["todayTokens", "yesterdayTokens"]) expect(app.count("id:settings.usage." + key + " >> text:0")).toBe(1);
+  expect(app.count("id:settings.usage.ctrl.error")).toBe(0);
+});
+
 test("usage changes units on a zero domain", async () => {
   const app = await openRollover();
   expect(app.texts()).toContain("0");
@@ -53,12 +75,15 @@ test("usage switches units at matching four-minute and four-skill peaks", async 
   expect(app.texts()).toContain("4");
 });
 
-test("usage refresh shifts both date ticks without changing range", async () => {
+test("usage polls a pending sync and updates totals and ticks without changing range", async () => {
   const app = await openRollover();
   expect(app.texts()).toContain("12-20");
   expect(app.texts()).toContain("01-02");
   await app.press("id:settings.usage.sync");
+  await app.waitFor("text:Syncing…");
+  expect(app.texts().includes("Saved")).toBe(false);
   await app.waitUntil(() => app.texts().some(t => t.startsWith("2026-01-03 —")));
+  expect(app.texts()).toContain("12,345");
   expect(app.texts()).toContain("12-21");
   expect(app.texts()).toContain("01-03");
   expect(app.count("id:settings.usage.error")).toBe(0);

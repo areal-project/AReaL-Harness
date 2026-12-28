@@ -92,6 +92,10 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   await app.type("id:settings.usage.skillsSearch.input", "nomatch");
   await app.waitUntil(() => app.count("id:settings.usage.skill.Review") === 0);
 
+  expect(app.texts()).toContain("No matching skills");
+  await app.clear("id:settings.usage.skillsSearch.input");
+  await app.waitFor("id:settings.usage.skill.Review");
+
   // Diagnostics: live service status, collect bundle, and guided Drain -> GC flow.
   await app.press("id:settings.nav.general");
   await app.press("id:settings.general.openDiagnostics");
