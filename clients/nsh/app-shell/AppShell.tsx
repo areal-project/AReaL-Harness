@@ -37,7 +37,6 @@ import {
   MoreHorizontal,
   PanelLeft,
   Settings,
-  Sparkles,
   Terminal,
   WifiOff,
   X,
@@ -686,9 +685,6 @@ export function AppShell(props: AppShellProps) {
       }
     }
     step.set(undefined);
-    if (draftTarget()) {
-      draftTarget.set(null);
-    }
     if (!active() || keyOf(active()!) !== keyOf(target)) {
       openedThreadIdentity = null;
       turns.set([]);
@@ -696,6 +692,7 @@ export function AppShell(props: AppShellProps) {
       active.set(target);
       syncActiveThreadGuard(keyOf(target));
     }
+    draftTarget.set(null);
     void notifications.clearThread(target.projectId, target.threadId);
     requestComposerFocus();
   };
@@ -720,6 +717,7 @@ export function AppShell(props: AppShellProps) {
     initialText?: string;
     initialSkillBinding?: SkillDraftBinding;
   } | null>(null);
+  const threadVisible = () => surfaceOwner() === "chat" && !draftTarget() && !!active();
   const modelsCatalogRevision = signal(0);
   const addingProject = signal(false);
   const canAddProject = () => {
@@ -776,7 +774,8 @@ export function AppShell(props: AppShellProps) {
   };
   const sideSelections = new Map<string, SideSelectionState>();
   // 按钮已有明确的主窗目标。全局菜单和快捷键仍由 shellActions 检查当前 key window。
-  const newConversation = () => {
+  const newConversation = () => openProjectDraft();
+  const openProjectDraft = (targetProjectId?: string) => {
     if (disposed || focusGuard.isComposing()) return;
     // 无论当前处于 Chat 还是管理槽，均推进统一导航序号并取消在途点击回跳；新建入口进入 DraftComposerView 草稿态。
     const createNav = ++navEpoch;
@@ -784,7 +783,7 @@ export function AppShell(props: AppShellProps) {
     if (slotSession() || surfaceOwner() !== "chat") {
       void leaveWorkspaceSlot("surface_switch", false, createNav);
     }
-    const group = groups().find((g) => g.project.projectId === active()?.projectId) ?? groups()[0];
+    const group = groups().find(g => g.project.projectId === (targetProjectId ?? active()?.projectId)) ?? (targetProjectId ? undefined : groups()[0]);
     const authCaps = host.authority?.()?.capabilities;
     if (!group) {
       if (canAddProject()) {
@@ -946,7 +945,7 @@ export function AppShell(props: AppShellProps) {
     if (labsKey === targetKey) return;
     unsubscribeLabs?.();
     labsKey = targetKey;
-    const labs = createLabsController(context, true);
+    const labs = createLabsController(context, false);
     const sync = () => {
       const prefs = labs.snapshot().values.preferences as { bots?: boolean };
       if (labsKey !== targetKey) return;
@@ -2369,17 +2368,9 @@ export function AppShell(props: AppShellProps) {
         <View style={{ width: "100%", maxWidth: 420 }}>
           <Empty>
             <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Icon icon={hasAnyProject ? Sparkles : Folder} size={20} class={iconClassFor(scheme, "muted")} />
-              </EmptyMedia>
-              <EmptyTitle>
-                {hasAnyProject ? tr("Start a conversation") : tr("Open a project to get started")}
-              </EmptyTitle>
-              <EmptyDescription>
-                {primaryProject
-                  ? tr("No conversations available in {0} yet. Start a new conversation to begin working.", primaryProject)
-                  : tr("Choose a local folder to add as a project and start a conversation.")}
-              </EmptyDescription>
+              <Text style={{ fontSize: 26, fontWeight: "500", color: palette.text, textAlign: "center" }}>
+                {primaryProject ? tr("What should we build in {0} ?", primaryProject) : tr("What would you like to build?")}
+              </Text>
             </EmptyHeader>
             <EmptyContent>
               <View style={{ flexDirection: "row", justifyContent: "center", gap: tokens.spacing.sm }}>
@@ -2452,7 +2443,7 @@ export function AppShell(props: AppShellProps) {
               }
             : {
                 padding: 0,
-                backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
+                backgroundColor: colorScheme() === "light" ? "#f9f9fa" : sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
               }
         }
       >
@@ -2478,6 +2469,7 @@ export function AppShell(props: AppShellProps) {
             select={select}
             actions={actions}
             newConversation={newConversation}
+            onNewProjectConversation={openProjectDraft}
             onAddProject={props.demo ? undefined : () => void addProject()}
             canAddProject={canAddProject()}
             open={palette()}
@@ -2798,7 +2790,7 @@ export function AppShell(props: AppShellProps) {
                 accessibilityLabel={tr("Changes")}
                 tooltip={<Tooltip>{tr("Changes")}</Tooltip>}
                 selected={inspectorOpen() && inspectorMode() === "changes"}
-                disabled={!active()}
+                disabled={!threadVisible()}
                 onPress={() => {
                   if (inspectorOpen() && inspectorMode() === "changes") {
                     inspectorOpen.set(false);
@@ -2878,7 +2870,7 @@ export function AppShell(props: AppShellProps) {
                 tooltip={<Tooltip>{missing().includes("Terminal") ? tr("Terminal") + tr(" unavailable. ") : tr("Terminal")}</Tooltip>}
                 selected={terminalOpen()}
                 disabled={
-                  !active() ||
+                  !threadVisible() ||
                   host.authority?.()?.capabilities.canTerminal === false ||
                   missing().includes("Terminal")
                 }
@@ -3020,10 +3012,10 @@ export function AppShell(props: AppShellProps) {
                   if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
                   if (!isCurrent()) return false;
                   if (disposed || draftTarget() !== currentDraft) return true;
-                  draftTarget.set(null);
                   if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
                     if (locate(groups(), created)) {
                       void select(created);
+                      return true;
                     } else {
                       openedThreadIdentity = null;
                       turns.set([]);
@@ -3032,6 +3024,7 @@ export function AppShell(props: AppShellProps) {
                       void host.refreshShell?.();
                     }
                   }
+                  draftTarget.set(null);
                   return true;
                 }}
               />
@@ -3064,6 +3057,7 @@ export function AppShell(props: AppShellProps) {
               host={host}
               projectAlias={activeGroup()?.project.alias}
               workbenchSourceId={chatSource()}
+              busyEnter={settingsNavigation()?.settings?.busyEnter === "steer" ? "steer" : "queue"}
               projectThreads={ordered(activeGroup()?.rows ?? [], false, "updated_at").map((row) => ({
                 threadId: row.summary.id,
                 title: row.title,
@@ -3259,7 +3253,7 @@ export function AppShell(props: AppShellProps) {
         }}
         <View
           style={{
-            height: !terminalOpen() || surfaceOwner() !== "chat" ? 0 : 224,
+            height: terminalOpen() && threadVisible() ? 224 : 0,
             overflow: "hidden",
           }}
         >
@@ -3269,6 +3263,7 @@ export function AppShell(props: AppShellProps) {
             const owner = host.authority?.();
             return terminalOpen() && target && owner ? (
               <TerminalPane
+                visible={() => terminalOpen() && threadVisible() && active() === target}
                 focusGuard={focusGuard}
                 hostId={owner.hostId}
                 principal={owner.principal}
@@ -3445,7 +3440,7 @@ export function AppShell(props: AppShellProps) {
         size={inspectorDefaultWidth()}
         minSize={260}
         maxSize={640}
-        visible={inspectorOpen() && surfaceOwner() === "chat"}
+        visible={inspectorOpen() && surfaceOwner() === "chat" && (inspectorMode() !== "changes" || !draftTarget())}
         style={
           props.demo
             ? {
@@ -3460,7 +3455,7 @@ export function AppShell(props: AppShellProps) {
         }
       >
         {() => {
-          if (!inspectorOpen()) return null;
+          if (!inspectorOpen() || (inspectorMode() === "changes" && draftTarget())) return null;
           if (props.slots?.diff) return props.slots.diff(slotProps());
           // 右侧统一由 Host Chromium 承载浏览器预览与控制，已退场原生 <WebView> 与不可信引用。
           if (browserOpen())

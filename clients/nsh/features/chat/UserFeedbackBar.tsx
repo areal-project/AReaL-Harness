@@ -41,6 +41,7 @@ export function feedbackUnavailableReason(
 export type UserFeedbackBarProps = {
   target: FeedbackTarget;
   inherited?: boolean;
+  quiet?: boolean;
   snapshot: () => AdvancedSnapshot;
   onRate: (target: FeedbackTarget, rating: Rating) => void;
   onReasonChange: (target: FeedbackTarget, reason: string) => void;
@@ -75,7 +76,7 @@ export function UserFeedbackBar(props: UserFeedbackBarProps) {
         const isLocked = isPending || isUnknown;
         const isSubmitted = entry?.draft?.state === "submitted" && !entry.draft.submissionUnknown;
 
-        if (!snap.availability && !snap.reads.availability && !entry?.draft && !isLocked) return null;
+        if (!snap.availability?.enabled && (props.quiet || !snap.reads.availability && !snap.availability) && !entry?.draft && !isLocked) return null;
         const unavailable = feedbackUnavailableReason(snap.availability, snap.reads.availability);
         const canInteract = !unavailable && !isLocked && !isSubmitted;
         const selectedRating = entry?.rating;

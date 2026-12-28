@@ -242,6 +242,7 @@ mount(() => (
           onPress={() => {
             const activeMethods = activeFix.calls.map((c) => c.method).join(",");
             const busyMethods = busyFix.calls.map((c) => c.method).join(",");
+            pushLog(JSON.stringify(draftWorktreeFix.calls.find(c => c.method === "session.create")?.params));
             const draftMethods = draftWorktreeFix.calls.map((c) => c.method).join(",");
             pushLog(`calls:active=[${activeMethods}] busy=[${busyMethods}] draft=[${draftMethods}]`);
           }}
@@ -355,6 +356,7 @@ mount(() => (
                 ...cat, features: undefined, models: cat.models.map(row => ({ ...row, available: false })),
               }) }}
               project={COMPOSER_PROJECT} projectName="Offline" sourceRoot="/workspace/offline"
+              onOpenModelsSettings={() => pushLog("opened:models-settings")}
               onCreated={() => false}
             />;
           }
@@ -383,7 +385,6 @@ mount(() => (
               project={COMPOSER_PROJECT}
               projectName="AReaL-Harness"
               sourceRoot="/workspace/AReaL-Harness"
-              initialWorktreeOpen={true}
               onCreated={(target, draft) =>
                 pushLog(`created:${target.threadId}:${draft ?? ""}`)
               }

@@ -659,7 +659,7 @@ test("production prod-terminal-running-light", async () => {
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
   await app.press("id:terminal.toggle");
   await app.waitFor("id:terminal.pane");
-  await app.waitFor("id:terminal.running.label");
+  await app.waitFor("id:terminal.statusDot");
   assertNoDebugLeak(app.texts(), name);
   assertProdChromeGeometry(app, flatten(app.layoutTree()), 1440, 900, name);
   await app.screenshot(".nsh/visual/capture/" + name + ".png");

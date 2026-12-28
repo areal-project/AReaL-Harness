@@ -119,6 +119,7 @@ export const SAMPLE_TASKS: NativeTaskRecord[] = [
 ];
 
 export function createMockWorkbenchHost(options?: {
+  workbench?: Promise<string | null | undefined>;
   readOnly?: boolean;
   olderHost?: boolean;
   partialHost?: boolean;
@@ -206,14 +207,14 @@ export function createMockWorkbenchHost(options?: {
     connectionIdentity: () => ({ connectionId: "conn-native-1", generation: "gen-native-1" }),
     liveServiceGeneration: (projectId) => (projectId === "proj-areal" ? "svc-1" : "svc-2"),
     async subscribeShell(listener: (frame: ShellFrame) => void) {
-      await Promise.resolve();
+      const scene = await options?.workbench;
       listener({
         connectionId: "conn-native-1",
         gatewayGeneration: "gen-native-1",
         subscriptionId: "shell-native-1",
         sequence: 1,
         snapshot: {
-          projects: [
+          projects: scene === "empty" ? [] : [
             {
               projectId: "proj-areal",
               name: "AReaL-Harness",
@@ -225,6 +226,7 @@ export function createMockWorkbenchHost(options?: {
                 ],
               },
             },
+            ...(options?.workbench ? [{ projectId: "B", name: "Beta", serviceGeneration: "svc-2", summaries: { items: [] } }] : []),
           ],
           navigation: [
             {
@@ -232,7 +234,7 @@ export function createMockWorkbenchHost(options?: {
               state: "available",
               settings: {
                 preventSleep: true,
-                busyEnter: "queue",
+                busyEnter: scene === "steer" ? "steer" : "queue",
                 terminalInheritSystemProfile: true,
                 terminalFontFamily: "SF Mono",
                 browserLinkTarget: "external",
@@ -271,7 +273,7 @@ export function createMockWorkbenchHost(options?: {
             turns: [
               {
                 id: "turn-1",
-                status: "completed",
+                status: ["steer", "queue"].includes(await options?.workbench ?? "") ? "inProgress" : "completed",
                 items: [
                   { id: "a1", type: "agentMessage", text: `Loaded thread ${threadId}` },
                 ],
@@ -317,6 +319,8 @@ export function createMockWorkbenchHost(options?: {
       };
     },
     async workbenchRead<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+      if (options?.workbench && method === "trajectory.read") return { records: [{ id: "upload", turn_id: "turn-1" }] } as T;
+      if (options?.workbench && method === "feedback.read") throw Error("offline");
       if (method === "projectless.summary") {
         return {
           directoryConfigured: true,

@@ -324,7 +324,7 @@ test("preferences round trip and reject prototype keys", async () => {
   await a.save("permission", "autoReview");
   expect(await new Preferences(store).load("sendShortcut")).toBe("modifier");
   expect(await a.load("permission")).toBe("autoReview");
-  expect(await a.load("busy")).toBe("queue");
+  await fails(() => a.load("busy" as "permission"), "Invalid");
   await fails(() => a.load("__proto__" as "permission"), "Invalid");
 });
 test("new draft never creates on edit or for invalid combinations", async () => {

@@ -239,8 +239,6 @@ for (const scheme of ["light", "dark"] as const) {
 test("native review opens a file on demand, clears it for binary and shows Turn scope", async () => {
   const app = await open("./ShellReview.tsx", { platform: "macos", width: 620, height: 740 });
   await app.waitFor("sample.ts +1 −1");
-  expect(app.count("id:review.patch")).toBe(0);
-  await app.press("sample.ts +1 −1");
   await app.waitFor("id:review.patch");
   await app.press("image.png · Binary");
   await app.waitFor("Binary file · no text diff");

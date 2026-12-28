@@ -197,7 +197,7 @@ const rejectedCodes = new Map([
   ["CORE_INCOMPATIBLE", "Incompatible Core"],
   ["CAPACITY_EXCEEDED", "Terminal limit reached"],
   ["RESOURCE_UNAVAILABLE", "Terminal service unavailable"],
-  ["COMMAND_FAILED", "Shell launch rejected"],
+  ["COMMAND_FAILED", "Could not start terminal"],
   ["SUBMISSION_UNKNOWN", "Terminal result needs reconciliation"],
 ]);
 
@@ -292,7 +292,7 @@ export class Session {
       ),
     );
   }
-  async start() {
+  async start(visible = () => true) {
     if (this.request || this.stopped) throw Error("Already used");
     const requestId = crypto.randomUUID();
     this.request = { ...this.target, requestId };
@@ -301,9 +301,9 @@ export class Session {
         throw Error("Pending terminal");
       await this.store.setItem(this.key, requestId);
     });
-    if (this.stopped) {
+    if (this.stopped || !visible()) {
       await clearRequest(this.store, this.key, requestId);
-      return;
+      return false;
     }
     try {
       this.channel = this.connect();

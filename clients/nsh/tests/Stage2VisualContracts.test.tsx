@@ -108,12 +108,14 @@ test("compact anchored model & effort popovers float without shifting transcript
   expect(popover.width).toBeLessThanOrEqual(380);
   expect(popover.width).toBeLessThan(cardBefore.width);
   expect(popover.y + popover.height).toBeLessThanOrEqual(modelBtn.y + 4);
+  expect(modelBtn.y - (popover.y + popover.height)).toBeLessThanOrEqual(24);
+  expect(Math.min(Math.abs(popover.x - modelBtn.x), Math.abs(popover.x + popover.width - (modelBtn.x + modelBtn.width)))).toBeLessThanOrEqual(24);
   expect(listAfterModel.y).toBe(listBefore.y);
   expect(listAfterModel.height).toBe(listBefore.height);
   expect(cardAfterModel.y).toBe(cardBefore.y);
   expect(app.count("id:composer.sendShortcutGroup")).toBe(0);
 
-  await app.press("id:composer.modelPopover.close");
+  await app.keyboard.press("escape");
   await app.waitUntil(() => app.count("id:composer.modelPopover") === 0);
 
   // 点击独立推理强度选择器 -> 浮层一键切换为 High，且同样不挤压聊天流
@@ -325,7 +327,7 @@ test("mode menu floats without shifting transcript, dismisses on Escape and outs
   // 点击外部正文区域关闭模式菜单
   await app.press("id:composer.modeMenu");
   await app.waitFor("id:composer.modePopover");
-  await app.press("id:chat.feedback.retryAvailability.a-c-1");
+  await app.press("id:chat.fork.trigger.turn-c-1");
   await app.waitUntil(() => app.count("id:composer.modePopover") === 0);
 
   // 与模型弹层互斥
@@ -334,7 +336,7 @@ test("mode menu floats without shifting transcript, dismisses on Escape and outs
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.modelPopover");
   expect(app.count("id:composer.modePopover")).toBe(0);
-  await app.press("id:composer.modelPopover.close");
+  await app.keyboard.press("escape");
 
   // DraftComposerView 同样支持模式菜单激活、Escape 关闭与外点关闭
   await app.press("id:probe.mode.draftUnknown");

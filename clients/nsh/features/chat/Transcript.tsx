@@ -1703,7 +1703,7 @@ export function Transcript(props: {
                               snapshot={() => adv.snapshot()!}
                               onFork={adv.onFork}
                             />
-                            <Button
+                            {adv.snapshot()?.trajectoryTurns?.has(r.turnId) ? <Button
                               variant="ghost"
                               size="xs"
                               testID={`chat.trajectory.trigger.${r.turnId}`}
@@ -1717,9 +1717,8 @@ export function Transcript(props: {
                                 size={13}
                                 class={iconClassFor(scheme, "muted")}
                               />
-                              {tr("Trajectory")}
-                            </Button>
-                            <UserFeedbackBar
+                            </Button> : null}
+                            <UserFeedbackBar quiet
                               target={{ turnId: r.turnId, itemId: r.itemId }}
                               snapshot={() => adv.snapshot()!}
                               onRate={adv.onRate}

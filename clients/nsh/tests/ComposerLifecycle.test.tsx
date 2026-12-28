@@ -56,7 +56,7 @@ test("sequence gap rebinds owner, closes menus and ignores previous subscription
 test("context closes by transcript click, trigger, Escape and switching to model menu", async () => {
   const app = await probe();
   await app.waitFor(meter);
-  for (const close of ["id:chat.feedback.retryAvailability.a-c-1", meter, "escape", "id:composer.modelMenu"]) {
+  for (const close of ["id:chat.fork.trigger.turn-c-1", meter, "escape", "id:composer.modelMenu"]) {
     await app.press(meter);
     await app.waitFor(panel);
     if (close === "escape") await app.keyboard.press("escape");

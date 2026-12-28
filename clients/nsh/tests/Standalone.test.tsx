@@ -65,16 +65,60 @@ test("project.models advertised only in writeMethods opens a draft without submi
 
 test("a shell snapshot arriving before session.create preserves the owner through first send", async () => {
   const app = await open("./StandaloneShellProbe.tsx", desktop);
-  await app.waitFor("id:sidebar.newConversation");
-  await app.press("id:sidebar.newConversation");
+  await app.waitFor("Loaded thread thread-main");
+  expect(app.count("id:chat.feedback.retryAvailability.a1")).toBe(0);
+  await app.press("id:chat.trajectory.trigger.turn-1");
+  await app.waitFor("id:chat.trajectory.record.upload");
+  await app.press("id:chat.trajectory.close");
+  await app.press("id:sidebar.projectNew/B");
   await app.waitFor("id:draft.composer.input");
+  for (const toggle of ["terminal.toggle", "changes.toggle"]) expect(app.enabled("id:" + toggle)).toBe(false);
   await app.type("id:draft.composer.input", "Hello");
   await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
   await app.press("id:draft.composer.send");
   await app.waitFor("text:thread-new/Hello");
   await app.waitFor("id:draft.composer.view", { state: "gone" });
   expect(app.count("id:chat.error")).toBe(0);
+  await app.press("id:terminal.toggle");
+  await app.press("id:changes.toggle");
+  await app.waitFor("thread-new/Hello,start/B/thread-new,review/B/thread-new");
 });
+
+test("empty workspace offers a real folder picker without a pretend input", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { scene: "empty" } });
+  await app.waitFor("What would you like to build?");
+  expect(app.texts().some(t => t.includes("Describe the task"))).toBe(false);
+  await app.press("id:empty.addProject");
+  await app.waitFor("picker");
+});
+
+test("terminal cleanup respects hidden and unmounted owners", async () => {
+  const key = JSON.stringify(["areal:nsh", "host-native-test", "local-desktop", "terminal", "proj-areal", "thread-main"]);
+  for (const close of [false, true]) {
+    const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: { [key]: "prior" } });
+    await app.waitFor("Loaded thread thread-main");
+    await app.press("id:terminal.toggle");
+    await app.waitFor("checking");
+    await app.press(close ? "id:terminal.close" : "id:surface.tasks");
+    await app.press("id:release");
+    expect(app.texts()).toContain("checking");
+    if (!close) {
+      await app.press("id:tasks.backToChat");
+      await app.waitFor("checking,start/proj-areal/thread-main");
+    }
+  }
+});
+
+for (const shortcut of ["enter", "modifier"]) for (const library of ["steer", "queue"])
+  test("library " + library + " overrides stale composer mode on " + shortcut, async () => {
+    const app = await open("./StandaloneShellProbe.tsx", { ...desktop, storage: {
+      scene: library, "areal:nsh:composer:sendShortcut": shortcut, "areal:nsh:composer:busy": library === "queue" ? "steer" : "queue",
+    } });
+    await app.waitFor("id:composer.interrupt");
+    await app.type("id:composer.input", "follow up");
+    await app.keyboard.press(shortcut === "enter" ? "enter" : "mod+enter");
+    expect(app.texts()).toContain(library + "/turn-1");
+  });
 
 test("zh-CN renders localized tool panes, approval and settings, with nested Escape priority", async () => {
   const app = await open("./LocalizedSurfacesProbe.tsx", desktop);

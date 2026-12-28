@@ -453,7 +453,7 @@ export function MobilePage(props: {
 export function LabsPage(props: { ctx: SharedSettingsPageContext }) {
   const { controller, snapshot } = useScopedController({
     resolve: () => buildSettingsContext(props.ctx),
-    create: ctx => createLabsController(ctx, true),
+    create: ctx => createLabsController(ctx, false),
     onStart: async (ctrl) => {
       await ctrl.restore();
     },

@@ -2,6 +2,7 @@ import { statusText, tr } from "../../shared/i18n";
 import { Image, Overlay, Text, View, colorScheme, signal, type ViewRef } from "nsh";
 import { Icon } from "nsh-icon";
 import {
+  Archive, FolderOpen, Lightbulb, MessageSquare, Paperclip, Search, Target,
   File,
   FileText,
   Folder,
@@ -33,7 +34,6 @@ import { decodeBase64Chunks } from "./chatFormat";
 import { missingAttachments, type Candidate, type triggerAt } from "./composer/catalog";
 import {
   candidateErrorMessage,
-  candidateKindLabel,
   encodeBytesToBase64,
   pastedBlockSummary,
   type PastedBlock,
@@ -41,10 +41,12 @@ import {
 } from "./composer/uiHelpers";
 import type { Attachment, Preview, Upload } from "./types";
 
-function candidateIcon(kind: Candidate["kind"], dir?: boolean) {
+function candidateIcon(kind: Candidate["kind"], dir?: boolean, id?: string) {
   switch (kind) {
     case "command":
-      return Terminal;
+      return id === "side" || id === "btw" ? MessageSquare : id === "upload" ? Paperclip
+        : id === "files" ? FolderOpen : id === "plan" ? Lightbulb
+        : id === "goal" ? Target : id === "compact" ? Archive : Terminal;
     case "skill":
       return Sparkles;
     case "plugin":
@@ -57,7 +59,7 @@ function candidateIcon(kind: Candidate["kind"], dir?: boolean) {
 }
 
 function triggerHeading(symbol: string): string {
-  if (symbol === "/") return tr("Commands, skills & threads");
+  if (symbol === "/") return tr("Search features and Skills");
   if (symbol === "$") return tr("Skills");
   return tr("Files, plugins & threads");
 }
@@ -124,9 +126,11 @@ export function ComposerCandidateMenu(props: {
                 }}
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  {trig.symbol === "/" ? <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} /> : (
                   <Badge variant="outline">
                     {trig.symbol}
                   </Badge>
+                  )}
                   <Text
                     style={{
                       fontSize: tokens.typography.micro,
@@ -147,12 +151,11 @@ export function ComposerCandidateMenu(props: {
                   <Button
                     variant="ghost"
                     size="xs"
-                    iconOnly
                     testID="composer.candidateMenu.close"
                     accessibilityLabel={tr("Close suggestions")}
                     onPress={props.onClose}
                   >
-                    <Icon icon={X} size={12} class={iconClassFor(scheme, "muted")} />
+                    Esc
                   </Button>
                 </View>
               </View>
@@ -202,8 +205,8 @@ export function ComposerCandidateMenu(props: {
                   <View style={{ gap: 2 }}>
                     {list.map((item, idx) => {
                       const isActive = idx === active;
-                      const ItemIcon = candidateIcon(item.kind, item.dir);
-                      const detail = item.kind === "conversation" ? tr("Read this conversation on demand") : item.description;
+                      const ItemIcon = candidateIcon(item.kind, item.dir, item.id);
+                      const detail = item.kind === "conversation" ? tr("Read this conversation on demand") : item.description ? statusText(item.description) : undefined;
                       return (
                         <Button
                           variant={isActive ? "secondary" : "ghost"}
@@ -256,9 +259,6 @@ export function ComposerCandidateMenu(props: {
                               ) : null}
                             </View>
                           </View>
-                          {item.kind === "conversation" ? null : (
-                            <Badge variant="outline">{candidateKindLabel(item.kind)}</Badge>
-                          )}
                         </Button>
                       );
                     })}

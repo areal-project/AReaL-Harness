@@ -123,11 +123,13 @@ export function ReviewPane(props: Scope & { turns: string[]; close: () => void }
     selected.set("");
     status.set("Loading changes…");
     try {
-      const review = await readReview(props, turnId ? { turnId } : "summary");
+      const review = await readReview(props, turnId ? { turnId } : "detail");
       if (id !== epoch) return;
       data.set(review);
       loading.set(false);
-      status.set(review.notice || (review.files.length ? "" : "No changes"));
+      const first = review.files[0];
+      if (first) { selected.set(first.path); patch.set(first.binary ? "" : filePatch(review, review, first.path)); }
+      status.set(first?.binary ? "Binary file · no text diff" : review.truncated ? "Truncated diff" : review.notice || (first ? "" : "No changes"));
     } catch {
       if (id === epoch) {
         loading.set(false);
@@ -499,7 +501,7 @@ export function ReviewPane(props: Scope & { turns: string[]; close: () => void }
                 >
                   {(review?.truncated ? tr("Truncated · ") : "") + (status() ? statusText(status()) : selected())}
                 </Text>
-                {patch() ? (
+                {review?.turnId && patch() ? (
                   <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
                     {tr("Read only")}
                   </Text>
@@ -526,7 +528,7 @@ export function ReviewPane(props: Scope & { turns: string[]; close: () => void }
                 }}
               >
                 <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
-                  {tr("Select a file to inspect its read-only diff.")}
+                  {tr("Select a file to inspect its diff.")}
                 </Text>
               </View>
             ) : null}

@@ -1,4 +1,5 @@
-import { cleanup, mount, signal, Text, View, type WebViewRef } from "nsh";
+import { cleanup, mount, signal, Storage, Text, View, type WebViewRef } from "nsh";
+void Storage.setItem('areal:nsh:settings:v1:["host-r1","local",null,null,"labs"]', '{"preferences":{"bots":true}}');
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import type { ModeAPolicy } from "../ext/areal-nsh-native/modeA";

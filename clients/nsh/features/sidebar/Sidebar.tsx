@@ -53,6 +53,7 @@ export function Sidebar(props: {
   active: Target | null;
   select: (target: Target) => void;
   newConversation?: () => void;
+  onNewProjectConversation?: (projectId: string) => void;
   onAddProject?: () => void;
   canAddProject?: boolean;
   actions: { label: string; shortcut: string; onSelect: () => void }[];
@@ -199,19 +200,20 @@ export function Sidebar(props: {
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") collapse(id, e.key === "ArrowLeft");
         }}
       >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <BaseButton
           accessibilityLabel={g.name}
           onPress={() => collapse(id, !closed)}
           class="flex-row items-center gap-1.5 rounded-md px-2 hover:bg-black/5 dark:hover:bg-white/10"
-          style={{ height: 28 }}
+          style={{ flex: 1, height: 28, minWidth: 0 }}
         >
           <Icon icon={Folder} size={14} class={iconClassFor(scheme, "muted")} />
           <Text
             style={{
               flex: 1,
               fontSize: 12.5,
-              fontWeight: "500",
-              color: palette.muted,
+              fontWeight: "400",
+              color: palette.text,
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
@@ -224,6 +226,8 @@ export function Sidebar(props: {
             class={iconClassFor(scheme, "muted")}
           />
         </BaseButton>
+        {props.onNewProjectConversation || props.newConversation ? <Button variant="ghost" size="xs" iconOnly testID={"sidebar.projectNew/" + encodeURIComponent(id)} disabled={!!props.busy} accessibilityLabel={tr("New conversation in {0}", g.name)} onPress={() => props.onNewProjectConversation ? props.onNewProjectConversation(id) : props.newConversation?.()}><Icon icon={Plus} size={13} class={iconClassFor(scheme, "muted")} /></Button> : null}
+        </View>
         {!closed &&
           visible.map((row) => {
             const selected =
@@ -547,7 +551,7 @@ export function Sidebar(props: {
             style={{
               flex: 1,
               fontSize: 13.5,
-              fontWeight: "500",
+              fontWeight: "400",
               color: surfacePalette(colorScheme()).text,
               numberOfLines: 1,
               textOverflow: "ellipsis",
@@ -592,7 +596,7 @@ export function Sidebar(props: {
             </Text>
           </BaseButton>
         ) : null}
-        {() => props.onOpenSurface && props.botsEnabled?.() !== false ? (
+        {() => props.onOpenSurface && props.botsEnabled?.() === true ? (
           <BaseButton
             testID="surface.bots"
             accessibilityLabel="Bots"
@@ -662,7 +666,7 @@ export function Sidebar(props: {
           style={{
             flex: 1,
             fontSize: 11.5,
-            fontWeight: "600",
+            fontWeight: "500",
             color: surfacePalette(colorScheme()).muted,
           }}
         >
@@ -693,7 +697,7 @@ export function Sidebar(props: {
         <View style={{ gap: tokens.spacing.sm, paddingBottom: tokens.spacing.sm }}>
           {() => {
             const visibleGroups = props.groups.filter((g) => !g.hidden);
-            if (visibleGroups.length === 0 && props.onAddProject) {
+            if (props.activeSurface !== "chat" && visibleGroups.length === 0 && props.onAddProject) {
               return (
                 <BaseButton
                   testID="sidebar.emptyAddProject"

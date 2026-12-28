@@ -48,7 +48,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:composer.queueBar");
     await app.waitFor("id:composer.interrupt");
     await app.waitFor("id:composer.send");
-    await app.waitFor("id:composer.busyMode");
+    expect(app.count("id:composer.busyMode")).toBe(0);
 
     // 长文本粘贴折叠芯片已就绪
     await app.waitFor("id:composer.pastedChip.0");
