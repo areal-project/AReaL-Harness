@@ -533,24 +533,27 @@ async fn config_rejections() {
         "NOT_FOUND"
     );
     assert_eq!(storage::json_records(&records, false).unwrap(), before);
-    for (capabilities, expected) in [
-        (caps(), "CORE_INCOMPATIBLE"),
-        (atomic_caps(), "TARGET_CHANGED"),
+    let unsupported = configured_send(&f, "original");
+    session.request(&unsupported).await.unwrap();
+    f.call("areal/server/status").await.reply(ready());
+    f.call("areal/capabilities").await.reply(caps());
+    let rejected = phase(&f, &unsupported, "rejected").await;
+    assert_eq!(rejected["error"]["code"], "CORE_INCOMPATIBLE");
+    assert_eq!(session.request(&unsupported).await.unwrap(), rejected);
+    assert!(f.calls.try_recv().is_err());
+    for (mut req, capabilities) in [
+        (send(&f, "original"), caps()),
+        (configured_send(&f, "original"), atomic_caps()),
     ] {
-        let mut req = configured_send(&f, "original");
-        if expected == "TARGET_CHANGED" {
-            req["params"]["expectedConfigRevision"] = json!(1);
-        }
+        req["params"]["expectedConfigRevision"] = json!(1);
         session.request(&req).await.unwrap();
         f.call("areal/server/status").await.reply(ready());
         f.call("areal/capabilities").await.reply(capabilities);
-        if expected == "TARGET_CHANGED" {
-            f.call("areal/thread/observe")
-                .await
-                .reply(Fixture::idle_thread(2));
-        }
+        f.call("areal/thread/observe")
+            .await
+            .reply(Fixture::idle_thread(2));
         let receipt = phase(&f, &req, "rejected").await;
-        assert_eq!(receipt["error"]["code"], expected);
+        assert_eq!(receipt["error"]["code"], "TARGET_CHANGED");
         assert_eq!(session.request(&req).await.unwrap(), receipt);
         assert!(f.calls.try_recv().is_err());
     }
@@ -566,7 +569,7 @@ async fn config_rejections() {
     assert!(!result.to_string().contains("private diagnostic"));
     let record: Value = storage::read(&record_path(&f)).unwrap();
     let rows = record["deferredSendV1"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|row| row["input"].is_null()));
     assert_eq!(session.request(&req).await.unwrap(), result);
     assert!(f.calls.try_recv().is_err());

@@ -4,7 +4,7 @@ use crate::server::{
     schedule_connection::{PreDispatchError, RpcFailure},
 };
 use areal_protocol::{
-    desktop::TurnSubmit,
+    desktop::{TurnSubmit, TurnSubmitIntent, TurnSubmitParams},
     submissions::{ExpectedSubmission, reconcile},
 };
 
@@ -51,23 +51,23 @@ fn response_phase(result: Result<Value>) -> Phase {
 }
 
 // 仅此处将冻结的选择转换成 Core 原子请求。旧接口不能把配置和输入拆成两次提交。
-fn submission(input: &Input, state: &Value) -> Result<TurnSubmit> {
-    let params = &input.params;
-    ensure!(
-        params.model.is_none() && params.parameters.is_none() && params.options.is_none(),
-        "CORE_INCOMPATIBLE"
-    );
+fn submission(params: &RemoteSessionSendDeferredParams, state: &Value) -> Result<TurnSubmitParams> {
     let revision = params.expected_config_revision.context("TARGET_CHANGED")?;
     ensure!(state["configRevision"] == revision, "TARGET_CHANGED");
-    let parts = send::rich_message_input(&params.text, &serde_json::to_value(params)?)?;
-    Ok(TurnSubmit {
-        request_id: Uuid::new_v4().to_string(),
-        thread_id: params.thread_id.clone(),
-        expected_config_revision: revision,
-        intent: areal_protocol::desktop::TurnSubmitIntent::Message {
-            input: parts,
-            command: None,
+    let values = serde_json::to_value(params)?;
+    Ok(TurnSubmitParams {
+        submission: TurnSubmit {
+            request_id: Uuid::new_v4().to_string(),
+            thread_id: params.thread_id.clone(),
+            expected_config_revision: revision,
+            intent: TurnSubmitIntent::Message {
+                input: send::rich_message_input(&params.text, &values)?,
+                command: None,
+            },
         },
+        model: serde_json::from_value(values["model"].clone())?,
+        parameters: serde_json::from_value(values["parameters"].clone())?,
+        options: serde_json::from_value(values["options"].clone())?,
     })
 }
 
@@ -285,8 +285,12 @@ impl Host {
             .await
             .context("RECONNECTING")?;
         let features = &caps["features"];
+        let params = &row.input.as_ref().context("INVALID_PARAMS")?.params;
+        let has_delta =
+            params.model.is_some() || params.parameters.is_some() || params.options.is_some();
         ensure!(
             features["ordinaryTurnSubmit"] == true
+                && (!has_delta || features["atomicTurnSubmitConfig"] == true)
                 && features["atomicObserveOwnership"] == true
                 && caps["methods"]
                     .as_array()
@@ -324,7 +328,7 @@ impl Host {
             state["ownership"]["kind"] == "ordinary",
             "TASK_CONTROL_REQUIRED"
         );
-        let typed = submission(row.input.as_ref().context("INVALID_PARAMS")?, &state)?;
+        let typed = submission(params, &state)?;
         let params = serde_json::to_value(&typed)?;
         let mut execution = if auth.local || self.gateway.workbench.backend_has_source(&auth.source)
         {
@@ -373,7 +377,7 @@ impl Host {
         self.admission().map_err(|_| fail("RECONNECTING"))?;
         ensure!(self.scope_current(id, &scope), "RECONNECTING");
         let fence = Fence {
-            request_id: Uuid::parse_str(&typed.request_id)?,
+            request_id: Uuid::parse_str(&typed.submission.request_id)?,
             method: SUBMIT.into(),
             digest: storage::digest(&serde_json::to_vec(&typed)?),
             store_binding: binding,
