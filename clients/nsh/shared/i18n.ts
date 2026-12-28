@@ -4,6 +4,8 @@ import type { SettingsLocale } from "../components/settings-kit/types";
 // NSH 的主窗与设置窗共享同一个运行时。英文原文即键，中文逐项配对。
 export const uiLocale = signal<SettingsLocale>("en");
 const zhCN = {
+  "Add element to draft": "将元素加入草稿",
+  "Could not add the element to the current draft.": "无法将元素加入当前草稿。",
   "Files": "文件",
   "Close files": "关闭文件面板",
   "Copy path": "复制路径",

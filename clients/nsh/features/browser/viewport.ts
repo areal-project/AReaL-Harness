@@ -23,6 +23,7 @@ type Ack = BrowserAck & {
   op?: string;
   pages?: BrowserPage[];
   captureId?: string;
+  selectionId?: string;
   mediaRef?: string;
   mime?: string;
   width?: number;
@@ -252,6 +253,7 @@ function isUnsettledUnknown(cmd: PendingBrowserCommand | undefined): cmd is Pend
 export type Picture = Size & {
   src: string;
   captureId?: string;
+  selectionId?: string;
   rect?: BrowserRect;
   viewport?: BrowserViewport;
   codec?: "jpeg" | "png";
@@ -477,7 +479,7 @@ export class Viewport {
       pages: [],
       navigation: undefined,
     });
-    if (old) await this.unsubscribe(old.subscriptionId).catch(() => {});
+    if (old) await this.unsubscribe(old.subscriptionId);
   }
 
   private publish(state: BrowserState, navigation?: BrowserNavigation, pages?: BrowserPage[]) {
@@ -686,6 +688,7 @@ export class Viewport {
           new Blob([bytes.slice(-h.payloadBytes)], { type: mime }),
         );
         this.set({
+          ...(this.view.error === "Preview unavailable" ? { error: undefined } : {}),
           picture: {
             src,
             width: h.width,
@@ -698,7 +701,9 @@ export class Viewport {
         });
       })
       .catch(() => {
+        if (this.sub !== sub || this.changing || this.view.picture?.captureId) return;
         this.clear();
+        this.set({ error: "Preview unavailable" });
         this.onRuntimeRefreshNeeded?.();
       })
       .finally(() => {
@@ -1159,7 +1164,12 @@ export class Viewport {
       throw Error("Browser unavailable");
     }
     const rev = this.revision;
-    const frozen = this.view.picture;
+    let frozen = this.view.picture;
+    if (method === "browser.select" && params.op === "pick" && frozen?.selectionId) {
+      // 重新点选后，旧选区即使仍在同一底图上也不能再加入草稿。
+      frozen = { ...frozen, selectionId: undefined, rect: undefined };
+      this.set({ picture: frozen });
+    }
     const end = params.op === "endRegion";
     const control = method === "browser.control.take" || method === "browser.control.release";
     const tab =
@@ -1187,7 +1197,7 @@ export class Viewport {
     this.clearInputQueue();
     if (!control && method !== "browser.close" && this.inFlightInputPromise) {
       await Promise.race([
-        this.inFlightInputPromise.catch(() => {}),
+        this.inFlightInputPromise,
         new Promise<void>((resolve) => setTimeout(resolve, 150)),
       ]);
       if (rev !== this.revision || this.view.pendingCommand) {
@@ -1241,13 +1251,31 @@ export class Viewport {
       if (tab) this.set({ pages: ack.pages! });
       this.publish(state);
       if (tab && !state.cleanupConfirmed) await this.show();
-      if (method === "browser.capture") await this.freeze(ack, rev);
-      if (method === "browser.select" && frozen?.captureId && frozen === this.view.picture)
-        this.set({ picture: { ...frozen, rect: ack.rect } });
+      if (method === "browser.capture" && params.mode === "element") {
+        if (!frozen?.selectionId || frozen !== this.view.picture || frozen.selectionId !== params.selectionId ||
+            !equal(state.fence, effectiveFence) || state.owner !== "human" ||
+            !ack.captureId || ack.mime !== "image/png" || !ack.mediaRef ||
+            !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(ack.mediaRef)) throw Error("Capture changed");
+        this.clear();
+      } else if (method === "browser.capture") {
+        await this.freeze(ack, rev);
+      }
+      if (method === "browser.select" && params.op === "pick") {
+        const { rect, selectionId } = ack;
+        if (!frozen?.captureId || frozen !== this.view.picture || frozen.captureId !== params.captureId ||
+            !equal(state.fence, effectiveFence) || state.owner !== "human" ||
+            !selectionId || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(selectionId) ||
+            !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) ||
+            rect.x < 0 || rect.y < 0 || rect.width < 1 || rect.height < 1 ||
+            rect.x + rect.width > (frozen.viewport ?? viewport).width ||
+            rect.y + rect.height > (frozen.viewport ?? viewport).height)
+          throw Error("Capture changed");
+        this.set({ picture: { ...frozen, rect, selectionId } });
+      }
       return ack;
     } catch (error) {
       if (rev === this.revision && (control || tab) && !this.view.pendingCommand) {
-        await this.hide().catch(() => {});
+        await this.hide().catch(() => this.set({ error: "Preview unavailable" }));
       }
       throw error;
     } finally {

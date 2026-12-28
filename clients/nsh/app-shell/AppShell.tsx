@@ -3723,6 +3723,13 @@ export function AppShell(props: AppShellProps) {
             return (
               <BrowserPane
                 browser={activeRouteABrowser()}
+                prepareCitation={(vp) => {
+                  const owner = activeComposer;
+                  if (!owner || owner.instance !== activeChatInstanceId || owner.key !== keyOf(vp.target) ||
+                      activeRouteABrowser() !== vp) return;
+                  return (uri) => activeComposer === owner && owner.instance === activeChatInstanceId &&
+                    activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri);
+                }}
                 connecting={browserConnecting()}
                 onReconnect={() => void showBrowser()}
                 providerEffective={browserProviderEffective()}

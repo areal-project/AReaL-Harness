@@ -61,6 +61,7 @@ export type BrowserPaneObserver = {
 
 export type BrowserPaneProps = {
   browser?: Viewport;
+  prepareCitation?: (browser: Viewport) => ((uri: string) => boolean) | undefined;
   connecting?: boolean;
   onReconnect?: () => void;
   providerEffective?: BrowserProviderEffective | null;
@@ -428,7 +429,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         runtime.set(next);
         if (next.recoveryAction === "restartHost" || (next.phase === "draining" && next.restartRequired)) {
           inputAdapter.reset(false);
-          await vp.clearForHostRestart().catch(() => {});
+          await vp.clearForHostRestart();
           return;
         }
         if (next.phase === "ready") {
@@ -458,7 +459,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       if (boundBrowser) {
         boundBrowser.onChange = undefined;
         boundBrowser.onRuntimeRefreshNeeded = undefined;
-        void boundBrowser.hide().catch(() => {});
+        void boundBrowser.hide().catch(() => console.warn("Failed to close previous browser subscription"));
       }
       boundBrowser = vp;
       runtime.set(undefined);
@@ -527,7 +528,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     if (boundBrowser) {
       boundBrowser.onChange = undefined;
       boundBrowser.onRuntimeRefreshNeeded = undefined;
-      void boundBrowser.hide().catch(() => {});
+      void boundBrowser.hide().catch(() => console.warn("Failed to close browser subscription"));
       boundBrowser = undefined;
     }
   });
@@ -559,6 +560,27 @@ export function BrowserPane(props: BrowserPaneProps) {
   };
   const page = (op: string, fields: Record<string, unknown> = {}) =>
     command("browser.page.command", { op, ...fields });
+
+  function captureViewport() {
+    command("browser.capture", { mode: "viewport", ...(props.browser?.interactive && { userIntent: true }) });
+  }
+
+  function citeElement() {
+    const vp = boundBrowser;
+    const generation = bindingGeneration;
+    const selectionId = vp?.view.picture?.selectionId;
+    if (!vp || !selectionId || !human()) return;
+    void run(async () => {
+      const attach = props.prepareCitation?.(vp);
+      if (!attach) throw Error(tr("Could not add the element to the current draft."));
+      const result = await vp.command("browser.capture", {
+        mode: "element", selectionId, ...(vp.interactive && { userIntent: true }),
+      });
+      if (!alive || generation !== bindingGeneration || vp !== boundBrowser) return;
+      if (!result.mediaRef || !attach(result.mediaRef))
+        throw Error(tr("Could not add the element to the current draft."));
+    });
+  }
 
   const recovery = () =>
     resolveBrowserRecoveryView(runtime(), {
@@ -870,7 +892,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             if (cid) {
               command("browser.annotation.command", { op: "endRegion", captureId: cid });
             } else {
-              command("browser.capture", { mode: "viewport" });
+              captureViewport();
             }
           }}
         >
@@ -1203,6 +1225,10 @@ export function BrowserPane(props: BrowserPaneProps) {
                   })
                 }
               />
+              {frozen && view().picture?.selectionId && props.prepareCitation ? (
+                <SurfaceButton testID="browser.cite" label={tr("Add element to draft")} compact
+                  disabled={!human() || busy() || hasPendingUnknown()} onPress={citeElement} />
+              ) : null}
               {frozen ? (
                 <SurfaceButton
                   testID="browser.endSelection"
@@ -1222,7 +1248,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   label={tr("Freeze")}
                   compact
                   disabled={busy() || hasPendingUnknown()}
-                  onPress={() => command("browser.capture", { mode: "viewport" })}
+                  onPress={captureViewport}
                 />
               ) : null}
               {human() && !frozen ? (
