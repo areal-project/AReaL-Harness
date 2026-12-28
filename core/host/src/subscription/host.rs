@@ -1382,22 +1382,69 @@ impl Host {
                 json!({"provider":desired,"expectedRevision":revision}),
             )
         };
+        let request = uuid::Uuid::new_v4().to_string();
+        params["requestId"] = json!(request);
+        let entry = json!({"method":method,"operationId":request,"params":params,"subscription":{"sourceId":source.source_id(),"accountEpoch":epoch,"serviceId":service,"generation":generation,"connectionId":connection}});
+        self.admit_subscription(project, &entry, || source.account_epoch())
+            .await?;
+        let _ = self
+            .schedules
+            .connections
+            .remote_request(
+                self,
+                project,
+                (&service, &generation, &connection),
+                method,
+                params,
+            )
+            .await;
+        self.subscription_pending(project, &service, &generation, &connection)
+            .await
+    }
+    async fn admit_subscription(
+        &self,
+        project: &str,
+        entry: &Value,
+        account_epoch: impl Fn() -> u64,
+    ) -> Result<()> {
+        let epoch = &entry["subscription"]["accountEpoch"];
         ensure!(
-            source.account_epoch() == epoch,
+            *epoch == account_epoch(),
             error(
                 "accountChanged",
                 "subscription changed during reconciliation"
             )
         );
-        let (revision, mut journal) = self.journal.native_snapshot(project).await?;
+        self.journal
+            .native_admit_checked(project, entry.clone(), false, Self::check_subscription)
+            .await?;
+        if *epoch != account_epoch() {
+            self.journal.native_finish(project, entry, None).await?;
+            return Err(error(
+                "accountChanged",
+                "subscription changed during admission",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_subscription(journal: &Value, entry: &Value) -> Result<Option<Value>> {
+        let service = &entry["subscription"]["serviceId"];
+        let generation = &entry["subscription"]["generation"];
+        let method = &entry["method"];
+        let mut params = entry["params"].clone();
+        params
+            .as_object_mut()
+            .context("invalid provider parameters")?
+            .remove("requestId");
         let failed = journal["outcomes"]
             .as_object()
             .context("invalid provider outcome journal")?
             .values()
             .any(|record| {
-                if record["subscription"]["serviceId"] != service
-                    || record["subscription"]["generation"] != generation
-                    || record["method"] != method
+                if record["subscription"]["serviceId"] != *service
+                    || record["subscription"]["generation"] != *generation
+                    || record["method"] != *method
                     || record["response"].get("error").is_none()
                 {
                     return false;
@@ -1415,30 +1462,9 @@ impl Host {
                 "the current Core has already rejected this subscription provider configuration"
             )
         );
-        let request = uuid::Uuid::new_v4().to_string();
-        params["requestId"] = json!(request);
-        journal["pending"].as_array_mut().unwrap().push(json!({"method":method,"operationId":request,"params":params,"subscription":{"sourceId":source.source_id(),"accountEpoch":epoch,"serviceId":service,"generation":generation,"connectionId":connection}}));
-        self.journal
-            .native_replace(project, revision, journal)
-            .await?;
-        ensure!(
-            source.account_epoch() == epoch,
-            error("accountChanged", "subscription changed during admission")
-        );
-        let _ = self
-            .schedules
-            .connections
-            .remote_request(
-                self,
-                project,
-                (&service, &generation, &connection),
-                method,
-                params,
-            )
-            .await;
-        self.subscription_pending(project, &service, &generation, &connection)
-            .await
+        Ok(None)
     }
+
     async fn subscription_pending(
         &self,
         project: &str,
@@ -2185,4 +2211,48 @@ mod chatgpt_tests {
             })
             .await;
     }
+}
+
+#[cfg(test)]
+fn subscription_entry() -> Value {
+    json!({"method":"areal/provider/remove","operationId":"provider","params":{"requestId":"provider","expectedRevision":2},"subscription":{"accountEpoch":1,"serviceId":"s","generation":"g"}})
+}
+#[tokio::test]
+async fn r2_subscription_switch_during_admission_rolls_back_only_undispatched() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = crate::server::schedules::tests::fixture(root.path());
+    let entry = subscription_entry();
+    host.journal.native_revision("project").await?;
+    let epoch = std::cell::Cell::new(1);
+    let (entered, release) = crate::journal::pause_next_write();
+    let switch = async {
+        entered.await.unwrap();
+        epoch.set(2);
+        release.send(()).unwrap();
+    };
+    let (result, ()) =
+        tokio::join!(biased;host.admit_subscription("project",&entry,||epoch.get()),switch);
+    let error = result.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<crate::wire::Error>().unwrap().code,
+        "accountChanged"
+    );
+    let (_, snapshot) = host.journal.native_snapshot("project").await?;
+    assert_eq!(snapshot["pending"], json!([]));
+    assert_eq!(snapshot["outcomes"], json!({}));
+    Ok(())
+}
+#[tokio::test]
+async fn r2_subscription_and_unrelated_project_update_are_serial() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = crate::server::schedules::tests::fixture(root.path());
+    host.journal.native_revision("project").await?;
+    let entry = subscription_entry();
+    let user = json!({"method":"areal/turn/submit","params":{"requestId":"turn"}});
+    let (admit, other) = tokio::join!(biased;host.admit_subscription("project",&entry,||1),host.journal.native_admit("project",user.clone(),false));
+    other?;
+    admit?;
+    let pending = host.journal.pending_read("project").await?;
+    assert!(pending.contains(&user) && pending.contains(&entry));
+    Ok(())
 }

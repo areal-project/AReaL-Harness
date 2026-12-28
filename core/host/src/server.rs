@@ -4726,12 +4726,16 @@ impl Host {
             )
             .await?
             .is_none();
-        ensure!(
-            !self.journal.deferred_demand(Some(id)),
-            error("projectBusy", "project has pending deferred sends")
-        );
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
         self.apply_scheduling_intent(&input.request_id)?;
+        if self
+            .journal
+            .deferred_blocks_stop(Some(id), input.strategy.cancel())
+        {
+            let receipt = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"blocked","message":"project has pending deferred sends"});
+            self.save(&input.request_id, &digest, &receipt)?;
+            return Ok(receipt);
+        }
         let pending = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"acceptedPending"});
         self.save(&input.request_id, &digest, &pending)?;
         let receipt = if already_stopped {
@@ -4856,7 +4860,9 @@ impl Host {
             matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()?;
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"hostId":self.identity.host_id,"generation":self.identity.generation,"strategy":input.strategy,"state":"acceptedPending","projects":[],"localRelay":{"state":"acceptedPending"}});
-        let deferred_busy = self.journal.deferred_demand(None);
+        let deferred_busy = self
+            .journal
+            .deferred_blocks_stop(None, input.strategy.cancel());
         if schedule_busy || deferred_busy {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);

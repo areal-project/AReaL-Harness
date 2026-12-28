@@ -82,7 +82,11 @@ pub(crate) enum Action {
     Cancel,
     Claim(u64),
     Dispatch(u64, Box<Fence>),
-    Finish(u64, Phase),
+    Finish(Completion, Phase),
+}
+pub(crate) enum Completion {
+    BeforeDispatch(u64),
+    Dispatched(uuid::Uuid),
 }
 // 每项目最多 32 份在途输入（合计最多 4 MiB），含终态回执最多 256 条。
 const MAX_PENDING: usize = 32;
@@ -94,7 +98,7 @@ type DemandMap = std::sync::Arc<std::sync::Mutex<BTreeMap<String, usize>>>;
 // 在排队前计入需求，调用方中断时由实际写者负责交还。
 #[derive(Clone, Default)]
 pub(super) struct Demand {
-    pending: DemandMap,
+    pending: std::sync::Arc<std::sync::Mutex<BTreeMap<String, bool>>>,
     admitting: DemandMap,
 }
 struct Admission(DemandMap, String);
@@ -109,10 +113,18 @@ impl Drop for Admission {
     }
 }
 impl Demand {
-    fn publish(&self, project: &str, count: usize) {
+    fn summary(record: &Record) -> Option<bool> {
+        record.deferred_send_v1.iter().any(Row::pending).then(|| {
+            record
+                .deferred_send_v1
+                .iter()
+                .any(|row| matches!(row.phase, Phase::Dispatching))
+        })
+    }
+    fn publish(&self, project: &str, demand: Option<bool>) {
         let mut map = self.pending.lock().unwrap();
-        if count > 0 {
-            map.insert(project.into(), count);
+        if let Some(dispatching) = demand {
+            map.insert(project.into(), dispatching);
         } else {
             map.remove(project);
         }
@@ -121,7 +133,7 @@ impl Demand {
 impl Journal {
     pub(crate) async fn deferred(&self, key: &Key, action: Action) -> Result<Row> {
         let key = key.clone();
-        let guard = matches!(action, Action::Submit(_)).then(|| {
+        let guard = matches!(action, Action::Submit(_) | Action::Dispatch(..)).then(|| {
             let id = key.execution_project_id.clone();
             *self
                 .demand
@@ -139,12 +151,18 @@ impl Journal {
         .await
     }
     pub(crate) fn deferred_demand(&self, project: Option<&str>) -> bool {
-        [&self.demand.admitting, &self.demand.pending]
+        self.deferred_blocks_stop(project, false)
+    }
+    // 强制停机可以保留待恢复记录，但不能越过尚在写入的准入或正在派发的请求。
+    pub(crate) fn deferred_blocks_stop(&self, project: Option<&str>, cancel: bool) -> bool {
+        let admitting = self.demand.admitting.lock().unwrap();
+        if project.map_or(!admitting.is_empty(), |id| admitting.contains_key(id)) {
+            return true;
+        }
+        let pending = self.demand.pending.lock().unwrap();
+        pending
             .iter()
-            .any(|counts| {
-                let counts = counts.lock().unwrap();
-                project.map_or(!counts.is_empty(), |id| counts.contains_key(id))
-            })
+            .any(|(id, dispatching)| project.is_none_or(|p| p == id) && (!cancel || *dispatching))
     }
 }
 
@@ -155,7 +173,7 @@ fn sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Input {
-    fn digest(&self, key: &Key) -> Result<String> {
+    fn validate(&self, key: &Key) -> Result<()> {
         let params = &self.params;
         ensure!(
             params.thread_id == key.thread_id
@@ -169,6 +187,11 @@ impl Input {
                     .is_none_or(|r| r <= MAX_COUNTER)
                 && bounded(&key.thread_id)
                 && bounded(&self.logical_project_id)
+                && self.grant_revision <= MAX_COUNTER
+                && params
+                    .model
+                    .as_ref()
+                    .is_none_or(|m| bounded(&m.provider_id) && bounded(&m.model_id))
                 && bounded(&self.source)
                 && sha256(&self.registration_digest),
             "INVALID_PARAMS"
@@ -203,7 +226,14 @@ impl Input {
         }
         let bytes = serde_json::to_vec(self)?;
         ensure!(bytes.len() <= 128 * 1024, "LIMIT_EXCEEDED");
-        Ok(storage::digest(&bytes))
+        Ok(())
+    }
+    fn digest(&self, key: &Key) -> Result<String> {
+        self.validate(key)?;
+        Ok(storage::digest(&serde_json::to_vec(&(
+            &self.logical_project_id,
+            &self.params,
+        ))?))
     }
 }
 impl Fence {
@@ -280,9 +310,16 @@ impl Row {
                 self.fence = Some(*fence);
                 self.phase = Dispatching;
             }
-            Action::Finish(seq, phase) if seq == self.receipt_sequence => {
+            Action::Finish(proof, phase) if self.pending() => {
+                // 派发后的取消只更新回执，不能撤销派发者持有的结算权。
+                match (proof, &self.fence) {
+                    (Completion::BeforeDispatch(seq), None) if seq == self.receipt_sequence => {}
+                    (Completion::Dispatched(token), Some(fence))
+                        if token == fence.ownership_token => {}
+                    _ => anyhow::bail!("COMMAND_CONFLICT"),
+                }
                 match &phase {
-                    Rejected { error } if self.pending() => {
+                    Rejected { error } => {
                         ensure!(
                             bounded(&error.code)
                                 && !error.message.is_empty()
@@ -292,7 +329,7 @@ impl Row {
                     }
                     Accepted {
                         target: Target::TurnId(id) | Target::QueueItemId(id),
-                    } if self.fence.is_some() && self.pending() && bounded(id) => {}
+                    } if self.fence.is_some() && bounded(id) => {}
                     Unknown if matches!(self.phase, Dispatching) => {}
                     _ => anyhow::bail!("COMMAND_CONFLICT"),
                 }
@@ -316,14 +353,6 @@ impl Store {
             "journal project identity mismatch"
         );
         self.recover(&record)?;
-        self.demand.publish(
-            &record.project_id,
-            record
-                .deferred_send_v1
-                .iter()
-                .filter(|r| r.pending())
-                .count(),
-        );
         let mut changed = false;
         for row in &mut record.deferred_send_v1 {
             ensure!(
@@ -378,11 +407,20 @@ impl Store {
                 .context("journal revision exhausted")?;
             self.store_record_cold(path, &record)?;
         }
+        self.demand
+            .publish(&record.project_id, Demand::summary(&record));
         Ok(())
     }
     fn apply(&self, key: &Key, action: Action) -> Result<Row> {
         let project = &key.execution_project_id;
-        self.ensure_empty(project)?;
+        let submit = matches!(action, Action::Submit(_));
+        if submit {
+            self.ensure_empty(project)?;
+        } else {
+            let path = self.record_path(project)?;
+            self.assert_not_corrupt(&path)?;
+            ensure!(path.try_exists()?, "NOT_FOUND");
+        }
         let (stamp, mut record) = self.take_record(project)?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
@@ -392,7 +430,18 @@ impl Store {
             .checked_add(1)
             .context("journal revision exhausted")?;
         ensure!(revision <= MAX_COUNTER, "journal revision exhausted");
-        let row = if let Some(row) = record.deferred_send_v1.iter_mut().find(|r| r.key == *key) {
+        let row = if let Some(row) = record.deferred_send_v1.iter_mut().find(|r| {
+            r.key.principal == key.principal
+                && r.key.execution_project_id == *project
+                && r.key.command_id == key.command_id
+        }) {
+            if row.key.thread_id != key.thread_id {
+                anyhow::bail!(if submit {
+                    "COMMAND_CONFLICT"
+                } else {
+                    "NOT_FOUND"
+                })
+            }
             let changed = match action {
                 Action::Submit(input) => {
                     ensure!(
@@ -456,13 +505,9 @@ impl Store {
             row
         };
         record.revision = revision;
-        let pending = record
-            .deferred_send_v1
-            .iter()
-            .filter(|r| r.pending())
-            .count();
+        let demand = Demand::summary(&record);
         self.store_record_owned(&self.record_path(project)?, record)?;
-        self.demand.publish(project, pending);
+        self.demand.publish(project, demand);
         Ok(row)
     }
 }

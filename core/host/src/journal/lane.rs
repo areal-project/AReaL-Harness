@@ -112,7 +112,7 @@ impl Journal {
         let reservation = if let Some(id) = params["requestId"].as_str() {
             ensure!(
                 self.reservations.lock().unwrap().insert(id.into()),
-                "requestConflict"
+                error("requestConflict", "journal request in progress")
             );
             Some(Reservation(self.reservations.clone(), id.into()))
         } else {
@@ -155,6 +155,7 @@ impl Journal {
         let project_id = project_id.to_owned();
         self.run(move |store| store.pending_read(&project_id)).await
     }
+    #[cfg(test)]
     pub(crate) async fn native_replace(
         &self,
         project_id: &str,
@@ -214,10 +215,58 @@ impl Journal {
         entry: Value,
         block_target: bool,
     ) -> Result<()> {
+        self.native_admit_checked(project, entry, block_target, |_, _| Ok(None))
+            .await?;
+        Ok(())
+    }
+    // 查重、业务前置条件和写入共享同一份快照，已结算的重试直接返回原回执。
+    pub(crate) async fn native_admit_checked(
+        &self,
+        project: &str,
+        entry: Value,
+        block_target: bool,
+        check: impl FnOnce(&Value, &Value) -> Result<Option<Value>> + Send + 'static,
+    ) -> Result<Option<Value>> {
         let project = project.to_owned();
         self.run(move |store| {
             let (revision, snapshot) = store.native_snapshot(&project)?;
-            store.native_admit(&project, revision, snapshot, entry, block_target)
+            if let Some(original) = check(&snapshot, &entry)? {
+                return Ok(Some(original));
+            }
+            store.native_admit(&project, revision, snapshot, entry, block_target)?;
+            Ok(None)
+        })
+        .await
+    }
+    pub(crate) async fn native_record_intent(
+        &self,
+        project: &str,
+        command: &str,
+        params: Value,
+    ) -> Result<bool> {
+        let project = project.to_owned();
+        let command = command.to_owned();
+        self.run(move |store| {
+            let (revision, mut snapshot) = store.native_snapshot(&project)?;
+            if let Some(original) = snapshot["outcomes"].get(&command) {
+                ensure!(
+                    original["method"] == "host/modelConfiguration/intent"
+                        && original["params"] == params,
+                    "COMMAND_CONFLICT"
+                );
+                return Ok(false);
+            }
+            let next = revision
+                .checked_add(1)
+                .context("journal revision exhausted")?;
+            let entry = json!({
+                "method":"host/modelConfiguration/intent","params":params,"operationId":command,
+                "rustOwner":true,"status":"completed","intentRevision":next
+            });
+            check_admission(&snapshot, &entry, false)?;
+            snapshot["outcomes"][&command] = entry;
+            store.native_replace(&project, revision, snapshot)?;
+            Ok(true)
         })
         .await
     }

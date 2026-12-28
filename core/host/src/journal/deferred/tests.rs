@@ -20,7 +20,7 @@ pub(crate) fn submit(text: &str) -> Action {
         params: serde_json::from_value(params).unwrap(),
     }))
 }
-fn fence() -> Box<Fence> {
+pub(crate) fn fence() -> Box<Fence> {
     Box::new(Fence {
         request_id: Uuid::new_v4(),
         method: "areal/turn/submit".into(),
@@ -111,14 +111,27 @@ async fn deferred_cancel_and_dispatch_race() -> Result<()> {
             assert!(matches!(c?.phase, Phase::Cancelled) && d.is_err());
         } else {
             let (d, c) = tokio::join!(biased;dispatch,cancel);
-            assert!(matches!(d?.phase, Phase::Dispatching));
+            let d = d?;
+            assert!(matches!(d.phase, Phase::Dispatching));
             let c = c?;
             assert!(c.cancel_requested && matches!(c.phase, Phase::Dispatching));
+            assert!(c.receipt_sequence > d.receipt_sequence);
+            for proof in [
+                Completion::Dispatched(Uuid::new_v4()),
+                Completion::BeforeDispatch(c.receipt_sequence),
+            ] {
+                assert!(
+                    journal
+                        .deferred(&k, Finish(proof, Phase::Unknown))
+                        .await
+                        .is_err()
+                );
+            }
             let done = journal
                 .deferred(
                     &k,
                     Finish(
-                        c.receipt_sequence,
+                        Completion::Dispatched(d.fence.unwrap().ownership_token),
                         Phase::Accepted {
                             target: Target::TurnId("turn".into()),
                         },
@@ -175,6 +188,21 @@ async fn deferred_restart_reclaims_only_before_dispatch() -> Result<()> {
             .await
             .is_err()
     );
+    let finish = || {
+        Finish(
+            Completion::Dispatched(binding.ownership_token),
+            Phase::Accepted {
+                target: Target::TurnId("original".into()),
+            },
+        )
+    };
+    assert!(old.deferred(&b, finish()).await.is_err());
+    new.deferred(&b, Cancel).await?;
+    assert!(matches!(
+        new.deferred(&b, finish()).await?.phase,
+        Phase::Accepted { .. }
+    ));
+    assert!(new.deferred(&b, finish()).await.is_err());
     Ok(())
 }
 
@@ -209,7 +237,10 @@ async fn deferred_quota_and_failed_fence_keep_the_original_request() -> Result<(
     let rejected = journal
         .deferred(
             &k,
-            Finish(current.receipt_sequence, Phase::Rejected { error }),
+            Finish(
+                Completion::BeforeDispatch(current.receipt_sequence),
+                Phase::Rejected { error },
+            ),
         )
         .await?;
     assert!(rejected.input.is_none());
@@ -245,7 +276,7 @@ async fn deferred_lost_ack_stays_in_order_and_keeps_demand() -> Result<()> {
         .deferred(
             &k,
             Finish(
-                sent.receipt_sequence,
+                Completion::Dispatched(sent.fence.unwrap().ownership_token),
                 Phase::Accepted {
                     target: Target::QueueItemId("queued".into()),
                 },
@@ -259,6 +290,187 @@ async fn deferred_lost_ack_stays_in_order_and_keeps_demand() -> Result<()> {
     assert_eq!(
         serde_json::to_value(new.deferred(&k, submit("lost")).await?.receipt()?)?,
         receipt
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_quarantined_recovery_does_not_hold_host_demand() -> Result<()> {
+    for corrupt in [true, false] {
+        let root = tempfile::tempdir()?;
+        let k = key();
+        let journal = Journal::new(root.path())?;
+        journal.deferred(&k, submit("a")).await?;
+        drop(journal);
+        let path = root
+            .path()
+            .join("host/journals/records")
+            .join(format!("{}.json", storage::digest(b"project")));
+        if corrupt {
+            let mut record: Record = storage::read(&path)?;
+            record.deferred_send_v1[0].semantic_digest = storage::digest(b"corrupt");
+            storage::write(&path, &record)?;
+        }
+        let original = std::fs::read(&path)?;
+        FAIL_RECORD_WRITES.set(!corrupt);
+        let reopened = Journal::new(root.path());
+        FAIL_RECORD_WRITES.set(false);
+        let reopened = reopened?;
+        assert!(reopened.is_project_corrupt("project"));
+        assert!(!reopened.deferred_demand(None));
+        assert!(!reopened.deferred_demand(Some("project")));
+        assert!(reopened.deferred(&k, Read).await.is_err());
+        assert_eq!(std::fs::read(&path)?, original);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_frozen_retry_does_not_replace_original_grant() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("a")).await?;
+    let Submit(mut retry) = submit("a") else {
+        unreachable!()
+    };
+    retry.grant_revision = 2;
+    retry.registration_digest = storage::digest(b"new");
+    retry.source = "different".into();
+    let duplicate = journal.deferred(&k, Submit(retry.clone())).await?;
+    assert_eq!(duplicate.receipt_sequence, stored.receipt_sequence);
+    assert_eq!(duplicate.input.unwrap().grant_revision, 1);
+    let done = journal.deferred(&k, Cancel).await?;
+    assert_eq!(
+        journal
+            .deferred(&k, Submit(retry.clone()))
+            .await?
+            .receipt_sequence,
+        done.receipt_sequence
+    );
+    retry.logical_project_id = "other".into();
+    assert_eq!(
+        journal
+            .deferred(&k, Submit(retry))
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "COMMAND_CONFLICT"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_command_conflict_across_threads() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("a")).await?;
+    let mut other = k.clone();
+    other.thread_id = "elsewhere".into();
+    let Submit(mut retry) = submit("a") else {
+        unreachable!()
+    };
+    retry.params.thread_id = other.thread_id.clone();
+    assert_eq!(
+        journal
+            .deferred(&other, Submit(retry))
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "COMMAND_CONFLICT"
+    );
+    for action in [
+        Cancel,
+        Read,
+        Claim(stored.receipt_sequence),
+        Dispatch(stored.receipt_sequence, fence()),
+    ] {
+        assert_eq!(
+            journal
+                .deferred(&other, action)
+                .await
+                .err()
+                .unwrap()
+                .to_string(),
+            "NOT_FOUND"
+        );
+    }
+    assert_eq!(
+        journal.deferred(&k, Read).await?.receipt_sequence,
+        stored.receipt_sequence
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_model_selection_checks_utf8_bytes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    for (provider, model, valid) in [
+        ("".into(), "x".into(), false),
+        ("x".into(), "".into(), false),
+        ("x".repeat(129), "x".into(), false),
+        ("x".into(), "模".repeat(43), false),
+        ("x".repeat(128), "é".repeat(64), true),
+    ] {
+        let Submit(mut input) = submit("a") else {
+            unreachable!()
+        };
+        input.params.model = Some(areal_protocol::host::RemoteModelSelection {
+            provider_id: provider,
+            model_id: model,
+        });
+        assert_eq!(journal.deferred(&key(), Submit(input)).await.is_ok(), valid);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_missing_lookup_never_creates_a_record() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    for action in [Read, Cancel, Claim(1), Dispatch(2, fence())] {
+        assert_eq!(
+            journal
+                .deferred(&key(), action)
+                .await
+                .err()
+                .unwrap()
+                .to_string(),
+            "NOT_FOUND"
+        );
+        assert_eq!(
+            std::fs::read_dir(root.path().join("host/journals/records"))?.count(),
+            0
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_reserved_id_collision_returns_a_wire_error() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let params = json!({"requestId":Uuid::new_v4(),"expectedGeneration":"g","projectId":"project","expectedRevision":0,"sha256":storage::digest(b"x"),"byteLength":1});
+    let (entered, release) = pause_next_write();
+    let first = journal.dispatch("journal.prepare", params.clone(), "first");
+    let collide = async {
+        entered.await.unwrap();
+        let error = journal
+            .dispatch("journal.prepare", params, "second")
+            .await
+            .unwrap_err();
+        release.send(()).unwrap();
+        error
+    };
+    let (first, error) = tokio::join!(biased;first,collide);
+    assert_eq!(first?["state"], "prepared");
+    assert_eq!(
+        error.downcast_ref::<crate::wire::Error>().map(|e| e.code),
+        Some("requestConflict")
     );
     Ok(())
 }

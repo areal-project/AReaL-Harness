@@ -109,24 +109,13 @@ pub(super) async fn intent(
     );
     let journal_scope = scope(project);
     let params = json!({"requestId":command,"sourceId":source,"targetRevision":target});
-    let (revision, mut snapshot) = host.journal.native_snapshot(&journal_scope).await?;
-    if let Some(original) = snapshot["outcomes"].get(command) {
-        ensure!(
-            original["method"] == "host/modelConfiguration/intent" && original["params"] == params,
-            "COMMAND_CONFLICT"
-        );
-        return Ok(());
+    if host
+        .journal
+        .native_record_intent(&journal_scope, command, params)
+        .await?
+    {
+        host.changed();
     }
-    let entry = json!({"method":"host/modelConfiguration/intent","params":params,"operationId":command,
-        "rustOwner":true,"status":"completed","intentRevision":revision.checked_add(1).context("journal revision exhausted")?});
-    host.journal
-        .native_preflight(&journal_scope, &entry, false)
-        .await?;
-    snapshot["outcomes"][command] = entry;
-    host.journal
-        .native_replace(&journal_scope, revision, snapshot)
-        .await?;
-    host.changed();
     Ok(())
 }
 

@@ -889,80 +889,95 @@ impl Session {
                     .borrow_mut()
                     .open(page, params, client.frames);
             }
-            let fence = &params["fence"];
-            if method == "browser.close" {
-                page.validate_close(fence)?;
-            } else {
+            if !write {
+                let fence = &params["fence"];
                 page.validate(fence)?;
-            }
-            ensure!(!page.input_pending.get(), "CONTROL_BUSY");
-            let state = page.snapshot();
-            if method == "browser.page.command" {
-                page.validate_tab(params)?;
-            }
-            if !write && let Some(handler) = extension_handler {
-                let value = page
-                    .feature_query(&self.host, handler, method, params, &required)
-                    .await?;
-                authorize()?;
-                page.validate(fence)?;
-                if let Some(event) = (handler.event)(&value) {
-                    page.emit(event);
-                }
-                return Ok(value);
-            }
-            let rect = page.geometry(params)?;
-            if method == "browser.check" {
-                if let Some(rect) = rect {
-                    let checked = service
-                        .deployment()?
-                        .request_checked(method, fence, params, || {
-                            authorize()?;
-                            page.validate(fence)
-                        })
+                ensure!(!page.input_pending.get(), "CONTROL_BUSY");
+                if let Some(handler) = extension_handler {
+                    let value = page
+                        .feature_query(&self.host, handler, method, params, &required)
                         .await?;
                     authorize()?;
                     page.validate(fence)?;
-                    if checked["rect"] == rect {
-                        return Ok(json!({"fence":fence,"valid":true,"rect":rect}));
+                    if let Some(event) = (handler.event)(&value) {
+                        page.emit(event);
                     }
-                    return Ok(json!({"fence":fence,"valid":false,"reason":"changed"}));
+                    return Ok(value);
                 }
-                return Ok(json!({"fence":fence,"valid":false,"reason":"missing"}));
-            }
-            ensure!(
-                params.get("selectionId").is_none() || rect.is_some(),
-                "CAPTURE_BLOCKED"
-            );
-            match method {
-                "browser.control.take" => ensure!(state["owner"] == "agent", "CONTROL_BUSY"),
-                "browser.page.command" if input && params["event"]["kind"] == "resize" => {
-                    ensure!(!page.busy(), "CONTROL_BUSY")
+                if method == "browser.check" {
+                    let rect = page.geometry(params)?;
+                    if let Some(rect) = rect {
+                        let checked = service
+                            .deployment()?
+                            .request_checked(method, fence, params, || {
+                                authorize()?;
+                                page.validate(fence)
+                            })
+                            .await?;
+                        authorize()?;
+                        page.validate(fence)?;
+                        if checked["rect"] == rect {
+                            return Ok(json!({"fence":fence,"valid":true,"rect":rect}));
+                        }
+                        return Ok(json!({"fence":fence,"valid":false,"reason":"changed"}));
+                    }
+                    return Ok(json!({"fence":fence,"valid":false,"reason":"missing"}));
                 }
-                "browser.close" => {}
-                _ => ensure!(state["owner"] == "human", "FORBIDDEN"),
             }
             page
         };
-        let record = self.browser_record(
-            request,
-            &project,
-            target,
-            &page.snapshot()["fence"],
-            &digest,
-        )?;
-        let admission = self.admit_browser(alias, &project, &record).await;
-        if let Err(error) = admission {
-            if open {
-                service.remove(&page)
-            }
-            return Err(error);
-        }
-        if input {
-            page.input_pending.set(true);
-        } else {
-            page.begin(method);
-        }
+        let record = service
+            .admit_page(
+                &page,
+                method,
+                input,
+                || {
+                    intent()?;
+                    if !open {
+                        page.authorized(&self.host, &required)?;
+                        if method == "browser.close" {
+                            page.validate_close(&params["fence"])?
+                        } else {
+                            page.validate(&params["fence"])?
+                        }
+                        ensure!(!page.input_pending.get(), "CONTROL_BUSY");
+                        if method == "browser.page.command" {
+                            page.validate_tab(params)?;
+                        }
+                        let state = page.snapshot();
+                        let rect = page.geometry(params)?;
+                        ensure!(
+                            params.get("selectionId").is_none() || rect.is_some(),
+                            "CAPTURE_BLOCKED"
+                        );
+                        match method {
+                            "browser.control.take" => {
+                                ensure!(state["owner"] == "agent", "CONTROL_BUSY")
+                            }
+                            "browser.page.command"
+                                if input && params["event"]["kind"] == "resize" =>
+                            {
+                                ensure!(!page.busy(), "CONTROL_BUSY")
+                            }
+                            "browser.close" => {}
+                            _ => ensure!(state["owner"] == "human", "FORBIDDEN"),
+                        }
+                    }
+                    Ok(())
+                },
+                async {
+                    let record = self.browser_record(
+                        request,
+                        &project,
+                        target,
+                        &page.snapshot()["fence"],
+                        &digest,
+                    )?;
+                    self.admit_browser(alias, &project, &record).await?;
+                    Ok(record)
+                },
+            )
+            .await?;
         let intent = crate::server::browser_service::Intent::mint(
             &page,
             method,

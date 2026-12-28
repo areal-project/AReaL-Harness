@@ -872,3 +872,70 @@ async fn native_save_accepts_config_directory_alias_on_either_side() -> Result<(
         .run_until(native_save(SaveCase::LaunchAlias))
         .await
 }
+
+#[tokio::test]
+async fn r2_model_intent_and_apply_share_one_revision_order() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = crate::server::schedules::tests::fixture(root.path());
+    let scope = scope("project");
+    host.journal.native_revision(&scope).await?;
+    let apply = json!({"method":"areal/server/modelConfiguration/apply","params":{"requestId":"apply"},"operationId":"apply","rustOwner":true});
+    let record = intent(&host, "project", "source", "command", "target");
+    let (record, submit) =
+        tokio::join!(biased; record,host.journal.native_admit(&scope,apply.clone(),false));
+    submit?;
+    record?;
+    intent(&host, "project", "source", "command", "target").await?;
+    assert!(
+        intent(&host, "project", "source", "command", "changed")
+            .await
+            .is_err()
+    );
+    let (revision, snapshot) = host.journal.native_snapshot(&scope).await?;
+    assert_eq!(revision, 2);
+    assert_eq!(snapshot["pending"][0], apply);
+    assert_eq!(snapshot["outcomes"]["command"]["intentRevision"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_intent_during_live_apply_preserves_both_outcomes() -> Result<()> {
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.runner.abort();
+            let (host, session) = (f.host.clone(), f.session.clone());
+            let job = tokio::task::spawn_local(async move { pass(&host, &session).await });
+            f.call("areal/server/modelConfiguration/read")
+                .await
+                .reply(f.proof("old", 0));
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"restartSafe":true}));
+            let apply = f.call("areal/server/modelConfiguration/apply").await;
+            let id = apply.request["params"]["requestId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let target = apply.request["params"]["targetRevision"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let mut proof = f.proof(&target, 1);
+            apply.reply(proof.clone());
+            let read = f.call("areal/server/modelConfiguration/read").await;
+            assert_eq!(read.request["params"]["requestId"], id);
+            proof["operation"] = json!({"requestId":id,"state":"applied","result":proof});
+            read.reply(proof);
+            let (intent, settled) =
+                tokio::join!(biased; intent(&f.host,"project","source","command",&target),job);
+            intent?;
+            settled??;
+            let (_, snapshot) = f.host.journal.native_snapshot(&scope("project")).await?;
+            assert_eq!(snapshot["pending"], json!([]));
+            assert_eq!(snapshot["outcomes"][&id]["status"], "completed");
+            assert_eq!(snapshot["outcomes"]["command"]["status"], "completed");
+            Ok(())
+        })
+        .await
+}
