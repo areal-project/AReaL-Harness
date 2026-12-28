@@ -1,66 +1,704 @@
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Storage, Text, View, cleanup, colorScheme, signal } from "nsh";
-import { Button as BaseButton, DiffView, Input } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { FileText, GitCompareArrows, RefreshCw, TriangleAlert, X, Plus, Minus, GitCommitHorizontal, Send, Rows3, Columns3 } from "nsh-icon-lucide";
-import { Button, Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Tooltip } from "nsh-longbridge";
+import {
+  FileText,
+  GitCompareArrows,
+  RefreshCw,
+  TriangleAlert,
+  X,
+  Rows3,
+  Columns3,
+} from "nsh-icon-lucide";
+import {
+  Button,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Tooltip,
+} from "nsh-longbridge";
+
 import { TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
-import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
-import type { ShellProjectRow, Target } from "../sidebar/index";
-import { buildPatchLineMap } from "./patchLineMap";
-import { addReviewComment, attachedReviewComments, captureReviewComment, deleteReviewComment, editReviewComment, readReviewComments, reviewCommentKey, reviewCommentText, type ReviewComment } from "./reviewComments";
+import {
+  elevationLadder,
+  hairlineTokens,
+  surfacePalette,
+  tokens,
+} from "../../ui-kit/desktopTokens";
+import {
+  filePatch,
+  readReview,
+  readGitState,
+  writeGit,
+  type TreeScope,
+  type Scope,
+  type Review,
+  type GitWrite,
+  type GitState,
+  type FileChange,
+} from "./workspace";
+import { GitActions } from "./GitActions";
+import { CommentedPatch, createEditor } from "./CommentedPatch";
+import {
+  observeReviewComments,
+  readReviewComments,
+  reviewCommentKey,
+  attachedReviewComments,
+  type ReviewCommentDraft,
+  type ReviewBatch,
+} from "./reviewComments";
+export { filePatch, readReview } from "./workspace";
 
-type FileChange = { path: string; binary?: boolean; additions: number; deletions: number; hunks: Array<{ oldStart: number; oldLines: number; newStart: number; newLines: number; lines: Array<{ kind: "add" | "del" | "context" | "meta"; text: string }> }> };
-export type ReviewScope = "unstaged" | "staged" | "uncommitted" | "turnReview";
-type Review = { token: string; files: FileChange[]; truncated?: boolean; turnId?: string; notice?: string; stale?: boolean };
-export type Scope = { host: { request?<T>(method: string, params?: Record<string, unknown>): Promise<T> }; target: Target; project: ShellProjectRow };
-type GitState = { root: string; head: string; branch: string; token: string; staged: string[]; unstaged: string[]; remotes: string[] };
-type GitOperation = "gitStage" | "gitUnstage" | "gitCommit" | "gitPush";
-
-export async function readReview(scope: Scope, reviewScopeOrMode: ReviewScope | "summary" | "detail" | { turnId: string }, requestedMode?: "summary" | "detail" | { turnId: string }): Promise<Review> {
-  const { host, project, target } = scope;
-  if (!host.request || project.projectId !== target.projectId) throw Error("Review unavailable");
-  const legacy = typeof reviewScopeOrMode === "object" || reviewScopeOrMode === "summary" || reviewScopeOrMode === "detail";
-  const reviewScope: ReviewScope = legacy ? (typeof reviewScopeOrMode === "object" ? "turnReview" : "unstaged") : reviewScopeOrMode;
-  const mode = legacy ? reviewScopeOrMode : requestedMode ?? "detail";
-  const request = { projectId: project.alias?.projectId ?? target.projectId, threadId: target.threadId, ...(reviewScope === "turnReview" ? { operation: "turnReview", turnId: typeof mode === "string" ? undefined : mode.turnId } : { operation: "review", scope: reviewScope, summaryOnly: mode === "summary" }) };
-  const review = await host.request<Review>("desktop.command", { ...target, sourceId: project.alias?.sourceId, serviceGeneration: project.serviceGeneration, command: "workspace", request });
-  if (!Array.isArray(review.files) || review.stale || (reviewScope === "turnReview" && typeof mode !== "string" && review.turnId !== mode.turnId)) throw Error("Stale review");
-  return review;
-}
-export function filePatch(summary: Review, detail: Review, path: string) {
-  if (!summary.token || detail.stale || summary.token !== detail.token || summary.turnId !== detail.turnId || !summary.files.some((f) => f.path === path)) throw Error("Stale review");
-  const file = detail.files.find((f) => f.path === path); if (!file) throw Error("Stale review"); if (file.binary || !file.hunks.length) return "";
-  const prefix = { add: "+", del: "-", context: " ", meta: "\\" };
-  return ["--- a/file", "+++ b/file", ...file.hunks.flatMap((h) => ["@@ -" + h.oldStart + "," + h.oldLines + " +" + h.newStart + "," + h.newLines + " @@", ...h.lines.map((line) => prefix[line.kind] + line.text)])].join("\n") + "\n";
-}
-
-export function ReviewPane(props: Scope & { turns: string[]; close: () => void; onSendComments?: (text: string) => void }) {
-  const data = signal<Review | null>(null), loading = signal(true), errorText = signal(""), status = signal(""), patch = signal(""), selected = signal(""), activeTurnId = signal<string | undefined>(undefined);
-  const scope = signal<ReviewScope>("unstaged"), layout = signal<"split" | "unified">("unified"), paneWidth = signal(0), git = signal<GitState | null>(null), gitBusy = signal(false), gitMessage = signal(""), gitError = signal("");
-  const commitMessage = signal(""), remote = signal(""), targetBranch = signal(""), commentDraft = signal(""), selectedRange = signal<{ side: "old" | "new"; start: number; end: number } | null>(null), reviewComments = signal<ReviewComment[]>([]);
-  const setLayout = (value: "split" | "unified") => { layout.set(value); void Storage.setItem("areal:nsh:diff-layout", value); };
-  const commentKey = () => reviewCommentKey(props.project.projectId, props.target.threadId, data()?.token);
-  let epoch = 0; cleanup(() => { epoch += 1; });
-  async function workspaceRequest<T>(request: Record<string, unknown>): Promise<T> { if (!props.host.request) throw Error("Host workspace operations unavailable"); return props.host.request<T>("desktop.command", { ...props.target, sourceId: props.project.alias?.sourceId, serviceGeneration: props.project.serviceGeneration, command: "workspace", request: { projectId: props.project.alias?.projectId ?? props.target.projectId, threadId: props.target.threadId, ...request } }); }
-  async function load(turnId?: string, nextScope: ReviewScope = scope()) {
-    const id = ++epoch; activeTurnId.set(turnId); loading.set(true); errorText.set(""); data.set(null); patch.set(""); selected.set(""); status.set("Loading changes…");
-    try { const review = await readReview(props, nextScope, turnId ? { turnId } : "detail"); if (id !== epoch) return; data.set(review); reviewComments.set(readReviewComments(commentKey()).comments); loading.set(false); const first = review.files[0]; if (first) { selected.set(first.path); patch.set(first.binary ? "" : filePatch(review, review, first.path)); } status.set(first?.binary ? "Binary file · no text diff" : review.truncated ? "Truncated diff" : review.notice || (first ? "" : "No changes")); }
-    catch { if (id === epoch) { loading.set(false); errorText.set("Review unavailable or stale. Refresh to retry."); status.set("Review unavailable or stale. Refresh to retry."); } }
+export function ReviewPane(
+  props: Scope & {
+    turns: string[];
+    close: () => void;
+    onSendComments?: (batch: ReviewBatch) => boolean;
+  },
+) {
+  const tree = signal<TreeScope>("unstaged");
+  const width = signal(0);
+  const preferred = signal<"split" | "unified">("unified");
+  const effective = () => (width() >= 680 ? preferred() : "unified");
+  const layoutKey = "areal:nsh:diff-layout";
+  const warning = signal("");
+  let chosen = false;
+  void Storage.getItem(layoutKey).then(
+    (v) => {
+      if (!chosen && (v === "unified" || v === "split")) preferred.set(v);
+    },
+    () => warning.set(tr("Could not load diff layout")),
+  );
+  function layout(value: "split" | "unified") {
+    chosen = true;
+    preferred.set(value);
+    void Storage.setItem(layoutKey, value).catch(() =>
+      warning.set(tr("Could not save diff layout")),
+    );
   }
-  async function show(file: FileChange) { const summary = data(); if (!summary) return; const id = ++epoch; patch.set(""); selected.set(file.path); if (file.binary) { status.set("Binary file · no text diff"); return; } status.set("Loading patch…"); try { const detail = summary.turnId ? summary : await readReview(props, scope(), "detail"); if (id !== epoch) return; patch.set(filePatch(summary, detail, file.path)); status.set(detail.truncated ? "Truncated diff" : ""); } catch { if (id === epoch) status.set("Stale or unavailable diff. Refresh changes."); } }
-  async function refreshGit() { try { const next = await workspaceRequest<GitState>({ operation: "gitState" }); if (!next || !Array.isArray(next.staged) || !Array.isArray(next.unstaged) || !Array.isArray(next.remotes) || typeof next.token !== "string") throw Error("Git state unavailable"); git.set(next); if (!remote() || !next.remotes.includes(remote())) remote.set(next.remotes.includes("origin") ? "origin" : (next.remotes[0] ?? "")); if (!targetBranch()) targetBranch.set(next.branch); gitError.set(""); } catch (cause) { git.set(null); gitError.set(cause instanceof Error ? cause.message : "Git state unavailable"); } }
-  async function runGit(operation: GitOperation) { const state = git(), review = data(); if (gitBusy() || !state || !review) return; if (state.token !== review.token) { gitError.set("Review changed. Refresh before writing Git state."); return; } if (operation === "gitCommit" && !commitMessage().trim()) { gitError.set("请输入有效的提交信息"); return; } if (operation === "gitPush" && (!remote() || !targetBranch().trim())) { gitError.set("请选择远程仓库和目标分支"); return; } gitBusy.set(true); gitError.set(""); gitMessage.set(""); try { const result = await workspaceRequest<Record<string, unknown>>({ operation, token: state.token, message: commitMessage(), remote: remote(), targetBranch: targetBranch().trim() }); if (result.submissionUnknown === true || result.admissionState === "unknown" || result.status === "stillUnknown") { gitError.set("Git operation status is UNKNOWN. Refresh and verify before retrying."); return; } if (("admissionState" in result && result.admissionState !== "accepted") || result.status === "rejected") throw Error(String(result.message ?? "Git operation rejected")); if (operation === "gitCommit") { commitMessage.set(""); gitMessage.set("Committed " + String(result.head ?? "").slice(0, 8)); } else if (operation === "gitPush") gitMessage.set("Pushed " + String(result.head ?? "").slice(0, 8) + " to " + remote() + "/" + targetBranch()); else gitMessage.set(operation === "gitStage" ? "Staged all changes" : "Unstaged all changes"); await refreshGit(); await load(activeTurnId(), scope()); } catch (cause) { gitError.set((cause instanceof Error ? cause.message : "Git operation failed") + " Refresh Git status and verify before continuing."); } finally { gitBusy.set(false); } }
-  function addSelectedComment() { const range = selectedRange(), review = data(), patchText = patch(); if (!range || !review || !patchText || !commentDraft().trim()) return; try { const comment = captureReviewComment(selected(), patchText, range, { root: props.project.workspace ?? "", scope: scope(), ref: activeTurnId() ?? "", token: review.token, head: review.token, base: review.token }); const next = addReviewComment(commentKey(), { ...comment, body: commentDraft().trim() }); reviewComments.set(next.comments); commentDraft.set(""); selectedRange.set(null); } catch (cause) { gitError.set(cause instanceof Error ? cause.message : "Unable to add review comment"); } }
-  function sendCommentsToComposer() { const pending = attachedReviewComments({ comments: reviewComments(), attachedIds: reviewComments().map((comment) => comment.id) }); if (pending.length) props.onSendComments?.(pending.map(reviewCommentText).join("\n\n")); }
-  void load(); void refreshGit(); void Storage.getItem("areal:nsh:diff-layout").then((value) => { if (value === "split" || value === "unified") layout.set(value); });
-  const totalAdditions = () => (data()?.files ?? []).reduce((sum, file) => sum + (file.binary ? 0 : file.additions), 0), totalDeletions = () => (data()?.files ?? []).reduce((sum, file) => sum + (file.binary ? 0 : file.deletions), 0);
-  const palette = () => surfacePalette(colorScheme());
-  return <View testID="review.pane" style={{ flex: 1, minWidth: 0, backgroundColor: palette().bg }} onLayout={(event) => { paneWidth.set(event.bounds.size.width); if (event.bounds.size.width < 680 && layout() === "split") setLayout("unified"); }}>
-    <View testID="inspector.header" style={{ height: TITLE_BAR_HEIGHT, paddingLeft: 12, paddingRight: 8, borderBottomWidth: hairlineTokens(colorScheme()).width, borderColor: hairlineTokens(colorScheme()).resting, backgroundColor: elevationLadder(colorScheme()).L1, flexDirection: "row", alignItems: "center", gap: 6 }}><Icon icon={GitCompareArrows} size={15} class={iconClassFor(colorScheme(), "muted")} /><Text style={{ flex: 1, color: palette().text, fontSize: 13.5, fontWeight: "600" }}>{tr("Changes")}</Text><Button variant="ghost" size="xs" iconOnly testID="review.refresh" accessibilityLabel={tr("Refresh changes")} tooltip={<Tooltip>{tr("Refresh changes")}</Tooltip>} onPress={() => void load(activeTurnId(), scope())}><Icon icon={RefreshCw} size={14} class={iconClassFor(colorScheme(), "muted")} /></Button><Button variant="ghost" size="xs" iconOnly testID="review.close" accessibilityLabel={tr("Close changes")} tooltip={<Tooltip>{tr("Close")}</Tooltip>} onPress={props.close}><Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} /></Button></View>
-    <View testID="review.toolbar" style={{ padding: 8, borderBottomWidth: 1, borderColor: palette().border, flexDirection: "row", alignItems: "center", gap: 5 }}><Scroll horizontal style={{ flex: 1 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>{(["unstaged", "staged", "uncommitted"] as const).map((value) => <BaseButton key={value} testID={"review.scope." + value} accessibilityLabel={tr(value)} accessibilityState={{ selected: scope() === value }} onPress={() => { scope.set(value); void load(undefined, value); }} style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: scope() === value ? navSelectedFill(colorScheme()) : "transparent" }}><Text style={{ fontSize: tokens.typography.meta, color: palette().text }}>{value === "unstaged" ? tr("Unstaged") : value === "staged" ? tr("Staged") : tr("Uncommitted")}</Text></BaseButton>)}{props.turns.map((id, index) => <BaseButton key={id} testID={"review.scope.turn." + id} accessibilityLabel={tr("Turn {0}", props.turns.length - index)} accessibilityState={{ selected: scope() === "turnReview" && activeTurnId() === id }} onPress={() => { scope.set("turnReview"); void load(id, "turnReview"); }} style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: scope() === "turnReview" && activeTurnId() === id ? navSelectedFill(colorScheme()) : "transparent" }}><Text style={{ fontSize: tokens.typography.meta, color: palette().text }}>{tr("Turn {0}", props.turns.length - index)}</Text></BaseButton>)}</View></Scroll><View style={{ flexDirection: "row", gap: 2 }}><BaseButton testID="review.layout.unified" accessibilityLabel={tr("Unified diff")} onPress={() => setLayout("unified")}><Icon icon={Rows3} size={13} class={iconClassFor(colorScheme(), "muted")} /></BaseButton><BaseButton testID="review.layout.split" accessibilityLabel={tr("Split diff")} accessibilityState={{ disabled: paneWidth() > 0 && paneWidth() < 680 }} onPress={() => { if (paneWidth() >= 680) setLayout("split"); }}><Icon icon={Columns3} size={13} class={iconClassFor(colorScheme(), "muted")} /></BaseButton><Button variant="ghost" size="xs" iconOnly testID="review.git.refresh" accessibilityLabel={tr("Refresh Git status")} onPress={() => void refreshGit()}><Icon icon={RefreshCw} size={13} class={iconClassFor(colorScheme(), "muted")} /></Button></View></View>
-    {gitError() || gitMessage() ? <Text testID="review.git.status" style={{ padding: 8, fontSize: tokens.typography.micro, color: gitError() ? palette().warningText : palette().muted }}>{gitError() || gitMessage()}</Text> : null}
-    {git() ? <View testID="review.git.actions" style={{ padding: 8, flexDirection: "row", gap: 4, alignItems: "center" }}><Button variant="outline" size="xs" disabled={gitBusy() || !git()!.unstaged.length} onPress={() => void runGit("gitStage")}><Icon icon={Plus} size={12} />{tr("Stage all")}</Button><Button variant="outline" size="xs" disabled={gitBusy() || !git()!.staged.length} onPress={() => void runGit("gitUnstage")}><Icon icon={Minus} size={12} />{tr("Unstage all")}</Button><Input testID="review.git.message" accessibilityLabel={tr("Commit message")} value={commitMessage()} onChange={(event) => commitMessage.set(event.value)} placeholder={tr("Commit message")} style={{ flex: 1, minWidth: 80 }} /><Button variant="outline" size="xs" disabled={gitBusy() || !git()!.staged.length || !commitMessage().trim()} onPress={() => void runGit("gitCommit")}><Icon icon={GitCommitHorizontal} size={12} />{tr("Commit")}</Button><Button variant="outline" size="xs" disabled={gitBusy() || !git()!.remotes.length || !git()!.branch} onPress={() => void runGit("gitPush")}><Icon icon={Send} size={12} />{tr("Push")}</Button></View> : null}
-    {errorText() ? <View testID="review.unavailable" style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: tokens.spacing.xl }}><Empty><EmptyHeader><EmptyMedia variant="icon"><Icon icon={TriangleAlert} size={18} class={iconClassFor(colorScheme(), "muted")} /></EmptyMedia><EmptyTitle>{tr("Changes unavailable")}</EmptyTitle><EmptyDescription>{statusText(errorText())}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" size="xs" onPress={() => void load(activeTurnId(), scope())}>{tr("Refresh")}</Button></EmptyContent></Empty></View> : !loading() && data() && data()!.files.length === 0 ? <View testID="review.empty" style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><Empty><EmptyHeader><EmptyMedia variant="icon"><Icon icon={GitCompareArrows} size={18} class={iconClassFor(colorScheme(), "muted")} /></EmptyMedia><EmptyTitle>{tr("No changes")}</EmptyTitle><EmptyDescription>{statusText(data()!.notice || "") || tr("Modified files in this workspace will appear here.")}</EmptyDescription></EmptyHeader></Empty></View> : <View style={{ flex: 1, minWidth: 0 }}>{data()?.files.length ? <Scroll style={{ maxHeight: 168, borderBottomWidth: 1, borderColor: palette().border }}><View style={{ padding: 6, gap: 2 }}>{data()!.files.map((file) => <BaseButton key={file.path} testID={"review.file." + encodeURIComponent(file.path)} accessibilityLabel={file.path} accessibilityState={{ selected: selected() === file.path }} onPress={() => void show(file)} style={{ flexDirection: "row", gap: 6, padding: 7, borderRadius: 8, backgroundColor: selected() === file.path ? navSelectedFill(colorScheme()) : "transparent" }}><Icon icon={FileText} size={13} class={iconClassFor(colorScheme(), "muted")} /><Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette().text }}>{file.path + (file.binary ? tr(" · Binary") : " +" + file.additions + " −" + file.deletions)}</Text></BaseButton>)}</View></Scroll> : null}{status() || selected() ? <Text style={{ padding: 8, fontSize: tokens.typography.micro, color: palette().muted }}>{status() || selected()}</Text> : null}{patch() ? <View style={{ flex: 1, minWidth: 0 }}><View style={{ padding: 6, flexDirection: "row", gap: 5, alignItems: "center" }}><Input testID="review.comment.input" accessibilityLabel={tr("Review comment")} value={commentDraft()} onChange={(event) => commentDraft.set(event.value)} placeholder={tr("Add review comment…")} style={{ flex: 1 }} /><Button variant="outline" size="xs" disabled={!commentDraft().trim() || !selectedRange()} onPress={addSelectedComment}><Icon icon={Plus} size={12} />{tr("Add comment")}</Button><Button variant="outline" size="xs" disabled={!reviewComments().length} testID="review.comments.send" onPress={sendCommentsToComposer}><Icon icon={Send} size={12} />{tr("Send comments")}</Button></View><DiffView testID="review.patch" accessibilityLabel={tr("Read only · {0}", selected())} style={{ flex: 1 }} fontSize={tokens.typography.meta} layout={paneWidth() >= 680 ? layout() : "unified"} softWrap={true} selectLineOnPress patch={patch()} annotations={reviewComments().flatMap((comment) => { const map = buildPatchLineMap(patch()), side = comment.side === "deletions" ? "old" : "new", line = (side === "old" ? map.oldRealToVirtual : map.newRealToVirtual).get(comment.start); return line === undefined ? [] : [{ id: comment.id, side, line }]; })} renderAnnotation={(annotation) => { const comment = reviewComments().find((value) => value.id === annotation.id); if (!comment) return <View />; return <View style={{ padding: 8, gap: 5, backgroundColor: palette().surface, borderColor: palette().border, borderWidth: 1 }}><Text style={{ fontSize: tokens.typography.micro, color: palette().muted }}>{comment.path + " · " + comment.start}</Text><Input accessibilityLabel={tr("Edit review comment")} value={comment.body} onChange={(event) => { const next = editReviewComment(commentKey(), comment.id, event.value); reviewComments.set(next.comments); }} /><Button variant="ghost" size="xs" onPress={() => { const next = deleteReviewComment(commentKey(), comment.id); reviewComments.set(next.comments); }}>{tr("Delete")}</Button></View>; }} renderAddAnnotation={(range) => <Button variant="ghost" size="xs" iconOnly accessibilityLabel={tr("Add line comment")} onPress={() => selectedRange.set({ side: range.side, start: range.start, end: range.end })}><Icon icon={Plus} size={12} class={iconClassFor(colorScheme(), "muted")} /></Button>} onLineSelectionChange={(event) => selectedRange.set(event.range ? { side: event.range.side, start: event.range.start, end: event.range.end } : null)} onLineNumberPress={(event) => selectedRange.set({ side: event.line.side, start: event.line.line, end: event.line.line })} /></View> : !loading() ? <Text style={{ padding: 12, color: palette().muted }}>{tr("Select a file to inspect its diff.")}</Text> : null}</View>}
-  </View>;
+  const git = signal<GitState | null>(null);
+  const busy = signal(false);
+  const receipt = signal("");
+  const message = signal("");
+  const draft = signal<ReviewCommentDraft>({ comments: [] });
+  const key = () => reviewCommentKey(props.project.projectId, props.target.threadId, data()?.token);
+  // 编辑器属于文件和审查版本，布局切换会销毁原生注释节点。
+  const editors = new Map<string, ReturnType<typeof createEditor>>();
+  function editor() {
+    const id = JSON.stringify([key(), selected()]);
+    let current = editors.get(id);
+    if (!current) {
+      current = createEditor();
+      editors.set(id, current);
+    }
+    return current;
+  }
+  function send() {
+    const comments = attachedReviewComments(draft());
+    if (!comments.length || draft().submission) return;
+    if (!props.onSendComments?.({ key: key(), comments })) warning.set(tr("Composer unavailable"));
+    else warning.set("");
+  }
+  let disposed = false;
+  async function run(action: GitWrite) {
+    const state = git(),
+      review = data();
+    if (!state || !review || busy()) return;
+    const current = () => !disposed && review === data() && state === git();
+    busy.set(true);
+    warning.set("");
+    receipt.set("");
+    try {
+      const applied = await writeGit(props, state, review, tree(), action, current);
+      if (!current()) return;
+      if (action.operation === "gitCommit") message.set("");
+      receipt.set(
+        action.operation === "gitPush"
+          ? tr("Pushed {0} to {1}/{2}", state.head.slice(0, 8), action.remote, action.targetBranch)
+          : action.operation === "gitCommit"
+            ? tr("Committed {0}", applied.head?.slice(0, 8))
+            : action.operation === "gitStage"
+              ? tr("Staged all changes")
+              : tr("Unstaged all changes"),
+      );
+      await load();
+    } catch (cause) {
+      if (!current()) return;
+      git.set(null);
+      warning.set(
+        tr(
+          "{0} · Refresh and verify Git status before retrying.",
+          cause instanceof Error ? cause.message : String(cause),
+        ),
+      );
+    } finally {
+      busy.set(false);
+    }
+  }
+  const data = signal<Review | null>(null);
+  const loading = signal(true);
+  const errorText = signal("");
+  const status = signal("");
+  const patch = signal("");
+  const selected = signal("");
+  const activeTurnId = signal<string | undefined>(undefined);
+  let epoch = 0;
+  cleanup(
+    observeReviewComments((id, value) => {
+      if (id === key()) draft.set(value);
+    }),
+  );
+  cleanup(() => {
+    disposed = true;
+    epoch++;
+  });
+
+  async function load(turnId?: string) {
+    const id = ++epoch;
+    git.set(null);
+    draft.set({ comments: [] });
+    warning.set("");
+    activeTurnId.set(turnId);
+    loading.set(true);
+    errorText.set("");
+    data.set(null);
+    patch.set("");
+    selected.set("");
+    status.set("Loading changes…");
+    try {
+      const review = await readReview(props, turnId ? { turnId } : "detail", tree());
+      if (id !== epoch) return;
+      data.set(review);
+      draft.set(readReviewComments(key()));
+      if (!turnId && review.git !== false && props.host.command) {
+        void readGitState(props).then(
+          (state) => {
+            if (!disposed && data() === review) git.set(state);
+          },
+          (cause) => {
+            if (!disposed && data() === review)
+              warning.set(cause instanceof Error ? cause.message : String(cause));
+          },
+        );
+      }
+      loading.set(false);
+      const first = review.files[0];
+      if (first) {
+        selected.set(first.path);
+        patch.set(first.binary ? "" : filePatch(review, review, first.path));
+      }
+      status.set(
+        first?.binary
+          ? "Binary file · no text diff"
+          : review.truncated
+            ? "Truncated diff"
+            : review.notice || (first ? "" : "No changes"),
+      );
+    } catch {
+      if (id === epoch) {
+        loading.set(false);
+        errorText.set("Review unavailable or stale. Refresh to retry.");
+        status.set("Review unavailable or stale. Refresh to retry.");
+      }
+    }
+  }
+
+  async function show(file: FileChange) {
+    const summary = data();
+    if (!summary) return;
+    const id = ++epoch;
+    patch.set("");
+    selected.set(file.path);
+    if (file.binary) {
+      status.set("Binary file · no text diff");
+      return;
+    }
+    status.set("Loading patch…");
+    try {
+      const detail = summary.turnId ? summary : await readReview(props, "detail", tree());
+      if (id !== epoch) return;
+      const text = filePatch(summary, detail, file.path);
+      patch.set(text);
+      status.set(detail.truncated ? "Truncated diff" : text ? "" : "No text hunks");
+    } catch {
+      if (id === epoch) status.set("Stale or unavailable diff. Refresh changes.");
+    }
+  }
+
+  void load();
+
+  const totalAdditions = () =>
+    (data()?.files ?? []).reduce((sum, f) => sum + (f.binary ? 0 : f.additions), 0);
+  const totalDeletions = () =>
+    (data()?.files ?? []).reduce((sum, f) => sum + (f.binary ? 0 : f.deletions), 0);
+
+  return (
+    <View
+      testID="review.pane"
+      onLayout={(e) => width.set(e.bounds.size.width)}
+      style={{
+        flex: 1,
+        backgroundColor: surfacePalette(colorScheme()).bg,
+      }}
+    >
+      {/* 与主工作区 46pt TitleBar 齐平的 Inspector 顶栏 */}
+      <View
+        testID="inspector.header"
+        style={{
+          height: TITLE_BAR_HEIGHT,
+          paddingLeft: 12,
+          paddingRight: 8,
+          borderBottomWidth: hairlineTokens(colorScheme()).width,
+          borderColor: hairlineTokens(colorScheme()).resting,
+          backgroundColor: elevationLadder(colorScheme()).L1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
+        <Icon icon={GitCompareArrows} size={15} class={iconClassFor(colorScheme(), "muted")} />
+        <Text
+          style={{
+            flex: 1,
+            color: surfacePalette(colorScheme()).text,
+            fontSize: 13.5,
+            fontWeight: "600",
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+        >
+          {tr("Changes")}
+        </Text>
+        {(["unified", "split"] as const).map((value) => {
+          const label = value === "split" ? tr("Split diff") : tr("Unified diff");
+          return (
+            <Button
+              size="xs"
+              variant={effective() === value ? "secondary" : "ghost"}
+              iconOnly
+              testID={"review.layout." + value}
+              accessibilityLabel={label}
+              accessibilityState={{ selected: effective() === value }}
+              tooltip={
+                <Tooltip>
+                  {value === "split" && width() < 680
+                    ? tr("Widen Changes to 680 pt for split view")
+                    : label}
+                </Tooltip>
+              }
+              disabled={value === "split" && width() < 680}
+              onPress={() => layout(value)}
+            >
+              <Icon
+                icon={value === "split" ? Columns3 : Rows3}
+                size={14}
+                class={iconClassFor(colorScheme(), "muted")}
+              />
+            </Button>
+          );
+        })}
+        <Button
+          variant="ghost"
+          size="xs"
+          iconOnly
+          testID="review.refresh"
+          disabled={busy()}
+          accessibilityLabel={tr("Refresh changes")}
+          tooltip={<Tooltip>{tr("Refresh changes")}</Tooltip>}
+          onPress={() => void load(activeTurnId())}
+        >
+          <Icon icon={RefreshCw} size={14} class={iconClassFor(colorScheme(), "muted")} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          iconOnly
+          testID="review.close"
+          accessibilityLabel={tr("Close changes")}
+          tooltip={<Tooltip>{tr("Close")}</Tooltip>}
+          onPress={props.close}
+        >
+          <Icon icon={X} size={14} class={iconClassFor(colorScheme(), "muted")} />
+        </Button>
+      </View>
+
+      {/* 紧凑范围与统计工具条（对齐 Electron GitPane review-toolbar） */}
+      <View
+        testID="review.toolbar"
+        style={{
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingTop: 6,
+          paddingBottom: 6,
+          borderBottomWidth: 1,
+          borderColor: surfacePalette(colorScheme()).border,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
+        <Scroll horizontal style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            {(["unstaged", "staged", "uncommitted"] as const).map((value) => {
+              const label =
+                value === "unstaged"
+                  ? tr("Unstaged")
+                  : value === "staged"
+                    ? tr("Staged")
+                    : tr("Uncommitted");
+              return (
+                <Button
+                  size="xs"
+                  testID={"review.scope." + value}
+                  disabled={busy()}
+                  variant={tree() === value && !activeTurnId() ? "secondary" : "ghost"}
+                  accessibilityLabel={value === "unstaged" ? tr("Unstaged changes") : label}
+                  accessibilityState={{ selected: tree() === value && !activeTurnId() }}
+                  onPress={() => {
+                    tree.set(value);
+                    void load();
+                  }}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+            {() =>
+              props.turns.map((id, i) => {
+                const activeTurn = data()?.turnId === id || activeTurnId() === id;
+                const turnLabel = tr("Turn {0}", props.turns.length - i);
+                return (
+                  <BaseButton
+                    testID={`review.scope.turn.${id}`}
+                    accessibilityLabel={turnLabel}
+                    accessibilityState={{ selected: activeTurn }}
+                    disabled={busy()}
+                    onPress={() => void load(id)}
+                    style={{
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                      borderRadius: 999,
+                      backgroundColor: activeTurn ? navSelectedFill(colorScheme()) : "transparent",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: tokens.typography.meta,
+                        fontWeight: activeTurn ? "500" : "400",
+                        color: activeTurn
+                          ? surfacePalette(colorScheme()).text
+                          : surfacePalette(colorScheme()).muted,
+                      }}
+                    >
+                      {turnLabel}
+                    </Text>
+                  </BaseButton>
+                );
+              })
+            }
+          </View>
+        </Scroll>
+        {() => {
+          const files = data()?.files ?? [];
+          if (loading() || errorText() || files.length === 0) return null;
+          const palette = surfacePalette(colorScheme());
+          return (
+            <View
+              testID="review.stats"
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
+              </Text>
+              <Text
+                style={{
+                  fontSize: tokens.typography.micro,
+                  fontWeight: "500",
+                  color: palette.successText,
+                }}
+              >
+                {`+${totalAdditions()}`}
+              </Text>
+              <Text
+                style={{
+                  fontSize: tokens.typography.micro,
+                  fontWeight: "500",
+                  color: palette.warningText,
+                }}
+              >
+                {`−${totalDeletions()}`}
+              </Text>
+            </View>
+          );
+        }}
+      </View>
+
+      {() => {
+        const state = git();
+        return state ? (
+          <GitActions
+            state={state}
+            busy={busy()}
+            message={message()}
+            setMessage={(v) => message.set(v)}
+            run={(action) => void run(action)}
+          />
+        ) : null;
+      }}
+      {receipt() ? (
+        <Text
+          testID="review.git.receipt"
+          style={{
+            fontSize: tokens.typography.meta,
+            color: surfacePalette(colorScheme()).successText,
+            padding: 6,
+          }}
+        >
+          {receipt()}
+        </Text>
+      ) : null}
+      {warning() ? (
+        <Text
+          testID="review.warning"
+          style={{
+            fontSize: tokens.typography.meta,
+            color: surfacePalette(colorScheme()).warningText,
+            padding: 6,
+          }}
+        >
+          {warning()}
+        </Text>
+      ) : null}
+      {draft().comments.length ? (
+        <View style={{ padding: 6, flexDirection: "row", gap: 4, alignItems: "center" }}>
+          <Button
+            size="xs"
+            testID="review.comment.send"
+            disabled={!!draft().submission}
+            onPress={send}
+          >
+            {tr("Send comments")} ({draft().comments.length})
+          </Button>
+          {draft().submission ? (
+            <Text
+              style={{
+                flex: 1,
+                color: surfacePalette(colorScheme()).muted,
+                fontSize: tokens.typography.micro,
+              }}
+            >
+              {tr("Check the pending submission in the composer.")}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      {/* 主体：区分加载、错误不可读、空变更与文件列表+差异视口 */}
+      {() => {
+        const scheme = colorScheme();
+        const palette = surfacePalette(scheme);
+        const review = data();
+
+        if (errorText()) {
+          return (
+            <View
+              testID="review.unavailable"
+              style={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                padding: tokens.spacing.xl,
+              }}
+            >
+              <View style={{ width: "100%", maxWidth: 300 }}>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Icon icon={TriangleAlert} size={18} class={iconClassFor(scheme, "muted")} />
+                    </EmptyMedia>
+                    <EmptyTitle>{tr("Changes unavailable")}</EmptyTitle>
+                    <EmptyDescription>{statusText(errorText())}</EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <View style={{ flexDirection: "row", justifyContent: "center" }}>
+                      <Button variant="outline" size="xs" onPress={() => void load(activeTurnId())}>
+                        {tr("Refresh")}
+                      </Button>
+                    </View>
+                  </EmptyContent>
+                </Empty>
+              </View>
+            </View>
+          );
+        }
+
+        if (!loading() && review && review.files.length === 0) {
+          return (
+            <View
+              testID="review.empty"
+              style={{
+                flex: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                padding: tokens.spacing.xl,
+              }}
+            >
+              <View style={{ width: "100%", maxWidth: 300 }}>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Icon
+                        icon={GitCompareArrows}
+                        size={18}
+                        class={iconClassFor(scheme, "muted")}
+                      />
+                    </EmptyMedia>
+                    <EmptyTitle>{tr("No changes")}</EmptyTitle>
+                    <EmptyDescription>
+                      {statusText(review.notice || "") ||
+                        tr("Modified files in this workspace will appear here.")}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              </View>
+            </View>
+          );
+        }
+
+        return (
+          <View style={{ flex: 1 }}>
+            {review?.files.length ? (
+              <Scroll
+                style={{
+                  maxHeight: 168,
+                  borderBottomWidth: 1,
+                  borderColor: palette.border,
+                }}
+              >
+                <View style={{ padding: 6, gap: 2 }}>
+                  {review.files.map((f) => {
+                    const isSelected = selected() === f.path;
+                    const rowLabel =
+                      f.path +
+                      (f.binary ? tr(" · Binary") : " +" + f.additions + " −" + f.deletions);
+                    return (
+                      <BaseButton
+                        testID={`review.file.${encodeURIComponent(f.path)}`}
+                        role="button"
+                        accessibilityLabel={rowLabel}
+                        accessibilityState={{ selected: isSelected }}
+                        onPress={() => void show(f)}
+                        style={{
+                          maxWidth: 252,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          paddingLeft: 8,
+                          paddingRight: 8,
+                          paddingTop: 6,
+                          paddingBottom: 6,
+                          borderRadius: 8,
+                          backgroundColor: isSelected ? navSelectedFill(scheme) : "transparent",
+                        }}
+                      >
+                        <Icon icon={FileText} size={13} class={iconClassFor(scheme, "muted")} />
+                        <Text
+                          style={{
+                            flex: 1,
+                            fontSize: tokens.typography.meta,
+                            fontWeight: isSelected ? "500" : "400",
+                            color: palette.text,
+                            numberOfLines: 1,
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {rowLabel}
+                        </Text>
+                      </BaseButton>
+                    );
+                  })}
+                </View>
+              </Scroll>
+            ) : null}
+
+            {selected() || review?.truncated || status() ? (
+              <View
+                style={{
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                  borderBottomWidth: patch() ? 1 : 0,
+                  borderColor: palette.border,
+                  backgroundColor: palette.surface,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{
+                    flex: 1,
+                    fontSize: tokens.typography.micro,
+                    color: palette.muted,
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {(review?.truncated ? tr("Truncated · ") : "") +
+                    (status() ? statusText(status()) : selected())}
+                </Text>
+                {review?.turnId && patch() ? (
+                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    {tr("Read only")}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {patch() && review ? (
+              <CommentedPatch
+                patch={patch()}
+                path={selected()}
+                layout={effective()}
+                draftKey={key()}
+                editor={editor()}
+                version={{
+                  root: review.root ?? props.project.workspace ?? "",
+                  scope: review.turnId ? "turn" : tree(),
+                  ref: review.turnId ?? "",
+                  token: review.token,
+                  head: review.head ?? "",
+                  base: review.base ?? "",
+                }}
+                comments={draft().comments}
+                report={(v) => warning.set(v)}
+                send={send}
+              />
+            ) : !loading() && review && review.files.length > 0 && !selected() ? (
+              <View
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: tokens.spacing.lg,
+                }}
+              >
+                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                  {tr("Select a file to inspect its diff.")}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        );
+      }}
+    </View>
+  );
 }

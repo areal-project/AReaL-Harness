@@ -80,6 +80,7 @@ import {
 import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
+import { reviewCommentText } from "../features/diff/reviewComments";
 import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
@@ -3770,7 +3771,12 @@ export function AppShell(props: AppShellProps) {
                 project={project}
                 turns={turns()}
                 close={() => inspectorOpen.set(false)}
-                onSendComments={(text) => activeComposerHandle?.pasteText(text)}
+                onSendComments={(batch) => {
+                  if (!activeComposerHandle) return false;
+                  activeComposerHandle.pasteText(batch.comments.map(reviewCommentText).join("\n\n"));
+                  activeComposerHandle.send();
+                  return true;
+                }}
               />
             );
           return null;
