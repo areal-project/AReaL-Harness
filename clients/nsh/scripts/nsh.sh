@@ -6,6 +6,7 @@ if [[ "${1:-}" == prepare-longbridge ]]; then
   # nsh-longbridge 锁定提交仍声明 nsh-core/nsh-base 0.10；与 nsh 0.11 CLI 的 write_retargeted 一致，
   # 为独立 verification 工作区生成重定向清单，保持单一 0.11.1 依赖图。
   # 复用本地缓存或已生成目录前校验完整源树摘要，避免被篡改的源码按固定提交静默复用。
+  export NSH_LONGBRIDGE_STAGE="${2:-}"
   python3 - "$PWD" "0.11.1" <<'PY'
 import hashlib, json, os, re, shutil, subprocess as sp, sys, tempfile
 from pathlib import Path
@@ -113,7 +114,19 @@ locked = json.loads((root / "nsh.lock").read_text(encoding="utf-8"))["packages"]
 rev = entry["commit"]
 expected_source_sha256 = PINNED_LONGBRIDGE_SOURCE_SHA256 if rev == PINNED_LONGBRIDGE_REV else None
 dest = root / ".nsh" / f"nsh-longbridge-{rev[:12]}-{version}"
+
+# 打包时只向全新的私有 NSH_HOME 复制，避免 CLI 把上游 0.10 的 patch 注入生成工作区。
+def stage_home():
+    if os.environ["NSH_LONGBRIDGE_STAGE"] == "--stage-home":
+        home = Path(os.environ["NSH_HOME"])
+        directory = home / "nshms" / entry["dir"]
+        if not directory.resolve().is_relative_to(home.resolve()) or home.resolve() == (Path.home() / ".nsh").resolve():
+            sys.exit("expected private NSH_HOME")
+        shutil.copytree(dest, directory)
+
+
 if is_valid_prepared(dest, rev, version, expected_source_sha256):
+    stage_home()
     sys.exit(0)
 dest.parent.mkdir(exist_ok=True)
 nsh_home = Path(os.environ.get("NSH_HOME") or Path.home() / ".nsh")
@@ -173,6 +186,7 @@ with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
     if dest.exists() or dest.is_symlink():
         dest.rename(tmp_dir / "stale-dest")
     stage.rename(dest)
+stage_home()
 PY
   exit 0
 fi

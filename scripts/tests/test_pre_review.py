@@ -55,6 +55,13 @@ class PreReviewRoutingTests(unittest.TestCase):
             ids = [step["id"] for step in json.loads(plan)["steps"]]
             self.assertEqual(ids.count("host-release-soak-test"), int(path != "README.md"))
 
+    def test_local_nsh_packaging_is_offline_and_scoped(self):
+        files = ["scripts/package-nsh-local.mjs", "scripts/tests/test_package_nsh_local.mjs"]
+        for path in [*files, "README.md"]:
+            commands = [step["cmd"] for step in pre_review.build_steps(ROOT, [path])]
+            self.assertEqual(commands.count(["make", "package-nsh-local-test"]), int(path in files))
+            self.assertNotIn(["make", "nsh-package-local"], commands)
+
     def test_nsh_release_plan_is_json_and_scoped(self):
         for path in (
             "scripts/assemble-nsh-release.mjs",
