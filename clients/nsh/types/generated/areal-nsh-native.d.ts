@@ -211,6 +211,8 @@ export declare class SessionBridge {
   static restartHostWhenIdle(request: string, host: string, generation: string): Promise<string>;
   /** 只读观察外部拥有者发起的停机，绝不转交控制权限。 */
   static observeHostStop(generation: string): Promise<string>;
+  /** 只允许对当前独立应用更新，开发宿主和测试助手没有安装目标。 */
+  static installedBundlePath(): string | null;
   /** 离线扫描占用目标应用包路径的进程（基于 macOS libproc proc_pidpath）。 */
   static checkBundleHolders(bundlePath: string): string;
   /** 严格校验待激活应用包的 macOS codesign 签名。 */

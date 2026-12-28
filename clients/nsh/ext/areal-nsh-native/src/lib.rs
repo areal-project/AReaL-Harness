@@ -351,6 +351,14 @@ impl SessionBridge {
         auth::lifecycle::observe(generation).await
     }
 
+    /// 只允许对当前独立应用更新，开发宿主和测试助手没有安装目标。
+    pub fn installed_bundle_path() -> Result<Option<String>, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(updater::installed_bundle(&exe)
+            .and_then(std::path::Path::to_str)
+            .map(str::to_owned))
+    }
+
     /// 离线扫描占用目标应用包路径的进程（基于 macOS libproc proc_pidpath）。
     pub fn check_bundle_holders(bundle_path: String) -> Result<String, String> {
         updater::check_bundle_holders(&bundle_path)
