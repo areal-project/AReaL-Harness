@@ -781,3 +781,35 @@ async fn deferred_project_lifecycle_blocker_releases_before_dispatch() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_connection_lost_after_fence_before_rpc_is_retryable() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let req = send(&f, "original");
+            f.host.gateway.before_deferred_rpc.set(Some(|host| {
+                assert!(host.journal.deferred_blocks_stop(Some("project"), true));
+                host.slots.borrow_mut().get_mut("project").unwrap().state = "stopped".into();
+            }));
+            enabled(&f, "a").request(&req).await.unwrap();
+            observe(&mut f, Fixture::idle_thread(2)).await;
+            f.workspace_admission().await;
+            let stored = durable_phase(&f, "stored").await;
+            assert!(f.host.gateway.before_deferred_rpc.get().is_none());
+            assert!(stored["fence"].is_null());
+            assert_eq!(stored["input"]["params"]["text"], "original");
+            assert!(f.calls.try_recv().is_err());
+            f.host.slots.borrow_mut().get_mut("project").unwrap().state = "ready".into();
+            f.reconnect().await;
+            let call = submit(&mut f).await;
+            assert_eq!(
+                call.request["params"]["intent"]["input"][0]["text"],
+                "original"
+            );
+            call.reply(json!({"turn":{"id":"once"}}));
+            phase(&f, &req, "accepted").await;
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}

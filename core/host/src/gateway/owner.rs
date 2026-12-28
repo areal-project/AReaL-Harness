@@ -88,6 +88,8 @@ pub(super) struct Gateway {
     #[cfg(test)]
     pub(super) enable_deferred: Cell<bool>,
     #[cfg(test)]
+    before_deferred_rpc: Cell<Option<fn(&Host)>>,
+    #[cfg(test)]
     adapters: RefCell<BTreeMap<String, Rc<dyn session::adapter::AgentAdapter>>>,
     pub(super) local_relay: crate::local_relay::LocalRelay,
     pub(super) workbench: super::workbench_route::Supervisor,

@@ -288,16 +288,17 @@ impl Host {
         );
         let binding = serde_json::from_value(features["threadCreationJournal"]["binding"].clone())
             .context("CORE_INCOMPATIBLE")?;
+        let preparation_error = |error| {
+            if self.scope_current(id, &scope) {
+                error
+            } else {
+                fail("RECONNECTING")
+            }
+        };
         let (observed, _, _observation) = connections
             .remote_observe(self, id, &generation, &key.thread_id)
             .await
-            .map_err(|e| {
-                if self.scope_current(id, &scope) {
-                    e
-                } else {
-                    fail("RECONNECTING")
-                }
-            })?;
+            .map_err(preparation_error)?;
         let state = projection::snapshot(
             &observed["thread"],
             &observed["ownership"],
@@ -328,7 +329,8 @@ impl Host {
                     params.clone(),
                     Some(&observed["thread"]),
                 )
-                .await?
+                .await
+                .map_err(preparation_error)?
         } else {
             None
         };
@@ -341,14 +343,18 @@ impl Host {
         connections
             .workbench_core_admit(self, id, None, SUBMIT, &params)
             .await
-            .map_err(|e| {
-                if self.scope_current(id, &scope) {
-                    e
-                } else {
-                    fail("RECONNECTING")
-                }
-            })?;
-        self.check_send_recovery(id).await?;
+            .map_err(preparation_error)?;
+        self.check_send_recovery(id).await.map_err(|error| {
+            // 项目停止或启动的回执仍待结算，保留输入，下次仍由恢复检查裁决。
+            if error
+                .downcast_ref::<crate::wire::Error>()
+                .is_some_and(|e| e.code == "admissionUnknown")
+            {
+                fail("RECONNECTING")
+            } else {
+                preparation_error(error)
+            }
+        })?;
         self.check_thread_binding(&auth, key)
             .await
             .context("TARGET_CHANGED")?;
@@ -370,6 +376,10 @@ impl Host {
             .deferred(key, Action::Dispatch(row.receipt_sequence, Box::new(fence)))
             .await?;
         self.changed();
+        #[cfg(test)]
+        if let Some(hook) = self.gateway.before_deferred_rpc.take() {
+            hook(self);
+        }
         let phase = if let Err(error) = self.revalidate_deferred(row) {
             Phase::rejected(&error.to_string())
         } else if !self.scope_current(id, &scope) {
