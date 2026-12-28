@@ -1373,6 +1373,7 @@ pub(super) mod tests {
         task_race("settled").await;
     }
     async fn task_race(case: &'static str) {
+        const UNSETTLED_RETRY: &str = "SUBMISSION_UNKNOWN";
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message;
         tokio::task::LocalSet::new().run_until(async {
@@ -1425,7 +1426,7 @@ pub(super) mod tests {
                 assert_eq!(count.get(),1);
                 assert!(a.unwrap_err().is::<TaskRejection>());
                 let retry=b.unwrap_err();
-                assert!(retry.is::<TaskRejection>() || retry.to_string()=="SUBMISSION_UNKNOWN","{retry}");
+                assert!(retry.is::<TaskRejection>() || retry.to_string()==UNSETTLED_RETRY,"{retry}");
                 close(); server.abort(); return;
             }
             if case=="settled" {
@@ -1450,7 +1451,7 @@ pub(super) mod tests {
             let lost_id = uuid::Uuid::new_v4().to_string();
             let mut lost = params.clone(); lost["requestId"] = json!(lost_id); lost["taskId"] = json!("lost");
             assert!(native_command(&host, "local", &lost).await.is_err());
-            assert_eq!(native_command(&host, "local", &lost).await.unwrap_err().to_string(), "SUBMISSION_UNKNOWN");
+            assert_eq!(native_command(&host, "local", &lost).await.unwrap_err().to_string(), UNSETTLED_RETRY);
             assert_eq!(count.get(), 2);
             let scope = format!("tasks-{}", storage::digest(b"local"));
             let (_, snapshot) = host.journal.native_snapshot(&scope).await.unwrap();
