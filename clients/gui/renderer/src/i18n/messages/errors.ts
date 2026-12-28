@@ -556,6 +556,10 @@ export const errorMessages = {
     "zh-CN": "找不到要打开的内容，它可能已被删除。",
     en: "We couldn't find this. It may have been deleted.",
   },
+  "errors.EXPIRED": {
+    "zh-CN": "这条消息已等待 24 小时，未能发送。如需继续，请重新发送。",
+    en: "This message expired after 24 hours without being sent. Send it again to continue.",
+  },
   "errors.TARGET_CHANGED": {
     "zh-CN": "对话刚有新变化，这次操作没有执行，输入已保留。请看过最新内容后再试。",
     en: "The conversation just changed, so nothing was done and your input is kept. Check the latest and try again.",
