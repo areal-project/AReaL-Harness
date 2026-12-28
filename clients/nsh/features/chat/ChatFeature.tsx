@@ -1,3 +1,5 @@
+import { coldConfiguration, type ColdProject } from "./composer/coldConfiguration";
+import { deferredDraft, type Selection as ConfigDelta } from "./composer/deferredDraft";
 import type { ReviewBatch } from "../diff/reviewComments";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
@@ -139,6 +141,7 @@ export type ChatFeatureProps = {
   adapter: ChatHostAdapter;
   /** 可选完整宿主适配器，供 Stage A Composer 控制器（模型目录/用量/队列/斜杠/旁聊）使用。 */
   host?: ShellHostAdapter;
+  coldProject?: ColdProject;
   projectAlias?: Project["alias"];
   workbenchSourceId?: string;
   projectThreads?: { threadId: string; title: string }[];
@@ -360,6 +363,54 @@ export function ChatFeature(props: ChatFeatureProps) {
     return inspected ?? projected;
   };
 
+  const outbox = props.store?.mutateDraft
+    ? deferredDraft(props.store, props.projectId, props.threadId)
+    : undefined;
+  const changes = signal(0);
+  const gate = signal("");
+  const deferredBusy = () => {
+    changes();
+    return !!outbox?.busy;
+  };
+  const cold = () => {
+    changes();
+    if (!outbox || !props.capabilities.canSend || !props.adapter.deferred?.()) return;
+    return coldConfiguration(
+      props.coldProject,
+      snapshot(),
+      effectiveConfig(),
+      workflow.persisted(),
+      outbox.delta,
+      currentCatalog(),
+    );
+  };
+  const local = () => !!cold()?.local;
+  const pickerModel = () => (local() ? cold()?.model : (effectiveConfig()?.model ?? undefined));
+  const pickerEffort = () =>
+    ((local() ? cold()?.effort : effectiveConfig()?.parameters?.reasoningEffort) ?? "default") as
+      Effort | "default";
+  const pickerPermission = () =>
+    local()
+      ? (outbox?.delta?.options?.permissionPreset ?? cold()?.base?.options?.permissionPreset)
+      : displayedPermission(effectiveConfig());
+  const editLocal = (change: ConfigDelta) => {
+    const state = cold();
+    if (!outbox || !state?.local || deferredBusy()) return;
+    const revision = state.cold ? state.expectedConfigRevision : state.base?.revision;
+    outbox.edit({ ...outbox.delta, ...change, expectedConfigRevision: revision });
+    gate.set("");
+  };
+  const changeEffort = (reasoningEffort: Effort | "default") =>
+    editLocal({ parameters: { reasoningEffort } });
+  const blockFallback = () => {
+    if (!outbox?.delta) return false;
+    gate.set(
+      tr(
+        "This action cannot include unsaved settings. Remove references or reset the changes first.",
+      ),
+    );
+    return true;
+  };
   const syncSubmissionPending = () => {
     submissionPending.set(stageAComposer?.submissions.pending);
     sidePending.set(stageAComposer?.pendingSide);
@@ -368,11 +419,11 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const refreshCatalog = async () => {
     const owner = boundOwner;
-    if (disposed || !shellHost?.composerModels || !owner) return;
+    if (disposed || !shellHost?.composerModels || (!owner && !local())) return;
     const request = ++catalogRequest;
     catalogState.set({ kind: "loading" });
     try {
-      const cat = await loadCatalog(shellHost, {
+      const cat = !owner ? await shellHost.composerModels(props.projectId, "") : await loadCatalog(shellHost, {
         projectId: owner.projectId,
         serviceGeneration: owner.serviceGeneration,
         alias: props.projectAlias,
@@ -679,10 +730,26 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   let disposed = false;
+  const unsubscribeDeferred = outbox?.subscribe(draft => {
+    if (disposed) return;
+    changes.update(value => value + 1);
+    if (!draft || workflow.currentDraftRevision() >= draft.revision) return;
+    localMutationSeq++;
+    workflow.setDraftRevision(draft.revision);
+    batch(() => {
+      composerState.set(composer.setDraft(draft.text));
+      attachments.set(draft.attachments ?? []);
+      pendingUploads.set(draft.files ?? []);
+      pastedBlocks.set(draft.pastedBlocks ?? []);
+      chips.set([]);
+      cursorPos.set(draft.text.length);
+    });
+  });
   // 在读盘前订阅同一授权主体的线程。读盘期间只记回执，拿到原修订后再决定是否清除。
   let restoring: Set<number> | undefined = new Set();
   const onSubmission = (event: SubmissionEvent) => {
     if (disposed) return;
+    changes.update(value => value + 1);
     syncSubmissionPending();
     if (event.kind !== "accepted" || event.draftRevision === undefined) return;
     if (restoring) restoring.add(event.draftRevision);
@@ -804,6 +871,10 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
       if (restoring?.has(saved.revision)) clearSubmittedDraft(saved.revision);
     }
+    if (!disposed) {
+      if (workflow.bridge.pendingUnknownCount) snapshot.set(workflow.readSnapshot());
+      outbox?.restore(props.adapter, saved);
+    }
     restoring = undefined;
     if (disposed) return;
     let openingInitial = true;
@@ -826,6 +897,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (state.pendingUnknownCount && props.capabilities.canCheckReceipt)
       await workflow.reconcileUnknown(() => clearSubmittedDraft(), syncSnapshot);
   };
+  if (local()) void refreshCatalog();
   const restored = restore().catch((e) => {
     if (!disposed) {
       props.onSessionOpened?.({
@@ -846,6 +918,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   });
   cleanup(() => {
     disposed = true;
+    unsubscribeDeferred?.();
     unsubscribeIdentity();
     unsubscribeSubmissions?.();
     unsubscribeSubmissions = undefined;
@@ -1189,6 +1262,11 @@ export function ChatFeature(props: ChatFeatureProps) {
     effort?: Effort | "default",
     tier?: "default" | "fast",
   ) => {
+    if (local()) {
+      if (effort !== undefined) changeEffort(effort);
+      else editLocal({ model: { providerId: row.providerId, modelId: row.modelId } });
+      return;
+    }
     const ctrl = stageAComposer;
     const cfg = effectiveConfig();
     if (!ctrl || !cfg || configuring() || submissionPending()) return;
@@ -1237,6 +1315,13 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const handlePermissionSelect = (preset: Permission) => {
+    const state = cold();
+    if (state?.local) {
+      if (!state.menu.choices.some(choice => choice.id === preset && !choice.disabled)) return;
+      editLocal({ options: { permissionPreset: preset } });
+      openOverlay.set("none");
+      return;
+    }
     const ctrl = stageAComposer;
     const cfg = effectiveConfig();
     if (!ctrl || !cfg || configuring() || submissionPending()) return;
@@ -1515,10 +1600,22 @@ export function ChatFeature(props: ChatFeatureProps) {
     }
   };
 
+  const available = () => {
+    if (deferredBusy() || snapshot().desktop?.archived) return false;
+    const state = cold();
+    if (
+      state &&
+      (state.readOnly ||
+        (state.cold && state.blocked) ||
+        (shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
+    )
+      return false;
+    return snapshot().canSend || state?.local === true;
+  };
   const sendBlocked = () =>
     disposed ||
     !props.capabilities.canSend ||
-    !snapshot().canSend ||
+    !available() ||
     sending() ||
     picking() ||
     configuring() ||
@@ -1533,7 +1630,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     onAccepted?: () => void,
   ) => {
     const cfg = effectiveConfig();
-    if (!stageAComposer || !cfg) return false;
+    if (blockFallback() || !stageAComposer || !cfg) return false;
     const activeTurn = runningTurn();
     sending.set(true);
     error.set("");
@@ -1571,12 +1668,15 @@ export function ChatFeature(props: ChatFeatureProps) {
       return;
     }
     const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
-    if (!text && attachments().length === 0) return;
+    if (!(cold() ? text.trim() : text) && attachments().length === 0) return;
 
     const draftRev = workflow.currentDraftRevision();
+    gate.set("");
+    outbox?.dismissRejection();
 
     // `/side` 与 `/btw` 走 Stage A `Composer.side(text, draftRev)`，显式拦截附件，失败绝不清草稿。
     const sideMatch = /^\/(?:side|btw)\s+([\s\S]+)$/.exec(text);
+    if (cold() && (sideMatch || text.trim() === "/compact" || goalMode()) && (!stageAComposer || blockFallback())) return;
     if (sideMatch && stageAComposer) {
       const sideText = sideMatch[1].trim();
       if (!sideText) return;
@@ -1663,6 +1763,45 @@ export function ChatFeature(props: ChatFeatureProps) {
     // 运行中 Busy-Enter（Queue vs Steer）或携带划词引用时走 Stage A `Composer.send`。
     const capturedQuotes = advancedChat?.captureReferences();
     const hasQuotes = Boolean(capturedQuotes && capturedQuotes.conversationQuotes.length > 0);
+    const settings = cold();
+    const commands = props.adapter.deferred?.();
+    if (settings?.local && !hasQuotes && commands && outbox) {
+      if (restoring || (outbox.delta && settings.expectedConfigRevision === undefined)) {
+        gate.set(
+          tr("Waiting for conversation settings. Your draft is saved. Send again when ready."),
+        );
+        return;
+      }
+      const files = attachments().map(({ type, url, name, mimeType }) => ({
+        type,
+        url,
+        name,
+        ...(mimeType && { mimeType }),
+      }));
+      void outbox
+        .submit(
+          props.adapter,
+          commands,
+          props.coldProject?.logicalProjectId ?? props.projectId,
+          {
+            ...outbox.delta,
+            ...(settings.expectedConfigRevision !== undefined && {
+              expectedConfigRevision: settings.expectedConfigRevision,
+            }),
+            executionProjectId: props.projectId,
+            threadId: props.threadId,
+            draftRevision: draftRev,
+            text,
+            ...(files.length && { attachments: files }),
+          },
+          attachments(),
+        )
+        .catch(() => {
+          if (!disposed) error.set(tr("Could not save draft"));
+        });
+      return;
+    }
+    if (blockFallback()) return;
     if (runningTurn() || hasQuotes) {
       const started = submitMessage(
         {
@@ -1677,7 +1816,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           clearSubmittedDraft(draftRev);
         },
       );
-      if (started) return;
+      if (started || (settings && hasQuotes)) return;
     }
 
     // 普通空闲发送沿用既有 Rust 跨进程账本路径，一个动作仅调用一条发送路径。
@@ -1807,7 +1946,90 @@ export function ChatFeature(props: ChatFeatureProps) {
     commitDraftMutation({ kind: "set_text", text: next.draft }, next.draft);
   };
 
+  const preparationNotice = () => {
+    changes();
+    const pending = outbox?.preparation;
+    const message = pending
+      ? pending.unknown
+        ? tr("Previous message status unconfirmed")
+        : pending.cancelling
+          ? tr("Cancelling message…")
+          : tr("Preparing message…")
+      : gate() ||
+        (outbox?.rejection === "STORAGE"
+          ? tr("Could not save draft")
+          : outbox?.rejection
+            ? tr("Message not sent. Review settings and send again.")
+            : "");
+    if (!message && !outbox?.recalled) return null;
+    return (
+      <View
+        testID={pending ? "composer.preparation" : "composer.deferredGate"}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: tokens.spacing.sm,
+          paddingLeft: tokens.spacing.sm,
+        }}
+      >
+        <Text
+          style={{
+            flex: 1,
+            color: surfacePalette(colorScheme()).muted,
+            fontSize: tokens.typography.meta,
+          }}
+        >
+          {message}
+        </Text>
+        {pending?.unknown ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            testID="composer.deferredCheck"
+            onPress={() => outbox?.check()}
+          >
+            {tr("Check status")}
+          </Button>
+        ) : null}
+        {pending?.storedAtMs !== undefined && !pending.cancelling ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            testID="composer.deferredCancel"
+            onPress={() => outbox?.cancel()}
+          >
+            {tr("Cancel")}
+          </Button>
+        ) : null}
+        {outbox?.recalled ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            testID="composer.recall"
+            onPress={() => void outbox.recall().catch(() => error.set(tr("Could not save draft")))}
+          >
+            {tr("Recall message")}
+          </Button>
+        ) : null}
+        {!pending && outbox?.delta && gate() ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            testID="composer.resetChanges"
+            onPress={() => {
+              outbox.reset();
+              gate.set("");
+            }}
+          >
+            {tr("Reset changes")}
+          </Button>
+        ) : null}
+      </View>
+    );
+  };
+
   const handleReconcile = () => {
+    if (outbox?.busy) return outbox.check();
     if (!props.capabilities.canCheckReceipt) return;
     void workflow
       .reconcileUnknown(clearSubmittedDraft, syncSnapshot)
@@ -2129,7 +2351,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               disabled={
                 !props.capabilities.canSend ||
                 composerState().isComposing ||
-                !snapshot().canSend ||
+                !available() ||
                 sending() ||
                 picking() ||
                 configuring() ||
@@ -2462,6 +2684,8 @@ export function ChatFeature(props: ChatFeatureProps) {
           ) : null
         }
 
+        {preparationNotice}
+
         {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
         {() => {
           const pending = submissionPending();
@@ -2591,13 +2815,12 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* 模型 / 推理强度 / 权限 / 上下文用量锚定浮层（不占文档流，绝不挤压上方对话流） */}
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
+          cold={local}
           catalogState={catalogState}
           anchor={() => modelAnchor() ?? cardAnchor()}
           selection={() => ({
-            model: effectiveConfig()?.model ?? undefined,
-            effort:
-              (effectiveConfig()?.parameters?.reasoningEffort as Effort | "default" | undefined) ??
-              "default",
+            model: pickerModel(),
+            effort: pickerEffort(),
             tier: effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default",
             pending: Boolean(configuring() || submissionPending()),
           })}
@@ -2609,13 +2832,12 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         <ComposerEffortPopoverPanel
           open={() => openOverlay() === "effort"}
+          onColdEffort={() => local() ? changeEffort : undefined}
           catalog={currentCatalog}
           anchor={cardAnchor}
           selection={() => ({
-            model: effectiveConfig()?.model ?? undefined,
-            effort:
-              (effectiveConfig()?.parameters?.reasoningEffort as Effort | "default" | undefined) ??
-              "default",
+            model: pickerModel(),
+            effort: pickerEffort(),
             tier: effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default",
             pending: Boolean(configuring() || submissionPending()),
           })}
@@ -2626,16 +2848,17 @@ export function ChatFeature(props: ChatFeatureProps) {
         <ComposerPermissionPanel
           open={() => openOverlay() === "permission"}
           anchor={cardAnchor}
-          value={() => displayedPermission(effectiveConfig())}
+          value={pickerPermission}
           menu={() => {
             const cfg = effectiveConfig();
+            if (local()) return cold()!.menu;
             return permissionMenu(
               currentCatalog()?.features,
               cfg,
               Boolean(cfg?.readOnly && !isPlan(cfg)),
             );
           }}
-          capabilitiesPending={() => catalogState().kind === "loading" || catalogState().kind === "idle"}
+          capabilitiesPending={() => local() ? cold()!.capabilitiesPending : catalogState().kind === "loading" || catalogState().kind === "idle"}
           pending={() => Boolean(configuring() || submissionPending())}
           onSelect={handlePermissionSelect}
           onClose={() => openOverlay.set("none")}
@@ -2962,8 +3185,8 @@ export function ChatFeature(props: ChatFeatureProps) {
                     />
 
                     <ComposerPermissionTrigger
-                      value={() => opening ? undefined : displayedPermission(effectiveConfig())}
-                      menu={() =>
+                      value={() => opening && !local() ? undefined : pickerPermission()}
+                      menu={() => local() ? cold()!.menu :
                         permissionMenu(
                           currentCatalog()?.features,
                           effectiveConfig(),
@@ -2971,7 +3194,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         )
                       }
                       open={() => openOverlay() === "permission"}
-                      disabled={() => Boolean(opening || submissionPending())}
+                      disabled={() => Boolean((opening && !local()) || deferredBusy() || submissionPending())}
                       pending={configuring}
                       onToggle={() => {
                         const next = openOverlay() === "permission" ? "none" : "permission";
@@ -3021,18 +3244,13 @@ export function ChatFeature(props: ChatFeatureProps) {
                   >
                     <ComposerModelTrigger
                       catalog={currentCatalog}
-                      selectedModel={() => effectiveConfig()?.model ?? undefined}
-                      selectedEffort={() =>
-                        (effectiveConfig()?.parameters?.reasoningEffort as
-                          | Effort
-                          | "default"
-                          | undefined) ?? "default"
-                      }
+                      selectedModel={pickerModel}
+                      selectedEffort={pickerEffort}
                       selectedTier={() =>
                         effectiveConfig()?.parameters?.serviceTier === "fast" ? "fast" : "default"
                       }
                       open={() => openOverlay() === "model"}
-                      disabled={() => Boolean(opening || cfg?.profile?.readOnly || submissionPending())}
+                      disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}
                       anchorRef={node => { if (node) queueMicrotask(() => { if (!disposed && modelAnchor() !== node) modelAnchor.set(node); }); }}
                       onToggle={() => {
@@ -3043,16 +3261,12 @@ export function ChatFeature(props: ChatFeatureProps) {
                     />
 
                     <ComposerEffortTrigger
+                      cold={local}
                       catalog={currentCatalog}
-                      selectedModel={() => effectiveConfig()?.model ?? undefined}
-                      selectedEffort={() =>
-                        (effectiveConfig()?.parameters?.reasoningEffort as
-                          | Effort
-                          | "default"
-                          | undefined) ?? "default"
-                      }
+                      selectedModel={pickerModel}
+                      selectedEffort={pickerEffort}
                       open={() => openOverlay() === "effort"}
-                      disabled={() => Boolean(opening || cfg?.profile?.readOnly || submissionPending())}
+                      disabled={() => Boolean((opening && !local()) || cfg?.profile?.readOnly || deferredBusy() || submissionPending())}
                       pending={configuring}
                       onToggle={() => {
                         const next = openOverlay() === "effort" ? "none" : "effort";
@@ -3093,7 +3307,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                   const sendDisabled =
                     !props.capabilities.canSend ||
                     composerState().isComposing ||
-                    !snapshot().canSend ||
+                    !available() ||
                     sending() ||
                     picking() ||
                     configuring() ||

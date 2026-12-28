@@ -164,6 +164,7 @@ export function ComposerModelTrigger(props: {
 
 /** 独立推理强度触发器（位于模型按钮右侧，严格服从当前模型 `efforts` 能力位）。 */
 export function ComposerEffortTrigger(props: {
+  cold?: () => boolean;
   catalog: () => Catalog | null;
   selectedModel: () => Model | undefined;
   selectedEffort: () => Effort | "default" | undefined;
@@ -186,7 +187,7 @@ export function ComposerEffortTrigger(props: {
         const effort = props.selectedEffort() ?? "default";
         const hasEfforts = Boolean(opt?.available);
         const isPending = Boolean(props.pending?.());
-        const isDisabled = Boolean(props.disabled?.()) || !hasEfforts;
+        const isDisabled = Boolean(props.disabled?.()) || (!hasEfforts && !props.cold?.());
         const label = effort !== "default" ? effortLabel(effort) : tr("Default");
         return (
           <Button
@@ -208,7 +209,9 @@ export function ComposerEffortTrigger(props: {
   );
 }
 
+const fallbackEfforts: Effort[] = ["low", "medium", "high"];
 export function ComposerEffortPopoverPanel(props: {
+  onColdEffort?: () => ((effort: Effort | "default") => void) | undefined;
   open: () => boolean;
   catalog: () => Catalog | null;
   selection: () => ComposerModelPopoverSelection;
@@ -219,7 +222,7 @@ export function ComposerEffortPopoverPanel(props: {
   effect(() => {
     if (!props.open()) return;
     const row = findActiveModelOption(props.catalog(), props.selection().model);
-    if (!row?.available) props.onClose();
+    if (!row?.available && !props.onColdEffort?.()) props.onClose();
   });
   return (
     <View style={props.anchor ? { position: "absolute" } : {}}>
@@ -227,9 +230,8 @@ export function ComposerEffortPopoverPanel(props: {
         if (!props.open()) return null;
         const sel = props.selection();
         const activeOption = findActiveModelOption(props.catalog(), sel.model);
-        if (!activeOption || !activeOption.available) {
-          return null;
-        }
+        const edit = props.onColdEffort?.();
+        if (!activeOption?.available && !edit) return null;
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
         const currentEffort = sel.effort ?? "default";
@@ -237,7 +239,7 @@ export function ComposerEffortPopoverPanel(props: {
         const isPending = Boolean(sel.pending);
         const items: Array<{ value: Effort | "default"; label: string }> = [
           { value: "default", label: tr("Default") },
-          ...activeOption.efforts.map((eff) => ({ value: eff, label: effortLabel(eff) })),
+          ...(activeOption?.efforts ?? fallbackEfforts).map((eff) => ({ value: eff, label: effortLabel(eff) })),
         ];
 
         const panel = (
@@ -291,9 +293,11 @@ export function ComposerEffortPopoverPanel(props: {
                     accessibilityState={{ selected }}
                     disabled={isPending}
                     onPress={() => {
-                      const tierArg =
-                        currentTier === "fast" && activeOption.fast ? "fast" : undefined;
-                      props.onSelect(activeOption, item.value, tierArg);
+                      if (edit) edit(item.value);
+                      else if (activeOption) {
+                        const tierArg = currentTier === "fast" && activeOption.fast ? "fast" : undefined;
+                        props.onSelect(activeOption, item.value, tierArg);
+                      }
                       props.onClose();
                     }}
                     style={{
@@ -350,6 +354,7 @@ export type ComposerModelPopoverSelection = {
 };
 
 export function ComposerModelPopoverPanel(props: {
+  cold?: () => boolean;
   open: () => boolean;
   catalogState: () => CatalogLoadState;
   selection: () => ComposerModelPopoverSelection;
@@ -518,7 +523,8 @@ export function ComposerModelPopoverPanel(props: {
                                           : undefined;
                                       const nextTier =
                                         currentTier === "fast" && opt.fast ? "fast" : undefined;
-                                      props.onSelect(opt, nextEffort, nextTier);
+                                      if (props.cold?.()) props.onSelect(opt);
+                                      else props.onSelect(opt, nextEffort, nextTier);
                                     }}
                                     style={{
                                       width: "100%", height: 32,
@@ -622,7 +628,7 @@ export function ComposerModelPopoverPanel(props: {
                     </View>
                   ) : null}
 
-                  {activeOption.fast ? (
+                  {activeOption.fast && !props.cold?.() ? (
                     <View
                       style={{
                         flexDirection: "row",

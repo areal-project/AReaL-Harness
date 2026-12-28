@@ -53,10 +53,57 @@ export function applyThreadDraftMutation(
   const prevPastedBlocks = Array.isArray(base?.pastedBlocks) ? [...base.pastedBlocks] : [];
   const nextRevision = prevRevision + 1;
 
-  const pending = base?.files?.length ? { files: base.files } : {};
+  const metadata = {
+    ...(base?.deferred && { deferred: base.deferred }),
+    ...(base?.recalled && { recalled: base.recalled }),
+  };
+  const pending = { ...metadata, ...(base?.files?.length && { files: base.files }) };
   switch (mutation.kind) {
+    case "defer":
+      if (base?.deferred || prevRevision !== mutation.pending.draftRevision || base?.files?.length)
+        throw Error("Draft changed");
+      return { ...metadata, text: "", revision: nextRevision, deferred: mutation.pending };
+    case "progress":
+      if (!base || base.deferred?.commandId !== mutation.pending.commandId)
+        throw Error("Command changed");
+      return { ...base, deferred: mutation.pending };
+    case "settle": {
+      if (!base || base.deferred?.commandId !== mutation.commandId) throw Error("Command changed");
+      const { deferred, ...current } = base;
+      if (mutation.accepted) return current;
+      // 后续编辑有自己的修订。先保留原消息供用户取回，不能直接替换新稿。
+      if (
+        current.text ||
+        current.files?.length ||
+        current.attachments?.length ||
+        current.pastedBlocks?.length
+      )
+        return {
+          ...current,
+          recalled: current.recalled
+            ? {
+                text: [current.recalled.text, deferred.message.text].filter(Boolean).join("\n"),
+                attachments: [
+                  ...(current.recalled.attachments ?? []),
+                  ...(deferred.message.attachments ?? []),
+                ],
+              }
+            : deferred.message,
+        };
+      return { ...current, ...deferred.message, revision: nextRevision };
+    }
+    case "recall": {
+      if (!base?.recalled) throw Error("Message unavailable");
+      const { recalled, ...current } = base;
+      return {
+        ...current,
+        text: [recalled.text, current.text].filter(Boolean).join("\n"),
+        attachments: [...(recalled.attachments ?? []), ...prevAttachments],
+        revision: nextRevision,
+      };
+    }
     case "handoff":
-      return { ...mutation.draft, revision: nextRevision };
+      return { ...metadata, ...mutation.draft, revision: nextRevision };
     case "finish_upload": {
       if (!base) throw Error("Missing upload draft");
       const merged = finishUpload(base, mutation.file, mutation.attachment);
@@ -106,6 +153,7 @@ export function applyThreadDraftMutation(
           }
         );
       return {
+        ...metadata,
         text: "",
         revision: nextRevision,
         attachments: [],

@@ -83,3 +83,16 @@ for (const theme of ["light", "dark"] as const) {
     await app.screenshot(`${OUT}/composer-draft-worktree-${theme}.png`);
   });
 }
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test("offscreen cold composer keeps preparation and cancellation in place (" + colorScheme + ")", async () => {
+    const app = await open("../DeferredComposerProbe.tsx", { width: 840, height: 720, colorScheme });
+    await app.type("id:composer.input", "Review changes");
+    await app.press("id:composer.send");
+    await app.waitFor("id:composer.deferredCancel");
+    expect(app.enabled("id:composer.send")).toBe(false);
+    await app.screenshot(`${OUT}/composer-preparation-${colorScheme}.png`);
+    await app.press("id:composer.deferredCancel");
+    await app.waitUntil(() => app.value("id:composer.input") === "Review changes");
+  });
+}

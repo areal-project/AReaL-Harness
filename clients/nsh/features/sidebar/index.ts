@@ -16,6 +16,9 @@ export type Summary = {
   conversation?: { kind: string };
 };
 export type ShellProjectRow = {
+  logicalProjectId?: string;
+  kind?: string;
+  executionReady?: boolean;
   projectId: string;
   name?: string;
   workspace?: string;

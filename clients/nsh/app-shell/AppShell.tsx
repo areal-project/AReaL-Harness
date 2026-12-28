@@ -347,11 +347,15 @@ export function createThreadPersistenceStore(
         revision?: unknown;
         attachments?: unknown;
         pastedBlocks?: unknown;
+        deferred?: Draft["deferred"];
+        recalled?: Draft["recalled"];
       };
       if (typeof parsed.text === "string" && typeof parsed.revision === "number") {
         const entry: Draft = {
           text: parsed.text,
           revision: parsed.revision,
+          ...(parsed.deferred && { deferred: parsed.deferred }),
+          ...(parsed.recalled && { recalled: parsed.recalled }),
           ...(Array.isArray(parsed.attachments) ? { attachments: parsed.attachments } : {}),
           ...(Array.isArray(parsed.pastedBlocks) ? { pastedBlocks: parsed.pastedBlocks } : {}),
         };
@@ -414,13 +418,26 @@ export function createThreadPersistenceStore(
       // 无论组件是否已卸载，所有正文/附件/引用变更都串联在按线程持久链上，合并完再落盘。
       const next = prev.then(async (current) => {
         const updated = applyThreadDraftMutation(current, mutation);
+        // 发送前必须先持久化原命令号，失败时保持原稿和串行链可用。
+        if (
+          mutation.kind === "defer" ||
+          mutation.kind === "settle" ||
+          mutation.kind === "progress" ||
+          mutation.kind === "recall"
+        ) {
+          await storage.setItem(key, serializeDraft(updated));
+        } else {
+          await storage
+            .setItem(key, serializeDraft(updated))
+            .catch(() => notify(() => tr("Draft kept in memory. Storage unavailable.")));
+        }
         memoryDrafts.set(key, updated);
-        await storage
-          .setItem(key, serializeDraft(updated))
-          .catch(() => notify(() => tr("Draft kept in memory. Storage unavailable.")));
         return updated;
       });
-      draftChains.set(key, next);
+      draftChains.set(
+        key,
+        next.catch(() => prev),
+      );
       return track(next);
     },
   };
@@ -3317,6 +3334,12 @@ export function AppShell(props: AppShellProps) {
           return (
             <Chat
               adapter={chatAdapter(target)}
+              coldProject={host.deferred?.() ? {
+                logicalProjectId: activeGroup()?.project.logicalProjectId,
+                kind: activeGroup()?.project.kind,
+                executionReady: activeGroup()?.project.executionReady,
+                summary: activeGroup()?.rows.find(row => row.summary.id === target.threadId)?.summary,
+              } : undefined}
               host={host}
               projectAlias={activeGroup()?.project.alias}
               workbenchSourceId={chatSource()}
