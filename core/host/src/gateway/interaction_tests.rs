@@ -9,6 +9,9 @@ mod creation_recovery_tests;
 #[path = "artifact_tests.rs"]
 mod artifact_tests;
 
+#[path = "deferred_tests.rs"]
+mod deferred_tests;
+
 #[path = "queue_tests.rs"]
 mod queue_tests;
 
