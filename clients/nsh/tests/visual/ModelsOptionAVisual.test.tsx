@@ -13,7 +13,7 @@ for (const colorScheme of ["light", "dark"] as const) for (const width of [800, 
       const box = app.layout(id(part))!;
       expect(box.x >= detail.x && box.x + box.width <= detail.x + detail.width + 1).toBe(true);
     };
-    for (const part of ["editor.authMode", "editor.revealKey", "saveApplyProvider", "modelDelete.gpt-5.4"]) inside(part);
+    for (const part of ["editor.authMode", "editor.revealKey", "saveProvider", "modelDelete.gpt-5.4"]) inside(part);
     const path = `.nsh/visual/providers-${width}-${colorScheme}`;
     await app.screenshot(path + "-editor.png");
     await app.scroll(id("workbench"), rail.y - 80);

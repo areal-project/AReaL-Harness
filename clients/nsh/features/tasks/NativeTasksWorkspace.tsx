@@ -1050,24 +1050,18 @@ export function NativeTasksWorkspace(props: NativeTasksWorkspaceProps) {
               color: palette().text,
             }}
           >
-            {copy().title}
+            {scheduled ? (locale() === "zh-CN" ? "定时任务" : "Scheduled tasks") : copy().title}
           </Text>
-          {() => <Badge variant="secondary">{String(allCatalogTasks().length)}</Badge>}
+          {() => allCatalogTasks().length > 0 ? <Badge variant="secondary">{String(allCatalogTasks().length)}</Badge> : null}
         </View>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
-          <Button
-            testID="tasks.refresh"
-            variant="ghost"
-            size="sm"
-            iconOnly
-            disabled={loading()}
-            accessibilityLabel={copy().refresh}
-            tooltip={<Tooltip>{copy().refresh}</Tooltip>}
-            onPress={() => void loadTasks()}
-          >
-            <Icon icon={RefreshCw} size={14} class={iconClassFor(colorScheme(), "muted")} />
-          </Button>
+          {() => allCatalogTasks().length > 0 ? (
+            <Button testID="tasks.refresh" variant="ghost" size="sm" iconOnly disabled={loading()}
+              accessibilityLabel={copy().refresh} tooltip={<Tooltip>{copy().refresh}</Tooltip>} onPress={() => void loadTasks()}>
+              <Icon icon={RefreshCw} size={14} class={iconClassFor(colorScheme(), "muted")} />
+            </Button>
+          ) : null}
           {() =>
             pendingCreate()?.noticeDismissed ? (
               <Button
@@ -1405,127 +1399,40 @@ export function NativeTasksWorkspace(props: NativeTasksWorkspaceProps) {
                                 />
                               </EmptyMedia>
                               <EmptyTitle>{copy().emptyTitle}</EmptyTitle>
-                              <EmptyDescription>{scheduled ? copy().scheduleEmpty : copy().emptyDescription}</EmptyDescription>
+                              <EmptyDescription>{scheduled ? (locale() === "zh-CN" ? "让 AReaL 按计划持续处理常规任务。" : "Let AReaL handle ongoing tasks on a schedule.") : copy().emptyDescription}</EmptyDescription>
                             </EmptyHeader>
-                            <EmptyContent>
-                              <View style={{ flexDirection: "row", gap: tokens.spacing.sm }}>
-                                <Button
-                                  testID="tasks.empty.new"
-                                  variant="default"
-                                  size="sm"
-                                  icon="plus"
-                                  disabled={!writeCaps().canCreate || Boolean(pendingCreate())}
-                                  onPress={() => {
-                                    editingTask.set(null);
-                                    editorInitialObjective.set(undefined);
-                                    editorOpen.set(true);
-                                  }}
-                                >
-                                  {copy().newTask}
-                                </Button>
-                                {!scheduled ? (<Button
-                                  testID="tasks.empty.draft"
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={!writeCaps().canCreate}
-                                  onPress={() => {
-                                    draftInitialPrompt.set(undefined);
-                                    draftOpen.set(true);
-                                  }}
-                                >
-                                  <Icon
-                                    icon={Sparkles}
-                                    size={13}
-                                    class={iconClassFor(colorScheme(), "default")}
-                                  />
+                            {!scheduled ? (
+                              <EmptyContent>
+                                <Button testID="tasks.empty.draft" variant="outline" size="sm" disabled={!writeCaps().canCreate}
+                                  onPress={() => { draftInitialPrompt.set(undefined); draftOpen.set(true); }}>
+                                  <Icon icon={Sparkles} size={13} class={iconClassFor(colorScheme(), "default")} />
                                   {copy().draftWithAi}
-                                </Button>) : null}
-                              </View>
-                            </EmptyContent>
+                                </Button>
+                              </EmptyContent>
+                            ) : null}
                           </Empty>
                         </View>
 
-                        {/* 空态 6 个内置自动化模板卡片 */}
-                        <View testID="tasks.templates" style={{ gap: tokens.spacing.sm }}>
-                          <Text
-                            style={{
-                              fontSize: tokens.typography.meta,
-                              fontWeight: "600",
-                              color: palette().text,
-                            }}
-                          >
-                            {copy().templatesHeading}
-                          </Text>
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              flexWrap: "wrap",
-                              gap: tokens.spacing.sm,
-                            }}
-                          >
-                            {localizedTaskTemplates(locale()).map((tpl, idx) => {
-                              const TplIcon = TEMPLATE_ICONS[idx % TEMPLATE_ICONS.length];
-                              return (
-                                <View style={{ width: 274 }}>
-                                  <Card
-                                    style={{
-                                      backgroundColor: palette().surface,
-                                      borderColor: palette().border,
-                                      borderWidth: 1,
-                                      borderRadius: tokens.radius.md,
-                                    }}
-                                  >
-                                    <CardContent style={{ padding: tokens.spacing.md, gap: tokens.spacing.xs }}>
-                                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                        <Icon
-                                          icon={TplIcon}
-                                          size={15}
-                                          class={iconClassFor(colorScheme(), "default")}
-                                        />
-                                        <Text
-                                          style={{
-                                            fontSize: tokens.typography.meta,
-                                            fontWeight: "600",
-                                            color: palette().text,
-                                          }}
-                                        >
-                                          {tpl.title}
-                                        </Text>
-                                      </View>
-                                      <Text
-                                        style={{
-                                          fontSize: tokens.typography.micro,
-                                          color: palette().muted,
-                                          lineHeight: 16,
-                                          minHeight: 34,
-                                          numberOfLines: 2,
-                                        }}
-                                      >
-                                        {tpl.objective}
-                                      </Text>
-                                      <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingTop: 2 }}>
-                                        <Button
-                                          testID={`tasks.template.${idx}`}
-                                          variant="outline"
-                                          size="xs"
-                                          disabled={!writeCaps().canCreate}
-                                          onPress={() =>
-                                            previewTemplate.set({
-                                              title: tpl.title,
-                                              objective: tpl.objective,
-                                              index: idx,
-                                            })
-                                          }
-                                        >
-                                          {copy().newTask}
-                                        </Button>
-                                      </View>
-                                    </CardContent>
-                                  </Card>
+                        {/* 空态 6 个内置自动化模板卡片（整卡可点，去重 Per-card New task 按钮） */}
+                        <View testID="tasks.templates" style={{ width: "100%", maxWidth: 660, alignSelf: "center", flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.md, justifyContent: "center" }}>
+                          {localizedTaskTemplates(locale()).map((tpl, idx) => {
+                            const TplIcon = TEMPLATE_ICONS[idx % TEMPLATE_ICONS.length];
+                            return (
+                              <Button testID={`tasks.template.${idx}`} variant="ghost" disabled={!writeCaps().canCreate}
+                                accessibilityLabel={`${tpl.title} ${tpl.objective}`}
+                                onPress={() => previewTemplate.set({ title: tpl.title, objective: tpl.objective, index: idx })}
+                                style={{ width: 320, height: "auto", padding: tokens.spacing.md, justifyContent: "flex-start", alignItems: "flex-start",
+                                  backgroundColor: palette().surface, borderColor: palette().border, borderWidth: tokens.border.hairline, borderRadius: tokens.radius.md }}>
+                                <View style={{ flex: 1, flexDirection: "row", alignItems: "flex-start", gap: tokens.spacing.sm }}>
+                                  <View style={{ paddingTop: 2 }}><Icon icon={TplIcon} size={15} class={iconClassFor(colorScheme(), "muted")} /></View>
+                                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                                    <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette().text }}>{tpl.title}</Text>
+                                    <Text style={{ fontSize: tokens.typography.micro, color: palette().muted, lineHeight: 16, numberOfLines: 2 }}>{tpl.objective}</Text>
+                                  </View>
                                 </View>
-                              );
-                            })}
-                          </View>
+                              </Button>
+                            );
+                          })}
                         </View>
                       </View>
                     );

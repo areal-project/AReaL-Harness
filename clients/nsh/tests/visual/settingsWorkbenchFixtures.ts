@@ -483,11 +483,16 @@ export function createSettingsWorkbenchFixture(
       id: "filesystem@local-mcp",
       name: "filesystem",
       server: {
-        command: "npx",
-        args: ["-y", "@modelcontextprotocol/server-filesystem", "/workspace/areal"],
+        command: "/usr/local/bin/npx",
+        args: ["--token", "argv-private-marker"],
         startup_timeout_ms: 8000,
         tool_timeout_sec: 45,
       },
+    },
+    {
+      id: "private-url@local-mcp",
+      name: "private-url",
+      server: { url: "https://user:url-private-marker@example.org/private?secret=private-marker" },
     },
     {
       id: "docs-search@local-mcp",
@@ -1075,10 +1080,11 @@ export function createSettingsWorkbenchFixture(
         if (op === "authorizeStorage") {
           credentialErrors = {};
         } else if (op === "default" || op === "defaultAndApply") {
+          if (params.expectedRevision !== makeProviderStatus().revision) throw Error("TARGET_CHANGED");
           providerRevNum += 1;
           defaultModel = (params.model as { providerId: string; modelId: string } | null) ?? null;
         } else if (op === "save" || op === "saveAndApply") {
-          providerRevNum += 1;
+          if (params.expectedRevision !== makeProviderStatus().revision) throw Error("TARGET_CHANGED");
           const draft = params.provider as Record<string, unknown>;
           const id = String(draft.id ?? String(draft.name ?? "custom").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
           const next = {
@@ -1099,6 +1105,14 @@ export function createSettingsWorkbenchFixture(
             },
           };
           const idx = providers.findIndex((p) => p.id === id);
+          // 对齐 Host 的新供应商发现条件和 core/config 的默认模型引用校验。
+          const models = draft.models as Array<{ id: string; enabled?: boolean }>;
+          if (next.enabled && idx < 0 && !models.length && (op === "saveAndApply" || params.discoverModels))
+            throw Error("Unexpected discovery on empty provider");
+          if (defaultModel && defaultModel.providerId !== "areal_openai" && defaultModel.providerId === id &&
+              (!next.enabled || !models.some(m => m.enabled !== false && m.id === defaultModel?.modelId)))
+            throw Error("INVALID_PARAMS");
+          providerRevNum += 1;
           if (idx >= 0) providers[idx] = next;
           else providers = [...providers, next];
         } else if (op === "remove" || op === "removeAndApply") {
