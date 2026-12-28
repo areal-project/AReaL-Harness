@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
-import { surfacePalette } from "../ui-kit/desktopTokens";
+import { contrastRatio, surfacePalette } from "../ui-kit/desktopTokens";
+import { settingsIndicators } from "../components/settings-kit/SettingsControls";
 
 test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", {
@@ -822,6 +823,10 @@ test("Save & Apply reports a deferred project even if the aggregate says applied
 });
 
 for (const theme of ["light", "dark"] as const) {
+  test(`Active settings switch contrast in ${theme}`, () => {
+    const { thumb, track } = settingsIndicators(theme);
+    expect(contrastRatio(thumb, track)).toBeGreaterThanOrEqual(4.5);
+  });
   test(`Appearance uses the selected fill on each independent group in ${theme}`, async () => {
     const app = await open("./visual/ProdNativeSettingsModelsApp.tsx", { platform: "macos", width: 1080, height: 900, colorScheme: theme });
     await app.waitFor("id:settings.nav.appearance");
@@ -829,13 +834,18 @@ for (const theme of ["light", "dark"] as const) {
     const id = (key: string) => "id:settings.appearance." + key;
     await app.waitFor(id("theme.system"));
     const fill = (key: string) => app.viewStyle(id(key))?.backgroundColor?.slice(0, 7).toLowerCase();
-    const active = surfacePalette(theme).accent.toLowerCase();
-    await app.waitUntil(() => fill("theme.system") === active);
-    for (const key of ["theme.dark", "diffMarkers.signs", "variant.dark"]) {
+    const active = theme === "dark" ? "#3a3a40" : "#eef0f4";
+    expect(app.accessibility(id("theme.system"))?.checked).toBe("true");
+    expect(contrastRatio(app.viewStyle(id("theme.system"))!.borderColors![0], surfacePalette(theme).bg)).toBeGreaterThanOrEqual(4.5);
+    expect(app.texts()).toContain("Reading sample. Morning light filters through the leaves.");
+    await app.press(id("theme.dark"));
+    await app.waitUntil(() => app.accessibility(id("theme.dark"))?.checked === "true");
+    await app.press(id("customizeColors.toggle"));
+    for (const key of ["diffMarkers.signs", "variant.dark"]) {
       await app.press(id(key));
       await app.waitUntil(() => fill(key) === active);
     }
-    for (const key of ["theme.system", "diffMarkers.color", "variant.light"])
+    for (const key of ["diffMarkers.color", "variant.light"])
       expect(fill(key) === active).toBe(false);
   });
 }

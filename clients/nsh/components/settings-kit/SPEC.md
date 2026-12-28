@@ -48,6 +48,19 @@
 - **Atomic Controls**: `nsh-longbridge` `Card`, `CardContent`
 - **Semantic Tokens**: `surfacePalette(scheme).surface / border / text / muted`, `tokens.spacing / radius / typography`
 
+## SettingsSwitch
+
+基于 `nsh-longbridge` 的受控开关。选中时使用 `indicatorTokens.json` 的轨道与滑块配色。
+
+| Prop | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `checked` | boolean | 否 | 选中状态 |
+| `disabled` | boolean | 否 | 禁用交互 |
+| `size` | SwitchProps["size"] | 否 | 尺寸 |
+| `accessibilityLabel` | string | 否 | 朗读名称 |
+| `testID` | string | 否 | 测试标识 |
+| `onChange` | SwitchProps["onChange"] | 否 | 通知新的选中状态 |
+
 ## SettingsRow
 
 左侧标题与次级说明、右侧控件槽、可选下方展开详情槽与一致的细分隔线。

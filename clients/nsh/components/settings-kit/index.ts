@@ -1,5 +1,6 @@
 export { InlinePathField, type InlinePathFieldProps } from "./InlinePathField";
 export { RunStatusBadge, type RunStatusBadgeProps } from "./RunStatusBadge";
+export { SettingsSwitch, segmentedItemStyle, settingsIndicators } from "./SettingsControls";
 export { SettingsGroup, type SettingsGroupProps } from "./SettingsGroup";
 export { SettingsKitGallery, type SettingsKitGalleryProps } from "./SettingsKitGallery";
 export { SettingsNotice, type SettingsNoticeProps } from "./SettingsNotice";

@@ -53,13 +53,13 @@ test("settings header, scroll viewport, and sidebar search strictly clear the ma
   await app.waitFor("id:settings.shell.header");
   await app.waitFor("id:settings.shell.body.titlebar");
   await app.waitFor("id:settings.shell.nav.titlebar");
-  await app.waitFor("id:settings.nav.search");
+  await app.waitFor("id:settings.shell.nav.title");
   await app.waitFor("id:settings.shell.body.scroll");
 
   const navBar = app.layout("id:settings.shell.nav.titlebar")!;
   const bodyBar = app.layout("id:settings.shell.body.titlebar")!;
   const header = app.layout("id:settings.shell.header")!;
-  const search = app.layout("id:settings.nav.search")!;
+  const search = app.layout("id:settings.shell.nav.title")!;
   const scroll = app.layout("id:settings.shell.body.scroll")!;
 
   expect(navBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
@@ -382,7 +382,7 @@ test("production NativeSettingsWindow enforces hidden titleBar safe-area props a
     const navBar = app.layout("id:settings.shell.nav.titlebar")!;
     const bodyBar = app.layout("id:settings.shell.body.titlebar")!;
     const header = app.layout("id:settings.shell.header")!;
-    const search = app.layout("id:settings.nav.search")!;
+    const search = app.layout("id:settings.shell.nav.title")!;
     const scroll = app.layout("id:settings.shell.body.scroll")!;
     expect(navBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);
     expect(bodyBar.height).toBeGreaterThanOrEqual(SETTINGS_TITLEBAR_SAFE_HEIGHT);

@@ -1,5 +1,4 @@
 import { expect, open, test } from "nsh/test";
-import { surfacePalette } from "../../ui-kit/desktopTokens";
 
 const OUT = ".nsh/visual/item204-s3-capture";
 
@@ -98,7 +97,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.press("id:settings.nav.appearance");
     await app.waitFor("id:settings.appearance.theme.dark");
     await app.press("id:settings.appearance.theme." + theme);
-    await app.waitUntil(() => app.viewStyle("id:settings.appearance.theme." + theme)?.backgroundColor?.slice(0, 7).toLowerCase() === surfacePalette(theme).accent);
+    await app.waitUntil(() => app.accessibility("id:settings.appearance.theme." + theme)?.checked === "true");
     await app.screenshot(`${OUT}/settings-appearance-${theme}.png`);
   });
 }

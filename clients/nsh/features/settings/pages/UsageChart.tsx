@@ -1,9 +1,12 @@
+import { Icon } from "nsh-icon";
+import { Activity, Clock3, Flame, Sparkles, Zap } from "nsh-icon-lucide";
 import { Text, View, colorScheme, computed, signal } from "nsh";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
 import { Button, ToggleGroup, ToggleGroupItem } from "nsh-longbridge";
 import type { WorkbenchAnalyticsSummary } from "../../../../gui/packages/client/generated/host-protocol";
-import { SettingsGroup } from "../../../components/settings-kit";
+import { SettingsGroup, segmentedItemStyle } from "../../../components/settings-kit";
 import { tr } from "../../../shared/i18n";
+import { iconClassFor } from "../../../ui-kit/design";
 import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import { formatDurationMs } from "./slice5aSupport";
@@ -14,12 +17,15 @@ const palette = () => surfacePalette(colorScheme());
 const { spacing, typography } = tokens;
 const count = (n?: number) => n?.toLocaleString("en-US") ?? "—";
 
-function Stat(props: { id: string; title: string; value: string; detail?: string }) {
+function Stat(props: { id: string; icon: string; title: string; value: string; detail?: string }) {
   return (
     <View testID={"settings.usage." + props.id} style={{ flex: 1, minWidth: 124, gap: spacing.xs,
       padding: spacing.md, borderRadius: tokens.radius.sm, backgroundColor: palette().bg,
       borderColor: palette().borderStrong, borderWidth: tokens.border.hairline }}>
-      <Text style={{ fontSize: typography.meta, color: palette().muted }}>{props.title}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Icon icon={props.icon} size={14} class={iconClassFor(colorScheme(), "muted")} />
+        <Text style={{ fontSize: typography.meta, color: palette().muted }}>{props.title}</Text>
+      </View>
       <Text style={{ fontSize: typography.title, fontWeight: "600", color: palette().text }}>{props.value}</Text>
       <If when={!!props.detail}>
         <Text style={{ fontSize: typography.micro, color: palette().muted }}>{props.detail}</Text>
@@ -31,27 +37,20 @@ function Stat(props: { id: string; title: string; value: string; detail?: string
 export function UsageStats(props: UsageProps) {
   const summary = props.summary;
   const copy = () => props.ctx.copy().usage;
-  const today = () => summary()?.days[summary()!.today];
-  const tokenDetail = () => {
-    const s = summary();
-    if (!s?.today) return "";
-    const tokens = today()?.tokens ?? 0;
-    if (!s.yesterday) return copy().today + " · " + count(tokens);
-    const delta = tokens - (s.days[s.yesterday]?.tokens ?? 0);
-    const separator = props.ctx.locale() === "zh-CN" ? "" : " ";
-    return (delta > 0 ? "+" : "") + count(delta) + separator + copy().vsYesterday;
-  };
+  const zh = () => props.ctx.locale() === "zh-CN";
+  const dayTokens = (day?: string) => count(summary() && day ? summary()!.days[day]?.tokens ?? 0 : undefined);
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingVertical: spacing.md }}>
-      <Stat id="tokens" title={copy().totalTokens} value={count(summary()?.tokens)}
-        detail={tokenDetail()} />
-      <Stat id="activeTime" title={copy().activeTime}
-        value={summary() ? formatDurationMs(summary()!.activeMs, props.ctx.locale()) : "—"}
-        detail={summary() ? copy().activeDays + " · " + count(summary()?.activeDays) : ""} />
-      <Stat id="streak" title={tr("Turns")} value={count(summary()?.reportedTurns)}
-        detail={summary() ? copy().streak + " · " + summary()!.streak + " / " + summary()!.longestStreak : ""} />
-      <Stat id="skillCalls" title={copy().skillCalls} value={count(summary()?.skillCalls)}
-        detail={summary()?.today ? copy().today + " · " + count(today()?.skillCalls ?? 0) : ""} />
+    <View style={{ gap: spacing.sm }}>
+      <View style={{ flexDirection: "row", gap: spacing.sm }}>
+        <Stat id="activeTime" icon={Clock3} title={zh() ? "累计使用" : "Total time"} value={summary() ? formatDurationMs(summary()!.activeMs, props.ctx.locale()) : "—"} detail={summary() ? (zh() ? `${count(summary()?.activeDays)} 个活跃日` : `${count(summary()?.activeDays)} active days`) : ""} />
+        <Stat id="streak" icon={Flame} title={zh() ? "连续使用" : "Current streak"} value={summary() ? (zh() ? `${summary()!.streak} 天` : `${summary()!.streak}d`) : "—"} detail={summary() ? (zh() ? `最长 ${summary()!.longestStreak} 天` : `Longest: ${summary()!.longestStreak}d`) : ""} />
+        <Stat id="tokens" icon={Zap} title={copy().totalTokens} value={count(summary()?.tokens)} detail={summary() ? (zh() ? `${count(summary()?.reportedTurns)} 轮` : `${count(summary()?.reportedTurns)} turns`) : ""} />
+      </View>
+      <View style={{ flexDirection: "row", gap: spacing.sm }}>
+        <Stat id="todayTokens" icon={Activity} title={zh() ? "今日 Token" : "Today's tokens"} value={dayTokens(summary()?.today)} detail={summary()?.today ?? ""} />
+        <Stat id="yesterdayTokens" icon={Activity} title={zh() ? "昨日 Token" : "Yesterday's tokens"} value={dayTokens(summary()?.yesterday)} detail={summary()?.yesterday ?? ""} />
+        <Stat id="skillCalls" icon={Sparkles} title={copy().skillCalls} value={count(summary()?.skillCalls)} detail={summary() ? (zh() ? `${summary()!.skills.length} 个技能` : `${summary()!.skills.length} skills`) : ""} />
+      </View>
     </View>
   );
 }
@@ -82,17 +81,17 @@ export function UsageChart(props: UsageProps) {
   };
   const readout = () => {
     const day = usageReadoutDay(series(), hovered(), index());
-    if (!day) return copy().noDayActivity;
+    if (!day) return props.summary() ? copy().noDayActivity : "—";
     const time = formatDurationMs(Math.round(day.activeMinutes * 60000), props.ctx.locale());
-    return [tr("{0} · {1} tokens", day.date, count(day.tokens)), time, tr("{0} skills", count(day.skillCalls))].join(" · ");
+    return `${day.date} — ${count(day.tokens)} tokens, ${time}, ${count(day.skillCalls)} skills`;
   };
   const title = () => ({ tokens: "Tokens", activeMinutes: copy().activeTime, skillCalls: tr("Skills") })[metric()];
-  const activeStyle = (selected: boolean) => selected ? { backgroundColor: palette().userBubble } : {};
+  const activeStyle = (selected: boolean) => segmentedItemStyle(selected).style;
   const label = () => ({ color: palette().muted, fontSize: typography.micro });
 
   return (
     <SettingsGroup title={copy().calendarGroup} testID="settings.usage.calendar">
-      <View style={{ gap: spacing.md, paddingVertical: spacing.md }}>
+      <View style={{ gap: spacing.md, padding: spacing.md, borderWidth: hairlineTokens(colorScheme()).width, borderColor: hairlineTokens(colorScheme()).resting, borderRadius: tokens.radius.md, borderCurve: "continuous" }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: spacing.sm }}>
           <ToggleGroup size="xs" variant="outline" role="radiogroup" value={[metric()]} onChange={e => {
             const key = e.value[0];

@@ -16,12 +16,11 @@ import {
   Smartphone,
   Sun,
   Terminal,
-  X,
 } from "nsh-icon-lucide";
 import { keymap, Scroll, Text, View, cleanup, colorScheme, computed, signal } from "nsh";
 import { TitleBar } from "nsh/base";
 import { Window, windowState } from "nsh/desktop";
-import { Button, Input, Separator } from "nsh-longbridge";
+import { Button } from "nsh-longbridge";
 import {
   SettingsNotice,
   type SettingsLocale,
@@ -37,7 +36,7 @@ import {
   navSelectedFill,
   sidebarSurfaceTint,
 } from "../../ui-kit/design";
-import { layerStack, useLayerEntry } from "../../ui-kit/layerStack";
+import { layerStack } from "../../ui-kit/layerStack";
 import { materialPalette } from "../../ui-kit/material";
 import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { ShellHostAdapter } from "../chat/types";
@@ -92,6 +91,7 @@ export const NATIVE_SETTINGS_WINDOW_MIN_SIZE = { width: 780, height: 560 } as co
 
 const NAV_RAIL_WIDTH = SETTINGS_NAV_WIDTH;
 const READING_MAX_WIDTH = SETTINGS_CONTENT_MAX_WIDTH;
+const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile", "labs"]);
 
 /** 15 个设置页侧栏语义图标（严格 1:1 对齐 Electron ANCHORS 基准，两两互不重复）。 */
 export const SETTINGS_PAGE_ICONS: Readonly<
@@ -145,7 +145,6 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
     }, { when: "always" });
   }
   const activePage = signal<SettingsPageId>(props.initialPage ?? "general");
-  const navFilter = signal("");
   const locale = uiLocale;
   if (props.locale) locale.set(props.locale);
   const localAppearance = signal<ScopedAppearancePreference>(props.appearance);
@@ -173,14 +172,6 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
   const palette = () => surfacePalette(colorScheme());
   const navPalette = () => materialPalette(colorScheme(), windowState()?.focused ?? true);
   const hairline = () => hairlineTokens(colorScheme());
-
-  // 接入全局无头 layerStack：存在导航搜索词时按 Escape 先清空过滤词。
-  useLayerEntry({
-    id: "settings.nav.searchFilter",
-    kind: "popover",
-    open: () => navFilter().trim().length > 0,
-    onDismiss: () => navFilter.set(""),
-  });
 
   const effectiveLibrary = () => ({
     ...props.snapshot.librarySettings,
@@ -269,21 +260,6 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
     props.onLocaleChange?.(next);
   };
 
-  const filteredGroups = () => {
-    const q = navFilter().trim().toLowerCase();
-    return SETTINGS_NAV_GROUPS.map((group) => ({
-      ...group,
-      pages: group.pages.filter((pageId) => {
-        if (!q) return true;
-        return (
-          copy().nav[pageId].toLowerCase().includes(q) ||
-          copy().subtitles[pageId].toLowerCase().includes(q) ||
-          pageId.toLowerCase().includes(q)
-        );
-      }),
-    })).filter((g) => g.pages.length > 0);
-  };
-
   return (
     <View
       testID="native.settings.shell"
@@ -324,44 +300,19 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
             gap: tokens.spacing.sm,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Input
-                testID="settings.nav.search"
-                role="search"
-                size="xs"
-                value={navFilter()}
-                placeholder={copy().searchPlaceholder}
-                accessibilityLabel={copy().searchPlaceholder}
-                onChange={(e) => navFilter.set(e.value)}
-              />
-            </View>
-            {() =>
-              navFilter().trim().length > 0 ? (
-                <Button
-                  testID="settings.nav.search.clear"
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  accessibilityLabel={tr("Clear search")}
-                  onPress={() => navFilter.set("")}
-                >
-                  <Icon icon={X} size={12} class={iconClassFor(colorScheme(), "muted")} />
-                </Button>
-              ) : null
-            }
-          </View>
+          <Text testID="settings.shell.nav.title" role="header" style={{ fontSize: tokens.typography.title, fontWeight: "600", color: navPalette().text, paddingLeft: tokens.spacing.sm, paddingBottom: tokens.spacing.xs }}>
+            {locale() === "zh-CN" ? "设置" : "Settings"}
+          </Text>
           <Scroll style={{ flex: 1 }} fadingEdgeLength={EDGE_FADE}>
             <View style={{ gap: tokens.spacing.md }}>
               {() =>
-                filteredGroups().map((group, gIdx) => (
+                SETTINGS_NAV_GROUPS.map((group) => (
                   <View testID={`settings.nav.group.${group.id}`} style={{ gap: 2 }}>
-                    {gIdx > 0 ? <Separator style={{ marginBottom: tokens.spacing.xs }} /> : null}
                     <Text
                       style={{
                         fontSize: tokens.typography.micro,
-                        fontWeight: "600",
-                        color: navPalette().mutedInk,
+                        fontWeight: "400",
+                        color: navPalette().muted,
                         paddingLeft: tokens.spacing.sm,
                         paddingBottom: 2,
                       }}
@@ -409,7 +360,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                               style={{
                                 flex: 1,
                                 fontSize: tokens.typography.body - 1,
-                                fontWeight: selected ? "600" : "400",
+                                fontWeight: selected ? "500" : "400",
                                 color: selected ? navPalette().text : navPalette().mutedInk,
                                 numberOfLines: 1,
                                 textOverflow: "ellipsis",
@@ -472,6 +423,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                 >
                   {copy().nav[activePage()]}
                 </Text>
+                {() => SUBTITLE_PAGES.has(activePage()) ? (
                 <Text
                   style={{
                     fontSize: tokens.typography.meta + 1,
@@ -481,6 +433,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                 >
                   {copy().subtitles[activePage()]}
                 </Text>
+                ) : null}
               </View>
 
               <View style={{ gap: tokens.spacing.lg }}>
