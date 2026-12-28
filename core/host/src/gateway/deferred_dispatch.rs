@@ -1,5 +1,8 @@
 use super::*;
-use crate::server::{ActivationOutcome, schedule_connection::RpcFailure};
+use crate::server::{
+    ActivationOutcome,
+    schedule_connection::{PreDispatchError, RpcFailure},
+};
 use areal_protocol::{
     desktop::TurnSubmit,
     submissions::{ExpectedSubmission, reconcile},
@@ -173,47 +176,53 @@ impl Host {
             return;
         };
         self.changed();
-        if matches!(row.phase, Phase::Preparing)
-            && let Err(error) = self.dispatch_deferred(&row).await
-        {
-            // 派发之后只有令牌持有者能结算；取消抢先写入时不覆盖其结果。
-            let Ok(current) = self.journal.deferred(key, Action::Read).await else {
-                return;
-            };
-            if current.receipt_sequence == row.receipt_sequence {
-                let cause = self.revalidate_deferred(&current).err().unwrap_or(error);
-                let reason = cause.to_string();
-                let retry = (cause.is::<crate::journal::PendingTarget>()
-                    || matches!(reason.as_str(), "RECONNECTING" | "RESYNC_REQUIRED"))
-                    && gateway_owner::now_ms() < current.expires_at_ms;
-                let action = if retry {
-                    Action::Release(row.receipt_sequence)
-                } else {
-                    let code = if gateway_owner::now_ms() >= current.expires_at_ms {
-                        "EXPIRED"
-                    } else {
-                        error_code(&reason)
+        if matches!(row.phase, Phase::Preparing) {
+            let result = match self.dispatch_deferred(&row).await {
+                Ok(result) => result,
+                Err(error) => {
+                    // 派发之后只有令牌持有者能结算；取消抢先写入时不覆盖其结果。
+                    let Ok(current) = self.journal.deferred(key, Action::Read).await else {
+                        return;
                     };
-                    Action::Finish(
-                        Completion::BeforeDispatch(row.receipt_sequence),
-                        Phase::rejected(code),
-                    )
-                };
-                if self.journal.deferred(key, action).await.is_err() {
-                    return;
+                    if current.receipt_sequence != row.receipt_sequence {
+                        return;
+                    }
+                    let cause = self.revalidate_deferred(&current).err().unwrap_or(error);
+                    let reason = cause.to_string();
+                    let expired = gateway_owner::now_ms() >= current.expires_at_ms;
+                    let action = if !expired
+                        && (cause.is::<crate::journal::PendingTarget>()
+                            || matches!(reason.as_str(), "RECONNECTING" | "RESYNC_REQUIRED"))
+                    {
+                        Action::Release(row.receipt_sequence)
+                    } else {
+                        let code = if expired {
+                            "EXPIRED"
+                        } else {
+                            error_code(&reason)
+                        };
+                        Action::Finish(
+                            Completion::BeforeDispatch(row.receipt_sequence),
+                            Phase::rejected(code),
+                        )
+                    };
+                    let Ok(result) = self.journal.deferred(key, action).await else {
+                        return;
+                    };
+                    self.changed();
+                    result
                 }
-                self.changed();
-                if retry && self.stop.borrow().is_none() {
-                    // 全局连接变化与本线程的准入阻塞无关，退避期间仍持有工作槽。
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                }
+            };
+            if matches!(result.phase, Phase::Stored) && self.stop.borrow().is_none() {
+                // 全局连接变化与本线程的准入阻塞无关，退避期间仍持有工作槽。
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
         if self.stop.borrow().is_none() && !self.stop_admission.exiting.get() {
             self.advance_deferred(key);
         }
     }
-    async fn dispatch_deferred(self: &Rc<Self>, row: &Row) -> Result<()> {
+    async fn dispatch_deferred(self: &Rc<Self>, row: &Row) -> Result<Row> {
         let key = &row.key;
         let id = &key.execution_project_id;
         self.revalidate_deferred(row)?;
@@ -380,29 +389,43 @@ impl Host {
         if let Some(hook) = self.gateway.before_deferred_rpc.take() {
             hook(self);
         }
-        let phase = if let Err(error) = self.revalidate_deferred(row) {
-            Phase::rejected(&error.to_string())
+        let action = if let Err(error) = self.revalidate_deferred(row) {
+            Action::Finish(
+                Completion::Dispatched(token),
+                Phase::rejected(&error.to_string()),
+            )
         } else if !self.scope_current(id, &scope) {
-            Phase::rejected("RESYNC_REQUIRED")
+            Action::ReleaseUnsent(token)
         } else {
-            response_phase(if let Some(prepared) = &mut execution {
+            let response = if let Some(prepared) = &mut execution {
                 prepared.dispatch().await
             } else {
                 self.deferred_rpc(id, &scope, SUBMIT, params).await
-            })
+            };
+            if let Err(error) = &response
+                && let Some(before) = error.downcast_ref::<PreDispatchError>()
+            {
+                if before.retry || !self.scope_current(id, &scope) {
+                    Action::ReleaseUnsent(token)
+                } else {
+                    Action::Finish(
+                        Completion::Dispatched(token),
+                        Phase::rejected(error_code(&error.to_string())),
+                    )
+                }
+            } else {
+                Action::Finish(Completion::Dispatched(token), response_phase(response))
+            }
         };
-        self.finish_deferred(key, token, phase).await
+        self.finish_deferred(key, action).await
     }
-    async fn finish_deferred(self: &Rc<Self>, key: &Key, token: Uuid, phase: Phase) -> Result<()> {
-        let row = self
-            .journal
-            .deferred(key, Action::Finish(Completion::Dispatched(token), phase))
-            .await?;
+    async fn finish_deferred(self: &Rc<Self>, key: &Key, action: Action) -> Result<Row> {
+        let row = self.journal.deferred(key, action).await?;
         self.changed();
         if row.cancel_requested && matches!(row.phase, Phase::Accepted { .. }) {
             self.forward_deferred_cancel(&row);
         }
-        Ok(())
+        Ok(row)
     }
     async fn deferred_store(&self, row: &Row) -> Result<Scope> {
         let id = &row.key.execution_project_id;
@@ -456,7 +479,10 @@ impl Host {
             && let Some(phase) = accepted(&receipt["result"])
             && self.scope_current(id, &scope)
             && self
-                .finish_deferred(key, fence.ownership_token, phase)
+                .finish_deferred(
+                    key,
+                    Action::Finish(Completion::Dispatched(fence.ownership_token), phase),
+                )
                 .await
                 .is_ok()
         {

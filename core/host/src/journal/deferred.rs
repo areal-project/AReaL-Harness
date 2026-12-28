@@ -82,6 +82,7 @@ pub(crate) enum Action {
     Cancel,
     Claim(u64),
     Release(u64),
+    ReleaseUnsent(uuid::Uuid),
     Dispatch(u64, Box<Fence>),
     Finish(Completion, Phase),
 }
@@ -385,6 +386,21 @@ impl Row {
                 if seq == self.receipt_sequence && matches!(self.phase, Preparing) =>
             {
                 self.phase = Stored
+            }
+            // 只有原派发者能证明请求没有进入发送队列。崩溃恢复后的 Unknown 不得回退。
+            Action::ReleaseUnsent(token)
+                if matches!(self.phase, Dispatching)
+                    && self
+                        .fence
+                        .as_ref()
+                        .is_some_and(|f| f.ownership_token == token) =>
+            {
+                self.fence = None;
+                self.phase = if self.cancel_requested {
+                    Cancelled
+                } else {
+                    Stored
+                };
             }
             Action::Claim(seq) if seq == self.receipt_sequence && matches!(self.phase, Stored) => {
                 // 入队与写者领取之间也可能跨过截止时间，过期队首必须原子结算并释放后续消息。

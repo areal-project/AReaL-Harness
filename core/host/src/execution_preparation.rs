@@ -260,8 +260,7 @@ impl PreparedCore {
         }
     }
 
-    pub(super) async fn dispatch(&mut self, source: &str, params: &Value) -> Result<Value> {
-        let pending = self.pending.take();
+    fn validate_dispatch(&self, source: &str, params: &Value) -> Result<Rc<Host>> {
         let host = self.host.upgrade().context("CAPABILITY_UNAVAILABLE")?;
         host.admission()?;
         ensure!(
@@ -273,7 +272,7 @@ impl PreparedCore {
             connections.shared_identity(&host, &self.project)? == self.scope,
             "RESYNC_REQUIRED"
         );
-        let result = if let Some((lease, identity)) = &self.browser {
+        if let Some((lease, identity)) = &self.browser {
             host.browsers()
                 .check_provider(&self.project, &self.provider)?;
             ensure!(
@@ -285,6 +284,18 @@ impl PreparedCore {
                     && connections.workbench_identity(&host, &self.project, lease)? == *identity,
                 "CAPABILITY_UNAVAILABLE"
             );
+            connections.workbench_validate(&host, &self.project, lease, &self.method, params)?;
+        }
+        Ok(host)
+    }
+
+    pub(super) async fn dispatch(&mut self, source: &str, params: &Value) -> Result<Value> {
+        let pending = self.pending.take();
+        let host = self
+            .validate_dispatch(source, params)
+            .map_err(|e| super::schedule_connection::PreDispatchError::wrap(e, false))?;
+        let connections = &host.schedules.connections;
+        let result = if let Some((lease, _)) = &self.browser {
             core_result(
                 connections
                     .workbench_request(&host, &self.project, lease, &self.method, params.clone())

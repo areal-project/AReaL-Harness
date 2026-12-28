@@ -15,6 +15,24 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
+// 只标记发送队列接收请求之前的失败。入队后的断线和超时仍须查询原请求。
+#[derive(Debug)]
+pub(super) struct PreDispatchError {
+    message: String,
+    pub retry: bool,
+}
+impl std::fmt::Display for PreDispatchError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.write_str(&self.message)
+    }
+}
+impl PreDispatchError {
+    pub(super) fn wrap(error: anyhow::Error, retry: bool) -> anyhow::Error {
+        let message = error.to_string();
+        error.context(Self { message, retry })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RpcFailure(pub Value);
 impl std::fmt::Display for RpcFailure {
@@ -1173,7 +1191,7 @@ impl CoreSession {
     ) -> Result<CoreReply> {
         ensure!(
             !self.closed.get() && self.pending.borrow().len() < MAX_PENDING,
-            unavailable()
+            PreDispatchError::wrap(unavailable(), true)
         );
         let sequence = self.sequence.get() + 1;
         self.sequence.set(sequence);
@@ -1197,7 +1215,7 @@ impl CoreSession {
         };
         self.outgoing
             .try_send(json!({"id":id,"method":method,"params":params}))
-            .map_err(|_| unavailable())?;
+            .map_err(|_| PreDispatchError::wrap(unavailable(), true))?;
         let result = tokio::time::timeout(Duration::from_secs(62), async {
             receiver.await.map_err(|_| unavailable())?
         })
