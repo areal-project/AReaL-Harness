@@ -100,7 +100,7 @@ export function Notices(props?: { topOffset?: number; windowId?: NoticeWindow })
     if (!current) return null;
     const text = noticeText(current);
     return (
-      <Overlay style={{ top: props?.topOffset ?? 52, right: tokens.spacing.lg }}>
+      <Overlay style={{ top: props?.topOffset ?? (id === "main" ? 116 : 52), right: tokens.spacing.lg }}>
         <ToastStack placement="topRight" style={{ width: 356 }} onCancel={dismiss}>
           <Toast testID={prefix + ".notice"} accessibilityLabel={text} transitionStatus="present"
             onDismissRequest={dismiss} style={{ ...floatingMaterialStyle(colorScheme()),
