@@ -427,6 +427,19 @@ function ModelEditorDialog(props: {
   );
 }
 
+function providerCopy(locale: SharedSettingsPageContext["locale"]) {
+  const zh = locale() === "zh-CN";
+  return {
+    alibaba: zh ? "阿里云百炼（国际）" : "Alibaba Cloud Model Studio (International)",
+    custom: zh ? "连接兼容 OpenAI 的服务或本地代理" : "Connect an OpenAI-compatible service or local proxy",
+    vault: zh ? "凭据存储" : "Credential storage",
+    setup: zh ? "需配置" : "Needs setup",
+    saved: zh ? "已存密钥" : "Key saved",
+    configured: zh ? "已配置" : "Configured",
+    replace: zh ? "替换密钥…" : "Replace key…",
+  };
+}
+
 function templateIcon(tpl: WorkbenchProviderDefinition) {
   if (tpl.id === "custom-compatible") return Plus;
   if (tpl.id === "chatgpt-siwc") return Boxes;
@@ -438,27 +451,26 @@ function templateIcon(tpl: WorkbenchProviderDefinition) {
   }
 }
 
-function ProviderTemplatePickerDialog(props: {
+function ProviderTemplatePicker(props: {
   copy: SharedSettingsPageContext["copy"];
-  open: () => boolean;
+  locale: SharedSettingsPageContext["locale"];
   templates: () => WorkbenchProviderDefinition[];
   onPick: (tpl: WorkbenchProviderDefinition) => void;
   onClose: () => void;
 }) {
   const query = signal("");
-  const close = () => {
-    query.set("");
-    props.onClose();
-  };
-
   return (
-    <View>
+    <View testID="settings.models.templatePicker" style={{ gap: tokens.spacing.sm }}>
       {() => {
-        if (!props.open()) return null;
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
         const copy = props.copy().models;
-        const list = props.templates().map(t => t.id === "custom-compatible" ? { ...t, name: copy.customName } : t);
+        const labels = providerCopy(props.locale);
+        const list = props.templates().map(t => {
+          if (t.id === "custom-compatible") return { ...t, name: copy.customName };
+          if (t.id === "alibaba-intl") return { ...t, name: labels.alibaba };
+          return t;
+        });
         const sections = [
           { title: copy.customGroup, items: list.filter(t => t.id === "custom-compatible") },
           { title: tr("Subscription"), items: list.filter(t => t.id === "chatgpt-siwc") },
@@ -468,29 +480,24 @@ function ProviderTemplatePickerDialog(props: {
           [tpl.name, tpl.id, tpl.baseUrl].some(value => value.toLowerCase().includes(query().trim().toLowerCase()));
 
         return (
-          <Dialog
-            open={true}
-            onOpenChange={(ev) => {
-              if (!ev.open) close();
-            }}
-          >
-            <DialogContent testID="settings.models.templatePicker">
-              <DialogHeader>
-                <DialogTitle>{tr("Add Provider")}</DialogTitle>
-                <DialogDescription>
-                  {tr("Choose a built-in provider template or configure a custom compatible endpoint.")}
-                </DialogDescription>
-              </DialogHeader>
-
+          <View style={{ gap: tokens.spacing.sm }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Text role="header" style={{ fontSize: tokens.typography.subtitle, fontWeight: "600", color: palette.text }}>
+                  {tr("Add Provider")}
+                </Text>
+                <Button variant="ghost" size="sm" testID="settings.models.templatePicker.cancel" onPress={props.onClose}>
+                  {tr("Cancel")}
+                </Button>
+              </View>
               <Input
                 testID="settings.models.templatePicker.search"
+                accessibilityLabel={tr("Search templates…")}
                 size="sm"
                 placeholder={tr("Search templates…")}
                 value={query()}
                 onChange={(e) => query.set(e.value)}
               />
 
-              <ScrollArea style={{ maxHeight: 320 }}>
                 <View style={{ gap: tokens.spacing.xs }}>
                   {() => !list.some(matches) ? (
                     <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
@@ -505,10 +512,7 @@ function ProviderTemplatePickerDialog(props: {
                         size="md"
                         testID={`settings.models.template.${tpl.id}`}
                         accessibilityLabel={tpl.name}
-                        onPress={() => {
-                          query.set("");
-                          props.onPick(tpl);
-                        }}
+                        onPress={() => props.onPick(tpl)}
                         style={{
                           width: "100%",
                           justifyContent: "space-between",
@@ -524,6 +528,7 @@ function ProviderTemplatePickerDialog(props: {
                               fontSize: tokens.typography.meta,
                               fontWeight: "600",
                               color: palette.text,
+                              numberOfLines: 1, textOverflow: "ellipsis",
                             }}
                           >
                             {tpl.name}
@@ -538,7 +543,9 @@ function ProviderTemplatePickerDialog(props: {
                           >
                             {tpl.id === "chatgpt-siwc"
                               ? tr("Sign in with ChatGPT account subscription")
-                              : `${protocolLabel(tpl.protocol)} · ${tpl.baseUrl || tr("Custom URL")}`}
+                              : tpl.id === "custom-compatible"
+                                ? labels.custom
+                                : `${protocolLabel(tpl.protocol)} · ${tpl.baseUrl || tr("Custom URL")}`}
                           </Text>
                         </View>
                         {tpl.kind === "api" && tpl.models.length > 0 ? (
@@ -549,15 +556,7 @@ function ProviderTemplatePickerDialog(props: {
                     ] : [])
                   )}
                 </View>
-              </ScrollArea>
-
-              <DialogFooter>
-                <Button variant="ghost" size="sm" onPress={close}>
-                  {tr("Close")}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          </View>
         );
       }}
     </View>
@@ -1058,15 +1057,13 @@ export function ModelsPage(props: {
   const revealingKey = signal(false);
 
   const templatePickerOpen = signal(false);
+  const compact = signal(false);
+  type SavedSelection = { kind: "provider"; id: string } | { kind: "chatgpt" };
+  type SwitchTarget = SavedSelection | { kind: "template"; tpl: WorkbenchProviderDefinition } | { kind: "empty" };
+  let previous: SavedSelection | null = null;
   const modelEditorTarget = signal<{ model: EditableModel; previousId?: string } | null>(null);
-  const pendingSwitchTarget = signal<
-    { kind: "provider"; id: string } | { kind: "chatgpt" } | { kind: "template"; tpl: WorkbenchProviderDefinition } | null
-  >(null);
-  let stagedSwitchTarget:
-    | { kind: "provider"; id: string }
-    | { kind: "chatgpt" }
-    | { kind: "template"; tpl: WorkbenchProviderDefinition }
-    | null = null;
+  const pendingSwitchTarget = signal<SwitchTarget | null>(null);
+  let stagedSwitchTarget: SwitchTarget | null = null;
   const confirmResetStorageOpen = signal(false);
   const confirmDeleteMode = signal<"remove" | "removeAndApply" | null>(null);
   let stagedDeleteMode: "remove" | "removeAndApply" | null = null;
@@ -1481,12 +1478,7 @@ export function ModelsPage(props: {
     }
   };
 
-  const requestSwitch = (
-    next:
-      | { kind: "provider"; id: string }
-      | { kind: "chatgpt" }
-      | { kind: "template"; tpl: WorkbenchProviderDefinition },
-  ) => {
+  const requestSwitch = (next: SwitchTarget) => {
     if (editor?.dirty) {
       hidePreview();
       stagedSwitchTarget = next;
@@ -1496,25 +1488,22 @@ export function ModelsPage(props: {
     applySwitch(next);
   };
 
-  const applySwitch = (
-    next:
-      | { kind: "provider"; id: string }
-      | { kind: "chatgpt" }
-      | { kind: "template"; tpl: WorkbenchProviderDefinition },
-  ) => {
+  const applySwitch = (next: SwitchTarget) => {
     const st = currentStatus();
+    templatePickerOpen.set(false);
     clearTransientSecret();
     errorText.set("");
     savedNotice.set("");
     invalidateDiscovery();
-    if (next.kind === "chatgpt") {
+    if (next.kind === "chatgpt" || next.kind === "empty") {
       editor = null;
-      activeSelection.set({ kind: "chatgpt" });
+      activeSelection.set(next.kind === "empty" ? null : next);
       bumpEditor();
       return;
     }
     if (next.kind === "template") {
-      templatePickerOpen.set(false);
+      const selection = activeSelection();
+      if (selection?.kind !== "new") previous = selection;
       if (next.tpl.id === "chatgpt-siwc") {
         editor = null;
         activeSelection.set({ kind: "chatgpt" });
@@ -1582,13 +1571,6 @@ export function ModelsPage(props: {
         return (
           <View style={{ gap: tokens.spacing.sm }}>
             {msg ? <SettingsNotice tone={msg.tone} message={msg.text} compact /> : null}
-            {st?.pendingApply ? (
-              <View style={{ alignItems: "flex-start" }}>
-                <Badge variant="secondary" testID="settings.models.pendingApply">
-                  {props.ctx.copy().models.pendingApply}
-                </Badge>
-              </View>
-            ) : null}
             {providerUnknowns().length > 0 ? (
               <PendingUnknownBannerList
                 entries={providerUnknowns()}
@@ -1640,7 +1622,7 @@ export function ModelsPage(props: {
               <SettingsNotice
                 testID="settings.models.credentialDiagnostics"
                 tone="warning"
-                title={tr("Credential Storage Diagnostic")}
+                title={compact() ? providerCopy(props.ctx.locale).vault : tr("Credential Storage Diagnostic")}
                 message={groups.diagnostics.map((d) => `${statusText(d.id)}: ${statusText(d.message)}`).join(" ")}
                 action={
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -1808,6 +1790,7 @@ export function ModelsPage(props: {
       {/* 双栏 Provider / Model CRUD 工作台 */}
       <View
         testID="settings.models.workbench"
+        onLayout={e => compact.set(e.bounds.size.width < 640)}
         style={{
           flexDirection: "row",
           alignItems: "flex-start",
@@ -1818,7 +1801,7 @@ export function ModelsPage(props: {
         <Card
           testID="settings.models.leftRail"
           style={{
-            width: 224,
+            width: compact() ? 156 : 196,
             flexShrink: 0,
             backgroundColor: elevationLadder(colorScheme()).L2,
             borderColor: hairlineTokens(colorScheme()).resting,
@@ -1829,31 +1812,37 @@ export function ModelsPage(props: {
           }}
         >
           <CardContent style={{ padding: tokens.spacing.sm, gap: tokens.spacing.sm }}>
+            {currentStatus()?.pendingApply ? (
+              <Badge variant="warning" testID="settings.models.pendingApply">{props.ctx.copy().models.pendingApply}</Badge>
+            ) : null}
+            {(currentStatus()?.data.length ?? 0) >= 4 || providerQuery() ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Icon icon={Search} size={13} class={iconClassFor(colorScheme(), "muted")} />
               <View style={{ flex: 1 }}>
                 <Input
                   testID="settings.models.search"
                   size="sm"
-                  placeholder={tr("Filter providers…")}
+                  accessibilityLabel={tr("Filter providers…")}
+                  placeholder={compact() ? tr("Search") : tr("Filter providers…")}
                   value={providerQuery()}
                   onChange={(e) => providerQuery.set(e.value)}
                 />
               </View>
             </View>
+            ) : null}
 
             <Button
-              variant="outline"
+              variant="default"
               size="sm"
               testID="settings.models.addProvider"
-              disabled={!canFullCrud() || isControllerLocked() || !currentStatus()}
+              disabled={!canFullCrud() || isControllerLocked() || saving() || templatePickerOpen() || !currentStatus()}
               onPress={() => {
                 hidePreview();
                 templatePickerOpen.set(true);
               }}
               style={{ width: "100%" }}
             >
-              <Icon icon={Plus} size={13} class={iconClassFor(colorScheme(), "default")} />
+              <Icon icon={Plus} size={13} class={iconClassFor(colorScheme(), "inverted")} />
               {tr("Add Provider")}
             </Button>
 
@@ -1865,7 +1854,35 @@ export function ModelsPage(props: {
               const palette = surfacePalette(scheme);
               const st = currentStatus();
               const groups = st ? providerGroups(st, providerQuery()) : null;
-              const sel = activeSelection();
+              const sel = templatePickerOpen() ? null : activeSelection();
+              const labels = providerCopy(props.ctx.locale);
+              const row = (p: WorkbenchProviderConfig) => {
+                const active = sel?.kind === "provider" && sel.id === p.id;
+                const main = st?.defaultModel?.providerId === p.id;
+                const state = st?.credentialStates?.[p.id];
+                const needsSetup = st?.credentialErrors?.[p.id] || (p.connection?.authentication !== "none" &&
+                  state !== "available" && state !== "checking");
+                const status = needsSetup ? labels.setup
+                  : state === "checking" ? tr("Checking…")
+                  : state === "available" && st?.credentialSources?.[p.id] === "stored" ? labels.saved
+                  : labels.configured;
+                return (
+                  <Button variant={active ? "secondary" : "ghost"} size="sm" selected={active}
+                    testID={`settings.models.provider.${p.id}`}
+                    accessibilityLabel={[p.name || p.id, status, main && tr("Default")].filter(Boolean).join(", ")}
+                    onPress={() => requestSwitch({ kind: "provider", id: p.id })}
+                    style={{ width: "100%", height: 48, backgroundColor: active ? palette.userBubble : undefined }}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={{ fontSize: tokens.typography.meta, fontWeight: active ? "600" : "500",
+                        color: palette.text, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.name || p.id}</Text>
+                      <Text style={{ fontSize: tokens.typography.micro, color: needsSetup ? palette.warningText : palette.muted }}>
+                        {main ? tr("Default") + " · " : ""}{status}
+                      </Text>
+                    </View>
+                    {active ? <Icon icon={Check} size={13} class={iconClassFor(scheme)} /> : null}
+                  </Button>
+                );
+              };
 
               return (
                 <View style={{ gap: tokens.spacing.sm }}>
@@ -1900,36 +1917,7 @@ export function ModelsPage(props: {
                             {tr("None")}
                           </Text>
                         ) : (
-                          groups.enabled.map((p) => {
-                            const isSelected = sel?.kind === "provider" && sel.id === p.id;
-                            return (
-                              <Button
-                                variant={isSelected ? "secondary" : "ghost"}
-                                size="sm"
-                                testID={`settings.models.provider.${p.id}`}
-                                onPress={() => requestSwitch({ kind: "provider", id: p.id })}
-                                style={{
-                                  width: "100%",
-                                  justifyContent: "space-between",
-                                  backgroundColor: isSelected ? navSelectedFill(scheme) : "transparent",
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    flex: 1,
-                                    fontSize: tokens.typography.meta,
-                                    fontWeight: isSelected ? "600" : "400",
-                                    color: palette.text,
-                                    numberOfLines: 1,
-                                    textOverflow: "ellipsis",
-                                  }}
-                                >
-                                  {p.name || p.id}
-                                </Text>
-                                <Badge variant="outline">{String(p.models.length)}</Badge>
-                              </Button>
-                            );
-                          })
+                          groups.enabled.map(row)
                         )}
                       </View>
 
@@ -1945,35 +1933,7 @@ export function ModelsPage(props: {
                           >
                             {tr("Disabled ({0})", groups.disabled.length)}
                           </Text>
-                          {groups.disabled.map((p) => {
-                            const isSelected = sel?.kind === "provider" && sel.id === p.id;
-                            return (
-                              <Button
-                                variant={isSelected ? "secondary" : "ghost"}
-                                size="sm"
-                                testID={`settings.models.provider.${p.id}`}
-                                onPress={() => requestSwitch({ kind: "provider", id: p.id })}
-                                style={{
-                                  width: "100%",
-                                  justifyContent: "space-between",
-                                  backgroundColor: isSelected ? navSelectedFill(scheme) : "transparent",
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    flex: 1,
-                                    fontSize: tokens.typography.meta,
-                                    color: palette.muted,
-                                    numberOfLines: 1,
-                                    textOverflow: "ellipsis",
-                                  }}
-                                >
-                                  {p.name || p.id}
-                                </Text>
-                                <Badge variant="secondary">{tr("Off")}</Badge>
-                              </Button>
-                            );
-                          })}
+                          {groups.disabled.map(row)}
                         </View>
                       ) : null}
                     </View>
@@ -1982,6 +1942,7 @@ export function ModelsPage(props: {
                   <Separator />
 
                   <Button
+                    selected={sel?.kind === "chatgpt"}
                     variant={sel?.kind === "chatgpt" ? "secondary" : "ghost"}
                     size="sm"
                     testID="settings.models.chatgptEntry"
@@ -2015,7 +1976,16 @@ export function ModelsPage(props: {
         {/* 右栏：Provider 详情编辑 或 ChatGPT 订阅面板 */}
         <View testID="settings.models.detailPane" style={{ flex: 1, minWidth: 0, gap: tokens.spacing.md }}>
           {() =>
-            activeSelection()?.kind === "chatgpt" ? (
+            templatePickerOpen() ? (
+              <ProviderTemplatePicker copy={props.ctx.copy} locale={props.ctx.locale}
+                templates={() => {
+                  const st = currentStatus();
+                  return st ? providerGroups(st).templates : [];
+                }}
+                onPick={tpl => requestSwitch({ kind: "template", tpl })}
+                onClose={() => templatePickerOpen.set(false)}
+              />
+            ) : activeSelection()?.kind === "chatgpt" ? (
               <ChatGPTSubscriptionPanel
                 title={subscriptionName()}
                 ctx={props.ctx}
@@ -2071,7 +2041,7 @@ export function ModelsPage(props: {
                     sel?.kind === "provider"
                       ? st?.data.find((p) => p.id === sel.id)
                       : undefined;
-                  const storedKey = existingProvider && st?.credentialStates?.[existingProvider.id] === "available" &&
+                  const storedKey = existingProvider && !st?.credentialErrors?.[existingProvider.id] && st?.credentialStates?.[existingProvider.id] === "available" &&
                     (st.credentialSources?.[existingProvider.id] ?? existingProvider.connection?.credentialSource) === "stored";
 
                   return (
@@ -2096,16 +2066,24 @@ export function ModelsPage(props: {
                               gap: tokens.spacing.xs,
                             }}
                           >
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.xs }}>
                               <Text
                                 style={{
-                                  fontSize: tokens.typography.title - 1,
+                                  fontSize: tokens.typography.subtitle,
+                                  numberOfLines: 1, textOverflow: "ellipsis", maxWidth: "100%",
                                   fontWeight: "600",
                                   color: providerDisabled ? palette.muted : palette.text,
                                 }}
                               >
                                 {ed.draft.name || tr("New Provider")}
                               </Text>
+                              {storedKey ? <Badge variant="secondary" testID="settings.models.storedKey">{copy.storedKey}</Badge> : null}
+                              {sel?.kind === "new" ? (
+                                <Button testID="settings.models.cancelSetup" variant="ghost" size="xs" disabled={saving()}
+                                  onPress={() => requestSwitch(previous ?? { kind: "empty" })}>
+                                  {tr("Cancel")}
+                                </Button>
+                              ) : null}
                               {providerDisabled ? (
                                 <Badge variant="secondary" testID="settings.models.disabledBadge">
                                   {tr("Disabled")}
@@ -2156,8 +2134,8 @@ export function ModelsPage(props: {
                               opacity: providerDisabled ? 0.56 : 1,
                             }}
                           >
-                            <View style={{ flexDirection: "row", gap: tokens.spacing.sm }}>
-                              <View style={{ flex: 1, gap: 4 }}>
+                            <View style={{ flexDirection: compact() ? "column" : "row", gap: tokens.spacing.sm }}>
+                              <View style={{ flex: compact() ? undefined : 1, gap: 4 }}>
                                 <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
                                   {tr("Provider Name")}
                                 </Text>
@@ -2172,7 +2150,7 @@ export function ModelsPage(props: {
                                   }}
                                 />
                               </View>
-                              <View style={{ width: 170, gap: 4 }}>
+                              <View style={{ width: compact() ? undefined : 170, gap: 4 }}>
                                 <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
                                   {tr("API Format")}
                                 </Text>
@@ -2216,6 +2194,7 @@ export function ModelsPage(props: {
                             <View style={{ gap: 6 }}>
                               <View
                                 style={{
+                                  flexWrap: "wrap", gap: tokens.spacing.xs,
                                   flexDirection: "row",
                                   alignItems: "center",
                                   justifyContent: "space-between",
@@ -2224,7 +2203,6 @@ export function ModelsPage(props: {
                                 <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
                                   {tr("Authentication")}
                                 </Text>
-                                {storedKey ? <Badge variant="secondary" testID="settings.models.storedKey">{copy.storedKey}</Badge> : null}
                                 <ToggleGroup
                                   testID="settings.models.editor.authMode"
                                   variant="outline"
@@ -2258,7 +2236,7 @@ export function ModelsPage(props: {
                                       disabled={fieldsDisabled}
                                       placeholder={
                                         storedKey
-                                          ? tr("Saved in credential store (replace…)")
+                                          ? compact() ? providerCopy(props.ctx.locale).replace : tr("Saved in credential store (replace…)")
                                           : tr("Enter API key…")
                                       }
                                       value={secretInput()}
@@ -2414,6 +2392,7 @@ export function ModelsPage(props: {
                             >
                               <View
                                 style={{
+                                  flexWrap: "wrap", gap: tokens.spacing.xs,
                                   flexDirection: "row",
                                   alignItems: "center",
                                   justifyContent: "space-between",
@@ -2711,18 +2690,6 @@ export function ModelsPage(props: {
           }
         </View>
       </View>
-
-      {/* 模板选择器弹框 */}
-      <ProviderTemplatePickerDialog
-        copy={props.ctx.copy}
-        open={templatePickerOpen}
-        templates={() => {
-          const st = currentStatus();
-          return st ? providerGroups(st).templates : [];
-        }}
-        onPick={(tpl) => requestSwitch({ kind: "template", tpl })}
-        onClose={() => templatePickerOpen.set(false)}
-      />
 
       {/* 模型编辑弹框 */}
       <ModelEditorDialog
