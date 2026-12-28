@@ -1,4 +1,8 @@
 //! Host 公开边界的聚合入口。保留原测试全名，供精确筛选和子进程调用。
+#[path = "host_boundary/history_snapshot"]
+mod history_snapshot {
+    mod tests;
+}
 #[path = "host_boundary/schedule_store"]
 mod schedule_store {
     mod tests;
