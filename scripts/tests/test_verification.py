@@ -1,5 +1,6 @@
 """通过真实 CLI 边界验证构建身份、诊断与固定槽保护。"""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -813,6 +814,116 @@ class VerificationTests(unittest.TestCase):
                     "cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml", recorded
                 )
                 self.assertIn("nsh.sh test tests/Sample.test.ts", recorded)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS-only NSH rustup cargo routing")
+    def test_nsh_scripts_prefer_rustup_cargo_and_isolate_target_dir(self):
+        fake = Path(self.temp.name) / "nsh-rustup-fixture"
+        for sub in (
+            "scripts",
+            "tests",
+            "ext/areal-nsh-native",
+            "custom-bin",
+            "rustup-bin",
+            "cargo-home",
+        ):
+            (fake / sub).mkdir(parents=True)
+        for rel in ("scripts/smoke.sh", "nsh.json"):
+            shutil.copy2(ROOT / "clients/nsh" / rel, fake / rel)
+        (fake / "tests/localHostTransport.test.mjs").write_text(
+            "import test from 'node:test'; test('ok', () => {});\n"
+        )
+        (fake / "tests/Sample.test.ts").write_text("")
+        log = fake / "calls.log"
+        # 模拟前置自定义 Cargo（输出非空 cargo 版本），以及可用的 stock rustup cargo。
+        custom_cargo = fake / "custom-bin/cargo"
+        custom_cargo.write_text(
+            f'#!/bin/sh\nif [ "${{1:-}}" = "--version" ]; then echo "cargo 1.102.0 (custom-wrapper)"; exit 0; fi\n'
+            f'echo "custom-cargo $* TARGET=${{CARGO_TARGET_DIR:-unset}}" >> "{log}"\n'
+        )
+        custom_cargo.chmod(0o755)
+        rustup_cargo = fake / "rustup-bin/cargo"
+        rustup_cargo.write_text(
+            f'#!/bin/sh\nif [ "${{1:-}}" = "--version" ]; then echo "cargo 1.100.0 (stock)"; exit 0; fi\n'
+            f'echo "rustup-cargo $* TARGET=${{CARGO_TARGET_DIR:-unset}}" >> "{log}"\n'
+        )
+        rustup_cargo.chmod(0o755)
+        rustup_bin = fake / "rustup-bin/rustup"
+        rustup_bin.write_text(
+            f'#!/bin/sh\nif [ "${{1:-}}" = "which" ] && [ "${{2:-}}" = "cargo" ]; then echo "{rustup_cargo}"; exit 0; fi\nexit 1\n'
+        )
+        rustup_bin.chmod(0o755)
+        for rel in ("custom-bin/nsh", "scripts/nsh.sh"):
+            p = fake / rel
+            p.write_text(
+                f'#!/bin/sh\necho "{p.name} $* CARGO=$(command -v cargo) TARGET=${{CARGO_TARGET_DIR:-unset}}" >> "{log}"\n'
+            )
+            p.chmod(0o755)
+
+        base_env = {
+            "HOME": str(fake),
+            "CARGO_HOME": str(fake / "cargo-home"),
+            "PATH": (
+                f"{fake / 'custom-bin'}:{fake / 'rustup-bin'}:"
+                f"{Path(sys.executable).parent}:{Path(shutil.which('node')).parent}:/usr/bin:/bin"
+            ),
+        }
+
+        # 1) 未显式指定 CARGO_TARGET_DIR：切换到 rustup-cargo 并自动隔离到 CARGO_HOME/nsh-target。
+        proc = subprocess.run(
+            ["bash", str(fake / "scripts/smoke.sh"), "--skip-visual"],
+            env=base_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        recorded = log.read_text()
+        expected_target = str(fake / "cargo-home/nsh-target")
+        self.assertIn(
+            f"rustup-cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml TARGET={expected_target}",
+            recorded,
+        )
+        self.assertIn(f"CARGO={rustup_cargo} TARGET={expected_target}", recorded)
+        self.assertNotIn("custom-cargo test", recorded)
+
+        # 2) 显式指定 CARGO_TARGET_DIR：保留调用方覆盖，同时仍优先 rustup-cargo。
+        log.unlink()
+        explicit_target = str(fake / "explicit-target")
+        proc = subprocess.run(
+            ["bash", str(fake / "scripts/smoke.sh"), "--skip-visual"],
+            env={**base_env, "CARGO_TARGET_DIR": explicit_target},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        recorded = log.read_text()
+        self.assertIn(
+            f"rustup-cargo test --locked --manifest-path ext/areal-nsh-native/Cargo.toml TARGET={explicit_target}",
+            recorded,
+        )
+        self.assertIn(f"CARGO={rustup_cargo} TARGET={explicit_target}", recorded)
+
+        # 3) 直接调用真实 scripts/nsh.sh 同样优先 rustup-cargo 并按需隔离 CARGO_TARGET_DIR。
+        shutil.copy2(ROOT / "clients/nsh/scripts/nsh.sh", fake / "scripts/nsh.sh")
+        (fake / "patches").mkdir()
+        patch_src = ROOT / "clients/nsh/patches/nsh-platform-macos-0.11.1.patch"
+        patch_dst = fake / "patches/nsh-platform-macos-0.11.1.patch"
+        shutil.copy2(patch_src, patch_dst)
+        patch_digest = hashlib.sha256(patch_dst.read_bytes()).hexdigest()
+        (fake / f".nsh/nsh-platform-macos-0.11.1-{patch_digest}").mkdir(parents=True)
+        for extra_env, want_target in (
+            ({}, expected_target),
+            ({"CARGO_TARGET_DIR": explicit_target}, explicit_target),
+        ):
+            log.unlink(missing_ok=True)
+            proc = subprocess.run(
+                ["bash", str(fake / "scripts/nsh.sh"), "--version"],
+                env={**base_env, **extra_env},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            recorded = log.read_text()
+            self.assertIn(f"nsh --version CARGO={rustup_cargo} TARGET={want_target}", recorded)
 
     def test_record_rejects_nonexecutable_artifact_and_preserves_previous_receipt(self):
         previous = (self.source / verification.RECEIPT).read_bytes()

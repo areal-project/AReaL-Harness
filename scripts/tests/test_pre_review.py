@@ -134,9 +134,118 @@ class PreReviewRoutingTests(unittest.TestCase):
             ],
         )
         clippy = next(step for step in steps if step["id"] == "rust-clippy")
-        self.assertIn("areal-host", clippy["cmd"])
+        self.assertEqual(
+            clippy["cmd"],
+            ["cargo", "clippy", "--locked", "-p", "areal-host", "--tests", "--", "-D", "warnings"],
+        )
         vp_check = next(step for step in steps if step["id"] == "gui-vp-check")
         self.assertIn("renderer/src/Composer.tsx", vp_check["cmd"])
+
+    def test_rust_clippy_deduplicates_only_when_clean_push_plan_schedules_rust_lint(self):
+        rust_path = ["core/host/src/updates.rs"]
+        expected_clippy = [
+            "cargo",
+            "clippy",
+            "--locked",
+            "-p",
+            "areal-host",
+            "--tests",
+            "--",
+            "-D",
+            "warnings",
+        ]
+
+        # 1) 干净分支且 push 计划包含 rust-lint (make lint) 时跳过重复的 per-crate rust-clippy。
+        with (
+            patch.object(pre_review, "collect_changed_files", return_value=rust_path),
+            patch.object(pre_review, "resolve_design_base", return_value="abc"),
+            patch.object(pre_review, "_git_lines", return_value=[]),
+            patch.object(pre_review, "push_plan_schedules_rust_lint", return_value=True) as probe,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
+            probe.assert_called_once_with(pre_review.ROOT, "origin/main")
+            steps = json.loads(output.getvalue())["steps"]
+            ids = [item["id"] for item in steps]
+            self.assertNotIn("rust-clippy", ids)
+            self.assertEqual(
+                steps[-1]["cmd"][1:],
+                ["scripts/check-changed.py", "--base", "origin/main", "--phase", "push"],
+            )
+
+        # 2) 干净分支但 push 计划未调度 rust-lint 时保留 rust-clippy --locked。
+        with (
+            patch.object(pre_review, "collect_changed_files", return_value=rust_path),
+            patch.object(pre_review, "resolve_design_base", return_value="abc"),
+            patch.object(pre_review, "_git_lines", return_value=[]),
+            patch.object(pre_review, "push_plan_schedules_rust_lint", return_value=False),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
+            steps = json.loads(output.getvalue())["steps"]
+            clippy = next(item for item in steps if item["id"] == "rust-clippy")
+            self.assertEqual(clippy["cmd"], expected_clippy)
+
+        # 3) 脏工作区（phase=contracts）不调度 push 计划，保留 rust-clippy --locked。
+        with (
+            patch.object(pre_review, "collect_changed_files", return_value=rust_path),
+            patch.object(pre_review, "resolve_design_base", return_value="abc"),
+            patch.object(pre_review, "_git_lines", return_value=[" M core/host/src/updates.rs"]),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
+            steps = json.loads(output.getvalue())["steps"]
+            clippy = next(item for item in steps if item["id"] == "rust-clippy")
+            self.assertEqual(clippy["cmd"], expected_clippy)
+            self.assertEqual(steps[-1]["id"], "check-changed-contracts")
+
+        # 4) --files 定向验收不运行 check-changed，保留 rust-clippy --locked。
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(pre_review.main(["--plan", "--files", *rust_path]), 0)
+            steps = json.loads(output.getvalue())["steps"]
+            clippy = next(item for item in steps if item["id"] == "rust-clippy")
+            self.assertEqual(clippy["cmd"], expected_clippy)
+            self.assertNotIn("scripts/check-changed.py", output.getvalue())
+
+    def test_push_plan_schedules_rust_lint_inspects_real_check_changed_plan(self):
+        fake_plan = {
+            "paths": ["core/host/src/updates.rs"],
+            "source": {"headRevision": "head", "baseRevision": "base"},
+            "items": [
+                {
+                    "id": "rust-lint",
+                    "command": ["make", "lint"],
+                    "phase": "commit",
+                    "group": "verify",
+                    "dependsOn": [],
+                    "requires": [],
+                    "platforms": ["darwin", "linux"],
+                }
+            ],
+        }
+        check_changed = pre_review._load_check_changed(ROOT)
+        with (
+            patch.object(check_changed.ci_scope, "repository_plan", return_value=fake_plan),
+            patch.object(check_changed, "prepare_push"),
+        ):
+            self.assertTrue(pre_review.push_plan_schedules_rust_lint(ROOT, "origin/main"))
+
+        no_lint_plan = {**fake_plan, "items": []}
+        with (
+            patch.object(check_changed.ci_scope, "repository_plan", return_value=no_lint_plan),
+            patch.object(check_changed, "prepare_push"),
+        ):
+            self.assertFalse(pre_review.push_plan_schedules_rust_lint(ROOT, "origin/main"))
+
+        other_cmd_plan = {
+            **fake_plan,
+            "items": [{**fake_plan["items"][0], "command": ["make", "other"]}],
+        }
+        with (
+            patch.object(check_changed.ci_scope, "repository_plan", return_value=other_cmd_plan),
+            patch.object(check_changed, "prepare_push"),
+        ):
+            self.assertFalse(pre_review.push_plan_schedules_rust_lint(ROOT, "origin/main"))
 
     def test_desktop_freeze_routes_health_baseline_and_checker_changes(self):
         for path in (
