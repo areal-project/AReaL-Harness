@@ -159,7 +159,10 @@ async function openLoopback(t, ticket, expectedGeneration, capabilities) {
     const offers = capabilities.includes("gui-write-v1")
       ? capabilities
       : capabilities.filter((c) => c !== "sideCreateWatchV1");
-    assert.deepEqual(negotiated.negotiatedCapabilities, offers);
+    assert.deepEqual(
+      negotiated.negotiatedCapabilities,
+      offers.filter((c) => c !== "deferredSendV1"),
+    );
   }
   assert.equal(negotiated.generation, expectedGeneration);
   return { rpc, exchange, messages, negotiated, ws };
@@ -241,6 +244,49 @@ async function remoteConnection(t, fixture, relay, projectId, capabilities) {
     },
   };
 }
+
+test("deferred receipts separate Host preparation from Core admission", () => {
+  const stored = schema.$defs.RemoteDeferredReceipt.examples[0];
+  const accepted = { ...stored, preparationPhase: "accepted" };
+  for (const receipt of [stored, { ...accepted, turnId: "t" }, { ...accepted, queueItemId: "q" }]) {
+    conforms(methodRef("remote", "session.sendDeferred", "result"), receipt);
+    conforms(methodRef("remote", "command.read", "result"), receipt);
+    conforms("#/$defs/RemoteNotification", { event: "command.updated", receipt });
+    conforms(methodRef("remote", "session.send", "result"), receipt, false);
+  }
+  for (const bad of [
+    accepted,
+    { ...accepted, turnId: "t", queueItemId: "q" },
+    { ...stored, turnId: "t" },
+    { ...stored, admissionState: "pending" },
+    { ...stored, preparationPhase: "queued" },
+  ]) {
+    conforms(methodRef("remote", "command.read", "result"), bad, false);
+  }
+  const cancelling = { ...stored, preparationPhase: "dispatching", cancelRequested: true };
+  conforms("#/$defs/RemoteCommandReadResult", cancelling);
+  const cancel = methodRef("remote", "command.cancel", "result");
+  const { commandId, receiptSequence } = stored;
+  for (const outcome of ["cancelled", "cancelRequested", "accepted", "rejected", "unknown"]) {
+    conforms(cancel, { commandId, receiptSequence, outcome });
+  }
+  conforms(cancel, { commandId, receiptSequence, outcome: "dispatching" }, false);
+  const input = schema.$defs.RemoteSessionSendDeferredRequest.examples[0].params;
+  const ref = "#/$defs/RemoteSessionSendDeferredParams";
+  conforms(ref, {
+    executionProjectId: "checkout",
+    threadId: "thread",
+    draftRevision: 2,
+    text: "hello",
+    model: { providerId: "provider", modelId: "model" },
+    parameters: { reasoningEffort: "high" },
+    options: { permissionPreset: "ask" },
+  });
+  conforms(ref, { ...input, options: { permissionPreset: "other" } }, false);
+  conforms(ref, { ...input, draftRevision: -1 }, false);
+  conforms(ref, { ...input, attachments: ["areal://blob/ready"] });
+  conforms(ref, { ...input, attachments: ["file:///mutable"] }, false);
+});
 
 test("idle queue steering declares its capability and preserves a typed receipt", () => {
   for (const method of ["project.models", "project.models.page"]) {
@@ -787,17 +833,23 @@ if (!process.env.RC12_TLS_HOME) {
         windowEpoch: 1,
         projectId: receipt.projectId,
       };
-      const { negotiated } = await loopbackConnection(
+      const { negotiated, exchange } = await loopbackConnection(
         t,
         local,
         expectedGeneration,
         origin,
-        ["gui-read-v1", "gui-write-v1"],
+        ["gui-read-v1", "gui-write-v1", "deferredSendV1"],
         binding,
       );
       assert.equal(negotiated.hostId, fixture.client.hostId);
       assert.ok(negotiated.writeMethods.includes("project.activate"));
       assert.ok(negotiated.writeMethods.includes("schedules.list"));
+      for (const method of ["session.sendDeferred", "command.cancel"]) {
+        assert.ok(!negotiated.writeMethods.includes(method));
+        const deferred = schema.$defs[methodRef("remote", method, "request").slice(8)].examples[0];
+        const unavailable = await exchange({ version: 1, ...deferred });
+        assert.equal(unavailable.error?.code, "CAPABILITY_UNAVAILABLE");
+      }
       const settled = await local.request("terminals.settle", {
         expectedGeneration,
         ownerNonce: local.ownerNonce,
@@ -1115,7 +1167,9 @@ if (!process.env.RC12_TLS_HOME) {
       const writer = await remoteConnection(t, fixture, relay, native.alias, [
         "gui-read-v1",
         "gui-write-v1",
+        "deferredSendV1",
       ]);
+      assert.ok(!writer.active.negotiatedCapabilities.includes("deferredSendV1"));
       const models = await writer.rpc({
         method: "project.models",
         context: { projectId: native.projectId },
@@ -1123,6 +1177,32 @@ if (!process.env.RC12_TLS_HOME) {
       });
       assert.ok(models.result.models.length > 0);
       const commandId = randomUUID();
+      const cold = { projectId: native.projectId };
+      const blocked = await writer.rpc({
+        method: "session.sendDeferred",
+        context: cold,
+        params: { ...params, executionProjectId: native.projectId, draftRevision: 1 },
+        commandId,
+      });
+      assert.equal(blocked.error?.code, "CAPABILITY_UNAVAILABLE");
+      assert.equal(blocked.error.commandId, commandId);
+      assert.equal(blocked.error.submissionUnknown, false);
+      const cancel = await writer.rpc({
+        method: "command.cancel",
+        context: cold,
+        params: { executionProjectId: native.projectId, threadId },
+        commandId,
+      });
+      assert.equal(cancel.error?.code, "CAPABILITY_UNAVAILABLE");
+      assert.equal(cancel.error.commandId, commandId);
+      const miss = await writer.rpc({
+        method: "command.read",
+        context: cold,
+        params: { commandId },
+      });
+      assert.equal(miss.result.commandId, commandId);
+      assert.equal(miss.result.admissionState, "notFound");
+      assert.equal(miss.result.preparationPhase, undefined);
       const submitted = await writer.rpc({
         method: "session.send",
         context: {
@@ -1147,6 +1227,10 @@ if (!process.env.RC12_TLS_HOME) {
         const result = await native.core.call("thread/read", { threadId, includeTurns: true });
         return result.thread.turns.length === 2 && result.thread.turns[1].status === "completed";
       }, "shared canonical submission reaches Core and completes");
+      c(
+        "deferred-send-fallback",
+        "remote:session.sendDeferred command.cancel command.read session.send",
+      );
       const allRemote =
         "remote:host.describe project.list session.open session.send session.history session.body shell.subscribe shell.unsubscribe subscription.close project.models command.read";
       c("remote-relay-utf8-send-and-paged-body", allRemote);

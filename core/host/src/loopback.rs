@@ -93,7 +93,7 @@ const BROWSER_WRITES: &[&str] = &[
     "browser.transfer.command",
     "browser.profile.command",
 ];
-use super::gateway_owner::CATALOG_METHODS;
+use super::gateway_owner::{CATALOG_METHODS, DEFERRED_METHODS};
 const WRITE_METHODS: &[&str] = &[
     "session.create",
     "session.send",
@@ -536,7 +536,12 @@ impl Loopback {
         let capability = match method {
             method if super::browser_service::is_read(method) => "observe",
             method if method.starts_with("browser.") => "submit",
-            "session.create" | "session.send" | "session.control" | "attachment.upload" => "submit",
+            "session.create"
+            | "session.send"
+            | "session.sendDeferred"
+            | "command.cancel"
+            | "session.control"
+            | "attachment.upload" => "submit",
             "turn.stop" => "interrupt",
             "interaction.respond" | "task.question.reply" => "answer",
             "task.pause" => "pauseTask",
@@ -1182,6 +1187,9 @@ async fn connection(
     } else {
         None
     };
+    let deferred_send = super::gateway_owner::DEFERRED_SEND_ENABLED
+        && writer.is_some()
+        && hello.capabilities.iter().any(|v| v == "deferredSendV1");
     let catalog_v1 = writer.is_some() && hello.capabilities.iter().any(|v| v == "modelsCatalogV1");
     if let Some(local) = writer.as_mut() {
         local.set_adapter_features(capabilities_v1, catalog_v1);
@@ -1238,6 +1246,10 @@ async fn connection(
             if writer.is_some() {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value2);
+            }
+            if deferred_send {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value20);
             }
             if side_watch {
                 capabilities
@@ -1331,6 +1343,7 @@ async fn connection(
             WRITE_METHODS
                 .iter()
                 .chain(CATALOG_METHODS.iter().filter(|_| catalog_v1))
+                .chain(DEFERRED_METHODS.iter().filter(|_| deferred_send))
                 .chain(METHODS.iter().filter(|m| runtime
                     && permits("manage")
                     && m.starts_with("browser.runtime.")
@@ -1626,7 +1639,7 @@ async fn connection(
                             send(&mut socket,&reply).await?;
                             continue
                         }
-                        if let Some(method) = raw["method"].as_str().filter(|method| matches!(*method,"browser.annotation.query"|"browser.profile.query") || (writable && (WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || BROWSER_WRITES.contains(method)))) {
+                        if let Some(method) = raw["method"].as_str().filter(|method| matches!(*method,"browser.annotation.query"|"browser.profile.query") || (writable && (WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || DEFERRED_METHODS.contains(method) || BROWSER_WRITES.contains(method)))) {
                             let id = raw["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 64).context("invalid request")?.to_owned();
                             let lane = request_lane(method, &raw["params"]).context("missing Host method lane")?;
                             let (full, reason) = match lane {
@@ -1695,7 +1708,7 @@ async fn connection(
                             }
                             continue;
                         }
-                        if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || BROWSER_WRITES.contains(method)).and(raw["id"].as_str())) {
+                        if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || DEFERRED_METHODS.contains(method) || BROWSER_WRITES.contains(method)).and(raw["id"].as_str())) {
                             send(&mut socket,&json!({"version":VERSION,"id":id,"error":read_error(&wire::error("methodNotFound","method is not available on this connection"))})).await?;
                             continue;
                         }
@@ -2192,6 +2205,7 @@ fn known_loopback_method(method: &str) -> bool {
     METHODS.contains(&method)
         || WRITE_METHODS.contains(&method)
         || CATALOG_METHODS.contains(&method)
+        || DEFERRED_METHODS.contains(&method)
         || BROWSER_WRITES.contains(&method)
         || super::browser_service::is_read(method)
         || method == "read"
