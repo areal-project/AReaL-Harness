@@ -593,3 +593,42 @@ async fn deferred_blocks_native_admission_only_on_unsettled_target() -> Result<(
         .await?;
     journal.native_admit("project", native, true).await
 }
+
+#[tokio::test]
+async fn deferred_unsent_release_requires_live_token_and_honors_cancel() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("private")).await?;
+    let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
+    let proof = fence();
+    let token = proof.ownership_token;
+    journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, proof))
+        .await?;
+    assert!(
+        journal
+            .deferred(&k, ReleaseUnsent(Uuid::new_v4()))
+            .await
+            .is_err()
+    );
+    journal.deferred(&k, Cancel).await?;
+    let cancelled = journal.deferred(&k, ReleaseUnsent(token)).await?;
+    assert!(matches!(cancelled.phase, Phase::Cancelled));
+    assert!(cancelled.input.is_none() && cancelled.fence.is_none());
+    let k = key();
+    let stored = journal.deferred(&k, submit("second")).await?;
+    let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
+    let proof = fence();
+    let token = proof.ownership_token;
+    journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, proof))
+        .await?;
+    let restarted = Journal::new(root.path())?;
+    assert!(restarted.deferred(&k, ReleaseUnsent(token)).await.is_err());
+    assert!(matches!(
+        restarted.deferred(&k, Read).await?.phase,
+        Phase::Unknown
+    ));
+    Ok(())
+}
