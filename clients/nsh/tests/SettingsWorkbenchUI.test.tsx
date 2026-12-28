@@ -685,16 +685,13 @@ test("provider errors appear by the actions and a replacement key blocks stale p
   expect(app.texts()).toContain("replacement received");
 });
 
-test("Host pending status, model capabilities and one-click default follow the selected model", async () => {
+test("calm Electron Models view omits default-model card and pendingApply badge while keeping capabilities and search", async () => {
   const app = await providerProbe();
   await app.waitFor(modelId("modelRow.gpt-5.4-mini"));
-  expect(app.texts()).toContain("Pending apply");
+  expect(app.count(modelId("defaultRow"))).toBe(0);
+  expect(app.count(modelId("pendingApply"))).toBe(0);
   expect(app.texts()).toContain("400k ctx");
-  expect(app.count(modelId("modelSearch"))).toBe(0);
-  expect(app.count(modelId("modelDefault.gpt-4.1-mini"))).toBe(0);
-  await app.press(modelId("modelDefault.gpt-5.4-mini"));
-  await app.waitUntil(() => app.texts().includes("default:openai/gpt-5.4-mini"));
-  await app.waitFor(modelId("modelDefault.gpt-5.4"));
+  expect(app.count(modelId("modelSearch"))).toBe(1);
   expect(app.count(modelId("modelDefault.gpt-5.4-mini"))).toBe(0);
 });
 
@@ -754,14 +751,14 @@ test("imported subscription requires handoff and shows both fields at Settings w
 });
 
 
-for (const width of [800, 1180]) test(`Extension cards and server inspection at ${width}pt`, async () => {
+for (const width of [800, 1180]) test(`Extension rows and flat MCP list at ${width}pt`, async () => {
   const app = await open("./visual/ProdSettingsPluginsApp.tsx", { platform: "macos", width, height: 1000 });
-  const left = (id: string) => app.layout("id:settings." + id)!.x;
+  const top = (id: string) => app.layout("id:settings." + id)!.y;
   const git = "github-review@areal-official";
   await app.waitFor("id:settings.plugins.item." + git);
   expect(app.texts()).toContain("GitHub PR & Issue Suite");
   expect(app.texts().join(" ").includes(git)).toBe(false);
-  expect(left("plugins.item.legacy-sync@team-local") > left("plugins.item." + git)).toBe(width > 800);
+  expect(top("plugins.item.legacy-sync@team-local")).toBeGreaterThan(top("plugins.item." + git));
   const toggle = "id:settings.plugins.toggle." + git;
   await app.press(toggle);
   await app.waitUntil(() => app.accessibility(toggle)?.checked === "false");
@@ -769,14 +766,12 @@ for (const width of [800, 1180]) test(`Extension cards and server inspection at 
   await app.waitUntil(() => app.accessibility(toggle)?.checked === "true");
   await app.press("id:settings.plugins.tab.skills");
   await app.waitFor("id:settings.skills.item.user.tdd-guard");
-  await app.press("id:settings.skills.scope.project");
+  expect(app.count("id:settings.skills.refresh")).toBe(0);
+  expect(app.count("id:settings.skills.scopeFilter")).toBe(0);
   await app.waitFor("id:settings.skills.item.project.tdd-guard");
-  expect(app.count("id:settings.skills.item.user.tdd-guard")).toBe(0);
   await app.press("id:settings.plugins.tab.mcp");
   await app.waitFor("id:settings.mcp.edit.filesystem");
-  expect(left("mcp.inspector") > left("mcp.list")).toBe(width > 800);
   expect(app.texts()).toContain("Changes not applied");
-  await app.press("id:settings.mcp.select.docs-search@local-mcp.docs-search");
   expect(app.texts()).toContain("Connection failed");
   expect(app.texts()).toContain("HTTP · https://mcp.areal.internal");
   expect(app.texts()).toContain("Allowed tools · 1");
@@ -784,16 +779,12 @@ for (const width of [800, 1180]) test(`Extension cards and server inspection at 
   await app.waitFor("id:settings.mcp.error");
   expect(app.count("id:settings.mcp.editorDialog")).toBe(0);
   expect(app.texts().join(" ").includes("private-marker")).toBe(false);
-  await app.press("id:settings.mcp.select." + git + ".github-api");
   expect(app.texts()).toContain("Connected");
-  expect(app.texts()).not.toContain("Authentication problem");
-  await app.press("id:settings.mcp.select." + git + ".github-actions");
   expect(app.texts()).toContain("Sign in required");
   expect(app.texts()).toContain("Authentication problem");
-  expect(app.count("id:settings.mcp.edit.docs-search")).toBe(0);
-  await app.press("id:settings.mcp.connect");
-  await app.waitUntil(() => app.texts().includes("Connected"));
-  await app.press("id:settings.mcp.openPlugin." + git);
+  await app.press("id:settings.mcp.connect.github-actions");
+  await app.waitUntil(() => app.texts().filter((t) => t === "Connected").length >= 2);
+  await app.press("id:settings.mcp.openPlugin." + git + " >> nth=0");
   await app.waitFor("id:settings.plugins.detailPanel");
 });
 
@@ -813,10 +804,11 @@ test("a credential write timeout stays locked after dismissing the safe sign-in 
   expect(app.count(modelId("chatgpt.checkPending"))).toBe(1);
 });
 
-test("Save & Apply reports a deferred project even if the aggregate says applied", async () => {
+test("Save reports a deferred project even if the aggregate says applied", async () => {
   const app = await open("./ProviderLifecycleProbe.tsx", { platform: "macos", width: 1160, height: 820 });
-  await app.waitFor(modelId("saveApplyProvider"));
-  await app.press(modelId("saveApplyProvider"));
+  await app.waitFor(modelId("saveProvider"));
+  await app.type(modelId("editor.name"), " Edited");
+  await app.press(modelId("saveProvider"));
   await app.waitFor(modelId("saved"));
   expect(app.texts()).toContain("Provider saved. Application to this project is pending.");
 });

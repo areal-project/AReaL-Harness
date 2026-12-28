@@ -136,18 +136,17 @@ test("Models settings separates utility, primary, and isolated Danger Zone actio
   const probe = app.layout("id:settings.models.probe")!;
   const discover = app.layout("id:settings.models.discover")!;
   const save = app.layout("id:settings.models.saveProvider")!;
-  const saveApply = app.layout("id:settings.models.saveApplyProvider")!;
   const actions = app.layout("id:settings.models.editorActions")!;
   const dangerZone = app.layout("id:settings.models.dangerZone")!;
   const delBtn = app.layout("id:settings.models.deleteProvider")!;
 
   // 工具按钮在左、保存按钮在右；破坏性删除隔离至独立危险区（位于操作行下方）
   expect(probe.x).toBeLessThan(save.x);
-  expect(discover.x).toBeLessThan(saveApply.x);
+  expect(discover.x).toBeLessThan(save.x);
   expect(dangerZone.y).toBeGreaterThan(actions.y + actions.height);
   expect(delBtn.y).toBeGreaterThan(actions.y + actions.height);
 
-  // 切换到 Disabled 供应商：表单输入、连接测试、发现模型与未修改的 Save & Apply 均保持一致禁用态，
+  // 切换到 Disabled 供应商：表单输入、连接测试、发现模型与未修改的 Save 均保持一致禁用态，
   // 启用开关与独立删除按钮仍可操作
   await app.press("id:settings.models.provider.local-ollama");
   await app.waitFor("id:settings.models.disabledNotice");
@@ -157,7 +156,7 @@ test("Models settings separates utility, primary, and isolated Danger Zone actio
   expect(app.accessibility("id:settings.models.editor.baseUrl")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.probe")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.discover")?.disabled).toBe(true);
-  expect(app.accessibility("id:settings.models.saveApplyProvider")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.saveProvider")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.editor.enabled")?.disabled).toBe(false);
   expect(app.accessibility("id:settings.models.deleteProvider")?.disabled).toBe(false);
 });

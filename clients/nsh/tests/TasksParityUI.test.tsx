@@ -49,6 +49,7 @@ test("Slice 4 empty state: 6 built-in templates preview dialog -> Form and AI Dr
   });
 
   await app.waitFor("id:tasks.empty");
+  expect(app.count("id:tasks.empty.new")).toBe(0);
   for (let i = 0; i < 6; i++) {
     await app.waitFor(`id:tasks.template.${i}`);
   }

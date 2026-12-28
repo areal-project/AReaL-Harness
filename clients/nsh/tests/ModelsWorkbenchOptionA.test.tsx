@@ -75,16 +75,16 @@ test("stored preview never becomes input or a dirty draft across detail transiti
   }
 });
 
-test("rail status, default and filtered discovery stay tied to the current provider", async () => {
+test("rail status, calm Electron layout and filtered discovery stay tied to the current provider", async () => {
   const app = await settings();
-  await app.waitFor(id("pendingApply"));
+  await app.waitFor(id("provider.openai"));
+  expect(app.count(id("defaultRow"))).toBe(0);
+  expect(app.count(id("setDefault"))).toBe(0);
+  expect(app.count(id("pendingApply"))).toBe(0);
   expect(app.accessibility(id("provider.openai"))?.selected).toBe(true);
   expect(app.texts()).toContain("Needs setup");
   await app.type(id("search"), "gpt-5.4");
   await app.waitUntil(() => !app.count(id("provider.anthropic")));
-  await app.press(id("modelDefault.gpt-5.4-mini"));
-  await app.waitFor("text:default:openai/gpt-5.4-mini");
-  await app.waitFor(id("modelDefault.gpt-5.4"));
   await app.press(id("discover"));
   await app.type(id("discoverySearch"), "nano");
   await app.waitUntil(() => !app.count(id("discovered.gpt-5.4-pro")));

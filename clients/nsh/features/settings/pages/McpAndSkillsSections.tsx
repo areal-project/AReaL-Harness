@@ -4,13 +4,13 @@ import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { TextView } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
-  ArrowRight,
   Code,
   FileText,
-  Plus,
-  RefreshCw,
-  Search,
+  Layers,
+  Plug,
+  Settings,
   Sparkles,
+  Trash2,
 } from "nsh-icon-lucide";
 import {
   AlertDialog,
@@ -78,7 +78,7 @@ import {
   type NativeSettingsProjectItem,
   type SkillRow,
 } from "../settingsController";
-import { ExtensionCard, ExtensionGrid, cardActions, extensionName, selectedFill } from "./ExtensionCards";
+import { cardActions } from "./ExtensionCards";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 
 type ResourceSkillList = Extract<LocalDesktopResourceResult, { data: unknown[] }>;
@@ -561,6 +561,7 @@ export function McpServersSection(props: {
   onChanged: () => Promise<void>;
   initialEditorOpen?: boolean;
 }) {
+  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
   const query = signal("");
   const editorTarget = signal<{ name: string; server?: McpForm; isNew: boolean } | null>(
     props.initialEditorOpen
@@ -577,8 +578,6 @@ export function McpServersSection(props: {
         }
       : null,
   );
-  const selected = signal("");
-  const split = signal(false);
   const deleteTarget = signal<string | null>(null);
   const connect = async (id: string, expectedDigest: string) => {
     const owner = props.controller();
@@ -656,45 +655,27 @@ export function McpServersSection(props: {
             <SettingsNotice testID="settings.mcp.error" tone="error" message={errorText()} />
           ) : null}
           {noticeText() ? (
-            <SettingsNotice
-              testID="settings.mcp.notice"
-              tone="success"
-              compact
-              message={noticeText()}
-            />
+            <Text testID="settings.mcp.notice" style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).successText }}>{noticeText()}</Text>
           ) : null}
         </View>
       )}
 
-      <SettingsGroup
-        title={tr("MCP Servers")}
-        subtitle={tr("Direct local MCP servers and servers bundled with installed plugins.")}
-        action={
-          <Button
-            variant="default"
-            size="xs"
-            testID="settings.mcp.addServer"
-            disabled={!props.canWrite() || Boolean(props.controller().pending) || !props.data().direct}
-            onPress={() => editorTarget.set({ name: "", isNew: true })}
-          >
-            <Icon icon={Plus} size={12} class={iconClassFor(colorScheme(), "inverted")} />
-            {tr("Add MCP Server")}
-          </Button>
-        }
-      >
-        <View style={{ gap: tokens.spacing.xs, padding: tokens.spacing.xs }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon icon={Search} size={13} class={iconClassFor(colorScheme(), "muted")} />
-            <View style={{ flex: 1 }}>
-              <Input
-                testID="settings.mcp.search"
-                size="sm"
-                placeholder={tr("Filter MCP servers by name, source, or command…")}
-                value={query()}
-                onChange={(e) => query.set(e.value)}
-              />
+      <View style={{ gap: tokens.spacing.md }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.sm }}>
+          <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>
+            {`MCP  ${props.data().direct ? mcpRows(props.data().direct!, props.data().catalog ?? { revision: 0, data: [], marketplaces: [], errors: [] }, props.data().connections ?? { data: [] }, query()).length : 0}`}
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+            <View style={{ width: 220 }}>
+              <Input testID="settings.mcp.search" size="sm" role="search" placeholder={l("Search MCP servers…", "搜索 MCP 服务…")} value={query()} onChange={(e) => query.set(e.value)} />
             </View>
+            <Button variant="default" size="xs" testID="settings.mcp.addServer"
+              disabled={!props.canWrite() || Boolean(props.controller().pending) || !props.data().direct}
+              onPress={() => editorTarget.set({ name: "", isNew: true })}>
+              {l("Add MCP", "添加 MCP")}
+            </Button>
           </View>
+        </View>
 
           {() => {
             const scheme = colorScheme();
@@ -725,85 +706,64 @@ export function McpServersSection(props: {
             }
 
             const copy = props.ctx.copy().plugins;
-            const owner = props.controller();
-            const key = (r: typeof rows[number]) => JSON.stringify([owner.target, owner.serviceGeneration, r.owner, r.name]);
-            const row = rows.find(r => key(r) === selected()) ?? rows[0];
-            const isDirect = row.direct;
-            const directEntry = isDirect ? direct?.data.find(d => d.id === row.owner) : undefined;
             const title = (r: typeof rows[number]) => r.direct ? r.name : r.name.replace(/^p[a-f0-9]{16}_/, "");
             const meta = { fontSize: tokens.typography.meta, color: palette.muted };
-            const tones = { success: palette.successText, warning: palette.warningText,
-              destructive: palette.dangerText, info: palette.statusRunning, secondary: palette.muted };
             return (
-              <View onLayout={e => split.set(e.bounds.size.width >= 560)}
-                style={{ flexDirection: split() ? "row" : "column", gap: tokens.spacing.md, paddingVertical: tokens.spacing.sm }}>
-                <View testID="settings.mcp.list" style={{ width: split() ? 224 : "100%", gap: tokens.spacing.xs }}>
-                  {rows.map((r, i) => (
-                    <View testID={rows[i - 1]?.owner !== r.owner ? `settings.mcp.item.${r.owner}` : undefined}>
-                      <Button variant="ghost" testID={`settings.mcp.select.${r.owner}.${r.name}`}
-                        accessibilityLabel={[title(r), statusText(r.status), r.transport].join(", ")}
-                        accessibilityState={{ selected: r === row }} onPress={() => selected.set(key(r))}
-                        style={{ ...selectedFill(r === row), height: 52, justifyContent: "flex-start" }}>
-                        <View style={{ width: tokens.spacing.sm, height: tokens.spacing.sm, borderRadius: tokens.radius.pill, backgroundColor: tones[statusVariant(r.status)] }} />
-                        <View style={{ flex: 1, minWidth: 0, gap: tokens.spacing.xs }}>
-                          <Text style={{ ...meta, numberOfLines: 1, fontWeight: "600", color: palette.text }}>{title(r)}</Text>
-                          <View style={cardActions}>
-                            <Badge variant="outline">{r.transport}</Badge>
-                            <Text style={meta}>{(r.allowed == null ? tr("Tools") : copy.allowed) + " · " + (r.allowed ?? "—")}</Text>
-                          </View>
+              <View testID="settings.mcp.list" style={{ gap: tokens.spacing.sm }}>
+                {rows.map((r) => {
+                  const directEntry = r.direct ? direct?.data.find(d => d.id === r.owner) : undefined;
+                  const target = [r.transport, r.transport === "HTTP" ? (r.endpoint ?? r.summary) : r.summary].filter(Boolean).join(" · ");
+                  const showConnect = Boolean(r.digest && ["Connection failed", "Sign in required", "Startup problem", "Tool discovery failed"].includes(r.status));
+                  return (
+                    <View testID={`settings.mcp.item.${r.owner}`}
+                      style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.md,
+                        paddingVertical: tokens.spacing.md, paddingHorizontal: tokens.spacing.md, borderRadius: tokens.radius.md, backgroundColor: palette.surface }}>
+                      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: tokens.spacing.md }}>
+                        <View style={{ width: 32, height: 32, borderRadius: tokens.radius.sm, backgroundColor: palette.bg, alignItems: "center", justifyContent: "center" }}>
+                          <Icon icon={Plug} size={16} class={iconClassFor(scheme, "default")} />
                         </View>
-                      </Button>
-                    </View>
-                  ))}
-                </View>
-                <View testID="settings.mcp.inspector" style={{ ...(split() && { flex: 1 }), minWidth: 0, gap: tokens.spacing.md,
-                  backgroundColor: palette.bg, padding: tokens.spacing.lg, borderRadius: tokens.radius.md }}>
-                  <Text style={{ color: palette.text, fontSize: tokens.typography.subtitle, fontWeight: "600" }}>{title(row)}</Text>
-                  <View style={cardActions}>
-                    <Badge variant={statusVariant(row.status)}>{statusText(row.status)}</Badge>
-                    <Badge variant="outline">{isDirect ? tr("Direct") : row.source}</Badge>
-                  </View>
-                  <Text style={meta}>{[row.transport, row.endpoint].filter(Boolean).join(" · ")}</Text>
-                  {row.diagnostics.length ? <Text style={meta}>{row.diagnostics.map(statusText).join(" · ")}</Text> : null}
-                  <Text style={meta}>{copy.mcpHint(row.status)}</Text>
-                  <Text style={meta}>{copy.discovery + (row.allowed == null ? "" : " · " + copy.allowed + " " + row.allowed)}</Text>
-                  <View style={cardActions}>
-                    {row.digest && ["Disconnected", "Connection failed", "Sign in required", "Startup problem", "Tool discovery failed"].includes(row.status) ? (
-                      <Button size="xs" variant="outline" testID="settings.mcp.connect"
-                        disabled={!props.canWrite() || locked || saving() || !props.ctx.host.settingsDesktop}
-                        onPress={() => void connect(row.owner, row.digest!)}>
-                        {isDirect ? tr("Connect") : copy.connectBundle}
-                      </Button>
-                    ) : null}
-                    {isDirect ? (
-                      <View style={cardActions}>
-                        <Button size="xs" variant="outline" testID={`settings.mcp.edit.${row.name}`}
-                          disabled={!props.canWrite() || locked || saving()} onPress={() => {
-                            try {
-                              editorTarget.set({ name: row.name, server: mcpConfig(directEntry?.server), isNew: false });
-                            } catch (error) {
-                              errorText.set(statusText(errMsg(error)));
-                            }
-                          }}>{tr("Edit")}</Button>
-                        <Button size="xs" variant="ghost" testID={`settings.mcp.delete.${row.name}`}
-                          disabled={!props.canWrite() || locked || saving()} onPress={() => {
-                            stagedDeleteMcp = row.name;
-                            deleteTarget.set(row.name);
-                          }}>{tr("Remove")}</Button>
+                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                          <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.text, numberOfLines: 1 }}>{title(r)}</Text>
+                          <Text style={meta}>{r.direct ? l("Added directly", "直接添加") : r.source}</Text>
+                          <Text style={{ ...meta, numberOfLines: 1, textOverflow: "ellipsis" }}>{target}</Text>
+                          {r.diagnostics.length ? <Text style={meta}>{r.diagnostics.map(statusText).join(" · ")}</Text> : null}
+                          {r.allowed != null ? <Text style={meta}>{`${copy.allowed} · ${r.allowed}`}</Text> : null}
+                        </View>
                       </View>
-                    ) : (
-                      <Button variant="outline" size="xs" testID={`settings.mcp.openPlugin.${row.owner}`}
-                        onPress={() => props.onOpenPlugin(row.owner)}>
-                        {tr("Manage")}<Icon icon={ArrowRight} size={11} class={iconClassFor(scheme, "default")} />
-                      </Button>
-                    )}
-                  </View>
-                </View>
+                      <View style={cardActions}>
+                        <Badge variant={statusVariant(r.status)}>{statusText(r.status)}</Badge>
+                        {showConnect ? (
+                          <Button size="xs" variant="outline" testID={`settings.mcp.connect.${r.name}`}
+                            disabled={!props.canWrite() || locked || saving() || !props.ctx.host.settingsDesktop}
+                            onPress={() => void connect(r.owner, r.digest!)}>
+                            {tr("Connect")}
+                          </Button>
+                        ) : null}
+                        {r.direct ? (
+                          <View style={cardActions}>
+                            <Button size="xs" variant="ghost" iconOnly testID={`settings.mcp.edit.${r.name}`}
+                              accessibilityLabel={tr("Edit")} disabled={!props.canWrite() || locked || saving()}
+                              onPress={() => { try { editorTarget.set({ name: r.name, server: mcpConfig(directEntry?.server), isNew: false }); } catch (error) { errorText.set(statusText(errMsg(error))); } }}>
+                              <Icon icon={Settings} size={14} class={iconClassFor(scheme, "muted")} />
+                            </Button>
+                            <Button size="xs" variant="ghost" iconOnly testID={`settings.mcp.delete.${r.name}`}
+                              accessibilityLabel={tr("Remove")} disabled={!props.canWrite() || locked || saving()}
+                              onPress={() => { stagedDeleteMcp = r.name; deleteTarget.set(r.name); }}>
+                              <Icon icon={Trash2} size={14} class={iconClassFor(scheme, "muted")} />
+                            </Button>
+                          </View>
+                        ) : null}
+                        <Button variant="outline" size="xs" testID={`settings.mcp.openPlugin.${r.owner}`} onPress={() => props.onOpenPlugin(r.owner)}>
+                          {l("Manage plugin", "管理插件")}
+                        </Button>
+                      </View>
+                    </View>
+                  );
+                })}
               </View>
             );
           }}
         </View>
-      </SettingsGroup>
 
       <McpEditorDialog
         open={() => editorTarget() !== null}
@@ -1041,7 +1001,7 @@ export function SkillsSection(props: {
   const bump = () => {
     if (!disposed) tick.set(tick() + 1);
   };
-  const scopeFilter = signal<"all" | "user" | "project" | "plugin" | "task">("all");
+  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
   const query = signal("");
   const selectedSkill = signal<SkillRow | null>(null);
   const detailViewMode = signal<"preview" | "source">("preview");
@@ -1361,191 +1321,81 @@ export function SkillsSection(props: {
             />
           ) : null}
           {noticeText() ? (
-            <SettingsNotice
-              testID="settings.skills.notice"
-              tone="success"
-              compact
-              message={noticeText()}
-            />
+            <Text testID="settings.skills.notice" style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).successText }}>{noticeText()}</Text>
           ) : null}
         </View>
       )}
 
-      <SettingsGroup
-        title={tr("Skills")}
-        subtitle={tr("Browse user, project, plugin, and task skills. Works even before creating any thread.")}
-        action={
-          <View style={{ flexDirection: "row", gap: 6 }}>
-            <Button
-              variant="outline"
-              size="xs"
-              testID="settings.skills.refresh"
-              onPress={() => void loadScopes()}
-            >
-              <Icon icon={RefreshCw} size={12} class={iconClassFor(colorScheme(), "default")} />
-              {tr("Refresh")}
-            </Button>
-            <Button
-              variant="default"
-              size="xs"
-              testID="settings.skills.create"
-              disabled={
-                !props.canWrite() ||
-                !props.ctx.host.settingsDesktop ||
-                Boolean(props.controller().pending) ||
-                !standaloneCapabilities.create
-              }
-              onPress={() => createOpen.set(true)}
-            >
-              <Icon icon={Plus} size={12} class={iconClassFor(colorScheme(), "inverted")} />
-              {tr("New Skill")}
-            </Button>
-          </View>
-        }
-      >
-        <View style={{ gap: tokens.spacing.sm, padding: tokens.spacing.xs }}>
-          <View
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: tokens.spacing.xs,
-            }}
-          >
-            <ToggleGroup
-              testID="settings.skills.scopeFilter"
-              variant="outline"
-              size="xs"
-              value={[scopeFilter()]}
-              onChange={(e) => {
-                const v = e.value?.[0];
-                if (v === "all" || v === "user" || v === "project" || v === "plugin" || v === "task") {
-                  scopeFilter.set(v);
-                }
-              }}
-            >
-              <ToggleGroupItem style={selectedFill(scopeFilter() === "all")} value="all" testID="settings.skills.scope.all">
-                {tr("All")}
-              </ToggleGroupItem>
-              <ToggleGroupItem style={selectedFill(scopeFilter() === "user")} value="user" testID="settings.skills.scope.user">
-                {tr("User")}
-              </ToggleGroupItem>
-              <ToggleGroupItem style={selectedFill(scopeFilter() === "project")} value="project" testID="settings.skills.scope.project">
-                {tr("Project")}
-              </ToggleGroupItem>
-              <ToggleGroupItem style={selectedFill(scopeFilter() === "plugin")} value="plugin" testID="settings.skills.scope.plugin">
-                {tr("Plugin")}
-              </ToggleGroupItem>
-              <ToggleGroupItem style={selectedFill(scopeFilter() === "task")} value="task" testID="settings.skills.scope.task">
-                {tr("Task")}
-              </ToggleGroupItem>
-            </ToggleGroup>
-
-            <View style={{ flex: 1, minWidth: 180 }}>
-              <Input
-                testID="settings.skills.search"
-                size="sm"
-                placeholder={tr("Filter skills…")}
-                value={query()}
-                onChange={(e) => query.set(e.value)}
-              />
+      <View style={{ gap: tokens.spacing.md }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.sm }}>
+          <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>
+            {`${props.ctx.copy().plugins.installed}  ${allMergedRows().length}`}
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+            <View style={{ width: 220 }}>
+              <Input testID="settings.skills.search" size="sm" role="search" placeholder={l("Search skills…", "搜索技能…")} value={query()} onChange={(e) => query.set(e.value)} />
             </View>
+            <Button variant="default" size="xs" testID="settings.skills.create"
+              disabled={!props.canWrite() || !props.ctx.host.settingsDesktop || Boolean(props.controller().pending) || !standaloneCapabilities.create}
+              onPress={() => createOpen.set(true)}>
+              {l("Create skill", "新建技能")}
+            </Button>
           </View>
-
-          {() => {
-            void tick();
-            const scheme = colorScheme();
-            const palette = surfacePalette(scheme);
-            const allRows = allMergedRows();
-            const filter = scopeFilter();
-            const rows = filter === "all" ? allRows : allRows.filter((r) => r.scope === filter);
-            const locked = Boolean(props.controller().pending);
-            const writable = props.canWrite() && Boolean(props.ctx.host.settingsDesktop);
-
-            if (rows.length === 0) {
-              return (
-                <Text
-                  style={{
-                    fontSize: tokens.typography.meta,
-                    color: palette.muted,
-                    padding: tokens.spacing.sm,
-                  }}
-                >
-                  {tr("No skills found in this scope.")}
-                </Text>
-              );
-            }
-
-            return (
-              <ExtensionGrid>
-                {rows.map(row => {
-                  const isStandalone = row.scope === "user" || row.scope === "project";
-                  return (
-                    <ExtensionCard
-                      testID={`settings.skills.item.${row.scope}.${row.id}`}
-                      title={extensionName(row.name, row.id)}
-                      description={
-                        row.error
-                          ? tr("Warning: {0}", row.error)
-                          : row.description?.trim() || tr("No description")
-                      }
-                      control={
-                        <View style={cardActions}>
-                          <Badge variant="outline">
-                            {row.scope === "user"
-                              ? tr("User")
-                              : row.scope === "project"
-                                ? tr("Project")
-                                : row.scope === "plugin"
-                                  ? tr("Plugin")
-                                  : tr("Task")}
-                          </Badge>
-                          {row.overridden ? (
-                            <Badge variant="warning" testID={`settings.skills.overridden.${row.id}`}>
-                              {tr("Overridden by project")}
-                            </Badge>
-                          ) : null}
-                          {row.error ? (
-                            <Badge variant="destructive">{tr("Invalid path")}</Badge>
-                          ) : null}
-                          {isStandalone ? (
-                            <Switch accessibilityLabel={extensionName(row.name, row.id)}
-                              testID={`settings.skills.toggle.${row.scope}.${row.id}`}
-                              size="sm"
-                              checked={row.enabled}
-                              disabled={
-                                !writable ||
-                                locked ||
-                                isBusy() ||
-                                Boolean(row.error) ||
-                                !standaloneCapabilities.toggle
-                              }
-                              onChange={(e) => void handleToggle(row, e.checked)}
-                            />
-                          ) : (
-                            <Badge variant={row.enabled ? "success" : "secondary"}>
-                              {row.enabled ? tr("Enabled") : tr("Disabled")}
-                            </Badge>
-                          )}
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            testID={`settings.skills.view.${row.scope}.${row.id}`}
-                            onPress={() => void openSkillDetail(row)}
-                          >
-                            {tr("Details")}
-                          </Button>
-                        </View>
-                      }
-                    />
-                  );
-                })}
-              </ExtensionGrid>
-            );
-          }}
         </View>
-      </SettingsGroup>
+
+        {() => {
+          void tick();
+          const scheme = colorScheme();
+          const palette = surfacePalette(scheme);
+          const rows = allMergedRows();
+          const locked = Boolean(props.controller().pending);
+          const writable = props.canWrite() && Boolean(props.ctx.host.settingsDesktop);
+          if (rows.length === 0) {
+            return <Text style={{ fontSize: tokens.typography.meta, color: palette.muted, paddingVertical: tokens.spacing.sm }}>{tr("No skills found in this scope.")}</Text>;
+          }
+          return (
+            <View>
+              {rows.map((row, idx) => {
+                const isStandalone = row.scope === "user" || row.scope === "project";
+                const scopeCaption = row.scope === "plugin" ? `${tr("Plugin")} · ${row.pluginId?.split("@")[0] || row.id}`
+                  : row.scope === "user" ? tr("User") : row.scope === "project" ? tr("Project") : tr("Task");
+                return (
+                  <View testID={`settings.skills.item.${row.scope}.${row.id}`}
+                    style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.md,
+                      paddingVertical: tokens.spacing.md, borderTopWidth: idx > 0 ? hairlineTokens(scheme).width : 0, borderTopColor: hairlineTokens(scheme).resting }}>
+                    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: tokens.spacing.md }}>
+                      <View style={{ width: 28, height: 28, borderRadius: tokens.radius.sm, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" }}>
+                        <Icon icon={Layers} size={15} class={iconClassFor(scheme, "default")} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
+                          <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.text }}>{row.name?.trim() || row.id}</Text>
+                          {row.overridden ? <Badge variant="warning" testID={`settings.skills.overridden.${row.id}`}>{tr("Overridden by project")}</Badge> : null}
+                          {row.error ? <Badge variant="destructive">{tr("Invalid path")}</Badge> : null}
+                        </View>
+                        <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>{scopeCaption}</Text>
+                        <Text style={{ fontSize: tokens.typography.meta, color: palette.muted, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                          {row.error ? tr("Warning: {0}", row.error) : row.description?.trim() || tr("No description")}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={cardActions}>
+                      {isStandalone ? (
+                        <Switch accessibilityLabel={row.name?.trim() || row.id} testID={`settings.skills.toggle.${row.scope}.${row.id}`}
+                          size="sm" checked={row.enabled} disabled={!writable || locked || isBusy() || Boolean(row.error) || !standaloneCapabilities.toggle}
+                          onChange={(e) => void handleToggle(row, e.checked)} />
+                      ) : null}
+                      <Button variant="ghost" size="xs" testID={`settings.skills.view.${row.scope}.${row.id}`} onPress={() => void openSkillDetail(row)}>
+                        {row.scope === "plugin" ? l("Manage plugin", "管理插件") : tr("Details")}
+                      </Button>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          );
+        }}
+      </View>
 
       {/* Skill 详情抽屉 */}
       <Sheet

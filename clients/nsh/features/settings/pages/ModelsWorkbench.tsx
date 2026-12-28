@@ -4,8 +4,6 @@ import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { openExternalUrl, validateHttpUrl } from "../../surfaces/launch";
 import { Icon } from "nsh-icon";
 import {
-  ArrowDown,
-  ArrowUp,
   Bot,
   Boxes,
   Check,
@@ -16,10 +14,8 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   Server,
   ShieldAlert,
-  Sparkles,
   Trash2,
   Wifi,
   Zap,
@@ -35,8 +31,6 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
-  Card,
-  CardContent,
   Checkbox,
   Dialog,
   DialogContent,
@@ -68,7 +62,7 @@ import {
   SettingsRow,
 } from "../../../components/settings-kit";
 import { iconClassFor, navSelectedFill } from "../../../ui-kit/design";
-import { elevationLadder, hairlineTokens, surfacePalette, surfaceShadows, tokens } from "../../../ui-kit/desktopTokens";
+import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import {
   ModelsController,
   ProviderEditor,
@@ -1048,7 +1042,6 @@ export function ModelsPage(props: {
   const tick = signal(0);
   const bump = () => tick.set(tick() + 1);
 
-  const selectedKey = signal("");
   const providerQuery = signal("");
   const modelSearch = signal("");
   const activeSelection = signal<
@@ -1130,6 +1123,7 @@ export function ModelsPage(props: {
     unsubWindowBlur?.();
   });
 
+  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
   const canFullCrud = () =>
     !props.ctx.caps().readOnly &&
     !props.ctx.caps().olderHost &&
@@ -1192,15 +1186,6 @@ export function ModelsPage(props: {
     if (disposed) return;
     if (res.kind === "ready") {
       const st = res.value;
-      const def = st.defaultModel;
-      if (def?.providerId && def?.modelId) {
-        selectedKey.set(`${def.providerId}\0${def.modelId}`);
-      } else if (!selectedKey()) {
-        const firstOpt = st.data
-          .filter((p) => p.enabled !== false)
-          .flatMap((p) => p.models.filter((m) => m.enabled !== false).map((m) => `${p.id}\0${m.id}`))[0];
-        if (firstOpt) selectedKey.set(firstOpt);
-      }
       const curSel = activeSelection();
       if (!curSel && st.data.length > 0) {
         const preferred =
@@ -1253,26 +1238,6 @@ export function ModelsPage(props: {
     if (!disposed) void load(false);
   });
 
-  const modelOptions = () => {
-    const st = currentStatus();
-    if (!st) return [];
-    return st.data.flatMap((provider) =>
-      provider.models
-        .filter((m) => provider.enabled !== false && m.enabled !== false)
-        .map((m) => ({
-          value: `${provider.id}\0${m.id}`,
-          providerId: provider.id,
-          modelId: m.id,
-          title: `${provider.name || provider.id} / ${m.displayName || m.id}`,
-        })),
-    );
-  };
-
-  const currentDefaultKey = () => {
-    const def = currentStatus()?.defaultModel;
-    return def?.providerId && def?.modelId ? `${def.providerId}\0${def.modelId}` : "";
-  };
-
   const isControllerLocked = () => {
     void tick();
     return Boolean(controller.pending);
@@ -1320,23 +1285,6 @@ export function ModelsPage(props: {
         bump();
       }
     }
-  };
-
-  const saveDefault = async (operation: "default" | "defaultAndApply", key = selectedKey()) => {
-    const caps = props.ctx.caps();
-    const allowed =
-      operation === "defaultAndApply" ? caps.canWriteProvidersApply : caps.canWriteProvidersDefault;
-    const chosen = modelOptions().find((opt) => opt.value === key);
-    const st = currentStatus();
-    if (!allowed || !chosen || !st?.revision) return;
-    await runProviderCommand(
-      {
-        operation,
-        expectedRevision: st.revision,
-        model: { providerId: chosen.providerId, modelId: chosen.modelId },
-      },
-      props.ctx.copy().saved,
-    );
   };
 
   const saveCurrentProvider = async (operation: "save" | "saveAndApply") => {
@@ -1694,111 +1642,6 @@ export function ModelsPage(props: {
         );
       }}
 
-      {/* 顶部默认模型选择条 */}
-      <SettingsGroup
-        title={props.ctx.copy().models.defaultGroup}
-        action={
-          <Button
-            testID="settings.models.refresh"
-            variant="outline"
-            size="xs"
-            disabled={listReader.state.kind === "loading" || saving()}
-            onPress={() => void load(true)}
-          >
-            {props.ctx.copy().refresh}
-          </Button>
-        }
-      >
-        <SettingsRow
-          testID="settings.models.defaultRow"
-          title={props.ctx.copy().models.defaultModelTitle}
-          description={props.ctx.copy().models.defaultModelDesc}
-          detail={
-            <View style={{ gap: tokens.spacing.sm }}>
-              {() => {
-                void tick();
-                const opts = modelOptions();
-                const loading = listReader.state.kind === "loading";
-                const locked = isControllerLocked();
-                const rev = currentStatus()?.revision ?? "";
-                return opts.length > 0 ? (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      gap: tokens.spacing.sm,
-                    }}
-                  >
-                    <Select
-                      testID="settings.models.default.select"
-                      size="sm"
-                      value={selectedKey() || null}
-                      disabled={
-                        (!props.ctx.caps().canWriteProvidersDefault &&
-                          !props.ctx.caps().canWriteProvidersApply) ||
-                        loading ||
-                        saving() ||
-                        locked
-                      }
-                      items={opts.map((opt) => ({ value: opt.value, title: opt.title }))}
-                      onChange={(e) => {
-                        if (e.value) {
-                          selectedKey.set(e.value);
-                          savedNotice.set("");
-                          errorText.set("");
-                        }
-                      }}
-                      style={{ flex: 1, minWidth: 220 }}
-                    />
-                    <Button
-                      testID="settings.models.setDefault"
-                      variant="default"
-                      size="sm"
-                      disabled={
-                        !props.ctx.caps().canWriteProvidersDefault ||
-                        loading ||
-                        saving() ||
-                        locked ||
-                        !selectedKey() ||
-                        selectedKey() === currentDefaultKey() ||
-                        !rev
-                      }
-                      onPress={() => void saveDefault("default")}
-                    >
-                      {props.ctx.copy().models.setDefault}
-                    </Button>
-                    <Button
-                      testID="settings.models.setDefaultApply"
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        !props.ctx.caps().canWriteProvidersApply ||
-                        loading ||
-                        saving() ||
-                        locked ||
-                        !selectedKey() ||
-                        selectedKey() === currentDefaultKey() ||
-                        !rev
-                      }
-                      onPress={() => void saveDefault("defaultAndApply")}
-                    >
-                      {props.ctx.copy().models.setDefaultApply}
-                    </Button>
-                  </View>
-                ) : (
-                  <SettingsNotice
-                    tone="info"
-                    compact
-                    message={loading ? props.ctx.copy().loading : props.ctx.copy().models.noModels}
-                  />
-                );
-              }}
-            </View>
-          }
-        />
-      </SettingsGroup>
-
       {/* 双栏 Provider / Model CRUD 工作台 */}
       <View
         testID="settings.models.workbench"
@@ -1806,45 +1649,43 @@ export function ModelsPage(props: {
         style={{
           flexDirection: "row",
           alignItems: "flex-start",
-          gap: tokens.spacing.md,
+          gap: tokens.spacing.lg,
         }}
       >
         {/* 左栏：搜索、分组、添加模板、ChatGPT 订阅入口 */}
-        <Card
+        <View
           testID="settings.models.leftRail"
           style={{
-            width: compact() ? 156 : 196,
+            width: compact() ? 164 : 204,
             flexShrink: 0,
-            backgroundColor: elevationLadder(colorScheme()).L2,
-            borderColor: hairlineTokens(colorScheme()).resting,
-            borderWidth: hairlineTokens(colorScheme()).width,
-            borderRadius: tokens.radius.md,
-            borderCurve: "continuous",
-            boxShadow: [...surfaceShadows(colorScheme()).card],
+            paddingRight: tokens.spacing.md,
+            borderRightWidth: hairlineTokens(colorScheme()).width,
+            borderRightColor: hairlineTokens(colorScheme()).resting,
           }}
         >
-          <CardContent style={{ padding: tokens.spacing.sm, gap: tokens.spacing.sm }}>
-            {currentStatus()?.pendingApply ? (
-              <Badge variant="warning" testID="settings.models.pendingApply">{props.ctx.copy().models.pendingApply}</Badge>
-            ) : null}
-            {(currentStatus()?.data.length ?? 0) >= 4 || providerQuery() ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Icon icon={Search} size={13} class={iconClassFor(colorScheme(), "muted")} />
-              <View style={{ flex: 1 }}>
-                <Input
-                  testID="settings.models.search"
-                  size="sm"
-                  accessibilityLabel={tr("Filter providers…")}
-                  placeholder={compact() ? tr("Search") : tr("Filter providers…")}
-                  value={providerQuery()}
-                  onChange={(e) => providerQuery.set(e.value)}
-                />
-              </View>
+          <View style={{ gap: tokens.spacing.sm }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>
+                {l("Provider", "供应商")}
+              </Text>
+              <Button testID="settings.models.refresh" variant="ghost" size="xs" iconOnly
+                accessibilityLabel={props.ctx.copy().refresh}
+                disabled={listReader.state.kind === "loading" || saving()} onPress={() => void load(true)}>
+                <Icon icon={RefreshCw} size={13} class={iconClassFor(colorScheme(), "muted")} />
+              </Button>
             </View>
-            ) : null}
+            <Input
+              testID="settings.models.search"
+              size="sm"
+              role="search"
+              accessibilityLabel={l("Search providers", "搜索供应商")}
+              placeholder={l("Search providers", "搜索供应商")}
+              value={providerQuery()}
+              onChange={(e) => providerQuery.set(e.value)}
+            />
 
             <Button
-              variant="default"
+              variant="outline"
               size="sm"
               testID="settings.models.addProvider"
               disabled={!canFullCrud() || isControllerLocked() || saving() || templatePickerOpen() || !currentStatus()}
@@ -1854,8 +1695,7 @@ export function ModelsPage(props: {
               }}
               style={{ width: "100%" }}
             >
-              <Icon icon={Plus} size={13} class={iconClassFor(colorScheme(), "inverted")} />
-              {tr("Add Provider")}
+              {l("Add provider", "添加供应商")}
             </Button>
 
             <Separator />
@@ -1877,18 +1717,18 @@ export function ModelsPage(props: {
                 const status = needsSetup ? labels.setup
                   : state === "checking" ? tr("Checking…")
                   : state === "available" && st?.credentialSources?.[p.id] === "stored" ? labels.saved
-                  : labels.configured;
+                  : tr("Available");
                 return (
-                  <Button variant={active ? "secondary" : "ghost"} size="sm" selected={active}
+                  <Button variant="ghost" size="sm" selected={active}
                     testID={`settings.models.provider.${p.id}`}
-                    accessibilityLabel={[p.name || p.id, status, main && tr("Default")].filter(Boolean).join(", ")}
+                    accessibilityLabel={[p.name || p.id, status].filter(Boolean).join(", ")}
                     onPress={() => requestSwitch({ kind: "provider", id: p.id })}
-                    style={{ width: "100%", height: 48, backgroundColor: active ? palette.userBubble : undefined }}>
+                    style={{ width: "100%", height: 44, backgroundColor: active ? navSelectedFill(scheme) : "transparent" }}>
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={{ fontSize: tokens.typography.meta, fontWeight: active ? "600" : "500",
                         color: palette.text, numberOfLines: 1, textOverflow: "ellipsis" }}>{p.name || p.id}</Text>
                       <Text style={{ fontSize: tokens.typography.micro, color: needsSetup ? palette.warningText : palette.muted }}>
-                        {main ? tr("Default") + " · " : ""}{status}
+                        {status}
                       </Text>
                     </View>
                     {active ? <Icon icon={Check} size={13} class={iconClassFor(scheme)} /> : null}
@@ -1967,7 +1807,7 @@ export function ModelsPage(props: {
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Icon icon={Sparkles} size={13} class={iconClassFor(scheme, "default")} />
+                      <Icon icon={Boxes} size={13} class={iconClassFor(scheme, "default")} />
                       <Text
                         style={{
                           fontSize: tokens.typography.meta,
@@ -1982,8 +1822,8 @@ export function ModelsPage(props: {
                 </View>
               );
             }}
-          </CardContent>
-        </Card>
+          </View>
+        </View>
 
         {/* 右栏：Provider 详情编辑 或 ChatGPT 订阅面板 */}
         <View testID="settings.models.detailPane" style={{ flex: 1, minWidth: 0, gap: tokens.spacing.md }}>
@@ -2058,18 +1898,8 @@ export function ModelsPage(props: {
 
                   return (
                     <View style={{ gap: tokens.spacing.md }}>
-                      <Card
-                        testID="settings.models.providerEditorCard"
-                        style={{
-                          backgroundColor: elevationLadder(scheme).L2,
-                          borderColor: hairlineTokens(scheme).resting,
-                          borderWidth: hairlineTokens(scheme).width,
-                          borderRadius: tokens.radius.md,
-                          borderCurve: "continuous",
-                          boxShadow: [...surfaceShadows(scheme).card],
-                        }}
-                      >
-                        <CardContent style={{ padding: tokens.spacing.md, gap: tokens.spacing.sm }}>
+                      <View testID="settings.models.providerEditorCard">
+                        <View style={{ gap: tokens.spacing.sm }}>
                           <View
                             style={{
                               flexDirection: "row",
@@ -2110,6 +1940,7 @@ export function ModelsPage(props: {
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                               <Switch
                                 testID="settings.models.editor.enabled"
+                                accessibilityLabel={l("Enable provider", "启用供应商")}
                                 size="sm"
                                 checked={ed.draft.enabled !== false}
                                 disabled={!writable || locked}
@@ -2153,6 +1984,7 @@ export function ModelsPage(props: {
                                 </Text>
                                 <Input
                                   testID="settings.models.editor.name"
+                                  accessibilityLabel={l("Provider name", "供应商名称")}
                                   size="sm"
                                   disabled={fieldsDisabled}
                                   value={ed.draft.name}
@@ -2162,26 +1994,33 @@ export function ModelsPage(props: {
                                   }}
                                 />
                               </View>
-                              <View style={{ width: compact() ? undefined : 170, gap: 4 }}>
+                              <View style={{ width: compact() ? undefined : 216, gap: 4 }}>
                                 <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
-                                  {tr("API Format")}
+                                  {l("API format", "API 格式")}
                                 </Text>
-                                <Select
+                                <ToggleGroup
                                   testID="settings.models.editor.protocol"
-                                  size="sm"
+                                  variant="outline"
+                                  size="xs"
                                   disabled={fieldsDisabled}
-                                  value={ed.draft.protocol}
-                                  items={[
-                                    { value: "responses", title: "Responses API" },
-                                    { value: "chatCompletions", title: "Chat Completions" },
-                                  ]}
+                                  value={[ed.draft.protocol]}
                                   onChange={(e) => {
-                                    if (e.value === "responses" || e.value === "chatCompletions") {
-                                      ed.draft.protocol = e.value;
+                                    const next = e.value?.[0];
+                                    if (next === "responses" || next === "chatCompletions") {
+                                      ed.draft.protocol = next;
                                       bumpEditor();
                                     }
                                   }}
-                                />
+                                >
+                                  <ToggleGroupItem value="chatCompletions"
+                                    style={ed.draft.protocol === "chatCompletions" ? { backgroundColor: palette.userBubble } : undefined}>
+                                    Chat Completions
+                                  </ToggleGroupItem>
+                                  <ToggleGroupItem value="responses"
+                                    style={ed.draft.protocol === "responses" ? { backgroundColor: palette.userBubble } : undefined}>
+                                    Responses
+                                  </ToggleGroupItem>
+                                </ToggleGroup>
                               </View>
                             </View>
 
@@ -2191,6 +2030,7 @@ export function ModelsPage(props: {
                               </Text>
                               <Input
                                 testID="settings.models.editor.baseUrl"
+                                accessibilityLabel={tr("Base URL")}
                                 size="sm"
                                 disabled={fieldsDisabled}
                                 placeholder="https://api.openai.com/v1"
@@ -2228,11 +2068,13 @@ export function ModelsPage(props: {
                                     bumpEditor();
                                   }}
                                 >
-                                  <ToggleGroupItem value="apiKey" testID="settings.models.editor.auth.apiKey">
+                                  <ToggleGroupItem value="apiKey" testID="settings.models.editor.auth.apiKey"
+                                    style={ed.authentication === "apiKey" ? { backgroundColor: palette.userBubble } : undefined}>
                                     {tr("API Key")}
                                   </ToggleGroupItem>
-                                  <ToggleGroupItem value="none" testID="settings.models.editor.auth.none">
-                                    {tr("None")}
+                                  <ToggleGroupItem value="none" testID="settings.models.editor.auth.none"
+                                    style={ed.authentication === "none" ? { backgroundColor: palette.userBubble } : undefined}>
+                                    {l("No authentication", "无需认证")}
                                   </ToggleGroupItem>
                                 </ToggleGroup>
                               </View>
@@ -2280,11 +2122,7 @@ export function ModelsPage(props: {
                                     {revealedKey() ? tr("Hide") : tr("Reveal")}
                                   </Button>
                                 </View>
-                              ) : (
-                                <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                                  {tr("Requests to this endpoint will not send an API key.")}
-                                </Text>
-                              )}
+                              ) : null}
                             </View>
                           </View>
 
@@ -2339,7 +2177,7 @@ export function ModelsPage(props: {
                                 onPress={() => void handleDiscover()}
                               >
                                 <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "default")} />
-                                {discovering() ? tr("Discovering…") : tr("Discover models")}
+                                {discovering() ? l("Fetching…", "获取中…") : l("Fetch models", "获取模型")}
                               </Button>
                             </View>
 
@@ -2362,32 +2200,16 @@ export function ModelsPage(props: {
                                 </Button>
                               ) : null}
                               <Button
-                                variant="outline"
+                                variant="default"
                                 size="xs"
                                 testID="settings.models.saveProvider"
                                 disabled={!writable || locked || saving() || (!isDirty() && sel?.kind === "provider")}
-                                onPress={() => void saveCurrentProvider("save")}
-                              >
-                                {copy.saveOnly}
-                              </Button>
-                              <Button
-                                variant="default"
-                                size="xs"
-                                testID="settings.models.saveApplyProvider"
-                                disabled={
-                                  !writable ||
-                                  locked ||
-                                  saving() ||
-                                  (!isDirty() && sel?.kind === "provider" && (providerDisabled || !st?.pendingApply))
-                                }
                                 onPress={() => void saveCurrentProvider("saveAndApply")}
                               >
-                                {tr("Save & Apply")}
+                                {tr("Save")}
                               </Button>
                             </View>
                           </View>
-
-                          <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{copy.applyHint}</Text>
 
                           {/* 发现模型批量添加面板 */}
                           {discoveredResult() ? (
@@ -2513,41 +2335,29 @@ export function ModelsPage(props: {
                               </ScrollArea>
                             </View>
                           ) : null}
-                        </CardContent>
-                      </Card>
+                        </View>
+                      </View>
 
                       {/* Provider 下模型列表与 CRUD */}
-                      <View style={{ opacity: providerDisabled ? 0.56 : 1 }}>
-                        <SettingsGroup
-                          title={tr("Models ({0})", ed.draft.models.length)}
-                          action={
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              testID="settings.models.addModel"
-                              disabled={fieldsDisabled}
-                              onPress={() => {
-                                hidePreview();
-                                modelEditorTarget.set({
-                                  model: {
-                                    id: "",
-                                    enabled: true,
-                                    capabilities: { tools: true, vision: false, reasoning: false },
-                                    parameters: {},
-                                  },
-                                });
-                              }}
-                            >
-                              <Icon icon={Plus} size={12} class={iconClassFor(scheme, "default")} />
-                              {tr("Add Model")}
-                            </Button>
-                          }
-                        >
-                          <View style={{ gap: tokens.spacing.xs, padding: tokens.spacing.xs }}>
-                            {ed.draft.models.length > 6 || modelSearch() ? (
-                              <Input testID="settings.models.modelSearch" size="sm" disabled={providerDisabled}
-                                placeholder={tr("Filter models…")} value={modelSearch()} onChange={e => modelSearch.set(e.value)} />
-                            ) : null}
+                      <View style={{ opacity: providerDisabled ? 0.56 : 1, gap: tokens.spacing.xs }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.sm }}>
+                          <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.text }}>
+                            {`${l("Models", "模型")} · ${ed.draft.models.length}`}
+                          </Text>
+                          <Button variant="outline" size="xs" testID="settings.models.addModel" disabled={fieldsDisabled}
+                            onPress={() => {
+                              hidePreview();
+                              modelEditorTarget.set({
+                                model: { id: "", enabled: true, capabilities: { tools: true, vision: false, reasoning: false }, parameters: {} },
+                              });
+                            }}>
+                            {l("Add model", "添加模型")}
+                          </Button>
+                        </View>
+                        <View style={{ gap: tokens.spacing.xs }}>
+                          <Input testID="settings.models.modelSearch" size="sm" role="search" disabled={providerDisabled}
+                            accessibilityLabel={l("Search model name or ID", "搜索模型名称或 ID")}
+                            placeholder={l("Search model name or ID", "搜索模型名称或 ID")} value={modelSearch()} onChange={e => modelSearch.set(e.value)} />
                             {() => filteredModels().length === 0 ? (
                               <Text
                                 style={{
@@ -2573,18 +2383,6 @@ export function ModelsPage(props: {
                                         m.capabilities?.vision && tr("Vision"),
                                         m.capabilities?.tools && tr("Tools"),
                                       ].filter(Boolean).map(label => <Badge variant="secondary">{label}</Badge>)}
-                                      {existingProvider && !providerDisabled && m.enabled !== false ? (
-                                        st?.defaultModel?.providerId === existingProvider.id && st.defaultModel.modelId === m.id ? (
-                                          <Badge variant="outline">{tr("Default")}</Badge>
-                                        ) : (
-                                          <Button variant="ghost" size="xs" testID={`settings.models.modelDefault.${m.id}`}
-                                            disabled={isDirty() || locked || saving() || !st?.revision || !props.ctx.caps().canWriteProvidersDefault}
-                                            onPress={() => void saveDefault("default", `${existingProvider.id}\0${m.id}`)}
-                                          >
-                                            {copy.setDefault}
-                                          </Button>
-                                        )
-                                      ) : null}
                                     </View>
                                   }
                                   control={
@@ -2599,34 +2397,6 @@ export function ModelsPage(props: {
                                           bumpEditor();
                                         }}
                                       />
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        iconOnly
-                                        testID={`settings.models.modelUp.${m.id}`}
-                                        accessibilityLabel={tr("Move model up")}
-                                        disabled={fieldsDisabled || idx === 0}
-                                        onPress={() => {
-                                          ed.changeModel(m.id, "up");
-                                          bumpEditor();
-                                        }}
-                                      >
-                                        <Icon icon={ArrowUp} size={12} class={iconClassFor(scheme, "muted")} />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        iconOnly
-                                        testID={`settings.models.modelDown.${m.id}`}
-                                        accessibilityLabel={tr("Move model down")}
-                                        disabled={fieldsDisabled || idx === rows.length - 1}
-                                        onPress={() => {
-                                          ed.changeModel(m.id, "down");
-                                          bumpEditor();
-                                        }}
-                                      >
-                                        <Icon icon={ArrowDown} size={12} class={iconClassFor(scheme, "muted")} />
-                                      </Button>
                                       <Button
                                         variant="ghost"
                                         size="xs"
@@ -2660,21 +2430,17 @@ export function ModelsPage(props: {
                                 />
                               ))
                             )}
-                          </View>
-                        </SettingsGroup>
+                        </View>
                       </View>
 
                       {/* 破坏性删除隔离区：与常规工具及保存操作物理分离，避免误点 */}
                       {sel?.kind === "provider" ? (
-                        <SettingsGroup
+                        <View
                           testID="settings.models.dangerZone"
-                          title={tr("Danger Zone")}
+                          style={{ borderTopWidth: hairlineTokens(scheme).width, borderTopColor: hairlineTokens(scheme).resting }}
                         >
                           <SettingsRow
                             title={tr("Delete provider")}
-                            description={tr(
-                              "Remove this provider and its model configuration from settings.",
-                            )}
                             control={
                               <Button
                                 variant="destructive"
@@ -2692,7 +2458,7 @@ export function ModelsPage(props: {
                               </Button>
                             }
                           />
-                        </SettingsGroup>
+                        </View>
                       ) : null}
                     </View>
                   );

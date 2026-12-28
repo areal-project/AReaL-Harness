@@ -7,13 +7,13 @@ import {
   Check,
   FolderPlus,
   GitBranch,
+  Package,
   Plug,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   Trash2,
-  Upload,
 } from "nsh-icon-lucide";
 import {
   AlertDialog,
@@ -57,7 +57,7 @@ import {
   SettingsRow,
 } from "../../../components/settings-kit";
 import { iconClassFor } from "../../../ui-kit/design";
-import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
+import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import {
   PluginController,
   PluginFields,
@@ -72,7 +72,7 @@ import {
   type SettingsTarget,
 } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
-import { ExtensionCard, ExtensionGrid, cardActions, extensionName, selectedFill } from "./ExtensionCards";
+import { cardActions, extensionName, selectedFill } from "./ExtensionCards";
 import { McpServersSection, SkillsSection } from "./McpAndSkillsSections";
 
 function errMsg(error: unknown): string {
@@ -1517,6 +1517,7 @@ export function PluginsMcpPage(props: {
     void tick();
     return hooksReader.state.kind === "ready" ? hooksReader.state.value : null;
   };
+  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
   const canManage = () => props.ctx.caps().canWritePlugins && !props.ctx.caps().readOnly;
   const getCanWrite = () => canManage() && getCatalog()?.userOnly === false;
   const getActiveThreadId = () => {
@@ -1544,15 +1545,8 @@ export function PluginsMcpPage(props: {
 
         return (
           <View style={{ gap: tokens.spacing.md }}>
-            {!canWrite && !props.ctx.caps().olderHost && props.ctx.host.authority?.()?.capabilities ? (
-              <SettingsNotice
-                testID="settings.plugins.readOnly"
-                tone="info"
-                compact
-                message={activeSegment() === "plugins" && getCatalog()?.userOnly
-                  ? tr("Showing user plugins only. Refresh when the project reconnects.")
-                  : props.ctx.copy().plugins.readOnlyHint}
-              />
+            {!canWrite && !props.ctx.caps().olderHost && props.ctx.host.authority?.()?.capabilities && !(activeSegment() === "plugins" && getCatalog()?.userOnly) ? (
+              <SettingsNotice testID="settings.plugins.readOnly" tone="info" compact message={props.ctx.copy().plugins.readOnlyHint} />
             ) : null}
 
             {pPending ? (
@@ -1608,56 +1602,21 @@ export function PluginsMcpPage(props: {
               <SettingsNotice testID="settings.plugins.error" tone="error" message={errorText()} />
             ) : null}
             {noticeText() ? (
-              <SettingsNotice
-                testID="settings.plugins.notice"
-                tone="success"
-                compact
-                message={noticeText()}
-              />
+              <Text testID="settings.plugins.notice" style={{ fontSize: tokens.typography.meta, color: palette.successText }}>{noticeText()}</Text>
             ) : null}
 
-            {/* 顶部项目作用域选择 + 刷新 */}
-            <View
-              style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.sm,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
-                <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.muted }}>
-                  {props.ctx.copy().projectLabel}
-                </Text>
-                {projects.length > 0 ? (
-                  <Select
-                    testID="settings.plugins.project.select"
-                    size="sm"
-                    value={selectedProjectId()}
-                    items={projects.map((p) => ({ value: p.projectId, title: p.name }))}
-                    onChange={(e) => {
-                      if (e.value) {
-                        selectedProjectId.set(e.value);
-                        openPluginId.set(null);
-                        rebindControllers();
-                        void loadAll();
-                      }
-                    }}
-                  />
-                ) : (
-                  <Badge variant="outline">{tr("User Scope Only")}</Badge>
-                )}
-              </View>
-
-              <Button
-                variant="outline"
-                size="xs"
-                testID="settings.plugins.refresh"
-                onPress={() => void loadAll()}
-              >
-                <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "default")} />
-                {props.ctx.copy().refresh}
+            {/* 顶部项目作用域 + 刷新 */}
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.sm }}>
+              {projects.length > 1 ? (
+                <Select testID="settings.plugins.project.select" size="sm" value={selectedProjectId()}
+                  items={projects.map((p) => ({ value: p.projectId, title: p.name }))}
+                  onChange={(e) => { if (e.value) { selectedProjectId.set(e.value); openPluginId.set(null); rebindControllers(); void loadAll(); } }} />
+              ) : projects.length === 1 ? (
+                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{`${l("Managed project", "当前项目")} · ${projects[0].name}`}</Text>
+              ) : <View />}
+              <Button variant="ghost" size="xs" iconOnly accessibilityLabel={props.ctx.copy().refresh}
+                testID="settings.plugins.refresh" onPress={() => void loadAll()}>
+                <Icon icon={RefreshCw} size={13} class={iconClassFor(scheme, "muted")} />
               </Button>
             </View>
           </View>
@@ -1665,17 +1624,20 @@ export function PluginsMcpPage(props: {
       }}
 
       <View testID="settings.plugins.tabs" style={{ gap: tokens.spacing.md }}>
-        <View testID="settings.plugins.tabsList" style={cardActions}>
+        <View
+          testID="settings.plugins.tabsList"
+          style={{ flexDirection: "row", alignSelf: "flex-start", alignItems: "center", gap: 2, padding: 3, borderRadius: tokens.radius.pill, backgroundColor: surfacePalette(colorScheme()).surface }}
+        >
           {() => (["plugins", "mcp", "skills", "marketplaces"] as const).map(id => (
             <Button
               testID={`settings.plugins.tab.${id}`}
-              variant="ghost" style={selectedFill(activeSegment() === id)}
+              variant="ghost" style={activeSegment() === id ? { backgroundColor: surfacePalette(colorScheme()).bg, borderRadius: tokens.radius.pill } : undefined}
               accessibilityState={{ selected: activeSegment() === id }}
-              size="sm"
+              size="xs"
               onPress={() => activeSegment.set(id)}
             >
-              {{ plugins: tr("Plugins"), mcp: tr("MCP Servers"), skills: tr("Skills"),
-                 marketplaces: tr("Marketplaces") }[id]}
+              {{ plugins: tr("Plugins"), mcp: "MCP", skills: tr("Skills"),
+                 marketplaces: l("Marketplace", "市场") }[id]}
             </Button>
           ))}
         </View>
@@ -1712,71 +1674,38 @@ export function PluginsMcpPage(props: {
             }
 
             return (
-              <SettingsGroup
-                title={tr("Plugins")}
-                subtitle={tr("Browse marketplace plugins, manage installed packages, or import a local ZIP archive.")}
-                action={
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    testID="settings.plugins.uploadZip"
-                    disabled={!getCanWrite() || (void tick(), Boolean(pluginCtrl.pending)) || busy() || !resolveProject()}
-                    onPress={() => void handleUploadZip()}
-                  >
-                    <Icon icon={Upload} size={12} class={iconClassFor(colorScheme(), "default")} />
-                    {tr("Upload ZIP")}
-                  </Button>
-                }
-              >
-                <View style={{ gap: tokens.spacing.sm, padding: tokens.spacing.xs }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: tokens.spacing.xs,
-                    }}
-                  >
-                    <ToggleGroup
-                      testID="settings.plugins.marketView"
-                      variant="outline"
-                      size="xs"
-                      value={[marketView()]}
-                      onChange={(e) => {
-                        const v = e.value?.[0];
-                        if (v === "managed" || v === "public" || v === "personal") {
-                          marketView.set(v);
-                        }
-                      }}
-                    >
-                      <ToggleGroupItem style={selectedFill(marketView() === "managed")} value="managed" testID="settings.plugins.view.managed">
-                        {props.ctx.copy().plugins.installed}
-                      </ToggleGroupItem>
-                      <ToggleGroupItem style={selectedFill(marketView() === "public")} value="public" testID="settings.plugins.view.public">
-                        {tr("Public Market")}
-                      </ToggleGroupItem>
-                      <ToggleGroupItem style={selectedFill(marketView() === "personal")} value="personal" testID="settings.plugins.view.personal">
-                        {tr("Personal Market")}
-                      </ToggleGroupItem>
-                    </ToggleGroup>
-
-                    <View style={{ flex: 1, minWidth: 180 }}>
-                      <Input
-                        testID="settings.plugins.search"
-                        size="sm"
-                        placeholder={tr("Search plugins…")}
-                        value={pluginQuery()}
-                        onChange={(e) => pluginQuery.set(e.value)}
-                      />
-                    </View>
+              <View style={{ gap: tokens.spacing.sm }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.xs }}>
+                  <View style={{ flex: 1, minWidth: 180 }}>
+                    <Input testID="settings.plugins.search" size="sm" role="search"
+                      placeholder={tr("Search plugins…")} value={pluginQuery()} onChange={(e) => pluginQuery.set(e.value)} />
                   </View>
+                  {marketView() === "managed" ? (
+                    <Button variant="outline" size="xs" testID="settings.plugins.view.public" onPress={() => marketView.set("public")}>
+                      {l("Browse marketplace", "浏览市场")}
+                    </Button>
+                  ) : (
+                    <ToggleGroup testID="settings.plugins.marketView" variant="outline" size="xs" value={[marketView()]}
+                      onChange={(e) => { const v = e.value?.[0]; if (v === "managed" || v === "public" || v === "personal") marketView.set(v); }}>
+                      <ToggleGroupItem style={selectedFill(marketView() === "managed")} value="managed" testID="settings.plugins.view.managed">{props.ctx.copy().plugins.installed}</ToggleGroupItem>
+                      <ToggleGroupItem style={selectedFill(marketView() === "public")} value="public" testID="settings.plugins.view.public">{tr("Public Market")}</ToggleGroupItem>
+                      <ToggleGroupItem style={selectedFill(marketView() === "personal")} value="personal" testID="settings.plugins.view.personal">{tr("Personal Market")}</ToggleGroupItem>
+                    </ToggleGroup>
+                  )}
+                  <Button variant="outline" size="xs" testID="settings.plugins.uploadZip"
+                    disabled={!getCanWrite() || (void tick(), Boolean(pluginCtrl.pending)) || busy() || !resolveProject()}
+                    onPress={() => void handleUploadZip()}>
+                    {l("Add", "添加")}
+                  </Button>
+                </View>
+                <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>
+                  {marketView() === "managed" ? props.ctx.copy().plugins.installed : marketView() === "public" ? tr("Public Market") : tr("Personal Market")}
+                </Text>
 
                   {() => {
                     const scheme = colorScheme();
                     const palette = surfacePalette(scheme);
                     const catalog = getCatalog();
-                    const connections = getConnections();
                     return (
                       <View style={{ gap: tokens.spacing.xs }}>
                         {catalog?.errors && catalog.errors.length > 0 ? (
@@ -1817,72 +1746,54 @@ export function PluginsMcpPage(props: {
                                 </Text>
                               );
                             }
-                            return <ExtensionGrid>{rows.map(row => {
+                            return <View>{rows.map((row, idx) => {
                               const item = row.item;
-                              const conn = connections?.data.find(c => c.pluginId === item.id && c.installedDigest === item.installedDigest);
                               const title = extensionName(item.displayName?.trim() || item.name, item.id);
+                              const showInspect = !item.installed || catalog.userOnly;
                               return (
-                                <ExtensionCard
-                                  testID={`settings.plugins.item.${item.id}`}
-                                  title={title}
-                                  description={
-                                    row.blocked
-                                      ? blockedSummary(row.reasons)
-                                      : item.description?.trim() || tr("No description")
-                                  }
-                                  detail={
-                                    <View style={cardActions}>
-                                      <Badge variant="secondary">{item.id.split("@")[1] || tr("Local")}</Badge>
-                                      {item.components?.length ? (
-                                        <Badge variant="outline">{formatComponentKinds(item.components)}</Badge>
-                                      ) : null}
+                                <View testID={`settings.plugins.item.${item.id}`}
+                                  style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.md,
+                                    paddingVertical: tokens.spacing.md, borderTopWidth: idx > 0 ? hairlineTokens(scheme).width : 0, borderTopColor: hairlineTokens(scheme).resting }}>
+                                  <Button variant="ghost" size="sm" testID={`settings.plugins.open.${item.id}`}
+                                    accessibilityLabel={showInspect ? `${title}, ${tr("Inspect")}` : title}
+                                    onPress={() => openPluginId.set(item.id)}
+                                    style={{ flex: 1, justifyContent: "flex-start", paddingLeft: 0, paddingRight: 0, height: "auto" }}>
+                                    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: tokens.spacing.md }}>
+                                      <View style={{ width: 28, height: 28, borderRadius: tokens.radius.sm, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" }}>
+                                        <Icon icon={item.id.endsWith("@local-mcp") ? Plug : Package} size={15} class={iconClassFor(scheme, "default")} />
+                                      </View>
+                                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                                        <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
+                                          <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.text }}>{title}</Text>
+                                          {row.blocked ? <Badge variant="destructive">{tr("Blocked")}</Badge> : null}
+                                        </View>
+                                        <Text style={{ fontSize: tokens.typography.meta, color: palette.muted, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                                          {row.blocked ? blockedSummary(row.reasons) : item.description?.trim() || tr("No description")}
+                                        </Text>
+                                        {showInspect && item.components?.length ? (
+                                          <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>{formatComponentKinds(item.components)}</Text>
+                                        ) : null}
+                                      </View>
                                     </View>
-                                  }
-                                  control={
-                                    <View style={cardActions}>
-                                      {item.version || item.installedVersion ? (
-                                        <Badge variant="outline">
-                                          {`v${item.installedVersion ?? item.version}`}
-                                        </Badge>
-                                      ) : null}
-                                      {row.blocked ? (
-                                        <Badge variant="destructive">{tr("Blocked")}</Badge>
-                                      ) : conn ? (
-                                        <Badge variant={statusBadgeVariant(connectionLabel(conn.state))}>
-                                          {statusText(connectionLabel(conn.state))}
-                                        </Badge>
-                                      ) : (
-                                        <Badge variant={item.installed ? (item.enabled ? "success" : "secondary") : "outline"}>
-                                          {item.installed ? (item.enabled ? tr("Enabled") : tr("Disabled")) : tr("Available")}
-                                        </Badge>
-                                      )}
-                                      {item.installed && !row.blocked && !catalog.userOnly ? (
-                                        <Switch size="sm" accessibilityLabel={title} checked={item.enabled}
-                                          testID={`settings.plugins.toggle.${item.id}`}
-                                          disabled={!getCanWrite() || Boolean(pluginCtrl.pending) || busy()}
-                                          onChange={e => void togglePlugin(item, e.checked)} />
-                                      ) : null}
-                                      <Button
-                                        variant="outline"
-                                        size="xs"
-                                        testID={`settings.plugins.open.${item.id}`}
-                                        onPress={() => openPluginId.set(item.id)}
-                                      >
-                                        {item.installed && !catalog.userOnly ? tr("Configure") : tr("Inspect")}
-                                      </Button>
-                                    </View>
-                                  }
-                                />
+                                  </Button>
+                                  {item.installed && !row.blocked && !catalog.userOnly ? (
+                                    <Switch size="sm" accessibilityLabel={title} checked={item.enabled}
+                                      testID={`settings.plugins.toggle.${item.id}`}
+                                      disabled={!getCanWrite() || Boolean(pluginCtrl.pending) || busy()}
+                                      onChange={e => void togglePlugin(item, e.checked)} />
+                                  ) : showInspect ? (
+                                    <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{tr("Inspect")}</Text>
+                                  ) : null}
+                                </View>
                               );
-                            })}</ExtensionGrid>;
+                            })}</View>;
                           })()
                         ) : null}
                       </View>
                     );
                   }}
                 </View>
-              </SettingsGroup>
-            );
+              );
           }}
           </View>
         ) : null}

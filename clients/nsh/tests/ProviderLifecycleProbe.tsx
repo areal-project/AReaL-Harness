@@ -11,7 +11,7 @@ const write = fixture.host.workbenchWrite!;
 let hold = false;
 let release: (() => void) | undefined;
 fixture.host.workbenchWrite = async (method, params, opts) => {
-  if (params.operation === "save" && params.apiKey === "replacement") saved.set("replacement received");
+  if ((params.operation === "save" || params.operation === "saveAndApply") && params.apiKey === "replacement") saved.set("replacement received");
   if (fail) throw Object.assign(new Error("Failed operation " + params.operation), {
     commandId: opts.commandId, submissionUnknown: false,
   });
@@ -22,7 +22,7 @@ fixture.host.workbenchWrite = async (method, params, opts) => {
   if (params.operation === "discover" && hold) {
     await new Promise<void>(resolve => { release = resolve; });
   }
-  if (params.operation === "save") {
+  if (params.operation === "save" || params.operation === "saveAndApply") {
     const provider = params.provider as { enabled: boolean };
     saved.set(`save:${provider.enabled}:${params.authentication}`);
   }

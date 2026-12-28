@@ -793,9 +793,10 @@ test("headless UI: Native Settings preserves default model on project.models err
   expect(app.count("id:settings.nav.hooks")).toBe(1);
   expect(app.count("id:settings.nav.mobile")).toBe(1);
 
-  // Diagnostic notice visible AND selected model preserved (not cleared).
+  // Diagnostic notice visible, provider list preserved, and standalone Default Model card removed.
   expect(app.texts().some((t) => t.includes("Anthropic"))).toBe(true);
-  expect(app.count("id:settings.models.default.select")).toBe(1);
+  expect(app.count("id:settings.models.provider.anthropic")).toBe(1);
+  expect(app.count("id:settings.models.default.select")).toBe(0);
 
   // Navigate to Worktree -> InlinePathField with native folder picker button exists.
   await app.press("id:settings.nav.worktree");
@@ -992,7 +993,8 @@ test("Partial Host keeps supported Settings writable and explains only missing m
   expect(caps.canWriteProvidersApply && caps.canWriteProvidersDefault && caps.canChooseTaskFolder).toBe(true);
   expect(caps.canWritePlugins).toBe(false);
   const app = await open("./PartialSettingsProbe.tsx", { platform: "macos", width: 1120, height: 900 });
-  await app.waitFor("id:settings.models.default.select");
+  await app.waitFor("id:settings.models.workbench");
+  expect(app.count("id:settings.models.default.select")).toBe(0);
   expect(app.count("id:settings.olderHost")).toBe(0);
   await app.press("id:settings.nav.plugins");
   await app.waitFor("id:settings.olderHost");
