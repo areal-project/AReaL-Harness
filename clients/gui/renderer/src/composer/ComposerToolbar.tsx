@@ -62,9 +62,13 @@ export function composerLeadingActions({
               session.selectorsLocked ||
               session.disabled ||
               sending.has(key) ||
-              !session.authoritativeConfig
+              (!session.cold.local && !session.authoritativeConfig)
             )
               return;
+            if (session.cold.local) {
+              void configure({ options: { permissionPreset: mode } });
+              return;
+            }
             setApplicationPreferences({ defaultPermissionPreset: mode });
             void configure({
               options: planModeOptions(

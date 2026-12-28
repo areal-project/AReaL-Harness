@@ -700,6 +700,10 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
 
   const configure = async (values: Data) => {
     if (readOnly || session.selectorsLocked || disabled || sending.has(key) || !config) return;
+    if (session.cold.local) {
+      session.cold.edit(values);
+      return;
+    }
     const requestId = session.configuration.begin(config.revision);
     markSending(key, true);
     try {

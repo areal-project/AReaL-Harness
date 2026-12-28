@@ -40,6 +40,7 @@ import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
 import type { ComposerContext } from "./types.js";
 import { useComposerDraft, useComposerDraftRestoration } from "./useComposerDraft.js";
 import { isLocalSend, markSending, subscribeSending, unknownSendId } from "./sending.js";
+import { useColdConfiguration } from "./coldConfiguration.js";
 import { resolveComposerConfig } from "./handoffConfig.js";
 
 export function useComposerSession({
@@ -49,6 +50,7 @@ export function useComposerSession({
   readAction,
   executionBlocked,
   persistentEditor,
+  deferred,
 }: ComposerContext) {
   const readOnly = useReadOnly();
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -159,12 +161,40 @@ export function useComposerSession({
     enabled:
       !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
+  const authoritativeConfig = project.configurations?.[thread.id];
+  const summary = project.summaries?.find((item: Data) => item.id === thread.id);
+  const base = resolveComposerConfig(
+    project.id,
+    thread.id,
+    authoritativeConfig ?? thread.desktop?.configuration ?? summary?.desktop?.configuration,
+  );
+  const cached = thread.persistedHistory === true || thread.staleHistory === true;
+  const canDefer =
+    !conversationSubmitReadOnly &&
+    !thread.cloud &&
+    !draft.creatingGoal &&
+    isOrdinaryConversation(thread, base) &&
+    !running &&
+    !compacting;
+  const cold = useColdConfiguration(
+    canDefer ? deferred : undefined,
+    thread.id,
+    base,
+    cached ||
+      wakeable ||
+      silentWarming ||
+      !project.state?.connected ||
+      (thread.executionLocalReady ?? project.localExecutionReady) === false ||
+      !base,
+  );
+  const config = cold.config;
   const connectionUnavailable =
-    (!project.state?.connected &&
+    !cold.local &&
+    ((!project.state?.connected &&
       !wakeable &&
       !silentWarming &&
       !("persistedHistory" in thread && thread.persistedHistory === true)) ||
-    !!project.observationErrors?.[thread.id];
+      !!project.observationErrors?.[thread.id]);
   const baseDisabled = archived || !!draft.reviewDraft.error;
   const queueEditor = useComposerQueueEdit({
     project,
@@ -188,6 +218,7 @@ export function useComposerSession({
   const draftDisabled = baseDisabled || (queueEditor.busy && !configuring) || queueEditor.locked;
   const editorDisabled = draftDisabled || connectionUnavailable || pending || !!unknown;
   const localExecutionBlocked =
+    !cold.local &&
     (thread.executionLocalReady ?? project.localExecutionReady) === false &&
     !wakeable &&
     !silentWarming;
@@ -198,14 +229,14 @@ export function useComposerSession({
   const compatibilityDescription = useId();
   const desktopUnsupported =
     conversationSubmitReadOnly ||
-    (!readOnly && project.desktopCapabilities?.currentCommands === false);
+    (!cold.local && !readOnly && project.desktopCapabilities?.currentCommands === false);
   const { startingTurn, selectorsLocked } = composerControls({
     activeDraft,
     projectionPending,
     compacting,
     running,
     editing: !!queueEditor.edit,
-    cached: thread.persistedHistory === true || thread.staleHistory === true,
+    cached: cached && !cold.local,
   });
   const stop = () => {
     if (executionBlocked) return;
@@ -219,8 +250,7 @@ export function useComposerSession({
     if (disabled || draft.workspaceReferencePending || sending.has(key)) return;
     await queueEditor.save();
   };
-  const authoritativeConfig = project.configurations?.[thread.id];
-  const config = resolveComposerConfig(project.id, thread.id, authoritativeConfig);
+
   const skills = useComposerSkills({
     project,
     threadId: thread.id,
@@ -302,12 +332,13 @@ export function useComposerSession({
     : permission;
   // 持久快照或冷启切在线尚未回填 permissions 时保留已知预设展示，不误闪“不支持”。
   const cachedPermission =
-    executionPermission === "unsupported" &&
+    cold.preset ??
+    (executionPermission === "unsupported" &&
     (thread.persistedHistory ||
       thread.staleHistory ||
       (!config?.permissions && project.core?.features?.permissionPresets === true))
       ? permissionChoices.find((choice) => choice.id === config?.options?.permissionPreset)?.id
-      : undefined;
+      : undefined);
   const planReady = canExecutePlan(config ?? {}, thread, project.state?.queues?.[thread.id]);
   const clear = () =>
     draft.clear(() => {
@@ -397,6 +428,7 @@ export function useComposerSession({
     stop,
     saveQueueEdit,
     authoritativeConfig,
+    cold,
     config,
     skills,
     plugins,
