@@ -49,10 +49,10 @@ impl HttpModel {
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth();
-            builder = builder.use_preconfigured_tls(config);
+            builder = builder.tls_backend_preconfigured(config);
         } else {
             // 明文 WS 已禁重定向；构建短生命周期连接时无需同步读取系统根证书。
-            builder = builder.tls_built_in_root_certs(false);
+            builder = builder.tls_certs_only([]);
         }
         let key = generate_key();
         let is_subagent = REQUEST_SUBAGENT.try_with(|v| *v).unwrap_or(false);

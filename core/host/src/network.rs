@@ -21,17 +21,13 @@ pub(crate) struct NetworkInput {
 
 pub(crate) fn client(input: &NetworkInput) -> Result<Client> {
     let proxies = input.proxies.clone();
-    let mut builder = Client::builder()
+    let builder = Client::builder()
+        .tls_backend_preconfigured(areal_http::tls_config(&input.extra_ca_pem)?)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .proxy(reqwest::Proxy::custom(move |url| {
             proxy_for_url(url, &proxies)
         }));
-    for pem in &input.extra_ca_pem {
-        for certificate in reqwest::Certificate::from_pem_bundle(pem.as_bytes())? {
-            builder = builder.add_root_certificate(certificate);
-        }
-    }
     Ok(builder.build()?)
 }
 

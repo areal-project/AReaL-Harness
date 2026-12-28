@@ -165,7 +165,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "jsonschema",
- "reqwest 0.12.28",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -186,6 +186,7 @@ dependencies = [
  "areal-config",
  "areal-engine",
  "areal-host",
+ "areal-http",
  "areal-local-service",
  "areal-plugins",
  "areal-protocol",
@@ -197,7 +198,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "libc",
- "reqwest 0.12.28",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -253,7 +254,7 @@ version = "0.1.40"
 dependencies = [
  "anyhow",
  "areal-config",
- "areal-engine",
+ "areal-http",
  "areal-mcp",
  "areal-plugins",
  "areal-protocol",
@@ -271,7 +272,7 @@ dependencies = [
  "ignore",
  "jsonschema",
  "libc",
- "reqwest 0.12.28",
+ "reqwest",
  "rquickjs",
  "rusqlite",
  "rustix",
@@ -300,6 +301,7 @@ dependencies = [
  "anyhow",
  "areal-config",
  "areal-engine",
+ "areal-http",
  "areal-local-service",
  "areal-mcp",
  "areal-plugins",
@@ -326,7 +328,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "rcgen",
- "reqwest 0.12.28",
+ "reqwest",
  "ring",
  "rusqlite",
  "rustix",
@@ -335,6 +337,7 @@ dependencies = [
  "security-framework",
  "semver",
  "serde",
+ "serde_core",
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
@@ -343,6 +346,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+ "tower",
  "unsafe-libyaml",
  "url",
  "uuid",
@@ -358,6 +362,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "areal-http"
+version = "0.1.40"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "webpki-roots",
+]
+
+[[package]]
 name = "areal-local-service"
 version = "0.1.40"
 dependencies = [
@@ -369,7 +384,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "libc",
- "reqwest 0.12.28",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -394,7 +409,7 @@ dependencies = [
  "jsonwebtoken",
  "libc",
  "oauth2",
- "reqwest 0.13.5",
+ "reqwest",
  "rmcp",
  "schemars",
  "serde",
@@ -415,6 +430,7 @@ name = "areal-plugins"
 version = "0.1.40"
 dependencies = [
  "anyhow",
+ "areal-http",
  "areal-mcp",
  "base64 0.22.1",
  "flate2",
@@ -422,7 +438,7 @@ dependencies = [
  "libc",
  "node-semver",
  "regex",
- "reqwest 0.12.28",
+ "reqwest",
  "rustix",
  "schemars",
  "serde",
@@ -613,6 +629,7 @@ version = "0.1.40"
 dependencies = [
  "anyhow",
  "areal-config",
+ "areal-http",
  "fs2",
  "httpdate",
  "libc",
@@ -620,7 +637,7 @@ dependencies = [
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "prost",
- "reqwest 0.12.28",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2096,12 +2113,10 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots",
 ]
 
 [[package]]
@@ -3063,7 +3078,7 @@ dependencies = [
  "bytes",
  "http",
  "opentelemetry",
- "reqwest 0.13.5",
+ "reqwest",
 ]
 
 [[package]]
@@ -3078,7 +3093,7 @@ dependencies = [
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "prost",
- "reqwest 0.13.5",
+ "reqwest",
  "thiserror 2.0.18",
 ]
 
@@ -3722,49 +3737,6 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.12.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "futures-channel",
- "futures-core",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "js-sys",
- "log",
- "percent-encoding",
- "pin-project-lite",
- "quinn",
- "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sync_wrapper",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tower",
- "tower-http",
- "tower-service",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-streams 0.4.2",
- "web-sys",
- "webpki-roots",
-]
-
-[[package]]
-name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
@@ -3790,6 +3762,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -3800,7 +3773,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams 0.5.0",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -3835,7 +3808,7 @@ dependencies = [
  "oauth2",
  "pin-project-lite",
  "process-wrap",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -5214,19 +5187,6 @@ dependencies = [
  "indexmap",
  "wasm-encoder",
  "wasmparser",
-]
-
-[[package]]
-name = "wasm-streams"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
-dependencies = [
- "futures-util",
- "js-sys",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]

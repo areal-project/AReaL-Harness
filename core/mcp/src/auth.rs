@@ -52,10 +52,7 @@ pub struct AuthorizedCredential {
     endpoint: String,
     manager: Option<Arc<AuthorizationManager>>,
     store: Option<FileStore>,
-    fixed_header: Option<(
-        reqwest_mcp::header::HeaderName,
-        reqwest_mcp::header::HeaderValue,
-    )>,
+    fixed_header: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
     rejected_token: Arc<std::sync::Mutex<Option<String>>>,
     pub(crate) failed: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) cancelled: CancellationToken,
@@ -100,10 +97,7 @@ impl AuthorizedCredential {
         &self,
         endpoint: &str,
     ) -> std::result::Result<
-        Option<(
-            reqwest_mcp::header::HeaderName,
-            reqwest_mcp::header::HeaderValue,
-        )>,
+        Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
         AuthError,
     > {
         if self.fixed_header.is_none() {
@@ -670,12 +664,7 @@ enum PreparationIntent {
 
 enum Prepared {
     Unavailable,
-    Fixed(
-        (
-            reqwest_mcp::header::HeaderName,
-            reqwest_mcp::header::HeaderValue,
-        ),
-    ),
+    Fixed((reqwest::header::HeaderName, reqwest::header::HeaderValue)),
     Ready(AuthorizationManager, FileStore),
     Pending(AuthorizationSession, tokio::net::TcpListener, FileStore),
 }

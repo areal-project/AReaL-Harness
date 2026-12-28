@@ -35,6 +35,17 @@ impl Engine {
         identity: String,
         request: ForkThread,
     ) -> Result<Thread> {
+        self.fork_thread_with_commit(identity, request, std::future::ready(()))
+            .await
+    }
+
+    /// 在保留容量和快照之后、发布之前等待调用方就绪。最终校验与持久化仍由 Engine 完成。
+    pub async fn fork_thread_with_commit(
+        self: &Arc<Self>,
+        identity: String,
+        request: ForkThread,
+        ready: impl Future<Output = ()> + Send + 'static,
+    ) -> Result<Thread> {
         self.mutate(move |engine| async move {
             let hash = digest(&request)?;
             let method = "areal/thread/fork";
@@ -301,8 +312,9 @@ impl Engine {
                 dynamic_tools: Vec::new(),
                 toolset_revision: 0,
             };
-            #[cfg(feature = "test-support")]
+            #[cfg(test)]
             engine.test_derivation_barrier(method).await;
+            ready.await;
             {
                 let source_state = source_cell.state.lock().await;
                 source_cell.ensure_unarchived(&source_state)?;

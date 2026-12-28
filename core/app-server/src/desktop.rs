@@ -364,9 +364,17 @@ async fn dispatch_inner(
                 .await
         }
         "areal/thread/fork" => {
+            #[cfg(test)]
+            let mut params = params;
+            #[cfg(test)]
+            let ready = crate::rpc_isolation_tests::before_commit(&mut params);
             let request: ForkThread = parse(params)?;
             let request_id = request.request_id.clone();
-            match engine.fork_thread(identity.into(), request).await {
+            #[cfg(test)]
+            let fork = engine.fork_thread_with_commit(identity.into(), request, ready);
+            #[cfg(not(test))]
+            let fork = engine.fork_thread(identity.into(), request);
+            match fork.await {
                 Ok(mut thread) => {
                     // 目标之后可能已积累大历史，幂等响应保持与首次创建相同的摘要边界。
                     thread.turns.clear();

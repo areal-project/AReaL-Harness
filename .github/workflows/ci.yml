@@ -498,7 +498,7 @@ jobs:
         run: |
           mkdir -p target/ci/nextest-parity
           HOST_FILTER='package(areal-host) | package(areal-app-server) | package(areal-server) | package(areal-cli) | package(areal-tui)'
-          RUNTIME_FILTER='package(areal-config) | package(areal-protocol) | package(areal-host-protocol) | package(areal-client-core) | package(areal-client-transport) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)'
+          RUNTIME_FILTER='package(areal-config) | package(areal-protocol) | package(areal-host-protocol) | package(areal-client-core) | package(areal-client-transport) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-http) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)'
           t0=$(date +%s)
           # 三次归档保持完全相同的 --workspace --exclude 集合以共享一次 Cargo 编译结果，仅通过 -E 过滤入包二进制。
           cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native \

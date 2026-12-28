@@ -63,7 +63,6 @@ async fn ambiguous_browser_attachment_keeps_the_original_target_across_lazy_rest
     e.shutdown().await;
 }
 
-#[cfg(feature = "test-support")]
 fn pause_derived(
     engine: &Arc<Engine>,
     method: &'static str,
@@ -77,7 +76,6 @@ fn pause_derived(
     pair
 }
 
-#[cfg(feature = "test-support")]
 async fn derive(engine: &Arc<Engine>, method: &str, source: &str, key: &str) -> Result<Thread> {
     match method {
         "areal/thread/fork" => engine.fork_thread("owner".into(), fork(source,key)).await,
@@ -87,7 +85,6 @@ async fn derive(engine: &Arc<Engine>, method: &str, source: &str, key: &str) -> 
     }
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn derived_snapshot_is_reserved_against_gc_and_capacity_until_commit_or_rejection() {
     for method in ["areal/thread/fork", "areal/side/start", "areal/side/create"] {
@@ -151,7 +148,6 @@ async fn derived_snapshot_is_reserved_against_gc_and_capacity_until_commit_or_re
     }
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn executable_side_rechecks_the_source_archive_before_publishing() {
     let home = tempfile::tempdir().unwrap();
@@ -183,7 +179,6 @@ async fn executable_side_rechecks_the_source_archive_before_publishing() {
     e.shutdown().await;
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn only_one_read_only_side_can_claim_the_last_live_slot_at_commit() {
     struct Waiting;
@@ -331,7 +326,6 @@ async fn original_derivation_waits_only_for_its_own_source_and_request() {
     reopened.shutdown().await;
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn drain_waits_for_inflight_fork_without_pausing_empty_queue_while_archive_fences_source() {
     let home = tempfile::tempdir().unwrap();

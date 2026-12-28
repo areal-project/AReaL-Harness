@@ -7,6 +7,34 @@ use tokio_tungstenite::tungstenite::Message as Wire;
 
 type Barriers = HashMap<String, (Arc<Notify>, Arc<Notify>)>;
 static BARRIERS: LazyLock<RwLock<Barriers>> = LazyLock::new(Default::default);
+pub(super) fn before_commit(params: &mut Value) -> impl Future<Output = ()> + use<> {
+    let barrier = params
+        .as_object_mut()
+        .and_then(|p| p.remove("_testCommitBarrier"))
+        .and_then(|token| BARRIERS.write().unwrap().remove(token.as_str()?));
+    async move {
+        if let Some((entered, release)) = barrier {
+            entered.notify_one();
+            release.notified().await;
+        }
+    }
+}
+
+pub(super) async fn hold_state(
+    engine: &Engine,
+    id: &str,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+) {
+    engine
+        .with_thread_exclusive(id, async {
+            entered.notify_one();
+            release.notified().await;
+        })
+        .await
+        .unwrap();
+}
+
 pub(super) async fn pause(params: &mut Value) {
     let Some(token) = params
         .as_object_mut()
@@ -454,8 +482,12 @@ async fn check_real_lock(stage: &str) {
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
         let holder = if stage == "fork" {
-            engine.test_pause_fork_commit(entered.clone(), release.clone());
-            socket.send(Wire::Text(json!({"id":10,"method":"areal/thread/fork","params":{"requestId":"real-lock","sourceThreadId":source.id,"anchor":{"turnId":anchor.id,"boundary":"before"},"workspaceMode":"sharedCurrent"}}).to_string().into())).await.unwrap();
+            let token = uuid::Uuid::new_v4().to_string();
+            BARRIERS
+                .write()
+                .unwrap()
+                .insert(token.clone(), (entered.clone(), release.clone()));
+            socket.send(Wire::Text(json!({"id":10,"method":"areal/thread/fork","params":{"_testCommitBarrier":token,"requestId":"real-lock","sourceThreadId":source.id,"anchor":{"turnId":anchor.id,"boundary":"before"},"workspaceMode":"sharedCurrent"}}).to_string().into())).await.unwrap();
             None
         } else {
             let owner = engine.clone();
@@ -463,7 +495,7 @@ async fn check_real_lock(stage: &str) {
             let entered = entered.clone();
             let release = release.clone();
             Some(tokio::spawn(async move {
-                owner.test_hold_thread_state(&id, entered, release).await
+                hold_state(&owner, &id, entered, release).await
             }))
         };
         tokio::time::timeout(Duration::from_secs(2), entered.notified())

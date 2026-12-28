@@ -122,6 +122,7 @@ fn http(url: &str) -> Result<Vec<u8>> {
         "invalid registry URL"
     );
     let client = reqwest::blocking::Client::builder()
+        .tls_backend_preconfigured(areal_http::tls_config(&[])?)
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()?;

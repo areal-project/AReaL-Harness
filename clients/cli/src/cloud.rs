@@ -91,7 +91,7 @@ impl Backend {
         Ok(Self {
             url: base_url(&config.url)?,
             token: config.token,
-            client: Client::builder()
+            client: areal_http::builder()?
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(120))
                 .build()?,

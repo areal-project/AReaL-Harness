@@ -11,6 +11,7 @@ name = "areal"
 path = "src/main.rs"
 
 [dependencies]
+areal-http.workspace = true
 areal-client-transport.workspace = true
 areal-trajectory.workspace = true
 areal-tui.workspace = true

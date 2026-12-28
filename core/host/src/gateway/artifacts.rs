@@ -220,7 +220,7 @@ impl Session {
         url.set_fragment(None);
         url.query_pairs_mut()
             .append_pair("threadId", &reference.thread_id);
-        let client = reqwest::Client::builder()
+        let client = areal_http::builder()?
             .no_proxy()
             .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())

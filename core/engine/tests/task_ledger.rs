@@ -612,7 +612,6 @@ async fn missing_committed_task_payload_fails_closed_on_restart() {
     reopened.shutdown().await;
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn commit_faults_preserve_the_committed_root_and_reconcile_unknown_replace_before_retry() {
     use areal_engine::TaskCommitFault;

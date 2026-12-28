@@ -704,7 +704,7 @@ async fn work_overview_observer_is_scoped_before_paging() {
 async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(dir.path(), Arc::new(TextModel), Limits::default()).unwrap();
-    let resume_scheduler = engine.test_defer_goal_scheduler();
+    let deferred = engine.defer_goal_scheduler().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = CancellationToken::new();
@@ -1094,7 +1094,7 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     .await;
     assert_eq!(jump["result"]["queueRevision"], revision + 1, "{jump}");
     assert_eq!(jump["result"]["queueItemId"], queued["queueItemId"]);
-    resume_scheduler();
+    drop(deferred);
     let history = engine.wait(id).await.unwrap();
     assert_eq!(history.turns.len(), 2);
     assert_eq!(jump["result"]["turnId"], history.turns[1].id);

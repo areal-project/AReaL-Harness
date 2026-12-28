@@ -823,13 +823,13 @@ async fn connect_one(
                     })?;
                 config = config.auth_header(token);
             }
-            let mut default_headers = reqwest_mcp::header::HeaderMap::new();
+            let mut default_headers = reqwest::header::HeaderMap::new();
             if let Some(p) = plugin {
                 let mut headers = std::collections::HashMap::new();
                 for (key, value) in &p.headers {
                     if key.eq_ignore_ascii_case("authorization") {
                         default_headers.insert(
-                            reqwest_mcp::header::AUTHORIZATION,
+                            reqwest::header::AUTHORIZATION,
                             value
                                 .parse()
                                 .map_err(|_| anyhow::anyhow!("invalid MCP authorization header"))?,
@@ -851,7 +851,7 @@ async fn connect_one(
                         .ok_or_else(|| anyhow::anyhow!("missing MCP header credential"))?;
                     if key.eq_ignore_ascii_case("authorization") {
                         default_headers.insert(
-                            reqwest_mcp::header::AUTHORIZATION,
+                            reqwest::header::AUTHORIZATION,
                             value
                                 .parse()
                                 .map_err(|_| anyhow::anyhow!("invalid MCP authorization header"))?,
@@ -869,11 +869,11 @@ async fn connect_one(
                 config = config.custom_headers(headers);
             }
             let explicit_authorization = default_headers
-                .contains_key(reqwest_mcp::header::AUTHORIZATION)
+                .contains_key(reqwest::header::AUTHORIZATION)
                 || config.auth_header.is_some();
-            let client = reqwest_mcp::Client::builder()
+            let client = reqwest::Client::builder()
                 .default_headers(default_headers)
-                .redirect(reqwest_mcp::redirect::Policy::none())
+                .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(10))
                 .build()?;
             handler

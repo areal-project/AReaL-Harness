@@ -175,7 +175,7 @@ fn build_tls_http_client() -> Result<reqwest::Client> {
     .with_root_certificates(roots)
     .with_no_client_auth();
     Ok(reqwest::Client::builder()
-        .use_preconfigured_tls(tls)
+        .tls_backend_preconfigured(tls)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .timeout(Duration::from_secs(15))

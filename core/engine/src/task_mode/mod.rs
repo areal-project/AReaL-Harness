@@ -12,7 +12,7 @@ pub use catalog::{
 };
 pub(crate) mod directory;
 mod ledger;
-#[cfg(feature = "test-support")]
+#[cfg(test)]
 pub use ledger::TaskCommitFault;
 mod delegations;
 mod desktop_schedules;
@@ -75,7 +75,7 @@ struct Snapshot {
     corrupted_run_ids: HashSet<String>,
     #[serde(skip)]
     root: std::path::PathBuf,
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     #[serde(skip)]
     fault: Arc<std::sync::Mutex<Option<TaskCommitFault>>>,
 }
@@ -101,7 +101,7 @@ pub(crate) struct Tasks {
     events: broadcast::Sender<Value>,
     changed: Arc<tokio::sync::Notify>,
     started: AtomicBool,
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     clock: std::sync::atomic::AtomicI64,
     frozen: AtomicBool,
     hosts: Mutex<BTreeMap<String, ScheduleHost>>,
@@ -129,7 +129,7 @@ impl Tasks {
             events: broadcast::channel(256).0,
             changed: Arc::new(tokio::sync::Notify::new()),
             started: AtomicBool::new(false),
-            #[cfg(feature = "test-support")]
+            #[cfg(test)]
             clock: std::sync::atomic::AtomicI64::new(-1),
             frozen: AtomicBool::new(false),
         })

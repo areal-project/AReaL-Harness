@@ -61,13 +61,11 @@ async fn run_send_sequence(natural: bool) {
         .unwrap()
         .id;
     let caps = queue_caps();
-    let mut resume = natural.then(|| engine.test_defer_goal_scheduler());
+    let mut deferred = natural.then(|| engine.defer_goal_scheduler().unwrap());
     let mut running = None;
     for text in ["0", "1", "2", "3", "4"] {
         if text == "4" {
-            if let Some(resume) = resume.take() {
-                resume();
-            }
+            drop(deferred.take());
             let (prompt, release) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
                 .await
                 .unwrap()

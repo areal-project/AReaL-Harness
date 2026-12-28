@@ -903,7 +903,7 @@ impl HttpModelFactory {
         let client = match &self.client {
             Some(client) => client.clone(),
             None => {
-                let mut builder = reqwest::Client::builder()
+                let mut builder = areal_http::builder()?
                     .connect_timeout(Duration::from_secs(10))
                     .redirect(reqwest::redirect::Policy::none());
                 if let Some(environment) = proxy_environment {

@@ -179,7 +179,7 @@ impl Engine {
     }
 
     // 旧账本的迁移夹具由测试显式驱动，生产调度器不能重新扫描定时任务。
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     pub async fn advance_schedule_fixture(self: &Arc<Self>, task_id: &str) -> Result<()> {
         if self.task_read(task_id).await?.mode != TaskMode::Scheduled {
             return Err(Error::Conflict);

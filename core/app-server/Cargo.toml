@@ -38,7 +38,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-areal-engine = { path = "../engine", features = ["test-support"] }
 areal-plugins.workspace = true
 areal-mcp.workspace = true
 areal-local-service.workspace = true
