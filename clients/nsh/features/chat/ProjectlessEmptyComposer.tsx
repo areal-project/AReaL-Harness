@@ -26,14 +26,12 @@ import {
 } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { ContextMeterTrigger } from "./ComposerControls";
-import type { ShellHostAdapter } from "./types";
+import { isPlainRecord } from "../../shared/hostRpcError";
+import { modelAvailable, type Catalog } from "./composer/catalog";
+import type { Model, ShellHostAdapter } from "./types";
 
-type ProjectlessModelItem = {
-  providerId?: string;
-  modelId?: string;
-  name?: string;
-  available?: boolean;
-};
+type Choice = Model & { label: string };
+type CatalogState = "loading" | "error" | "empty" | "unavailable" | "ready";
 
 /**
  * 无项目工作台就绪态（1:1 对齐 Electron ProjectlessDraft）：
@@ -51,40 +49,43 @@ export function ProjectlessEmptyComposer(props: {
   const text = signal("");
   const preparing = signal(false);
   const error = signal("");
-  const modelLabel = signal("");
+  const catalog = signal<CatalogState>("loading");
+  const models = signal<Choice[]>([]);
+  const selection = signal<Model | undefined>(undefined);
+  const selected = () => models().find(m => m.providerId === selection()?.providerId && m.modelId === selection()?.modelId);
   let disposed = false;
   let requestId = "";
+  cleanup(() => { disposed = true; });
 
-  cleanup(() => {
-    disposed = true;
-  });
-
-  if (props.host.projectlessCatalog) {
-    void props.host
-      .projectlessCatalog()
-      .then((raw) => {
-        if (disposed || !raw) return;
-        const last = (raw as { lastAcceptedModel?: { model?: { modelId?: string } } })
-          .lastAcceptedModel?.model?.modelId;
-        const list = Array.isArray((raw as { models?: ProjectlessModelItem[] }).models)
-          ? ((raw as { models: ProjectlessModelItem[] }).models)
-          : [];
-        const chosen =
-          (last && list.find((m) => m.modelId === last && m.available !== false)) ||
-          list.find((m) => m.available !== false) ||
-          list[0];
-        if (chosen) {
-          modelLabel.set(chosen.name?.trim() || chosen.modelId?.trim() || "");
+  const loadModels = async () => {
+    catalog.set("loading");
+    try {
+      const raw = await props.host.projectlessCatalog?.();
+      if (disposed) return;
+      if (!raw || !Array.isArray(raw.models)) throw Error("Invalid catalog");
+      const choices: Choice[] = [];
+      for (const row of raw.models) {
+        if (!isPlainRecord(row) || typeof row.modelId !== "string" ||
+            (row.providerId !== null && typeof row.providerId !== "string")) throw Error("Invalid model");
+        if (row.providerId && modelAvailable(row as Catalog["models"][number])) {
+          const label = typeof row.displayName === "string" ? row.displayName.trim() : "";
+          choices.push({ providerId: row.providerId, modelId: row.modelId, label: label || row.modelId });
         }
-      })
-      .catch(() => {
-        // 目录加载失败保持静默，由提交路径给出明确错误提示。
-      });
-  }
+      }
+      models.set(choices);
+      const last = isPlainRecord(raw.lastAcceptedModel) ? raw.lastAcceptedModel.model : null;
+      const preferred = isPlainRecord(last) && choices.find(m => m.providerId === last.providerId && m.modelId === last.modelId);
+      if (!selected() && choices.length) selection.set(preferred || choices[0]);
+      catalog.set(!raw.models.length ? "empty" : choices.length ? "ready" : "unavailable");
+    } catch {
+      if (!disposed) catalog.set("error");
+    }
+  };
+  void loadModels();
 
   const handleSubmit = async () => {
     const trimmed = text().trim();
-    if (!trimmed || preparing() || props.busy || !props.host.prepareProjectless) return;
+    if (catalog() !== "ready" || !selected() || !trimmed || preparing() || props.busy || !props.host.prepareProjectless) return;
     preparing.set(true);
     error.set("");
     try {
@@ -164,6 +165,24 @@ export function ProjectlessEmptyComposer(props: {
             </View>
           ) : null
         }
+
+        {() => {
+          const phase = catalog();
+          if (phase === "ready") return null;
+          const label = phase === "loading" ? tr("Loading available models…") : phase === "error" ? tr("Could not load model catalog") :
+            phase === "empty" ? tr("No models configured.") : tr("No models available.");
+          return (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+              <Text testID={"projectless.catalog." + phase} style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>{label}</Text>
+              {phase !== "loading" ? (
+                <Button testID="projectless.catalog.retry" variant="ghost" size="xs" onPress={() => void loadModels()}>{tr("Retry")}</Button>
+              ) : null}
+              {props.onOpenModelsSettings && phase !== "loading" ? (
+                <Button variant="ghost" size="xs" onPress={props.onOpenModelsSettings}>{tr("Open Models settings")}</Button>
+              ) : null}
+            </View>
+          );
+        }}
 
         {/* 贴合在输入卡顶部的项目外环境条 */}
         <View
@@ -301,21 +320,21 @@ export function ProjectlessEmptyComposer(props: {
             </View>
 
             <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 2 }}>
-              {() =>
-                modelLabel() ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    testID="projectless.modelLabel"
-                    disabled={!props.onOpenModelsSettings}
-                    onPress={() => props.onOpenModelsSettings?.()}
-                    labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "500", color: surfacePalette(colorScheme()).text }}
-                  >
-                    {modelLabel()}
+              {() => selected() ? (
+                <DropdownMenu placement="top" align="end" trigger={
+                  <Button variant="ghost" size="xs" testID="projectless.modelLabel" disabled={preparing()}
+                    labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "500", color: surfacePalette(colorScheme()).text }}>
+                    {selected()?.label}
                     <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
                   </Button>
-                ) : null
-              }
+                }>
+                  {models().map(model => (
+                    <DropdownMenuItem onSelect={() => selection.set(model)}>
+                      {model.label + " · " + model.providerId}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenu>
+              ) : null}
               <View
                 style={{
                   flexDirection: "row",
@@ -342,7 +361,7 @@ export function ProjectlessEmptyComposer(props: {
             {() => {
               const scheme = colorScheme();
               const palette = surfacePalette(scheme);
-              const disabled = !text().trim() || preparing() || props.busy;
+              const disabled = catalog() !== "ready" || !selected() || !text().trim() || preparing() || props.busy;
               return (
                 <BaseButton
                   testID="projectless.composer.send"

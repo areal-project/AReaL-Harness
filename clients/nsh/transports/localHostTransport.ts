@@ -1799,7 +1799,8 @@ export function createOrdinaryHostWsAdapter(
       if (closed || socket !== active.ws) {
         throw Error("Host connection changed");
       }
-      return (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+      if (!isPlainRecord(result) || !Array.isArray(result.models)) throw Error("Invalid projectless catalog");
+      return result;
     },
     settingsLocalAvailable: !!options?.settingsLocalCall,
     async settingsRequest(target, call) {
@@ -1859,6 +1860,8 @@ export function createOrdinaryHostWsAdapter(
         }
       }
       if (closed || socket !== active.ws || !currentProject()) throw Error("Settings target changed");
+      if (method === "bots.command" && (!isPlainRecord(result) || result.method !== method || result.commandId !== commandId))
+        throw Object.assign(Error("Unconfirmed Bot command"), { commandId, submissionUnknown: true });
       return result;
     },
     async localSettings(method, params, connectionId) {

@@ -1701,6 +1701,8 @@ const zhCN = {
   "e.g. Alex": "例如 程毅",
   "Bot service URL": "Bot 服务地址",
   "Review for me": "自动审查",
+  "No models configured.": "尚未配置模型。",
+  "Could not prepare the workspace. Try again.": "无法准备工作区，请重试。",
   "Preparing workspace…": "正在准备工作区…",
   "Unable to read Bot service status.": "无法读取 Bot 服务状态。",
   "Bot request unconfirmed. Refresh to check status.": "Bot 请求结果尚未确认，请刷新查看状态。",
