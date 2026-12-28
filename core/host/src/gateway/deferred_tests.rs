@@ -76,13 +76,15 @@ async fn deferred_cold_fifo_and_principal_isolation() {
                 assert!(receipt.get("admissionState").is_none());
             }
             phase(&f, &first, "preparing").await;
-            for req in [read(&f, &first), cancel(&first)] {
+            let mut other = enabled(&f, "b");
+            let missing = send(&f, "missing");
+            let mut expected = other.request(&read(&f, &missing)).await.unwrap();
+            assert_eq!(expected["admissionState"], "notFound");
+            expected["commandId"] = first["commandId"].clone();
+            assert_eq!(other.request(&read(&f, &first)).await.unwrap(), expected);
+            for req in [&first, &missing] {
                 assert_eq!(
-                    enabled(&f, "b")
-                        .request(&req)
-                        .await
-                        .unwrap_err()
-                        .to_string(),
+                    other.request(&cancel(req)).await.unwrap_err().to_string(),
                     "NOT_FOUND"
                 );
             }
@@ -138,7 +140,7 @@ async fn deferred_cold_revalidation_and_precancel_never_dispatch() {
     tokio::task::LocalSet::new()
         .run_until(async {
             for scenario in [
-                "cancel", "revoke", "revision", "rebind", "replace", "expiry",
+                "disable", "cancel", "revoke", "revision", "rebind", "replace", "expiry",
             ] {
                 let mut f = Fixture::new().await;
                 let mut session = enabled(&f, "a");
@@ -161,6 +163,13 @@ async fn deferred_cold_revalidation_and_precancel_never_dispatch() {
                             session.request(&cancel(&req)).await.unwrap()["outcome"],
                             "cancelled"
                         );
+                    }
+                    "disable" => {
+                        let snapshot = f.host.remote.snapshot(&f.host.registry).unwrap();
+                        let mut config = snapshot["config"].clone();
+                        config["enabled"] = json!(false);
+                        config["directEnabled"] = json!(false);
+                        f.host.remote.dispatch("remote.gateway.replace",json!({"requestId":uuid::Uuid::new_v4(),"expectedGeneration":f.host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":f.source,"config":config}),"fixture",&f.host.identity.generation,&f.host.registry,std::slice::from_ref(&f.alias)).unwrap();
                     }
                     "revoke" => f.grant("a", |g| g["status"] = json!("revoked")),
                     "revision" => f.grant("a", |g| g["revision"] = json!(2)),
@@ -200,6 +209,9 @@ async fn deferred_cold_revalidation_and_precancel_never_dispatch() {
                 )
                 .await;
                 assert!(row["input"].is_null() && row["fence"].is_null());
+                if scenario == "disable" {
+                    assert_eq!(row["phase"]["error"]["code"], "FORBIDDEN");
+                }
                 if scenario == "expiry" {
                     assert_eq!(row["phase"]["error"]["code"], "EXPIRED");
                 }
@@ -520,4 +532,44 @@ async fn config_rejections() {
     assert!(!result.to_string().contains("private diagnostic"));
     assert_eq!(session.request(&req).await.unwrap(), result);
     assert!(f.calls.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_other_peer_keeps_normal_receipt_with_same_command_id() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let req = send(&f, "private");
+            let command = req["commandId"].as_str().unwrap();
+            let (b, token) = f.review(enabled(&f, "b")).await;
+            let answering = Fixture::dispatch(b, f.answer(token, command));
+            f.call("areal/interaction/list")
+                .await
+                .reply(json!({"data":[Fixture::item("pending")]}));
+            f.call("areal/interaction/respond")
+                .await
+                .reply(json!({"answered":true,"requestId":"interaction"}));
+            f.call("areal/interaction/list")
+                .await
+                .reply(json!({"data":[Fixture::item("answered")]}));
+            let (b, original) = answering.await.unwrap();
+            let original = original.unwrap();
+            assert_eq!(original["admissionState"], "accepted");
+            let mut a = enabled(&f, "a");
+            a.request(&req).await.unwrap();
+            let hold = f.call("areal/server/status").await;
+            let mut reading = Fixture::dispatch(b, read(&f, &req));
+            let result = tokio::select! {
+                done = &mut reading => done.unwrap().1.unwrap(),
+                call = f.call("areal/interaction/list") => {
+                    call.reply(json!({"data":[Fixture::item("answered")]}));
+                    reading.await.unwrap().1.unwrap()
+                }
+            };
+            assert_eq!(result["operationId"], original["operationId"]);
+            assert_eq!(result["admissionState"], "accepted");
+            a.request(&cancel(&req)).await.unwrap();
+            hold.disconnect();
+        })
+        .await;
 }

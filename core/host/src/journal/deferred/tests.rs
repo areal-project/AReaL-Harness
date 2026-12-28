@@ -508,14 +508,14 @@ async fn deferred_lookup_and_fifo_survive_release_and_restart() -> Result<()> {
     assert!(
         journal
             .deferred_find("other", "logical", first.command_id)
-            .await
-            .is_err()
+            .await?
+            .is_none()
     );
     assert!(
         journal
             .deferred_find("device", "other", first.command_id)
-            .await
-            .is_err()
+            .await?
+            .is_none()
     );
     assert!(
         journal

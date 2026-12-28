@@ -49,6 +49,10 @@ impl Host {
         }
         let snapshot = self.remote.snapshot(&self.registry)?;
         let config = &snapshot["config"];
+        ensure!(
+            config["enabled"] == true || config["directEnabled"] == true,
+            "FORBIDDEN"
+        );
         let source = text(&snapshot, "sourceId")?;
         let owner = wire::Identity::from_base64(text(config, "identity")?)?
             .peer()

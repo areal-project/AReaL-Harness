@@ -181,19 +181,16 @@ impl Journal {
         self.run(move |store| {
             let key = {
                 let routes = store.demand.routes.lock().unwrap();
-                let mut matching = routes
-                    .values()
-                    .flatten()
-                    .filter(|r| r.key.command_id == command);
-                let Some(first) = matching.next() else {
+                let mut owned = routes.values().flatten().filter(|r| {
+                    r.key.command_id == command
+                        && r.logical == logical
+                        && r.key.principal == principal
+                });
+                let Some(first) = owned.next() else {
                     return Ok(None);
                 };
-                let mut owned = std::iter::once(first)
-                    .chain(matching)
-                    .filter(|r| r.logical == logical && r.key.principal == principal);
-                let key = owned.next().context("NOT_FOUND")?.key.clone();
                 ensure!(owned.next().is_none(), "COMMAND_CONFLICT");
-                key
+                first.key.clone()
             };
             store.apply(&key, Action::Read).map(Some)
         })
