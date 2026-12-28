@@ -271,6 +271,32 @@ test("deferred receipts separate Host preparation from Core admission", () => {
     conforms(cancel, { commandId, receiptSequence, outcome });
   }
   conforms(cancel, { commandId, receiptSequence, outcome: "dispatching" }, false);
+});
+
+test("deferred rejection explains failure and acceptance preserves cancellation intent", () => {
+  const stored = schema.$defs.RemoteDeferredReceipt.examples[0];
+  const error = { code: "TARGET_CHANGED", message: "Worktree changed" };
+  const rejected = { ...stored, preparationPhase: "rejected" };
+  const accepted = { ...stored, preparationPhase: "accepted", cancelRequested: true };
+  const check = (receipt, valid) => {
+    conforms(methodRef("remote", "session.sendDeferred", "result"), receipt, valid);
+    conforms(methodRef("remote", "command.read", "result"), receipt, valid);
+    conforms("#/$defs/RemoteNotification", { event: "command.updated", receipt }, valid);
+  };
+  check({ ...rejected, error }, true);
+  check(rejected, false);
+  check({ ...rejected, error: { code: error.code } }, false);
+  for (const preparationPhase of ["stored", "preparing", "dispatching", "cancelled", "unknown"]) {
+    check({ ...stored, preparationPhase, error }, false);
+  }
+  for (const target of [{ turnId: "t" }, { queueItemId: "q" }]) {
+    check({ ...accepted, ...target }, true);
+    check({ ...accepted, ...target, error }, false);
+    check({ ...accepted, ...target, cancelRequested: "true" }, false);
+  }
+});
+
+test("deferred sends freeze configuration and structured uploaded attachments", () => {
   const input = schema.$defs.RemoteSessionSendDeferredRequest.examples[0].params;
   const ref = "#/$defs/RemoteSessionSendDeferredParams";
   conforms(ref, {
@@ -284,8 +310,27 @@ test("deferred receipts separate Host preparation from Core admission", () => {
   });
   conforms(ref, { ...input, options: { permissionPreset: "other" } }, false);
   conforms(ref, { ...input, draftRevision: -1 }, false);
-  conforms(ref, { ...input, attachments: ["areal://blob/ready"] });
-  conforms(ref, { ...input, attachments: ["file:///mutable"] }, false);
+  const file = { type: "file", url: "areal://blob/ready_1", name: "a.txt", mimeType: "text/plain" };
+  const attachments = [
+    file,
+    { type: "image", url: "areal://blob/i" },
+    { type: "audio", url: "areal://blob/a" },
+  ];
+  conforms(ref, { ...input, attachments });
+  for (const invalid of [
+    file.url,
+    { url: file.url },
+    { type: "file" },
+    { ...file, type: "video" },
+    { ...file, url: "file:///mutable" },
+    { ...file, url: "areal://blob/" + "x".repeat(244) },
+    { ...file, name: "x".repeat(256) },
+    { ...file, mimeType: "x".repeat(129) },
+    { ...file, path: "/local" },
+  ]) {
+    conforms(ref, { ...input, attachments: [invalid] }, false);
+  }
+  conforms(ref, { ...input, attachments: Array(17).fill(file) }, false);
 });
 
 test("idle queue steering declares its capability and preserves a typed receipt", () => {
@@ -847,8 +892,17 @@ if (!process.env.RC12_TLS_HOME) {
       for (const method of ["session.sendDeferred", "command.cancel"]) {
         assert.ok(!negotiated.writeMethods.includes(method));
         const deferred = schema.$defs[methodRef("remote", method, "request").slice(8)].examples[0];
-        const unavailable = await exchange({ version: 1, ...deferred });
+        const commandId = randomUUID();
+        const unavailable = await exchange({
+          version: 1,
+          ...deferred,
+          commandId,
+          context: { projectId: receipt.projectId },
+          params: { ...deferred.params, executionProjectId: receipt.projectId },
+        });
         assert.equal(unavailable.error?.code, "CAPABILITY_UNAVAILABLE");
+        assert.equal(unavailable.error.commandId, commandId);
+        assert.equal(unavailable.error.submissionUnknown, false);
       }
       const settled = await local.request("terminals.settle", {
         expectedGeneration,
@@ -1195,6 +1249,7 @@ if (!process.env.RC12_TLS_HOME) {
       });
       assert.equal(cancel.error?.code, "CAPABILITY_UNAVAILABLE");
       assert.equal(cancel.error.commandId, commandId);
+      assert.equal(cancel.error.submissionUnknown, false);
       const miss = await writer.rpc({
         method: "command.read",
         context: cold,

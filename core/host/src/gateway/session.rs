@@ -122,10 +122,12 @@ impl gateway_owner::LocalSession {
         error: &anyhow::Error,
         reply: &mut Value,
     ) {
-        if !matches!(
-            request["method"].as_str(),
-            Some("session.create" | "session.send")
-        ) {
+        let method = request["method"].as_str().unwrap_or_default();
+        // 禁用期间这两个方法在解析项目和查日志前就已拒绝，不能依赖项目可用性。
+        let disabled = !DEFERRED_SEND_ENABLED
+            && DEFERRED_METHODS.contains(&method)
+            && reply["code"] == "CAPABILITY_UNAVAILABLE";
+        if !disabled && !matches!(method, "session.create" | "session.send") {
             return;
         }
         let (Some(project), Some(command)) = (
@@ -150,7 +152,7 @@ impl gateway_owner::LocalSession {
         if error.is::<ProjectUnavailableBeforeAdmission>()
             || (deterministic
                 && uuid::Uuid::parse_str(command).is_ok()
-                && matches!(self.0.command_record(project, command), Ok(None)))
+                && (disabled || matches!(self.0.command_record(project, command), Ok(None))))
         {
             reply["commandId"] = json!(command);
             reply["submissionUnknown"] = json!(false);

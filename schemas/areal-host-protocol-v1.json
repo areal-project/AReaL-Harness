@@ -8683,9 +8683,37 @@
           "type": "array",
           "maxItems": 16,
           "items": {
-            "type": "string",
-            "pattern": "^areal://blob/[A-Za-z0-9_-]+$",
-            "maxLength": 256
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "file"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^areal://blob/[A-Za-z0-9_-]+$",
+                "maxLength": 256
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 255
+              },
+              "mimeType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[ -~]+$"
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "additionalProperties": false
           }
         },
         "expectedConfigRevision": {
@@ -8786,7 +8814,6 @@
                 "preparing",
                 "dispatching",
                 "cancelled",
-                "rejected",
                 "unknown"
               ]
             },
@@ -8830,6 +8857,10 @@
             },
             "turnId": {
               "$ref": "#/$defs/RemoteBindingId"
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
             }
           },
           "required": [
@@ -8868,6 +8899,10 @@
             },
             "queueItemId": {
               "$ref": "#/$defs/RemoteBindingId"
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
             }
           },
           "required": [
@@ -8878,6 +8913,48 @@
             "storedAtMs",
             "preparationPhase",
             "queueItemId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "executionProjectId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "threadId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "receiptSequence": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "storedAtMs": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "preparationPhase": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
+            },
+            "error": {
+              "$ref": "#/$defs/RemoteError"
+            }
+          },
+          "required": [
+            "commandId",
+            "executionProjectId",
+            "threadId",
+            "receiptSequence",
+            "storedAtMs",
+            "preparationPhase",
+            "error"
           ],
           "additionalProperties": false
         }
