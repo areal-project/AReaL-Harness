@@ -314,6 +314,7 @@ export class Viewport {
     readonly interactive = false,
     readonly identity?: BrowserViewportIdentity,
     readonly supportsRecoveryAction = false,
+    private resumePage?: BrowserPage,
   ) {
     this.snapshot = {
       ...(resume ?? { pages: [] }),
@@ -322,6 +323,10 @@ export class Viewport {
         ? { pendingCommand: { ...resume.pendingCommand, state: "unknown" } }
         : {}),
     };
+  }
+
+  get hasSubscriptionTarget(): boolean {
+    return Boolean(this.view.state || this.resumePage);
   }
 
   get hasActiveSubscription(): boolean {
@@ -437,6 +442,7 @@ export class Viewport {
 
   /** 断连时仅清运行时订阅与画布，绝不丢弃未决 UNKNOWN 原 commandId 以便重连后核对。 */
   disconnect() {
+    this.resumePage = undefined;
     this.visible = false;
     this.revision++;
     // 断连时保留释放事件和它们的回调，供恢复后的旧 fence 对账，避免控制权切换前丢失 keyUp/mouseReleased。
@@ -458,6 +464,7 @@ export class Viewport {
 
   /** Host 要求重启（recoveryAction=restartHost）时同时清画面、订阅与陈旧页面态，保留未决 UNKNOWN。 */
   async clearForHostRestart() {
+    this.resumePage = undefined;
     this.visible = false;
     this.revision++;
     this.clearInputQueue();
@@ -571,8 +578,9 @@ export class Viewport {
     await this.hide();
     if (rev !== this.revision) return;
     this.visible = true;
-    const page = this.view.state?.fence.page;
-    if (!page) return;
+    // 页面标识只用于重新申请订阅，核权通过且回执匹配前不向视图发布任何旧状态。
+    const page = this.view.state?.fence.page ?? this.resumePage;
+    if (!page || !equal(page.target, this.target)) return;
     const expectedCodec = hybrid ? "hybrid" : "jpeg";
     const expectedMaxBytes = hybrid ? HYBRID_MAX_PAYLOAD_BYTES : JPEG_MAX_PAYLOAD_BYTES;
     const s = await this.request<Subscription>("browser.session.subscribe", {
@@ -596,6 +604,7 @@ export class Viewport {
       if (rev === this.revision) throw Error("Invalid browser subscription");
       return;
     }
+    this.resumePage = undefined;
     this.sub = s;
     this.seq = 0;
     this.set({ error: undefined });
@@ -1092,6 +1101,10 @@ export class Viewport {
       throw Error("Previous browser command outcome unknown; check receipt first");
     }
     if (this.view.state || this.changing) throw Error("Browser already open");
+    if (this.resumePage) {
+      this.revision++;
+      this.resumePage = undefined;
+    }
     this.changing = true;
     this.clearInputQueue();
     const rev = this.revision;

@@ -319,7 +319,8 @@ export function createOrdinaryHostWsAdapter(
   const rpcTimeoutMs = options?.rpcTimeoutMs ?? 30000;
   const shellRecoveryDelayMs = options?.shellRecoveryDelayMs ?? 150;
   let browser: Viewport | undefined;
-  // 仅保留断连前未决浏览器写命令的 commandId（防重放），零跨线程状态影子缓存。
+  // 断连只记当前页的订阅地址。旧像素、控制权、导航和标签列表不得跨连接复用。
+  let disconnectedPage: { key: string; page: BrowserPage } | undefined;
   const pendingBrowserCommands = new Map<string, PendingBrowserCommand>();
   let browserKey = "";
   function remember() {
@@ -823,6 +824,8 @@ export function createOrdinaryHostWsAdapter(
           stopMonitor?.dispose();
           stopMonitor = undefined;
           remember();
+          const page = browser?.view.state?.fence.page;
+          disconnectedPage = page && !closed ? { key: browserKey, page } : undefined;
           browser?.disconnect();
           browser = undefined;
           current = undefined;
@@ -2295,6 +2298,8 @@ export function createOrdinaryHostWsAdapter(
         closeOpenedSubscription(identity.subscriptionId, identity.serviceGeneration);
         throw Error("Foreign session snapshot");
       }
+      const resume = disconnectedPage;
+      disconnectedPage = undefined;
       selected = identity;
       live = access && access.kind !== "live" ? undefined : identity;
       if (
@@ -2358,6 +2363,7 @@ export function createOrdinaryHostWsAdapter(
           browserInteractiveV1,
           { principal: owner, gatewayGeneration: generation },
           hostSupportsRecoveryAction,
+          resume?.key === browserKey ? resume.page : undefined,
         );
       }
       return {
