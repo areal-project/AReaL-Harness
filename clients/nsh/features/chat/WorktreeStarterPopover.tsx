@@ -39,7 +39,7 @@ export function WorktreeStarterTrigger(props: {
   onToggle: () => void;
 }) {
   return (
-    <View>
+    <View style={{ alignSelf: "flex-start" }}>
       {() => {
         void props.tick();
         const scheme = colorScheme();

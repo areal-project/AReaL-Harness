@@ -685,7 +685,17 @@ export function BrowserPane(props: BrowserPaneProps) {
         >
           {tr("Browser")}
         </Text>
-        {state() ? <StatusPill label={human() ? tr("Human control") : tr("Agent control")} /> : null}
+        {state() || (R6B_INTERACTIVE_PARITY_VERIFIED && props.browser?.interactive) ? (
+        <StatusPill
+          label={
+            state()
+              ? human()
+                ? tr("Human control")
+                : tr("Agent control")
+              : tr("Interactive")
+          }
+        />
+        ) : null}
         <Button
           variant="ghost"
           size="xs"

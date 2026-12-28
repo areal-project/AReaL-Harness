@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../shared/i18n";
-import { Storage, Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Storage, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
 import { Terminal, type TerminalRef } from "nsh/base";
 import { Icon } from "nsh-icon";
 import { Eraser, Terminal as TerminalIcon, X } from "nsh-icon-lucide";
@@ -22,6 +22,7 @@ export function TerminalPane(props: {
   projectId: string;
   threadId: string;
   focusGuard: WindowFocusGuard;
+  visible?: () => boolean;
   close(): void;
   /** 由所属主窗口提供连接，预览不派发请求。 */
   connectChannel?: () => TerminalChannelLike;
@@ -56,6 +57,7 @@ export function TerminalPane(props: {
   const reconcileAllowed = signal(false);
   const lastExitCode = signal<number | null>(props.initialPreview?.exitCode ?? null);
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
+  const visible = () => !lifetime.signal.aborted && (props.visible?.() ?? true);
   let autoStarted = false;
   const check = async (terminated?: string) => {
     if (lifetime.signal.aborted) return;
@@ -74,11 +76,11 @@ export function TerminalPane(props: {
         rejection.set("");
       }
       state.set(clear ? "Ready" : "Cleanup unknown");
-      if (clear && !terminated && !rejection() && !autoStarted && !props.initialPreview) { autoStarted = true; void start(); }
     }
   };
   const start = async () => {
-    if (state() !== "Ready" || lifetime.signal.aborted) return;
+    if (state() !== "Ready" || !visible()) return;
+    autoStarted = true;
     const token = props.focusGuard.captureToken();
     rejection.set("");
     retryAllowed.set(false);
@@ -107,11 +109,15 @@ export function TerminalPane(props: {
     );
     session = current;
     try {
-      await current.start();
+      if (await current.start(visible) === false) {
+        autoStarted = false;
+        current.stop();
+        return;
+      }
       if (lifetime.signal.aborted || session !== current) return;
       state.set("Running");
       if (size) current.input.resize(size);
-      props.focusGuard.restoreIfSafe(token, () => ref?.focus(), "terminal");
+      if (visible()) props.focusGuard.restoreIfSafe(token, () => ref?.focus(), "terminal");
     } catch (error) {
       if (!lifetime.signal.aborted && error instanceof StartRejected) {
         rejection.set(error.message);
@@ -122,6 +128,9 @@ export function TerminalPane(props: {
     }
   };
   if (!props.initialPreview) {
+    effect(() => {
+      if (state() === "Ready" && visible() && !autoStarted && !rejection()) void start();
+    });
     void Promise.resolve().then(() => check());
   }
   cleanup(() => {
@@ -132,17 +141,12 @@ export function TerminalPane(props: {
   const showStatusStrip = () =>
     Boolean(rejection()) ||
     state() === "Cleanup unknown" ||
-    lastExitCode() !== null ||
     partialOutput();
 
   const statusSummary = () => {
     const parts: string[] = [];
     if (state() === "Cleanup unknown") {
       parts.push(tr("Cleanup unconfirmed · verify before restarting"));
-    } else if (lastExitCode() !== null) {
-      parts.push(tr("Exited (code {0}) · Cleanup confirmed", lastExitCode()));
-    } else if (rejection()) {
-      parts.push(tr("Could not start terminal"));
     }
     if (partialOutput()) parts.push(tr("Output truncated or gapped"));
     return parts.join(" · ");
@@ -214,6 +218,20 @@ export function TerminalPane(props: {
             ) : null
           }
         </View>
+        {() =>
+          state() === "Ready" && lastExitCode() !== null ? (
+            <Text
+              testID="terminal.exit.label"
+              style={{
+                fontSize: tokens.typography.micro,
+                color: surfacePalette(colorScheme()).muted,
+                marginLeft: 4,
+              }}
+            >
+              {tr("Exited (code {0}) · Cleanup confirmed", lastExitCode())}
+            </Text>
+          ) : null
+        }
         <View style={{ flex: 1 }} />
         {() =>
           state() === "Ready" && rejection() && retryAllowed() ? (
@@ -287,6 +305,18 @@ export function TerminalPane(props: {
             >
               {statusSummary()}
             </Text>
+            {rejection() ? (
+              <Text
+                testID="terminal.diagnostic"
+                role="alert"
+                style={{
+                  fontSize: tokens.typography.micro,
+                  color: calmNoticeColors(scheme).text,
+                }}
+              >
+                {rejection().split(" (")[0].split(" · ").map(part => /^(connect|hello|capability|attach|processStart)\/[A-Z_]+$/.test(part) ? part : statusText(part)).join(" · ")}
+              </Text>
+            ) : null}
             {reconcileAllowed() ? (
               <Text
                 testID="terminal.reconcile-hint"

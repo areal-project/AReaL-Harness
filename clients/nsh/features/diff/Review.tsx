@@ -501,6 +501,11 @@ export function ReviewPane(props: Scope & { turns: string[]; close: () => void }
                 >
                   {(review?.truncated ? tr("Truncated · ") : "") + (status() ? statusText(status()) : selected())}
                 </Text>
+                {review?.turnId && patch() ? (
+                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    {tr("Read only")}
+                  </Text>
+                ) : null}
               </View>
             ) : null}
 

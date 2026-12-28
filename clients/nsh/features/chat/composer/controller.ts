@@ -717,11 +717,10 @@ export class Composer {
       });
   }
 }
-type Pref = { permission: Permission; sendShortcut: "enter" | "modifier"; busy: "queue" | "steer" };
+type Pref = { permission: Permission; sendShortcut: "enter" | "modifier" };
 const choices = {
   permission: ["ask", "autoReview", "fullAccess"],
   sendShortcut: ["enter", "modifier"],
-  busy: ["queue", "steer"],
 };
 type PreferenceStorage = {
   getItem(key: string): Promise<string | null | undefined>;
@@ -789,7 +788,7 @@ export function enterAction(
     ctrlKey?: boolean;
   },
   shortcut: Pref["sendShortcut"],
-  busy?: Pref["busy"],
+  busy?: "queue" | "steer",
 ) {
   if (event.key !== "Enter" || event.isComposing) return "ignore";
   const modified = event.metaKey || event.ctrlKey;

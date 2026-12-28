@@ -37,7 +37,7 @@ import {
   type CatalogLoadState,
 } from "./ComposerControls";
 import { ComposerCandidateMenu, ComposerChipStrip } from "./ComposerTriggerMenu";
-import { WorktreeStarterPanel } from "./WorktreeStarterPopover";
+import { WorktreeStarterPanel, WorktreeStarterTrigger } from "./WorktreeStarterPopover";
 import {
   expand,
   loadCatalog,
@@ -686,7 +686,25 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       >
         {() => {
           void tick();
-          return <Text style={{ fontSize: 26, fontWeight: "500", color: surfacePalette(colorScheme()).text, textAlign: "center" }}>{tr("What should we build in {0} ?", props.projectName)}</Text>;
+          const scheme = colorScheme();
+          const palette = surfacePalette(scheme);
+          return (
+            <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, gap: 6 }}>
+              <View style={{ alignItems: "center" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text
+                    style={{
+                      fontSize: 26,
+                      fontWeight: "500",
+                      color: palette.text,
+                    }}
+                  >
+                    {tr("What should we build in {0} ?", props.projectName)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          );
         }}
       </View>
 
@@ -710,9 +728,15 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           const pending = ctrl.submissions.pending;
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
             !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
+          const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
             <View style={{ gap: tokens.spacing.xs }}>
+              {blocked && !err && catalogState().kind === "error" ? (
+                <Text testID="draft.sendBlock" style={{ color: surfacePalette(scheme).muted, fontSize: tokens.typography.meta }}>
+                  {blocked}
+                </Text>
+              ) : null}
               {err ? (
                 <Alert variant="destructive" testID="draft.error">
                   <AlertTitle>{tr("Creation notice")}</AlertTitle>
@@ -1009,6 +1033,11 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           onClose={() => openOverlay.set("none")}
         />
 
+        <WorktreeStarterTrigger tree={ctrl.tree} tick={tick} open={() => openOverlay() === "worktree"}
+          onToggle={() => {
+            openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
+            if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
+          }} />
         <WorktreeStarterPanel
           tree={ctrl.tree}
           tick={tick}

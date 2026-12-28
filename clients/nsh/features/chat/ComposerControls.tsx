@@ -435,6 +435,11 @@ export function ComposerModelPopoverPanel(props: {
                 </Alert>
               ) : null}
 
+              {catalog && !totalCatalogModels && !props.onOpenModelsSettings ? (
+                <Button variant="outline" size="xs" testID="composer.retryCatalog" onPress={props.onRetry}>
+                  {tr("Retry")}
+                </Button>
+              ) : null}
               {state.kind === "ready" && totalCatalogModels === 0 ? (
                 <View
                   testID="composer.modelCatalog.empty"
@@ -447,7 +452,7 @@ export function ComposerModelPopoverPanel(props: {
                     {tr("No models available.")}
                   </Text>
                   {props.onOpenModelsSettings ? (
-                    <View style={{ flexDirection: "row", gap: 6 }}>
+                    <View style={{ flexDirection: "row" }}>
                       <Button
                         variant="outline"
                         size="xs"
@@ -462,7 +467,7 @@ export function ComposerModelPopoverPanel(props: {
                       </Button>
                       <Button variant="ghost" size="xs" testID="composer.retryCatalog" onPress={props.onRetry}>{tr("Retry")}</Button>
                     </View>
-                  ) : <Button variant="ghost" size="xs" testID="composer.retryCatalog" onPress={props.onRetry}>{tr("Retry")}</Button>}
+                  ) : null}
                 </View>
               ) : null}
 
@@ -652,7 +657,30 @@ export function ComposerModelPopoverPanel(props: {
               ) : null}
 
               {catalog && totalCatalogModels > 0 && !catalog.models.some(modelAvailable) ? (
-                <Button variant="ghost" size="xs" testID="composer.retryCatalog" onPress={props.onRetry}>{tr("Retry")}</Button>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                {props.onOpenModelsSettings ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    testID="composer.openModelsSettings"
+                    onPress={() => {
+                      props.onClose();
+                      props.onOpenModelsSettings?.();
+                    }}
+                  >
+                    <Icon icon={Settings} size={12} class={iconClassFor(scheme, "muted")} />
+                    {tr("Open Models settings")}
+                  </Button>
+                ) : <View />}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  testID="composer.retryCatalog"
+                  onPress={props.onRetry}
+                >
+                  {tr("Retry")}
+                </Button>
+              </View>
               ) : null}
             </View>
           </View>

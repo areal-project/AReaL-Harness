@@ -175,6 +175,7 @@ export function createAdvancedChat(
   };
   const state: LocalState = sessions.get(session) ?? { feedback: new Map(), references: [] };
   sessions.set(session, state);
+  let trajectoryTurns = new Set<string>();
   const mount = {};
   mounts.set(session, mount);
   const listeners = new Set<() => void>();
@@ -371,6 +372,7 @@ export function createAdvancedChat(
       references: state.references,
       history: state.history,
       trajectory: state.records,
+      trajectoryTurns,
       rail: rail(),
       active: state.active,
       quote: state.quote,
@@ -476,10 +478,11 @@ export function createAdvancedChat(
       const turn = transcript.turns.find((t) => t.id === turnId);
       return turn && modelTrajectory(turn);
     },
-    readTrajectory(turnId: string) {
-      if (!transcript.turns.some((t) => t.id === turnId)) return Promise.resolve(false);
+    readTrajectory(turnId?: string) {
+      if (turnId && !transcript.turns.some((t) => t.id === turnId)) return Promise.resolve(false);
       return read("trajectory", rpc.trajectory, (r) => {
-        state.records = { turnId, data: r.records.filter((record) => record.turn_id === turnId) };
+        trajectoryTurns = new Set(r.records.flatMap(record => record.turn_id ? [record.turn_id] : []));
+        if (turnId) state.records = { turnId, data: r.records.filter((record) => record.turn_id === turnId) };
       });
     },
     readAvailability() {

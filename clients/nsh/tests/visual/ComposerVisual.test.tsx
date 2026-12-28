@@ -75,6 +75,9 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:draft.worktreeStatus");
     await app.waitFor("id:draft.worktreeCancel");
     await app.waitFor("id:draft.phase.busy");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("Worktree · feat/nsh-v1-replacement")),
+    );
     expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
 
     await app.screenshot(`${OUT}/composer-draft-worktree-${theme}.png`);

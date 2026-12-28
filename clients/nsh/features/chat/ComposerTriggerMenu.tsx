@@ -126,7 +126,11 @@ export function ComposerCandidateMenu(props: {
                 }}
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} />
+                  {trig.symbol === "/" ? <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} /> : (
+                  <Badge variant="outline">
+                    {trig.symbol}
+                  </Badge>
+                  )}
                   <Text
                     style={{
                       fontSize: tokens.typography.micro,
@@ -144,7 +148,15 @@ export function ComposerCandidateMenu(props: {
                       {tr("Truncated · refine query")}
                     </Badge>
                   ) : null}
-                  <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>Esc</Text>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    testID="composer.candidateMenu.close"
+                    accessibilityLabel={tr("Close suggestions")}
+                    onPress={props.onClose}
+                  >
+                    Esc
+                  </Button>
                 </View>
               </View>
 

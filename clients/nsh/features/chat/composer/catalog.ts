@@ -223,7 +223,12 @@ export function catalogEntries(
   // NSH 当前无独立截图捕获面，按能力隐藏 /snapshot，避免空承诺命令。
   const desc: Record<string, string> = { side: "New chat on the right", btw: "New chat on the right", compact: "Compact the current context", plan: "Plan first, then execute", goal: "Continue until the goal is met", upload: "Add images, documents or other files", files: "Choose a file or folder to reference" };
   return [
-    ...["side", "btw", "compact", "plan", "goal", "upload", "files"].map((id) => ({ kind: "command" as const, id, label: id, description: desc[id] })),
+    ...["side", "btw", "compact", "plan", "goal", "upload", "files"].map((id) => ({
+      kind: "command" as const,
+      id,
+      label: id,
+      description: desc[id],
+    })),
     ...(skills?.data ?? [])
       .filter((s) => s.available === true)
       .map((s) => ({

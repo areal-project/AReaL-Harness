@@ -136,6 +136,7 @@ const snapshot: AdvancedSnapshot = {
   reads: {},
   session: undefined,
   usage: fixtureTranscript.turns.map((t) => ({ turnId: t.id, usage: turnUsage(t) })),
+  trajectoryTurns: new Set<string>(),
   trajectory: { turnId: "turn", data: [] },
   rail: turnIndex(fixtureTranscript.turns, fixtureTranscript.rows),
   active: "turn",

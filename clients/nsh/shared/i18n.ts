@@ -1581,7 +1581,6 @@ const zhCN = {
   "Add features and Skills": "添加功能与 Skills",
   "What would you like to build?": "想一起构建什么？",
   "What should we build in {0} ?": "想在 {0} 中构建什么？",
-  "Work outside a project": "在项目外工作",
   "Describe the task, @ to reference files, / for commands": "描述任务，@ 引用文件，/ 使用命令",
   "Enter a domain or URL above to browse alongside this conversation.": "在上方输入域名或网址，在当前对话旁浏览网页。",
   "Connect this conversation to open the browser.": "连接此对话后即可打开浏览器。",

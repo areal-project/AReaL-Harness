@@ -162,7 +162,7 @@ test("Composer busy queue, dual Stop+Send, @ trigger, pasted-text expand, and cr
   await app.press("id:probe.mode.busy");
   await app.waitFor("id:composer.queueBar");
 
-  // 运行中同时保留 Stop 与 Send 双按钮，且右下角不出现 Queue 按钮（与 Electron 对齐）
+  // 运行中同时保留 Stop 与 Send 双按钮（绝不替换掉 Send）
   await app.waitFor("id:composer.interrupt");
   await app.waitFor("id:composer.send");
   expect(app.count("id:composer.busyMode")).toBe(0);
@@ -254,13 +254,14 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
 
   // 2. WorktreeStarter：分支搜索、选择分支与 Environment、查看进度、确认取消与 fallback 回原目录
   await app.press("id:probe.mode.draftWorktree");
+  await app.press("id:draft.worktreeTrigger");
   await app.waitFor("id:draft.worktreePopover");
   await app.waitFor("id:draft.worktreeBranch.main");
   await app.type("id:draft.worktreeBranchSearch", "release");
   await app.waitFor("id:draft.worktreeBranch.release/0.1");
   await app.press("id:draft.worktreeBranch.release/0.1");
   await app.press("id:draft.worktreeEnv.env-ci");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("release/0.1")));
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Worktree · release/0.1")));
 
   // 追踪进度 -> 取消确认 -> 终态 cancelled -> fallback 回原目录
   await app.press("id:probe.trackWorktree");
@@ -271,6 +272,14 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
   await app.waitFor("id:draft.worktreeFallback");
   await app.press("id:draft.worktreeFallback");
   await app.waitUntil(() => app.count("id:draft.worktreeStatus") === 0);
+  await app.press("id:draft.worktreeBranch.release/0.1");
+  await app.press("id:draft.worktreeEnv.env-ci");
+  await app.press("id:draft.worktreePopover.close");
+  await app.type("id:draft.composer.input", "build");
+  await app.press("id:draft.composer.send");
+  await app.press("id:probe.dumpCalls");
+  expect(app.texts().join()).toContain('"ref":"release/0.1"');
+  expect(app.texts().join()).toContain('"environmentId":"env-ci"');
 });
 
 const openRace = () => open("./ComposerRaceProbe.tsx", { platform: "macos", width: 1120, height: 860 });
@@ -419,7 +428,8 @@ test("A draft without available models explains why Send is blocked", async () =
   await app.waitFor("id:composer.retryCatalog");
   await app.press("id:composer.retryCatalog");
   await app.waitFor("id:composer.retryCatalog");
-  await app.keyboard.press("escape");
+  await app.press("id:composer.openModelsSettings");
+  await app.waitFor("text:opened:models-settings");
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(true);
   expect(app.count("id:draft.sendBlock")).toBe(0);
 });
@@ -499,10 +509,14 @@ test("A rotating project keeps typed draft text and submits only to the latest s
   expect(app.accessibility("id:draft.composer.send")?.disabled).toBe(false);
 });
 
-test("Failed feedback availability stays quiet in turn footer", async () => {
+test("Feedback retry wraps within a narrow turn footer", async () => {
   const app = await open("./DraftGenerationProbe.tsx", { platform: "macos", width: 1000, height: 900 });
-  await app.waitFor("id:draft.composer.view");
-  expect(app.count("id:chat.feedback.retryAvailability.narrow")).toBe(0);
+  await app.waitFor("id:chat.feedback.retryAvailability.narrow");
+  const bounds = app.layout("id:feedback.bounds")!;
+  for (const key of ["root", "unavailable", "retryAvailability"]) {
+    const box = app.layout("id:chat.feedback." + key + ".narrow")!;
+    expect(box.width > 0 && box.x + box.width <= bounds.x + bounds.width + 1).toBe(true);
+  }
 });
 
 test("composer panels clear the card and completion keyboard commands stay inside the editor", async () => {

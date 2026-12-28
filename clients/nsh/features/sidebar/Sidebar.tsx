@@ -697,6 +697,35 @@ export function Sidebar(props: {
         <View style={{ gap: tokens.spacing.sm, paddingBottom: tokens.spacing.sm }}>
           {() => {
             const visibleGroups = props.groups.filter((g) => !g.hidden);
+            if (props.activeSurface !== "chat" && visibleGroups.length === 0 && props.onAddProject) {
+              return (
+                <BaseButton
+                  testID="sidebar.emptyAddProject"
+                  accessibilityLabel={tr("Open project")}
+                  disabled={props.canAddProject === false || !!props.busy}
+                  onPress={props.onAddProject}
+                  class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+                  style={{
+                    height: 30,
+                    borderRadius: 8,
+                    opacity: props.canAddProject === false || props.busy ? 0.5 : 1,
+                  }}
+                >
+                  <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 13,
+                      color: surfacePalette(colorScheme()).muted,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {tr("Open project")}
+                  </Text>
+                </BaseButton>
+              );
+            }
             return visibleGroups.map(prodGroup);
           }}
         </View>

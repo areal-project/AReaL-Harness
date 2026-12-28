@@ -2962,7 +2962,7 @@ test("[R5b-R1 P1-1/P1-3/P1-4/P2-1/P2-2/P2-3] real production AppShell + LocalHos
 
   await app.waitFor("Loaded thr-a");
 
-  // 1. P1-3: 打开真实 TerminalPane 自动启动 Shell（无手动 Start shell 按钮），切 Chat -> Tasks -> Bots -> Chat 零 processTerminate 且持续输出；显式关闭后 terminate=1 & cleanup confirmed=1。
+  // 1. P1-3: 打开真实 TerminalPane 并启动 Shell，切 Chat -> Tasks -> Bots -> Chat 零 processTerminate 且持续输出；显式关闭后 terminate=1 & cleanup confirmed=1。
   await app.press("id:terminal.toggle");
   expect(app.count("id:terminal.start")).toBe(0);
   await app.press("id:probe.run.p1-3");
