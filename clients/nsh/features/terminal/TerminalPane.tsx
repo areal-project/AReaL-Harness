@@ -78,7 +78,8 @@ export function TerminalPane(props: TerminalProps) {
       }}>
         <Tabs orientation="horizontal" accessibilityLabel={tr("Terminal")}
           style={{ flexDirection: "row", gap: 2 }}
-          indicatorStyle={{ top: 0, bottom: 0, borderRadius: 6, backgroundColor: elevationLadder(colorScheme()).L2 }}>
+          indicatorStyle={{ bottom: 0, height: 2, marginHorizontal: 4, borderRadius: 1,
+            backgroundColor: surfacePalette(colorScheme()).text }}>
           <Each of={tabs()}>
             {(tab) => (
               <Tab testID={"terminal.tab." + tab().slot} selected={active() === tab()}
@@ -87,7 +88,8 @@ export function TerminalPane(props: TerminalProps) {
                 class="hover:bg-muted focus-visible:border-foreground focus-visible:border"
                 onPress={() => active.set(tab())}>
                 <Icon icon={TerminalIcon} size={13} class={iconClassFor(colorScheme(), "muted")} />
-                <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).text }}>
+                <Text style={{ fontSize: tokens.typography.meta, fontWeight: active() === tab() ? "600" : "400",
+                  color: active() === tab() ? surfacePalette(colorScheme()).text : surfacePalette(colorScheme()).muted }}>
                   {tabs().length === 1 ? tr("Terminal") : String(tab().slot)}
                 </Text>
                 {() => tab().state() === "Running" ? (

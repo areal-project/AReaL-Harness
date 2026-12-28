@@ -151,6 +151,7 @@ function assertProdChromeGeometry(
   // 所有预期顶栏工具节点必须全部存在、可见且单行互不重叠（禁止静默过滤缺失节点）。
   const toolIds = [
     "changes.toggle",
+    "files.toggle",
     "browser.toggle",
     "side.toggle",
     "terminal.toggle",

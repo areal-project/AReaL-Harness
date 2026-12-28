@@ -31,7 +31,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Code,
+  CodeXml,
   Copy,
   Minimize2,
   RotateCcw,
@@ -161,7 +161,7 @@ export function Transcript(props: {
     return (
       <View style={{ width: "100%", backgroundColor: palette().codeBlockBg, borderRadius: tokens.radius.md }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 10, paddingRight: 10, paddingTop: 4 }}>
-          <Icon icon={Code} size={14} class={iconClassFor(colorScheme(), "muted")} />
+          <Icon icon={CodeXml} size={14} class={iconClassFor(colorScheme(), "muted")} />
           <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette().muted, numberOfLines: 1 }}>
             {block.language || tr("Code")}
           </Text>
