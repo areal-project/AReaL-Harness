@@ -163,6 +163,10 @@ Desktop 在发送外层命令之前分配可恢复写入的原 `requestId`，复
 
 `areal/turn/submit` 是普通会话的原子提交入口，使用 `{requestId,threadId,expectedConfigRevision,intent}`。`intent` 互斥取 `{type:"message",input}`、`{type:"continue",expectedTurnId}` 或 `{type:"edit",expectedTurnId,itemId,input}`，继续分支不接受文本。能力由 `features.ordinaryTurnSubmit=true` 和方法声明共同确认。Core 在 lifecycle、Thread、普通所有权锁内先查收据，再核验配置、归属、归档、压缩、取消结算及 UNKNOWN。Task、活动或结算中的 Goal 和只读 Side 沿用既有入口。Goal 结算为 paused、blocked、budgetLimited 或 failed 后，普通归属的会话可以提交新消息。可执行 Side v2 的新消息使用普通提交入口，编辑与继续仍受各自契约限制。
 
+Core 声明 `features.atomicTurnSubmitConfig=true` 时，`message` 可在顶层同时提交 `model: {providerId,modelId}`、`parameters: {reasoningEffort?,serviceTier?}` 和 `options: {permissionPreset}`，三项均可省略。`parameters` 至少指定一项，推理档位须受目标模型支持，`serviceTier` 取 `default` 或 `fast`。切换模型时从新模型默认参数开始，同一模型保留未指定的参数。权限预设受 Runtime 和只读策略约束，不能通过此入口修改指令、交互模式或工具预授权。编辑和继续不接受配置增量。
+
+Core 先查原始回执，再核对必填的 `expectedConfigRevision`。配置、立即启动的 Turn 或冻结配置的队列项、回执在同一快照中保存，版本只增加一次。版本冲突（`-32009`）、配置无效或提交被拒绝均不写入。带增量的立即启动响应包含 `turn`、`turnId` 和 `configRevision`，排队响应只用 `queueItemId` 标识新队列项。同一 `requestId` 和摘要重试返回原结果，改变增量会冲突。省略增量保留原摘要、版本和响应格式。
+
 Edit 要求 `features.editLastMessage=true`，仅允许编辑空闲普通会话的最后一条用户消息，且队列无 pending/running 项。`expectedTurnId` 必须匹配最新轮次（包括继续轮次），`itemId` 必须匹配最后一条非继续用户消息。Core 展开归档历史，移除该消息及之后的条目/轮次，废弃上下文 checkpoint，并准备替代 Turn；校验、历史和收据一次持久化后才激活，拒绝时原历史保留。同轮追加指令之前的条目保留，已发生的文件和外部操作不回滚。提交后先发送 `areal/thread/edited {threadId,thread}`，明确替换客户端历史基线，再发送 `turn/started`；普通部分 Turn 事件仍按条目合并。掉响应核对原请求收据，不拆成撤回/发送两步，也不自动重发。
 
 Message 保留输入原文。正常活动轮次存在时追加队尾；空闲且没有 pending 时直接创建 Turn。有 pending 时，Message 追加队尾并恢复队列，Continue 只恢复现有队列，均先处理当前权威 FIFO 顺序。没有 pending 的 Continue 在原 Thread 创建新 Turn，写 `continuedFromTurnId`，以可见继续意图承接历史和当前工作区。继续锚点必须是最后一个 `interrupted` Turn，或有明确中断事实、Core recovery UNKNOWN 证据的 `failed` Turn；普通模型失败与已完成轮次不符合条件。未经核查的工具、Hook、插件 UNKNOWN 或资源清理仍阻止执行。
