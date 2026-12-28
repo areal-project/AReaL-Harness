@@ -529,3 +529,14 @@ async fn deferred_lookup_and_fifo_survive_release_and_restart() -> Result<()> {
     assert!(journal.deferred_heads(Some("project")) == [second]);
     Ok(())
 }
+
+#[tokio::test]
+async fn deferred_claim_at_expiry_rejects_and_scrubs() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let mut row = journal.deferred(&key(), submit("private")).await?;
+    assert!(row.advance(Claim(row.receipt_sequence), row.expires_at_ms)?);
+    assert!(matches!(row.phase, Phase::Rejected { ref error } if error.code == "EXPIRED"));
+    assert!(row.input.is_none() && row.fence.is_none() && row.settled_at.is_some());
+    Ok(())
+}

@@ -339,6 +339,14 @@ impl Fence {
         Ok(())
     }
 }
+impl Phase {
+    pub(crate) fn rejected(code: &str) -> Self {
+        Self::Rejected {
+            error: serde_json::from_value(json!({"code":code,"message":"消息未发送"}))
+                .expect("valid public rejection"),
+        }
+    }
+}
 impl Row {
     // 对外只投影协议回执，不暴露正文、授权绑定或派发凭据。
     pub(crate) fn receipt(&self) -> Result<areal_protocol::host::RemoteDeferredReceipt> {
@@ -381,12 +389,13 @@ impl Row {
             {
                 self.phase = Stored
             }
-            Action::Claim(seq)
-                if seq == self.receipt_sequence
-                    && matches!(self.phase, Stored)
-                    && now < self.expires_at_ms =>
-            {
-                self.phase = Preparing
+            Action::Claim(seq) if seq == self.receipt_sequence && matches!(self.phase, Stored) => {
+                // 入队与写者领取之间也可能跨过截止时间，过期队首必须原子结算并释放后续消息。
+                self.phase = if now >= self.expires_at_ms {
+                    Phase::rejected("EXPIRED")
+                } else {
+                    Preparing
+                };
             }
             Action::Dispatch(seq, fence)
                 if seq == self.receipt_sequence

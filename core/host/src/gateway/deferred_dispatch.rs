@@ -7,12 +7,6 @@ use areal_protocol::{
 
 const SUBMIT: &str = "areal/turn/submit";
 type Scope = (String, String, String);
-fn rejected(code: &str) -> Phase {
-    Phase::Rejected {
-        error: serde_json::from_value(json!({"code":code,"message":"消息未发送"}))
-            .expect("valid public rejection"),
-    }
-}
 fn accepted(result: &Value) -> Option<Phase> {
     let bounded = |id: &str| !id.trim().is_empty() && id.len() <= 128;
     let target = match (
@@ -44,7 +38,7 @@ fn response_phase(result: Result<Value>) -> Phase {
                 &json!({"remote":{"method":"session.send"},"error":failure.0}),
                 &mut receipt,
             );
-            rejected(
+            Phase::rejected(
                 receipt["error"]["code"]
                     .as_str()
                     .unwrap_or("REQUEST_REJECTED"),
@@ -153,21 +147,17 @@ impl Host {
     }
     async fn prepare_deferred(self: &Rc<Self>, stored: Row) {
         let key = &stored.key;
-        let row = if gateway_owner::now_ms() >= stored.expires_at_ms {
-            stored.clone()
-        } else {
-            let Ok(row) = self
-                .journal
-                .deferred(key, Action::Claim(stored.receipt_sequence))
-                .await
-            else {
-                return;
-            };
-            self.changed();
-            row
+        let Ok(row) = self
+            .journal
+            .deferred(key, Action::Claim(stored.receipt_sequence))
+            .await
+        else {
+            return;
         };
-        let result = self.dispatch_deferred(&row).await;
-        if let Err(error) = result {
+        self.changed();
+        if matches!(row.phase, Phase::Preparing)
+            && let Err(error) = self.dispatch_deferred(&row).await
+        {
             // 派发之后只有令牌持有者能结算；取消抢先写入时不覆盖其结果。
             let Ok(current) = self.journal.deferred(key, Action::Read).await else {
                 return;
@@ -192,7 +182,7 @@ impl Host {
                     };
                     Action::Finish(
                         Completion::BeforeDispatch(row.receipt_sequence),
-                        rejected(code),
+                        Phase::rejected(code),
                     )
                 };
                 if self.journal.deferred(key, action).await.is_err() {
@@ -369,9 +359,9 @@ impl Host {
             .await?;
         self.changed();
         let phase = if let Err(error) = self.revalidate_deferred(row) {
-            rejected(&error.to_string())
+            Phase::rejected(&error.to_string())
         } else if !self.scope_current(id, &scope) {
-            rejected("RESYNC_REQUIRED")
+            Phase::rejected("RESYNC_REQUIRED")
         } else {
             response_phase(if let Some(prepared) = &mut execution {
                 prepared.dispatch().await
