@@ -414,7 +414,7 @@ export function SnapShotsPage(props: {
     noticeText.set("");
     try {
       const ok = await fn();
-      if (!disposed && ok) noticeText.set(props.ctx.copy().saved);
+      if (!disposed && !ok) errorText.set(statusText(Object.values(snapshot().errors).at(-1) ?? "UNAVAILABLE"));
     } catch (err) {
       if (!disposed) errorText.set(err instanceof Error ? err.message : String(err));
     }
@@ -581,7 +581,7 @@ export function SnapShotsPage(props: {
                 testID="settings.snapshots.registerShortcut.button"
                 variant="outline"
                 size="xs"
-                disabled={opLocked()}
+                disabled={opLocked() || !canWrite()}
                 onPress={() =>
                   void runNative(() => controller().registerShortcut(draft().snapShotShortcut))
                 }

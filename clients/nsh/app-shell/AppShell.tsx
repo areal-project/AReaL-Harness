@@ -1,3 +1,4 @@
+import { createNativeSettings } from "./nativeSettings";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
@@ -3529,6 +3530,7 @@ export function AppShell(props: AppShellProps) {
               }
             };
             const settingsNative: SettingsContext["native"] = {
+              ...createNativeSettings(),
               ...(canRestart
                 ? {
                     relaunch: async () => {

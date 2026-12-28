@@ -130,6 +130,9 @@ export function GeneralPage(props: {
         props.ctx.networkPolicy?.() ?? { state: "ready" },
         props.ctx.power?.() ?? {},
       );
+      const native = ctrl.snapshot().native;
+      if (native.includes("loginItem")) void ctrl.loginItem();
+      if (native.includes("notificationStatus")) void ctrl.notificationStatus();
       if (canRemote) {
         if (ctrl.snapshot().localAvailable) {
           void ctrl.status();
@@ -233,7 +236,7 @@ export function GeneralPage(props: {
       if (ok) {
         props.onSavedLibrary(key, value);
         savedNotice.set(props.ctx.copy().saved);
-        void props.ctx.onRefreshShell?.().catch(() => {});
+        void props.ctx.onRefreshShell?.().catch(shortcutError);
       }
     } catch (error) {
       if (!disposed) {
@@ -318,6 +321,8 @@ export function GeneralPage(props: {
     !props.ctx.caps().canWriteLibrary || opLocked() || !transportAvailable();
 
   const hasNative = (cap: string) => snapshot().native.includes(cap);
+  const notification = () =>
+    (snapshot().values.notificationStatus as { permission?: string } | undefined)?.permission;
   const networkPolicy = () =>
     (snapshot().values.networkPolicy as { state?: string; detail?: string } | undefined) ??
     props.ctx.networkPolicy?.();
@@ -350,7 +355,7 @@ export function GeneralPage(props: {
     savedNotice.set("");
     try {
       const ok = await fn();
-      if (!disposed && ok) savedNotice.set(props.ctx.copy().saved);
+      if (!disposed && !ok) errorText.set(statusText(Object.values(snapshot().errors).at(-1) ?? "UNAVAILABLE"));
     } catch (error) {
       if (!disposed) errorText.set(error instanceof Error ? error.message : String(error));
     }
@@ -451,7 +456,17 @@ export function GeneralPage(props: {
 
       <SettingsGroup title={props.ctx.copy().general.networkGroup}>
         {() =>
-          networkDegraded() ? (
+          hasNative("retryNetworkPolicy") ? (
+            <SettingsRow testID="settings.general.proxyCheck" title={tr("Proxy configuration")}
+              description={snapshot().errors.retryNetworkPolicy ? statusText(snapshot().errors.retryNetworkPolicy)
+                : snapshot().values.retryNetworkPolicy ? tr("Configuration and CA checks passed.")
+                : networkDegraded() ? String(networkPolicy()?.detail ?? props.ctx.copy().general.networkDegradedTitle) : undefined}
+              control={<Button testID="settings.general.retryNetwork" variant="outline" size="xs"
+                disabled={opLocked() || snapshot().loading.includes("retryNetworkPolicy") || !transportAvailable()}
+                onPress={() => void triggerNative(() => controller().retryNetworkPolicy())}>
+                {tr("Check proxy settings")}
+              </Button>} />
+          ) : networkDegraded() ? (
             <View style={{ paddingTop: tokens.spacing.md }}>
               <SettingsNotice
                 testID="settings.general.networkDegraded"
@@ -957,15 +972,21 @@ export function GeneralPage(props: {
           testID="settings.general.notificationStatus"
           divider
           title={props.ctx.copy().general.systemNotificationStatus}
+          description={snapshot().errors.notificationStatus ? statusText(snapshot().errors.notificationStatus)
+            : notification() === "granted" ? tr("Granted")
+            : notification() === "denied" ? tr("Denied")
+            : notification() === "default" ? tr("Not requested") : undefined}
           control={
             hasNative("notificationStatus") ? (
               <Button
                 testID="settings.general.notificationStatus.check"
                 variant="outline"
                 size="xs"
-                onPress={() => void triggerNative(() => controller().notificationStatus())}
+                disabled={opLocked() || snapshot().loading.includes("notificationStatus")}
+                onPress={() => void triggerNative(() => controller().notificationStatus(true))}
               >
-                {props.ctx.copy().refresh}
+                {notification() === "denied" ? tr("Open System Settings")
+                  : notification() === "default" ? tr("Allow notifications") : props.ctx.copy().refresh}
               </Button>
             ) : (
               <NativeCapabilityBadge
@@ -993,7 +1014,7 @@ export function GeneralPage(props: {
                     (snapshot().values.loginItem as { enabled?: boolean } | undefined)?.enabled,
                   )
                 }
-                disabled={opLocked()}
+                disabled={opLocked() || snapshot().loading.includes("loginItem") || !snapshot().values.loginItem}
                 accessibilityLabel={props.ctx.copy().general.loginItemTitle}
                 onChange={(e) => void triggerNative(() => controller().loginItem(e.checked))}
               />
