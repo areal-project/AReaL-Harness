@@ -1136,6 +1136,18 @@ impl Store {
     }
 }
 
+// 同一目标的前序请求尚未结算。只有尚未越过派发栅栏的后继请求可以重新准备。
+#[derive(Debug)]
+pub(crate) struct PendingTarget;
+
+impl std::fmt::Display for PendingTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SUBMISSION_UNKNOWN")
+    }
+}
+
+impl std::error::Error for PendingTarget {}
+
 fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Result<()> {
     let key = submission_id(entry).context("INVALID_PARAMS")?;
     let pending = snapshot["pending"].as_array().context("INVALID_PARAMS")?;
@@ -1222,7 +1234,7 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
                 }
                 target.is_some_and(|(field, id)| !id.is_null() && row["params"][field] == *id)
             }),
-            "SUBMISSION_UNKNOWN"
+            PendingTarget
         );
     }
     Ok(())

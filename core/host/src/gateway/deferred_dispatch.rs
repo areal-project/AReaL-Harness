@@ -163,15 +163,11 @@ impl Host {
                 return;
             };
             if current.receipt_sequence == row.receipt_sequence {
-                let reason = self
-                    .revalidate_deferred(&current)
-                    .err()
-                    .unwrap_or(error)
-                    .to_string();
-                let retry = matches!(
-                    reason.as_str(),
-                    "RECONNECTING" | "RESYNC_REQUIRED" | "SUBMISSION_UNKNOWN"
-                ) && gateway_owner::now_ms() < current.expires_at_ms;
+                let cause = self.revalidate_deferred(&current).err().unwrap_or(error);
+                let reason = cause.to_string();
+                let retry = (cause.is::<crate::journal::PendingTarget>()
+                    || matches!(reason.as_str(), "RECONNECTING" | "RESYNC_REQUIRED"))
+                    && gateway_owner::now_ms() < current.expires_at_ms;
                 let action = if retry {
                     Action::Release(row.receipt_sequence)
                 } else {
