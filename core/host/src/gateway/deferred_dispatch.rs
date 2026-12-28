@@ -158,11 +158,11 @@ impl Host {
                 let retry = matches!(
                     reason.as_str(),
                     "RECONNECTING" | "RESYNC_REQUIRED" | "SUBMISSION_UNKNOWN"
-                ) && gateway_owner::now_ms() < row.expires_at_ms;
+                ) && gateway_owner::now_ms() < current.expires_at_ms;
                 let action = if retry {
                     Action::Release(row.receipt_sequence)
                 } else {
-                    let code = if gateway_owner::now_ms() >= row.expires_at_ms {
+                    let code = if gateway_owner::now_ms() >= current.expires_at_ms {
                         "EXPIRED"
                     } else {
                         error_code(&reason)
@@ -204,7 +204,14 @@ impl Host {
                 anyhow::bail!(error_code.unwrap_or("CORE_UNAVAILABLE"))
             }
         };
-        let auth = self.revalidate_deferred(row)?;
+        // 启动等待期间取消、过期或所有者切换都可能使原领取失效。
+        let current = self.journal.deferred(key, Action::Read).await?;
+        ensure!(
+            current.receipt_sequence == row.receipt_sequence
+                && matches!(current.phase, Phase::Preparing),
+            "COMMAND_CONFLICT"
+        );
+        let auth = self.revalidate_deferred(&current)?;
         self.check_thread_binding(&auth, key)
             .await
             .context("TARGET_CHANGED")?;

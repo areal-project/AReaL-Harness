@@ -108,3 +108,281 @@ async fn deferred_cold_fifo_and_principal_isolation() {
         })
         .await;
 }
+
+fn record_path(f: &Fixture) -> std::path::PathBuf {
+    f.host
+        .home
+        .join("host/journals/records")
+        .join(format!("{}.json", storage::digest(b"project")))
+}
+fn persisted(f: &Fixture) -> Value {
+    let record: Value = storage::read(&record_path(f)).unwrap();
+    record["deferredSendV1"][0].clone()
+}
+async fn durable_phase(f: &Fixture, expected: &str) -> Value {
+    let mut changes = f.host.changes.subscribe();
+    loop {
+        let row = persisted(f);
+        if row["phase"]["preparationPhase"] == expected {
+            return row;
+        }
+        tokio::time::timeout(Duration::from_secs(5), changes.changed())
+            .await
+            .unwrap_or_else(|_| panic!("expected {expected}, got {}", row["phase"]))
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_cold_revalidation_and_precancel_never_dispatch() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for scenario in [
+                "cancel", "revoke", "revision", "rebind", "replace", "expiry",
+            ] {
+                let mut f = Fixture::new().await;
+                let mut session = enabled(&f, "a");
+                let cold = f
+                    .host
+                    .install_live_ensure("project", &uuid::Uuid::new_v4().to_string())
+                    .unwrap();
+                let req = send(&f, "sensitive-body");
+                session.request(&req).await.unwrap();
+                phase(&f, &req, "preparing").await;
+                match scenario {
+                    "cancel" => {
+                        let mut wrong = cancel(&req);
+                        wrong["params"]["threadId"] = json!("other");
+                        assert_eq!(
+                            session.request(&wrong).await.unwrap_err().to_string(),
+                            "NOT_FOUND"
+                        );
+                        assert_eq!(
+                            session.request(&cancel(&req)).await.unwrap()["outcome"],
+                            "cancelled"
+                        );
+                    }
+                    "revoke" => f.grant("a", |g| g["status"] = json!("revoked")),
+                    "revision" => f.grant("a", |g| g["revision"] = json!(2)),
+                    "rebind" => {
+                        f.host
+                            .slots
+                            .borrow_mut()
+                            .get_mut("project")
+                            .unwrap()
+                            .registration
+                            .data_dir = f.host.home.join("other")
+                    }
+                    "replace" => {
+                        let root = f.host.slots.borrow()["project"]
+                            .registration
+                            .workspace
+                            .clone();
+                        std::fs::rename(&root, root.with_file_name("original")).unwrap();
+                        storage::private_dir(&root).unwrap();
+                    }
+                    "expiry" => {
+                        let path = record_path(&f);
+                        let mut record: Value = storage::read(&path).unwrap();
+                        record["deferredSendV1"][0]["expiresAtMs"] = json!(1);
+                        storage::write(&path, &record).unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+                drop(cold);
+                let row = durable_phase(
+                    &f,
+                    if scenario == "cancel" {
+                        "cancelled"
+                    } else {
+                        "rejected"
+                    },
+                )
+                .await;
+                assert!(row["input"].is_null() && row["fence"].is_null());
+                if scenario == "expiry" {
+                    assert_eq!(row["phase"]["error"]["code"], "EXPIRED");
+                }
+                assert!(!row.to_string().contains("sensitive-body"));
+                assert!(f.calls.try_recv().is_err(), "{scenario}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_dispatch_cancel_uses_real_target_once() {
+    tokio::task::LocalSet::new()
+        .run_until(run_deferred_dispatch_cancel_uses_real_target_once())
+        .await;
+}
+async fn run_deferred_dispatch_cancel_uses_real_target_once() {
+    let mut f = Fixture::new().await;
+    f.grant("a", |grant| {
+        grant["capabilities"] = json!(["observe", "submit", "interrupt"])
+    });
+    let mut session = enabled(&f, "a");
+    for queued in [true, false] {
+        let req = send(&f, "cancel me");
+        session.request(&req).await.unwrap();
+        let call = submit(&mut f).await;
+        if queued {
+            let intent = session.request(&cancel(&req)).await.unwrap();
+            assert_eq!(intent["outcome"], "cancelRequested");
+            call.reply(json!({"queueItemId":"item"}));
+        } else {
+            call.reply(json!({"turn":{"id":"active"}}));
+            phase(&f, &req, "accepted").await;
+            assert_eq!(
+                session.request(&cancel(&req)).await.unwrap()["outcome"],
+                "accepted"
+            );
+        }
+        let receipt = phase(&f, &req, "accepted").await;
+        assert_eq!(receipt["cancelRequested"], true);
+        f.call("areal/capabilities").await.reply(caps());
+        let mut state = Fixture::idle_thread(2);
+        state["thread"]["desktop"]["queue"] = json!({"revision":3,"items":[{"id":"other","status":"pending"},{"id":"item","status":"pending"}]});
+        state["thread"]["turns"] = json!([{"id":"active","status":"inProgress","items":[]}]);
+        f.call("areal/thread/observe").await.reply(state);
+        let target = f
+            .call(if queued {
+                "areal/queue/remove"
+            } else {
+                "turn/interrupt"
+            })
+            .await;
+        let params = &target.request["params"];
+        assert_eq!(params["threadId"], "thread");
+        if queued {
+            assert_eq!(params["queueItemId"], "item");
+            assert_eq!(params["expectedRevision"], 3);
+        } else {
+            assert_eq!(params["turnId"], "active");
+            assert_eq!(params["admissionGuard"]["ordinarySession"], true);
+        }
+        target.reply(json!({}));
+        assert_eq!(
+            session.request(&cancel(&req)).await.unwrap()["receiptSequence"],
+            receipt["receiptSequence"]
+        );
+        assert!(f.calls.try_recv().is_err());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_drop_reconciles_strict_original_request_after_restart() {
+    tokio::task::LocalSet::new()
+        .run_until(run_deferred_drop_reconciles_strict_original_request_after_restart())
+        .await;
+}
+async fn run_deferred_drop_reconciles_strict_original_request_after_restart() {
+    let mut f = Fixture::new().await;
+    let req = send(&f, "only once");
+    enabled(&f, "a").request(&req).await.unwrap();
+    let call = submit(&mut f).await;
+    let params = call.request["params"].clone();
+    let fence = persisted(&f)["fence"].clone();
+    assert_eq!(params["requestId"], fence["requestId"]);
+    let typed: areal_protocol::desktop::TurnSubmit =
+        serde_json::from_value(params.clone()).unwrap();
+    assert_eq!(
+        storage::digest(&serde_json::to_vec(&typed).unwrap()),
+        fence["digest"]
+    );
+    let crash = tempfile::tempdir().unwrap();
+    let dir = crash.path().join("host/journals/records");
+    storage::private_dir(&dir).unwrap();
+    let path = record_path(&f);
+    std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+    let restarted = crate::journal::Journal::new(crash.path()).unwrap();
+    let head = restarted.deferred_heads(None).pop().unwrap();
+    let recovered = restarted
+        .deferred(&head, crate::journal::deferred::Action::Read)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recovered.phase,
+        crate::journal::deferred::Phase::Unknown
+    ));
+    assert_eq!(
+        json!(recovered.fence.unwrap().request_id),
+        params["requestId"]
+    );
+    call.disconnect();
+    let unknown = durable_phase(&f, "unknown").await;
+    assert_eq!(unknown["fence"], fence);
+    assert!(unknown["input"].is_null());
+    f.reconnect().await;
+    for valid in [false, true] {
+        let reading = Fixture::dispatch(enabled(&f, "a"), read(&f, &req));
+        f.call("areal/capabilities").await.reply(caps());
+        let lookup = f.call("areal/request/read").await;
+        assert_eq!(
+            lookup.request["params"],
+            json!({"requestId":params["requestId"],"threadId":"thread"})
+        );
+        let mut result = json!({"requestId":params["requestId"],"method":"areal/turn/submit","threadId":"thread","identity":"store","digest":fence["digest"],"operation":{"method":"areal/turn/submit","requestId":params["requestId"],"target":{"kind":"thread","threadId":"thread"}},"status":"completed","result":{"turn":{"id":"recovered"}}});
+        if !valid {
+            result["digest"] = json!(ORIGINAL_DIGEST);
+        }
+        lookup.reply(json!({"data":[result]}));
+        let receipt = reading.await.unwrap().1.unwrap();
+        assert_eq!(
+            receipt["preparationPhase"],
+            if valid { "accepted" } else { "unknown" }
+        );
+        if valid {
+            assert_eq!(receipt["turnId"], "recovered");
+        }
+    }
+    assert_eq!(
+        enabled(&f, "a").request(&req).await.unwrap()["turnId"],
+        "recovered"
+    );
+    assert!(f.calls.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_waits_for_if_idle_and_retries_unready_generation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let req = send(&f, "handoff");
+            let owner = f.host.clone();
+            let stop = owner
+                .install_live_idle_stop(
+                    "project",
+                    &uuid::Uuid::new_v4().to_string(),
+                    "core-generation",
+                )
+                .unwrap();
+            enabled(&f, "a").request(&req).await.unwrap();
+            phase(&f, &req, "preparing").await;
+            assert!(f.calls.try_recv().is_err());
+            drop(stop);
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"executionReady":false,"draining":true}));
+            let stored = durable_phase(&f, "stored").await;
+            assert!(stored["fence"].is_null());
+            f.host
+                .slots
+                .borrow_mut()
+                .get_mut("project")
+                .unwrap()
+                .service
+                .as_mut()
+                .unwrap()
+                .identity
+                .generation = "next".into();
+            f.reconnect().await;
+            f.host.changed();
+            let call = submit(&mut f).await;
+            assert_eq!(persisted(&f)["fence"]["generation"], "next");
+            call.reply(json!({"turn":{"id":"once"}}));
+            assert_eq!(phase(&f, &req, "accepted").await["turnId"], "once");
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}
