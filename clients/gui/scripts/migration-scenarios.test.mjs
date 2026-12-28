@@ -8,6 +8,7 @@ import {
   migrationSelection,
   runMigration,
   migrationRequest,
+  migrationToolState,
   migrationPreviewMode,
 } from "./migration-scenarios.mjs";
 
@@ -117,8 +118,19 @@ test("migration matches the second user turn before browser guidance and keeps t
   ];
   const request = { last: 2, text: "启动子任务" };
   assert.deepEqual(migrationRequest(msgs), request);
+  assert.equal(migrationToolState(msgs, request.last), "none");
   msgs.push({ role: "tool", content: "spawned" }, { role: "user", content: guidance });
   assert.deepEqual(migrationRequest(msgs), request);
+  assert.equal(migrationToolState(msgs, request.last), "pending");
+  msgs.push(
+    { role: "assistant", content: "父任务已完成。" },
+    {
+      role: "user",
+      content: "AReaL runtime context (not a user request):\nSettled child Agent results",
+    },
+  );
+  assert.deepEqual(migrationRequest(msgs), request);
+  assert.equal(migrationToolState(msgs, request.last), "answered");
 });
 
 test("migration ignores multipart guidance but preserves quoted context in user text", () => {

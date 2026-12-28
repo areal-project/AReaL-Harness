@@ -4,6 +4,7 @@ import {
   migrationSelection,
   runMigration,
   migrationRequest,
+  migrationToolState,
   migrationPreviewMode,
 } from "./migration-scenarios.mjs";
 import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
@@ -177,6 +178,7 @@ const server = createServer(async (req, res) => {
   }
   const msgs = body.messages ?? [];
   const { last, text } = migrationRequest(msgs);
+  const toolState = migrationToolState(msgs, last);
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   const send = (delta, finish_reason = null) =>
     res.write(
@@ -198,7 +200,7 @@ const server = createServer(async (req, res) => {
     };
     return;
   }
-  if (text.includes("启动子任务") && msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  if (text.includes("启动子任务") && toolState === "pending") {
     send({ content: "父任务继续处理，子任务运行中。" });
     finishAgentParent = () => {
       send({ content: "父任务已完成。" });
@@ -207,10 +209,7 @@ const server = createServer(async (req, res) => {
     };
     return;
   }
-  if (
-    (text.includes("子任务完成") || text === "检查当前项目") &&
-    !msgs.slice(last + 1).some((m) => m.role === "tool")
-  ) {
+  if ((text.includes("子任务完成") || text === "检查当前项目") && toolState === "none") {
     send({
       tool_calls: [
         {
@@ -246,7 +245,7 @@ const server = createServer(async (req, res) => {
     const fn = { name: "goal_update", arguments: JSON.stringify(args) };
     send({ tool_calls: [{ index: 0, id: randomUUID(), type: "function", function: fn }] });
     send({}, "tool_calls");
-  } else if (text.includes("审批写入") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  } else if (text.includes("审批写入") && toolState === "none") {
     send({
       tool_calls: [
         {
@@ -264,7 +263,7 @@ const server = createServer(async (req, res) => {
       ],
     });
     send({}, "tool_calls");
-  } else if (text.includes("需要问答") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  } else if (text.includes("需要问答") && toolState === "none") {
     send({
       tool_calls: [
         {
@@ -288,7 +287,7 @@ const server = createServer(async (req, res) => {
       ],
     });
     send({}, "tool_calls");
-  } else if (text.includes("启动子任务") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  } else if (text.includes("启动子任务") && toolState === "none") {
     send({
       tool_calls: ["子任务完成", "子任务等待停止", "子任务完成 · 检查参考来源"].map(
         (prompt, index) => ({

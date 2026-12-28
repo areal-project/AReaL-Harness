@@ -56,6 +56,14 @@ export function migrationRequest(msgs) {
   return { last: -1, text: "" };
 }
 
+export function migrationToolState(msgs, last) {
+  // 子任务结算会追加上下文并再次请求模型，已答复的工具结果不能让父任务再次等待。
+  const turn = msgs.slice(last + 1);
+  const tool = turn.findLastIndex((m) => m.role === "tool");
+  if (tool === -1) return "none";
+  return turn.findLastIndex((m) => m.role === "assistant") > tool ? "answered" : "pending";
+}
+
 export async function migrationPreviewMode(packagedResources) {
   const build = JSON.parse(await readFile(join(packagedResources, "desktop-build.json"), "utf8"));
   const mode = build.browserRuntimeMode;
