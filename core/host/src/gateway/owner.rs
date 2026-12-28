@@ -88,6 +88,8 @@ pub(super) struct Gateway {
     #[cfg(test)]
     pub(super) enable_deferred: Cell<bool>,
     #[cfg(test)]
+    pub(super) enable_swarm: Cell<bool>,
+    #[cfg(test)]
     before_deferred_rpc: Cell<Option<fn(&Host)>>,
     #[cfg(test)]
     adapters: RefCell<BTreeMap<String, Rc<dyn session::adapter::AgentAdapter>>>,

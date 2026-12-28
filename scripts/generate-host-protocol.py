@@ -25,6 +25,7 @@ ANNOTATIONS = {
     "$comment",
     "x-source",
     "x-maxUtf8Bytes",
+    "x-maxJsonBytes",
     "x-opaque",
     "x-nonWhitespace",
     "x-constraints",
@@ -351,7 +352,22 @@ def validate_schema(document, root=ROOT):
                 )
 
 
+def swarm_lanes(root):
+    source = (root / "core/host/src/swarm.rs").read_text()
+    lanes = {}
+    for name, lane in (("WRITES", "mutation"), ("QUERIES", "query"), ("CONTROLS", "control")):
+        match = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", source, re.S)
+        if not match:
+            raise ValueError(f"Swarm {name} inventory missing")
+        for method in re.findall(r'"(swarm\.[a-zA-Z.]+)"', match[1]):
+            if method in lanes:
+                raise ValueError(f"Duplicate Swarm method {method}")
+            lanes[method] = lane
+    return lanes
+
+
 def current_inventory(root):
+    swarm = set(swarm_lanes(root))
     server = (root / "core/host/src/server.rs").read_text()
     subscription = (root / "core/host/src/subscription/host.rs").read_text()
     remote = (root / "core/host/src/gateway/session.rs").read_text()
@@ -429,10 +445,12 @@ def current_inventory(root):
         raise ValueError("Diagnostics METHODS declaration moved; update inventory extractor")
     return {
         "loopback": browser
+        | swarm
         | {"hello"}
         | set(re.findall(r'"([A-Za-z][A-Za-z0-9_.:/-]*)"', loopback_match[1])),
-        "local": local,
+        "local": local | swarm,
         "remote": browser
+        | swarm
         | set(
             re.findall(
                 r'"([A-Za-z][A-Za-z0-9_.:/-]*)"',
@@ -453,6 +471,11 @@ def current_inventory(root):
 
 def check_inventory(document, root):
     inventory = current_inventory(root)
+    for method, lane in swarm_lanes(root).items():
+        for transport in ("local", "loopback", "remote"):
+            entry = document["x-current"][transport]["methods"].get(method, {})
+            if entry.get("x-lane") != lane or entry.get("capability") != "swarmV1":
+                raise ValueError(f"{transport}/{method}: Swarm lane or capability drift")
     browser = {method for method in inventory["remote"] if method.startswith("browser.")}
     for name in ("RemoteReady", "RemoteDescription", "LocalHelloResult"):
         methods = document["$defs"][name]["properties"]["browserMethods"]

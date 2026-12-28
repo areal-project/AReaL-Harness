@@ -5716,3 +5716,146 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
     }
     drop(cold);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn swarm_disabled_offer_is_inert_and_does_not_disconnect() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::start().await;
+            let ticket = fixture.local_ticket("areal-ui://app").unwrap();
+            let mut socket = connect(&ticket, &ticket.origin).await;
+            let mut offer = hello(&ticket);
+            offer["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1", "swarmV1"]);
+            write(&mut socket, offer).await;
+            let ready = read(&mut socket).await;
+            assert!(
+                !ready["result"]["negotiatedCapabilities"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("swarmV1"))
+            );
+            for method in ["swarm.open", "swarm.read", "swarm.subscribe"] {
+                write(
+                    &mut socket,
+                    json!({"version":1,"id":method,"method":method,"params":{}}),
+                )
+                .await;
+                let reply = read(&mut socket).await;
+                assert_eq!(reply["id"], method);
+                assert_eq!(reply["error"]["code"], "CAPABILITY_UNAVAILABLE");
+            }
+            write(
+                &mut socket,
+                json!({"version":1,"id":"status","method":"host.status","params":{}}),
+            )
+            .await;
+            assert!(read(&mut socket).await["result"].is_object());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn swarm_loopback_requires_submit_even_with_a_writable_browser_session() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::start().await;
+            fixture.host.gateway.enable_swarm.set(true);
+            let endpoint = fixture.host.loopback.endpoint().unwrap();
+            for scope in ["desktop", "observe", "approve", "manage", "submit"] {
+                let ticket = if scope == "desktop" {
+                    fixture.local_ticket("areal-ui://app").unwrap()
+                } else {
+                    let key = browser_key();
+                    let (_, pending) = browser_post(
+                        &endpoint,
+                        &endpoint.origin,
+                        "challenge",
+                        browser_params(&key),
+                    )
+                    .await;
+                    let mut scopes = vec!["observe"];
+                    if scope != "observe" {
+                        scopes.push(scope);
+                    }
+                    fixture
+                        .client()
+                        .await
+                        .approve_browser_with_scopes(
+                            pending["requestId"].as_str().unwrap(),
+                            &scopes,
+                        )
+                        .await
+                        .unwrap();
+                    browser_ticket(&fixture, &key).await
+                };
+                let mut socket = connect(&ticket, &ticket.origin).await;
+                let mut offer = hello(&ticket);
+                offer["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1", "swarmV1"]);
+                write(&mut socket, offer).await;
+                let reply = read(&mut socket).await;
+                let ready = &reply["result"];
+                assert!(
+                    ready["negotiatedCapabilities"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("swarmV1"))
+                );
+                let writable = matches!(scope, "desktop" | "submit");
+                for method in swarm::WRITES.iter().copied().chain(swarm::reads()) {
+                    let mutation = swarm::WRITES.contains(&method);
+                    assert_eq!(
+                        ready["methods"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!(method)),
+                        !mutation
+                    );
+                    assert_eq!(
+                        ready["writeMethods"]
+                            .as_array()
+                            .is_some_and(|ms| ms.contains(&json!(method))),
+                        mutation && writable
+                    );
+                    write(
+                        &mut socket,
+                        json!({"version":1,"id":method,"method":method,"params":{}}),
+                    )
+                    .await;
+                    let response = read(&mut socket).await;
+                    assert_eq!(response["id"], method);
+                    let error = &response["error"];
+                    assert!(error.get("reason").is_none());
+                    if mutation && !writable {
+                        assert_eq!(error["code"], "FORBIDDEN", "{scope} {method}");
+                    } else {
+                        assert_eq!(error["code"], "CAPABILITY_UNAVAILABLE");
+                        assert_eq!(error["message"], "Swarm service unavailable");
+                    }
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn swarm_unix_requires_an_offer_and_routes_all_twelve_methods() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        for (enabled, offered) in [(false,true),(true,false),(true,true)] {
+            fixture.host.gateway.enable_swarm.set(enabled);
+            let stream = tokio::net::UnixStream::connect(&fixture.host.identity.socket_path).await.unwrap();
+            let mut socket = tokio::io::BufReader::new(stream);
+            let capabilities = if offered {vec!["swarmV1"]} else {vec![]};
+            wire::write(socket.get_mut(),&json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":capabilities,"authToken":fixture.host.token}})).await.unwrap();
+            let ready = wire::read(&mut socket).await.unwrap().unwrap();
+            assert_eq!(ready["result"]["capabilities"].as_array().unwrap().contains(&json!("swarmV1")),enabled && offered);
+            for method in swarm::WRITES.iter().copied().chain(swarm::reads()) {
+                wire::write(socket.get_mut(),&json!({"version":1,"id":method,"method":method,"params":{}})).await.unwrap();
+                let reply = wire::read(&mut socket).await.unwrap().unwrap();
+                assert_eq!(reply["id"],method);
+                assert_eq!(reply["error"]["code"],"CAPABILITY_UNAVAILABLE");
+                assert_eq!(reply["error"]["message"].as_str().unwrap().contains("Swarm service unavailable"),enabled && offered);
+            }
+        }
+    }).await;
+}

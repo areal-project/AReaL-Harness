@@ -73,7 +73,7 @@ async function deadline(promise) {
     clearTimeout(timer);
   }
 }
-async function localConnection(t, fixture) {
+async function localConnection(t, fixture, offers = []) {
   const descriptor = JSON.parse(
     await readFile(join(fixture.home, "host/auth-binding.json"), "utf8"),
   ).identity;
@@ -107,12 +107,12 @@ async function localConnection(t, fixture) {
       return response.result;
     }
   };
-  const { ownerNonce } = await request("hello", {
+  const { ownerNonce, capabilities } = await request("hello", {
     protocolVersions: [1],
-    capabilities: ["nativeDesktopV2"],
+    capabilities: ["nativeDesktopV2", ...offers],
     authToken,
   });
-  return { request, send, next, ownerNonce };
+  return { request, send, next, ownerNonce, capabilities };
 }
 async function loopbackConnection(t, local, expectedGeneration, origin, capabilities, binding) {
   const ticket = await local.request("web.ticket", {
@@ -161,7 +161,7 @@ async function openLoopback(t, ticket, expectedGeneration, capabilities) {
       : capabilities.filter((c) => c !== "sideCreateWatchV1");
     assert.deepEqual(
       negotiated.negotiatedCapabilities,
-      offers.filter((c) => c !== "deferredSendV1"),
+      offers.filter((c) => c !== "deferredSendV1" && c !== "swarmV1"),
     );
   }
   assert.equal(negotiated.generation, expectedGeneration);
@@ -244,6 +244,105 @@ async function remoteConnection(t, fixture, relay, projectId, capabilities) {
     },
   };
 }
+
+const swarmMethods = Object.keys(schema["x-current"].remote.methods).filter((m) =>
+  m.startsWith("swarm."),
+);
+const example = (ref) => schema.$defs[ref.slice(8)].examples[0];
+
+test("Swarm enforces byte limits and explicit fork and Ask semantics on both entry points", () => {
+  const open = { logicalProjectId: "p", parentThreadId: "t" };
+  const post = { swarmId: "s", text: "ask" };
+  const ask = { kind: "clarification", targetMemberId: "reviewer" };
+  for (const [ref, limit, make] of [
+    ["SwarmOpenParams", 8192, (brief) => ({ ...open, brief })],
+    ["SwarmOpenParams", 32768, (plan) => ({ ...open, plan })],
+    ["SwarmBoardPostParams", 64, (topic) => ({ ...post, topic })],
+    ["SwarmBoardPostParams", 8192, (text) => ({ ...post, text })],
+    ["SwarmBoardPostParams", 280, (summary) => ({ ...post, ask: { ...ask, summary } })],
+  ]) {
+    const full = "界".repeat(Math.floor(limit / 3)) + "x".repeat(limit % 3);
+    conforms("#/$defs/" + ref, make(full));
+    conforms("#/$defs/" + ref, make(full + "x"), false);
+  }
+  const overhead = Buffer.byteLength(JSON.stringify([{ fileRef: "" }]));
+  const fileRef = "x".repeat(4096 - overhead);
+  conforms("#/$defs/SwarmAttachments", [{ fileRef }]);
+  conforms("#/$defs/SwarmAttachments", [{ fileRef }, { fileRef: "f" }], false);
+  for (const ref of [
+    "/etc/passwd",
+    "~/secret",
+    "../file",
+    "src/../file",
+    "file://test",
+    "dir/.env",
+  ]) {
+    conforms("#/$defs/SwarmAttachments", [{ fileRef: ref }], false);
+  }
+  const spawn = example("#/$defs/SwarmMemberSpawnParams");
+  const { forkAnchorTurnId: _, ...unanchored } = spawn;
+  for (const [params, ok] of [
+    [spawn, true],
+    [unanchored, false],
+    [{ ...spawn, workspaceMode: "worktree" }, false],
+    [{ ...spawn, contextMode: "fresh" }, false],
+    [{ ...unanchored, contextMode: "fresh", workspaceMode: "worktree" }, true],
+  ]) {
+    conforms("#/$defs/SwarmMemberSpawnParams", params, ok);
+    const { swarmId: _swarmId, ...args } = params;
+    conforms(
+      "#/$defs/SwarmToolsV1",
+      { name: "swarm_manage", arguments: { action: "spawn", ...args } },
+      ok,
+    );
+  }
+  for (const [args, ok] of [
+    [{}, false],
+    [{ text: " " }, false],
+    [{ resolveAskId: "a" }, true],
+    [{ text: "ok" }, true],
+    [{ text: "ok", ask: { kind: "human_decision", summary: "Approve?" } }, false],
+  ]) {
+    conforms("#/$defs/SwarmBoardPostParams", { swarmId: "s", ...args }, ok);
+    conforms("#/$defs/SwarmToolsV1", { name: "board_post", arguments: args }, ok);
+  }
+  const send = { swarmId: "s", memberId: "m", text: "OK" };
+  conforms("#/$defs/SwarmMemberSendParams", send);
+  conforms("#/$defs/SwarmMemberSendParams", { ...send, resolveAskId: "a" });
+  conforms("#/$defs/SwarmMemberSendParams", { ...send, resolveAll: true }, false);
+  const setModel = { swarmId: "s", memberId: "m", action: "setModel" };
+  conforms("#/$defs/SwarmMemberControlParams", setModel, false);
+  conforms("#/$defs/SwarmMemberControlParams", {
+    ...setModel,
+    model: { providerId: "p", modelId: "m" },
+  });
+  for (const tool of schema.$defs.SwarmToolsV1.examples) conforms("#/$defs/SwarmToolsV1", tool);
+});
+
+test("Swarm ordinary and resync notifications keep all five identity fields", () => {
+  for (const event of ["swarm.updated", "swarm.board.posted", "swarm.member.stateChanged"]) {
+    const ref = schema["x-current"].loopback.events[event];
+    const frames = schema.$defs[ref.slice(8)].examples;
+    assert.equal(frames.length, 2);
+    assert.equal(frames[1].params.resyncRequired, true);
+    for (const frame of frames) {
+      assert.equal(frame.params.event, frame.method);
+      conforms("#/$defs/LocalNotification", frame);
+      conforms("#/$defs/LoopbackNotification", frame);
+      conforms("#/$defs/RemoteNotification", frame.params);
+      const other = event === "swarm.updated" ? "swarm.board.posted" : "swarm.updated";
+      conforms("#/$defs/LoopbackNotification", { ...frame, method: other }, false);
+      if (frame.params.resyncRequired) {
+        conforms(ref, { ...frame, params: { ...frame.params, resyncRequired: false } }, false);
+      }
+      for (const key of ["event", "subscriptionId", "hostGeneration", "swarmId", "eventSeq"]) {
+        const bad = structuredClone(frame);
+        delete bad.params[key];
+        conforms(ref, bad, false);
+      }
+    }
+  }
+});
 
 test("deferred receipts separate Host preparation from Core admission", () => {
   const stored = schema.$defs.RemoteDeferredReceipt.examples[0];
@@ -436,6 +535,48 @@ if (!process.env.RC12_TLS_HOME) {
     conforms("#/$defs/NativeMutationReceipt", res);
     return CM.assertNativeMutationReceipt(res, commandId, method);
   };
+  async function checkSwarmGate(transport, send) {
+    assert.equal(swarmMethods.length, 12);
+    for (const method of swarmMethods) {
+      const entry = schema["x-current"][transport].methods[method];
+      const request = { ...example(entry.request), id: randomUUID() };
+      conforms(entry.request, request);
+      conforms(entry.result, example(entry.result));
+      const reply = await send(request);
+      assert.equal(reply.id, request.id);
+      assert.equal(
+        reply.error?.code,
+        transport === "remote" && entry["x-lane"] === "mutation"
+          ? "FORBIDDEN"
+          : "CAPABILITY_UNAVAILABLE",
+      );
+      assert.equal(reply.result, undefined);
+    }
+    c("swarm-capability-discovery", transport + ":" + swarmMethods.join(" "));
+  }
+  test("local and loopback capability queries stay usable after all disabled Swarm probes", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true });
+    const local = await localConnection(t, fixture, ["swarmV1"]);
+    assert.ok(!local.capabilities.includes("swarmV1"));
+    const generation = fixture.client.generation;
+    const ws = await loopbackConnection(t, local, generation, "areal-ui://app", [
+      "gui-read-v1",
+      "gui-write-v1",
+      "swarmV1",
+    ]);
+    for (const list of [ws.negotiated.methods, ws.negotiated.writeMethods])
+      assert.ok(!list.some((m) => m.startsWith("swarm.")));
+    await checkSwarmGate("local", async (request) => {
+      local.send(request);
+      const response = await local.next();
+      conforms("#/$defs/LocalResponse", response);
+      return response;
+    });
+    await checkSwarmGate("loopback", ws.exchange);
+    assert.equal((await local.request("host.status")).hostId, fixture.client.hostId);
+    assert.equal((await ws.rpc("host.status", {})).hostId, fixture.client.hostId);
+    c("swarm-capability-discovery", "local:hello host.status;loopback:hello host.status");
+  });
   test("side.create rejects unsupported watches before admission and preserves ordinary creates", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true });
     const { core, service, projectId, workspace } = await nativeCoreProject(t, fixture);
@@ -1166,9 +1307,20 @@ if (!process.env.RC12_TLS_HOME) {
       const catalog = await remoteConnection(t, fixture, relay, native.alias, [
         "gui-read-v1",
         "modelsCatalogV1",
+        "swarmV1",
       ]);
       assert.deepEqual(catalog.active.negotiatedCapabilities, ["gui-read-v1", "modelsCatalogV1"]);
       assert.ok(catalog.active.readMethods.includes("project.models.page"));
+      assert.equal(catalog.active.methods.length, 26);
+      assert.ok(!catalog.active.readMethods.some((m) => m.startsWith("swarm.")));
+      await checkSwarmGate("remote", catalog.rpc);
+      const description = await catalog.rpc({ method: "host.describe", params: {} });
+      assert.deepEqual(description.result.readMethods, catalog.active.readMethods);
+      assert.deepEqual(
+        description.result.negotiatedCapabilities,
+        catalog.active.negotiatedCapabilities,
+      );
+      c("swarm-capability-discovery", "remote:host.describe");
       const shared = await remoteConnection(t, fixture, relay, native.alias, ["gui-read-v1"]);
       assert.ok(!shared.active.readMethods.includes("project.models.page"));
       assert.deepEqual(shared.active.negotiatedCapabilities, ["gui-read-v1"]);

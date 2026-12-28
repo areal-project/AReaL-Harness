@@ -73,6 +73,33 @@ class HostProtocolSchemaTests(unittest.TestCase):
     def setUpClass(cls):
         cls.schema = json.loads((ROOT / GEN.SCHEMA).read_text())
 
+    def test_swarm_transport_inventory_and_lanes(self):
+        lanes = {
+            "mutation": "open update close member.spawn member.control member.send board.post",
+            "query": "read board.list member.diff",
+            "control": "subscribe unsubscribe",
+        }
+        expected = {
+            f"swarm.{name}": lane for lane, names in lanes.items() for name in names.split()
+        }
+        legacy = self.schema["$defs"]["RemoteReady"]["properties"]["methods"]
+        self.assertEqual((legacy["minItems"], legacy["maxItems"]), (26, 26))
+        self.assertEqual(len(set(legacy["items"]["enum"])), 26)
+        self.assertTrue(set(legacy["items"]["enum"]).isdisjoint(expected))
+        for transport in ("local", "loopback", "remote"):
+            current = self.schema["x-current"][transport]
+            methods = {m: e for m, e in current["methods"].items() if m.startswith("swarm.")}
+            self.assertEqual({m: e["x-lane"] for m, e in methods.items()}, expected, transport)
+            self.assertEqual({e["capability"] for e in methods.values()}, {"swarmV1"})
+            self.assertEqual(
+                {m for m in current["events"] if m.startswith("swarm.")},
+                {"swarm.updated", "swarm.board.posted", "swarm.member.stateChanged"},
+            )
+            changed = copy.deepcopy(self.schema)
+            changed["x-current"][transport]["methods"]["swarm.subscribe"]["x-lane"] = "mutation"
+            with self.assertRaisesRegex(ValueError, "Swarm lane or capability drift"):
+                GEN.check_inventory(changed, ROOT)
+
     def test_remote_methods_require_a_known_lane(self):
         for lane in (None, "background", []):
             with self.subTest(lane=lane):
@@ -113,6 +140,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
         # 可写握手还会按协商结果追加模型目录、浏览器和运行时方法。
         writes = (
             strings("loopback.rs", "WRITE_METHODS")
+            | strings("swarm.rs", "WRITES")
             | strings("loopback.rs", "BROWSER_WRITES")
             | strings("gateway/session.rs", "CATALOG_METHODS")
             | strings("gateway/session.rs", "DEFERRED_METHODS")
@@ -183,6 +211,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
             for name in (
                 "server.rs",
                 "subscription/host.rs",
+                "swarm.rs",
                 "gateway/session.rs",
                 "gateway/shared_reads.rs",
                 "gateway/uploads.rs",
@@ -241,6 +270,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
                 GEN.SCHEMA,
                 Path("core/host/src/server.rs"),
                 Path("core/host/src/loopback.rs"),
+                Path("core/host/src/swarm.rs"),
                 Path("core/host/src/diagnostics.rs"),
                 Path("core/host/src/subscription/host.rs"),
                 Path("core/host/src/gateway/session.rs"),

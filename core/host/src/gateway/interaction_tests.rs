@@ -341,6 +341,7 @@ impl Fixture {
             viewer: None,
             shell: None,
             gui_read: false,
+            swarm_v1: false,
             gui_write: false,
             capabilities_v1: false,
             catalog_v1: false,
@@ -4286,6 +4287,61 @@ async fn remote_peer_cannot_access_internal_global_schedules() {
                     peer.request(&frame).await.unwrap_err().to_string(),
                     "FORBIDDEN"
                 );
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::new().await;
+            let mut session = fixture.session("a");
+            session.gui_read = true;
+            session.gui_write = true;
+            for enabled in [false, true] {
+                fixture.host.gateway.enable_swarm.set(enabled);
+                session.swarm_v1 = fixture.host.gateway.negotiate_swarm(true);
+                let ready = session.describe(true);
+                assert_eq!(ready["methods"].as_array().unwrap().len(), 26);
+                assert_eq!(
+                    ready["negotiatedCapabilities"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("swarmV1")),
+                    enabled
+                );
+                let advertised: Vec<_> = ready["readMethods"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|name| name.starts_with("swarm."))
+                    .collect();
+                assert_eq!(advertised.len(), if enabled { 5 } else { 0 });
+                for method in swarm::WRITES.iter().copied().chain(swarm::reads()) {
+                    let write = swarm::WRITES.contains(&method);
+                    assert_eq!(advertised.contains(&method), enabled && !write);
+                    let request = json!({"id":"r", "method":method, "params":{}});
+                    let error = session.request(&request).await.unwrap_err();
+                    let reply = session.format_error_response(&request, &error);
+                    assert_eq!(
+                        reply["error"]["code"],
+                        if write {
+                            "FORBIDDEN"
+                        } else {
+                            "CAPABILITY_UNAVAILABLE"
+                        }
+                    );
+                    if enabled && !write {
+                        assert_eq!(reply["error"]["message"], "Swarm service unavailable");
+                    }
+                }
+                assert!(matches!(
+                    fixture.calls.try_recv(),
+                    Err(mpsc::error::TryRecvError::Empty)
+                ));
             }
         })
         .await;

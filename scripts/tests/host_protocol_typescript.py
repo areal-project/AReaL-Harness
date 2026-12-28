@@ -19,6 +19,63 @@ SPEC.loader.exec_module(GEN)
 
 
 class HostProtocolTypeScriptTests(unittest.TestCase):
+    def test_swarm_examples_round_trip_through_both_generated_clients(self):
+        schema = json.loads((ROOT / GEN.SCHEMA).read_text())
+        definitions = schema["$defs"]
+        cases = []
+        for transport in ("local", "remote", "loopback"):
+            for method, entry in schema["x-current"][transport]["methods"].items():
+                if not method.startswith("swarm."):
+                    continue
+                for part in ("request", "result"):
+                    alias = f'{transport.title()}MethodMap["{method}"]["{part}"]'
+                    cases.append((alias, definitions[entry[part][8:]]["examples"][0]))
+        self.assertEqual(len(cases), 72)
+        for name in ("SwarmUpdated", "SwarmBoardPosted", "SwarmMemberStateChanged"):
+            for event in definitions[name + "Notification"]["examples"]:
+                cases.extend(
+                    [("LoopbackNotification", event), ("RemoteNotification", event["params"])]
+                )
+        cases.extend(("SwarmToolsV1", tool) for tool in definitions["SwarmToolsV1"]["examples"])
+        self.assertEqual(len(cases), 88)
+        consumer = [
+            'import type * as Desktop from "./host-protocol";',
+            'import type * as Client from "./client-host-protocol";',
+            'import { remoteMethodLane } from "./client-host-protocol";',
+            "function check<T>(value: T) {",
+            "  const encoded = JSON.stringify(value);",
+            "  if (JSON.stringify(JSON.parse(encoded)) !== encoded) throw Error(encoded);",
+            "}",
+        ]
+        for alias, value in cases:
+            consumer.append(f"check<Desktop.{alias} & Client.{alias}>({json.dumps(value)});")
+        for method, entry in schema["x-current"]["remote"]["methods"].items():
+            if method.startswith("swarm."):
+                consumer.append(
+                    f'if (remoteMethodLane("{method}") !== "{entry["x-lane"]}") throw Error("{method}");'
+                )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copyfile(ROOT / GEN.OUTPUTS[1], root / "host-protocol.d.ts")
+            shutil.copyfile(ROOT / GEN.OUTPUTS[2], root / "client-host-protocol.ts")
+            (root / "consumer.ts").write_text("\n".join(consumer))
+            compiler = ROOT / "clients/gui/renderer/node_modules/.bin/tsc6"
+            subprocess.run(
+                [
+                    str(compiler),
+                    "--ignoreConfig",
+                    "--strict",
+                    "--target",
+                    "ES2022",
+                    "--module",
+                    "commonjs",
+                    "consumer.ts",
+                ],
+                cwd=root,
+                check=True,
+            )
+            subprocess.run(["node", "consumer.js"], cwd=root, check=True)
+
     def test_typescript_requires_fields_and_narrows_control_operation(self):
         package = ROOT / "clients/gui/renderer/node_modules/typescript"
         self.assertTrue(

@@ -2,7 +2,7 @@
 mod http;
 #[path = "scoped_surface.rs"]
 pub(super) mod scoped;
-use super::Host;
+use super::{Host, swarm};
 use crate::{VERSION, wire};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
@@ -1212,6 +1212,9 @@ async fn connection(
         && !cookie
         && desktop.as_ref().is_some_and(|t| t.local_desktop(&host))
         && hello.capabilities.iter().any(|v| v == "sideCreateWatchV1");
+    let swarm_v1 = host
+        .gateway
+        .negotiate_swarm(negotiated && hello.capabilities.iter().any(|v| v == "swarmV1"));
     let result = protocol::LoopbackHelloResult {
         scoped_settings_capabilities: None,
         version: VERSION.into(),
@@ -1237,7 +1240,9 @@ async fn connection(
                             && (writer.is_some() || device_id.is_some()))
                 })
                 .filter(|method| **method != "session.openPersisted" || persisted_history)
-                .map(|method| (*method).into())
+                .copied()
+                .chain(swarm::reads().filter(|_| swarm_v1))
+                .map(String::from)
                 .collect()
         } else {
             vec!["host.status".into()]
@@ -1259,6 +1264,10 @@ async fn connection(
             if deferred_send {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value20);
+            }
+            if swarm_v1 {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value21);
             }
             if side_watch {
                 capabilities
@@ -1365,6 +1374,11 @@ async fn connection(
                 .filter(|method| device_id
                     .as_ref()
                     .is_none_or(|device| host.loopback.browser_method_permitted(device, method)))
+                .chain(
+                    swarm::WRITES
+                        .iter()
+                        .filter(|_| swarm_v1 && permits("submit"))
+                )
                 .collect::<Vec<_>>()
         );
         result["writeLimits"] = super::gateway_owner::write_limits();
@@ -1598,6 +1612,13 @@ async fn connection(
                     Message::Text(bytes) => {
                         ensure!(alive(), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
+                        if let Some(method) = raw["method"].as_str()
+                            && let Some(error) = swarm::route(method, swarm_v1, writable && permits("submit"))
+                        {
+                            let error = read_error_for_host(Some(&host), &error, method, None);
+                            send(&mut socket, &json!({"version":VERSION,"id":raw["id"],"error":error})).await?;
+                            continue;
+                        }
                         if let Some(method)=raw["method"].as_str().filter(|m|super::NATIVE_METHODS.contains(m) && METHODS.contains(m) && !m.starts_with("web.") && (*m!="worktree.project.add" || raw["params"].get("expectedGeneration").is_some())) {
                             let result=async{
                                 ensure!(raw["version"]==VERSION && raw["id"].as_str().is_some_and(|id|!id.is_empty()) && raw.get("context").is_none() && raw.get("commandId").is_none(),"INVALID_PARAMS");
@@ -2220,7 +2241,8 @@ fn verified_loopback_project(host: &Host, supplied: &str) -> bool {
 }
 
 fn known_loopback_method(method: &str) -> bool {
-    METHODS.contains(&method)
+    swarm::registered(method)
+        || METHODS.contains(&method)
         || WRITE_METHODS.contains(&method)
         || CATALOG_METHODS.contains(&method)
         || DEFERRED_METHODS.contains(&method)
