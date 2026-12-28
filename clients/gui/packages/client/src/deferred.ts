@@ -1,3 +1,4 @@
+import { isHostUuid } from "./host-uuid.js";
 import { record } from "./bootstrap.js";
 import type { ReadTransport } from "./index.js";
 import type {
@@ -14,6 +15,9 @@ const binding = (value: unknown) =>
 function receipt(value: unknown, id: string, target: Target): RemoteDeferredReceipt {
   if (
     !record(value) ||
+    !isHostUuid(id) ||
+    !binding(target.threadId) ||
+    !binding(target.executionProjectId) ||
     value.commandId !== id ||
     value.threadId !== target.threadId ||
     value.executionProjectId !== target.executionProjectId ||
@@ -80,7 +84,13 @@ export function deferredCommands(
     },
     watch(id: string, target: Target, listener: (result: RemoteDeferredReceipt) => void) {
       return subscribe((value) => {
-        if (!record(value) || value.commandId !== id) return;
+        if (
+          !record(value) ||
+          value.commandId !== id ||
+          value.threadId !== target.threadId ||
+          value.executionProjectId !== target.executionProjectId
+        )
+          return;
         listener(receipt(value, id, target));
       });
     },

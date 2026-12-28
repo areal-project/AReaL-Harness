@@ -890,6 +890,50 @@ it("projects a failed initial read with its owner and clears it on a successful 
   }
 });
 
+it("binds deferred writes to the logical Host project and the worktree behind a GUI alias", async () => {
+  const wire = transport(observation, undefined, {
+    projects: [
+      project,
+      {
+        ...project,
+        projectId: "checkout",
+        logicalProjectId: project.projectId,
+        alias: undefined,
+        workspace: "/checkout",
+        state: "stopped",
+        serviceGeneration: undefined,
+        summaries: { ...project.summaries, items: [{ ...project.summaries.items[0], id: "cold" }] },
+      },
+    ],
+    navigation: [navigation],
+  });
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const base = await wire.factory(lifecycle);
+      return {
+        ...base,
+        identity: {
+          ...base.identity,
+          deferredSendV1: true,
+          writeMethods: ["session.sendDeferred", "command.read", "command.cancel"],
+        },
+        transport: { ...base.transport, write: vi.fn() },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    expect(services.writes?.deferred?.("alias", "cold")).toMatchObject({
+      projectId: "canonical",
+      executionProjectId: "checkout",
+    });
+    expect(services.writes?.deferred?.("alias", "missing")).toBeUndefined();
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
 it("projects execution read failures onto the logical project without changing their generation", async () => {
   const page = new EventTarget();
   vi.stubGlobal("window", page);

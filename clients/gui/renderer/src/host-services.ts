@@ -1413,7 +1413,13 @@ export function createHostReadServices(
     deferred(projectId, threadId) {
       const commands = client.deferredCommands();
       const target = hostTarget({ projectId, threadId });
-      if (!commands || !target || target.project.workspaceAvailable === false) return;
+      if (
+        !commands ||
+        !target ||
+        target.project.workspaceAvailable === false ||
+        threadTargets.get(projectId + ":" + threadId) !== target.hostProjectId
+      )
+        return;
       return {
         commands,
         projectId: target.project.hostProjectId,

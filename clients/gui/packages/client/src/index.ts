@@ -1662,8 +1662,14 @@ export class HostClient {
         return this.#transport.write(method, params, context, commandId);
       },
       (listener) => {
-        this.#deferredListeners.add(listener);
-        return () => this.#deferredListeners.delete(listener);
+        const originalHost = (value: unknown) => {
+          if (this.#state.connection === "ready" && this.#state.identity.hostId === hostId)
+            listener(value);
+        };
+        this.#deferredListeners.add(originalHost);
+        return () => {
+          this.#deferredListeners.delete(originalHost);
+        };
       },
     );
   }
