@@ -346,7 +346,7 @@ impl Session {
         let command = text(request, "commandId")?.to_ascii_lowercase();
         uuid::Uuid::parse_str(&command).map_err(|_| fail("INVALID_PARAMS"))?;
         self.authorize(Some(project), capability)?;
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, &command).await? {
             return self
                 .task_original(project, &record, &command, &digest)
                 .await;
@@ -362,7 +362,7 @@ impl Session {
             .await;
         if result.is_err() {
             self.authorize(Some(project), capability)?;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, &command).await? {
                 return self
                     .task_original(project, &record, &command, &digest)
                     .await;
@@ -416,7 +416,7 @@ impl Session {
         let (task, item, complete, caps) =
             self.task_state(project, generation, &read_target).await?;
         self.authorize(Some(project), capability)?;
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             return self.task_original(project, &record, command, digest).await;
         }
         ensure!(
@@ -505,13 +505,12 @@ impl Session {
             "CORE_INCOMPATIBLE"
         );
         let record = json!({"method":method,"operationId":operation,"params":native,"nativeDigest":native_digest(method,&native)?,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2,"storeBinding":binding},"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":request["method"],"capability":capability,"admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":target}});
-        let (revision, mut snapshot) = self.host.journal.native_snapshot(&id)?;
-        ensure!(crate::journal::has_capacity(&snapshot), "CAPACITY_EXCEEDED");
-        snapshot["pending"]
-            .as_array_mut()
-            .unwrap()
-            .push(record.clone());
-        self.host.journal.native_replace(&id, revision, snapshot)?;
+        self.authorize(Some(project), capability)?;
+        self.host
+            .journal
+            .native_admit(&id, record.clone(), false)
+            .await?;
+        self.authorize(Some(project), capability)?;
         let _sending = gateway_owner::push::sending(&self.host, &record);
         let response = self
             .host
@@ -548,7 +547,7 @@ impl Session {
                 settled["error"] = rejected.0.clone();
             }
         }
-        let settled = self.settle_command(&id, settled)?;
+        let settled = self.settle_command(&id, settled).await?;
         self.command_result(project, Some(&settled), command).await
     }
     pub(super) async fn task_observation(&self, project: &str, record: &Value) -> Value {

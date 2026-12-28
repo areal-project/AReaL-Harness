@@ -1233,6 +1233,7 @@ impl Host {
         source: &Rc<SourceSubscription>,
     ) -> Result<()> {
         // 先检查项目连接身份并在无锁状态下异步读取快照，避免每 250ms 在事件循环上同步阻塞钥匙串。
+        let journal_revision = self.journal.native_revision(project).await?;
         let initial_identity = self.schedules.connections.shared_identity(self, project)?;
         let epoch = source.account_epoch();
         let account = self
@@ -1253,7 +1254,7 @@ impl Host {
             self.schedules
                 .connections
                 .model_catalog_revision(self, project)?,
-            self.journal.native_revision(project)?
+            journal_revision
         ]);
         let proof = Reconciled {
             source: Rc::downgrade(source),
@@ -1388,7 +1389,7 @@ impl Host {
                 "subscription changed during reconciliation"
             )
         );
-        let (revision, mut journal) = self.journal.native_snapshot(project)?;
+        let (revision, mut journal) = self.journal.native_snapshot(project).await?;
         let failed = journal["outcomes"]
             .as_object()
             .context("invalid provider outcome journal")?
@@ -1417,7 +1418,13 @@ impl Host {
         let request = uuid::Uuid::new_v4().to_string();
         params["requestId"] = json!(request);
         journal["pending"].as_array_mut().unwrap().push(json!({"method":method,"operationId":request,"params":params,"subscription":{"sourceId":source.source_id(),"accountEpoch":epoch,"serviceId":service,"generation":generation,"connectionId":connection}}));
-        self.journal.native_replace(project, revision, journal)?;
+        self.journal
+            .native_replace(project, revision, journal)
+            .await?;
+        ensure!(
+            source.account_epoch() == epoch,
+            error("accountChanged", "subscription changed during admission")
+        );
         let _ = self
             .schedules
             .connections
@@ -1439,7 +1446,7 @@ impl Host {
         generation: &str,
         connection: &str,
     ) -> Result<()> {
-        let (_, snapshot) = self.journal.native_snapshot(project)?;
+        let (_, snapshot) = self.journal.native_snapshot(project).await?;
         let pending = snapshot["pending"]
             .as_array()
             .unwrap()
@@ -1494,18 +1501,14 @@ impl Host {
                 )
             );
             let original = matches[0].clone();
-            let (revision, mut snapshot) = self.journal.native_snapshot(project)?;
-            snapshot["pending"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|entry| entry["params"]["requestId"] != request);
             let mut settled = record.clone();
             settled["receipt"] = original.clone();
             settled["receiptLookup"] = receipt;
             settled["admissionState"] = json!("accepted");
             settled["response"] = original["response"].clone();
-            snapshot["outcomes"][request] = settled;
-            self.journal.native_replace(project, revision, snapshot)?;
+            self.journal
+                .native_finish(project, &record, Some(settled))
+                .await?;
             if original["response"].get("error").is_some() {
                 return Err(error(
                     "subscriptionProviderRejected",

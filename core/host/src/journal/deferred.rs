@@ -1,0 +1,470 @@
+//! 仅 Host 持有的待发送请求，客户端导入导出的 Snapshot 无权读取或改写。
+use super::*;
+use areal_protocol::{
+    desktop::CreationAdmission,
+    host::{RemoteError, RemoteSessionSendDeferredParams as Params},
+};
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Key {
+    pub principal: String,
+    pub execution_project_id: String,
+    pub thread_id: String,
+    pub command_id: uuid::Uuid,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Input {
+    pub logical_project_id: String,
+    pub source: String,
+    pub grant_revision: u64,
+    pub registration_digest: String,
+    pub params: Params,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Fence {
+    pub request_id: uuid::Uuid,
+    pub method: String,
+    pub digest: String,
+    pub store_binding: CreationAdmission,
+    pub service_id: String,
+    pub generation: String,
+    pub ownership_token: uuid::Uuid,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    tag = "preparationPhase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Phase {
+    Stored,
+    Preparing,
+    Dispatching,
+    Accepted { target: Target },
+    Rejected { error: Box<RemoteError> },
+    Cancelled,
+    Unknown,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Target {
+    TurnId(String),
+    QueueItemId(String),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Row {
+    pub key: Key,
+    pub semantic_digest: String,
+    pub logical_project_id: String,
+    pub original_epoch: String,
+    pub owner: String,
+    pub receipt_sequence: u64,
+    pub stored_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub input: Option<Input>,
+    pub fence: Option<Fence>,
+    pub phase: Phase,
+    pub cancel_requested: bool,
+    settled_at: Option<u64>,
+}
+pub(crate) enum Action {
+    Submit(Box<Input>),
+    Read,
+    Cancel,
+    Claim(u64),
+    Dispatch(u64, Box<Fence>),
+    Finish(u64, Phase),
+}
+// 每项目最多 32 份在途输入（合计最多 4 MiB），含终态回执最多 256 条。
+const MAX_PENDING: usize = 32;
+const MAX_COUNTER: u64 = (1 << 53) - 1;
+const EXPIRY_MS: u64 = 86_400_000;
+const MAX_ROWS: usize = 256;
+type DemandMap = std::sync::Arc<std::sync::Mutex<BTreeMap<String, usize>>>;
+
+// 在排队前计入需求，调用方中断时由实际写者负责交还。
+#[derive(Clone, Default)]
+pub(super) struct Demand {
+    pending: DemandMap,
+    admitting: DemandMap,
+}
+struct Admission(DemandMap, String);
+impl Drop for Admission {
+    fn drop(&mut self) {
+        let mut counts = self.0.lock().unwrap();
+        let n = counts.get_mut(&self.1).unwrap();
+        *n -= 1;
+        if *n == 0 {
+            counts.remove(&self.1);
+        }
+    }
+}
+impl Demand {
+    fn publish(&self, project: &str, count: usize) {
+        let mut map = self.pending.lock().unwrap();
+        if count > 0 {
+            map.insert(project.into(), count);
+        } else {
+            map.remove(project);
+        }
+    }
+}
+impl Journal {
+    pub(crate) async fn deferred(&self, key: &Key, action: Action) -> Result<Row> {
+        let key = key.clone();
+        let guard = matches!(action, Action::Submit(_)).then(|| {
+            let id = key.execution_project_id.clone();
+            *self
+                .demand
+                .admitting
+                .lock()
+                .unwrap()
+                .entry(id.clone())
+                .or_default() += 1;
+            Admission(self.demand.admitting.clone(), id)
+        });
+        self.run(move |store| {
+            let _guard = guard;
+            store.apply(&key, action)
+        })
+        .await
+    }
+    pub(crate) fn deferred_demand(&self, project: Option<&str>) -> bool {
+        [&self.demand.admitting, &self.demand.pending]
+            .iter()
+            .any(|counts| {
+                let counts = counts.lock().unwrap();
+                project.map_or(!counts.is_empty(), |id| counts.contains_key(id))
+            })
+    }
+}
+
+fn bounded(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 128
+}
+fn sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+impl Input {
+    fn digest(&self, key: &Key) -> Result<String> {
+        let params = &self.params;
+        ensure!(
+            params.thread_id == key.thread_id
+                && params.execution_project_id == key.execution_project_id
+                && bounded(&key.principal)
+                && !key.command_id.is_nil()
+                && bounded(&key.execution_project_id)
+                && params.draft_revision <= MAX_COUNTER
+                && params
+                    .expected_config_revision
+                    .is_none_or(|r| r <= MAX_COUNTER)
+                && bounded(&key.thread_id)
+                && bounded(&self.logical_project_id)
+                && bounded(&self.source)
+                && sha256(&self.registration_digest),
+            "INVALID_PARAMS"
+        );
+        let attachments = params.attachments.as_deref().unwrap_or_default();
+        ensure!(
+            params.text.len() <= 65536 && attachments.len() <= 16,
+            "LIMIT_EXCEEDED"
+        );
+        ensure!(
+            !params.text.trim().is_empty() || !attachments.is_empty(),
+            "INVALID_PARAMS"
+        );
+        for a in attachments {
+            ensure!(
+                a.url.len() <= 256
+                    && a.url
+                        .strip_prefix("areal://blob/")
+                        .is_some_and(|id| !id.is_empty()
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+                    && a.name
+                        .as_ref()
+                        .is_none_or(|name| name.chars().count() <= 255)
+                    && a.mime_type
+                        .as_ref()
+                        .is_none_or(|mime| (1..=128).contains(&mime.len())
+                            && mime.bytes().all(|b| (32..=126).contains(&b))),
+                "INVALID_PARAMS"
+            );
+        }
+        let bytes = serde_json::to_vec(self)?;
+        ensure!(bytes.len() <= 128 * 1024, "LIMIT_EXCEEDED");
+        Ok(storage::digest(&bytes))
+    }
+}
+impl Fence {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            matches!(
+                self.method.as_str(),
+                "areal/turn/submit" | "areal/turn/start" | "areal/turn/enqueue"
+            ) && sha256(&self.digest)
+                && !self.request_id.is_nil()
+                && !self.ownership_token.is_nil()
+                && [
+                    &self.service_id,
+                    &self.generation,
+                    &self.store_binding.identity,
+                    &self.store_binding.journal_epoch,
+                    &self.store_binding.core_instance_id
+                ]
+                .into_iter()
+                .all(|s| bounded(s)),
+            "INVALID_PARAMS"
+        );
+        Ok(())
+    }
+}
+impl Row {
+    // 对外只投影协议回执，不暴露正文、授权绑定或派发凭据。
+    pub(crate) fn receipt(&self) -> Result<areal_protocol::host::RemoteDeferredReceipt> {
+        let mut value = serde_json::to_value(&self.phase)?;
+        if let Some(target) = value.as_object_mut().unwrap().remove("target") {
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(target.as_object().unwrap().clone());
+        }
+        value["commandId"] = json!(self.key.command_id);
+        value["threadId"] = json!(self.key.thread_id);
+        value["executionProjectId"] = json!(self.key.execution_project_id);
+        value["storedAtMs"] = json!(self.stored_at_ms);
+        value["receiptSequence"] = json!(self.receipt_sequence);
+        if self.cancel_requested {
+            value["cancelRequested"] = json!(true);
+        }
+        Ok(serde_json::from_value(value)?)
+    }
+
+    fn pending(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Stored | Phase::Preparing | Phase::Dispatching | Phase::Unknown
+        )
+    }
+    fn advance(&mut self, action: Action, now: u64) -> Result<bool> {
+        use Phase::*;
+        match action {
+            Action::Cancel => match self.phase {
+                Stored | Preparing => self.phase = Cancelled,
+                Dispatching | Unknown if !self.cancel_requested => self.cancel_requested = true,
+                _ => return Ok(false),
+            },
+            Action::Claim(seq)
+                if seq == self.receipt_sequence
+                    && matches!(self.phase, Stored)
+                    && now < self.expires_at_ms =>
+            {
+                self.phase = Preparing
+            }
+            Action::Dispatch(seq, fence)
+                if seq == self.receipt_sequence
+                    && matches!(self.phase, Preparing)
+                    && now < self.expires_at_ms =>
+            {
+                fence.validate()?;
+                self.fence = Some(*fence);
+                self.phase = Dispatching;
+            }
+            Action::Finish(seq, phase) if seq == self.receipt_sequence => {
+                match &phase {
+                    Rejected { error } if self.pending() => {
+                        ensure!(
+                            bounded(&error.code)
+                                && !error.message.is_empty()
+                                && serde_json::to_vec(error)?.len() <= 8192,
+                            "INVALID_PARAMS"
+                        );
+                    }
+                    Accepted {
+                        target: Target::TurnId(id) | Target::QueueItemId(id),
+                    } if self.fence.is_some() && self.pending() && bounded(id) => {}
+                    Unknown if matches!(self.phase, Dispatching) => {}
+                    _ => anyhow::bail!("COMMAND_CONFLICT"),
+                }
+                self.phase = phase;
+            }
+            _ => anyhow::bail!("COMMAND_CONFLICT"),
+        }
+        if !self.pending() || matches!(self.phase, Unknown) {
+            self.input = None;
+        }
+        if !self.pending() {
+            self.settled_at = Some(now / 1000);
+        }
+        Ok(true)
+    }
+}
+impl Store {
+    pub(super) fn recover_deferred(&self, path: &Path, mut record: Record) -> Result<()> {
+        ensure!(
+            self.record_path(&record.project_id)? == path,
+            "journal project identity mismatch"
+        );
+        self.recover(&record)?;
+        self.demand.publish(
+            &record.project_id,
+            record
+                .deferred_send_v1
+                .iter()
+                .filter(|r| r.pending())
+                .count(),
+        );
+        let mut changed = false;
+        for row in &mut record.deferred_send_v1 {
+            ensure!(
+                row.key.execution_project_id == record.project_id
+                    && row.receipt_sequence <= record.revision,
+                "invalid deferred identity"
+            );
+            if let Some(fence) = &row.fence {
+                fence.validate()?;
+            }
+            let before_fence = matches!(row.phase, Phase::Stored | Phase::Preparing);
+            ensure!(
+                (!before_fence || row.fence.is_none())
+                    && (!matches!(
+                        row.phase,
+                        Phase::Dispatching | Phase::Unknown | Phase::Accepted { .. }
+                    ) || row.fence.is_some())
+                    && (before_fence || matches!(row.phase, Phase::Dispatching))
+                        == row.input.is_some()
+                    && row.pending() == row.settled_at.is_none(),
+                "invalid deferred state"
+            );
+            if let Some(input) = &row.input {
+                ensure!(
+                    input.digest(&row.key)? == row.semantic_digest,
+                    "invalid deferred digest"
+                );
+            }
+            if !row.pending() {
+                continue;
+            }
+            row.owner = self.epoch.clone();
+            changed = true;
+            match row.phase {
+                Phase::Preparing => row.phase = Phase::Stored,
+                Phase::Dispatching => {
+                    row.phase = Phase::Unknown;
+                    row.input = None;
+                }
+                _ => continue,
+            }
+            record.revision = record
+                .revision
+                .checked_add(1)
+                .context("journal revision exhausted")?;
+            row.receipt_sequence = record.revision;
+        }
+        if changed {
+            record.revision = record
+                .revision
+                .checked_add(1)
+                .context("journal revision exhausted")?;
+            self.store_record_cold(path, &record)?;
+        }
+        Ok(())
+    }
+    fn apply(&self, key: &Key, action: Action) -> Result<Row> {
+        let project = &key.execution_project_id;
+        self.ensure_empty(project)?;
+        let (stamp, mut record) = self.take_record(project)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis() as u64;
+        let revision = record
+            .revision
+            .checked_add(1)
+            .context("journal revision exhausted")?;
+        ensure!(revision <= MAX_COUNTER, "journal revision exhausted");
+        let row = if let Some(row) = record.deferred_send_v1.iter_mut().find(|r| r.key == *key) {
+            let changed = match action {
+                Action::Submit(input) => {
+                    ensure!(
+                        input.digest(key)? == row.semantic_digest,
+                        "COMMAND_CONFLICT"
+                    );
+                    false
+                }
+                Action::Read => false,
+                _ => {
+                    ensure!(
+                        self.epoch == row.owner || !row.pending(),
+                        "COMMAND_CONFLICT"
+                    );
+                    row.advance(action, now)?
+                }
+            };
+            if !changed {
+                let result = row.clone();
+                if let Some(stamp) = stamp {
+                    self.records
+                        .borrow_mut()
+                        .insert(project.clone(), (stamp, record));
+                }
+                return Ok(result);
+            }
+            row.receipt_sequence = revision;
+            row.clone()
+        } else {
+            let Action::Submit(input) = action else {
+                anyhow::bail!("COMMAND_NOT_FOUND")
+            };
+            let semantic_digest = input.digest(key)?;
+            let rows = &mut record.deferred_send_v1;
+            if rows.len() >= MAX_ROWS {
+                rows.retain(|row| {
+                    row.settled_at
+                        .is_none_or(|at| (now / 1000).saturating_sub(at) < RECLAIM_MIN_AGE_SECS)
+                });
+            }
+            ensure!(
+                rows.len() < MAX_ROWS && rows.iter().filter(|r| r.pending()).count() < MAX_PENDING,
+                "CAPACITY_EXCEEDED"
+            );
+            let row = Row {
+                key: key.clone(),
+                logical_project_id: input.logical_project_id.clone(),
+                semantic_digest,
+                original_epoch: self.epoch.clone(),
+                owner: self.epoch.clone(),
+                receipt_sequence: revision,
+                stored_at_ms: now,
+                expires_at_ms: now + EXPIRY_MS,
+                input: Some(*input),
+                fence: None,
+                phase: Phase::Stored,
+                cancel_requested: false,
+                settled_at: None,
+            };
+            rows.push(row.clone());
+            row
+        };
+        record.revision = revision;
+        let pending = record
+            .deferred_send_v1
+            .iter()
+            .filter(|r| r.pending())
+            .count();
+        self.store_record_owned(&self.record_path(project)?, record)?;
+        self.demand.publish(project, pending);
+        Ok(row)
+    }
+}
+#[cfg(test)]
+pub(crate) mod tests;

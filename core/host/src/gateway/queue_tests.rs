@@ -251,7 +251,7 @@ async fn check_idle_guards() {
             if request["params"]["enqueue"] == false {
                 let mut reply = json!({"code":error});
                 gateway_owner::LocalSession(session)
-                    .annotate_submission_rejection(&request, &failure, &mut reply);
+                    .annotate_submission_rejection(&request, &failure, &mut reply).await;
                 assert_eq!(reply["submissionUnknown"], false);
                 assert_eq!(reply["commandId"], request["commandId"]);
             }
@@ -404,12 +404,15 @@ async fn check_idle_steer(desktop: bool) {
         .as_object_mut()
         .unwrap()
         .remove("idleQueueSteer");
-    let before = f.host.journal.native_snapshot("project").unwrap();
+    let before = f.host.journal.native_snapshot("project").await.unwrap();
     let err = dispatch_engine(&mut f, &engine, &thread, request.clone(), old)
         .await
         .unwrap_err();
     assert_eq!(err.to_string(), "CORE_INCOMPATIBLE", "desktop={desktop}");
-    assert_eq!(before, f.host.journal.native_snapshot("project").unwrap());
+    assert_eq!(
+        before,
+        f.host.journal.native_snapshot("project").await.unwrap()
+    );
     assert!(rx.try_recv().is_err());
     // 模拟 Core 升级重连，新连接代际必须刷新能力缓存。
     f.reconnect().await;
@@ -775,7 +778,8 @@ async fn pending_creation_failure_propagates_cleanly_to_bound_sends() {
             assert_eq!(error_code(&err.to_string()), "CREATION_FAILED");
             let mut reply = json!({"code": error_code(&err.to_string())});
             gateway_owner::LocalSession(session)
-                .annotate_submission_rejection(&send1_req, &err, &mut reply);
+                .annotate_submission_rejection(&send1_req, &err, &mut reply)
+                .await;
             assert_eq!(reply["submissionUnknown"], false);
             assert_eq!(reply["commandId"], c1);
         })
@@ -2592,7 +2596,7 @@ async fn lost_start_response_command_read_hydrates_config_revision_for_one_rtt_c
             paired_start.invalid("transport lost");
             let (_, paired_unknown) = paired_creating.await.unwrap();
             assert_eq!(paired_unknown.unwrap()["admissionState"], "unknown");
-            let (_, pending_snapshot) = f.host.journal.native_snapshot("project").unwrap();
+            let (_, pending_snapshot) = f.host.journal.native_snapshot("project").await.unwrap();
             let paired_native_digest = pending_snapshot["pending"]
                 .as_array()
                 .unwrap()
@@ -2976,7 +2980,7 @@ async fn transient_thread_read_failure_does_not_permanently_lose_config_revision
             paired_start.invalid("transport lost");
             let (_, paired_unknown) = paired_creating.await.unwrap();
             assert_eq!(paired_unknown.unwrap()["admissionState"], "unknown");
-            let (_, pending_snapshot) = f.host.journal.native_snapshot("project").unwrap();
+            let (_, pending_snapshot) = f.host.journal.native_snapshot("project").await.unwrap();
             let paired_native_digest = pending_snapshot["pending"]
                 .as_array()
                 .unwrap()
@@ -3025,7 +3029,7 @@ async fn transient_thread_read_failure_does_not_permanently_lose_config_revision
                 let paired_result = paired_result.unwrap();
                 if attempt < 2 {
                     assert_eq!(paired_result["admissionState"], "unknown");
-                    let (_, snap) = f.host.journal.native_snapshot("project").unwrap();
+                    let (_, snap) = f.host.journal.native_snapshot("project").await.unwrap();
                     assert!(
                         snap["pending"]
                             .as_array()

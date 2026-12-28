@@ -116,7 +116,7 @@ impl std::fmt::Display for ProjectUnavailableBeforeAdmission {
 impl std::error::Error for ProjectUnavailableBeforeAdmission {}
 
 impl gateway_owner::LocalSession {
-    pub(crate) fn annotate_submission_rejection(
+    pub(crate) async fn annotate_submission_rejection(
         &self,
         request: &Value,
         error: &anyhow::Error,
@@ -152,7 +152,7 @@ impl gateway_owner::LocalSession {
         if error.is::<ProjectUnavailableBeforeAdmission>()
             || (deterministic
                 && uuid::Uuid::parse_str(command).is_ok()
-                && (disabled || matches!(self.0.command_record(project, command), Ok(None))))
+                && (disabled || matches!(self.0.command_record(project, command).await, Ok(None))))
         {
             reply["commandId"] = json!(command);
             reply["submissionUnknown"] = json!(false);
@@ -1752,11 +1752,10 @@ impl Session {
         }
         if method == "command.read" && self.local && request.get("context").is_none() {
             ensure!(exact(params, &["commandId"]), "INVALID_PARAMS");
-            if let Some(mut receipt) = workbench_route::backend_receipt(
-                &self.host,
-                &self.peer,
-                text(params, "commandId")?,
-            )? {
+            if let Some(mut receipt) =
+                workbench_route::backend_receipt(&self.host, &self.peer, text(params, "commandId")?)
+                    .await?
+            {
                 receipt.as_object_mut().unwrap().remove("semanticDigest");
                 return Ok(receipt);
             }
@@ -2060,11 +2059,11 @@ impl Session {
         }
         Ok(result)
     }
-    fn command_record(&self, project: &str, command: &str) -> Result<Option<Value>> {
+    async fn command_record(&self, project: &str, command: &str) -> Result<Option<Value>> {
         let id = self.project_id(project)?;
         // 新工作台创建命令与原生受理日志分离；旧记录仍按原 scope 只读恢复。
         for scope in [self.creation_command_scope(&id), id] {
-            let (_, snapshot) = self.host.journal.native_snapshot(&scope)?;
+            let (_, snapshot) = self.host.journal.native_snapshot(&scope).await?;
             let mut entries = snapshot["outcomes"]
                 .as_object()
                 .context("RESOURCE_UNAVAILABLE")?
@@ -2089,9 +2088,9 @@ impl Session {
         Ok(None)
     }
 
-    fn resync_rejection(&self, project: &str, command: &str) -> Result<Value> {
+    async fn resync_rejection(&self, project: &str, command: &str) -> Result<Value> {
         // 只有确认原命令没有持久记录，才能把代际变化判定为未受理。
-        if !matches!(self.command_record(project, command), Ok(None)) {
+        if !matches!(self.command_record(project, command).await, Ok(None)) {
             return Err(fail("SUBMISSION_UNKNOWN"));
         }
         let mut result = Self::command_ack(command, "rejected");
@@ -2138,7 +2137,7 @@ impl Session {
         ensure!(exact(params, &["commandId"]), "INVALID_PARAMS");
         let command = text(params, "commandId")?;
         uuid::Uuid::parse_str(command).map_err(|_| fail("INVALID_PARAMS"))?;
-        let record = self.command_record(project, command)?;
+        let record = self.command_record(project, command).await?;
         self.authorize(
             Some(project),
             record
@@ -2198,7 +2197,7 @@ impl Session {
                     adapter::Receipt::Bound(None)
                 };
                 self.authorize(Some(project), text(&row["remote"], "capability")?)?;
-                return self.bound_result(project, row, receipt);
+                return self.bound_result(project, row, receipt).await;
             }
             let receipt = NativeCoreAdapter
                 .reconcile(self, project, None, row)

@@ -460,8 +460,9 @@ pub(super) async fn gateway_with_watch(
             .as_ref()
             .and_then(Value::as_str)
             .context("INVALID_PARAMS")?;
-        let mut receipt =
-            workbench_route::backend_receipt(host, "local-desktop", id)?.unwrap_or(Value::Null);
+        let mut receipt = workbench_route::backend_receipt(host, "local-desktop", id)
+            .await?
+            .unwrap_or(Value::Null);
         if let Some(obj) = receipt.as_object_mut() {
             obj.remove("semanticDigest");
         }
@@ -561,7 +562,8 @@ pub(super) async fn gateway_with_watch(
         let pending = workbench_route::workbench_outcome(id, method, &digest, None);
         if let Some(mut original) = host
             .journal
-            .native_admit_workbench(&scope, id, method, pending)?
+            .native_admit_workbench(&scope, id, method, pending)
+            .await?
         {
             ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
             if let Some(code) = original["settledFailure"].as_str() {
@@ -619,14 +621,16 @@ pub(super) async fn gateway_with_watch(
                     workbench_route::settled_rejection(id, method, &source, &digest, &code)
                 };
                 host.journal
-                    .native_settle_workbench(&scope, id, method, &digest, rejected)?;
+                    .native_settle_workbench(&scope, id, method, &digest, rejected)
+                    .await?;
                 return Err(error);
             }
         };
         let receipt = workbench_route::workbench_outcome(id, method, &digest, Some(result));
         let mut settled = host
             .journal
-            .native_settle_workbench(&scope, id, method, &digest, receipt)?;
+            .native_settle_workbench(&scope, id, method, &digest, receipt)
+            .await?;
         settled.as_object_mut().unwrap().remove("semanticDigest");
         return Ok(settled);
     }

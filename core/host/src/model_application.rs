@@ -90,11 +90,12 @@ async fn reconcile_original(host: &Host, session: &CoreSession, record: &Value) 
     outcome["response"] = response;
     outcome["status"] = json!("completed");
     host.journal
-        .native_finish(&scope(&session.project_id), record, Some(outcome))?;
+        .native_finish(&scope(&session.project_id), record, Some(outcome))
+        .await?;
     Ok(true)
 }
 
-pub(super) fn intent(
+pub(super) async fn intent(
     host: &Host,
     project: &str,
     source: &str,
@@ -108,7 +109,7 @@ pub(super) fn intent(
     );
     let journal_scope = scope(project);
     let params = json!({"requestId":command,"sourceId":source,"targetRevision":target});
-    let (revision, mut snapshot) = host.journal.native_snapshot(&journal_scope)?;
+    let (revision, mut snapshot) = host.journal.native_snapshot(&journal_scope).await?;
     if let Some(original) = snapshot["outcomes"].get(command) {
         ensure!(
             original["method"] == "host/modelConfiguration/intent" && original["params"] == params,
@@ -119,10 +120,12 @@ pub(super) fn intent(
     let entry = json!({"method":"host/modelConfiguration/intent","params":params,"operationId":command,
         "rustOwner":true,"status":"completed","intentRevision":revision.checked_add(1).context("journal revision exhausted")?});
     host.journal
-        .native_preflight(&journal_scope, &entry, false)?;
+        .native_preflight(&journal_scope, &entry, false)
+        .await?;
     snapshot["outcomes"][command] = entry;
     host.journal
-        .native_replace(&journal_scope, revision, snapshot)?;
+        .native_replace(&journal_scope, revision, snapshot)
+        .await?;
     host.changed();
     Ok(())
 }
@@ -139,7 +142,7 @@ impl Desired {
         json!([self.stamp, self.document.credential_states])
     }
 }
-fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
+async fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
     let registration = host.slots.borrow()[&session.project_id]
         .registration
         .clone();
@@ -194,7 +197,10 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
     if source.is_empty() && providers.slots.is_empty() {
         return Ok(None);
     }
-    let (_, journal) = host.journal.native_snapshot(&scope(&session.project_id))?;
+    let (_, journal) = host
+        .journal
+        .native_snapshot(&scope(&session.project_id))
+        .await?;
     let intent = journal["outcomes"]
         .as_object()
         .context("invalid model application outcomes")?
@@ -226,7 +232,7 @@ fn credential_application(revision: &str, ready: bool) -> Value {
 
 async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     session.require_current(host)?;
-    let Some(desired) = desired(host, session)? else {
+    let Some(desired) = desired(host, session).await? else {
         return Ok(());
     };
     let target = &desired.document.revision;
@@ -242,7 +248,7 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     }
     session.model_application.retry.borrow_mut().take();
     let journal_scope = scope(&session.project_id);
-    let (_, snapshot) = host.journal.native_snapshot(&journal_scope)?;
+    let (_, snapshot) = host.journal.native_snapshot(&journal_scope).await?;
     for record in snapshot["pending"]
         .as_array()
         .context("invalid model application journal")?
@@ -269,7 +275,7 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     .await?;
     session.require_current(host)?;
     valid_proof(session, &proof)?;
-    let (_, snapshot) = host.journal.native_snapshot(&journal_scope)?;
+    let (_, snapshot) = host.journal.native_snapshot(&journal_scope).await?;
     if snapshot["pending"]
         .as_array()
         .unwrap()
@@ -330,7 +336,9 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     }
     session.require_current(host)?;
     ensure!(
-        self::desired(host, session)?.is_some_and(|current| current.check_stamp() == check_stamp),
+        self::desired(host, session)
+            .await?
+            .is_some_and(|current| current.check_stamp() == check_stamp),
         "RESYNC_REQUIRED"
     );
     let default_provider = desired
@@ -412,7 +420,9 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
         return Ok(());
     }
     ensure!(
-        self::desired(host, session)?.is_some_and(|current| current.check_stamp() == check_stamp),
+        self::desired(host, session)
+            .await?
+            .is_some_and(|current| current.check_stamp() == check_stamp),
         "RESYNC_REQUIRED"
     );
     let id = uuid::Uuid::new_v4().to_string();
@@ -421,9 +431,10 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     let entry = json!({"method":"areal/server/modelConfiguration/apply","params":params,"operationId":id,"rustOwner":true,
         "modelConfiguration":{"sourceId":desired.source,"serviceId":session.service.identity.service_id,
             "generation":session.service.identity.generation,"connectionId":session.connection_id,"inputs":desired.stamp}});
-    let (revision, snapshot) = host.journal.native_snapshot(&journal_scope)?;
     host.journal
-        .native_admit(&journal_scope, revision, snapshot, entry.clone(), false)?;
+        .native_admit(&journal_scope, entry.clone(), false)
+        .await?;
+    session.require_current(host)?;
     let mut params = params;
     session
         .model_application
@@ -434,7 +445,7 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     let _ = request(session, "areal/server/modelConfiguration/apply", params).await;
     session.require_current(host)?;
     let settled = reconcile_original(host, session, &entry).await?;
-    let (_, snapshot) = host.journal.native_snapshot(&journal_scope)?;
+    let (_, snapshot) = host.journal.native_snapshot(&journal_scope).await?;
     let outcome = &snapshot["outcomes"][&id];
     let value = if !settled {
         json!({"kind":"unknown","revision":target})
@@ -463,7 +474,7 @@ pub(super) async fn run(host: Rc<Host>, session: Rc<CoreSession>) {
                 continue;
             }
             if session.current(&host)
-                && let Ok(Some(current)) = desired(&host, &session)
+                && let Ok(Some(current)) = desired(&host, &session).await
             {
                 session.model_application.publish(
                     &host,

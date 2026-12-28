@@ -202,9 +202,9 @@ async fn explicit_backend_failure_settles_as_rejection_not_unknown() {
         assert_eq!(backend_command(&host, "local", &request).await.unwrap_err().to_string(), "TARGET_CHANGED");
         // 同一命令再来一次只读原结论，不重新派发，也不留在待核对列表里。
         assert_eq!(backend_command(&host, "local", &request).await.unwrap_err().to_string(), "TARGET_CHANGED");
-        assert_eq!(backend_receipt(&host, "local", &command).unwrap_err().to_string(), "TARGET_CHANGED");
+        assert_eq!(backend_receipt(&host, "local", &command).await.unwrap_err().to_string(), "TARGET_CHANGED");
         let scope = format!("workbench-{}", areal_local_service::storage::digest(b"local"));
-        let (_, snapshot) = host.journal.native_snapshot(&scope).unwrap();
+        let (_, snapshot) = host.journal.native_snapshot(&scope).await.unwrap();
         assert_eq!(snapshot["pending"], json!([]));
         assert_eq!(snapshot["outcomes"][&command]["admissionState"], "rejected");
         close();
@@ -278,7 +278,10 @@ async fn check_hide_project(active_on_second_page: bool) {
         assert_eq!(*calls.borrow(), [Value::Null]);
     }
     let before = calls.borrow().len();
-    let receipt = backend_receipt(&host, "local", &command).unwrap().unwrap();
+    let receipt = backend_receipt(&host, "local", &command)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(receipt["commandId"], command);
     assert_eq!(receipt["receipt"], first["receipt"]);
     assert_eq!(submit().await.unwrap(), first);
@@ -331,7 +334,7 @@ async fn lost_backend_reply_keeps_the_original_library_command_unknown() {
         let mut conflict = request.clone();
         conflict["params"]["threadId"] = json!("other");
         assert_eq!(backend_command(&host, "local", &conflict).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
-        assert_eq!(backend_receipt(&host, "local", &command).unwrap().unwrap()["submissionUnknown"], true);
+        assert_eq!(backend_receipt(&host, "local", &command).await.unwrap().unwrap()["submissionUnknown"], true);
         let other_method = json!({"method":"worktree.command","commandId":command,"params":{"sourceId":"fixture","operation":"worktreeSettings","worktreeRoot":"/isolated","branchPrefix":"fixture"}});
         assert_eq!(backend_command(&host, "local", &other_method).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
         close();
@@ -369,7 +372,7 @@ async fn lost_library_preference_reply_is_not_replayed() {
         let mut conflict = request.clone();
         conflict["params"]["threadId"] = json!("other");
         assert_eq!(backend_command(&host, "local", &conflict).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
-        assert_eq!(backend_receipt(&host, "local", &command).unwrap().unwrap()["submissionUnknown"], true);
+        assert_eq!(backend_receipt(&host, "local", &command).await.unwrap().unwrap()["submissionUnknown"], true);
         let other_method = json!({"method":"worktree.command","commandId":command,"params":{"sourceId":"fixture","operation":"worktreeSettings","worktreeRoot":"/isolated","branchPrefix":"fixture"}});
         assert_eq!(backend_command(&host, "local", &other_method).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
         close();
@@ -703,7 +706,7 @@ async fn attachment_inventory_and_release_do_not_start_node_or_repeat_original_r
         assert_eq!(desktop_command(&host,"local","native-media",&call).await.unwrap(),json!({"released":true}));
         assert!(desktop_command(&host,"local","native-media",&call).await.is_err());
         assert_eq!(count.get(),1);
-        assert!(crate::server::workbench_submissions::find(&host,"project",&original).unwrap().is_some());
+        assert!(crate::server::workbench_submissions::find(&host,"project",&original).await.unwrap().is_some());
         close();server.abort();
     }).await;
 }

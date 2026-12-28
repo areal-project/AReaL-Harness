@@ -802,7 +802,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                     std::fs::write(fixture.host.bin.join("areal"), "").unwrap();
                     super::super::workbench_route::fixture_options(&fixture.host, &source_id,
                         json!({"binary":fixture.host.bin.join("areal"),"home":core_home,"guiProfile":profile,"hostHome":fixture.host.home,"userHome":base,"configHome":base.join(".areal")}), None).unwrap();
-                    fixture.host.journal.initialize("project", json!({"version":1,"pending":[],"outcomes":{"original":{"method":"areal/turn/start","accepted":true,"threadId":"thread","turnId":"original-turn"}}})).unwrap();
+                    fixture.host.journal.initialize("project", json!({"version":1,"pending":[],"outcomes":{"original":{"method":"areal/turn/start","accepted":true,"threadId":"thread","turnId":"original-turn"}}})).await.unwrap();
 
                     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                     let service_id =
@@ -4963,7 +4963,7 @@ async fn side_watch_fences_execution_owner_across_read() {
                     tokio::time::timeout(Duration::from_secs(2),resume.closed()).await.unwrap();
                     tokio::time::timeout(Duration::from_secs(2),async {
                         loop {
-                            let (_,journal)=h.journal.native_snapshot("project").unwrap();
+                            let (_,journal)=h.journal.native_snapshot("project").await.unwrap();
                             let outcomes=journal["outcomes"].as_object().unwrap();
                             if outcomes.values().any(|row| row["method"]=="areal/side/close" &&
                                 row["threadId"]=="side-exec" && row["accepted"]==true) {
@@ -5136,13 +5136,13 @@ async fn local_create_rejects_before_admission_with_matching_command() {
             assert_eq!(reply["error"]["code"], code, "{reply}");
             assert_eq!(reply["error"]["commandId"], command, "{reply}");
             assert_eq!(reply["error"]["submissionUnknown"], false, "{reply}");
-            let (revision, mut snapshot) = host.journal.native_snapshot("project").unwrap();
+            let (revision, mut snapshot) = host.journal.native_snapshot("project").await.unwrap();
             snapshot["pending"].as_array_mut().unwrap().push(json!({
                 "method":"areal/thread/start", "operationId":command, "params":{"requestId":command},
                 "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop",
                     "projectId":"project","method":"session.create","commandId":command}
             }));
-            host.journal.native_replace("project", revision, snapshot).unwrap();
+            host.journal.native_replace("project", revision, snapshot).await.unwrap();
             let repeated = local_request(host, &mut local, device, false, raw).await;
             // 离线时也必须核验已有命令，缺少语义摘要不能证明请求一致。
             let expected = if code == "CORE_UNAVAILABLE" { "COMMAND_CONFLICT" } else { code };
@@ -5163,13 +5163,13 @@ async fn offline_create_recovers_original_before_project_and_refuses_unverified_
         let id = uuid::Uuid::new_v4().to_string();
         let mut request = json!({"version":1,"id":"create","method":"session.create","commandId":id,
             "context":{"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0},"params":{}});
-        let (revision,mut snapshot) = host.journal.native_snapshot("project").unwrap();
+        let (revision,mut snapshot) = host.journal.native_snapshot("project").await.unwrap();
         snapshot["outcomes"][&id] = json!({
             "method":"areal/thread/start","operationId":id,"params":{"requestId":id},"admissionState":"accepted","threadId":"original",
             "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop","projectId":"project",
                 "method":"session.create","commandId":id,"semanticDigest":storage::digest(br#"{"method":"session.create"}"#)}
         });
-        host.journal.native_replace("project", revision, snapshot).unwrap();
+        host.journal.native_replace("project", revision, snapshot).await.unwrap();
         let pending = uuid::Uuid::new_v4().to_string();
         let path = wire::operation_path(&host.home, &pending);
         storage::write(&path, &json!({"digest":"fixture","receipt":{"method":"project.ensure","projectId":"project","requestId":pending,"state":"admissionUnknown"},"evidence":null})).unwrap();
@@ -5187,7 +5187,7 @@ async fn offline_create_recovers_original_before_project_and_refuses_unverified_
             assert!(reply["error"].is_object(),"{reply}");
             assert_ne!(reply["error"]["submissionUnknown"],false,"{reply}");
         }
-        assert!(host.journal.native_snapshot("project").unwrap().1["pending"].as_array().unwrap().is_empty());
+        assert!(host.journal.native_snapshot("project").await.unwrap().1["pending"].as_array().unwrap().is_empty());
     }).await;
 }
 
@@ -5328,12 +5328,12 @@ async fn local_send_rejects_before_admission_with_matching_command() {
             assert_eq!(reply["error"]["code"],code,"{reply}");
             assert_eq!(reply["error"]["commandId"],command,"{reply}");
             assert_eq!(reply["error"]["submissionUnknown"],false,"{reply}");
-            let (revision, mut snapshot) = host.journal.native_snapshot("project").unwrap();
+            let (revision, mut snapshot) = host.journal.native_snapshot("project").await.unwrap();
             snapshot["pending"].as_array_mut().unwrap().push(json!({
                 "method":"areal/turn/start","operationId":command,"params":{"requestId":command},"nativeDigest":"saved",
                 "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop","projectId":"project","method":"session.send","commandId":command}
             }));
-            host.journal.native_replace("project",revision,snapshot).unwrap();
+            host.journal.native_replace("project",revision,snapshot).await.unwrap();
             let retry=local_request(host,&mut local,device,false,raw).await;
             assert!(retry["error"].is_object(),"{retry}");
             assert_ne!(retry["error"]["submissionUnknown"],false,"{retry}");
@@ -5358,13 +5358,13 @@ async fn create_capability_rejection_requires_an_absent_original_command() {
             assert_eq!(reply["error"]["code"], code, "{reply}");
             assert_eq!(reply["error"]["commandId"], command, "{reply}");
             assert_eq!(reply["error"]["submissionUnknown"], false, "{reply}");
-            let (revision, mut snapshot) = host.journal.native_snapshot("project").unwrap();
+            let (revision, mut snapshot) = host.journal.native_snapshot("project").await.unwrap();
             snapshot["pending"].as_array_mut().unwrap().push(json!({
                 "method":"areal/thread/start","operationId":command,"params":{"requestId":command},
                 "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop",
                     "projectId":"project","method":"session.create","commandId":command}
             }));
-            host.journal.native_replace("project", revision, snapshot).unwrap();
+            host.journal.native_replace("project", revision, snapshot).await.unwrap();
             let repeated = local_request(host, &mut local, None, false, raw).await;
             assert!(repeated["error"].is_object(), "{repeated}");
             assert_ne!(repeated["error"]["submissionUnknown"], false, "{repeated}");

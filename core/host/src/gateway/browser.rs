@@ -229,14 +229,19 @@ impl Session {
             }),
         }
     }
-    fn admit_browser(&self, alias: &str, project: &str, record: &Value) -> Result<()> {
+    async fn admit_browser(&self, alias: &str, project: &str, record: &Value) -> Result<()> {
         self.authorize_browser_record(alias, record)?;
-        let (revision, snapshot) = self.host.journal.native_snapshot(project)?;
         self.host
             .journal
-            .native_admit(project, revision, snapshot, record.clone(), false)
+            .native_admit(project, record.clone(), false)
+            .await
     }
-    fn finish_browser(host: &Host, scope: &str, record: &Value, mut value: Value) -> Result<Value> {
+    async fn finish_browser(
+        host: &Host,
+        scope: &str,
+        record: &Value,
+        mut value: Value,
+    ) -> Result<Value> {
         let mut outcome = record.clone();
         if value["admissionState"] == "accepted" {
             outcome["admissionState"] = json!("accepted");
@@ -246,7 +251,9 @@ impl Session {
             value["error"] = json!({"code":"PROVIDER_LOST"});
         }
         outcome["browserResult"] = value.clone();
-        host.journal.native_finish(scope, record, Some(outcome))?;
+        host.journal
+            .native_finish(scope, record, Some(outcome))
+            .await?;
         Ok(value)
     }
 
@@ -314,7 +321,7 @@ impl Session {
         );
         let record = self.browser_record(request, project, &target, &Value::Null, digest)?;
         let activity = service.begin_command();
-        self.admit_browser(alias, project, &record)?;
+        self.admit_browser(alias, project, &record).await?;
         let host = self.host.clone();
         let principal = self.peer.clone();
         let connection = self.connection.clone();
@@ -368,12 +375,15 @@ impl Session {
                     ack = value;
                 }
             }
-            Self::finish_browser(&host, &scope, &record, ack)
+            Self::finish_browser(&host, &scope, &record, ack).await
         })
         .await??;
         self.authorize_browser_record(
             alias,
-            &self.command_record(alias, command)?.context("FORBIDDEN")?,
+            &self
+                .command_record(alias, command)
+                .await?
+                .context("FORBIDDEN")?,
         )?;
         Ok(result)
     }
@@ -732,8 +742,8 @@ impl Session {
             .to_string()
             .as_bytes(),
         );
-        let replay = || -> Result<Option<Value>> {
-            if write && let Some(record) = self.command_record(alias, command)? {
+        let replay = async || -> Result<Option<Value>> {
+            if write && let Some(record) = self.command_record(alias, command).await? {
                 check_digest(&record["remote"], method, &digest)?;
                 self.authorize_browser_record(alias, &record)?;
                 return Ok(Some(
@@ -745,7 +755,7 @@ impl Session {
             }
             Ok(None)
         };
-        if let Some(result) = replay()? {
+        if let Some(result) = replay().await? {
             return Ok(result);
         }
         ensure!(client.methods.contains(&method), "CAPABILITY_UNAVAILABLE");
@@ -852,7 +862,7 @@ impl Session {
                 "FORBIDDEN"
             );
             authorize()?;
-            if let Some(result) = replay()? {
+            if let Some(result) = replay().await? {
                 return Ok(result);
             }
             intent()?;
@@ -941,7 +951,7 @@ impl Session {
             &page.snapshot()["fence"],
             &digest,
         )?;
-        let admission = self.admit_browser(alias, &project, &record);
+        let admission = self.admit_browser(alias, &project, &record).await;
         if let Err(error) = admission {
             if open {
                 service.remove(&page)
@@ -1065,14 +1075,14 @@ impl Session {
                     }
                 }
             };
-            Self::finish_browser(&host, &scope, &record, value)
+            Self::finish_browser(&host, &scope, &record, value).await
         });
         if pending {
             return Ok(Self::command_ack(command, "pending"));
         }
         let result = task.await??;
         authorize()?;
-        if let Some(row) = self.command_record(alias, command)? {
+        if let Some(row) = self.command_record(alias, command).await? {
             self.authorize_browser_record(alias, &row)?;
         } else {
             anyhow::bail!("FORBIDDEN");
@@ -1313,7 +1323,7 @@ mod tests {
         let grant = |target: &Value, manage: bool, capture: bool| {
             storage::write(&dir.join("browser-grant.json"),&json!({"principal":LOCAL_PEER,"hostGeneration":generation,"providerGeneration":provider,"target":target,"view":true,"browse":true,"manage":manage,"capture":capture})).unwrap();
         };
-        let save = |request: &Value, target: &Value, result: Value| {
+        let save = async |request: &Value, target: &Value, result: Value| {
             let method = request["method"].as_str().unwrap();
             validate(method, &request["params"]).unwrap();
             let digest = storage::digest(
@@ -1337,12 +1347,13 @@ mod tests {
                     &digest,
                 )
                 .unwrap();
-            let (rev, snapshot) = host.journal.native_snapshot("project").unwrap();
             host.journal
-                .native_admit("project", rev, snapshot, record.clone(), false)
+                .native_admit("project", record.clone(), false)
+                .await
                 .unwrap();
             let pending = session
                 .command_record("project", request["commandId"].as_str().unwrap())
+                .await
                 .unwrap()
                 .unwrap();
             assert_eq!(pending["remote"], record["remote"]);
@@ -1351,6 +1362,7 @@ mod tests {
             outcome["admissionState"] = json!("accepted");
             host.journal
                 .native_finish("project", &record, Some(outcome))
+                .await
                 .unwrap();
         };
         let command = uuid();
@@ -1380,7 +1392,13 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(session.command_record("project", &key).unwrap().is_none());
+        assert!(
+            session
+                .command_record("project", &key)
+                .await
+                .unwrap()
+                .is_none()
+        );
         storage::write(
             &dir.join("browser-grant.json"),
             &json!({
@@ -1417,7 +1435,7 @@ mod tests {
             &command,
             json!({"method":method,"op":"clearCache","target":target,"previousProfileGeneration":1,"profileGeneration":2,"completed":true}),
         );
-        save(&request, &target, result.clone());
+        save(&request, &target, result.clone()).await;
         {
             let _guard = profile.exclusive.try_lock().unwrap();
             assert!(
@@ -1442,7 +1460,7 @@ mod tests {
                 &capture,
                 json!({"method":"browser.annotation.command","op":"captureStyleTrialAfter","mediaRef":media,"captureId":uuid(),"width":1,"height":1,"mime":"image/png","state":{"fence":fence,"revision":1,"phase":"ready","owner":"human","cleanupConfirmed":false}}),
             ),
-        );
+        ).await;
         // 用真实 Unix 收发与同一份准入记录注入撤权。未启用的操作仅由测试端返回受限结果。
         _listener.set_nonblocking(true).unwrap();
         let listener = tokio::net::UnixListener::from_std(_listener).unwrap();
@@ -1462,6 +1480,7 @@ mod tests {
                 } else {
                     session
                         .command_record("project", &capture)
+                        .await
                         .unwrap()
                         .unwrap()["browserResult"]
                         .clone()
@@ -1536,7 +1555,8 @@ mod tests {
                     } else {
                         Session::command_ack(&key, "unknown")
                     },
-                );
+                )
+                .await;
                 assert!(
                     reader.request(&input).await.is_err(),
                     "{permission} {stage}"
@@ -1612,6 +1632,7 @@ mod tests {
         assert!(session.request(&annotation).await.is_err());
         let mut row = session
             .command_record("project", &command)
+            .await
             .unwrap()
             .unwrap();
         row["browserResult"]["profileGeneration"] = json!(3);

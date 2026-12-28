@@ -424,7 +424,7 @@ impl Drop for ConnectionGuard {
             .gateway
             .workbench
             .disconnect_connection(&self.host, &self.id);
-        let _ = self.host.journal.disconnect(&self.id);
+        self.host.journal.disconnect(&self.id);
         self.host.remote.disconnect(&self.id);
     }
 }
@@ -834,7 +834,7 @@ async fn run_local_mode_inner(
         }
     }
     lifecycle_v2::bootstrap(&home, &slots).context("inventoryUnverifiable")?;
-    let journal = crate::journal::Journal::new(&home)?;
+    let journal = crate::journal::Journal::open(home.clone(), lock.clone()).await?;
     let remote = crate::remote_state::RemoteState::new(&home);
     let stop: Option<Value> = if !importing || desktop.is_some() {
         // 桌面端显式启动的新一代强绑定 Host 已取得 host.lock，不继承上一代遗留的未结算 stop.json；
@@ -1178,6 +1178,7 @@ async fn run_local_mode_inner(
     }
     // 系统凭据调用可能仍在等待用户；不能先释放 Host 锁而允许第二写者启动。
     host.registry.vault.close().await;
+    host.journal.close().await;
 
     discovery_guard.cleanup()?;
     host.stop_admission.published.set(false);
@@ -1875,7 +1876,7 @@ impl Host {
         if let Some(receipt) = self.registry.operation(id)? {
             return Ok(Some(receipt));
         }
-        if let Some(receipt) = self.journal.operation(id)? {
+        if let Some(receipt) = self.journal.reserved(id)? {
             return Ok(Some(receipt));
         }
         if let Some(receipt) = crate::vault::Vault::operation_offline(&self.home, id)? {
@@ -1918,7 +1919,7 @@ impl Host {
         }
         Ok(())
     }
-    fn client_state(
+    async fn client_state(
         &self,
         method: &str,
         params: Value,
@@ -1928,12 +1929,14 @@ impl Host {
         match method {
             "journal.read" | "journal.prepare" | "journal.commit" => {
                 let project = if method == "journal.commit" {
-                    self.journal.project_for_slot(
-                        params["requestId"]
-                            .as_str()
-                            .context("requestId is required")?,
-                        params["slotId"].as_str().context("slotId is required")?,
-                    )?
+                    self.journal
+                        .project_for_slot(
+                            params["requestId"]
+                                .as_str()
+                                .context("requestId is required")?,
+                            params["slotId"].as_str().context("slotId is required")?,
+                        )
+                        .await?
                 } else {
                     Some(
                         params["projectId"]
@@ -1953,7 +1956,7 @@ impl Host {
                         ));
                     }
                 }
-                self.journal.dispatch(method, params, &connection.id)
+                self.journal.dispatch(method, params, &connection.id).await
             }
             "vault.read" | "vault.replace" => self.registry.vault.dispatch(
                 method,
@@ -2262,7 +2265,10 @@ impl Host {
                     if let Some(slot) = self.slots.borrow_mut().get_mut(&id) {
                         slot.last_activity_unavailable = None;
                     }
-                    Some(activity)
+                    Some(crate::activity::with_deferred(
+                        activity,
+                        self.journal.deferred_demand(Some(&id)),
+                    ))
                 }
                 Err((stage, reason)) => {
                     let should_log = self
@@ -2635,7 +2641,7 @@ impl Host {
             || method.starts_with("vault.")
             || method.starts_with("remote.")
         {
-            return self.client_state(method, params, connection);
+            return self.client_state(method, params, connection).await;
         }
         self.dispatch(method, params).await
     }
@@ -2783,7 +2789,10 @@ impl Host {
                         Some(receipt) => Some(receipt),
                         None => match self.remote.operation_async(&query.request_id, &self.registry).await? {
                             Some(receipt) => Some(receipt),
-                            None => match self.client_operation(&query.request_id)? { Some(receipt) => Some(receipt), None => self.reconcile(&query.request_id).await? }
+                            None => match self.journal.operation(&query.request_id).await? {
+                                Some(receipt) => Some(receipt),
+                                None => match self.client_operation(&query.request_id)? { Some(receipt) => Some(receipt), None => self.reconcile(&query.request_id).await? }
+                            }
                         }
                     }}),
                 )
@@ -4717,6 +4726,10 @@ impl Host {
             )
             .await?
             .is_none();
+        ensure!(
+            !self.journal.deferred_demand(Some(id)),
+            error("projectBusy", "project has pending deferred sends")
+        );
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
         self.apply_scheduling_intent(&input.request_id)?;
         let pending = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"acceptedPending"});
@@ -4843,10 +4856,13 @@ impl Host {
             matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()?;
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
         let mut receipt = json!({"version":VERSION,"requestId":input.request_id,"hostId":self.identity.host_id,"generation":self.identity.generation,"strategy":input.strategy,"state":"acceptedPending","projects":[],"localRelay":{"state":"acceptedPending"}});
-        if schedule_busy {
+        let deferred_busy = self.journal.deferred_demand(None);
+        if schedule_busy || deferred_busy {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
-            receipt["message"] = json!(if self.schedules.store().is_err() {
+            receipt["message"] = json!(if deferred_busy {
+                "Host has pending deferred sends"
+            } else if self.schedules.store().is_err() {
                 "Host cannot verify idle state while schedules are unavailable"
             } else {
                 "Host has an active general task"

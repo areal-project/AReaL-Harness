@@ -292,7 +292,7 @@ impl Session {
             params: &params,
         })?);
         self.authorize_control(project, &params)?;
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, &command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -304,7 +304,7 @@ impl Session {
             .await;
         if result.is_err() {
             self.authorize_control(project, &params)?;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, &command).await? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
@@ -377,7 +377,7 @@ impl Session {
             Value::Null
         };
         self.authorize_control(project, params)?;
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -406,7 +406,9 @@ impl Session {
         let own_goal = matches!(
             params.operation.as_str(),
             "goalPause" | "goalResume" | "goalClear"
-        ) && self.goal_control_allowed(project, &native["thread"])?
+        ) && self
+            .goal_control_allowed(project, &native["thread"])
+            .await?
             && state["goals"]["goal"]["id"] == params.values["goalId"];
         if matches!(
             params.operation.as_str(),
@@ -583,7 +585,7 @@ impl Session {
         if let Some(prepared) = &execution {
             ensure!(prepared.params == native, "INVALID_RESPONSE");
             self.authorize_control(project, params)?;
-            if let Some(record) = self.command_record(project, command)? {
+            if let Some(record) = self.command_record(project, command).await? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
@@ -609,16 +611,20 @@ impl Session {
             serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"
         );
-        self.host.journal.native_preflight(&id, &record, true)?;
+        self.host
+            .journal
+            .native_preflight(&id, &record, true)
+            .await?;
         self.host
             .schedules
             .connections
             .workbench_core_admit(&self.host, &id, None, method, &record["params"])
             .await?;
-        let (revision, snapshot) = self.host.journal.native_snapshot(&id)?;
         self.host
             .journal
-            .native_admit(&id, revision, snapshot, record.clone(), true)?;
+            .native_admit(&id, record.clone(), true)
+            .await?;
+        self.authorize_control(project, params)?;
         let response = if let Some(prepared) = &mut execution {
             prepared.dispatch().await
         } else {
@@ -657,7 +663,7 @@ impl Session {
                 settled["error"] = failure.0.clone();
             }
         }
-        let settled = self.settle_command(&id, settled)?;
+        let settled = self.settle_command(&id, settled).await?;
         self.authorize_control(project, params)?;
         Ok(Self::command_view(Some(&settled), command))
     }
@@ -841,7 +847,7 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
     true
 }
 impl Session {
-    pub(super) fn goal_control_allowed(&self, project: &str, thread: &Value) -> Result<bool> {
+    pub(super) async fn goal_control_allowed(&self, project: &str, thread: &Value) -> Result<bool> {
         let Some(goal) = thread["goals"]["goal"]["id"].as_str() else {
             return Ok(false);
         };
@@ -852,7 +858,7 @@ impl Session {
             return Ok(false);
         }
         let id = self.project_id(project)?;
-        let (_, snapshot) = self.host.journal.native_snapshot(&id)?;
+        let (_, snapshot) = self.host.journal.native_snapshot(&id).await?;
         Ok(snapshot["outcomes"]
             .as_object()
             .unwrap()

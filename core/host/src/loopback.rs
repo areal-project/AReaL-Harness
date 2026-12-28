@@ -2150,7 +2150,9 @@ async fn local_request(
         Ok(value) => json!({"version":VERSION,"id":raw["id"],"result":value}),
         Err(error) => {
             let mut reply = loopback_error_with_host(Some(host), &raw, &error);
-            local.annotate_submission_rejection(&raw, &error, &mut reply);
+            local
+                .annotate_submission_rejection(&raw, &error, &mut reply)
+                .await;
             local.upload_admissions().annotate_error(&raw, &mut reply);
             json!({"version":VERSION,"id":raw["id"],"error":reply})
         }

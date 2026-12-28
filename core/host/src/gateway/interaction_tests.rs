@@ -612,7 +612,7 @@ async fn detail_and_original_command_observation_fence_final_grant_and_service_i
                 let (_, result) = reading.await.unwrap();
                 assert!(result.is_err(), "{mode}");
                 assert!(
-                    f.host.journal.native_snapshot("project").unwrap().1["pending"]
+                    f.host.journal.native_snapshot("project").await.unwrap().1["pending"]
                         .as_array()
                         .unwrap()
                         .is_empty()
@@ -678,7 +678,7 @@ async fn revocation_during_preflight_prevents_dispatch_and_after_dispatch_preser
             );
             assert!(f.calls.try_recv().is_err());
             assert!(
-                f.host.journal.native_snapshot("project").unwrap().1["pending"]
+                f.host.journal.native_snapshot("project").await.unwrap().1["pending"]
                     .as_array()
                     .unwrap()
                     .is_empty()
@@ -726,7 +726,7 @@ async fn lost_outcome_write_stays_unknown_after_same_home_owner_reconstruction()
                 .await
                 .reply(json!({"data":[Fixture::item("pending")]}));
             let held = f.call("areal/interaction/respond").await;
-            let (revision, pending) = f.host.journal.native_snapshot("project").unwrap();
+            let (revision, pending) = f.host.journal.native_snapshot("project").await.unwrap();
             assert_eq!(pending["pending"].as_array().unwrap().len(), 1);
             let operation = pending["pending"][0]["operationId"].clone();
             crate::journal::FAIL_RECORD_WRITES.with(|fail| fail.set(true));
@@ -735,7 +735,7 @@ async fn lost_outcome_write_stays_unknown_after_same_home_owner_reconstruction()
             crate::journal::FAIL_RECORD_WRITES.with(|fail| fail.set(false));
             assert!(result.is_err());
             assert_eq!(
-                f.host.journal.native_snapshot("project").unwrap(),
+                f.host.journal.native_snapshot("project").await.unwrap(),
                 (revision, pending)
             );
             let service = f.host.slots.borrow()["project"].service.clone().unwrap();
@@ -794,13 +794,13 @@ async fn create_pending_write_failure_prevents_core_mutation() {
         let command = uuid::Uuid::new_v4().to_string();
         let creating = Fixture::dispatch(f.session("a"), f.request("session.create", json!({}), Some(&command)));
         let caps = f.call("areal/capabilities").await;
-        let before = f.host.journal.native_snapshot("project").unwrap();
+        let before = f.host.journal.native_snapshot("project").await.unwrap();
         crate::journal::FAIL_RECORD_WRITES.with(|fail| fail.set(true));
         caps.reply(json!({"features":{"threadStartAdmissionGuard":true,"permissionPresets":true,"threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},"methods":["areal/thread/start","areal/request/read"]}));
         let (_, result) = creating.await.unwrap();
         crate::journal::FAIL_RECORD_WRITES.with(|fail| fail.set(false));
         assert!(result.unwrap_err().chain().any(|error| error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)));
-        assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before);
+        assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), before);
         assert!(f.calls.try_recv().is_err());
     }).await;
 }
@@ -817,7 +817,7 @@ async fn create_lost_outcome_recovers_original_receipt_after_owner_reconstructio
             call = f.call("areal/thread/start") => call,
             done = &mut creating => panic!("creation ended before dispatch: {:?}", done.unwrap().1),
         };
-        let (revision, pending) = f.host.journal.native_snapshot("project").unwrap();
+        let (revision, pending) = f.host.journal.native_snapshot("project").await.unwrap();
         let record = &pending["pending"][0];
         let operation = record["operationId"].clone();
         assert_eq!(held.request["params"]["requestId"], operation);
@@ -833,7 +833,7 @@ async fn create_lost_outcome_recovers_original_receipt_after_owner_reconstructio
         assert_eq!(unknown["submissionUnknown"], true);
         assert!(unknown.get("threadId").is_none());
         assert!(unknown.get("receipt").is_none());
-        assert_eq!(f.host.journal.native_snapshot("project").unwrap(), (revision, pending));
+        assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), (revision, pending));
         let service = f.host.slots.borrow()["project"].service.clone().unwrap();
         (f.close)();
         let old_host = Rc::downgrade(&f.host);
@@ -977,7 +977,7 @@ async fn rc07_approval_digest_mismatch_is_target_changed_before_journal_admissio
         .run_until(async {
             let mut f = Fixture::new().await;
             let (session, token) = f.review(f.session("a")).await;
-            let before = f.host.journal.native_snapshot("project").unwrap();
+            let before = f.host.journal.native_snapshot("project").await.unwrap();
             let mut request = f.answer(token, &uuid::Uuid::new_v4().to_string());
             request["params"]["argumentsDigest"] = json!("f".repeat(64));
             let answering = Fixture::dispatch(session, request);
@@ -988,7 +988,10 @@ async fn rc07_approval_digest_mismatch_is_target_changed_before_journal_admissio
                 answering.await.unwrap().1.unwrap_err().to_string(),
                 "TARGET_CHANGED"
             );
-            assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before);
+            assert_eq!(
+                f.host.journal.native_snapshot("project").await.unwrap(),
+                before
+            );
             assert!(f.calls.try_recv().is_err());
         })
         .await;
@@ -1015,7 +1018,7 @@ async fn rc07_questions_require_exact_keys_options_and_utf8_budget_before_admiss
                 .reply(json!({"data":[question]}));
             let (mut session, detail) = reading.await.unwrap();
             let token = detail.unwrap()["reviewToken"].clone();
-            let before = f.host.journal.native_snapshot("project").unwrap();
+            let before = f.host.journal.native_snapshot("project").await.unwrap();
             for answers in [
                 json!({"choice":"a"}),
                 json!({"choice":"a","text":"ok","extra":"bad"}),
@@ -1051,7 +1054,7 @@ async fn rc07_questions_require_exact_keys_options_and_utf8_budget_before_admiss
                 };
                 session = completed.0;
                 assert_eq!(completed.1.unwrap_err().to_string(), "INVALID_PARAMS");
-                assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before);
+                assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), before);
             }
             let answers = json!({"choice":"a","text":"界".repeat(1365)+"a"});
             assert_eq!(answers["text"].as_str().unwrap().len(), 4096);
@@ -1178,7 +1181,7 @@ async fn rc07_stale_cursor_rejects_same_digest_body_change_and_replaced_core_gen
                     .connections
                     .shared_identity(&f.host, "project")
                     .unwrap();
-                let journal = f.host.journal.native_snapshot("project").unwrap();
+                let journal = f.host.journal.native_snapshot("project").await.unwrap();
                 if mode == "body" {
                     item["effectiveArguments"]["text"] =
                         json!("x".repeat(40000) + "changed without digest");
@@ -1222,7 +1225,10 @@ async fn rc07_stale_cursor_rejects_same_digest_body_change_and_replaced_core_gen
                 let (session, result) = reading.await.unwrap();
                 assert_eq!(session.connection, connection);
                 assert_eq!(result.unwrap_err().to_string(), "TARGET_CHANGED", "{mode}");
-                assert_eq!(f.host.journal.native_snapshot("project").unwrap(), journal);
+                assert_eq!(
+                    f.host.journal.native_snapshot("project").await.unwrap(),
+                    journal
+                );
                 assert!(f.calls.try_recv().is_err());
             }
         })
@@ -2513,9 +2519,8 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             alias["context"]["projectId"] = json!(f.alias);
             let (session, rejected) = Fixture::dispatch(session, alias).await.unwrap();
             assert_eq!(rejected.unwrap_err().to_string(), "FORBIDDEN");
-            let (revision, snapshot) = f.host.journal.native_snapshot("project").unwrap();
             let old_steer = json!({"rustOwner":true,"method":"areal/queue/steer","params":{"requestId":"old-steer","threadId":"thread","queueItemId":"old-item","expectedTurnId":"finished-turn","expectedRevision":1}});
-            f.host.journal.native_admit("project", revision, snapshot, old_steer.clone(), true).unwrap();
+            f.host.journal.native_admit("project", old_steer.clone(), true).await.unwrap();
             let sending = Fixture::dispatch(session, send.clone());
             let mut caps = Fixture::capabilities();
             caps["features"]["ordinaryTurnSubmit"] = json!(true);
@@ -2528,7 +2533,7 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             turn.reply(json!({"turn":{"id":"desktop-turn"}}));
             let (session, sent) = sending.await.unwrap();
             assert_eq!(sent.unwrap()["admissionState"], "accepted");
-            let (_, snapshot) = f.host.journal.native_snapshot("project").unwrap();
+            let (_, snapshot) = f.host.journal.native_snapshot("project").await.unwrap();
             assert_eq!(snapshot["pending"], json!([old_steer]));
             let record = snapshot["outcomes"].as_object().unwrap().values().chain(snapshot["pending"].as_array().unwrap()).find(|entry| entry["remote"]["commandId"] == command).unwrap().clone();
             assert_eq!(record["remote"]["devicePeerId"], LOCAL_PEER);
@@ -2669,7 +2674,7 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         let native_create = tokio::select! { call = f.call("areal/thread/start") => call, result = &mut creating => panic!("local create returned before dispatch: {:?}", result.unwrap().1) };
         assert_eq!(native_create.request["params"]["requestId"], creation_id);
         assert_eq!(native_create.request["params"]["parameters"]["serviceTier"], "fast");
-        let (_, native_pending) = f.host.journal.native_snapshot("project").unwrap();
+        let (_, native_pending) = f.host.journal.native_snapshot("project").await.unwrap();
         assert!(!native_pending["pending"].as_array().unwrap().iter().any(|entry| entry["method"] == "workbench/thread/create"));
         native_create.reply(json!({"thread":{"id":"original-created"}}));
         let (session, created) = creating.await.unwrap();
@@ -2678,7 +2683,7 @@ async fn local_send_and_steer_dispatch_without_node_and_retain_original_receipts
         assert_eq!(created["threadId"], "original-created");
         assert_eq!(created["nativeRequestId"], creation_id);
         assert_eq!(created["receipt"]["result"]["executionProjectId"], "project");
-        let (_, command_complete) = f.host.journal.native_snapshot(&session.creation_command_scope("project")).unwrap();
+        let (_, command_complete) = f.host.journal.native_snapshot(&session.creation_command_scope("project")).await.unwrap();
         assert_eq!(command_complete["outcomes"][&creation_id]["method"], "workbench/thread/create");
         let (session, duplicate) = Fixture::dispatch(session, create).await.unwrap();
         assert_eq!(duplicate.unwrap(), created);
@@ -3811,7 +3816,7 @@ async fn oversized_question_via_interaction_read_validates_answers_before_journa
             };
 
             // 2. 无效答案必须在 journal 写入前被 Host 拒绝为 INVALID_PARAMS。
-            let before = f.host.journal.native_snapshot("project").unwrap();
+            let before = f.host.journal.native_snapshot("project").await.unwrap();
             let bad_req = f.request(
                 "interaction.respond",
                 json!({
@@ -3843,7 +3848,10 @@ async fn oversized_question_via_interaction_read_validates_answers_before_journa
             }
             let (session, bad_res) = bad_pending.await.unwrap();
             assert_eq!(bad_res.unwrap_err().to_string(), "INVALID_PARAMS");
-            assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before);
+            assert_eq!(
+                f.host.journal.native_snapshot("project").await.unwrap(),
+                before
+            );
 
             // 3. 合法答案应通过预检并成功提交。
             let ok_req = f.request(

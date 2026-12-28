@@ -8,18 +8,18 @@ async fn creation_outcome_failure_never_projects_changed_pending_as_original_unk
         let creating = Fixture::dispatch(f.session("a"), f.request("session.create", json!({}), Some(&command)));
         f.call("areal/capabilities").await.reply(json!({"features":{"threadStartAdmissionGuard":true,"permissionPresets":true,"threadCreationJournal":{"binding":binding()}},"methods":["areal/thread/start","areal/request/read"]}));
         let held = f.call("areal/thread/start").await;
-        let (revision, mut snapshot) = f.host.journal.native_snapshot("project").unwrap();
+        let (revision, mut snapshot) = f.host.journal.native_snapshot("project").await.unwrap();
         let operation = snapshot["pending"][0]["operationId"].clone();
         assert_eq!(held.request["params"]["requestId"], operation);
         snapshot["pending"][0]["nativeDigest"] = json!("changed-pending-digest");
-        f.host.journal.native_replace("project", revision, snapshot).unwrap();
-        let before = f.host.journal.native_snapshot("project").unwrap();
+        f.host.journal.native_replace("project", revision, snapshot).await.unwrap();
+        let before = f.host.journal.native_snapshot("project").await.unwrap();
         crate::journal::FAIL_RECORD_WRITES.with(|fail| fail.set(true));
         held.reply(json!({"thread":{"id":"created-thread"}}));
         let (_, result) = creating.await.unwrap();
         crate::journal::FAIL_RECORD_WRITES.with(|fail| fail.set(false));
         assert!(result.unwrap_err().downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied));
-        assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before);
+        assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), before);
         assert!(f.calls.try_recv().is_err());
     }).await;
 }
@@ -28,11 +28,11 @@ fn binding() -> Value {
     json!({"identity":"store","journalEpoch":"11111111-1111-4111-8111-111111111111","coreInstanceId":"22222222-2222-4222-8222-222222222222"})
 }
 
-fn pending(f: &Fixture) -> Value {
+async fn pending(f: &Fixture) -> Value {
     let session = f.session("a");
     let command = uuid::Uuid::new_v4().to_string();
     let record = json!({"method":"areal/thread/start","operationId":"original-create","nativeDigest":ORIGINAL_DIGEST,"params":{"requestId":"original-create","creationAdmission":binding()},"coreScope":{"serviceId":"original-service","generation":"retired-generation","connectionId":"retired-connection"},"remote":{"hostId":session.host_peer,"devicePeerId":"a","projectId":f.alias,"commandId":command,"method":"session.create","capability":"submit","admittedGrantRevision":1,"semanticDigest":ORIGINAL_DIGEST,"target":{}}});
-    let (revision, mut snapshot) = f.host.journal.native_snapshot("project").unwrap();
+    let (revision, mut snapshot) = f.host.journal.native_snapshot("project").await.unwrap();
     snapshot["pending"]
         .as_array_mut()
         .unwrap()
@@ -40,6 +40,7 @@ fn pending(f: &Fixture) -> Value {
     f.host
         .journal
         .native_replace("project", revision, snapshot)
+        .await
         .unwrap();
     record
 }
@@ -68,7 +69,7 @@ async fn creation_recovery_across_generation_uses_original_receipt_or_exact_nega
     tokio::task::LocalSet::new().run_until(async {
         for accepted in [true, false] {
             let mut f = Fixture::new().await;
-            let record = pending(&f);
+            let record = pending(&f).await;
             let command = record["remote"]["commandId"].as_str().unwrap();
             let request = f.request("command.read", json!({"commandId":command}), None);
             let mut recovering = Fixture::dispatch(f.session("a"), request.clone());
@@ -83,7 +84,7 @@ async fn creation_recovery_across_generation_uses_original_receipt_or_exact_nega
             let (_, recovered) = recovering.await.unwrap();
             let recovered = recovered.unwrap();
             assert_eq!(recovered["admissionState"], if accepted { "accepted" } else { "rejected" });
-            let (_, snapshot) = f.host.journal.native_snapshot("project").unwrap();
+            let (_, snapshot) = f.host.journal.native_snapshot("project").await.unwrap();
             assert_eq!(snapshot["outcomes"]["original-create"]["admissionState"], if accepted { "accepted" } else { "rejected" });
             assert_eq!(snapshot["outcomes"]["original-create"]["accepted"], accepted);
             assert_eq!(recovered["commandId"], command);
@@ -102,10 +103,10 @@ async fn creation_recovery_incomplete_or_changed_evidence_remains_unknown() {
         for case in ["wrong-service", "original-malformed", "wrong-identity", "wrong-epoch", "current-malformed", "same-instance", "proof-identity", "proof-epoch", "proof-instance", "proof-request", "proof-method", "proof-unconfirmed",
             "malformed-read", "other-receipt", "receipt-request", "receipt-method", "receipt-digest", "receipt-identity", "receipt-operation", "receipt-target", "receipt-pending", "scope-change", "grant-change"] {
             let mut f = Fixture::new().await;
-            let mut record = pending(&f);
+            let mut record = pending(&f).await;
             if case == "wrong-service" { record["coreScope"]["serviceId"] = json!("other-service"); }
             if case == "original-malformed" { record["params"]["creationAdmission"]["coreInstanceId"] = json!(null); }
-            let before = f.host.journal.native_snapshot("project").unwrap();
+            let before = f.host.journal.native_snapshot("project").await.unwrap();
             let original = record.clone();
             let session = f.session("a");
             let alias = f.alias.clone();
@@ -156,7 +157,7 @@ async fn creation_recovery_incomplete_or_changed_evidence_remains_unknown() {
                     else { assert_eq!(result.unwrap(), original, "{case}"); }
                 }
             }
-            assert_eq!(f.host.journal.native_snapshot("project").unwrap(), before, "{case}");
+            assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), before, "{case}");
             assert!(f.calls.try_recv().is_err(), "{case}: recovery dispatched an extra request");
         }
     }).await;
@@ -176,7 +177,7 @@ async fn first_message_creation_preserves_turn_after_lost_outcome_and_rejects_ch
         assert_eq!(held.request["params"]["firstInput"][0]["text"], "first original message");
         assert_eq!(held.request["params"]["model"], params["firstMessage"]["model"]);
         assert_eq!(held.request["params"]["parameters"]["reasoningEffort"], "high");
-        let (_, pending) = f.host.journal.native_snapshot("project").unwrap();
+        let (_, pending) = f.host.journal.native_snapshot("project").await.unwrap();
         let record = &pending["pending"][0];
         let operation = record["operationId"].clone();
         let digest = record["nativeDigest"].clone();

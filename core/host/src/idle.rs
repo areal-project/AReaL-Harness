@@ -170,7 +170,8 @@ fn remote_enabled(config: &Value) -> Result<bool> {
 }
 
 fn background_demand(host: &Host) -> Result<Option<&'static str>> {
-    if host.stop_admission.managed
+    if host.journal.deferred_demand(None)
+        || host.stop_admission.managed
         || crate::ServiceInstallation::status(&host.home)?["installed"] == true
         || host.gateway.has_direct()
         || host.gateway.pending.get() != 0
@@ -282,7 +283,8 @@ pub(super) async fn run(host: Rc<Host>) {
                 Some(&service),
             )
             .await;
-            let idle = observed.as_ref().is_ok_and(crate::activity::idle_allowed);
+            let idle = !host.journal.deferred_demand(Some(&id))
+                && observed.as_ref().is_ok_and(crate::activity::idle_allowed);
             let due = {
                 let mut slots = host.slots.borrow_mut();
                 let Some(slot) = slots.get_mut(&id) else {
@@ -694,4 +696,40 @@ mod tests {
             })
             .await;
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn deferred_demand_protects_release_activity_and_stop() -> Result<()> {
+    use crate::journal::deferred::{
+        Action,
+        tests::{key, submit},
+    };
+    let root = tempfile::tempdir()?;
+    let host = Rc::new(schedules::tests::fixture(root.path()));
+    let k = key();
+    host.journal.deferred(&k, submit("message")).await?;
+    assert!(host.journal.deferred_demand(Some("project")));
+    assert!(!host.journal.deferred_demand(Some("other")));
+    assert!(background_demand(&host)?.is_some());
+    assert!(!crate::activity::idle_allowed(
+        &host.activity().await.projects[0]
+    ));
+    for strategy in [StopStrategy::IfIdle, StopStrategy::Cancel] {
+        let stop = Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            strategy,
+            suppress_scheduling: false,
+            project_id: None,
+            service_generation: None,
+        };
+        assert_eq!(host.stop_host(stop).await?["state"], "blocked");
+    }
+    host.journal.deferred(&k, Action::Cancel).await?;
+    assert!(!host.journal.deferred_demand(None));
+    assert!(crate::activity::idle_allowed(
+        &host.activity().await.projects[0]
+    ));
+    Ok(())
 }

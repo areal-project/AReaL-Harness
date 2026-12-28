@@ -153,8 +153,8 @@ fn entry_id(entry: &Value) -> Option<&str> {
         .as_str()
         .or_else(|| entry["params"]["requestId"].as_str())
 }
-pub(super) fn find(host: &Host, project: &str, id: &str) -> Result<Option<Value>> {
-    let (_, snapshot) = host.journal.native_snapshot(project)?;
+pub(super) async fn find(host: &Host, project: &str, id: &str) -> Result<Option<Value>> {
+    let (_, snapshot) = host.journal.native_snapshot(project).await?;
     Ok(snapshot["outcomes"].get(id).cloned().or_else(|| {
         snapshot["pending"]
             .as_array()
@@ -581,7 +581,7 @@ async fn reconcile_channel(
 ) -> Result<Value> {
     ensure!(METHODS.contains(&method), "FORBIDDEN");
     let id = request_id(&params)?;
-    let Some(entry) = find(host, project, id)? else {
+    let Some(entry) = find(host, project, id).await? else {
         return Ok(pending_read());
     };
     ensure!(entry["method"] == method, "COMMAND_CONFLICT");
@@ -659,7 +659,8 @@ async fn reconcile_channel(
     let mut result = outcome(&original, &receipt);
     if !settled {
         host.journal
-            .native_finish(project, &entry, Some(result.clone()))?;
+            .native_finish(project, &entry, Some(result.clone()))
+            .await?;
         host.changed();
     }
     // 结果正文只在本次读取返回，Host journal 只保存可重建的关联投影。
@@ -713,7 +714,7 @@ pub(super) async fn submit_desktop_turn(
 ) -> Result<Value> {
     let method = "areal/turn/submit";
     // 旧请求只用原回执核对，不为读取旧请求重新绑定浏览器。
-    let prepared = if find(host, project, request_id(&params)?)?.is_none() {
+    let prepared = if find(host, project, request_id(&params)?).await?.is_none() {
         Some(
             super::execution_preparation::prepare_core(
                 host,
@@ -763,6 +764,7 @@ async fn submit_result(
                     return Err(error);
                 }
                 if find(host, project, &id)
+                    .await
                     .ok()
                     .flatten()
                     .is_some_and(|entry| entry.get("status").is_none())
@@ -803,7 +805,7 @@ pub(super) async fn reconcile_project(
     project: &str,
     filter_request_id: Option<&str>,
 ) -> Result<serde_json::Map<String, Value>> {
-    let (_, snapshot) = host.journal.native_snapshot(project)?;
+    let (_, snapshot) = host.journal.native_snapshot(project).await?;
     let pending = snapshot["pending"].as_array().cloned().unwrap_or_default();
     for entry in pending {
         if entry["rustOwner"] != true {
@@ -820,7 +822,7 @@ pub(super) async fn reconcile_project(
             let _ = reconcile_shared(host, project, method, params.clone()).await;
         }
     }
-    let (_, latest) = host.journal.native_snapshot(project)?;
+    let (_, latest) = host.journal.native_snapshot(project).await?;
     let mut outcomes = serde_json::Map::new();
     if let Some(map) = latest["outcomes"].as_object() {
         for (id, value) in map {
@@ -919,7 +921,7 @@ async fn submit_channel(
     };
     let id = request_id(&params)?.to_owned();
     let semantic = semantic(method, &params)?;
-    if let Some(entry) = find(host, project, &id)? {
+    if let Some(entry) = find(host, project, &id).await? {
         ensure!(
             entry["method"] == method
                 && (entry["rustSemantic"] == semantic
@@ -983,9 +985,9 @@ async fn submit_channel(
         entry["digest"] = json!(digest);
     }
     host.admission()?;
-    let (revision, snapshot) = host.journal.native_snapshot(project)?;
     host.journal
-        .native_admit(project, revision, snapshot, entry.clone(), true)?;
+        .native_admit(project, entry.clone(), true)
+        .await?;
     host.changed();
     let response = rpc(host, project, channel, method, wire).await;
     let response = match response {
@@ -996,7 +998,9 @@ async fn submit_channel(
                     || receipt.get("result").is_some())
             {
                 let settled = outcome(&entry, &receipt);
-                host.journal.native_finish(project, &entry, Some(settled))?;
+                host.journal
+                    .native_finish(project, &entry, Some(settled))
+                    .await?;
                 return Ok(if failed(&receipt) {
                     json!({"error":error_from_receipt(&receipt,&entry["operation"]),"sequence":0})
                 } else {
@@ -1011,7 +1015,7 @@ async fn submit_channel(
             error["data"]["outcome"]["kind"].as_str(),
             Some("rejected" | "noMutation")
         ) {
-            host.journal.native_finish(project, &entry, None)?;
+            host.journal.native_finish(project, &entry, None).await?;
         }
         return Ok(response);
     }
@@ -1023,7 +1027,8 @@ async fn submit_channel(
         );
     let receipt = json!({"accepted":true,"status":"completed","result":result});
     host.journal
-        .native_finish(project, &entry, remember.then(|| outcome(&entry, &receipt)))?;
+        .native_finish(project, &entry, remember.then(|| outcome(&entry, &receipt)))
+        .await?;
     host.changed();
     Ok(response)
 }
@@ -1044,12 +1049,12 @@ mod tests {
         let entry = json!({"method":method,"params":params,"rustOwner":true,
             "operation":{"method":method,"requestId":id,"target":{"kind":"project"}},
             "coreScope":{"storeBinding":original}});
-        let journal = || host.journal.native_snapshot("project").unwrap();
-        let (revision, snapshot) = journal();
+        let journal = async || host.journal.native_snapshot("project").await.unwrap();
         host.journal
-            .native_admit("project", revision, snapshot, entry, true)
+            .native_admit("project", entry, true)
+            .await
             .unwrap();
-        let before = journal();
+        let before = journal().await;
         let mut current = original.clone();
         current["coreInstanceId"] = json!(uuid::Uuid::new_v4());
         let mut proof = original.clone();
@@ -1094,13 +1099,13 @@ mod tests {
             if fault == "valid" {
                 assert_eq!(read["confirmed"], true);
                 assert_eq!(read["accepted"], false);
-                let (_, settled) = journal();
+                let (_, settled) = journal().await;
                 assert_eq!(settled["pending"], json!([]));
                 assert_eq!(settled["outcomes"][&id]["admissionState"], "notAdmitted");
             } else {
                 assert_eq!(read["confirmed"], false, "{fault}");
                 assert_eq!(read, pending_read(), "{fault}");
-                assert_eq!(journal(), before, "{fault}");
+                assert_eq!(journal().await, before, "{fault}");
             }
         }
     }

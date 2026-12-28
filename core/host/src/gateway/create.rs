@@ -357,7 +357,7 @@ impl NativeSession<'_> {
             } else {
                 json!({"method":"session.create","params":params})
             })?);
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, &command).await? {
             ensure!(
                 record["remote"]["method"] == "session.create"
                     && record["remote"]["semanticDigest"] == digest,
@@ -438,7 +438,7 @@ impl NativeSession<'_> {
             let mut original = params.clone();
             original["requestId"] = json!(operation);
             let scope = self.prepare_creation_scope(project, &id, &scope).await?;
-            if let Some(record) = self.command_record(project, command)? {
+            if let Some(record) = self.command_record(project, command).await? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
@@ -476,7 +476,7 @@ impl NativeSession<'_> {
             self.authorize(Some(project), "submit")?;
             self.authorize_permission_options(project, &params["options"])?;
             self.authorize_permission_options(project, &params["firstMessage"]["options"])?;
-            if let Some(record) = self.command_record(project, command)? {
+            if let Some(record) = self.command_record(project, command).await? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
@@ -500,15 +500,13 @@ impl NativeSession<'_> {
             );
             self.host.check_send_recovery(&id).await?;
             let command_scope = self.creation_command_scope(&id);
-            let (revision, snapshot) = self.host.journal.native_snapshot(&command_scope)?;
             self.revalidate(project)?;
-            self.host.journal.native_admit(
-                &command_scope,
-                revision,
-                snapshot,
-                record.clone(),
-                false,
-            )?;
+            self.host
+                .journal
+                .native_admit(&command_scope, record.clone(), false)
+                .await?;
+            self.authorize(Some(project), "submit")?;
+            self.revalidate(project)?;
             let dispatched = execution.dispatch().await;
             let settled = if let Some(failure) = dispatched
                 .as_ref()
@@ -521,7 +519,7 @@ impl NativeSession<'_> {
                 let mut rejected = record.clone();
                 rejected["admissionState"] = json!("rejected");
                 rejected["error"] = failure.0.clone();
-                self.settle_command(&id, rejected)?
+                self.settle_command(&id, rejected).await?
             } else {
                 self.reconcile_creation(project, &record).await?
             };
@@ -534,7 +532,7 @@ impl NativeSession<'_> {
             scope
         };
         let generation = scope.1.as_str();
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -542,7 +540,7 @@ impl NativeSession<'_> {
             return self.command_result(project, Some(&record), command).await;
         }
         let caps = self.capabilities(project, generation).await?;
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -564,7 +562,7 @@ impl NativeSession<'_> {
         } else {
             None
         };
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -706,7 +704,7 @@ impl NativeSession<'_> {
         self.authorize_permission_options(project, params)?;
         self.authorize_permission_options(project, &params["options"])?;
         self.authorize_permission_options(project, &params["firstMessage"]["options"])?;
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -719,11 +717,6 @@ impl NativeSession<'_> {
             "LIMIT_EXCEEDED"
         );
         self.host.check_send_recovery(&id).await?;
-        let (revision, snapshot) = self.host.journal.native_snapshot(&id)?;
-        ensure!(
-            crate::journal::has_capacity(&snapshot),
-            "RESOURCE_UNAVAILABLE"
-        );
         self.authorize(Some(project), "submit")?;
         ensure!(
             self.host
@@ -736,7 +729,10 @@ impl NativeSession<'_> {
         self.revalidate(project)?;
         self.host
             .journal
-            .native_admit(&id, revision, snapshot, record.clone(), false)?;
+            .native_admit(&id, record.clone(), false)
+            .await?;
+        self.authorize(Some(project), "submit")?;
+        self.revalidate(project)?;
         let result = if let Some(prepared) = &mut execution {
             prepared.dispatch().await
         } else {
@@ -805,13 +801,13 @@ impl NativeSession<'_> {
                 };
             }
         }
-        let settled = match self.settle_command(&id, settled) {
+        let settled = match self.settle_command(&id, settled).await {
             Ok(settled) => settled,
             Err(error)
                 if error.is::<OutcomeWrite>()
                     && error.downcast_ref::<std::io::Error>().is_some() =>
             {
-                match self.command_record(project, command) {
+                match self.command_record(project, command).await {
                     Ok(Some(pending)) if pending == record => pending,
                     _ => return Err(error),
                 }
@@ -837,7 +833,7 @@ impl NativeSession<'_> {
     }
 }
 impl Session {
-    pub(super) fn settle_command(&self, id: &str, mut record: Value) -> Result<Value> {
+    pub(super) async fn settle_command(&self, id: &str, mut record: Value) -> Result<Value> {
         record["operationId"]
             .as_str()
             .context("RESOURCE_UNAVAILABLE")?;
@@ -856,6 +852,7 @@ impl Session {
         self.host
             .journal
             .native_finish(&scope, &original, Some(record))
+            .await
             .context(OutcomeWrite)
     }
 }
@@ -923,7 +920,7 @@ impl NativeSession<'_> {
                 return Ok(record.clone());
             }
             self.authorize(Some(project), "submit")?;
-            let settled = self.settle_command(&id, settled)?;
+            let settled = self.settle_command(&id, settled).await?;
             if let Some(command_id) = settled["remote"]["commandId"].as_str() {
                 self.host.gateway.resolve_pending_creation_from_record(
                     &self.host_peer,
@@ -1038,7 +1035,7 @@ impl NativeSession<'_> {
         {
             let mut settled = record.clone();
             settled["admissionState"] = json!("rejected");
-            let settled = self.settle_command(&id, settled)?;
+            let settled = self.settle_command(&id, settled).await?;
             if let Some(command_id) = settled["remote"]["commandId"].as_str() {
                 self.host.gateway.resolve_pending_creation_from_record(
                     &self.host_peer,
@@ -1127,7 +1124,7 @@ impl NativeSession<'_> {
             Self::creation_config_revision(&mut settled, revision);
         }
         settled["admissionState"] = json!("accepted");
-        let settled = self.settle_command(&id, settled)?;
+        let settled = self.settle_command(&id, settled).await?;
         if let Some(command_id) = settled["remote"]["commandId"].as_str() {
             self.host.gateway.resolve_pending_creation_from_record(
                 &self.host_peer,

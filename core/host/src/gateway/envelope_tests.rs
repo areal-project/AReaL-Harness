@@ -333,6 +333,7 @@ async fn deferred_send_is_unavailable_before_admission() {
                 assert!(
                     session
                         .command_record(&f.alias, request["commandId"].as_str().unwrap())
+                        .await
                         .unwrap()
                         .is_none()
                 );

@@ -304,7 +304,7 @@ async fn attach_native_proxy(
                                                 break;
                                             }
                                             NativeReplyFault::DenyOutcomeWrite(directory) => {
-                                                let (_,snapshot)=host.journal.native_snapshot("project").unwrap();
+                                                let (_,snapshot)=host.journal.native_snapshot("project").await.unwrap();
                                                 let operation=&observation["request"]["params"]["requestId"];
                                                 let pending=snapshot["pending"].as_array().unwrap().iter().find(|row|&row["operationId"]==operation).unwrap();
                                                 assert_eq!(pending["params"],observation["request"]["params"]);
@@ -774,7 +774,7 @@ async fn run_native_send_case(method: &'static str) {
     };
     assert_eq!(input[0]["text"], request["params"]["text"]);
     assert_eq!(proxy.requests.borrow().len(), 1);
-    let (_, pending_journal) = f.host.journal.native_snapshot("project").unwrap();
+    let (_, pending_journal) = f.host.journal.native_snapshot("project").await.unwrap();
     let pending_record = pending_journal["pending"]
         .as_array()
         .unwrap()
@@ -821,7 +821,7 @@ async fn run_native_send_case(method: &'static str) {
         json!({"kind":"thread","threadId":thread})
     );
     assert_eq!(receipt["result"]["turn"]["id"], turn);
-    let (_, journal) = f.host.journal.native_snapshot("project").unwrap();
+    let (_, journal) = f.host.journal.native_snapshot("project").await.unwrap();
     let record = &journal["outcomes"][operation];
     assert_eq!(record["nativeDigest"], receipt["digest"]);
     assert_eq!(

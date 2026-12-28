@@ -845,7 +845,7 @@ pub(super) async fn native_command(
         params
     ]))?);
     let scope = format!("tasks-{}", storage::digest(principal.as_bytes()));
-    let (revision, mut snapshot) = host.journal.native_snapshot(&scope)?;
+    let (_, snapshot) = host.journal.native_snapshot(&scope).await?;
     if let Some(original) = snapshot["outcomes"].get(request) {
         ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
         if let Some(error) = original.get("error") {
@@ -864,24 +864,23 @@ pub(super) async fn native_command(
     }
     host.admission()?;
     require_core_task(host, &project, params)?;
-    snapshot["pending"].as_array_mut().unwrap().push(json!({"requestId":request,"operationId":request,"method":method,"params":params,"semanticDigest":digest}));
-    host.journal.native_replace(&scope, revision, snapshot)?;
+    let entry = json!({"requestId":request,"operationId":request,"method":method,"params":params,"semanticDigest":digest});
+    host.journal
+        .native_admit(&scope, entry.clone(), false)
+        .await?;
     let result = command(host, params).await;
     let rejection = result.as_ref().err().and_then(definitive_task_rejection);
     if result.is_err() && rejection.is_none() {
         return result;
     }
-    let (revision, mut snapshot) = host.journal.native_snapshot(&scope)?;
-    snapshot["pending"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|entry| entry["requestId"] != request);
-    snapshot["outcomes"][request] = if let Some(error) = &rejection {
+    let outcome = if let Some(error) = &rejection {
         json!({"requestId":request,"method":"tasks.command","coreMethod":method,"sourceId":params["sourceId"],"semanticDigest":digest,"error":error})
     } else {
         json!({"method":"tasks.command","semanticDigest":digest,"receipt":result.as_ref().unwrap()})
     };
-    host.journal.native_replace(&scope, revision, snapshot)?;
+    host.journal
+        .native_finish(&scope, &entry, Some(outcome))
+        .await?;
     if let Some(error) = rejection {
         return Err(TaskRejection(error).into());
     }
@@ -1100,7 +1099,7 @@ pub(super) async fn native_receipt(
     let request = params["requestId"].as_str().context("INVALID_PARAMS")?;
     crate::wire::request_id(request)?;
     let scope = format!("tasks-{}", storage::digest(principal.as_bytes()));
-    let (_, snapshot) = host.journal.native_snapshot(&scope)?;
+    let (_, snapshot) = host.journal.native_snapshot(&scope).await?;
     if let Some(original) = snapshot["outcomes"].get(request) {
         if let Some(error) = original.get("error") {
             return Err(TaskRejection(error.clone()).into());
@@ -1216,13 +1215,15 @@ pub(super) async fn native_receipt(
     if original_params["operation"] == "taskReply" {
         receipt["questionId"] = original_params["questionId"].clone();
     }
-    let (revision, mut latest) = host.journal.native_snapshot(&scope)?;
-    latest["pending"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|entry| entry["requestId"] != request);
-    latest["outcomes"][request] = json!({"method":"tasks.command","semanticDigest":original["semanticDigest"],"receipt":receipt});
-    host.journal.native_replace(&scope, revision, latest)?;
+    let outcome = json!({"method":"tasks.command","semanticDigest":original["semanticDigest"],"receipt":receipt});
+    let settled = host
+        .journal
+        .native_finish(&scope, original, Some(outcome))
+        .await?;
+    if let Some(error) = settled.get("error") {
+        return Err(TaskRejection(error.clone()).into());
+    }
+    let receipt = &settled["receipt"];
     Ok(json!({"requestId":request,"submissionUnknown":false,"receipt":receipt}))
 }
 pub(super) async fn watch_owner(host: &Host, project: &str) -> Result<Value> {
@@ -1402,7 +1403,7 @@ pub(super) mod tests {
             assert_eq!(native_command(&host, "local", &lost).await.unwrap_err().to_string(), "SUBMISSION_UNKNOWN");
             assert_eq!(count.get(), 2);
             let scope = format!("tasks-{}", storage::digest(b"local"));
-            let (_, snapshot) = host.journal.native_snapshot(&scope).unwrap();
+            let (_, snapshot) = host.journal.native_snapshot(&scope).await.unwrap();
             assert!(snapshot["pending"].as_array().unwrap().iter().any(|row| row["requestId"] == lost_id));
             close(); server.abort();
         }).await;

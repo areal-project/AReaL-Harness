@@ -565,12 +565,13 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
     };
     let journal = crate::journal::Journal::new(&home).unwrap();
     let initial = json!({"version":1,"pending":[],"outcomes":{}});
-    journal.initialize(&project, initial.clone()).unwrap();
+    journal.initialize(&project, initial.clone()).await.unwrap();
     let bytes = serde_json::to_vec(&initial).unwrap();
     let request = uuid::Uuid::new_v4().to_string();
     let prepare = json!({"requestId":request,"expectedGeneration":"generation","projectId":project,"expectedRevision":0,"sha256":storage::digest(&bytes),"byteLength":bytes.len()});
     let slot = journal
         .dispatch("journal.prepare", prepare.clone(), "connection")
+        .await
         .unwrap();
     std::fs::write(slot["writePath"].as_str().unwrap(), bytes).unwrap();
     let (changes, _) = watch::channel(0);
@@ -644,7 +645,10 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
             json!({"requestId":request,"expectedGeneration":"generation","slotId":slot["slotId"]}),
         ),
     ] {
-        let error = host.client_state(method, params, &connection).unwrap_err();
+        let error = host
+            .client_state(method, params, &connection)
+            .await
+            .unwrap_err();
         assert!(
             error.to_string().contains("migrationPending"),
             "{method}: {error:#}"
@@ -787,11 +791,12 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
     let vault_slot = json!({"kind":"subscriptionTransport","sourceId":original_source["sourceId"]});
     assert_eq!(
         host.client_state("vault.read", json!({"slot":vault_slot}), &connection)
+            .await
             .unwrap(),
         json!({"revision":0,"value":null})
     );
     let vault_id = uuid::Uuid::new_v4().to_string();
-    let receipt = host.client_state("vault.replace",json!({"requestId":vault_id,"expectedGeneration":"generation","slot":vault_slot,"expectedRevision":0,"value":{"token":"isolated-dummy","port":1234}}),&connection).unwrap();
+    let receipt = host.client_state("vault.replace",json!({"requestId":vault_id,"expectedGeneration":"generation","slot":vault_slot,"expectedRevision":0,"value":{"token":"isolated-dummy","port":1234}}),&connection).await.unwrap();
     assert_eq!(receipt["state"], "completed");
     assert_eq!(host.client_operation(&vault_id).unwrap().unwrap(), receipt);
     assert!(
@@ -800,14 +805,15 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
             json!({"requestId":vault_id,"expectedGeneration":"generation"}),
             &connection
         )
+        .await
         .unwrap_err()
         .to_string()
         .contains("requestConflict")
     );
-    assert!(host.client_state("vault.replace",json!({"requestId":publication,"expectedGeneration":"generation","slot":vault_slot,"expectedRevision":1,"value":null}),&connection).unwrap_err().to_string().contains("requestConflict"));
+    assert!(host.client_state("vault.replace",json!({"requestId":publication,"expectedGeneration":"generation","slot":vault_slot,"expectedRevision":1,"value":null}),&connection).await.unwrap_err().to_string().contains("requestConflict"));
     let reference = "AREAL_CREDENTIAL_key";
     let credential_slot = json!({"kind":"providerCredential","sourceId":original_source["sourceId"],"reference":reference});
-    host.client_state("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":credential_slot,"expectedRevision":0,"value":"vault-secret"}),&connection).unwrap();
+    host.client_state("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":credential_slot,"expectedRevision":0,"value":"vault-secret"}),&connection).await.unwrap();
     let config_home = base.join("config");
     storage::private_dir(&config_home).unwrap();
     for name in [
@@ -988,7 +994,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         host.slots.borrow()[&gui_registration.project_id].credentials[reference],
         "vault-secret"
     );
-    host.client_state("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":credential_slot,"expectedRevision":1,"value":null}),&connection).unwrap();
+    host.client_state("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":credential_slot,"expectedRevision":1,"value":null}),&connection).await.unwrap();
     assert!(
         host.ensure_inner(&gui_input)
             .await
@@ -4463,4 +4469,36 @@ async fn worker_stop_failure_still_stops_relay_and_persists_incomplete() -> Resu
     let saved: Value = storage::read(&host.home.join("host/stop.json"))?;
     assert_eq!(saved["state"], "settlementIncomplete");
     Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn slow_journal_write_allows_independent_status_and_one_dispatch() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(schedules::tests::fixture(root.path()));
+        let (server, peer) = UnixStream::pair().unwrap();
+        let task = tokio::task::spawn_local(connection_loop(host.clone(), server));
+        let mut reader = BufReader::new(peer);
+        wire::write(reader.get_mut(), &json!({"version":1,"id":"hello","method":"hello","params":{"authToken":host.token,"protocolVersions":[1],"capabilities":[]}})).await.unwrap();
+        assert!(wire::read(&mut reader).await.unwrap().unwrap()["result"].is_object());
+        assert_eq!(host.journal.native_revision("project").await.unwrap(),0);
+        let (entered, release) = crate::journal::pause_next_write();
+        let calls = std::cell::Cell::new(0);
+        let submit = || async {
+            if host.journal.native_admit_workbench("project","id","write",json!({"semanticDigest":"same"})).await.unwrap().is_none() {
+                calls.set(calls.get()+1);
+            }
+        };
+        let probe = async {
+            entered.await.unwrap();
+            wire::write(reader.get_mut(), &json!({"version":1,"id":"status","method":"host.status","params":{}})).await.unwrap();
+            assert_eq!(wire::read(&mut reader).await.unwrap().unwrap()["result"]["state"], "running");
+            assert_eq!(calls.get(),0);
+            release.send(()).expect("status must complete before disk watchdog fires");
+        };
+        tokio::join!(submit(),submit(),probe);
+        assert_eq!(calls.get(),1);
+        drop(reader);
+        task.await.unwrap().unwrap();
+    }).await;
 }
