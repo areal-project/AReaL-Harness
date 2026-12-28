@@ -569,6 +569,7 @@ test.each([false, true])(
     });
     await userEvent.click(send());
     if (submissionUnknown) {
+      await vi.waitFor(() => expect(reads).toBe(1));
       await vi.waitFor(() => expect(host.textContent).toContain("检查操作状态"));
       expect(localStorage.getItem(draftKey + ":pending")).toBe(api.send.mock.calls[0][1]);
       await userEvent.click(page.getByRole("button", { name: "检查操作状态" }));

@@ -435,6 +435,16 @@ export function ComposerQueue({
                       <span aria-label={errorText(t, item.preparation.error)}>?</span>
                     </TitleTooltip>
                   )}
+                  {item.preparation?.check && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={item.preparation.check}
+                    >
+                      {t("recovery.checkOriginal")}
+                    </Button>
+                  )}
                   {item.preparation?.cancel && (
                     <Button
                       type="button"
