@@ -375,6 +375,7 @@ FAST_CONTRACTS = {
     "gui-health",
     "gui-manifest-fast",
     "core-cache-contracts",
+    "nsh-typecheck",
 }
 
 
@@ -640,6 +641,7 @@ GUI_CHECKS = {
     "gui-design-contracts",
     "desktop-ipc-freeze",
     "workbench-core-boundary",
+    "nsh-typecheck",
 }
 GUI_ROOTS = (
     "clients/client-ts/",
@@ -737,6 +739,11 @@ def check_input(name, path, crates):
                 ".rustfmt.toml",
                 ".npmrc",
             }
+        )
+    if name == "nsh-typecheck":
+        return (
+            path.startswith(ci_scope.NSH_TYPECHECK_PREFIXES)
+            or path in ci_scope.NSH_TYPECHECK_EXACT_PATHS
         )
     if name in GUI_CHECKS or name == "host-protocol":
         if path.startswith(GUI_ROOTS) or path in {

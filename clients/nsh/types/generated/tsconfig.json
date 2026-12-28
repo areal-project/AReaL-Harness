@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": [
+      "ES2023",
+      "ESNext.Disposable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "nsh",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "types": [],
+    "paths": {
+      "nsh": [
+        "./nsh/index.d.ts"
+      ],
+      "nsh/*": [
+        "./nsh/*.d.ts"
+      ],
+      "*": [
+        "./*.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "./nsh/globals.d.ts",
+    "./nsh/assets.d.ts",
+    "./nsh/tokens.d.ts",
+    "./nsh/translations.d.ts"
+  ]
+}

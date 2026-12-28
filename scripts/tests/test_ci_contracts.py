@@ -2137,6 +2137,7 @@ class CiContracts(unittest.TestCase):
         verify_expected = {
             "plan",
             "host-protocol",
+            "nsh-typecheck",
             "host",
             "linux-rust-build",
             "linux-nextest-build",

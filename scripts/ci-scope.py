@@ -97,6 +97,7 @@ WORKFLOW_GROUPS = {
     "verify": {
         "early",
         "host-protocol",
+        "nsh-typecheck",
         "verify",
         "verify-build",
         "verify-native-schema",
@@ -126,6 +127,7 @@ JOB_GROUPS = {
     "verify": {
         "plan": None,
         "host-protocol": {"host-protocol"},
+        "nsh-typecheck": {"nsh-typecheck"},
         "host": {"early", "verify"},
         "linux-rust-build": {"verify-build"},
         "linux-nextest-build": {"verify-tests"},
@@ -393,6 +395,27 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
         ".github/workflows/ci.yml",
     }
 )
+NSH_TYPECHECK_PREFIXES = (
+    "clients/nsh/",
+    "clients/client-ts/",
+    "clients/gui/packages/client/",
+    "clients/gui/packages/runtime-client/",
+    "clients/gui/packages/workbench/client/desktop-contract/generated/",
+    "clients/gui/packages/ui-tokens/",
+    "packages/ui-tokens/",
+)
+NSH_TYPECHECK_EXACT_PATHS = frozenset(
+    {
+        "schemas/areal-host-protocol-v1.json",
+        "schemas/surface-v2-contract-vectors.json",
+        "scripts/sync-nsh-types.py",
+        "clients/gui/package.json",
+        "clients/gui/pnpm-lock.yaml",
+        ".node-version",
+        "Makefile",
+        ".github/workflows/ci.yml",
+    }
+)
 # test:unit 已拆入独立并行 job gui-unit，test:regressions 已由 gui-regressions 在 commit phase 单独执行。
 # 两项 Relay 测试还需要单独安装服务依赖，不能按共享 Node 版本筛选。
 PORTABLE_SPLIT_SCRIPTS = frozenset(
@@ -653,6 +676,10 @@ def impact(paths):
         path in HOST_PROTOCOL_EXACT_PATHS or path.startswith(HOST_PROTOCOL_PREFIXES)
         for path in code
     )
+    nsh_typecheck = bool(unknown) or any(
+        path in NSH_TYPECHECK_EXACT_PATHS or path.startswith(NSH_TYPECHECK_PREFIXES)
+        for path in code
+    )
     return {
         "shared": shared,
         "verify": verify,
@@ -661,6 +688,7 @@ def impact(paths):
         "relay": gui,
         "audit": audit,
         "host_protocol": host_protocol,
+        "nsh_typecheck": nsh_typecheck,
         "unknown": unknown,
         "code": code,
     }
@@ -1519,6 +1547,14 @@ def build_plan(
             "host-protocol",
             requires=("node-24.22.1",),
             requires_comparison_base=True,
+        )
+    if affected["nsh_typecheck"]:
+        add(
+            "nsh-typecheck",
+            ["make", "nsh-typecheck"],
+            "nsh-typecheck",
+            requires=("node-24.22.1",),
+            phase="commit",
         )
     if affected["verify"]:
         # CI 中由并行生产者 linux-native-schema-build 复用预编译 desktop-schema / service-schema 二进制执行（AREAL_SCHEMA_BIN_DIR），
