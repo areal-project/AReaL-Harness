@@ -283,6 +283,9 @@ def build_steps(
     if changed and (
         oracle_paths := scope["oracle_escalation_paths"](root, changed, base=comparison_base())
     ):
+        for step in steps:
+            if step["id"] == "gate-delta":
+                step["cmd"].insert(2, "--no-oracle")
         cmd = [sys.executable, "scripts/check-oracle-escalation.py", "--validate-manifest"]
         if comparison := comparison_base():
             cmd.extend(["--base", comparison])

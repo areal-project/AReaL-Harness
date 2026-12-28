@@ -37,6 +37,7 @@ class GitHooks(unittest.TestCase):
             "scripts/git-hooks.py",
             "scripts/ci-scope.py",
             "scripts/check-journeys.py",
+            "scripts/check-oracle-escalation.py",
             "clients/gui/scripts/journey-manifest.json",
             "clients/gui/scripts/test-manifest.mjs",
             "clients/gui/scripts/test-manifest.json",

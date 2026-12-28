@@ -151,9 +151,7 @@ class JourneySelection(unittest.TestCase):
 
     def test_oracle_only_diffs_schedule_oracle_escalation_in_plan(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
-        expected = (
-            "python3 scripts/check-oracle-escalation.py --validate-manifest --base base".split()
-        )
+        cmd = "python3 scripts/check-oracle-escalation.py --validate-manifest --base base".split()
         for path in (
             "schemas/client-state-contract-vectors.json",
             "schemas/protected-oracles.json",
@@ -163,11 +161,17 @@ class JourneySelection(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
-                item = {i["id"]: i for i in plan["items"]}.get("oracle-escalation")
-                self.assertIsNotNone(item)
+                item = {i["id"]: i for i in plan["items"]}["oracle-escalation"]
                 self.assertEqual(
-                    (item["group"], item.get("requiresComparisonBase")), ("early", True)
+                    (item["group"], item.get("requiresComparisonBase"), item["command"]),
+                    ("early", True, cmd),
                 )
-                self.assertEqual(item["command"], expected)
         quiet = scope.build_plan(["docs/features.md"], {"baseRevision": "base"}, manifest)
         self.assertNotIn("oracle-escalation", {item["id"] for item in quiet["items"]})
+        # Rust 预言机同时命中 gate-delta 与 oracle-escalation 时，由前者关闭重复通告。
+        rust = ["core/engine/tests/fault_isolation.rs"]
+        plan = scope.build_plan(rust, {"baseRevision": "base"}, manifest, trusted_pr=True)
+        by_id = {i["id"]: i["command"] for i in plan["items"]}
+        self.assertEqual(
+            (by_id["oracle-escalation"], by_id["gate-delta"][-1]), (cmd, "--no-oracle")
+        )

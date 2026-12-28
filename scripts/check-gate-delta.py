@@ -178,6 +178,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--files", nargs="+")
+    parser.add_argument("--no-oracle", action="store_true")
     args = parser.parse_args()
     root = Path.cwd()
     git = scope["git"]
@@ -199,13 +200,14 @@ def main():
         return 2
     for error in errors:
         print(error, file=sys.stderr)
-    try:
-        oracles = oracle["load_effective_oracles"](root, base=base, allow_missing=True)
-        oracle_report = oracle["evaluate_paths"](changed, oracles) if oracles else None
-        if oracle_report and oracle_report["oracle_escalation"]:
-            oracle["emit_notice"](oracle_report)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"gate-delta: warning: oracle escalation skipped: {exc}", file=sys.stderr)
+    if not args.no_oracle:
+        try:
+            oracles = oracle["load_effective_oracles"](root, base=base, allow_missing=True)
+            oracle_report = oracle["evaluate_paths"](changed, oracles) if oracles else None
+            if oracle_report and oracle_report["oracle_escalation"]:
+                oracle["emit_notice"](oracle_report)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"gate-delta: warning: oracle escalation skipped: {exc}", file=sys.stderr)
     return int(bool(errors))
 
 
