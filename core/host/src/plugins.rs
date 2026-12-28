@@ -66,8 +66,8 @@ fn fields(operation: &str) -> Option<&'static [&'static str]> {
         "marketplaceAdd" | "marketplaceRemove" => &["root", "expectedRevision"],
         "marketplaceAddGit" => &["url", "refName", "sparsePaths", "expectedRevision"],
         "marketplaceUpdate" | "marketplaceSyncDefault" => &["expectedRevision"],
-        "mcpSave" => &["name", "server", "expectedRevision"],
-        "mcpRemove" => &["name", "expectedRevision"],
+        "mcpSave" => &["projectId", "name", "server", "expectedRevision"],
+        "mcpRemove" => &["projectId", "name", "expectedRevision"],
         _ => return None,
     })
 }
@@ -507,8 +507,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn project_writes_land_where_its_core_reads_plugins() {
+    #[tokio::test]
+    async fn project_writes_land_where_its_core_reads_plugins() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let host = super::super::schedules::tests::fixture(&root);
@@ -536,11 +536,21 @@ mod tests {
             },
         )
         .unwrap();
-        let store = super::store(&host, Some("project")).unwrap();
-        let server = json!({"command":"docs-mcp"});
-        store
-            .save_local_mcp("docs", &server, store.list().unwrap().revision)
+        let user = json!({"params":{"operation":"mcp"}});
+        let project = json!({"params":{"operation":"mcp","projectId":"project"}});
+        let read = |request| super::gateway(&host, "plugins.read", request);
+        let empty = json!({"revision":0,"data":[]});
+        assert_eq!(read(&user).await.unwrap(), empty);
+        assert_eq!(read(&project).await.unwrap(), empty);
+        let save = json!({"commandId":"save","params":{"operation":"mcpSave","projectId":"project",
+            "name":"docs","server":{"command":"docs-mcp"},"expectedRevision":0}});
+        let saved = super::gateway(&host, "plugins.command", &save)
+            .await
             .unwrap();
+        let after = read(&project).await.unwrap();
+        assert_eq!(after["data"][0]["name"], "docs");
+        assert_eq!(after["revision"], saved["receipt"]["revision"]);
+        assert_eq!(read(&user).await.unwrap(), empty);
         // Core 以启动时的配置目录为家，从这里读插件库。
         let core_view =
             areal_plugins::Store::open_user(config_home.join("plugins"), Some(root)).unwrap();
@@ -552,6 +562,13 @@ mod tests {
                 .iter()
                 .any(|row| row.installed)
         );
+        let remove = json!({"commandId":"remove","params":{"operation":"mcpRemove",
+            "projectId":"project","name":"docs","expectedRevision":after["revision"]}});
+        super::gateway(&host, "plugins.command", &remove)
+            .await
+            .unwrap();
+        assert_eq!(read(&project).await.unwrap()["data"], json!([]));
+        assert_eq!(read(&user).await.unwrap(), empty);
     }
 
     #[test]

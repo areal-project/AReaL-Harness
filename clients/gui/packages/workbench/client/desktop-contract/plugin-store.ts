@@ -30,13 +30,12 @@ export type PluginStoreRequestMap = {
   marketplaceUpdate: Base & { operation: "marketplaceUpdate" };
   marketplaceSyncDefault: Base & { operation: "marketplaceSyncDefault" };
   mcp: { operation: "mcp"; projectId?: string };
-  mcpSave: {
+  mcpSave: Base & {
     operation: "mcpSave";
     name: string;
     server: Record<string, unknown>;
-    expectedRevision: number;
   };
-  mcpRemove: { operation: "mcpRemove"; name: string; expectedRevision: number };
+  mcpRemove: Base & { operation: "mcpRemove"; name: string };
 };
 export type LocalMcp = { name: string; id: string; server: Record<string, unknown> };
 export type PluginStoreResponseMap = {
@@ -104,9 +103,9 @@ export function isPluginStoreRequest(value: unknown) {
     case "mcp":
       return value.projectId === undefined || text(value.projectId);
     case "mcpSave":
-      return text(value.name) && modelRecord(value.server) && revision(value.expectedRevision);
+      return text(value.name) && modelRecord(value.server) && base(value);
     case "mcpRemove":
-      return text(value.name) && revision(value.expectedRevision);
+      return text(value.name) && base(value);
     case "pluginInstall":
       return (
         base(value) &&
@@ -163,6 +162,8 @@ export function hostPluginStoreParams(request: Record<string, unknown>) {
     (request.operation === "plugins" ||
       request.operation === "plugin" ||
       request.operation === "mcp" ||
+      request.operation === "mcpSave" ||
+      request.operation === "mcpRemove" ||
       request.operation === "pluginInstall" ||
       request.operation === "pluginResolve" ||
       (request.operation === "pluginConfigure" && scope === "project"));

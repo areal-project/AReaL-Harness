@@ -568,7 +568,13 @@ fn validate_plugin_store_op(operation: &str, request: &Value) -> Result<(bool, V
     let keep_project = obj.get("projectId").is_some()
         && (matches!(
             operation,
-            "plugins" | "plugin" | "mcp" | "pluginInstall" | "pluginResolve"
+            "plugins"
+                | "plugin"
+                | "mcp"
+                | "mcpSave"
+                | "mcpRemove"
+                | "pluginInstall"
+                | "pluginResolve"
         ) || (operation == "pluginConfigure" && scope == Some("project")));
 
     let mut normalized = obj.clone();

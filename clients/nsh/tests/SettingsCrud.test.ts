@@ -10,6 +10,7 @@ import {
   ProviderEditor,
   providerDraft,
   providerGroups,
+  providerApplyNotice,
   credentialProblems,
   editModel,
   reasoningLevels,
@@ -270,7 +271,7 @@ test("subscription pending login, scoped cancellation, blocked and unknown termi
     login: { loginId: "login", authUrl: "https://example.invalid" },
   };
   const ids: string[] = [];
-  let code = "outcomeUnknown";
+  let code = "outcomeUnknown", message = "";
   const adapter = host({
     localSettings: async (method: string, p: { requestId: string }) => {
       if (method === "subscription.read") return account;
@@ -280,7 +281,7 @@ test("subscription pending login, scoped cancellation, blocked and unknown termi
             requestId: p.requestId,
             method: "subscription.command",
             state: "blocked",
-            error: { code },
+            error: { code, message },
           },
         };
       ids.push(p.requestId);
@@ -298,6 +299,10 @@ test("subscription pending login, scoped cancellation, blocked and unknown termi
   expect(a.cancellation.pending?.id).toBe(ids[1]);
   expect(await b.check()).toBe("unknown");
   code = "subscriptionUnavailable";
+  message = "outcomeUnknown: credential write helper timed out (stage=read-header)";
+  expect(await b.check()).toBe("unknown");
+  expect(b.pending?.id).toBe(ids[0]);
+  message = "";
   expect(await b.cancellation.check()).toBe("rejected");
   expect(await b.check()).toBe("rejected");
   await fails(() => b.action({ ...account, generation: "stale" }, { kind: "logout" }));
@@ -1158,4 +1163,59 @@ test("providers.command receipt check tolerates string revision from local comma
   expect(models.pending?.method).toBe("providers.command");
   expect(await models.check()).toBe("accepted");
   expect(models.pending).toBe(undefined);
+});
+
+test("direct MCP reads and writes use the same project and confirm the reloaded revision", async () => {
+  const row = { name: "docs", id: "docs@local-mcp", server: { command: "docs" } };
+  const seen: unknown[] = [];
+  let revision = 0;
+  const ctrl = new PluginController(host({
+    workbenchRead: async (_: string, params: Record<string, unknown>) => {
+      seen.push(params.projectId);
+      return { revision, data: revision === 1 ? [row] : [] };
+    },
+    workbenchWrite: async (method: string, params: Record<string, unknown>, { commandId }: { commandId: string }) => {
+      seen.push(params.projectId);
+      return { commandId, method, admissionState: "accepted", submissionUnknown: false,
+        receipt: { id: row.id, revision: ++revision, data: [], marketplaces: [] } };
+    },
+  }), target);
+  const before = await ctrl.direct();
+  const save = { operation: "mcpSave" as const, name: row.name, server: row.server };
+  const remove = { operation: "mcpRemove" as const, name: row.name };
+  await ctrl.store(save, before.revision);
+  await ctrl.store(remove, revision);
+  expect(seen).toEqual(Array(3).fill(target.projectId));
+  seen.length = revision = 0;
+  const gate = delay<void>(), reading = delay<void>();
+  let confirmed = false;
+  const pending = ctrl.changeMcp(save, before.revision, async () => {
+    reading.resolve();
+    await gate.promise;
+    return ctrl.direct();
+  }).then(() => { confirmed = true; });
+  await reading.promise;
+  expect(confirmed).toBe(false);
+  gate.resolve();
+  await pending;
+  await ctrl.changeMcp(remove, revision, () => ctrl.direct());
+  expect(seen).toEqual(Array(4).fill(target.projectId));
+  await fails(() => ctrl.changeMcp(save, revision, () => ctrl.direct()));
+  await fails(() => ctrl.changeMcp(remove, revision, async () => null));
+  await fails(() => ctrl.changeMcp(save, revision, async () => ({ revision: 1, data: [row] })));
+});
+
+test("provider application requires a matching target and saved revision", () => {
+  const project = { projectId: "other", root: "/other", connected: true, error: null, applied: true,
+    application: { kind: "applied" as const, revision: "r" } };
+  const status = { projects: [project], revision: "r", pendingApply: false };
+  expect(providerApplyNotice({ ...status, projects: [] })).toEqual({ tone: "success", message: "Provider saved." });
+  expect(providerApplyNotice(status, "other").tone).toBe("success");
+  expect(providerApplyNotice(status, "project").tone).toBe("warning");
+  expect(providerApplyNotice({ ...status, revision: "next" }, "other").tone).toBe("warning");
+  expect(providerApplyNotice({ ...status, pendingApply: true }, "project").message).toContain("pending");
+  for (const kind of ["saved", "unknown"] as const) {
+    const projects = [{ ...project, applied: false, application: { kind, revision: "r" } }];
+    expect(providerApplyNotice({ ...status, projects }, "other").tone).toBe("warning");
+  }
 });

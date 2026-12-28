@@ -957,6 +957,11 @@ describe("plugin store Host routing", () => {
       enabled: true,
       expectedRevision: 3,
     });
+    const mcp = { projectId: "project", name: "docs", expectedRevision: 4 };
+    const save = { ...mcp, operation: "mcpSave", server: { command: "docs" } };
+    const remove = { ...mcp, operation: "mcpRemove", expectedRevision: 5 };
+    await routes.call("manage", save);
+    await routes.call("manage", remove);
     expect(install).toEqual({ value: { ok: 1 } });
     expect(requests.map(({ method, params }) => [method, params])).toEqual([
       ["plugins.read", { operation: "plugins", projectId: "project" }],
@@ -999,6 +1004,8 @@ describe("plugin store Host routing", () => {
           projectId: "project",
         },
       ],
+      ["plugins.command", save],
+      ["plugins.command", remove],
     ]);
   });
 });

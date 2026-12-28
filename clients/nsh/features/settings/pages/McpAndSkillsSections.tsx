@@ -274,7 +274,6 @@ function McpEditorDialog(props: {
       const name = nameDraft().trim();
       mcpName(name);
       await props.onSave(name, validated);
-      loadedKey = "";
     } catch (error) {
       formError.set(statusText(errMsg(error)));
     }
@@ -601,19 +600,30 @@ export function McpServersSection(props: {
   const errorText = signal("");
   const noticeText = signal("");
 
+  const reloadDirect = async (owner: PluginController) => {
+    if (owner !== props.controller()) return null;
+    await props.onChanged();
+    return owner === props.controller() ? props.data().direct : null;
+  };
+
   const handleSave = async (name: string, server: Record<string, unknown>) => {
     const direct = props.data().direct;
     const ctrl = props.controller();
+    const editor = editorTarget();
     if (!direct || ctrl.pending) throw Error(tr("MCP catalog unavailable or write pending"));
     saving.set(true);
     errorText.set("");
     noticeText.set("");
     try {
-      await ctrl.store({ operation: "mcpSave", name, server }, direct.revision);
+      await ctrl.changeMcp({ operation: "mcpSave", name, server }, direct.revision, () => reloadDirect(ctrl));
+      if (ctrl !== props.controller() || editorTarget() !== editor) return;
+      query.set("");
       editorTarget.set(null);
       noticeText.set(tr("MCP server \"{0}\" saved.", name));
-      await props.onChanged();
+    } catch (error) {
+      if (ctrl === props.controller() && editorTarget() === editor) throw error;
     } finally {
+      if (ctrl !== props.controller() && editorTarget() === editor) editorTarget.set(null);
       saving.set(false);
     }
   };
@@ -626,11 +636,12 @@ export function McpServersSection(props: {
     errorText.set("");
     noticeText.set("");
     try {
-      await ctrl.store({ operation: "mcpRemove", name }, direct.revision);
+      await ctrl.changeMcp({ operation: "mcpRemove", name }, direct.revision, () => reloadDirect(ctrl));
+      if (ctrl !== props.controller()) return;
       deleteTarget.set(null);
       noticeText.set(tr("MCP server \"{0}\" removed.", name));
-      await props.onChanged();
     } catch (error) {
+      if (ctrl !== props.controller()) return;
       errorText.set(errMsg(error));
     } finally {
       saving.set(false);

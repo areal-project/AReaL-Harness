@@ -104,6 +104,16 @@ export function endpoint(raw: unknown): asserts raw is string {
 export function revision(n: unknown): asserts n is number {
   requireValue(typeof n === "number" && Number.isSafeInteger(n) && n >= 0, "Invalid revision");
 }
+// 早期回执把凭据写入的未知结果包在 subscriptionUnavailable 中，查原请求时也不能释锁。
+export function subscriptionUnknown(error: unknown) {
+  if (!record(error)) return false;
+  if (error.code === "outcomeUnknown") return true;
+  const message = error.message;
+  return error.code === "subscriptionUnavailable" && typeof message === "string" &&
+    (message.includes("outcomeUnknown") || message.includes("credential write helper timed out") ||
+      (message.includes("stage=read-header") && message.includes("category=timeout")));
+}
+
 export function subscriptionResult(value: unknown, operation: string, sourceId: string) {
   return (
     record(value) &&
@@ -597,7 +607,7 @@ export abstract class CrudSession {
         if (
           r.operation.state === "blocked" &&
           record(r.operation.error) &&
-          r.operation.error.code === "subscriptionUnavailable"
+          r.operation.error.code === "subscriptionUnavailable" && !subscriptionUnknown(r.operation.error)
         )
           status = "rejected";
       }

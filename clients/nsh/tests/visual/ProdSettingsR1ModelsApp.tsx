@@ -22,7 +22,7 @@ const fx = createSettingsWorkbenchFixture({
 });
 
 const nativeDesktopSig = signal(false);
-const subModeSig = signal<"blocked" | "acceptedPending">("blocked");
+const subModeSig = signal<"blocked" | "unknown" | "acceptedPending">("blocked");
 const externalCount = signal(0);
 const lastExternalUrl = signal("");
 const slowRevealPending = signal(false);
@@ -79,14 +79,16 @@ const wrappedHost = Object.assign(Object.create(fx.host), {
     if (method === "subscription.command") {
       const action = (params.action ?? {}) as { kind?: string };
       if (action.kind === "begin") {
-        if (subModeSig() === "blocked") {
+        if (subModeSig() !== "acceptedPending") {
           return {
             method: "subscription.command",
             requestId: String(params.requestId ?? "req-blocked"),
             state: "blocked",
             error: {
               code: "subscriptionUnavailable",
-              message: "Subscription sign-in blocked by Host policy",
+              message: subModeSig() === "unknown"
+                ? "outcomeUnknown: credential write helper timed out (stage=read-header category=timeout signal=Some(9))"
+                : "Subscription sign-in blocked by Host policy",
             },
           } as T;
         }
@@ -199,6 +201,7 @@ mount(() => (
         >
           Sub Blocked
         </Button>
+        <Button size="xs" testID="probe.subModeUnknown" onPress={() => subModeSig.set("unknown")}>Unknown</Button>
         <Button
           size="xs"
           variant="outline"

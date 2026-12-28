@@ -49,10 +49,8 @@ export function McpSettings({
 }) {
   const { t, intl } = useI18n();
   const api = <P extends ManagementRequest>(request: P) => action("manage", request);
-  const state = useResource(
-    () => api({ operation: "mcp", ...(project?.id ? { projectId: project.id } : {}) }),
-    `${project?.id}`,
-  );
+  const selector = project?.id ? { projectId: project.id } : {};
+  const state = useResource(() => api({ operation: "mcp", ...selector }), `${project?.id}`);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<{ name: string; existing: boolean } | null>(null);
   const [config, setConfig] = useState("");
@@ -97,6 +95,7 @@ export function McpSettings({
     }
     await api({
       operation: "mcpSave",
+      ...selector,
       name,
       server,
       expectedRevision: state.value?.revision ?? 0,
@@ -124,7 +123,12 @@ export function McpSettings({
   }, [addRequest]);
   const remove = (name: string) =>
     operation.run(async () => {
-      await api({ operation: "mcpRemove", name, expectedRevision: state.value?.revision ?? 0 });
+      await api({
+        operation: "mcpRemove",
+        ...selector,
+        name,
+        expectedRevision: state.value?.revision ?? 0,
+      });
       await refresh();
       setMessage({ id: "settings.resourceSettings.mcpRemoved", values: { value0: name } });
     });

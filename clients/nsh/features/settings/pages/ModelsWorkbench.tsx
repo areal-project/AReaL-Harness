@@ -78,6 +78,7 @@ import {
   editModel,
   providerDraft,
   providerGroups,
+  providerApplyNotice,
   reasoningLevels,
   type EditableModel,
   type NativeSettingsProjectItem,
@@ -574,7 +575,7 @@ function ChatGPTSubscriptionPanel(props: {
   const reader = new SettingsReader<SubscriptionSnapshot>();
   const tick = signal(0);
   const bump = () => tick.set(tick() + 1);
-  const actionError = signal("");
+  const actionError = signal<string | { message: string; requestId: string }>("");
   const actionNotice = signal("");
   const confirmAuthUrl = signal<string | null>(null);
   let stagedAuthUrl: string | null = null;
@@ -613,11 +614,7 @@ function ChatGPTSubscriptionPanel(props: {
       const receipt = await fn();
       if (disposed) return;
       if (receipt.state === "blocked") {
-        actionError.set(
-          (typeof receipt.error?.message === "string" && receipt.error.message.trim()) ||
-            (typeof receipt.error?.code === "string" && receipt.error.code.trim()) ||
-            tr("Subscription operation was blocked by Host."),
-        );
+        actionError.set({ message: tr("The subscription change was blocked. Check your account settings."), requestId: receipt.requestId });
         await refresh(true);
         return;
       }
@@ -628,7 +625,7 @@ function ChatGPTSubscriptionPanel(props: {
         return;
       }
       if (receipt.state === "outcomeUnknown") {
-        actionNotice.set(tr("Operation outcome is unknown. Check receipt status before retrying."));
+        actionError.set({ message: tr("We could not confirm the change. Check credential storage access and the operation status before trying again."), requestId: receipt.requestId });
         return;
       }
       actionNotice.set(label);
@@ -673,17 +670,28 @@ function ChatGPTSubscriptionPanel(props: {
         const snap = state.kind === "ready" ? state.value : null;
         const mainPending = ctrl.pending;
         const cancelPending = ctrl.cancellation.pending;
+        const failure = actionError();
+        const reference = typeof failure === "string" ? cancelPending?.id ?? mainPending?.id : failure.requestId;
         const locked = Boolean(mainPending || cancelPending);
         const writable = props.canWrite() && Boolean(props.ctx.host.localSettings);
 
         return (
           <View style={{ gap: tokens.spacing.sm }}>
-            {actionError() ? (
+            {failure ? (
               <SettingsNotice
                 testID="settings.models.chatgpt.error"
                 tone="error"
-                message={actionError()}
+                message={typeof failure === "string" ? failure : failure.message}
+                action={
+                  <Button size="xs" variant="ghost" testID="settings.models.chatgpt.dismiss"
+                    onPress={() => actionError.set("")}>{tr("Dismiss")}</Button>
+                }
               />
+            ) : null}
+            {reference ? (
+              <Text style={{ color: palette.muted, fontSize: tokens.typography.micro }}>
+                {tr("Reference: {0}", reference)}
+              </Text>
             ) : null}
             {actionNotice() ? (
               <SettingsNotice
@@ -699,7 +707,7 @@ function ChatGPTSubscriptionPanel(props: {
                 testID="settings.models.chatgpt.pendingLock"
                 tone="warning"
                 title={tr("Subscription action awaiting confirmation")}
-                message={tr("Pending {0} ({1}). Check original receipt before retrying.", mainPending.operation, mainPending.method)}
+                message={tr("Check the status before starting another action.")}
                 action={
                   <Button
                     variant="outline"
@@ -1031,7 +1039,7 @@ export function ModelsPage(props: {
     const sourceId = props.ctx.sourceId?.() ?? project?.alias?.sourceId ?? "local";
     return {
       sourceId,
-      ...(project?.alias?.projectId ? { projectId: project.alias.projectId } : {}),
+      projectId: project?.alias?.projectId ?? project?.projectId,
     };
   };
 
@@ -1089,7 +1097,7 @@ export function ModelsPage(props: {
   const saving = signal(false);
   const errorText = signal("");
   const editorError = signal("");
-  const savedNotice = signal("");
+  const savedNotice = signal<string | ReturnType<typeof providerApplyNotice>>("");
   const projectModelsWarning = signal("");
 
   let disposed = false;
@@ -1173,6 +1181,7 @@ export function ModelsPage(props: {
       clearTransientSecret();
       invalidateDiscovery();
       unsubscribeCtrl();
+      savedNotice.set("");
       controller = new ModelsController(props.ctx.host, nextTarget);
       unsubscribeCtrl = controller.subscribe(() => {
         if (!disposed) bump();
@@ -1287,7 +1296,7 @@ export function ModelsPage(props: {
       const result = await controller.command(input);
       if (disposed) return;
       if (afterSuccess) {
-        afterSuccess(result);
+        await afterSuccess(result);
       } else {
         savedNotice.set(successMessage);
         await load(false);
@@ -1343,10 +1352,12 @@ export function ModelsPage(props: {
       authentication: auth,
       ...(auth === "apiKey" && rawKey ? { apiKey: rawKey } : {}),
     };
+    const target = controller.target;
     await runProviderCommand(payload, tr("Provider saved."), async (res) => {
       const updated = res as WorkbenchProviderStatus;
       clearTransientSecret();
-      savedNotice.set(operation === "saveAndApply" ? tr("Provider saved and applied.") : tr("Provider saved."));
+      if (target !== controller.target) return;
+      savedNotice.set(operation === "saveAndApply" ? providerApplyNotice(updated, target.projectId) : tr("Provider saved."));
       const targetId =
         editor?.draft.id ??
         updated.data.find((p) => p.name === editor?.draft.name)?.id;
@@ -1565,6 +1576,7 @@ export function ModelsPage(props: {
         void tick();
         const msg = props.ctx.reconcileMessage();
         const pending = controller.pending;
+        const saved = savedNotice();
         const st = currentStatus();
         const groups = st ? providerGroups(st, providerQuery()) : null;
 
@@ -1670,11 +1682,11 @@ export function ModelsPage(props: {
               <SettingsNotice testID="settings.models.error" tone="error" message={errorText()} />
             ) : null}
 
-            {savedNotice() ? (
+            {saved ? (
               <SettingsNotice
                 testID="settings.models.saved"
-                tone="success"
-                message={savedNotice()}
+                tone={typeof saved === "string" ? "success" : saved.tone}
+                message={typeof saved === "string" ? saved : saved.message}
                 compact
               />
             ) : null}
