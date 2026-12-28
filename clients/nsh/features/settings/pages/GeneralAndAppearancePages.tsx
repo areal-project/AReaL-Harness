@@ -1,4 +1,4 @@
-import type { AppUpdates } from "../../../app-shell/updater";
+import type { AppUpdates } from "../../../shared/appUpdates";
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import {

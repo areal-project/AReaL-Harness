@@ -1,4 +1,4 @@
-import type { AppUpdates } from "../../app-shell/updater";
+import type { AppUpdates } from "../../shared/appUpdates";
 import { tr, uiLocale } from "../../shared/i18n";
 import { Icon } from "nsh-icon";
 import {

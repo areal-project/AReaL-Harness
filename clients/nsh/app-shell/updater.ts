@@ -19,6 +19,7 @@ import {
 import { SessionBridge } from "areal-nsh-native";
 import { appInfo, signal } from "nsh";
 import manifest from "../nsh.json";
+import type { UpdateState } from "../shared/appUpdates";
 
 export type BundleHolder = {
   pid: number;
@@ -387,13 +388,6 @@ export const defaultNativeBundleSecurity: NativeBundleSecurityBridge = {
 };
 
 type Installation = { bundlePath: string | null; stable: boolean; beta: boolean };
-type UpdateState = {
-  phase: "idle" | "unavailable" | "checking" | "current" | "available" | "manual" |
-    "checkFailed" | "downloading" | "blocked" | "restarting" | "installFailed";
-  beta?: boolean;
-  version?: string;
-};
-export type AppUpdates = ReturnType<ReturnType<typeof createStandaloneUpdater>["settings"]>;
 
 function installation(): Installation {
   const disabled = { bundlePath: null, stable: false, beta: false };
