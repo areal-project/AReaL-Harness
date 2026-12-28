@@ -1,5 +1,5 @@
 [workspace]
-members = ["core/host", "core/plugins", "core/mcp", "core/config", "core/protocol", "core/engine", "core/app-server", "core/server", "core/trajectory", "core/service-host", "core/local-service", "clients/client-core", "clients/client-transport", "clients/tui", "clients/cli",
+members = ["core/host", "core/plugins", "core/mcp", "core/config", "core/protocol", "core/host-protocol", "core/engine", "core/app-server", "core/server", "core/trajectory", "core/service-host", "core/local-service", "clients/client-core", "clients/client-transport", "clients/tui", "clients/cli",
     "runtime/protocol", "runtime/host-tools", "runtime/client", "runtime/supervisor", "runtime/exec-native", "runtime/daemon", "runtime/fs-helper"]
 resolver = "2"
 
@@ -64,6 +64,7 @@ areal-service-host = { path = "core/service-host" }
 areal-plugins = { path = "core/plugins" }
 areal-mcp = { path = "core/mcp" }
 areal-protocol = { path = "core/protocol" }
+areal-host-protocol = { path = "core/host-protocol" }
 areal-config = { path = "core/config" }
 areal-local-service = { path = "core/local-service" }
 areal-host = { path = "core/host" }

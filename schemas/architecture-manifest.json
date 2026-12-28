@@ -63,6 +63,14 @@
       "reason": "Client transports use protocol values and own I/O without depending on client shells or Host services."
     },
     {
+      "id": "host-protocol-purity",
+      "owner": "core/host-protocol",
+      "appliesTo": ["core/host-protocol/**/*.rs"],
+      "allowedRustCrateDeps": ["serde", "serde_json"],
+      "forbiddenImportSubstrings": ["std::net", "std::fs", "std::process", "std::env"],
+      "reason": "Generated Host wire types depend only on serde and serde_json and perform no I/O."
+    },
+    {
       "id": "client-core-purity",
       "owner": "clients/client-core",
       "appliesTo": ["clients/client-core/**/*.rs"],

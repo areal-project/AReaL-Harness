@@ -498,7 +498,7 @@ jobs:
         run: |
           mkdir -p target/ci/nextest-parity
           HOST_FILTER='package(areal-host) | package(areal-app-server) | package(areal-server) | package(areal-cli) | package(areal-tui)'
-          RUNTIME_FILTER='package(areal-config) | package(areal-protocol) | package(areal-client-core) | package(areal-client-transport) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)'
+          RUNTIME_FILTER='package(areal-config) | package(areal-protocol) | package(areal-host-protocol) | package(areal-client-core) | package(areal-client-transport) | package(areal-plugins) | package(areal-mcp) | package(areal-trajectory) | package(areal-service-host) | package(areal-local-service) | package(areal-runtime-protocol) | package(areal-runtime-host-tools) | package(areal-runtime-client) | package(areal-runtime-supervisor) | package(areal-runtime) | package(areal-runtime-fs)'
           t0=$(date +%s)
           # 三次归档保持完全相同的 --workspace --exclude 集合以共享一次 Cargo 编译结果，仅通过 -E 过滤入包二进制。
           cargo nextest archive --locked --workspace --exclude areal-runtime-exec-native \
@@ -660,7 +660,7 @@ jobs:
           NO_PROXY: 127.0.0.1,localhost
         run: |
           t0=$(date +%s)
-          cargo build --locked -p areal-engine --example desktop-schema -p areal-protocol --example service-schema
+          cargo build --locked --features schema -p areal-engine --example desktop-schema -p areal-protocol --example service-schema
           t1=$(date +%s)
           echo "canary: schema-examples-build elapsed=$(( t1 - t0 ))s"
           AREAL_SCHEMA_BIN_DIR="$PWD/target/debug/examples" python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-native-schema --output target/ci/checks/linux-native-schema-build 2>&1 | tee target/ci/linux-native-schema-build.log

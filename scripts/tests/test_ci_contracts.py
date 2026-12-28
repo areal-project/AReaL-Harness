@@ -3559,6 +3559,7 @@ class CiContracts(unittest.TestCase):
             str(gen.SCHEMA),
             "schemas/areal-core-v1.json",
             *(str(output) for output in gen.OUTPUTS),
+            "core/host-protocol/Cargo.toml",
             "clients/gui/packages/client/generated/host-protocol.d.ts",
             "packages/browser-automation/src/index.ts",
             "clients/gui/packages/browser-data/src/index.ts",

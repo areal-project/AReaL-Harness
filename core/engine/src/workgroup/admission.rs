@@ -7,7 +7,8 @@ use std::time::Duration;
 pub(super) const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_DECISIONS: usize = 256;
 
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AdmissionDecision {
     pub at_seconds: f64,

@@ -336,3 +336,25 @@ impl Engine {
         }
     }
 }
+
+#[test]
+fn schedule_tools_enforce_intent_version_in_both_input_schemas() {
+    let tools = definitions();
+    for (name, mut input) in [
+        ("scheduled_task_create", json!({"objective":"inspect"})),
+        (
+            "scheduled_task_update",
+            json!({"taskId":"t", "expectedRevision":1}),
+        ),
+    ] {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        let validator = jsonschema::validator_for(&tool.input_schema).unwrap();
+        input["scheduleV2"] = json!({
+            "version":1, "rule":{"kind":"once","at":3600},
+            "misfire":{"kind":"skip","maxLatenessSeconds":300}, "overlap":"skip"
+        });
+        assert!(validator.is_valid(&input), "{name}");
+        input["scheduleV2"]["version"] = json!(2);
+        assert!(!validator.is_valid(&input), "{name}");
+    }
+}

@@ -7,7 +7,8 @@ pub const MAX_SUBSCRIPTIONS: usize = 128;
 pub const BROWSER_V1_DETACH: &str = "areal.browser.v1.detach";
 pub const BROWSER_V1_BUNDLE: &str = "areal.browser.v1";
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostUpdateStatus {
     pub host_id: String,
@@ -33,7 +34,8 @@ pub fn browser_v1_tool() -> super::ToolDefinition {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum MethodEffect {
     Read,
@@ -41,7 +43,8 @@ pub enum MethodEffect {
     Mutation,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ReceiptFamily {
     Thread,
@@ -49,7 +52,8 @@ pub enum ReceiptFamily {
     Management,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MethodSemantics {
     pub effect: MethodEffect,
@@ -106,7 +110,8 @@ crate::method_catalog! {
     "areal/tool/acknowledge" => Mutation;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum OperationTarget {
     Project,
@@ -120,7 +125,8 @@ pub enum OperationTarget {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperationRef {
     pub request_id: String,
@@ -128,7 +134,8 @@ pub struct OperationRef {
     pub target: OperationTarget,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FailureOutcome {
     NoMutation,
@@ -137,7 +144,8 @@ pub enum FailureOutcome {
     Admitted { operation: OperationRef },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Recovery {
     RetryRead,
@@ -146,7 +154,8 @@ pub enum Recovery {
     None,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperationFailure {
     pub reason: String,
@@ -154,21 +163,24 @@ pub struct OperationFailure {
     pub recovery: Recovery,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppliedModelConfiguration {
     pub revision: String,
     pub sequence: u64,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelConfigurationRead {
     pub request_id: Option<String>,
     pub expected_generation: Option<String>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelConfigurationApply {
     pub request_id: String,
@@ -178,7 +190,8 @@ pub struct ModelConfigurationApply {
     pub credentials: std::collections::BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AttachBrowserTools {
     pub request_id: String,
@@ -187,7 +200,8 @@ pub struct AttachBrowserTools {
     pub bundle_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetThreadTools {
     pub thread_id: String,
@@ -195,25 +209,28 @@ pub struct SetThreadTools {
     pub dynamic_tools: Vec<super::ToolDefinition>,
 }
 
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadToolsetVersion {
     pub thread_id: String,
     pub toolset_revision: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ObserveThread {
     pub thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<ObservationMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1, max = 1048576))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1048576)))]
     pub max_bytes: Option<usize>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ObservationMode {
     Bounded,
@@ -224,7 +241,8 @@ pub const DEFAULT_HISTORY_PAGE_BYTES: usize = 256 * 1024;
 pub const MAX_HISTORY_PAGE_BYTES: usize = 1024 * 1024;
 
 /// 只用于显示 DTO；绝不进入执行域 Item 或持久 Thread。
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DeferredHistoryItem {
     pub r#type: String,
@@ -237,14 +255,16 @@ pub struct DeferredHistoryItem {
     pub preview: Option<super::Item>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForkAnchor {
     pub turn_id: String,
     pub boundary: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForkThread {
     pub request_id: String,
@@ -255,7 +275,8 @@ pub struct ForkThread {
     pub target: Option<ForkTarget>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForkTarget {
     #[serde(default)]
@@ -266,7 +287,8 @@ pub struct ForkTarget {
     pub parameters: Option<ModelParameters>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SideAnchor {
     pub kind: String,
@@ -274,7 +296,8 @@ pub struct SideAnchor {
     pub boundary: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SideStart {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -289,7 +312,8 @@ pub struct SideStart {
     pub input: Vec<super::Input>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SideCreate {
     pub request_id: String,
@@ -298,14 +322,16 @@ pub struct SideCreate {
     pub first_input: Option<Vec<super::Input>>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SideClose {
     pub request_id: String,
     pub thread_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -328,7 +354,8 @@ pub enum SideSelection {
 }
 
 /// 与观察快照同锁捕获，不持久化到 Thread；标识仅对可见 Task 暴露。
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ThreadOwnership {
     Ordinary,
@@ -385,13 +412,15 @@ pub const NOTIFICATIONS: &[&str] = &[
     "areal/server/configurationChanged",
 ];
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilitiesRequest {
     pub api_version: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoveSubscriptions {
     pub thread_ids: Vec<String>,
@@ -401,7 +430,8 @@ use super::{Input, MediaRef};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelParameters {
     pub temperature: Option<f64>,
@@ -415,14 +445,16 @@ pub struct ModelParameters {
     pub reasoning_summary: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VersionRef {
     pub id: String,
     pub revision: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelRef {
     pub provider_id: String,
@@ -443,7 +475,8 @@ pub fn model_candidates(entries: &[Value]) -> impl Iterator<Item = &Value> {
     })
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelCapabilityConfig {
     pub tools: bool,
@@ -453,7 +486,8 @@ pub struct ModelCapabilityConfig {
     pub reasoning_effort_options: Option<Vec<String>>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Provider {
     pub id: String,
@@ -473,7 +507,8 @@ pub struct Provider {
     pub parameters: ModelParameters,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentProfile {
     /// 显式 Profile 默认不继承插件；此项仍受父任务范围与逐定义信任约束。
@@ -503,7 +538,8 @@ pub struct AgentProfile {
     pub workflow: Option<VersionRef>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionPreset {
     Ask,
@@ -511,14 +547,16 @@ pub enum PermissionPreset {
     FullAccess,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ResourcePolicy {
     Workspace,
     Deployment,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ApprovalReviewer {
     Human,
@@ -526,7 +564,8 @@ pub enum ApprovalReviewer {
     None,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EffectivePermissions {
     pub resources: ResourcePolicy,
@@ -534,7 +573,8 @@ pub struct EffectivePermissions {
     pub full_access_available: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientOptions {
     /// 显式关闭展示用命名推理；缺失时保留既有自动命名行为。
@@ -546,7 +586,7 @@ pub struct ClientOptions {
         rename = "externalCua",
         skip_serializing_if = "std::ops::Not::not"
     )]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub retired_external_cua: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_preset: Option<PermissionPreset>,
@@ -565,7 +605,8 @@ pub struct ClientOptions {
     pub max_model_rounds: Option<usize>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EffectiveConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -620,21 +661,24 @@ impl Default for EffectiveConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanStep {
     pub id: String,
     pub text: String,
     pub status: String,
 }
-#[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Plan {
     pub revision: u64,
     pub steps: Vec<PlanStep>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Question {
     pub id: String,
@@ -648,7 +692,8 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Interaction {
     pub request_id: String,
@@ -672,7 +717,8 @@ pub struct Interaction {
     pub response: Option<Value>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RequestReceipt {
     pub identity: String,
@@ -682,7 +728,8 @@ pub struct RequestReceipt {
     pub result: Value,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueueItem {
     #[serde(default)]
@@ -694,7 +741,8 @@ pub struct QueueItem {
     pub status: String,
     pub turn_id: Option<String>,
 }
-#[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Queue {
     pub revision: u64,
@@ -703,7 +751,8 @@ pub struct Queue {
     pub items: Vec<QueueItem>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PermissionGrant {
     pub key: String,
@@ -712,7 +761,8 @@ pub struct PermissionGrant {
 }
 
 /// Model preference captured in the same snapshot as a user submission receipt.
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AcceptedModelSelection {
     pub accepted_at: u64,
@@ -721,7 +771,8 @@ pub struct AcceptedModelSelection {
     pub reasoning_effort: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "status",
     rename_all = "camelCase",
@@ -744,7 +795,8 @@ pub enum PromptPrediction {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PromptPredictionRequest {
     pub thread_id: String,
@@ -752,21 +804,24 @@ pub struct PromptPredictionRequest {
     pub operation: PromptPredictionOperation,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PromptPredictionOperation {
     Request,
     Cancel,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelIdentity {
     pub provider_id: Option<String>,
     pub model_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelChange {
     pub revision: u64,
@@ -777,7 +832,8 @@ pub struct ModelChange {
     pub to: ModelIdentity,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DesktopState {
     #[serde(default)]
@@ -816,7 +872,8 @@ pub struct DesktopState {
     pub workflow_run: Option<WorkflowRun>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookRun {
     pub id: String,
@@ -834,7 +891,8 @@ pub struct HookRun {
     pub inspection: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRun {
     pub workflow: VersionRef,
@@ -843,7 +901,8 @@ pub struct WorkflowRun {
 }
 
 /// 新建会话绑定原 Core 代际；覆盖标识只证明本日志连续保留的受理范围。
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreationAdmission {
     pub identity: String,
@@ -851,7 +910,8 @@ pub struct CreationAdmission {
     pub core_instance_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThreadStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -877,7 +937,8 @@ fn task_directory_preparation_disabled(value: &Option<bool>) -> bool {
     *value != Some(true)
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TurnStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -891,7 +952,8 @@ pub struct TurnStart {
 }
 /// features.ordinaryTurnSubmit 为 true 时，session.send 省略 enqueue 或传 true 使用 message。
 /// Core 在锁内选择空闲且无待处理项时直接启动，否则追加到队尾并恢复队列。显式 false 使用受保护的 areal/turn/start。
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TurnSubmit {
     pub request_id: String,
@@ -900,7 +962,8 @@ pub struct TurnSubmit {
     pub intent: TurnSubmitIntent,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginCommandRef {
     pub plugin_id: String,
@@ -908,7 +971,8 @@ pub struct PluginCommandRef {
     pub installed_digest: String,
     pub arguments: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TurnSubmitIntent {
     Message {
@@ -930,7 +994,8 @@ pub enum TurnSubmitIntent {
         command: Option<PluginCommandRef>,
     },
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TurnInterrupt {
     pub thread_id: String,
@@ -939,20 +1004,23 @@ pub struct TurnInterrupt {
     pub admission_guard: Option<TurnInterruptAdmissionGuard>,
 }
 /// 在同一准入边界核验活动 Turn 和普通会话所有权。
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TurnInterruptAdmissionGuard {
     pub ordinary_session: bool,
 }
 
 /// Resolve and admit only a profile without Workflow execution.
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThreadStartAdmissionGuard {
     pub ordinary_session: bool,
 }
 /// Optional atomic ordinary-session admission; callers must request `true`.
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TurnStartAdmissionGuard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -961,7 +1029,8 @@ pub struct TurnStartAdmissionGuard {
     pub ordinary_session: bool,
 }
 /// 将指定 pending 项原子转入活动轮次或在空闲时启动新轮次，并恢复剩余队列。
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueueSteer {
     pub request_id: String,
@@ -971,7 +1040,8 @@ pub struct QueueSteer {
     /// 指定确切的活动轮次 ID。仅在 features.idleQueueSteer 为 true 时可传 "idle"，要求线程仍空闲。
     pub expected_turn_id: String,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigureThread {
     #[serde(default)]
@@ -989,14 +1059,16 @@ pub struct ConfigureThread {
     #[serde(default)]
     pub selected_skills: Option<Vec<VersionRef>>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanUpdate {
     pub thread_id: String,
     pub expected_revision: u64,
     pub steps: Vec<PlanStep>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Respond {
     pub request_id: String,
@@ -1007,7 +1079,8 @@ pub struct Respond {
     pub arguments_digest: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProcessStart {
     pub request_id: String,
@@ -1029,7 +1102,8 @@ fn turn_lifetime() -> String {
 fn dot() -> String {
     ".".into()
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManagedProcess {
     #[serde(default)]
@@ -1051,7 +1125,8 @@ pub struct ManagedProcess {
     pub error: Option<String>,
     pub inputs: Vec<ProcessOperation>,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProcessOperation {
     pub operation_id: String,
@@ -1061,7 +1136,8 @@ pub struct ProcessOperation {
     pub outcome: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentSpawn {
     pub writes: Option<Vec<String>>,
@@ -1075,7 +1151,8 @@ pub struct AgentSpawn {
     pub workspace_mode: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CleanupAttestation {
     pub identity: String,

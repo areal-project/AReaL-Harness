@@ -1,13 +1,15 @@
 //! 可重建的工作概览；不包含历史正文、执行配置或新的持久状态。
 use serde::{Deserialize, Serialize};
-#[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OverviewRequest {
     pub filter: Option<Filter>,
     pub cursor: Option<String>,
     pub limit: Option<usize>,
 }
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum Filter {
     #[default]
@@ -15,7 +17,8 @@ pub enum Filter {
     Active,
     Attention,
 }
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttentionSummary {
     pub attention_ref: String,
@@ -29,7 +32,8 @@ pub struct AttentionSummary {
     pub summary: String,
     pub status: String,
 }
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Execution {
     pub state: String,
@@ -37,13 +41,15 @@ pub struct Execution {
     pub turn_status: Option<crate::TurnStatus>,
     pub run_status: Option<crate::tasks::RunStatus>,
 }
-#[derive(Clone, Debug, Default, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueSummary {
     pub pending_count: usize,
     pub paused: bool,
 }
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkItem {
     pub kind: String,
@@ -65,7 +71,8 @@ pub struct WorkItem {
     pub workers_complete: bool,
     pub summary_truncated: bool,
 }
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OverviewPage {
     pub data: Vec<WorkItem>,

@@ -6,8 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# 引擎在运行时仅为定时任务的输入生成 schema。
+schedule-schema = ["dep:schemars"]
+schema = ["schedule-schema"]
+
+[[example]]
+name = "service-schema"
+required-features = ["schema"]
+
 [dependencies]
-schemars = { version = "1", features = ["derive"] }
+areal-host-protocol.workspace = true
+schemars = { version = "1", features = ["derive"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 

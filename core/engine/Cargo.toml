@@ -32,7 +32,12 @@ path = "tests/provider_replay.rs"
 name = "capacity"
 path = "tests/capacity.rs"
 
+[[example]]
+name = "desktop-schema"
+required-features = ["schema"]
+
 [features]
+schema = ["areal-protocol/schema"]
 test-support = []
 native-tests = ["test-support"]
 
@@ -48,7 +53,7 @@ areal-runtime-host-tools.workspace = true
 areal-config.workspace = true
 schemars = "1.2.2"
 areal-mcp.workspace = true
-areal-protocol.workspace = true
+areal-protocol = { workspace = true, features = ["schedule-schema"] }
 areal-runtime-client.workspace = true
 areal-runtime-protocol.workspace = true
 anyhow.workspace = true

@@ -1,5 +1,4 @@
-#[path = "../../protocol/generated/host_protocol.rs"]
-mod generated;
+use areal_protocol::host as generated;
 #[allow(dead_code)]
 #[path = "../src/wire.rs"]
 mod wire;

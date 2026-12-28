@@ -14,30 +14,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+CARGO_RUN = ["cargo", "run", "--locked", "--features", "schema", "-q", "-p"]
+DESKTOP = [*CARGO_RUN, "areal-engine", "--example", "desktop-schema"]
 GENERATORS = (
-    (
-        "areal-core-v1.json",
-        ["cargo", "run", "--locked", "-q", "-p", "areal-engine", "--example", "desktop-schema"],
-    ),
-    (
-        "native-host-v2.json",
-        [
-            "cargo",
-            "run",
-            "--locked",
-            "-q",
-            "-p",
-            "areal-engine",
-            "--example",
-            "desktop-schema",
-            "--",
-            "--native-host",
-        ],
-    ),
-    (
-        "local-service-v1.json",
-        ["cargo", "run", "--locked", "-q", "-p", "areal-protocol", "--example", "service-schema"],
-    ),
+    ("areal-core-v1.json", DESKTOP),
+    ("native-host-v2.json", [*DESKTOP, "--", "--native-host"]),
+    ("local-service-v1.json", [*CARGO_RUN, "areal-protocol", "--example", "service-schema"]),
 )
 
 

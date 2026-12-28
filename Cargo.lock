@@ -350,6 +350,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "areal-host-protocol"
+version = "0.1.40"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "areal-local-service"
 version = "0.1.40"
 dependencies = [
@@ -431,6 +439,7 @@ dependencies = [
 name = "areal-protocol"
 version = "0.1.40"
 dependencies = [
+ "areal-host-protocol",
  "proptest",
  "schemars",
  "serde",

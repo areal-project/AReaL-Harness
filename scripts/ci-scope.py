@@ -212,6 +212,7 @@ RUST_TEST_SHARDS = [
         "packages": [
             "areal-config",
             "areal-protocol",
+            "areal-host-protocol",
             "areal-client-core",
             "areal-client-transport",
             "areal-plugins",
@@ -359,6 +360,7 @@ AUDIT_EXACT_PATHS = frozenset(
 HOST_PROTOCOL_PREFIXES = (
     "core/host/",
     "core/protocol/",
+    "core/host-protocol/",
     "services/workbench/",
     "clients/gui/app/",
     "clients/gui/packages/client/",
@@ -370,7 +372,6 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
     {
         "schemas/areal-host-protocol-v1.json",
         "schemas/areal-core-v1.json",
-        "core/protocol/generated/host_protocol.rs",
         "clients/gui/packages/client/generated/host-protocol.d.ts",
         "clients/client-ts/generated/host-protocol.ts",
         "scripts/generate-host-protocol.py",
