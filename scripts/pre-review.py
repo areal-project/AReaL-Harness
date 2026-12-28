@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,41 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
+_CHECK_CHANGED_CACHE: dict[Path, object] = {}
+
+
+def _load_check_changed(root: Path):
+    script = (root / "scripts/check-changed.py").resolve()
+    cached = _CHECK_CHANGED_CACHE.get(script)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location("check_changed", script)
+    if spec is None or spec.loader is None:
+        raise OSError(f"unable to load {script}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _CHECK_CHANGED_CACHE[script] = module
+    return module
+
+
+def push_plan_schedules_rust_lint(root: Path, base: str | None) -> bool:
+    """确认 check-changed --phase push 将调度全量 make lint，避免重复跑单包 clippy。"""
+    if not base or not (root / "scripts/check-changed.py").is_file():
+        return False
+    try:
+        check_changed = _load_check_changed(root)
+        plan = check_changed.ci_scope.repository_plan(root, base)
+        check_changed.prepare_push(root, plan)
+        selected = check_changed.select_checks(plan, "push", {})
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+        return False
+    return any(
+        item.get("id") == "rust-lint"
+        and item.get("command") == ["make", "lint"]
+        and sys.platform in item.get("platforms", (sys.platform,))
+        for item in selected
+    )
+
 
 PROTOCOL_TRIGGERS = (
     "core/host-protocol/",
@@ -312,7 +348,7 @@ def build_steps(
             {name for p in rust_files if (name := crate_name_for_path(root, p)) is not None}
         )
         if crates:
-            clippy_cmd = ["cargo", "clippy"]
+            clippy_cmd = ["cargo", "clippy", "--locked"]
             for crate in crates:
                 clippy_cmd.extend(["-p", crate])
             clippy_cmd.extend(["--tests", "--", "-D", "warnings"])
@@ -525,6 +561,13 @@ def main(argv: list[str] | None = None) -> int:
                 else "push"
             )
             steps = [step for step in steps if step["id"] != "gui-manifest-fast"]
+            if (
+                phase == "push"
+                and any(step["id"] == "rust-clippy" for step in steps)
+                and push_plan_schedules_rust_lint(ROOT, base)
+            ):
+                # check-changed --phase push 已调度 make lint（--workspace --all-targets），跳过重复单包 clippy。
+                steps = [step for step in steps if step["id"] != "rust-clippy"]
             steps.append(
                 {
                     "id": f"check-changed-{phase}",

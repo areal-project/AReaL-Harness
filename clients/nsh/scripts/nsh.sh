@@ -233,6 +233,61 @@ if [[ "$(uname)" == Darwin ]]; then
   export NSH_MACOS_SOURCE="$PWD/.nsh/$crate-$digest"
   unpack_crate nsh-platform-macos 0.11.1 0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03 "$NSH_MACOS_SOURCE" "$patch"
 
+  # NSH 辅助程序路径校验要求原生 target 布局；仅在当前 Cargo 为 huacnlee/cargo 或缺失/不可用时，
+  # 经 clients/nsh 目录实测可用后再切回 stock rustup cargo，并延迟由 Cargo 按需创建隔离的 CARGO_TARGET_DIR。
+  prefer_rustup_cargo() {
+    local nsh_dir="$PWD"
+    local current_cargo="" current_ver="" need_override=0
+    current_cargo="$(command -v cargo 2>/dev/null || true)"
+    if [[ -z "$current_cargo" ]]; then
+      need_override=1
+    elif ! current_ver="$(cd "$nsh_dir" && "$current_cargo" --version 2>/dev/null)"; then
+      need_override=1
+    elif [[ "$current_cargo" == *huacnlee* || "$current_ver" == *huacnlee* ]]; then
+      need_override=1
+    fi
+
+    if [[ "$need_override" -eq 1 ]]; then
+      local rustup_which="" candidate="" candidate_ver="" candidate_dir=""
+      if command -v rustup >/dev/null 2>&1; then
+        rustup_which="$(cd "$nsh_dir" && rustup which cargo 2>/dev/null || true)"
+      fi
+      for candidate in \
+        "$rustup_which" \
+        "${HOME:+$HOME/.rustup/bin/cargo}" \
+        "/opt/homebrew/opt/rustup/bin/cargo" \
+        "${HOME:+$HOME/.cargo/bin/cargo}"; do
+        [[ -n "$candidate" && -x "$candidate" ]] || continue
+        [[ "$candidate" != *huacnlee* ]] || continue
+        if ! candidate_ver="$(cd "$nsh_dir" && "$candidate" --version 2>/dev/null)"; then
+          continue
+        fi
+        if [[ "$candidate_ver" != cargo\ * || "$candidate_ver" == *huacnlee* ]]; then
+          continue
+        fi
+        candidate_dir="$(dirname "$candidate")"
+        if [[ -x "$candidate_dir/rustc" ]]; then
+          if ! (cd "$nsh_dir" && "$candidate_dir/rustc" --version >/dev/null 2>&1); then
+            continue
+          fi
+        fi
+        case ":$PATH:" in
+          ":$candidate_dir:"*) ;;
+          *) export PATH="$candidate_dir:$PATH" ;;
+        esac
+        break
+      done
+    fi
+
+    if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+      local cargo_home="${CARGO_HOME:-${HOME:+$HOME/.cargo}}"
+      if [[ -n "$cargo_home" ]]; then
+        export CARGO_TARGET_DIR="$cargo_home/nsh-target"
+      fi
+    fi
+  }
+  prefer_rustup_cargo
+
   export CARGO="$PWD/scripts/nsh-cargo"
 fi
 if [[ "${1:-}" == build-macos-backend ]]; then
