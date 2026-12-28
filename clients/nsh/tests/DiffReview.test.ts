@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import {
   buildPatchLineMap,
   isRangeInSinglePatchHunk,
+  patchPaths,
   unquoteGitPath,
 } from "../features/diff/patchLineMap";
 import {
@@ -35,6 +36,7 @@ test("patchLineMap keeps literal -- and ++ content and maps both sides", () => {
   expect(map.newVirtualToReal).toEqual([4, 5, 6, 7]);
   expect(map.newLines).toEqual(["context", "-- literal", "++ literal", "context2"]);
   expect(isRangeInSinglePatchHunk(map, "new", 5, 7)).toBe(true);
+  expect(patchPaths(patch)).toEqual([{ oldPath: "old.ts", newPath: "old.ts" }]);
 });
 
 test("unquoteGitPath decodes prefixes and octal UTF-8 bytes", () => {

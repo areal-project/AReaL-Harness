@@ -45,8 +45,12 @@ export function unquoteGitPath(raw: string): string {
 export function patchPaths(patch: string): { oldPath: string; newPath: string }[] {
   const result: { oldPath: string; newPath: string }[] = [];
   let oldPath = "",
-    newPath = "";
+    newPath = "",
+    inHunk = false;
   for (const raw of patch.split(/\r?\n/)) {
+    if (raw.startsWith("diff --git ")) { oldPath = ""; newPath = ""; inHunk = false; continue; }
+    if (HUNK.test(raw)) { inHunk = true; continue; }
+    if (inHunk) continue;
     if (raw.startsWith("--- ")) oldPath = unquoteGitPath(raw.slice(4).split("\t", 1)[0]);
     else if (raw.startsWith("+++ ")) {
       newPath = unquoteGitPath(raw.slice(4).split("\t", 1)[0]);
