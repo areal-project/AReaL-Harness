@@ -199,6 +199,30 @@ test("a double click hitting Stop then Continue only pauses", async () => {
   );
 });
 
+test("typing into Lexical after Stop clears the 500ms post-Stop click guard for Send", async () => {
+  const { host, action, render, input, stop, send } = mount();
+  render("A");
+  action.mockImplementationOnce(async () => {
+    render("A", "interrupted");
+    return {};
+  });
+  await userEvent.click(stop());
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="chat-continue-button"]')).toBeTruthy(),
+  );
+  // Lexical 在 beforeinput 阶段 preventDefault，不会派发原生 input 事件；输入新草稿仍须解除 post-Stop 防误点锁。
+  await userEvent.fill(input(), "new prompt after pause");
+  await vi.waitFor(() => expect(send()).toBeTruthy());
+  expect(send().disabled).toBe(false);
+  await userEvent.click(send());
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "send",
+      expect.objectContaining({ text: "new prompt after pause" }),
+    ),
+  );
+});
+
 test("a double click hitting Continue then Stop leaves the resumed turn running", async () => {
   const { host, action, render, stop } = mount();
   render("A", "interrupted");
