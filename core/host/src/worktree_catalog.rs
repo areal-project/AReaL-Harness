@@ -432,7 +432,8 @@ pub(super) async fn thread_project(
     let home = super::library_store::source_home(host, source)?;
     let isolation = Isolation::load(host, source)?;
     isolation.check(requested)?;
-    let rows = saved_projects(&home)?;
+    // CLI 逻辑项目可能仅在 Host 注册表中，新建工作树时目录只写入子项目。
+    let rows = source_projects(host, source, &home)?;
     let original = rows
         .iter()
         .find(|row| row["id"] == requested)

@@ -2323,16 +2323,40 @@ endpoint = "http://127.0.0.1:9"
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn deferred_real_cold_restart_accepts_one_original_turn() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send(false))).await
+    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send(ColdSend::Plain))).await
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn deferred_real_cold_restart_applies_atomic_config() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send(true))).await
+    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send(ColdSend::Config))).await
 }
 
-async fn real_cold_send(delta: bool) -> Result<()> {
+#[test]
+#[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
+fn deferred_real_cold_worktree_first_send() -> Result<()> {
+    // 调试构建中，工作树创建会在同一调用栈内启动子项目并探测服务，使用与主线程相同的栈空间。
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(
+                    tokio::task::LocalSet::new().run_until(real_cold_send(ColdSend::Worktree)),
+                )
+        })?
+        .join()
+        .unwrap()
+}
+
+enum ColdSend {
+    Plain,
+    Config,
+    Worktree,
+}
+
+async fn real_cold_send(case: ColdSend) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
     let mut host = schedules::tests::fixture(root.path());
     let _lease = hold_host_lease(&mut host);
@@ -2346,7 +2370,12 @@ async fn real_cold_send(delta: bool) -> Result<()> {
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
     let outcome = tokio::time::timeout(
         Duration::from_secs(60),
-        Box::pin(exercise_cold_send(&host, delta)),
+        Box::pin(async {
+            match case {
+                ColdSend::Worktree => Box::pin(exercise_cold_worktree(&host)).await,
+                _ => Box::pin(exercise_cold_send(&host, matches!(case, ColdSend::Config))).await,
+            }
+        }),
     )
     .await;
     let mut stop = quit(&host);
@@ -2447,5 +2476,126 @@ async fn exercise_cold_send(host: &Rc<Host>, delta: bool) -> Result<()> {
         ensure!(receipt["result"]["turnId"] == accepted["turnId"]);
         ensure!(receipt["result"]["configRevision"] == revision + 1);
     }
+    Ok(())
+}
+
+async fn exercise_cold_worktree(host: &Rc<Host>) -> Result<()> {
+    let workspace = host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    for args in [
+        vec!["init", "-q"],
+        vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+    ] {
+        ensure!(
+            std::process::Command::new("git")
+                .current_dir(&workspace)
+                .args(args)
+                .status()?
+                .success()
+        );
+    }
+    storage::private_dir(&host.home.join("host/projects"))?;
+    host.gateway.workbench.test_source("host");
+    let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
+    session.set_deferred_send(true);
+    let context = json!({"projectId":"project"});
+    let activated = session
+        .request(
+            &json!({"id":"activate","method":"project.activate","context":context,"params":{}}),
+        )
+        .await?;
+    ensure!(activated["state"] == "ready", "{activated}");
+    let creation = id();
+    let create = json!({
+        "id":"create", "method":"session.create", "commandId":creation,
+        "context":{"projectId":"project", "serviceGeneration":activated["serviceGeneration"],
+                   "gatewayGeneration":host.identity.generation, "grantRevision":0},
+        "params":{"requestId":creation, "worktree":{"mode":"worktree"}}
+    });
+    let created = session
+        .request(&create)
+        .await
+        .context("create worktree thread")?;
+    ensure!(created["admissionState"] == "accepted", "{created}");
+    let thread = created["threadId"].as_str().context("no thread")?;
+    let execution = created["receipt"]["result"]["executionProjectId"]
+        .as_str()
+        .context("no worktree")?;
+    ensure!(execution != "project");
+    let original = host
+        .ready_generation(execution)
+        .context("no worktree generation")?;
+    let mut stop = quit(host);
+    stop.project_id = Some(execution.into());
+    stop.suppress_scheduling = false;
+    stop.service_generation = Some(original.clone());
+    let stopped = host.stop_project(stop).await?;
+    ensure!(
+        stopped["state"] == "completed" && host.ready_generation(execution).is_none(),
+        "{stopped}"
+    );
+    let command = id();
+    let request = json!({
+        "id":"send", "method":"session.sendDeferred", "context":context, "commandId":command,
+        "params":{"executionProjectId":execution, "threadId":thread, "draftRevision":1, "text":"first in checkout"}
+    });
+    let mut updates = session.deferred_updates();
+    let stored = session
+        .request(&request)
+        .await
+        .context("store first worktree message")?;
+    ensure!(stored["preparationPhase"] == "stored", "{stored}");
+    let mut sequence = 0;
+    for phase in ["stored", "preparing", "dispatching", "accepted"] {
+        let update = updates.recv().await?;
+        ensure!(update.logical == "project" && session.can_observe_deferred(&update.logical));
+        let event = serde_json::to_value(&update.event)?;
+        let receipt = &event["receipt"];
+        ensure!(
+            event["event"] == "command.updated"
+                && receipt["commandId"] == command
+                && receipt["preparationPhase"] == phase,
+            "{event}"
+        );
+        ensure!(receipt["executionProjectId"] == execution && receipt["threadId"] == thread);
+        let next = receipt["receiptSequence"]
+            .as_u64()
+            .context("missing sequence")?;
+        ensure!(next > sequence);
+        sequence = next;
+    }
+    let accepted = session.request(&json!({"id":"receipt","method":"command.read","context":context,"params":{"commandId":command}})).await?;
+    ensure!(accepted["preparationPhase"] == "accepted" && accepted["receiptSequence"] == sequence);
+    ensure!(accepted["executionProjectId"] == execution && accepted["threadId"] == thread);
+    ensure!(session.request(&request).await? == accepted);
+    let next = host.slots.borrow()[execution]
+        .service
+        .clone()
+        .context("no successor")?;
+    ensure!(next.identity.generation != original);
+    let read = areal_local_service::rpc(
+        &next,
+        "thread/read",
+        json!({"threadId":thread,"includeTurns":true}),
+    )
+    .await?;
+    let turns = read["thread"]["turns"]
+        .as_array()
+        .context("missing turns")?;
+    ensure!(turns.len() == 1 && turns[0]["id"] == accepted["turnId"]);
     Ok(())
 }
