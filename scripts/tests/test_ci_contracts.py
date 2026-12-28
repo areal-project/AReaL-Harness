@@ -1007,6 +1007,13 @@ class CiContracts(unittest.TestCase):
                 f"native runtime fixture is absent from its image path: {expected}",
             )
 
+    def test_native_images_require_path_isolation_even_without_inherited_ci(self):
+        for name in ("Dockerfile", "Dockerfile.ci-fast"):
+            with self.subTest(name=name):
+                dockerfile = (ROOT / "tests/e2e/docker" / name).read_text()
+                stage = dockerfile.split(" AS runtime-tests\n", 1)[1].split("\nFROM ", 1)[0]
+                self.assertIn("ENV AREAL_REQUIRE_NATIVE=1", stage.splitlines())
+
     def test_container_installs_the_matching_reaper_beside_in_process_test_hosts(self):
         dockerfile = (ROOT / "tests/e2e/docker/Dockerfile").read_text()
         stage = dockerfile.split("FROM runtime-builder AS runtime-tests\n", 1)[1].split(

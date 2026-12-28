@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { redirectHostSocket } from "./support/host-transport-barrier.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
@@ -581,17 +582,10 @@ if (command === "doctor") {
       )
         skillsBegins++;
     });
-    await page.addInitScript(
-      ({ target, replacement }) => {
-        const NativeWebSocket = window.WebSocket;
-        window.WebSocket = class extends NativeWebSocket {
-          constructor(url, protocols) {
-            super(String(url) === target ? replacement : url, protocols);
-          }
-        };
-      },
-      { target: endpoint.websocketUrl, replacement: proxy.endpoint },
-    );
+    await page.addInitScript(redirectHostSocket, {
+      target: endpoint.websocketUrl,
+      replacement: proxy.endpoint,
+    });
     await page.reload();
     await page
       .getByTestId("chat-view")

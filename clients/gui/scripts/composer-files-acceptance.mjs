@@ -127,7 +127,7 @@ export async function runComposerFilesAcceptance({
           item.status === "completed" &&
           thread.desktop?.receipts?.some(
             (receipt) =>
-              receipt.method === "areal/turn/start" && receipt.result?.turn?.id === item.id,
+              receipt.method === "areal/turn/submit" && receipt.result?.turn?.id === item.id,
           ),
       );
       return turn;
@@ -969,6 +969,7 @@ export async function runComposerFilesAcceptance({
   checks.push(
     "real Git worktree file search uses the active thread root, distinguishes same-name files by parent path, sends the selected relative path, and rejects old-worktree responses after switching",
   );
+  await page.evaluate(() => globalThis.filesBarrier.restore());
   await page.evaluate(installHostTransportBarrier);
   await page.evaluate(() => {
     const fixture = (globalThis.composerUploadFixture = {

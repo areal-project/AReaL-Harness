@@ -162,6 +162,56 @@ test("manifest requirement audit rejects missing or unused electron requirements
   assert.equal(runResolveOnly().status, 0);
 });
 
+test("the setup command requires Electron through a dynamic support import", async (t) => {
+  const helper = "scripts/support/provider-setup.mjs";
+  const run = await fixture(t, [{ ...one, testFiles: [helper] }, two]);
+  await mkdir(join(run.root, "scripts/support"));
+  await writeFile(
+    join(run.root, helper),
+    'const { _electron: driver } = require("playwright-core");',
+  );
+  await writeFile(
+    join(run.root, "scripts/one.mjs"),
+    'await import("./support/provider-setup.mjs");',
+  );
+  const missing = run();
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /test:one.*provider-setup.*omits "electron"/);
+  await writeFile(join(run.root, "scripts/test-manifest.json"), JSON.stringify([one, two]));
+  assert.match(run().stderr, /test:one.*provider-setup.*omits "electron"/);
+});
+
+test("only --setup reaches the real provider setup Electron driver", async () => {
+  const { auditManifestRequirements } = await import("./support/manifest-requirements.mts");
+  const entries = JSON.parse(await readFile(new URL("./test-manifest.json", import.meta.url)));
+  const setup = entries.find((entry) => entry.script === "test:host-setup-coexistence");
+  const scheduled = entries.find((entry) => entry.script === "test:host-scheduled-hibernation");
+  assert.ok(setup.requires.includes("electron"));
+  const failures = await auditManifestRequirements(dirname(dirname(cli)), [
+    { ...setup, requires: setup.requires.filter((name) => name !== "electron") },
+    scheduled,
+  ]);
+  assert.deepEqual(
+    failures.map(({ script, type }) => [script, type]),
+    [[setup.script, "missing-electron"]],
+  );
+  assert.match(failures[0].evidence, /provider-setup/);
+});
+
+test("a file name in metadata or a string cannot stand in for a runnable test", async (t) => {
+  const run = await fixture(t, [{ ...one, testFiles: ["scripts/hooks.mjs"] }, two]);
+  await writeFile(join(run.root, "scripts/hooks.mjs"), "export {};");
+  await writeFile(
+    join(run.root, "scripts/one.mjs"),
+    'console.log("./hooks.mjs", new URL("./hooks.mjs", import.meta.url));',
+  );
+  const unreachable = run();
+  assert.notEqual(unreachable.status, 0);
+  assert.match(unreachable.stderr, /test:one.*unreachable.*hooks.mjs/);
+  await writeFile(join(run.root, "scripts/one.mjs"), 'import "./hooks.mjs";');
+  assert.equal(run().status, 0);
+});
+
 test("runner reports preserve failed attempts and separate Core from portable evidence", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "areal-runner-report-"));
   t.after(() => rm(root, { recursive: true, force: true }));

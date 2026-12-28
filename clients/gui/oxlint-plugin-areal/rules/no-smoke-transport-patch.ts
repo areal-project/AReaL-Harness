@@ -6,17 +6,32 @@ function property(node: ESTree.MemberExpression): string | undefined {
     return node.property.value;
 }
 
+function browserGlobal(node: ESTree.Node): boolean {
+  return node.type === "Identifier" && (node.name === "globalThis" || node.name === "window");
+}
+
+function socketConstructor(node: ESTree.Node): boolean {
+  return (
+    (node.type === "Identifier" && node.name === "WebSocket") ||
+    (node.type === "MemberExpression" &&
+      browserGlobal(node.object) &&
+      property(node) === "WebSocket")
+  );
+}
+
 function transportPrototype(node: ESTree.Node): boolean {
   return (
     node.type === "MemberExpression" &&
     property(node) === "prototype" &&
-    node.object.type === "Identifier" &&
-    (node.object.name === "ServiceConnection" || node.object.name === "WebSocket")
+    (socketConstructor(node.object) ||
+      (node.object.type === "Identifier" && node.object.name === "ServiceConnection"))
   );
 }
 
 function transportMember(node: ESTree.Node): boolean {
-  return node.type === "MemberExpression" && transportPrototype(node.object);
+  return (
+    socketConstructor(node) || (node.type === "MemberExpression" && transportPrototype(node.object))
+  );
 }
 
 export default defineRule({
@@ -31,6 +46,12 @@ export default defineRule({
         message: "Use the shared Host transport barrier instead of patching transport internals.",
       });
     return {
+      ClassDeclaration(node) {
+        if (node.superClass && socketConstructor(node.superClass)) report(node.superClass);
+      },
+      ClassExpression(node) {
+        if (node.superClass && socketConstructor(node.superClass)) report(node.superClass);
+      },
       AssignmentExpression(node) {
         if (transportMember(node.left)) report(node.left);
       },
@@ -43,9 +64,12 @@ export default defineRule({
         if (
           property(callee) === "defineProperty" &&
           callee.object.type === "Identifier" &&
-          callee.object.name === "Object" &&
+          (callee.object.name === "Object" || callee.object.name === "Reflect") &&
           node.arguments[0] &&
-          transportPrototype(node.arguments[0])
+          (transportPrototype(node.arguments[0]) ||
+            (browserGlobal(node.arguments[0]) &&
+              node.arguments[1]?.type === "Literal" &&
+              node.arguments[1].value === "WebSocket"))
         )
           report(node);
         if (

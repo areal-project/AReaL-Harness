@@ -16,8 +16,8 @@ const ELECTRON_LAUNCH_CALLS = new Set([
   "launchApp",
 ]);
 
-const SCRIPT_REF_RE = /(?:[\w.-]+\/)*scripts\/([\w./-]+\.(?:mjs|cjs|js))\b/g;
-const CHILD_SCRIPT_RE = /^[a-z0-9._/-]+\.(?:mjs|cjs)$/;
+const SCRIPT_REF_RE = /(?:^|\s)(?:\.\/)?scripts\/([\w./-]+\.(?:mjs|cjs|js|mts))(?=\s|$)/g;
+
 const ELECTRON_CMD_RE = /(?:^|\s)(?:exec\s+)?electron(?:\s|$)/;
 
 function isTestUnitFile(filePath) {
@@ -32,27 +32,107 @@ function resolveScriptRef(baseDir, scriptsRoot, raw) {
   return null;
 }
 
-async function inspectScriptGraph(entryFiles, scriptsRoot, root) {
+// 只把模块加载和子进程入口当作可达证据。构造路径、输出文件名都不会运行测试。
+function scriptReference(node, bindings) {
+  if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) return node.moduleSpecifier;
+  if (ts.isExportDeclaration(node) && !node.isTypeOnly) return node.moduleSpecifier;
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+    bindings.set(node.name.text, node.initializer);
+  }
+  if (!ts.isCallExpression(node)) return;
+  const callee = node.expression;
+  if (
+    callee.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(callee) && callee.text === "require")
+  )
+    return node.arguments[0];
+  if (!ts.isIdentifier(callee)) return;
+  let entry;
+  if (["fork", "runFeedbackJourney"].includes(callee.text)) {
+    entry = node.arguments[0];
+  } else if (["spawn", "spawnSync", "execFile", "execFileSync"].includes(callee.text)) {
+    const args = node.arguments[1];
+    if (!args || !ts.isArrayLiteralExpression(args)) return;
+    const index = args.elements.findIndex((arg) => arg.getText() === "process.execPath");
+    entry = args.elements[index + 1];
+  }
+  if (entry && ts.isIdentifier(entry)) entry = bindings.get(entry.text);
+  if (entry && ts.isCallExpression(entry) && entry.expression.getText() === "fileURLToPath")
+    entry = entry.arguments[0];
+  if (
+    entry &&
+    ts.isNewExpression(entry) &&
+    entry.expression.getText() === "URL" &&
+    entry.arguments?.[1]?.getText() === "import.meta.url"
+  )
+    return entry.arguments[0];
+  return entry;
+}
+
+// 同一入口可由多个命令使用，仅跟踪本次命令启用的可选启动分支。
+function optionalFlag(node) {
+  if (!ts.isIfStatement(node)) return;
+  const condition = node.expression;
+  const check =
+    ts.isBinaryExpression(condition) &&
+    condition.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    condition.right.getText().startsWith("process.env.")
+      ? condition.left
+      : condition;
+  if (
+    ts.isCallExpression(check) &&
+    check.expression.getText() === "process.argv.includes" &&
+    check.arguments[0] &&
+    ts.isStringLiteralLike(check.arguments[0])
+  )
+    return check.arguments[0].text;
+}
+
+function expandCommand(scripts, name, seen = new Set()) {
+  if (seen.has(name)) return "";
+  seen.add(name);
+  return (scripts[name] ?? "").replace(/\b(?:pnpm|vp|npm) run (test:[\w:-]+)/g, (_, child) =>
+    expandCommand(scripts, child, seen),
+  );
+}
+
+async function inspectScriptGraph(entryFiles, scriptsRoot, root, command, declared) {
   const visited = new Set();
+  const unitOnly = entryFiles.every(isTestUnitFile);
   const queue = [...entryFiles];
+  let hit = null;
 
   while (queue.length) {
     const filePath = queue.pop();
     if (visited.has(filePath) || !filePath.startsWith(`${scriptsRoot}${sep}`)) continue;
-    visited.add(filePath);
+
     const text = await readFile(filePath, "utf8").catch((error) => {
       if (error.code === "ENOENT" || error.code === "EISDIR") return null;
       throw error;
     });
     if (text === null) continue;
+    visited.add(filePath);
 
     const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
     const rel = relative(root, filePath);
     const isUnit = isTestUnitFile(filePath);
-    let hit = null;
+    const bindings = new Map();
 
+    // 单测导入可独立执行的 smoke 以验证纯函数，不调用它的主入口。
+    const inspectElectron =
+      !unitOnly || isUnit || declared.includes(rel) || rel.startsWith("scripts/support/");
     const visit = (node) => {
-      if (hit) return;
+      const flag = optionalFlag(node);
+      if (flag && !command.split(/\s+/).includes(flag)) {
+        if (node.elseStatement) visit(node.elseStatement);
+        return;
+      }
+      const ref = scriptReference(node, bindings);
+      if (ref && ts.isStringLiteralLike(ref) && /\.(?:mjs|cjs|mts|js)$/.test(ref.text)) {
+        const next = resolveScriptRef(dirname(filePath), scriptsRoot, ref.text);
+        if (next) queue.push(next);
+      }
+      if (!inspectElectron || hit) return ts.forEachChild(node, visit);
       // 1. 直接加载 "electron" 模块（不含仅读版本号的 "electron/package.json"）
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
         const mod = node.moduleSpecifier;
@@ -103,24 +183,12 @@ async function inspectScriptGraph(entryFiles, scriptsRoot, root) {
           return;
         }
       }
-      // 4. 追踪子进程显式拉起的同目录脚本（非单测文件，避免单测 import 辅助函数造成误报）
-      if (!isUnit && ts.isStringLiteralLike(node) && CHILD_SCRIPT_RE.test(node.text)) {
-        const next = resolveScriptRef(dirname(filePath), scriptsRoot, node.text);
-        if (
-          next &&
-          !isTestUnitFile(next) &&
-          !next.startsWith(`${resolve(scriptsRoot, "support")}${sep}`)
-        ) {
-          queue.push(next);
-        }
-      }
       ts.forEachChild(node, visit);
     };
 
     visit(source);
-    if (hit) return hit;
   }
-  return null;
+  return { visited, hit };
 }
 
 /**
@@ -134,16 +202,32 @@ export async function auditManifestRequirements(root, manifest) {
   const violations = [];
 
   for (const entry of manifest) {
-    const command = packageScripts[entry.script] ?? "";
+    const command = expandCommand(packageScripts, entry.script);
     const declaresElectron = entry.requires.includes("electron");
-    const entryFiles = [...command.matchAll(SCRIPT_REF_RE)]
+    const entryFiles = command
+      .split(/&&|[;|]/)
+      .filter((part) => /(?:^|\s)node\s/.test(part))
+      .flatMap((part) => {
+        const matches = [...part.matchAll(SCRIPT_REF_RE)];
+        return /\bnode\s+--test\b/.test(part) ? matches : matches.slice(0, 1);
+      })
       .map((match) => resolve(scriptsRoot, match[1]))
       .filter((filePath) => existsSync(filePath));
 
+    const { visited, hit } = await inspectScriptGraph(
+      entryFiles,
+      scriptsRoot,
+      root,
+      command,
+      entry.testFiles ?? [],
+    );
+    for (const file of entry.testFiles ?? []) {
+      if (!visited.has(resolve(root, file))) {
+        violations.push({ type: "unreachable", script: entry.script, evidence: file });
+      }
+    }
     const commandUsesElectron = ELECTRON_CMD_RE.test(command);
-    const graphHit = commandUsesElectron
-      ? `${entry.script}:command(electron)`
-      : await inspectScriptGraph(entryFiles, scriptsRoot, root);
+    const graphHit = commandUsesElectron ? `${entry.script}:command(electron)` : hit;
 
     if (graphHit && !declaresElectron) {
       violations.push({

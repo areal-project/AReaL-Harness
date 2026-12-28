@@ -1,7 +1,7 @@
 // 此函数由 Playwright 注入页面，必须保持独立于模块作用域。
-export function installHostTransportBarrier() {
+export function installHostTransportBarrier(Socket = globalThis.WebSocket) {
   globalThis.createHostTransportBarrier = (select) => {
-    const original = WebSocket.prototype.send;
+    const original = Socket.prototype.send;
     const sockets = new Map();
     const held = new Set();
     let restored = false;
@@ -48,14 +48,14 @@ export function installHostTransportBarrier() {
       socket.onmessage = state.handler;
       return state;
     };
-    WebSocket.prototype.send = function (data) {
+    Socket.prototype.send = function (data) {
       const frame = parse(data);
-      const entry = frame && select(frame);
+      const entry = frame && select(frame, this);
       if (!entry) return original.call(this, data);
       if (frame.id == null) throw new Error("Fault injection requires a request id");
       entry.requestId = frame.id;
       entry.disconnect = () => {
-        if (this.readyState !== WebSocket.OPEN) throw Error("Selected socket is not open");
+        if (this.readyState !== Socket.OPEN) throw Error("Selected socket is not open");
         this.close();
       };
       const state = wrap(this);
@@ -90,7 +90,7 @@ export function installHostTransportBarrier() {
       restore() {
         if (restored) return;
         restored = true;
-        WebSocket.prototype.send = original;
+        Socket.prototype.send = original;
         for (const [socket, state] of sockets) {
           if (socket.onmessage === state.handler) socket.onmessage = state.onmessage;
         }
@@ -105,5 +105,15 @@ export function installHostTransportBarrier() {
         if (errors.length) throw new AggregateError(errors, "Failed to release transport gates");
       },
     };
+  };
+}
+
+// 建连前按完整目标地址改道，保留协议协商和其余连接。
+export function redirectHostSocket({ target, replacement }) {
+  const NativeSocket = globalThis.WebSocket;
+  globalThis.WebSocket = class extends NativeSocket {
+    constructor(url, protocols) {
+      super(String(url) === target ? replacement : url, protocols);
+    }
   };
 }

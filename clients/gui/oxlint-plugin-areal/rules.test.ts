@@ -97,6 +97,12 @@ describe("no-smoke-transport-patch", () => {
     'Object.defineProperty(WebSocket.prototype, "send", { value: replacement });',
     'const { ServiceConnection } = process.mainModule.require("./core/service-client.cjs");',
     "delete ServiceConnection.prototype.request;",
+    "globalThis.WebSocket = FixtureWebSocket;",
+    'window["WebSocket"] = replacement;',
+    'Object.defineProperty(window, "WebSocket", { value: replacement });',
+    "class FixtureSocket extends WebSocket {}",
+    "const FixtureSocket = class extends globalThis.WebSocket {};",
+    "window.WebSocket.prototype.send = replacement;",
   ])("rejects transport patch: %s", (source) => {
     const result = lint("no-smoke-transport-patch", source, "fixture.mjs");
     expect(result.status).toBe(1);
@@ -105,6 +111,8 @@ describe("no-smoke-transport-patch", () => {
   test.each([
     "const original = WebSocket.prototype.send;",
     "new ServiceConnection();",
+    "new window.WebSocket(url);",
+    "class Request extends EventTarget {}",
     "fixture.send = replacement;",
     "globalThis.createHostTransportBarrier(match);",
   ])("allows normal use: %s", (source) => {

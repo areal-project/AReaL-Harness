@@ -1,6 +1,5 @@
 {
   "orphanScripts": [
-    "clients/gui/scripts/plugin-p2-hooks-smoke.mjs",
     "clients/gui/scripts/remote-artifact-native.test.mjs",
     "clients/gui/scripts/remote-native-observation-oracle.mjs",
     "clients/gui/scripts/remote-rust-noise.test.mjs",

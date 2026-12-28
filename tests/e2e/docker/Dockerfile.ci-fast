@@ -51,5 +51,6 @@ RUN if [ "$HOST_WORKSPACE" != "/src" ]; then \
     && test -x /src/target/debug/deps/areal-runtime-reaper \
     && test -r /src/tests/fixtures/mcp-server.py
 
+ENV AREAL_REQUIRE_NATIVE=1
 ENV AREAL_TEST_BIN_DIR=/src/target/debug
 CMD ["python3", "/src/target/debug/run-container-tests.py"]

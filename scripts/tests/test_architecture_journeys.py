@@ -39,7 +39,53 @@ class ArchitectureAndJourneys(unittest.TestCase):
         self.assertEqual(manifest["schemaVersion"], 1)
         tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
         journeys.validate_path_patterns(manifest, tracked)
+        journeys.validate_service_coverage(manifest, tracked)
         journeys.validate_recipes(manifest, ROOT, tracked)
+
+    def test_split_service_module_needs_a_reachable_journey(self):
+        manifest = journeys.load_manifest()
+        for path in ("core/host/src/new_owner.rs", "core/local-service/src/new_owner.rs"):
+            with self.subTest(path=path):
+                # 即使登记在无人引用的边界中也不能算覆盖。
+                registry = copy.deepcopy(manifest)
+                for boundary in registry["boundaries"]:
+                    boundary["paths"] = [
+                        p for p in boundary["paths"] if "local-service/src" not in p
+                    ]
+                registry["boundaries"].append({"id": "unused", "paths": [path]})
+                with self.assertRaisesRegex(ValueError, path):
+                    journeys.validate_service_coverage(registry, [path])
+
+    def test_single_backend_file_selects_platform_journeys(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        submit = {"test:web-journeys", "test:ux-journeys"}
+        recovery = {"test:connection-recovery"}
+        reopen = {"smoke:test:service-reopen"}
+        lifecycle = reopen | {"smoke:test:stop-reopen"}
+        for path, linux, darwin in (
+            ("core/host/src/service_run.rs", recovery, lifecycle),
+            ("core/host/src/lifecycle_v2/recovery.rs", recovery, lifecycle),
+            ("core/host/src/vault.rs", submit, set()),
+            ("core/local-service/src/client.rs", recovery, lifecycle),
+            ("core/engine/src/desktop/submissions.rs", submit | recovery, reopen),
+            ("core/engine/src/desktop/queue.rs", submit | recovery, reopen),
+            ("core/engine/src/store.rs", submit | recovery, reopen),
+            ("core/engine/src/turns.rs", submit | recovery, reopen),
+        ):
+            with self.subTest(path=path):
+                plan = scope.build_plan([path], {"baseRevision": "base"}, manifest)
+                required = {
+                    row["script"]
+                    for row in scope.linux_web_core_required_matrix(plan, manifest)["include"]
+                }
+                mac = {
+                    check
+                    for row in scope.smoke_shards(plan, manifest)["include"]
+                    for check in row["items"].split(",")
+                }
+                self.assertEqual(required & (submit | recovery), linux)
+                self.assertEqual(mac & lifecycle, darwin)
+                self.assertFalse({f"smoke:{script}" for script in required} & mac)
 
     def test_message_render_children_select_history_journeys_without_overmatching_siblings(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())

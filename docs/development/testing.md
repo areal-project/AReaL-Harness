@@ -71,6 +71,8 @@ macOS 原生 smoke 需要 Seatbelt，Linux 原生 smoke 需要 `/usr/bin/bwrap` 
 
 Linux 宿主常规检查使用 `make verify CARGO_TEST_ARGS='--exclude areal-runtime-exec-native'`。原生后端测试要求 `/usr/bin/bwrap` 和 user namespace；CI 的独立任务构建 Dockerfile 的 `runtime-tests` 目标，在带 Bubblewrap 的受控容器中实际运行包含 `outer-container-perf` 的全部后端测试，并启用 `areal-runtime/native-tests` 运行 daemon 的 `native_transport` 目标。该目标经私有 stdio 启动真实 daemon 和完整 Runtime bundle，使 Linux 在 daemon 旁找到 reaper；原生沙箱用例保留普通命令/Hook 并发进展和外部 writer 排他断言，四个 portable transport 用例仍属于默认测试。`make verify-native` 先构建 bundle，再在 macOS 显式运行同一原生目标。该 feature 仅选择测试目标，不改变生产行为；不能只排除 portable 宿主的原生测试就视为完成验收。
 
+Linux 路径隔离测试在设置 `CI` 或 `AREAL_REQUIRE_NATIVE` 时遇到 `Unsupported` 会失败。两种原生测试镜像均设置 `AREAL_REQUIRE_NATIVE=1`。本地缺少沙箱能力时可用 `--nocapture` 查看跳过原因。
+
 Cargo 1.100 将测试宿主放在 `target/<profile>/build/<package>/<hash>/out/`。嵌入 Runtime 的测试宿主从同一 profile 根目录加载 macOS 的 `shells/` 或 Linux 的 `areal-runtime-reaper`。平铺到 `deps/` 的 Linux 预编译测试仍从可执行文件旁加载 reaper。`runtime-tests` 镜像保留这份副本，离线 CI 合同验证其位置、字节和可执行权限。原生行为由 Linux 容器验收。
 
 原生 Side 验收还在运行时通过 `CARGO_MANIFEST_DIR` 启动 MCP fixture。镜像必须复制该文件到对应源码路径；离线合同从测试源码提取路径并核对镜像的 COPY 映射，Docker 构建再检查文件可读性。编译通过不能证明运行时 fixture 已随镜像交付。
@@ -87,9 +89,10 @@ Cargo 1.100 将测试宿主放在 `target/<profile>/build/<package>/<hash>/out/`
 make check-changed CI_BASE=<actual-comparison-ref> ARGS=--plan
 make check-changed CI_BASE=<actual-comparison-ref>
 python3 -m unittest scripts.tests.test_check_changed
-cargo test --locked -p areal-engine --test http_model --test provider_replay --test model_timeouts
+cargo test --locked -p areal-engine --test integration -- http_model:: model_timeouts::
+cargo test --locked -p areal-engine --test provider_replay
 cargo test --locked -p areal-engine --lib first_event_deadline_is_fixed_and_activity_starts_a_new_idle_window
-cargo test --locked -p areal-engine --test model_input_budget
+cargo test --locked -p areal-engine --test integration -- model_input_budget::
 pnpm --dir clients/gui test:host-client
 pnpm --dir clients/gui test:navigation-cache
 pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
@@ -432,7 +435,8 @@ python3 scripts/native-rust-smoke.py --bin-dir target/debug
 macOS 的 creation admission 强杀夹具与本机服务采用相同的受信 Python 父进程入口，检查工作进程实际收到 SIGKILL，并保留强杀点、持久化 binding、恢复与禁止重放断言；其他 Unix 平台保持直接启动。
 
 ```sh
-cargo test --locked -p areal-engine --test truncated_usage --test tool_call_stream --test http_model --test context --test tools --test async_agents --test recovery
+cargo test --locked -p areal-engine --test integration -- truncated_usage:: http_model:: context:: tools:: async_agents:: recovery::
+cargo test --locked -p areal-engine --test integration_heavy -- tool_call_stream::
 python3 -m unittest discover -s scripts/tests
 python3 scripts/native-tools-smoke.py --bin-dir target/debug --sandbox-profile outer-container-perf
 ```

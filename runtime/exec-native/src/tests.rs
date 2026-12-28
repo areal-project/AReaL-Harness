@@ -490,6 +490,37 @@ async fn termination_racing_natural_exit_still_confirms_completion() {
     backend.shutdown().await.unwrap();
 }
 
+fn native_path_backend(result: Result<NativeBackend>, required: bool) -> Option<NativeBackend> {
+    match result {
+        Ok(backend) => Some(backend),
+        Err(error) if error.code == ErrorCode::Unsupported && !required => {
+            eprintln!("skipping Linux native profile test: {error}");
+            None
+        }
+        Err(error) => panic!("cannot initialize Linux native profile: {error}"),
+    }
+}
+
+#[test]
+#[should_panic(expected = "cannot initialize Linux native profile")]
+fn unsupported_native_path_profile_fails_in_ci() {
+    native_path_backend(
+        Err(Error::new(ErrorCode::Unsupported, "sandbox unavailable")),
+        true,
+    );
+}
+
+#[test]
+fn unsupported_native_path_profile_can_skip_locally() {
+    assert!(
+        native_path_backend(
+            Err(Error::new(ErrorCode::Unsupported, "sandbox unavailable")),
+            false
+        )
+        .is_none()
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_profile_enforces_path_roots_without_outer_container() {
@@ -502,13 +533,12 @@ async fn native_profile_enforces_path_roots_without_outer_container() {
     std::fs::write(allowed.join("visible"), "visible").unwrap();
     std::fs::write(outside.join("secret"), "secret").unwrap();
 
-    let backend = match NativeBackend::launch_with_profile(SandboxProfile::Native).await {
-        Ok(backend) => backend,
-        Err(error) if error.code == areal_runtime_protocol::ErrorCode::Unsupported => {
-            eprintln!("skipping Linux native profile test: {error}");
-            return;
-        }
-        Err(error) => panic!("cannot initialize Linux native profile: {error}"),
+    let Some(backend) = native_path_backend(
+        NativeBackend::launch_with_profile(SandboxProfile::Native).await,
+        // 两种原生测试镜像都显式要求沙箱能力，容器不会自动继承 CI。
+        std::env::var_os("CI").is_some() || std::env::var_os("AREAL_REQUIRE_NATIVE").is_some(),
+    ) else {
+        return;
     };
     let mut exec = execution(
         &allowed,

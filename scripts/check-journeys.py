@@ -180,6 +180,44 @@ def validate_path_patterns(manifest, tracked_paths):
         raise ValueError(f"journey manifest has unmatched path patterns: {', '.join(unmatched)}")
 
 
+# 未进入现有业务旅程的独立功能只按文件豁免，拆分后必须重新判断归属。
+NON_JOURNEY_HOST_FILES = {
+    "analytics.rs",
+    "bots.rs",
+    "bots/client.rs",
+    "bots/store.rs",
+    "bots/stream.rs",
+    "builtin_skills.rs",
+    "cloud.rs",
+    "cloud_sessions.rs",
+    "diagnostics.rs",
+    "fault_events.rs",
+    "feedback.rs",
+    "feedback_context.rs",
+    "frontend_notices.rs",
+    "plugins.rs",
+    "trajectory.rs",
+}
+
+
+def validate_service_coverage(manifest, tracked_paths):
+    """反向核对受控服务源码，孤立边界不能代替实际旅程。"""
+    missing = []
+    for path in tracked_paths:
+        if not path.startswith(("core/host/src/", "core/local-service/src/")) or not path.endswith(
+            ".rs"
+        ):
+            continue
+        if path.endswith(("/tests.rs", "_tests.rs")) or "/tests/" in path:
+            continue
+        if path.removeprefix("core/host/src/") in NON_JOURNEY_HOST_FILES:
+            continue
+        if not affected([path], manifest):
+            missing.append(path)
+    if missing:
+        raise ValueError(f"service modules without a journey: {', '.join(sorted(missing))}")
+
+
 def validate_checks(manifest, items, journey_ids=None):
     planned = {item["id"] for item in items}
     for journey in manifest["journeys"]:
@@ -200,6 +238,7 @@ def main(argv=None):
     manifest = load_manifest()
     tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
     validate_path_patterns(manifest, tracked)
+    validate_service_coverage(manifest, tracked)
     validate_recipes(manifest, ROOT, tracked)
     # 使用真实计划检查 ID，避免登记了测试却没有任何执行入口。
     spec = importlib.util.spec_from_file_location("journey_scope", ROOT / "scripts/ci-scope.py")
