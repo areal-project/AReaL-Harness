@@ -7,6 +7,7 @@ export function remoteCapabilities(writes?: boolean) {
     ? [
         "gui-read-v1",
         "gui-write-v1",
+        "deferredSendV1",
         "sessionOpenAutoV1",
         "activationErrorV1",
         "conversationTextAppendV1",
@@ -91,6 +92,8 @@ export function remoteReadConnection(
       hostGeneration: ready.hostGeneration,
       connectionId: ready.connectionId,
       gatewayGeneration,
+      deferredSendV1:
+        writable && canSubmit && ready.negotiatedCapabilities.includes("deferredSendV1"),
       sessionOpenAuto: ready.negotiatedCapabilities.includes("sessionOpenAutoV1"),
       ...(writable
         ? {

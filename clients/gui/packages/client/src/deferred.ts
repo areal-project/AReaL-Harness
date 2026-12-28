@@ -1,0 +1,88 @@
+import { record } from "./bootstrap.js";
+import type { ReadTransport } from "./index.js";
+import type {
+  RemoteCommandCancelParams as Target,
+  RemoteCommandCancelResult,
+  RemoteDeferredReceipt,
+  RemoteSessionSendDeferredParams,
+} from "./protocol.js";
+
+const counter = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const binding = (value: unknown) =>
+  typeof value === "string" && value.length > 0 && new TextEncoder().encode(value).length <= 128;
+function receipt(value: unknown, id: string, target: Target): RemoteDeferredReceipt {
+  if (
+    !record(value) ||
+    value.commandId !== id ||
+    value.threadId !== target.threadId ||
+    value.executionProjectId !== target.executionProjectId ||
+    !counter(value.receiptSequence) ||
+    !counter(value.storedAtMs) ||
+    ("cancelRequested" in value && typeof value.cancelRequested !== "boolean")
+  )
+    throw new Error("Invalid deferred identity");
+  const phase = value.preparationPhase;
+  const fields = [
+    "commandId",
+    "threadId",
+    "executionProjectId",
+    "receiptSequence",
+    "storedAtMs",
+    "preparationPhase",
+    "cancelRequested",
+  ];
+  if (phase === "accepted" && binding(value.turnId)) fields.push("turnId");
+  else if (phase === "accepted" && binding(value.queueItemId)) fields.push("queueItemId");
+  else if (
+    phase === "rejected" &&
+    record(value.error) &&
+    typeof value.error.code === "string" &&
+    typeof value.error.message === "string"
+  )
+    fields.push("error");
+  else if (
+    typeof phase !== "string" ||
+    !["stored", "preparing", "dispatching", "unknown", "cancelled"].includes(phase)
+  )
+    throw new Error("Invalid deferred phase");
+  if (Object.keys(value).some((key) => !fields.includes(key)))
+    throw new Error("Invalid deferred fields");
+  return value as RemoteDeferredReceipt;
+}
+
+export type DeferredCommands = ReturnType<typeof deferredCommands>;
+export function deferredCommands(
+  hostId: string,
+  write: NonNullable<ReadTransport["write"]>,
+  subscribe: (listener: (value: unknown) => void) => () => void,
+) {
+  return {
+    hostId,
+    async send(projectId: string, id: string, params: RemoteSessionSendDeferredParams) {
+      return receipt(await write("session.sendDeferred", params, { projectId }, id), id, params);
+    },
+    async read(projectId: string, id: string, target: Target) {
+      return receipt(await write("command.read", { commandId: id }, { projectId }), id, target);
+    },
+    async cancel(projectId: string, id: string, target: Target) {
+      const value = await write("command.cancel", target, { projectId }, id);
+      if (
+        !record(value) ||
+        value.commandId !== id ||
+        !counter(value.receiptSequence) ||
+        Object.keys(value).length !== 3 ||
+        typeof value.outcome !== "string" ||
+        !["cancelled", "cancelRequested", "accepted", "rejected", "unknown"].includes(value.outcome)
+      )
+        throw new Error("Invalid cancellation receipt");
+      return value as RemoteCommandCancelResult;
+    },
+    watch(id: string, target: Target, listener: (result: RemoteDeferredReceipt) => void) {
+      return subscribe((value) => {
+        if (!record(value) || value.commandId !== id) return;
+        listener(receipt(value, id, target));
+      });
+    },
+  };
+}

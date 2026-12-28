@@ -7,6 +7,8 @@ import type {
   ConversationHistoryParams,
   ConversationMediaParams,
 } from "./protocol.js";
+import { deferredCommands } from "./deferred.js";
+export type { DeferredCommands } from "./deferred.js";
 import { record } from "./bootstrap.js";
 import { connectWebSocket } from "./websocket.js";
 import { WatchedSessionSet } from "./watched-sessions.js";
@@ -69,6 +71,7 @@ export type ReadConnectionIdentity = {
   hostGeneration: string;
   connectionId: string;
   gatewayGeneration: string;
+  deferredSendV1?: boolean;
   persistedHistory?: boolean;
   persistedWatch?: boolean;
   sessionOpenAuto?: boolean;
@@ -1629,7 +1632,51 @@ export class HostClient {
     } while (offset < totalBytes);
     return { mime: mime!, bytes: joinChunks(parts, totalBytes!) };
   }
+  #deferredListeners = new Set<(value: unknown) => void>();
+  deferredCommands() {
+    const state = this.#state;
+    if (
+      state.connection !== "ready" ||
+      !state.identity.deferredSendV1 ||
+      !["session.sendDeferred", "command.read", "command.cancel"].every((method) =>
+        this.writable(method),
+      )
+    )
+      return;
+    const { hostId, connectionId } = state.identity;
+    return deferredCommands(
+      hostId,
+      (method, params, context, commandId) => {
+        const current = this.#state;
+        if (
+          current.connection !== "ready" ||
+          current.identity.hostId !== hostId ||
+          !current.identity.deferredSendV1 ||
+          !this.writable(method) ||
+          !this.#transport?.write ||
+          (method === "session.sendDeferred" && current.identity.connectionId !== connectionId)
+        )
+          throw Object.assign(commandNotSent("Host writes unavailable"), {
+            submissionUnknown: false,
+          });
+        return this.#transport.write(method, params, context, commandId);
+      },
+      (listener) => {
+        this.#deferredListeners.add(listener);
+        return () => this.#deferredListeners.delete(listener);
+      },
+    );
+  }
   #onEvent(event: unknown) {
+    if (
+      record(event) &&
+      event.event === "command.updated" &&
+      this.#state.connection === "ready" &&
+      this.#state.identity.deferredSendV1
+    ) {
+      for (const listener of this.#deferredListeners) listener(event.receipt);
+      return;
+    }
     if (record(event) && event.event === "schedules.changed") {
       for (const listener of this.#scheduleListeners) listener(event);
       return;

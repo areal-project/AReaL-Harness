@@ -308,6 +308,7 @@ export async function connectWebSocket(
             ? [
                 "gui-read-v1",
                 "gui-write-v1",
+                "deferredSendV1",
                 ...browserOffers,
                 ...(browser
                   ? ["browserFramesV1", ...(options.browserChannel ? ["browserInteractiveV1"] : [])]
@@ -398,6 +399,7 @@ export async function connectWebSocket(
             hostGeneration: generation,
             connectionId: value.connectionId,
             gatewayGeneration: generation,
+            deferredSendV1: writable && value.negotiatedCapabilities.includes("deferredSendV1"),
             persistedHistory: value.negotiatedCapabilities.includes("persistedHistoryV1"),
             persistedWatch: value.negotiatedCapabilities.includes("sessionWatchPersistedV1"),
             sessionOpenAuto: value.negotiatedCapabilities.includes("sessionOpenAutoV1"),
