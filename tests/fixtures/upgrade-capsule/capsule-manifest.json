@@ -1,0 +1,14 @@
+{
+  "sourceRelease": "v0.1.40",
+  "sourceCommit": "299e443a0d5f62b9eda0ab9e9c87e4969b5159c5",
+  "stateVersion": 17,
+  "rollingPolicy": "1-generation",
+  "sha256": {
+    "config.toml": "aba9b5cf271604656affa403a6f1d05242aa69f009b9a8fdf77ba824840b44fe",
+    "cutover-plan-v2.json": "dac747563123f9087f95545266dfc928570faffd979cc6c7dab3696464639cf1",
+    "cutover-v2.json": "f0da6d958d8cd4aeb12954093d578d730160944b6f8f126670156d21bda00edb",
+    "schedules.sql": "b5bd53abecaf9ac59200ed389b3d25a94b078b17eb2101809e66afd2544fa07e",
+    "session.json": "3e157d8cfc30bb91f3103ef5838295902ab610035565a99a0228a50ccefcf453",
+    "workbench-identities-v2.json": "6c8a6856df66ecbbe041ff9fe7077ea07a489924012aaeffdd5acc195a70c41c"
+  }
+}
