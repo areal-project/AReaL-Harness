@@ -686,6 +686,8 @@ const zhCN = {
   "Partial list": "部分列表",
   "Resume": "继续",
   "Pause": "暂停",
+  "Phone pairing QR code": "手机配对二维码",
+  "QR unavailable. Copy the pairing link instead.": "无法显示二维码，请复制配对链接。",
   "Rename": "重命名",
   "Enter a title of 1–200 characters.": "请输入 1–200 个字符的标题。",
   "Save": "保存",

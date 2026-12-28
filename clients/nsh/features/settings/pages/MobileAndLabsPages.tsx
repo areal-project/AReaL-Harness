@@ -1,3 +1,4 @@
+import { PairingQR } from "./PairingQR";
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { Badge, Button, Input } from "nsh-longbridge";
@@ -234,12 +235,13 @@ export function MobilePage(props: {
           detail={
             transientInvite() ? (
               <View
-                testID="settings.mobile.pair.invite"
+                testID="settings.mobile.pair.invite" selectable
                 style={{
                   paddingTop: tokens.spacing.xs,
                   gap: tokens.spacing.xs,
                 }}
               >
+                <PairingQR payload={transientInvite()!} />
                 <Badge testID="settings.mobile.pair.countdown" variant="info">
                   {props.ctx.copy().mobile.expiresIn(remainingSeconds())}
                 </Badge>
