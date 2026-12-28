@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MouseEventHandler, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type MouseEventHandler, type RefObject } from "react";
 
 /** 停止按钮点击落地后的防误点保护窗（ms），避免连点 Stop 误触刚切出的 Send/Continue/Resume。 */
 export const STOP_LANDED_CLICK_GUARD_MS = 500;
@@ -57,9 +57,9 @@ export function useSendClickGuard(
     }
     wasStopRef.current = hasStop;
   }, [toolbarRef, watch]);
-  const reset = () => {
+  const reset = useCallback(() => {
     last.current = null;
-  };
+  }, []);
   const onClickCapture: MouseEventHandler<HTMLDivElement> = (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     const previous = last.current;

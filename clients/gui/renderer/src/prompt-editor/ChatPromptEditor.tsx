@@ -318,6 +318,20 @@ export function ChatPromptEditor({
     };
   }, [inputScope, initialValue, resolvedInputApiRef, syncInitialValueOnMount]);
 
+  const { reset: resetSendClickGuard } = sendClickGuard;
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) return;
+    // Lexical 在 beforeinput 阶段 preventDefault 并自行更新 DOM，不会触发原生 input 事件。
+    // 捕获原生 beforeinput 才能在用户输入、IME 提交或自动化 fill 后立即标记已编辑并解除 post-Stop 防误点锁。
+    const handleBeforeInput = () => {
+      userEditedSinceMount.current = true;
+      resetSendClickGuard();
+    };
+    form.addEventListener("beforeinput", handleBeforeInput, true);
+    return () => form.removeEventListener("beforeinput", handleBeforeInput, true);
+  }, [resetSendClickGuard]);
+
   const handleTextChange = useCallback(
     (value: string) => {
       latestTextRef.current = value;
@@ -524,6 +538,8 @@ export function ChatPromptEditor({
 
   const handlePaste = useCallback(
     (event: ChatComposerPasteEvent) => {
+      userEditedSinceMount.current = true;
+      resetSendClickGuard();
       if (
         enableExternalFileDrop &&
         event.clipboardData &&
@@ -537,7 +553,7 @@ export function ChatPromptEditor({
       }
       onPaste?.(event);
     },
-    [enableExternalFileDrop, handleTransferredFiles, onPaste],
+    [enableExternalFileDrop, handleTransferredFiles, onPaste, resetSendClickGuard],
   );
 
   const handleDrop: DragEventHandler<HTMLDivElement> = useCallback(
@@ -549,6 +565,8 @@ export function ChatPromptEditor({
         event.preventDefault();
         event.stopPropagation();
         if (disabled || !enableWorkspaceFileDrop) return;
+        userEditedSinceMount.current = true;
+        resetSendClickGuard();
         const payload = readWorkspaceFileDragPayload(event.dataTransfer);
         if (!payload)
           setDropError(intl.formatMessage({ id: "chat.composer.workspaceReferenceInvalid" }));
@@ -558,6 +576,8 @@ export function ChatPromptEditor({
       if (enableExternalFileDrop && Array.from(event.dataTransfer.types).includes("Files")) {
         event.preventDefault();
         event.stopPropagation();
+        userEditedSinceMount.current = true;
+        resetSendClickGuard();
         handleTransferredFiles(event.dataTransfer, (files) => onFileDrop?.(files));
         return;
       }
@@ -572,6 +592,7 @@ export function ChatPromptEditor({
       onFileDrop,
       onDrop,
       intl,
+      resetSendClickGuard,
     ],
   );
 

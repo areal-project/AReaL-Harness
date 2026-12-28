@@ -348,7 +348,7 @@ async function send(text) {
   const before = threadId ? (await turns()).length : 0;
   const beforeRequests = requests.length;
   await input().fill(text);
-  await page.getByTestId("chat-send-button").click();
+  await clickSendButton();
   if (!threadId) {
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="areal-workbench"]')?.dataset.threadId,
@@ -363,6 +363,43 @@ async function send(text) {
     `send ${text}`,
   );
 }
+// 对齐 useSendClickGuard.ts 的双向防误点保护窗：
+// - Send/Continue -> Stop：detail=1 时 250ms（isRepeatedSendClick）
+// - Stop -> Continue/Send：Stop 落地切出后 500ms（STOP_LANDED_CLICK_GUARD_MS）
+const SEND_TO_STOP_CLICK_GUARD_MS = 250;
+const POST_STOP_CLICK_GUARD_MS = 500;
+let lastSendClickAt = null;
+async function waitInPageUntil(deadline) {
+  await page.evaluate(
+    async ({ deadline }) => {
+      while (performance.now() < deadline) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.ceil(deadline - performance.now())),
+        );
+      }
+    },
+    { deadline },
+  );
+}
+async function clickSendButton() {
+  await page.getByTestId("chat-send-button").click();
+  lastSendClickAt = await page.evaluate(() => performance.now());
+}
+async function observeContinueLanded() {
+  await page.getByTestId("chat-continue-button").waitFor();
+  // 等两帧确保 useSendClickGuard 的 useEffect 已用页面 performance.now() 记录 landedAt。
+  return evaluateFrames(page, async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return performance.now();
+  });
+}
+async function clickContinueAfterPostStopGuard(landedAt) {
+  const observedAt = landedAt ?? (await observeContinueLanded());
+  await waitInPageUntil(observedAt + POST_STOP_CLICK_GUARD_MS + 50);
+  await page.getByTestId("chat-continue-button").click();
+  lastSendClickAt = await page.evaluate(() => performance.now());
+}
 async function pause() {
   const turn = (await turns()).at(-1);
   const turnId = turn.id;
@@ -375,6 +412,9 @@ async function pause() {
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
   });
+  if (lastSendClickAt !== null) {
+    await waitInPageUntil(lastSendClickAt + SEND_TO_STOP_CLICK_GUARD_MS + 50);
+  }
   await startReadingFrameProbe(page, { anchor: { turnId, itemId: inputs[0].id } });
   await page.getByRole("button", { name: "暂停执行", exact: true }).click();
   await until((s) => s?.turns?.at(-1)?.status === "interrupted", "pause settled");
@@ -382,8 +422,10 @@ async function pause() {
   await page.getByTestId("chat-continue-button").waitFor();
   await page.locator(section + '[data-turn-status="interrupted"]').waitFor();
   await checkPauseFrames(page, "Web pause");
+  return page.evaluate(() => performance.now());
 }
 async function closeGeneration(label) {
+  lastSendClickAt = null;
   const host = await readFixtureHost(env);
   const evidence = join(scratch, label);
   await mkdir(evidence);
@@ -588,7 +630,7 @@ try {
   await page.keyboard.press("Escape");
   await checkpoint("pause a running Runtime command");
   await input().fill(`RUNTIME_PAUSE_${marker}`);
-  await page.getByTestId("chat-send-button").click();
+  await clickSendButton();
   await page.waitForFunction(
     () => !!document.querySelector('[data-testid="areal-workbench"]')?.dataset.threadId,
   );
@@ -601,8 +643,12 @@ try {
       throw error;
     }
   }, "Runtime command actually started");
+  if (lastSendClickAt !== null) {
+    await waitInPageUntil(lastSendClickAt + SEND_TO_STOP_CLICK_GUARD_MS + 50);
+  }
   await page.getByRole("button", { name: "暂停执行", exact: true }).click();
   await until((s) => s?.turns?.at(-1)?.status !== "inProgress", "Runtime pause settled");
+  const runtimeContinueLandedAt = await observeContinueLanded();
   const runtimePaused = await readTurnToolDetails({
     command: (name, params) => callWorkbenchCommand(page, name, params),
     readThread,
@@ -641,7 +687,7 @@ try {
     "cancelled command never reaches its final write",
   );
   const beforeContinue = requests.length;
-  await page.getByTestId("chat-continue-button").click();
+  await clickContinueAfterPostStopGuard(runtimeContinueLandedAt);
   await until(
     (s) => s?.turns?.at(-1)?.status === "completed",
     "Runtime pause continuation completed",
@@ -729,7 +775,7 @@ try {
   await pause();
   await input().fill(`PLAIN_${marker}`);
   assert.equal(await page.getByTestId("chat-continue-button").count(), 0);
-  await page.getByTestId("chat-send-button").click();
+  await clickSendButton();
   await until((s) => s?.turns?.at(-1)?.status === "completed", "plain message complete");
   const plain = requests
     .at(-1)
@@ -1260,8 +1306,8 @@ try {
         .items.some((i) => i.type === "userMessage" && i.content.some((c) => c.text === steerText)),
     "steer accepted",
   );
-  await pause();
-  await page.getByTestId("chat-continue-button").click();
+  const steerPausedAt = await pause();
+  await clickContinueAfterPostStopGuard(steerPausedAt);
   await until(
     (s) =>
       s.turns.at(-1).status === "completed" && s.turns.at(-1).continuedFromTurnId === steerBase.id,
@@ -1344,7 +1390,7 @@ try {
   assert.ok((await rpc("areal/turn/submit", activeEdit)).error, "active turn cannot be edited");
   for (const text of [`QUEUE_FIRST_${marker}`, `QUEUE_SECOND_${marker}`]) {
     await input().fill(text);
-    await page.getByTestId("chat-send-button").click();
+    await clickSendButton();
     await waitFor(
       async () =>
         (await rpc("areal/queue/list", { threadId }, false)).result?.items?.some(
@@ -1411,7 +1457,16 @@ try {
   await send(`HOLD_${marker} recovery`);
   const interruptedId = (await turns()).at(-1).id;
   const coreData = await closeGeneration("interrupted-generation");
-  assert.ok(coreData?.startsWith(`${env.AREAL_CORE_HOME}/`), "the original Core data is isolated");
+  assert.equal(
+    coreData,
+    join(
+      env.AREAL_HARNESS_SERVICE_HOME,
+      "projects",
+      createHash("sha256").update(projectId).digest("hex"),
+      "state",
+    ),
+    "the original Core data is isolated",
+  );
   const recordPath = join(coreData, `${threadId}.json`);
   const record = JSON.parse(await readFile(recordPath, "utf8"));
   const recovery = record.thread.turns.find((t) => t.id === interruptedId);
