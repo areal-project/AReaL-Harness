@@ -141,6 +141,22 @@ impl Journal {
         self.run(move |store| store.native_snapshot(&project_id))
             .await
     }
+    // command.read 在延迟和普通命令之间回退时也不能创建空的项目或建会日志。
+    pub(crate) async fn existing_snapshot(&self, project: &str) -> Result<Option<Value>> {
+        let project = project.to_owned();
+        self.run(move |store| {
+            let path = store.record_path(&project)?;
+            store.assert_not_corrupt(&path)?;
+            match std::fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.into()),
+                Ok(_) => Ok(Some(store.with_record(&project, |record| {
+                    serde_json::to_value(&record.snapshot)
+                })??)),
+            }
+        })
+        .await
+    }
     pub(crate) async fn native_receipt(
         &self,
         project: &str,

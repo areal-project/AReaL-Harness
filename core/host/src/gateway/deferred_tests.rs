@@ -26,7 +26,7 @@ fn cancel(req: &Value) -> Value {
     req
 }
 fn ready() -> Value {
-    json!({"executionReady":true,"acceptingWork":true,"runtime":{"runtimeEpoch":"runtime"}})
+    json!({"executionReady":true,"acceptingWork":true,"runtime":{"runtimeEpoch":"runtime","admissionOpen":true}})
 }
 fn caps() -> Value {
     json!({"features":{"ordinaryTurnSubmit":true,"atomicObserveOwnership":true,"threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},"methods":["areal/turn/submit","areal/request/read"]})
@@ -385,4 +385,139 @@ async fn deferred_waits_for_if_idle_and_retries_unready_generation() {
             assert!(f.calls.try_recv().is_err());
         })
         .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_worktree_owner_changes_during_boot() {
+    tokio::task::LocalSet::new()
+        .run_until(worktree_binding())
+        .await;
+}
+async fn worktree_binding() {
+    let mut f = Fixture::new().await;
+    let tree = f.host.home.join("checkout");
+    storage::private_dir(&tree).unwrap();
+    let child = crate::ProjectRegistration {
+        project_id: "checkout".into(),
+        workspace: tree.clone(),
+        data_dir: f.host.home.join("child-data"),
+        source: crate::ProjectSource::Cli,
+        default_binding: false,
+    };
+    f.host
+        .slots
+        .borrow_mut()
+        .insert("checkout".into(), crate::server::Slot::imported(child));
+    let home = crate::server::library_store::source_home(&f.host, &f.source).unwrap();
+    let root = f.host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let projects = home.join("projects.json");
+    let mut catalog = json!([{"id":"project","root":root},{"id":"checkout","root":tree,"logicalProjectId":"project","worktreeRequestId":"worktree"}]);
+    storage::write(&projects, &catalog).unwrap();
+    crate::server::session_commands::record_thread_owner(&home, "checkout", "thread");
+    let mut session = enabled(&f, "a");
+    let mut req = send(&f, "in checkout");
+    assert!(session.request(&req).await.is_err());
+    req["params"]["executionProjectId"] = json!("checkout");
+    let cold = f
+        .host
+        .install_live_ensure("checkout", &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert_eq!(
+        session.request(&req).await.unwrap()["preparationPhase"],
+        "stored"
+    );
+    assert_eq!(
+        phase(&f, &req, "preparing").await["executionProjectId"],
+        "checkout"
+    );
+    catalog[1]["logicalProjectId"] = json!("unrelated");
+    storage::write(&projects, &catalog).unwrap();
+    let mut service = f.host.slots.borrow()["project"].service.clone().unwrap();
+    service.identity.workspace = tree;
+    service.identity.data_dir = f.host.home.join("child-data");
+    service.identity.generation = "checkout-generation".into();
+    {
+        let mut slots = f.host.slots.borrow_mut();
+        let slot = slots.get_mut("checkout").unwrap();
+        slot.state = "ready".into();
+        slot.service = Some(service.clone());
+    }
+    let close = f
+        .host
+        .schedules
+        .connections
+        .connect_test_core(f.host.clone(), "checkout", service)
+        .await
+        .unwrap();
+    drop(cold);
+    let rejected = phase(&f, &req, "rejected").await;
+    assert_eq!(rejected["error"]["code"], "TARGET_CHANGED");
+    assert!(f.calls.try_recv().is_err());
+    close();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_rejects_stale_config_delta_and_projects_safe_core_errors() {
+    tokio::task::LocalSet::new()
+        .run_until(config_rejections())
+        .await;
+}
+async fn config_rejections() {
+    let mut f = Fixture::new().await;
+    let mut session = enabled(&f, "a");
+    let missing = send(&f, "missing");
+    let records = f.host.home.join("host/journals/records");
+    let before = storage::json_records(&records, false).unwrap();
+    assert_eq!(
+        session.request(&read(&f, &missing)).await.unwrap()["admissionState"],
+        "notFound"
+    );
+    assert_eq!(
+        session
+            .request(&cancel(&missing))
+            .await
+            .unwrap_err()
+            .to_string(),
+        "NOT_FOUND"
+    );
+    assert_eq!(storage::json_records(&records, false).unwrap(), before);
+    for delta in [true, false] {
+        let mut req = send(&f, "original");
+        if delta {
+            req["params"]["model"] = json!({"providerId":"provider","modelId":"model"});
+        } else {
+            req["params"]["expectedConfigRevision"] = json!(1);
+        }
+        session.request(&req).await.unwrap();
+        f.call("areal/server/status").await.reply(ready());
+        f.call("areal/capabilities").await.reply(caps());
+        f.call("areal/thread/observe")
+            .await
+            .reply(Fixture::idle_thread(2));
+        let receipt = phase(&f, &req, "rejected").await;
+        assert_eq!(
+            receipt["error"]["code"],
+            if delta {
+                "CORE_INCOMPATIBLE"
+            } else {
+                "TARGET_CHANGED"
+            }
+        );
+        assert!(f.calls.try_recv().is_err());
+    }
+    let req = send(&f, "rejection");
+    session.request(&req).await.unwrap();
+    let call = submit(&mut f).await;
+    let response = json!({"id":call.request["id"],"error":{"code":-32009,"message":"private diagnostic","data":{"outcome":{"kind":"rejected"}}}});
+    call.responses
+        .send(CoreResponse::Message(response))
+        .unwrap();
+    let result = phase(&f, &req, "rejected").await;
+    assert_eq!(result["error"]["code"], "TARGET_CHANGED");
+    assert!(!result.to_string().contains("private diagnostic"));
+    assert_eq!(session.request(&req).await.unwrap(), result);
+    assert!(f.calls.try_recv().is_err());
 }

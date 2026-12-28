@@ -2067,7 +2067,9 @@ impl Session {
         let id = self.project_id(project)?;
         // 新工作台创建命令与原生受理日志分离；旧记录仍按原 scope 只读恢复。
         for scope in [self.creation_command_scope(&id), id] {
-            let (_, snapshot) = self.host.journal.native_snapshot(&scope).await?;
+            let Some(snapshot) = self.host.journal.existing_snapshot(&scope).await? else {
+                continue;
+            };
             let mut entries = snapshot["outcomes"]
                 .as_object()
                 .context("RESOURCE_UNAVAILABLE")?

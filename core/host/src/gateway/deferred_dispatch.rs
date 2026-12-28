@@ -63,9 +63,15 @@ fn submission(input: &Input, state: &Value) -> Result<TurnSubmit> {
     let revision = params.expected_config_revision.context("TARGET_CHANGED")?;
     ensure!(state["configRevision"] == revision, "TARGET_CHANGED");
     let parts = send::rich_message_input(&params.text, &serde_json::to_value(params)?)?;
-    Ok(serde_json::from_value(
-        json!({"requestId":Uuid::new_v4(),"threadId":params.thread_id,"expectedConfigRevision":revision,"intent":{"type":"message","input":parts,"command":null}}),
-    )?)
+    Ok(TurnSubmit {
+        request_id: Uuid::new_v4().to_string(),
+        thread_id: params.thread_id.clone(),
+        expected_config_revision: revision,
+        intent: areal_protocol::desktop::TurnSubmitIntent::Message {
+            input: parts,
+            command: None,
+        },
+    })
 }
 
 impl Host {
@@ -154,7 +160,11 @@ impl Host {
                 return;
             };
             if current.receipt_sequence == row.receipt_sequence {
-                let reason = error.to_string();
+                let reason = self
+                    .revalidate_deferred(&current)
+                    .err()
+                    .unwrap_or(error)
+                    .to_string();
                 let retry = matches!(
                     reason.as_str(),
                     "RECONNECTING" | "RESYNC_REQUIRED" | "SUBMISSION_UNKNOWN"
@@ -232,6 +242,8 @@ impl Host {
                 && status["runtime"]["runtimeEpoch"]
                     .as_str()
                     .is_some_and(|id| !id.is_empty())
+                && status["runtime"]["admissionOpen"] == true
+                && status["runtime"]["recovery"].is_null()
                 && status["runtime"]["state"] != "unavailable",
             "RECONNECTING"
         );
@@ -439,10 +451,22 @@ impl Host {
             "TARGET_CHANGED"
         );
         let (method, params) = match target {
-            Target::TurnId(turn) => (
-                "turn/interrupt",
-                json!({"threadId":key.thread_id,"turnId":turn,"admissionGuard":{"ordinarySession":true}}),
-            ),
+            Target::TurnId(turn) => {
+                ensure!(
+                    observed["thread"]["turns"]
+                        .as_array()
+                        .is_some_and(|turns| turns
+                            .iter()
+                            .rev()
+                            .find(|v| v["status"] == "inProgress")
+                            .is_some_and(|v| v["id"] == *turn)),
+                    "TARGET_CHANGED"
+                );
+                (
+                    "turn/interrupt",
+                    json!({"threadId":key.thread_id,"turnId":turn,"admissionGuard":{"ordinarySession":true}}),
+                )
+            }
             Target::QueueItemId(item) => {
                 let queue = &observed["thread"]["desktop"]["queue"];
                 ensure!(
