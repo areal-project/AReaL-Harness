@@ -194,15 +194,18 @@ def main():
         changed = args.files or scope["changed_paths"](root, base)
         paths = scope["gate_delta_paths"](changed)
         errors = list(check(root, base, paths))
-        oracles = oracle["load_effective_oracles"](root, base=base, allow_missing=True)
-        oracle_report = oracle["evaluate_paths"](changed, oracles) if oracles else None
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"gate-delta: cannot compare base: {exc}", file=sys.stderr)
         return 2
-    if oracle_report and oracle_report["oracle_escalation"]:
-        oracle["emit_notice"](oracle_report)
     for error in errors:
         print(error, file=sys.stderr)
+    try:
+        oracles = oracle["load_effective_oracles"](root, base=base, allow_missing=True)
+        oracle_report = oracle["evaluate_paths"](changed, oracles) if oracles else None
+        if oracle_report and oracle_report["oracle_escalation"]:
+            oracle["emit_notice"](oracle_report)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"gate-delta: warning: oracle escalation skipped: {exc}", file=sys.stderr)
     return int(bool(errors))
 
 

@@ -148,3 +148,26 @@ class JourneySelection(unittest.TestCase):
                     )
         plan = scope.build_plan(["docs/features.md"], {"baseRevision": "base"}, manifest)
         self.assertFalse(set(checks).intersection(item["id"] for item in plan["items"]))
+
+    def test_oracle_only_diffs_schedule_oracle_escalation_in_plan(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        expected = (
+            "python3 scripts/check-oracle-escalation.py --validate-manifest --base base".split()
+        )
+        for path in (
+            "schemas/client-state-contract-vectors.json",
+            "schemas/protected-oracles.json",
+            "scripts/check-architecture.py",
+            "scripts/check-fault-isolation-gates.py",
+            "clients/gui/scripts/host-protocol-conformance.test.mjs",
+        ):
+            with self.subTest(path=path):
+                plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
+                item = {i["id"]: i for i in plan["items"]}.get("oracle-escalation")
+                self.assertIsNotNone(item)
+                self.assertEqual(
+                    (item["group"], item.get("requiresComparisonBase")), ("early", True)
+                )
+                self.assertEqual(item["command"], expected)
+        quiet = scope.build_plan(["docs/features.md"], {"baseRevision": "base"}, manifest)
+        self.assertNotIn("oracle-escalation", {item["id"] for item in quiet["items"]})

@@ -14,7 +14,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
-oracle_escalation = runpy.run_path(str(ROOT / "scripts/check-oracle-escalation.py"))
 
 PROTOCOL_TRIGGERS = (
     "schemas/areal-host-protocol-v1.json",
@@ -91,16 +90,17 @@ def _git_lines(root: Path, *args: str) -> list[str]:
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
         raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
+    stdout = proc.stdout or ""
     if "-z" in args:
-        return [path for path in proc.stdout.split("\0") if path]
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        return [path for path in stdout.split("\0") if path]
+    return [line.strip() for line in stdout.splitlines() if line.strip()]
 
 
 def detect_default_base(root: Path) -> str | None:
     configured = subprocess.run(
         ["git", "config", "--get", "areal.ciBase"], cwd=root, text=True, capture_output=True
     )
-    ci_base = configured.stdout.strip() if configured.returncode == 0 else None
+    ci_base = (configured.stdout or "").strip() if configured.returncode == 0 else None
     for ref in (ci_base, "@{upstream}", "origin/main", "upstream-readonly/main", "main"):
         if not ref:
             continue
@@ -183,6 +183,12 @@ def build_steps(
             "cmd": [sys.executable, "scripts/check-public-hygiene.py"],
         }
     ]
+    base_cache: list[str | None] = []
+
+    def comparison_base() -> str | None:
+        if not base_cache:
+            base_cache.append(resolve_design_base(root, base))
+        return base_cache[0]
 
     soak = {"scripts/host-release-soak.mjs", "scripts/tests/test_host_release_soak.mjs"}
     if soak.intersection(changed):
@@ -237,7 +243,7 @@ def build_steps(
         p in freeze_inputs or p.startswith("clients/gui/packages/workbench/client/")
         for p in changed
     ):
-        comparison = resolve_design_base(root, base)
+        comparison = comparison_base()
         if not comparison:
             raise RuntimeError("desktop-ipc-freeze needs a comparison base; pass --base <ref>")
         steps.append(
@@ -257,7 +263,7 @@ def build_steps(
             steps.append({"id": name, "cmd": [sys.executable, f"scripts/{name}.py"]})
 
     if selected := scope["gate_delta_paths"](changed):
-        comparison = resolve_design_base(root, base)
+        comparison = comparison_base()
         if not comparison:
             raise RuntimeError("gate-delta needs a comparison base; pass --base <ref>")
         steps.append(
@@ -274,17 +280,13 @@ def build_steps(
             }
         )
 
-    manifest_rel = oracle_escalation["MANIFEST_REL"]
-    if changed and (root / manifest_rel).is_file():
-        try:
-            oracles = oracle_escalation["load_effective_oracles"](root, allow_missing=True)
-        except (OSError, ValueError):
-            oracles = []
-        hits = {m["path"] for m in oracle_escalation["evaluate_paths"](changed, oracles)["matched"]}
-        oracle_paths = sorted(hits | ({manifest_rel} if manifest_rel in changed else set()))
-        if oracle_paths:
-            cmd = [sys.executable, "scripts/check-oracle-escalation.py", "--validate-manifest"]
-            steps.append({"id": "oracle-escalation", "cmd": [*cmd, "--files", *oracle_paths]})
+    if changed and (
+        oracle_paths := scope["oracle_escalation_paths"](root, changed, base=comparison_base())
+    ):
+        cmd = [sys.executable, "scripts/check-oracle-escalation.py", "--validate-manifest"]
+        if comparison := comparison_base():
+            cmd.extend(["--base", comparison])
+        steps.append({"id": "oracle-escalation", "cmd": [*cmd, "--files", *oracle_paths]})
 
     if protocol_touched:
         steps.append({"id": "host-protocol-fast", "cmd": ["make", "host-protocol-fast"]})
@@ -421,7 +423,7 @@ def build_steps(
                 "id": "gui-design-system-audit",
                 "cmd": ["node", "clients/gui/scripts/design-system-audit.mjs"],
             }
-            design_base = resolve_design_base(root, base)
+            design_base = comparison_base()
             if design_base:
                 design_audit_step["env"] = {"AREAL_DESIGN_BASE": design_base}
             steps.append(design_audit_step)

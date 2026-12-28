@@ -34,11 +34,9 @@ def _matches(path: str, pattern: str) -> bool:
 
 def parse_manifest(data: object) -> list[dict[str, str]]:
     ver = data.get("schemaVersion") if isinstance(data, dict) else None
-    if type(ver) is not int or ver != 1:
-        raise ValueError("oracle manifest requires integer schemaVersion 1")
-    entries = data.get("oracles")
-    if not isinstance(entries, list) or not entries:
-        raise ValueError("oracle manifest requires non-empty oracles list")
+    entries = data.get("oracles") if isinstance(data, dict) else None
+    if type(ver) is not int or ver != 1 or not isinstance(entries, list) or not entries:
+        raise ValueError("oracle manifest requires schemaVersion 1 and non-empty oracles list")
     parsed, seen = [], set()
     for entry in entries:
         if not isinstance(entry, dict):
@@ -56,9 +54,13 @@ def parse_manifest(data: object) -> list[dict[str, str]]:
     return parsed
 
 
-def _git_manifest(root: Path, rev: str, rel: str) -> list[dict[str, str]]:
+def _git_show(root: Path, rev: str, rel: str) -> subprocess.CompletedProcess[bytes]:
     cmd = ["git", "--no-optional-locks", "show", f"{rev}:{rel}"]
-    proc = subprocess.run(cmd, cwd=root, capture_output=True, check=False)
+    return subprocess.run(cmd, cwd=root, capture_output=True, check=False)
+
+
+def _git_manifest(root: Path, rev: str, rel: str) -> list[dict[str, str]]:
+    proc = _git_show(root, rev, rel)
     if proc.returncode != 0 or not proc.stdout:
         return []
     return parse_manifest(json.loads(proc.stdout.decode()))
@@ -71,17 +73,26 @@ def load_effective_oracles(
     head: str | None = None,
     *,
     allow_missing: bool = False,
+    fallback_to_base: bool = False,
 ) -> list[dict[str, str]]:
     is_abs, rel = Path(manifest).is_absolute(), _norm(manifest)
     path = Path(manifest) if is_abs else root / manifest
-    if head and not is_abs:
-        current = _git_manifest(root, head, rel)
-    elif path.is_file():
-        current = parse_manifest(json.loads(path.read_text(encoding="utf-8")))
-    else:
-        current = []
-    # 合并基准提交中的清单，防止同一 PR 删改清单条目来规避软升级信号。
-    base_entries = _git_manifest(root, base, rel) if base and not is_abs else []
+    current: list[dict[str, str]] = []
+    try:
+        if head and not is_abs:
+            current = _git_manifest(root, head, rel)
+        elif path.is_file():
+            current = parse_manifest(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, UnicodeDecodeError):
+        if not fallback_to_base:
+            raise
+    # 合并基准提交清单防 PR 删改规避；损坏的旧基线仅告警，不阻断当前分支修复。
+    base_entries: list[dict[str, str]] = []
+    if base and not is_abs:
+        try:
+            base_entries = _git_manifest(root, base, rel)
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            print(f"oracle-escalation: warning: invalid base manifest: {exc}", file=sys.stderr)
     if not current and not base_entries:
         if allow_missing:
             return []
@@ -90,14 +101,26 @@ def load_effective_oracles(
     return [*current, *(item for item in base_entries if item["pattern"] not in seen)]
 
 
-def validate_manifest(root: Path, manifest: str = MANIFEST_REL) -> list[str]:
-    path = Path(manifest) if Path(manifest).is_absolute() else root / manifest
+def validate_manifest(
+    root: Path, manifest: str = MANIFEST_REL, *, head: str | None = None
+) -> list[str]:
+    is_abs, rel = Path(manifest).is_absolute(), _norm(manifest)
     try:
-        oracles = parse_manifest(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
+        if head and not is_abs:
+            proc = _git_show(root, head, rel)
+            if proc.returncode != 0:
+                err = proc.stderr.decode("utf-8", errors="replace").strip()
+                return [f"{manifest}: {err or f'missing in {head}'}"]
+            oracles = parse_manifest(json.loads(proc.stdout.decode("utf-8")))
+            raw = _git(root, "ls-tree", "-r", "--name-only", "-z", head).split(b"\0")
+            tracked = [_norm(os.fsdecode(p)) for p in raw if p]
+        else:
+            path = Path(manifest) if is_abs else root / manifest
+            oracles = parse_manifest(json.loads(path.read_text(encoding="utf-8")))
+            raw = _git(root, "ls-files", "-z").split(b"\0")
+            tracked = [_norm(os.fsdecode(p)) for p in raw if p and (root / os.fsdecode(p)).exists()]
+    except (OSError, ValueError, UnicodeDecodeError, subprocess.CalledProcessError) as exc:
         return [f"{manifest}: {exc}"]
-    raw = _git(root, "ls-files", "-z").split(b"\0")
-    tracked = [_norm(os.fsdecode(p)) for p in raw if p and (root / os.fsdecode(p)).exists()]
     return [
         f"{manifest}: pattern matches no tracked file: {item['pattern']}"
         for item in oracles
@@ -138,14 +161,13 @@ def evaluate_paths(paths: list[str], oracles: list[dict[str, str]]) -> dict[str,
 def format_step_summary(report: dict[str, object]) -> str:
     esc = str.maketrans({"|": r"\|", "`": r"\`"})
     rows = [
-        f"| `{m['path'].translate(esc)}` | `{m['pattern'].translate(esc)}` | "
-        f"{m['reason'].translate(esc)} |"
+        f"| `{m['path'].translate(esc)}` | `{m['pattern'].translate(esc)}` | {m['reason'].translate(esc)} |"
         for m in report["matched"]
     ]
+    tier = report["recommended_review_tier"]
     head = (
         "### Oracle Escalation Notice (Non-Blocking)\n\n"
-        f"- **oracle_escalation**: `true`\n"
-        f"- **recommended_review_tier**: `{report['recommended_review_tier']}`\n\n"
+        f"- **oracle_escalation**: `true`\n- **recommended_review_tier**: `{tier}`\n\n"
         "| Path | Pattern | Reason |\n| --- | --- | --- |"
     )
     return "\n".join([head, *rows, ""])
@@ -159,11 +181,12 @@ def emit_notice(report: dict[str, object], *, as_json: bool = False) -> None:
         print(f"oracle_escalation: true (recommended_review_tier: {tier}, non-blocking)")
         for m in report["matched"]:
             print(f"  - {m['path']} [{m['pattern']}]: {m['reason']}")
-    else:
-        print("oracle_escalation: false")
     if report["oracle_escalation"] and (summary := os.environ.get("GITHUB_STEP_SUMMARY", "")):
-        with Path(summary).open("a", encoding="utf-8") as handle:
-            handle.write(format_step_summary(report))
+        try:
+            with Path(summary).open("a", encoding="utf-8") as handle:
+                handle.write(format_step_summary(report))
+        except OSError as exc:
+            print(f"oracle-escalation: warning: step summary skipped: {exc}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -176,27 +199,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--validate-manifest", action="store_true")
     args = p.parse_args(argv)
     root, check_only = Path.cwd(), args.base is None and args.files is None
-    if args.validate_manifest:
-        if errors := validate_manifest(root, args.manifest):
-            if args.as_json and check_only:
-                print(json.dumps({"valid": False, "errors": errors}, ensure_ascii=False, indent=2))
-            else:
-                print("\n".join(errors), file=sys.stderr)
-            return 1
-        if check_only:
-            out = json.dumps({"valid": True, "manifest": args.manifest})
-            print(out if args.as_json else f"oracle manifest ok: {args.manifest}")
-            return 0
+    errs = validate_manifest(root, args.manifest, head=args.head) if args.validate_manifest else []
+    if args.validate_manifest and check_only:
+        payload = {"valid": not errs, **({"errors": errs} if errs else {"manifest": args.manifest})}
+        plain = "\n".join(errs) if errs else f"oracle manifest ok: {args.manifest}"
+        print(
+            json.dumps(payload, indent=2) if args.as_json else plain,
+            file=sys.stderr if errs and not args.as_json else sys.stdout,
+        )
+        return int(bool(errs))
     if check_only:
         p.error("provide --validate-manifest, --base <ref>, or --files <paths>")
     try:
         paths = args.files if args.files is not None else changed_paths(root, args.base, args.head)
-        oracles = load_effective_oracles(root, args.manifest, base=args.base, head=args.head)
+        opts = {"allow_missing": bool(errs), "fallback_to_base": bool(errs)}
+        oracles = load_effective_oracles(root, args.manifest, args.base, args.head, **opts)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"oracle-escalation: {exc}", file=sys.stderr)
-        return 2
+        print("\n".join(errs) if errs else f"oracle-escalation: {exc}", file=sys.stderr)
+        return 1 if errs else 2
     emit_notice(evaluate_paths(paths, oracles), as_json=args.as_json)
-    return 0
+    if errs:
+        print("\n".join(errs), file=sys.stderr)
+    return int(bool(errs))
 
 
 if __name__ == "__main__":
