@@ -15,7 +15,7 @@ const mOf = (s: Schema | undefined, t: string) => s?.["x-current"]?.[t]?.methods
 const keys = (a: Obj, b: Obj) => new Set([...Object.keys(a), ...Object.keys(b)]);
 // 仅登记在 host-protocol-conformance.test.mjs 中真实执行并逐方法断言实际效果、原身份与可观测状态的场景。
 const TABLE = `
-deferred-send-fallback | write-receipt-reread | remote:session.sendDeferred command.cancel command.read session.send | disabled offer,unavailable,notFound,ordinary send | commandId,nativeRequestId | same ID remains unused until ordinary admission and reread
+deferred-send-fallback | write-receipt-reread | remote:session.sendDeferred command.cancel command.read session.send | unnegotiated,unavailable,notFound,ordinary send | commandId,nativeRequestId | same ID remains unused until ordinary admission and reread
 side-create-watch | write-receipt-reread | local:side.create;loopback:hello side.create | ordinary create,denial,watch fallback | requestId,threadId,serviceGeneration | Core admission and child readback
 archive-import-journal-and-recovery | write-receipt-reread | local:hello plugins.read plugins.importArchive native.receipt web.ticket web.mintSurfaceBootstrap web.redeemSurfaceBootstrap web.revokeSurfaceBootstrap;loopback:hello plugins.importArchive | import,FORBIDDEN,revoke,lost-reply | commandId/method/receipt | plugins.read+revoked grant
 project-skills-write-and-selection | write-receipt-reread | local:worktree.project.add resources.command;loopback:resources.command | add project,skillSave,defaultSelection | commandId/method/projectId+skill revision | catalog+builtin parity

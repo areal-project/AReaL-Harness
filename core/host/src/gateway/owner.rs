@@ -86,7 +86,7 @@ pub(super) struct Gateway {
     pub(super) deferred_host: std::cell::OnceCell<std::rc::Weak<Host>>,
     deferred_workers: RefCell<BTreeMap<(String, String), bool>>,
     #[cfg(test)]
-    pub(super) enable_deferred: Cell<bool>,
+    pub(super) disable_deferred: Cell<bool>,
     #[cfg(test)]
     before_deferred_rpc: Cell<Option<fn(&Host)>>,
     #[cfg(test)]
@@ -565,8 +565,8 @@ impl Gateway {
     }
     pub(super) fn deferred_enabled(&self) -> bool {
         #[cfg(test)]
-        if self.enable_deferred.get() {
-            return true;
+        if self.disable_deferred.get() {
+            return false;
         }
         DEFERRED_SEND_ENABLED
     }

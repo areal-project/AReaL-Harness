@@ -67,6 +67,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       idleQueueSteer?: boolean;
       deferred?: ComposerProps["deferred"];
       persisted?: boolean;
+      stopped?: boolean;
       warming?: boolean;
       submitOnly?: boolean;
       catalogOnly?: boolean;
@@ -145,7 +146,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       },
       state: {
         connected: !staleHistory && !options.persisted && !options.warming,
-        hostState: options.warming ? "starting" : undefined,
+        hostState: options.warming ? "starting" : options.stopped ? "stopped" : undefined,
         queues: { [id]: options.queue },
         threads: { [id]: thread },
         interactions: { thread: { data: cards } },
@@ -502,6 +503,32 @@ test("cold deferred selectors are enabled during warm-up before the history arri
     host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!.disabled,
   ).toBe(false);
 });
+
+test.each([true, false])(
+  "stopped composer prewarm with deferred negotiation %s",
+  async (negotiated) => {
+    const read = vi.fn(async (_name: string, _params: Data) => ({ data: [] }));
+    const { render, input, send, projectId } = mount(read as unknown as Action);
+    const api = coldHost();
+    render("a", "completed", [], false, {
+      configured: true,
+      persisted: true,
+      stopped: true,
+      deferred: negotiated ? api.deferred : undefined,
+    });
+    await userEvent.click(input());
+    await userEvent.keyboard("cold message");
+    if (!negotiated) {
+      await vi.waitFor(() =>
+        expect(read).toHaveBeenCalledWith("connect", { projectId, threadId: "thread" }),
+      );
+      return;
+    }
+    await userEvent.click(send());
+    await vi.waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+    expect(read).not.toHaveBeenCalledWith("connect", expect.anything());
+  },
+);
 
 test("cold deferred fallback uses ordinary send when negotiation is absent", async () => {
   const { render, send, draftKey, action, host } = mount();

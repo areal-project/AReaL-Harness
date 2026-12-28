@@ -158,11 +158,8 @@ async function openLoopback(t, ticket, expectedGeneration, capabilities) {
   } else {
     const offers = capabilities.includes("gui-write-v1")
       ? capabilities
-      : capabilities.filter((c) => c !== "sideCreateWatchV1");
-    assert.deepEqual(
-      negotiated.negotiatedCapabilities,
-      offers.filter((c) => c !== "deferredSendV1"),
-    );
+      : capabilities.filter((c) => c !== "sideCreateWatchV1" && c !== "deferredSendV1");
+    assert.deepEqual(negotiated.negotiatedCapabilities, offers);
   }
   assert.equal(negotiated.generation, expectedGeneration);
   return { rpc, exchange, messages, negotiated, ws };
@@ -865,6 +862,101 @@ if (!process.env.RC12_TLS_HOME) {
     c("project-skills-write-and-selection", "loopback:resources.command");
   });
 
+  test("negotiated loopback sends one configured turn to a stopped project", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true });
+    const { core, service, projectId, workspace } = await nativeCoreProject(t, fixture);
+    const { thread } = await core.call("areal/thread/start", {
+      requestId: randomUUID(),
+      cwd: workspace,
+      agentProfile: { id: "fixture", revision: "v1" },
+    });
+    const config = thread.desktop.configuration;
+    assert.notEqual(config.options.permissionPreset, "autoReview");
+    core.close();
+    const host = fixture.client;
+    const stopped = await host.stopProject(
+      randomUUID(),
+      projectId,
+      service.generation,
+      "cancel",
+      false,
+    );
+    assert.equal(stopped.state, "completed");
+    const project = async () =>
+      (await host.status()).projects.find((p) => p.registration.projectId === projectId);
+    const local = await localConnection(t, fixture);
+    const { ws, messages, negotiated, exchange } = await loopbackConnection(
+      t,
+      local,
+      host.generation,
+      "areal-ui://app",
+      ["gui-read-v1", "gui-write-v1", "deferredSendV1"],
+    );
+    for (const method of ["session.sendDeferred", "command.cancel", "command.read"])
+      assert.ok(negotiated.writeMethods.includes(method));
+    assert.equal((await project()).state, "stopped");
+    const commandId = randomUUID();
+    const context = { projectId };
+    const send = {
+      id: randomUUID(),
+      method: "session.sendDeferred",
+      commandId,
+      context,
+      params: {
+        executionProjectId: projectId,
+        threadId: thread.id,
+        draftRevision: 1,
+        expectedConfigRevision: config.revision,
+        options: { permissionPreset: "autoReview" },
+        text: "one cold turn",
+      },
+    };
+    conforms(methodRef("remote", send.method, "request"), send);
+    ws.send(JSON.stringify({ version: 1, ...send }));
+    // 通知可能先于原响应到达，按原命令核对两者，不用轮询替代推送。
+    let stored, accepted;
+    while (!stored || !accepted) {
+      const { value } = await deadline(messages.next());
+      const frame = JSON.parse(value[0].toString());
+      if (frame.id === send.id) {
+        assert.equal(frame.error, undefined);
+        stored = frame.result;
+        conforms("#/$defs/RemoteDeferredReceipt", stored);
+        assert.equal(stored.commandId, commandId);
+        assert.equal(stored.preparationPhase, "stored");
+      } else {
+        assert.equal(frame.method, "command.updated");
+        const receipt = frame.params.receipt;
+        conforms("#/$defs/RemoteDeferredReceipt", receipt);
+        assert.equal(receipt.commandId, commandId);
+        assert.equal(receipt.threadId, thread.id);
+        if (receipt.preparationPhase === "accepted") accepted = receipt;
+        else assert.ok(["stored", "preparing", "dispatching"].includes(receipt.preparationPhase));
+      }
+    }
+    assert.ok(accepted.receiptSequence > stored.receiptSequence);
+    const read = await exchange({
+      version: 1,
+      id: randomUUID(),
+      method: "command.read",
+      context,
+      params: { commandId },
+    });
+    assert.deepEqual(read.result, accepted);
+    const next = (await project()).service;
+    assert.notEqual(next.generation, service.generation);
+    const { connect: connectCore } = await import("../../../scripts/core-ws-client.mjs");
+    const resumed = await connectCore(next.endpoint, next.authFile);
+    t.after(() => resumed.close());
+    const result = await resumed.call("thread/read", { threadId: thread.id, includeTurns: true });
+    assert.deepEqual(
+      result.thread.turns.map((turn) => turn.id),
+      [accepted.turnId],
+    );
+    assert.equal(result.thread.desktop.configuration.revision, config.revision + 1);
+    assert.equal(result.thread.desktop.configuration.options.permissionPreset, "autoReview");
+  });
+
   test("writable window-bound loopback hello matches the schema for both native origins", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true });
     const local = await localConnection(t, fixture);
@@ -883,7 +975,7 @@ if (!process.env.RC12_TLS_HOME) {
         local,
         expectedGeneration,
         origin,
-        ["gui-read-v1", "gui-write-v1", "deferredSendV1"],
+        ["gui-read-v1", "gui-write-v1"],
         binding,
       );
       assert.equal(negotiated.hostId, fixture.client.hostId);
@@ -1221,7 +1313,6 @@ if (!process.env.RC12_TLS_HOME) {
       const writer = await remoteConnection(t, fixture, relay, native.alias, [
         "gui-read-v1",
         "gui-write-v1",
-        "deferredSendV1",
       ]);
       assert.ok(!writer.active.negotiatedCapabilities.includes("deferredSendV1"));
       const models = await writer.rpc({

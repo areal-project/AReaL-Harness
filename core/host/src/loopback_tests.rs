@@ -5615,7 +5615,7 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
     let cli = fixture.client().await;
     let mut unnegotiated = Vec::new();
     for (enabled, offered) in [(false, true), (true, false), (true, true)] {
-        host.gateway.enable_deferred.set(enabled);
+        host.gateway.disable_deferred.set(!enabled);
         let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
         let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
         let mut request = hello(&ticket);
