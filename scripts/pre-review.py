@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
+oracle_escalation = runpy.run_path(str(ROOT / "scripts/check-oracle-escalation.py"))
 
 PROTOCOL_TRIGGERS = (
     "schemas/areal-host-protocol-v1.json",
@@ -272,6 +273,18 @@ def build_steps(
                 ],
             }
         )
+
+    manifest_rel = oracle_escalation["MANIFEST_REL"]
+    if changed and (root / manifest_rel).is_file():
+        try:
+            oracles = oracle_escalation["load_effective_oracles"](root, allow_missing=True)
+        except (OSError, ValueError):
+            oracles = []
+        hits = {m["path"] for m in oracle_escalation["evaluate_paths"](changed, oracles)["matched"]}
+        oracle_paths = sorted(hits | ({manifest_rel} if manifest_rel in changed else set()))
+        if oracle_paths:
+            cmd = [sys.executable, "scripts/check-oracle-escalation.py", "--validate-manifest"]
+            steps.append({"id": "oracle-escalation", "cmd": [*cmd, "--files", *oracle_paths]})
 
     if protocol_touched:
         steps.append({"id": "host-protocol-fast", "cmd": ["make", "host-protocol-fast"]})
