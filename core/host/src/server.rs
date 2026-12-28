@@ -5141,8 +5141,19 @@ impl Host {
         if !areal_local_service::inventory::tracked(&self.home)? {
             storage::write(&self.home.join("host/stop.json"), receipt)?;
         }
-        *self.stop.borrow_mut() = (!settled_refusal(receipt)).then(|| receipt.clone());
-        self.gateway.local_relay.quiesce(!settled_refusal(receipt));
+        let refused = settled_refusal(receipt);
+        let previous = self.stop.replace((!refused).then(|| receipt.clone()));
+        self.gateway.local_relay.quiesce(!refused);
+        if refused
+            && previous.is_some()
+            && let Some(host) = self
+                .gateway
+                .deferred_host
+                .get()
+                .and_then(std::rc::Weak::upgrade)
+        {
+            host.resume_deferred(None);
+        }
         self.changed();
         Ok(())
     }

@@ -89,6 +89,20 @@ impl Host {
         }
     }
     fn start_deferred_head(self: &Rc<Self>, key: Key) {
+        self.gateway
+            .deferred_host
+            .get_or_init(|| Rc::downgrade(self));
+        if self.stop.borrow().is_some() || self.stop_admission.exiting.get() {
+            return;
+        }
+        // 直到准备句柄和浏览器预留释放后才交接。期间任意次唤醒合并为一次重读队首。
+        let slot = (key.execution_project_id.clone(), key.thread_id.clone());
+        let mut workers = self.gateway.deferred_workers.borrow_mut();
+        if let Some(wake) = workers.get_mut(&slot) {
+            *wake = true;
+            return;
+        }
+        workers.insert(slot.clone(), false);
         let host = self.clone();
         tokio::task::spawn_local(async move {
             if let Ok(row) = host.journal.deferred(&key, Action::Read).await {
@@ -97,6 +111,10 @@ impl Host {
                     Phase::Unknown => host.reconcile_deferred(&row).await,
                     _ => {}
                 }
+            }
+            let wake = host.gateway.deferred_workers.borrow_mut().remove(&slot);
+            if wake == Some(true) {
+                host.advance_deferred(&key);
             }
         });
     }
@@ -185,11 +203,9 @@ impl Host {
                     return;
                 }
                 self.changed();
-                if retry {
-                    tokio::select! {
-                        _ = self.schedules.connections.changed.notified() => {},
-                        _ = tokio::time::sleep(Duration::from_secs(2)) => {},
-                    }
+                if retry && self.stop.borrow().is_none() {
+                    // 全局连接变化与本线程的准入阻塞无关，退避期间仍持有工作槽。
+                    tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             }
         }
@@ -396,11 +412,20 @@ impl Host {
     }
     pub(super) async fn reconcile_deferred(self: &Rc<Self>, row: &Row) {
         let Some(fence) = &row.fence else { return };
+        let key = &row.key;
+        let id = &key.execution_project_id;
+        // 冷恢复只唤醒原项目读取原请求，不重放提交。
+        if self.ready_generation(id).is_none() && self.journal.deferred_demand(Some(id)) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            let Ok(ActivationOutcome::Ready { .. }) =
+                self.activate_project_normal(id, deadline).await
+            else {
+                return;
+            };
+        }
         let Ok(scope) = self.deferred_store(row).await else {
             return;
         };
-        let key = &row.key;
-        let id = &key.execution_project_id;
         let params = json!({"requestId":fence.request_id,"threadId":key.thread_id});
         let Ok(read) = self
             .deferred_rpc(id, &scope, "areal/request/read", params.clone())

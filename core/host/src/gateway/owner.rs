@@ -83,6 +83,8 @@ impl LocalSession {
 
 #[derive(Default)]
 pub(super) struct Gateway {
+    pub(super) deferred_host: std::cell::OnceCell<std::rc::Weak<Host>>,
+    deferred_workers: RefCell<BTreeMap<(String, String), bool>>,
     #[cfg(test)]
     pub(super) enable_deferred: Cell<bool>,
     #[cfg(test)]
