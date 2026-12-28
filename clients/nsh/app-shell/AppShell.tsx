@@ -730,6 +730,14 @@ export function AppShell(props: AppShellProps) {
     initialSkillBinding?: SkillDraftBinding;
   } | null>(null);
   const threadVisible = () => surfaceOwner() === "chat" && !draftTarget() && !!active();
+  function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
+    // 草稿首发前 active 仍指向原线程，不能继续展示旧文件或保留另一项目的终端。
+    batch(() => {
+      if (inspectorMode() === "files") inspectorOpen.set(false);
+      if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
+      draftTarget.set(draft);
+    });
+  }
   const modelsCatalogRevision = signal(0);
   const addingProject = signal(false);
   const canAddProject = () => {
@@ -831,7 +839,7 @@ export function AppShell(props: AppShellProps) {
             !host.authority?.()?.capabilities.canCreate) {
           return notify(() => tr("New conversation unavailable"));
         }
-        draftTarget.set({
+        enterDraft({
           project: { projectId, serviceGeneration: generation, alias: latest.project.alias },
           name: latest.name,
           sourceRoot: root ?? latest.project.workspace ?? "",
@@ -2465,7 +2473,7 @@ export function AppShell(props: AppShellProps) {
       if (!ctrl.submissions.pending) throw Error("Submission unavailable");
       const remainder = projectless.remainder(submitted);
       batch(() => {
-        draftTarget.set({ project, name: group.name, sourceRoot: root, navEpoch: myNav,
+        enterDraft({ project, name: group.name, sourceRoot: root, navEpoch: myNav,
           initialSubmission: { catalog, completion, remainder } });
         projectless.reset();
       });
@@ -3620,7 +3628,7 @@ export function AppShell(props: AppShellProps) {
                 if (slotSession() || surfaceOwner() !== "chat") {
                   void leaveWorkspaceSlot("surface_switch", false, createNav);
                 }
-                draftTarget.set({
+                enterDraft({
                   project: {
                     projectId: group.project.projectId,
                     serviceGeneration: group.project.serviceGeneration,

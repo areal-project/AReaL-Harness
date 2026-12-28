@@ -273,6 +273,15 @@ export type LocalTicket = {
 type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
 type Fields = Record<string, unknown>;
+
+function isFileQuery(request: Fields) {
+  const { operation, path } = request;
+  if ((operation !== "list" && operation !== "read") || typeof path !== "string" ||
+      Object.keys(request).some(key => !["operation", "path", "projectId", "threadId"].includes(key)))
+    return false;
+  if (!path) return operation === "list";
+  return !path.includes("\0") && path.split("/").every(part => part && part !== "." && part !== "..");
+}
 function executionProject(params?: Fields) {
   const id = params?.executionProjectId;
   return typeof id === "string" && id.length > 0 ? id : undefined;
@@ -1219,9 +1228,10 @@ export function createOrdinaryHostWsAdapter(
         request?.threadId !== target.threadId ||
         !request.projectId ||
         params.command !== "workspace" ||
+        typeof request.operation !== "string" ||
         !(write
-          ? ["gitStage", "gitUnstage", "gitCommit", "gitPush"]
-          : ["review", "turnReview", "gitState", "list", "read"]).includes(String(request.operation))
+          ? ["gitStage", "gitUnstage", "gitCommit", "gitPush"].includes(request.operation)
+          : ["review", "turnReview", "gitState"].includes(request.operation) || isFileQuery(request))
       )
         throw Error("Review target changed");
       delete params.threadId;

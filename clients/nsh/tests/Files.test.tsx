@@ -46,3 +46,20 @@ test("Files opens lazy folders and reads only bounded text in the active thread"
   await app.press("id:files.close");
   expect(app.count("id:files.tree")).toBe(0);
 });
+
+test("switching to a different project draft unmounts the previous workspace and terminals", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1300, height: 820 });
+  await app.waitFor("Loaded thread thread-main");
+  await app.press("id:terminal.toggle");
+  await app.press("id:terminal.add");
+  await app.waitFor("id:terminal.tab.2");
+  await app.press("id:files.toggle");
+  await app.waitFor("src");
+  await app.press("src");
+  await app.press("hello.ts");
+  await app.waitFor("id:files.editor");
+  await app.press("id:sidebar.projectNew/B");
+  await app.waitFor("id:draft.composer.input");
+  expect(app.count("id:files.editor")).toBe(0);
+  expect(app.count("id:terminal.pane")).toBe(0);
+});
