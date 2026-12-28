@@ -845,47 +845,61 @@ pub(super) async fn native_command(
         params
     ]))?);
     let scope = format!("tasks-{}", storage::digest(principal.as_bytes()));
-    let (revision, mut snapshot) = host.journal.native_snapshot(&scope)?;
-    if let Some(original) = snapshot["outcomes"].get(request) {
-        ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
-        if let Some(error) = original.get("error") {
-            return Err(TaskRejection(error.clone()).into());
-        }
-        return Ok(original["receipt"].clone());
+    let admission = host
+        .admission()
+        .and_then(|()| require_core_task(host, &project, params));
+    let entry = json!({"requestId":request,"operationId":request,"method":method,"params":params,"semanticDigest":digest});
+    let original = host
+        .journal
+        .native_admit_checked(&scope, entry.clone(), false, move |snapshot, entry| {
+            let id = entry["requestId"].as_str().context("INVALID_PARAMS")?;
+            if let Some(original) = snapshot["outcomes"].get(id) {
+                ensure!(
+                    original["semanticDigest"] == entry["semanticDigest"],
+                    "COMMAND_CONFLICT"
+                );
+                return Ok(Some(original.clone()));
+            }
+            if let Some(original) = snapshot["pending"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["requestId"] == id)
+            {
+                ensure!(
+                    original["semanticDigest"] == entry["semanticDigest"],
+                    "COMMAND_CONFLICT"
+                );
+                bail!("SUBMISSION_UNKNOWN");
+            }
+            admission?;
+            Ok(None)
+        })
+        .await?;
+    if let Some(original) = original {
+        return task_outcome(&original);
     }
-    if let Some(original) = snapshot["pending"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["requestId"] == request)
-    {
-        ensure!(original["semanticDigest"] == digest, "COMMAND_CONFLICT");
-        bail!("SUBMISSION_UNKNOWN");
-    }
-    host.admission()?;
-    require_core_task(host, &project, params)?;
-    snapshot["pending"].as_array_mut().unwrap().push(json!({"requestId":request,"operationId":request,"method":method,"params":params,"semanticDigest":digest}));
-    host.journal.native_replace(&scope, revision, snapshot)?;
     let result = command(host, params).await;
     let rejection = result.as_ref().err().and_then(definitive_task_rejection);
     if result.is_err() && rejection.is_none() {
         return result;
     }
-    let (revision, mut snapshot) = host.journal.native_snapshot(&scope)?;
-    snapshot["pending"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|entry| entry["requestId"] != request);
-    snapshot["outcomes"][request] = if let Some(error) = &rejection {
+    let outcome = if let Some(error) = &rejection {
         json!({"requestId":request,"method":"tasks.command","coreMethod":method,"sourceId":params["sourceId"],"semanticDigest":digest,"error":error})
     } else {
         json!({"method":"tasks.command","semanticDigest":digest,"receipt":result.as_ref().unwrap()})
     };
-    host.journal.native_replace(&scope, revision, snapshot)?;
-    if let Some(error) = rejection {
-        return Err(TaskRejection(error).into());
+    let settled = host
+        .journal
+        .native_finish(&scope, &entry, Some(outcome))
+        .await?;
+    task_outcome(&settled)
+}
+fn task_outcome(outcome: &Value) -> Result<Value> {
+    if let Some(error) = outcome.get("error") {
+        return Err(TaskRejection(error.clone()).into());
     }
-    result
+    Ok(outcome["receipt"].clone())
 }
 fn cold_read(
     registration: &crate::ProjectRegistration,
@@ -1100,7 +1114,7 @@ pub(super) async fn native_receipt(
     let request = params["requestId"].as_str().context("INVALID_PARAMS")?;
     crate::wire::request_id(request)?;
     let scope = format!("tasks-{}", storage::digest(principal.as_bytes()));
-    let (_, snapshot) = host.journal.native_snapshot(&scope)?;
+    let (_, snapshot) = host.journal.native_snapshot(&scope).await?;
     if let Some(original) = snapshot["outcomes"].get(request) {
         if let Some(error) = original.get("error") {
             return Err(TaskRejection(error.clone()).into());
@@ -1216,13 +1230,15 @@ pub(super) async fn native_receipt(
     if original_params["operation"] == "taskReply" {
         receipt["questionId"] = original_params["questionId"].clone();
     }
-    let (revision, mut latest) = host.journal.native_snapshot(&scope)?;
-    latest["pending"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|entry| entry["requestId"] != request);
-    latest["outcomes"][request] = json!({"method":"tasks.command","semanticDigest":original["semanticDigest"],"receipt":receipt});
-    host.journal.native_replace(&scope, revision, latest)?;
+    let outcome = json!({"method":"tasks.command","semanticDigest":original["semanticDigest"],"receipt":receipt});
+    let settled = host
+        .journal
+        .native_finish(&scope, original, Some(outcome))
+        .await?;
+    if let Some(error) = settled.get("error") {
+        return Err(TaskRejection(error.clone()).into());
+    }
+    let receipt = &settled["receipt"];
     Ok(json!({"requestId":request,"submissionUnknown":false,"receipt":receipt}))
 }
 pub(super) async fn watch_owner(host: &Host, project: &str) -> Result<Value> {
@@ -1346,6 +1362,18 @@ pub(super) mod tests {
     }
     #[tokio::test(flavor = "current_thread")]
     async fn core_rejection_is_settled_and_original_request_is_never_redispatched() {
+        task_race("original").await;
+    }
+    #[tokio::test]
+    async fn r2_identical_task_commands_dispatch_once() {
+        task_race("duplicate").await;
+    }
+    #[tokio::test]
+    async fn r2_task_command_projects_winning_settlement() {
+        task_race("settled").await;
+    }
+    async fn task_race(case: &'static str) {
+        const UNSETTLED_RETRY: &str = "SUBMISSION_UNKNOWN";
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message;
         tokio::task::LocalSet::new().run_until(async {
@@ -1364,6 +1392,7 @@ pub(super) mod tests {
               let (writer, lifetime) = areal_local_service::OwnerLifetime::pair().unwrap(); slot.writer = Some(writer); slot.lifetime = Some(Rc::new(lifetime)); }
             let count = Rc::new(std::cell::Cell::new(0));
             let observed = count.clone();
+            let journal=host.journal.clone();
             let server = tokio::task::spawn_local(async move {
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -1375,6 +1404,14 @@ pub(super) mod tests {
                     } else {
                         assert_eq!(call["method"], "areal/task/stopRun"); observed.set(observed.get()+1);
                         if call["params"]["taskId"] == "lost" { break; }
+                        if case=="settled" {
+                            let scope=format!("tasks-{}",storage::digest(b"local"));
+                            let (_,snapshot)=journal.native_snapshot(&scope).await.unwrap();
+                            let entry=&snapshot["pending"][0];
+                            assert_eq!(entry["operationId"],call["params"]["requestId"]);
+                            let outcome=json!({"method":"tasks.command","semanticDigest":entry["semanticDigest"],"receipt":{"winner":"original"}});
+                            journal.native_finish(&scope,entry,Some(outcome)).await.unwrap();
+                        }
                         json!({"id":call["id"],"error":{"code":-32009,"message":"revision conflict","data":{"outcome":{"kind":"rejected"}}}})
                     };
                     socket.send(Message::Text(response.to_string().into())).await.unwrap();
@@ -1384,6 +1421,21 @@ pub(super) mod tests {
             assert!(host.schedules.connections.shared_identity(&host, "project").is_ok());
             let request = uuid::Uuid::new_v4().to_string();
             let params = json!({"sourceId":"host","projectId":"project","operation":"taskStopRun","requestId":request,"taskId":"task","expectedRevision":9,"expectedRunId":"run"});
+            if case=="duplicate" {
+                let (a,b)=tokio::join!(biased;native_command(&host,"local",&params),native_command(&host,"local",&params));
+                assert_eq!(count.get(),1);
+                assert!(a.unwrap_err().is::<TaskRejection>());
+                let retry=b.unwrap_err();
+                assert!(retry.is::<TaskRejection>() || retry.to_string()==UNSETTLED_RETRY,"{retry}");
+                close(); server.abort(); return;
+            }
+            if case=="settled" {
+                let result=native_command(&host,"local",&params).await.unwrap();
+                assert_eq!(result,json!({"winner":"original"}));
+                assert_eq!(native_command(&host,"local",&params).await.unwrap(),result);
+                assert_eq!(count.get(),1);
+                close(); server.abort(); return;
+            }
             for attempt in 0..2 {
                 let error = native_command(&host, "local", &params).await.unwrap_err();
                 let failure = error.downcast_ref::<TaskRejection>()
@@ -1399,10 +1451,10 @@ pub(super) mod tests {
             let lost_id = uuid::Uuid::new_v4().to_string();
             let mut lost = params.clone(); lost["requestId"] = json!(lost_id); lost["taskId"] = json!("lost");
             assert!(native_command(&host, "local", &lost).await.is_err());
-            assert_eq!(native_command(&host, "local", &lost).await.unwrap_err().to_string(), "SUBMISSION_UNKNOWN");
+            assert_eq!(native_command(&host, "local", &lost).await.unwrap_err().to_string(), UNSETTLED_RETRY);
             assert_eq!(count.get(), 2);
             let scope = format!("tasks-{}", storage::digest(b"local"));
-            let (_, snapshot) = host.journal.native_snapshot(&scope).unwrap();
+            let (_, snapshot) = host.journal.native_snapshot(&scope).await.unwrap();
             assert!(snapshot["pending"].as_array().unwrap().iter().any(|row| row["requestId"] == lost_id));
             close(); server.abort();
         }).await;

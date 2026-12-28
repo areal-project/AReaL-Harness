@@ -544,7 +544,7 @@ pub(super) async fn historical(host: &Rc<Host>) {
         {
             continue;
         }
-        let Ok((_, journal)) = host.journal.native_snapshot(&project) else {
+        let Ok((_, journal)) = host.journal.native_snapshot(&project).await else {
             continue;
         };
         for record in journal["outcomes"]

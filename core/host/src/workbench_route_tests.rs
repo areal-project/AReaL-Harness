@@ -77,7 +77,7 @@ async fn task_rejection_is_recovered_for_original_workbench_command() {
         assert_eq!(backend_command(&host, "local", &changed).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
         let mut foreign = request.clone(); foreign["params"]["sourceId"] = json!("different-source");
         assert_eq!(backend_command(&host, "local", &foreign).await.unwrap_err().to_string(), "COMMAND_CONFLICT");
-        assert!(backend_receipt(&host, "local", &command).unwrap_err().downcast_ref::<super::super::task_catalog::TaskRejection>().is_some());
+        assert!(backend_receipt(&host, "local", &command).await.unwrap_err().downcast_ref::<super::super::task_catalog::TaskRejection>().is_some());
         let mut lost = request.clone(); lost["commandId"] = json!(uuid::Uuid::new_v4().to_string()); lost["params"]["taskId"] = json!("lost");
         let unknown = backend_command(&host, "local", &lost).await.unwrap();
         assert_eq!(unknown["submissionUnknown"], true);
@@ -467,13 +467,14 @@ async fn gui_task_receipt_read_uses_original_desktop_principal() {
             fixture_options(&host, &source, input.options, None).unwrap();
             let request_id = uuid::Uuid::new_v4().to_string();
             let scope = format!("tasks-{}", storage::digest(b"local-desktop"));
-            let (revision, mut journal) = host.journal.native_snapshot(&scope).unwrap();
+            let (revision, mut journal) = host.journal.native_snapshot(&scope).await.unwrap();
             journal["outcomes"][&request_id] = json!({
                 "method":"tasks.command",
                 "receipt":{"threadId":"task-draft-thread","turnId":"accepted-turn"}
             });
             host.journal
                 .native_replace(&scope, revision, journal)
+                .await
                 .unwrap();
             let request = json!({"method":"tasks.read","params":{
                 "sourceId":source,"operation":"receipt","projectId":"project","requestId":request_id
@@ -561,7 +562,7 @@ async fn local_gui_source_worktree_profile_keeps_native_admission_and_identity()
         foreign["commandId"]=json!(uuid::Uuid::new_v4().to_string());
         foreign["params"]["sourceId"]=json!("foreign-source");
         assert_eq!(backend_command(&host,"local",&foreign).await.unwrap_err().to_string(),"FORBIDDEN");
-        assert!(backend_receipt(&host,"local",foreign["commandId"].as_str().unwrap()).unwrap().is_none());
+        assert!(backend_receipt(&host,"local",foreign["commandId"].as_str().unwrap()).await.unwrap().is_none());
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap_err().to_string(),"INVALID_PARAMS");
     }).await;
 }
@@ -1040,7 +1041,7 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         assert_eq!(saved["receipt"]["data"][0]["models"][0]["reportedContextWindowTokens"],64000);
         assert_eq!(saved["receipt"]["data"][0]["models"][0]["capabilities"],json!({"tools":false,"vision":true,"reasoning":false}));
         assert_eq!(backend_command(&host,"web:fixture",&save).await.unwrap(),saved);
-        let (_, intents) = host.journal.native_snapshot(&format!("model-configuration-{}",storage::digest(b"project"))).unwrap();
+        let (_, intents) = host.journal.native_snapshot(&format!("model-configuration-{}",storage::digest(b"project"))).await.unwrap();
         assert_eq!(intents["outcomes"][&command]["method"],"host/modelConfiguration/intent");
         let current = backend_read(&host,"web:fixture",&list).await.unwrap();
         assert_eq!(current["data"][0]["baseUrl"],"https://example.invalid/custom/");
@@ -1063,7 +1064,7 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         let mut stale = save.clone();
         stale["commandId"] = json!(uuid::Uuid::new_v4().to_string());
         assert_eq!(backend_command(&host,"web:fixture",&stale).await.unwrap_err().to_string(),"TARGET_CHANGED");
-        assert_eq!(backend_receipt(&host,"web:fixture",stale["commandId"].as_str().unwrap()).unwrap_err().to_string(),"TARGET_CHANGED");
+        assert_eq!(backend_receipt(&host,"web:fixture",stale["commandId"].as_str().unwrap()).await.unwrap_err().to_string(),"TARGET_CHANGED");
         let select = json!({"method":"providers.command","commandId":uuid::Uuid::new_v4().to_string(),
             "params":{"sourceId":source,"operation":"defaultAndApply","expectedRevision":current["revision"],
                 "model":{"providerId":"fixture","modelId":"fixture"}}});
@@ -1102,14 +1103,14 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         let mut conflict = with_key.clone();
         conflict["params"]["apiKey"] = json!("changed-secret");
         assert_eq!(backend_command(&host,"web:fixture",&conflict).await.unwrap_err().to_string(),"COMMAND_CONFLICT");
-        let journal = host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap().1;
+        let journal = host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).await.unwrap().1;
         assert!(!journal.to_string().contains("synthetic-native-provider-secret"));
         let remove = json!({"method":"providers.command","commandId":uuid::Uuid::new_v4().to_string(),
             "params":{"sourceId":source,"operation":"removeAndApply","expectedRevision":keyed["receipt"]["revision"],"id":"fixture"}});
         let removed = backend_command(&host,"web:fixture",&remove).await.unwrap();
         assert!(removed["receipt"]["data"].as_array().unwrap().is_empty());
         assert!(removed["receipt"]["defaultModel"].is_null());
-        assert!(host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap().1["pending"].as_array().unwrap().is_empty());
+        assert!(host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).await.unwrap().1["pending"].as_array().unwrap().is_empty());
     })).await;
 }
 
@@ -1150,7 +1151,7 @@ async fn provider_write_preserves_desired_configuration_when_core_wakes_during_v
         assert_eq!(saved["submissionUnknown"], false);
         assert_eq!(saved["receipt"]["data"][0]["name"], "Changed");
         assert_ne!(saved["receipt"]["application"]["kind"], "applied");
-        assert_eq!(backend_receipt(&host,"web:fixture",&command).unwrap().unwrap()["receipt"]["revision"], saved["receipt"]["revision"]);
+        assert_eq!(backend_receipt(&host,"web:fixture",&command).await.unwrap().unwrap()["receipt"]["revision"], saved["receipt"]["revision"]);
         let desired = backend_read(&host,"web:fixture",&json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}})).await.unwrap();
         assert_eq!(desired["revision"], saved["receipt"]["revision"]);
         assert_eq!(desired["data"][0]["name"], "Changed");
@@ -1251,7 +1252,7 @@ async fn provider_discovery_uses_native_transport_without_node_or_secret_receipt
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),receipt);
         let mut conflict = request.clone();conflict["params"]["connection"]["credential"]["value"]=json!("changed-secret");
         assert_eq!(backend_command(&host,"web:fixture",&conflict).await.unwrap_err().to_string(),"COMMAND_CONFLICT");
-        let journal = host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap().1;
+        let journal = host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).await.unwrap().1;
         assert!(!journal.to_string().contains("synthetic-discovery-secret"));
         assert!(host.slots.borrow().values().all(|slot|slot.service.is_none()));
     }).await;
@@ -1279,9 +1280,9 @@ async fn provider_network_rejection_is_definitive_and_original_receipt_never_res
         server.await.unwrap();
         let repeated=backend_command(&host,"web:fixture",&request).await.unwrap_err();
         assert_eq!(projected(&repeated),failure);
-        let queried=backend_receipt(&host,"web:fixture",&command).unwrap_err();
+        let queried=backend_receipt(&host,"web:fixture",&command).await.unwrap_err();
         assert_eq!(projected(&queried),failure);
-        let journal=host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap().1;
+        let journal=host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).await.unwrap().1;
         assert!(journal["pending"].as_array().unwrap().is_empty());assert_eq!(journal["outcomes"][command]["admissionState"],"rejected");
         assert!(!journal.to_string().contains("private-key-echo"));
     }).await;
@@ -1559,7 +1560,7 @@ async fn provider_network_deadline_closes_original_request_and_does_not_replay()
         assert_eq!(failure.downcast_ref::<crate::wire::Error>().unwrap().code,"PROVIDER_TIMEOUT");
         tokio::time::timeout(Duration::from_secs(5),server).await.unwrap().unwrap();
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap_err().to_string(),failure.to_string());
-        assert_eq!(backend_receipt(&host,"web:fixture",&command).unwrap_err().to_string(),failure.to_string());
+        assert_eq!(backend_receipt(&host,"web:fixture",&command).await.unwrap_err().to_string(),failure.to_string());
     }).await;
 }
 
@@ -1601,7 +1602,7 @@ async fn blocked_provider_credential_is_a_definitive_original_rejection() {
             "provider":{"name":"Blocked","baseUrl":"https://example.invalid/v1","protocol":"responses",
                 "models":[{"id":"fixture","enabled":true,"parameters":{}}]}}});
         for result in [backend_command(&host,"web:fixture",&request).await,
-            backend_receipt(&host,"web:fixture",&command).map(Option::unwrap)] {
+            backend_receipt(&host,"web:fixture",&command).await.map(Option::unwrap)] {
             let error = result.unwrap_err();
             let wire = error.downcast_ref::<crate::wire::Error>().unwrap();
             assert_eq!(wire.code,"PROVIDER_CREDENTIAL_UNAVAILABLE");
@@ -1609,7 +1610,7 @@ async fn blocked_provider_credential_is_a_definitive_original_rejection() {
             assert!(!text.contains("private storage diagnostic"));
             assert!(!text.contains("synthetic-rejected-provider-key"));
         }
-        let (_, journal) = host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).unwrap();
+        let (_, journal) = host.journal.native_snapshot(&format!("workbench-{}",storage::digest(b"web:fixture"))).await.unwrap();
         assert_eq!(journal["outcomes"][&command]["submissionUnknown"],false);
         assert_eq!(journal["outcomes"][&command]["admissionState"],"rejected");
         assert_eq!(storage::read::<Value>(&receipt_path).unwrap(),receipt);
@@ -1645,6 +1646,14 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         let revision = saved["receipt"]["revision"].as_str().unwrap().to_owned();
 
         // 锁定安全存储时，probe 与 authorizeStorage 必须精确返回 storageLocked，而不是模糊的 PROVIDER_CREDENTIAL_UNAVAILABLE。
+        // 异步结算期间目录检查可能已缓存凭据。等该批读取结束，再让探测确实命中锁定的存储。
+        let mut changes = host.changes.subscribe();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while backend_read(&host,"web:fixture",&list).await.unwrap()["refreshing"] == true {
+                changes.changed().await.unwrap();
+            }
+        }).await.unwrap();
+        host.registry.vault.invalidate_provider_reads();
         host.registry.vault.locked.set(true);
         let probe_err = backend_command(
             &host,
@@ -1708,7 +1717,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         let preflight_id = uuid::Uuid::new_v4().to_string();
         preflight["commandId"] = json!(preflight_id);
         for result in [backend_command(&host,"web:fixture",&preflight).await,
-            backend_receipt(&host,"web:fixture",&preflight_id).map(Option::unwrap)] {
+            backend_receipt(&host,"web:fixture",&preflight_id).await.map(Option::unwrap)] {
             assert_eq!(result.unwrap_err().downcast_ref::<crate::wire::Error>().unwrap().code, "PROVIDER_CREDENTIAL_UNAVAILABLE");
         }
         assert!(!plan_directory.join(format!("{preflight_id}.json")).exists());
@@ -1718,12 +1727,12 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         storage::private_dir(&blocked).unwrap();
         let partial = backend_command(&host,"web:fixture",&request).await.unwrap();
         assert_eq!(partial["submissionUnknown"], true);
-        assert_eq!(backend_receipt(&host,"web:fixture",&reset_cmd).unwrap().unwrap()["submissionUnknown"],true);
+        assert_eq!(backend_receipt(&host,"web:fixture",&reset_cmd).await.unwrap().unwrap()["submissionUnknown"],true);
         std::fs::remove_dir(&blocked).unwrap();
         let mut competing = request.clone();
         competing["commandId"] = json!(uuid::Uuid::new_v4());
         for response in [backend_command(&host,"web:fixture",&competing).await,
-            backend_receipt(&host,"web:fixture",competing["commandId"].as_str().unwrap()).map(Option::unwrap)] {
+            backend_receipt(&host,"web:fixture",competing["commandId"].as_str().unwrap()).await.map(Option::unwrap)] {
             assert_eq!(response.unwrap_err().downcast_ref::<crate::wire::Error>().unwrap().code, "RESOURCE_BUSY");
         }
         assert!(entry.is_file());
@@ -1737,7 +1746,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         assert!(blocked.is_file());
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reset);
         assert_eq!(reset["receipt"], json!({"storageReset":true}));
-        let recorded = backend_receipt(&host,"web:fixture",&reset_cmd).unwrap().unwrap();
+        let recorded = backend_receipt(&host,"web:fixture",&reset_cmd).await.unwrap().unwrap();
         assert_eq!(recorded["submissionUnknown"], false);
         assert_eq!(recorded["receipt"], reset["receipt"]);
         if let Some(bytes) = original_projects {
@@ -1834,13 +1843,13 @@ async fn feedback_receiver_uses_source_credentials_without_cli_node_or_core() {
         assert_eq!(backend_command(&host,"local",&preference(false)).await.unwrap()["receipt"]["opted_in"],false);
         let mut denied=submit.clone();denied["commandId"]=json!(uuid::Uuid::new_v4().to_string());
         assert!(backend_command(&host,"local",&denied).await.is_err());
-        assert_eq!(backend_receipt_raw(&host,"local",denied["commandId"].as_str().unwrap()).unwrap().unwrap()["submissionUnknown"],false);
+        assert_eq!(backend_receipt_raw(&host,"local",denied["commandId"].as_str().unwrap()).await.unwrap().unwrap()["submissionUnknown"],false);
         backend_command(&host,"local",&preference(true)).await.unwrap();
         for field in ["expectedOwner","expectedDestination","expectedInstallation"] {
             let mut changed=draft.clone();changed[field]=json!("different-binding");storage::write(&draft_path,&changed).unwrap();
             denied["commandId"]=json!(uuid::Uuid::new_v4().to_string());
             assert!(backend_command(&host,"local",&denied).await.is_err());
-            assert_eq!(backend_receipt_raw(&host,"local",denied["commandId"].as_str().unwrap()).unwrap().unwrap()["submissionUnknown"],false);
+            assert_eq!(backend_receipt_raw(&host,"local",denied["commandId"].as_str().unwrap()).await.unwrap().unwrap()["submissionUnknown"],false);
         }
         storage::write(&draft_path,&draft).unwrap();
         let uncertain=backend_command(&host,"local",&submit).await.unwrap();
@@ -4185,7 +4194,7 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
         // 历史已准入的 pending 云端任务命令仍保留只读回执核对与 UNKNOWN 语义，且不可跨项目探测。
         let cold_pending_request = uuid::Uuid::new_v4().to_string();
         let scope = format!("tasks-{}", storage::digest(b"local"));
-        let (journal_rev, mut journal_snapshot) = host.journal.native_snapshot(&scope).unwrap();
+        let (journal_rev, mut journal_snapshot) = host.journal.native_snapshot(&scope).await.unwrap();
         journal_snapshot["pending"].as_array_mut().unwrap().push(json!({
             "requestId": live_pending_request,
             "operationId": live_pending_request,
@@ -4219,7 +4228,7 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
             "semanticDigest": "cold-cloud-pending"
         }));
         host.journal
-            .native_replace(&scope, journal_rev, journal_snapshot)
+            .native_replace(&scope, journal_rev, journal_snapshot).await
             .unwrap();
 
         assert_eq!(

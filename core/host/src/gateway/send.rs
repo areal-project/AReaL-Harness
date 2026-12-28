@@ -135,7 +135,7 @@ impl NativeSession<'_> {
             params: &params,
         })?);
         self.authorize(Some(project), "submit")?;
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, &command).await? {
             ensure!(
                 record["remote"]["method"] == "session.send"
                     && record["remote"]["semanticDigest"] == digest,
@@ -160,7 +160,7 @@ impl NativeSession<'_> {
         };
         if result.is_err() {
             self.authorize(Some(project), "submit")?;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, &command).await? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
@@ -216,7 +216,7 @@ impl NativeSession<'_> {
                     }
                     notified.await;
                 }
-                if let Some(record) = self.command_record(project, command)? {
+                if let Some(record) = self.command_record(project, command).await? {
                     ensure!(
                         record["remote"]["method"] == "session.send"
                             && record["remote"]["semanticDigest"] == digest,
@@ -252,7 +252,7 @@ impl NativeSession<'_> {
                 | gateway_owner::PendingCreationOutcome::InFlight => {
                     // 建会结果未知时不可毒化为终态失败，优先查持久日志并尝试对账；
                     // 本次 send 尚未派发给 Core，若原建会仍未确认则返回确定性 SUBMISSION_PENDING。
-                    let Some(creation) = self.command_record(project, creation_id)? else {
+                    let Some(creation) = self.command_record(project, creation_id).await? else {
                         anyhow::bail!("SUBMISSION_PENDING");
                     };
                     ensure!(
@@ -316,7 +316,7 @@ impl NativeSession<'_> {
                 } else {
                     execution_project.as_str()
                 };
-                if let Some(record) = self.command_record(target_project, command)? {
+                if let Some(record) = self.command_record(target_project, command).await? {
                     ensure!(
                         record["remote"]["method"] == "session.send"
                             && record["remote"]["semanticDigest"] == digest,
@@ -347,7 +347,7 @@ impl NativeSession<'_> {
             }
         }
         // 已完成的 session.create 不在内存表时，从持久化命令日志核对原创建结果。
-        let Some(creation) = self.command_record(project, creation_id)? else {
+        let Some(creation) = self.command_record(project, creation_id).await? else {
             anyhow::bail!("TARGET_CHANGED");
         };
         ensure!(
@@ -432,7 +432,8 @@ impl NativeSession<'_> {
         let prior_steer = if submit {
             self.host
                 .journal
-                .pending_read(&id)?
+                .pending_read(&id)
+                .await?
                 .into_iter()
                 .find(|row| {
                     row["method"] == "areal/queue/steer" && row["params"]["threadId"] == thread_id
@@ -530,7 +531,7 @@ impl NativeSession<'_> {
             ensure!(prepared.params == native, "INVALID_RESPONSE");
         }
         self.authorize(Some(project), "submit")?;
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -582,13 +583,16 @@ impl NativeSession<'_> {
             serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"
         );
-        self.host.journal.native_preflight(&id, &record, true)?;
+        self.host
+            .journal
+            .native_preflight(&id, &record, true)
+            .await?;
         self.host
             .schedules
             .connections
             .workbench_core_admit(&self.host, &id, None, method, &record["params"])
             .await?;
-        if let Some(prior) = self.command_record(project, command)? {
+        if let Some(prior) = self.command_record(project, command).await? {
             ensure!(
                 prior["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -596,12 +600,14 @@ impl NativeSession<'_> {
             return self.command_result(project, Some(&prior), command).await;
         }
         self.host.check_send_recovery(&id).await?;
-        let (revision, snapshot) = self.host.journal.native_snapshot(&id)?;
         self.authorize(Some(project), "submit")?;
         self.revalidate(project)?;
         self.host
             .journal
-            .native_admit(&id, revision, snapshot, record.clone(), true)?;
+            .native_admit(&id, record.clone(), true)
+            .await?;
+        self.authorize(Some(project), "submit")?;
+        self.revalidate(project)?;
         let _sending = gateway_owner::push::sending(&self.host, &record);
         let response = if let Some(prepared) = &mut execution {
             prepared.dispatch().await
@@ -651,7 +657,7 @@ impl NativeSession<'_> {
                 };
             }
         }
-        let settled = self.settle_command(&id, settled)?;
+        let settled = self.settle_command(&id, settled).await?;
         gateway_owner::push::track(&self.host, &id, project, &settled, false);
         self.authorize(Some(project), "submit")?;
         Ok(Session::command_view(Some(&settled), command))
@@ -802,7 +808,7 @@ impl NativeSession<'_> {
         if !Session::submission_receipt(&mut settled, &result) {
             return Ok(record.clone());
         }
-        let settled = self.settle_command(&id, settled)?;
+        let settled = self.settle_command(&id, settled).await?;
         if record["remote"]["method"] == "session.send" {
             gateway_owner::push::track(&self.host, &id, project, &settled, true);
         }

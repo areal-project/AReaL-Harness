@@ -170,7 +170,8 @@ fn remote_enabled(config: &Value) -> Result<bool> {
 }
 
 fn background_demand(host: &Host) -> Result<Option<&'static str>> {
-    if host.stop_admission.managed
+    if host.journal.deferred_demand(None)
+        || host.stop_admission.managed
         || crate::ServiceInstallation::status(&host.home)?["installed"] == true
         || host.gateway.has_direct()
         || host.gateway.pending.get() != 0
@@ -282,7 +283,8 @@ pub(super) async fn run(host: Rc<Host>) {
                 Some(&service),
             )
             .await;
-            let idle = observed.as_ref().is_ok_and(crate::activity::idle_allowed);
+            let idle = !host.journal.deferred_demand(Some(&id))
+                && observed.as_ref().is_ok_and(crate::activity::idle_allowed);
             let due = {
                 let mut slots = host.slots.borrow_mut();
                 let Some(slot) = slots.get_mut(&id) else {
@@ -694,4 +696,130 @@ mod tests {
             })
             .await;
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn deferred_demand_protects_release_activity_and_stop() -> Result<()> {
+    use crate::journal::deferred::{
+        Action,
+        tests::{key, submit},
+    };
+    let root = tempfile::tempdir()?;
+    let host = Rc::new(schedules::tests::fixture(root.path()));
+    let k = key();
+    host.journal.deferred(&k, submit("message")).await?;
+    assert!(host.journal.deferred_demand(Some("project")));
+    assert!(!host.journal.deferred_demand(Some("other")));
+    assert!(background_demand(&host)?.is_some());
+    assert!(!crate::activity::idle_allowed(
+        &host.activity().await.projects[0]
+    ));
+    for strategy in [StopStrategy::IfIdle, StopStrategy::Cancel] {
+        let stop = Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            strategy,
+            suppress_scheduling: false,
+            project_id: None,
+            service_generation: None,
+        };
+        let expected = if matches!(strategy, StopStrategy::Cancel) {
+            "completed"
+        } else {
+            "blocked"
+        };
+        let request = stop.request_id.clone();
+        assert_eq!(host.stop_host(stop).await?["state"], expected);
+        assert_eq!(host.receipt(&request)?.unwrap().receipt["state"], expected);
+    }
+    host.journal.deferred(&k, Action::Cancel).await?;
+    assert!(!host.journal.deferred_demand(None));
+    assert!(crate::activity::idle_allowed(
+        &host.activity().await.projects[0]
+    ));
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn r2_cancel_stops_with_recovered_unknown_but_fences_live_dispatch() -> Result<()> {
+    use crate::journal::deferred::{
+        Action::*,
+        tests::{fence, key, submit},
+    };
+    let root = tempfile::tempdir()?;
+    let mut host = schedules::tests::fixture(root.path());
+    let k = key();
+    let stored = host.journal.deferred(&k, submit("original")).await?;
+    let claimed = host
+        .journal
+        .deferred(&k, Claim(stored.receipt_sequence))
+        .await?;
+    host.journal
+        .deferred(&k, Dispatch(claimed.receipt_sequence, fence()))
+        .await?;
+    let stop = |strategy| Stop {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        strategy,
+        suppress_scheduling: true,
+        project_id: None,
+        service_generation: None,
+    };
+    assert_eq!(
+        host.stop_host(stop(StopStrategy::Cancel)).await?["state"],
+        "blocked"
+    );
+    host.journal = crate::journal::Journal::new(&host.home)?;
+    assert_eq!(
+        host.stop_host(stop(StopStrategy::IfIdle)).await?["state"],
+        "blocked"
+    );
+    host.stop_after_owner_exit().await?;
+    assert_eq!(host.stop.borrow().as_ref().unwrap()["state"], "completed");
+    assert!(host.journal.deferred_demand(None));
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn r2_project_stop_receipts_distinguish_admitting_and_stored() -> Result<()> {
+    use crate::journal::deferred::tests::{key, submit};
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let service = crate::server::tests::activation_recovery::cleaned_service(&host);
+    let stop = async |strategy, expected: &str| -> Result<()> {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let receipt = host
+            .stop_project(Stop {
+                request_id: request_id.clone(),
+                expected_generation: host.identity.generation.clone(),
+                strategy,
+                suppress_scheduling: false,
+                project_id: Some("project".into()),
+                service_generation: Some(service.identity.generation.clone()),
+            })
+            .await?;
+        assert_eq!(receipt["state"], expected);
+        assert_eq!(host.receipt(&request_id)?.unwrap().receipt, receipt);
+        Ok(())
+    };
+    let k = key();
+    host.journal.native_revision("project").await?;
+    let (entered, release) = crate::journal::pause_next_write();
+    let admission = host.journal.deferred(&k, submit("original"));
+    let concurrent = async {
+        entered.await?;
+        let result = stop(StopStrategy::Cancel, "blocked").await;
+        release.send(())?;
+        result
+    };
+    let (stored, blocked) = tokio::join!(biased; admission, concurrent);
+    stored?;
+    blocked?;
+    stop(StopStrategy::IfIdle, "blocked").await?;
+    stop(StopStrategy::Cancel, "completed").await?;
+    assert!(host.journal.deferred_demand(Some("project")));
+    Ok(())
 }

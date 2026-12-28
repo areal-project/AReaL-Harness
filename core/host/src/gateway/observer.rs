@@ -236,7 +236,9 @@ impl Session {
             serde_json::to_vec(&native)?.len() <= 4 * 1024 * 1024,
             "RESOURCE_UNAVAILABLE"
         );
-        let goal_control_allowed = self.goal_control_allowed(&project, &native["thread"])?;
+        let goal_control_allowed = self
+            .goal_control_allowed(&project, &native["thread"])
+            .await?;
         let models = self
             .model_catalog(&project, &generation, || {
                 Ok(native["thread"]["desktop"]["configuration"]
@@ -571,8 +573,10 @@ impl Session {
             &scope,
             &observation.features(),
         )?;
-        snapshot["goalControlAllowed"] =
-            json!(self.goal_control_allowed(project, &native["thread"])?);
+        snapshot["goalControlAllowed"] = json!(
+            self.goal_control_allowed(project, &native["thread"])
+                .await?
+        );
         snapshot = projection::with_models(snapshot, &models["models"])?;
         let viewer = RemoteViewer {
             project: project.into(),

@@ -246,7 +246,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, request: &Value) -> Resu
                 !slot.uncertain_start && slot.migration.is_none(),
             )
         };
-        let pending = host.journal.pending_read(&canonical)?;
+        let pending = host.journal.pending_read(&canonical).await?;
         let mut row = if stable && state == "ready" {
             let budget =
                 std::time::Duration::from_secs(if request["purpose"] == "quit" { 5 } else { 30 });

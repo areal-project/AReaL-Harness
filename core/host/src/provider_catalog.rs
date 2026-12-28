@@ -354,27 +354,33 @@ impl Providers {
         let mut saved = super::provider_config::write(host, source, command, request).await?;
         let revision = saved["revision"].as_str().context("INVALID_RESPONSE")?;
         let mut recorded = 0;
-        let mut apply = |projects: Vec<Target>| {
+        let mut apply = async |projects: Vec<Target>| {
             for project in projects.iter().filter(|project| !project.id.is_empty()) {
-                host.schedules.connections.request_model_application(
-                    host,
-                    &project.id,
-                    source,
-                    command,
-                    alias_revision(host, &project.id, &saved)
-                        .as_deref()
-                        .unwrap_or(revision),
-                )?;
+                host.schedules
+                    .connections
+                    .request_model_application(
+                        host,
+                        &project.id,
+                        source,
+                        command,
+                        alias_revision(host, &project.id, &saved)
+                            .as_deref()
+                            .unwrap_or(revision),
+                    )
+                    .await?;
                 recorded += 1;
             }
             Ok::<_, anyhow::Error>(())
         };
         let operation = request["operation"].as_str().context("INVALID_PARAMS")?;
         let intents = if operation == "apply" {
-            apply(before)
+            apply(before).await
         } else if operation == "save" || operation.ends_with("AndApply") {
             // 凭据处理可能让出执行权，提交后只向仍可见的项目发布。
-            targets(host, source).and_then(apply)
+            match targets(host, source) {
+                Ok(projects) => apply(projects).await,
+                Err(error) => Err(error),
+            }
         } else {
             Ok(())
         };

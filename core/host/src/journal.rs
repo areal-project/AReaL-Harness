@@ -70,6 +70,8 @@ struct Record {
     /// 每条已结算回执首次落盘的 Unix 秒；只供回收排序，不随快照返回给客户端。
     #[serde(default)]
     settled_at: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deferred_send_v1: Vec<deferred::Row>,
 }
 
 /// 单个日志范围内待决与已结算记录的硬上限；回收保证正常使用不会触达。
@@ -196,10 +198,36 @@ thread_local! {
     pub(crate) static FAIL_RECORD_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
+type Pause = (
+    tokio::sync::oneshot::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+#[cfg(test)]
+thread_local! {
+    static PAUSE: RefCell<Option<Pause>> = const { RefCell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn pause_next_write() -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (notify, entered) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    PAUSE.set(Some((notify, wait)));
+    (entered, release)
+}
+
 fn write_record_with_stamp<T: Serialize>(path: &Path, value: &T) -> Result<Option<RecordStamp>> {
     #[cfg(test)]
     if FAIL_RECORD_WRITES.with(std::cell::Cell::get) {
         return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+    }
+    #[cfg(test)]
+    if let Some((notify, wait)) = PAUSE.take() {
+        notify.send(()).unwrap();
+        wait.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("LocalSet stalled during journal write");
     }
     let metadata = storage::write_returning_metadata(path, value)?;
     Ok(metadata
@@ -231,7 +259,14 @@ fn record_stamp(path: &Path) -> Result<RecordStamp> {
     record_stamp_metadata(&std::fs::symlink_metadata(path)?)
 }
 
-pub(crate) struct Journal {
+// Slice 5 接入调度与路由之前不对外开放。
+#[allow(dead_code)]
+pub(crate) mod deferred;
+mod lane;
+pub(crate) use lane::Journal;
+
+struct Store {
+    demand: deferred::Demand,
     root: PathBuf,
     epoch: String,
     reads: RefCell<BTreeMap<String, Vec<PathBuf>>>,
@@ -239,7 +274,7 @@ pub(crate) struct Journal {
     /// 只读诊断投影缓存（供 pending_read 复用）；不触发恢复或旧行清理，与 records 独立失效。
     pending_cache: RefCell<BTreeMap<String, (RecordStamp, Vec<Value>)>>,
     /// 损坏的单个项目日志文件集合（按路径冻结对应项目写入，保留原文件不删不改名，不拖垮其余健康项目）。
-    corrupt_paths: RefCell<BTreeMap<PathBuf, String>>,
+    corrupt_paths: std::sync::Arc<std::sync::Mutex<BTreeMap<PathBuf, String>>>,
 }
 
 #[derive(Deserialize)]
@@ -271,16 +306,17 @@ fn submission_id(entry: &Value) -> Option<&str> {
         .or_else(|| entry["params"]["requestId"].as_str())
 }
 
-impl Journal {
+impl Store {
     pub(crate) fn operation_offline(home: &Path, id: &str) -> Result<Option<Value>> {
         request_id(id)?;
         let journal = Self {
+            demand: Default::default(),
             root: home.join("host/journals"),
             epoch: String::new(),
             reads: RefCell::new(BTreeMap::new()),
             records: RefCell::new(BTreeMap::new()),
             pending_cache: RefCell::new(BTreeMap::new()),
-            corrupt_paths: RefCell::new(BTreeMap::new()),
+            corrupt_paths: Default::default(),
         };
         let Some(operation) = journal.prepared(id)? else {
             let directory = journal.root.join("records");
@@ -316,15 +352,18 @@ impl Journal {
             File::open(path.parent().context("journal directory parent")?)?.sync_all()?;
         }
         let journal = Self {
+            demand: Default::default(),
             root,
             epoch: uuid::Uuid::new_v4().to_string(),
             reads: RefCell::new(BTreeMap::new()),
             records: RefCell::new(BTreeMap::new()),
             pending_cache: RefCell::new(BTreeMap::new()),
-            corrupt_paths: RefCell::new(BTreeMap::new()),
+            corrupt_paths: Default::default(),
         };
         for path in storage::json_records(&journal.root.join("records"), true)? {
-            match read_large::<Record>(&path).and_then(|record| journal.recover(&record)) {
+            match read_large::<Record>(&path)
+                .and_then(|record| journal.recover_deferred(&path, record))
+            {
                 Ok(()) => {}
                 Err(_) => {
                     // 单项目 journal 文件损坏时严禁删除或改名（避免 ensure_empty 初始化空日志重放），
@@ -342,7 +381,8 @@ impl Journal {
                     );
                     journal
                         .corrupt_paths
-                        .borrow_mut()
+                        .lock()
+                        .unwrap()
                         .insert(path, "corrupt journal record".into());
                 }
             }
@@ -387,10 +427,10 @@ impl Journal {
     }
 
     fn assert_not_corrupt(&self, path: &Path) -> Result<()> {
-        let reason = self.corrupt_paths.borrow().get(path).cloned();
+        let reason = self.corrupt_paths.lock().unwrap().get(path).cloned();
         if let Some(reason) = reason {
             if std::fs::symlink_metadata(path).is_err() {
-                self.corrupt_paths.borrow_mut().remove(path);
+                self.corrupt_paths.lock().unwrap().remove(path);
                 return Ok(());
             }
             return Err(error(
@@ -399,13 +439,6 @@ impl Journal {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) fn is_project_corrupt(&self, project_id: &str) -> bool {
-        let Ok(path) = self.record_path(project_id) else {
-            return false;
-        };
-        self.corrupt_paths.borrow().contains_key(&path)
     }
 
     pub(crate) fn initialize(&self, project_id: &str, snapshot: Value) -> Result<()> {
@@ -429,6 +462,7 @@ impl Journal {
                 initial_digest: digest,
                 snapshot,
                 last_operation: None,
+                deferred_send_v1: vec![],
                 settled_at: BTreeMap::new(),
             },
         )
@@ -858,7 +892,8 @@ impl Journal {
             Err(cause) => {
                 if path.exists() {
                     self.corrupt_paths
-                        .borrow_mut()
+                        .lock()
+                        .unwrap()
                         .insert(path.to_path_buf(), cause.to_string());
                     return Err(error(
                         "journalCorrupt",
@@ -1112,6 +1147,26 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
         !outcomes.contains_key(key) && !pending.iter().any(|row| submission_id(row) == Some(key)),
         "COMMAND_CONFLICT"
     );
+    // 在同一事务中复核远端身份，防止异步读取之后另一个请求已分配不同的 Core ID。
+    let remote = &entry["remote"];
+    if let Some(command) = remote["commandId"].as_str()
+        && let Some(original) = pending.iter().chain(outcomes.values()).find(|row| {
+            let other = &row["remote"];
+            other["hostId"] == remote["hostId"]
+                && other["devicePeerId"] == remote["devicePeerId"]
+                && other["projectId"] == remote["projectId"]
+                && other["commandId"]
+                    .as_str()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(command))
+        })
+    {
+        ensure!(
+            original["remote"]["semanticDigest"] == remote["semanticDigest"],
+            "COMMAND_CONFLICT"
+        );
+        // 相同命令已经获准，调用方只需查询原回执。
+        anyhow::bail!("SUBMISSION_PENDING");
+    }
     if block_target {
         let params = &entry["params"];
         let target = params
@@ -1316,7 +1371,7 @@ mod tests {
     #[test]
     fn load_keeps_settled_receipts_and_drops_legacy_remote_rows() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         journal
             .initialize(
                 "project",
@@ -1337,7 +1392,7 @@ mod tests {
     #[test]
     fn native_admission_is_cas_bound_and_settlement_keeps_original_outcome() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         let (revision, snapshot) = journal.native_snapshot("project").unwrap();
         let entry = json!({"method":"areal/turn/submit","params":{"requestId":"one","threadId":"thread"},"rustOwner":true});
         journal
@@ -1418,6 +1473,7 @@ mod tests {
             initial_digest: String::new(),
             snapshot,
             last_operation: None,
+            deferred_send_v1: vec![],
             settled_at,
         };
         reclaim(&mut record, now);
@@ -1436,6 +1492,7 @@ mod tests {
 
         // 全部在最短保留期内时一条都不回收，同一 commandId 仍能命中原回执。
         let mut fresh = Record {
+            deferred_send_v1: vec![],
             settled_at: BTreeMap::new(),
             snapshot: Snapshot {
                 version: 1,
@@ -1452,7 +1509,7 @@ mod tests {
     #[test]
     fn full_journal_from_previous_release_admits_after_reclaim() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         journal.native_snapshot("project").unwrap();
         // 模拟升级前写满且没有结算时间字段的记录。
         let path = journal.record_path("project").unwrap();
@@ -1505,7 +1562,7 @@ mod tests {
         annotated.outcomes.remove("done");
         assert!(preserve_native_entries(&original, &mut annotated).is_err());
     }
-    fn prepare(journal: &Journal, connection: &str, revision: u64, value: Value) -> Value {
+    fn prepare(journal: &Store, connection: &str, revision: u64, value: Value) -> Value {
         let bytes = serde_json::to_vec(&value).unwrap();
         let receipt = journal.dispatch("journal.prepare", json!({
             "requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation",
@@ -1516,12 +1573,12 @@ mod tests {
         }
         receipt
     }
-    fn commit(journal: &Journal, connection: &str, prepared: &Value) -> Result<Value> {
+    fn commit(journal: &Store, connection: &str, prepared: &Value) -> Result<Value> {
         journal.dispatch("journal.commit", json!({
             "requestId":prepared["requestId"],"expectedGeneration":"generation","slotId":prepared["slotId"]
         }), connection)
     }
-    fn read(journal: &Journal, connection: &str) -> (Value, Value) {
+    fn read(journal: &Store, connection: &str) -> (Value, Value) {
         let result = journal
             .dispatch("journal.read", json!({"projectId":"project"}), connection)
             .unwrap();
@@ -1535,7 +1592,7 @@ mod tests {
     fn ensure_empty_allows_first_read_or_prepare_and_preserves_committed_record() {
         for read_first in [true, false] {
             let root = tempfile::tempdir().unwrap();
-            let journal = Journal::new(root.path()).unwrap();
+            let journal = Store::new(root.path()).unwrap();
             journal.ensure_empty("project").unwrap();
             if read_first {
                 let (descriptor, value) = read(&journal, "client");
@@ -1564,7 +1621,7 @@ mod tests {
     #[test]
     fn ensure_empty_rejects_corrupt_foreign_and_untrusted_records_without_resetting() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         let path = journal.record_path("project").unwrap();
         let invalid_snapshots = [
             json!({"version":2,"pending":[],"outcomes":{}}),
@@ -1609,7 +1666,7 @@ mod tests {
     #[test]
     fn restart_ignores_interrupted_atomic_writes_but_rejects_corrupt_records() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         let mut leftovers = Vec::new();
         for directory in ["records", "operations"] {
             let path = journal.root.join(directory).join(".tmpAbC123");
@@ -1618,7 +1675,7 @@ mod tests {
             leftovers.push(path);
         }
         drop(journal);
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         assert!(leftovers.iter().all(|path| !path.exists()));
         journal.disconnect("connection").unwrap();
         let corrupt = journal
@@ -1629,7 +1686,7 @@ mod tests {
         std::fs::set_permissions(&corrupt, std::fs::Permissions::from_mode(0o600)).unwrap();
         drop(journal);
         // 隔离单个损坏的 journal operation 文件，保留原文件不删除，且不阻断 Host 启动与其他健康项目。
-        let reopened = Journal::new(root.path()).unwrap();
+        let reopened = Store::new(root.path()).unwrap();
         assert_eq!(std::fs::read(&corrupt).unwrap(), b"{\"projectId\":");
         reopened.ensure_empty("healthy-after-corrupt-op").unwrap();
     }
@@ -1637,7 +1694,7 @@ mod tests {
     #[test]
     fn restart_reclaims_settled_operations_past_retention() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         let write = |id: &str, age: u64| {
             let operation = json!({
                 "requestId":id,"projectId":"project","expectedRevision":0,"sha256":"x",
@@ -1659,7 +1716,7 @@ mod tests {
         let old = write("old", RECLAIM_MIN_AGE_SECS + 60);
         let recent = write("recent", RECLAIM_MIN_AGE_SECS - 60);
         drop(journal);
-        Journal::new(root.path()).unwrap();
+        Store::new(root.path()).unwrap();
         assert!(!old.exists());
         assert!(recent.exists());
     }
@@ -1667,7 +1724,7 @@ mod tests {
     #[test]
     fn snapshot_larger_than_frame_preserves_original_pending_and_cas_updates() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         let original = snapshot(&"x".repeat(2 * 1024 * 1024));
         journal.initialize("project", original.clone()).unwrap();
         let path = journal.record_path("project").unwrap();
@@ -1714,7 +1771,7 @@ mod tests {
     #[test]
     fn committed_record_recovers_lost_receipt_before_next_write_and_expires_uncommitted_slots() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         journal.initialize("project", snapshot("original")).unwrap();
         let mut changed = snapshot("original");
         changed["outcomes"]["added"] = json!({"accepted":true});
@@ -1748,7 +1805,7 @@ mod tests {
             "prepared"
         );
         drop(journal);
-        let restarted = Journal::new(root.path()).unwrap();
+        let restarted = Store::new(root.path()).unwrap();
         assert_eq!(restarted.operation(request).unwrap(), Some(receipt));
         assert_eq!(read(&restarted, "reconnected").1, changed);
         assert_eq!(
@@ -1772,7 +1829,7 @@ mod tests {
     #[test]
     fn changed_identity_foreign_connection_and_untrusted_transfer_cannot_commit() {
         let root = tempfile::tempdir().unwrap();
-        let journal = Journal::new(root.path()).unwrap();
+        let journal = Store::new(root.path()).unwrap();
         journal.initialize("project", snapshot("original")).unwrap();
         let changed = prepare(&journal, "owner", 0, snapshot("changed original request"));
         assert!(
@@ -1811,7 +1868,7 @@ mod tests {
 #[test]
 fn owned_journal_reads_do_not_reparse_accumulated_history() {
     let root = tempfile::tempdir().unwrap();
-    let journal = Journal::new(root.path()).unwrap();
+    let journal = Store::new(root.path()).unwrap();
     let outcomes: BTreeMap<String, Value> = (0..615)
         .map(|index| (index.to_string(), json!({"payload":"x".repeat(3800)})))
         .collect();
@@ -1844,7 +1901,7 @@ fn owned_journal_reads_do_not_reparse_accumulated_history() {
 #[test]
 fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_receipts() {
     let root = tempfile::tempdir().unwrap();
-    let journal = Journal::new(root.path()).unwrap();
+    let journal = Store::new(root.path()).unwrap();
     let project = "workbench-oversized";
     journal.native_snapshot(project).unwrap();
     let path = journal.record_path(project).unwrap();
@@ -1904,6 +1961,7 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
             outcomes: outcomes_map,
         },
         last_operation: None,
+        deferred_send_v1: vec![],
         settled_at,
     };
     storage::write(&path, &seeded).unwrap();
@@ -2010,6 +2068,7 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
                 .collect(),
         },
         last_operation: None,
+        deferred_send_v1: vec![],
         settled_at: (0..180)
             .map(|i| (format!("fresh-{i:03}"), recent))
             .collect(),
@@ -2022,7 +2081,7 @@ fn byte_budget_reclaim_shrinks_oversized_journal_while_preserving_protected_rece
 #[test]
 fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recoverable() {
     let root = tempfile::tempdir().unwrap();
-    let journal = Journal::new(root.path()).unwrap();
+    let journal = Store::new(root.path()).unwrap();
 
     // 缺失记录返回空。
     assert!(journal.pending_read("missing").unwrap().is_empty());
@@ -2045,6 +2104,7 @@ fn pending_read_caches_read_only_and_write_failures_or_commit_last_op_stay_recov
             outcomes: BTreeMap::new(),
         },
         last_operation: None,
+        deferred_send_v1: vec![],
         settled_at: BTreeMap::new(),
     };
     storage::write(&path, &seeded).unwrap();
@@ -2136,8 +2196,8 @@ fn corrupt_project_journal_freezes_only_corrupt_project_without_deleting_file() 
     std::fs::write(&bad_path, b"{corrupt-journal-bytes").unwrap();
     std::fs::set_permissions(&bad_path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-    // Journal::new 必须成功隔离损坏项目，绝不崩溃整个 Host，也绝不删除或搬走原文件。
-    let journal = Journal::new(root.path()).unwrap();
+    // Store::new 必须成功隔离损坏项目，绝不崩溃整个 Host，也绝不删除或搬走原文件。
+    let journal = Store::new(root.path()).unwrap();
     assert_eq!(std::fs::read(&bad_path).unwrap(), b"{corrupt-journal-bytes");
 
     let corrupt_err = journal.native_snapshot("proj-corrupt").unwrap_err();

@@ -111,6 +111,7 @@ async fn check_model_targets() {
                 "model-configuration-{}",
                 storage::digest(id.as_bytes())
             ))
+            .await
             .unwrap();
         assert_eq!(intents["outcomes"][&command].is_object(), id == "healthy");
     }
@@ -536,6 +537,7 @@ async fn check_provider_receipts() {
     assert_eq!(receipt["pendingApply"], true);
     assert_eq!(
         backend_receipt(&host, principal, &command)
+            .await
             .unwrap()
             .unwrap()["receipt"],
         *receipt
@@ -593,12 +595,13 @@ async fn provider_partial_apply_keeps_original_pending_receipt() {
     host.schedules
         .connections
         .request_model_application(&host, "healthy", &source, &command, "other-revision")
+        .await
         .unwrap();
     let apply = json!({"method":"providers.command","commandId":command,
         "params":{"sourceId":source,"operation":"apply","expectedRevision":catalog["revision"]}});
     let result = backend_command(&host, "web:fixture", &apply).await;
     let scope = format!("model-configuration-{}", storage::digest(b"gui"));
-    let (_, intents) = host.journal.native_snapshot(&scope).unwrap();
+    let (_, intents) = host.journal.native_snapshot(&scope).await.unwrap();
     assert_eq!(
         intents["outcomes"][&command]["params"]["targetRevision"],
         catalog["revision"]

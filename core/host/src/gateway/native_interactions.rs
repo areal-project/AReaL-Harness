@@ -223,7 +223,7 @@ impl NativeSession<'_> {
             answers: params.get("answers"),
         };
         let digest = areal_local_service::storage::digest(&serde_json::to_vec(&semantic)?);
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, &command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -240,7 +240,7 @@ impl NativeSession<'_> {
             let page0 = self
                 .interaction_page(project, generation, params, 0, 0)
                 .await;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, &command).await? {
                 self.authorize(Some(project), capability)?;
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
@@ -293,7 +293,7 @@ impl NativeSession<'_> {
                             .await;
                         // 每次分片异步返回后优先核对原命令回执（保留授权校验），
                         // 防止并发同 commandId 已落盘后此处按旧令牌或漂移返回矛盾的 TARGET_CHANGED。
-                        if let Some(record) = self.command_record(project, &command)? {
+                        if let Some(record) = self.command_record(project, &command).await? {
                             self.authorize(Some(project), capability)?;
                             ensure!(
                                 record["remote"]["semanticDigest"] == digest,
@@ -345,8 +345,8 @@ impl NativeSession<'_> {
                 "REVIEW_INCOMPLETE"
             );
         }
-        // 所有异步点查结束后、journal 写入前无 `.await` 再做最终查重，防止并发同 commandId 重复准入。
-        if let Some(record) = self.command_record(project, &command)? {
+        // 重复请求优先返回原回执，写入时在串行事务内再次核对身份。
+        if let Some(record) = self.command_record(project, &command).await? {
             self.authorize(Some(project), capability)?;
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
@@ -362,11 +362,6 @@ impl NativeSession<'_> {
             native["answers"] = params["answers"].clone();
         }
         let (id, _) = self.project(project)?;
-        let (revision, mut snapshot) = self.host.journal.native_snapshot(&id)?;
-        ensure!(
-            crate::journal::has_capacity(&snapshot),
-            "RESOURCE_UNAVAILABLE"
-        );
         let operation = uuid::Uuid::new_v4().to_string();
         let mut target = json!({"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"]});
         if let Some(value) = params.get("argumentsDigest") {
@@ -375,11 +370,10 @@ impl NativeSession<'_> {
         let record = json!({"method":"areal/interaction/respond","operationId":operation,"params":native,"threadId":params["threadId"],"turnId":params["turnId"],"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"interaction.respond","capability":capability,"admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":target}});
         self.authorize(Some(project), capability)?;
         ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
-        snapshot["pending"]
-            .as_array_mut()
-            .unwrap()
-            .push(record.clone());
-        self.host.journal.native_replace(&id, revision, snapshot)?;
+        self.host
+            .journal
+            .native_admit(&id, record.clone(), false)
+            .await?;
         let (service_id, current, connection_id) = self
             .host
             .schedules
@@ -421,15 +415,7 @@ impl NativeSession<'_> {
                 settled["error"] = failure.0.clone();
             }
         }
-        settled["accepted"] = json!(settled["admissionState"] == "accepted");
-        settled.as_object_mut().unwrap().remove("params");
-        let (revision, mut snapshot) = self.host.journal.native_snapshot(&id)?;
-        snapshot["pending"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|entry| entry["operationId"] != operation);
-        snapshot["outcomes"][&operation] = settled.clone();
-        self.host.journal.native_replace(&id, revision, snapshot)?;
+        let settled = self.settle_command(&id, settled).await?;
         self.authorize(Some(project), capability)?;
         self.command_result(project, Some(&settled), &command).await
     }

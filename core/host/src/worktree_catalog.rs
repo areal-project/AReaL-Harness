@@ -1068,7 +1068,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                         status["activeTasks"] == 0 && status["pendingQueueItems"] == 0,
                         "worktree has active tasks or queued messages"
                     );
-                    let (_, journal) = host.journal.native_snapshot(&execution.project_id)?;
+                    let (_, journal) = host.journal.native_snapshot(&execution.project_id).await?;
                     ensure!(
                         journal["pending"].as_array().is_some_and(Vec::is_empty),
                         "worktree has unconfirmed submissions"

@@ -224,7 +224,7 @@ async fn managed_server_results_bind_the_original_status_and_drain_operations() 
             assert_eq!(unknown["admissionState"], "accepted");
             assert_eq!(unknown["submissionUnknown"], true);
             assert!(unknown.get("receipt").is_none());
-            let saved = crate::server::workbench_route::backend_receipt(&host, "local", original["commandId"].as_str().unwrap()).unwrap().unwrap();
+            let saved = crate::server::workbench_route::backend_receipt(&host, "local", original["commandId"].as_str().unwrap()).await.unwrap().unwrap();
             assert_eq!(saved["submissionUnknown"], true);
             assert_eq!(saved["commandId"], original["commandId"]);
             assert!(saved.get("receipt").is_none());
@@ -442,6 +442,7 @@ async fn native_archive_settles_only_definitive_core_rejections_without_replayin
             let stored = host
                 .journal
                 .native_receipt(&scope, &rejected)
+                .await
                 .unwrap()
                 .unwrap();
             assert_eq!(stored["admissionState"], "rejected");
@@ -1096,7 +1097,7 @@ async fn native_resource_inspection_uses_current_core_and_redacts_process_argume
             "areal/task/list"=>json!({"data":[],"nextCursor":null}),
             other=>panic!("unexpected inspection RPC {other}"),
         }).await;
-        let (revision,mut journal)=host.journal.native_snapshot("project").unwrap();
+        let (revision,mut journal)=host.journal.native_snapshot("project").await.unwrap();
         let creation=uuid::Uuid::new_v4().to_string();
         let other_creation=uuid::Uuid::new_v4().to_string();
         journal["pending"]=json!([
@@ -1104,7 +1105,7 @@ async fn native_resource_inspection_uses_current_core_and_redacts_process_argume
             {"method":"areal/thread/start","params":{"requestId":creation,"text":"synthetic-creation-body"},"operation":{"requestId":creation,"method":"areal/thread/start","target":{"kind":"project"}}},
             {"method":"areal/thread/start","params":{"requestId":other_creation},"operation":{"requestId":creation,"method":"areal/thread/start","target":{"kind":"project"}}}
         ]);
-        host.journal.native_replace("project",revision,journal.clone()).unwrap();
+        host.journal.native_replace("project",revision,journal.clone()).await.unwrap();
         let value=host.gateway.workbench.resources.command(&host,&source,&json!({"operation":"inspect","includeTasks":true})).await.unwrap();
         assert_eq!(value[0]["projectId"],alias);assert_eq!(value[0]["root"],json!(workspace));
         assert_eq!(value[0]["observation"],"known");assert_eq!(value[0]["restartSafe"],false);
@@ -1115,7 +1116,7 @@ async fn native_resource_inspection_uses_current_core_and_redacts_process_argume
         assert_eq!(value[0]["pendingRequests"][0]["threadId"],"thread");
         assert_eq!(value[0]["pendingRequests"][1],json!({"awaitingResponse":false,"creationRequestId":creation}));
         assert_eq!(value[0]["pendingRequests"][2],json!({"awaitingResponse":false}));
-        assert_eq!(host.journal.native_snapshot("project").unwrap().1["pending"],journal["pending"]);
+        assert_eq!(host.journal.native_snapshot("project").await.unwrap().1["pending"],journal["pending"]);
         close();server.await.unwrap();
         let stopped=host.gateway.workbench.resources.command(&host,&source,&json!({"operation":"inspect"})).await.unwrap();
         assert_eq!(stopped[0]["observation"],"unavailable");

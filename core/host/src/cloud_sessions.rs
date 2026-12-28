@@ -681,54 +681,56 @@ impl CloudSessions {
             );
             let scope = self.connect(host, source, &row, false).await?;
             let original_id = required(&row["binding"], "threadRequestId")?;
-            let created =
-                if workbench_submissions::find(host, &scope.project, original_id)?.is_some() {
-                    let original = workbench_submissions::reconcile(
+            let created = if workbench_submissions::find(host, &scope.project, original_id)
+                .await?
+                .is_some()
+            {
+                let original = workbench_submissions::reconcile(
+                    host,
+                    &scope.project,
+                    &scope.lease,
+                    "areal/thread/start",
+                    json!({"requestId":original_id}),
+                )
+                .await?;
+                ensure!(
+                    original["confirmed"] == true
+                        && original["error"].is_null()
+                        && original["result"].is_object(),
+                    "SUBMISSION_UNKNOWN"
+                );
+                original["result"].clone()
+            } else {
+                let profiles = self
+                    .rpc(host, &scope, "areal/profile/list", json!({}))
+                    .await?;
+                let profiles = profiles["data"]
+                    .as_array()
+                    .context("Invalid Cloud Profile catalog")?;
+                ensure!(
+                    profiles.len() <= 1,
+                    "远端存在多个 Agent Profile，请配置唯一默认运行包"
+                );
+                let caps = self
+                    .rpc(
                         host,
-                        &scope.project,
-                        &scope.lease,
-                        "areal/thread/start",
-                        json!({"requestId":original_id}),
+                        &scope,
+                        "areal/capabilities",
+                        json!({"apiVersion":"areal.core.v1"}),
                     )
                     .await?;
-                    ensure!(
-                        original["confirmed"] == true
-                            && original["error"].is_null()
-                            && original["result"].is_object(),
-                        "SUBMISSION_UNKNOWN"
-                    );
-                    original["result"].clone()
-                } else {
-                    let profiles = self
-                        .rpc(host, &scope, "areal/profile/list", json!({}))
-                        .await?;
-                    let profiles = profiles["data"]
-                        .as_array()
-                        .context("Invalid Cloud Profile catalog")?;
-                    ensure!(
-                        profiles.len() <= 1,
-                        "远端存在多个 Agent Profile，请配置唯一默认运行包"
-                    );
-                    let caps = self
-                        .rpc(
-                            host,
-                            &scope,
-                            "areal/capabilities",
-                            json!({"apiVersion":"areal.core.v1"}),
-                        )
-                        .await?;
-                    let mut params = json!({"requestId":original_id});
-                    if let Some(profile) = profiles.first() {
-                        params["agentProfile"] =
-                            json!({"id":profile["id"],"revision":profile["revision"]});
-                    }
-                    if !caps["features"]["threadCreationJournal"]["binding"].is_null() {
-                        params["creationAdmission"] =
-                            caps["features"]["threadCreationJournal"]["binding"].clone();
-                    }
-                    self.submit(host, &scope, "areal/thread/start", params)
-                        .await?
-                };
+                let mut params = json!({"requestId":original_id});
+                if let Some(profile) = profiles.first() {
+                    params["agentProfile"] =
+                        json!({"id":profile["id"],"revision":profile["revision"]});
+                }
+                if !caps["features"]["threadCreationJournal"]["binding"].is_null() {
+                    params["creationAdmission"] =
+                        caps["features"]["threadCreationJournal"]["binding"].clone();
+                }
+                self.submit(host, &scope, "areal/thread/start", params)
+                    .await?
+            };
             let thread = required(&created["thread"], "id")?.to_owned();
             self.edit(host, source, &id, |current| {
                 ensure!(

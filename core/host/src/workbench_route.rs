@@ -512,12 +512,12 @@ pub(super) fn backend_rejection(receipt: &Value, error: &Value) -> anyhow::Error
 }
 
 /// 跨项目写复用 Host journal。受理后没有可证明的结果就保持 UNKNOWN，重复请求只读原回执。
-pub(super) fn backend_receipt(
+pub(super) async fn backend_receipt(
     host: &Host,
     principal: &str,
     command: &str,
 ) -> Result<Option<Value>> {
-    let receipt = backend_receipt_raw(host, principal, command)?;
+    let receipt = backend_receipt_raw(host, principal, command).await?;
     if let Some(code) = receipt
         .as_ref()
         .and_then(|value| value["settledFailure"].as_str())
@@ -532,14 +532,16 @@ pub(super) fn backend_receipt(
     Ok(receipt)
 }
 
-fn backend_receipt_raw(host: &Host, principal: &str, command: &str) -> Result<Option<Value>> {
+async fn backend_receipt_raw(host: &Host, principal: &str, command: &str) -> Result<Option<Value>> {
     let command = uuid::Uuid::parse_str(command)
         .context("INVALID_PARAMS")?
         .to_string();
-    host.journal.native_receipt(
-        &format!("workbench-{}", storage::digest(principal.as_bytes())),
-        &command,
-    )
+    host.journal
+        .native_receipt(
+            &format!("workbench-{}", storage::digest(principal.as_bytes())),
+            &command,
+        )
+        .await
 }
 
 // 同一受理与结算格式用于原生控制连接和网关，缺少回执时只允许按原命令查询。
@@ -693,7 +695,7 @@ pub(super) async fn backend_command_for(
                 .try_exists()
                 .context("SUBMISSION_UNKNOWN")?)
     };
-    if let Some(mut original) = backend_receipt_raw(host, principal, &command)?
+    if let Some(mut original) = backend_receipt_raw(host, principal, &command).await?
         && !resume_reset(&original)?
     {
         if let Some(code) = original["settledFailure"].as_str() {
@@ -733,9 +735,10 @@ pub(super) async fn backend_command_for(
         );
     }
     let unknown = workbench_outcome(&command, method, &digest, None);
-    if let Some(mut original) =
-        host.journal
-            .native_admit_workbench(&scope, &command, method, unknown.clone())?
+    if let Some(mut original) = host
+        .journal
+        .native_admit_workbench(&scope, &command, method, unknown.clone())
+        .await?
         && !resume_reset(&original)?
     {
         if let Some(code) = original["settledFailure"].as_str() {
@@ -862,7 +865,8 @@ pub(super) async fn backend_command_for(
     if receipt["submissionUnknown"] == false {
         receipt = host
             .journal
-            .native_settle_workbench(&scope, &command, method, &digest, receipt)?;
+            .native_settle_workbench(&scope, &command, method, &digest, receipt)
+            .await?;
     }
     if let Some(error) = failure {
         return Err(error);

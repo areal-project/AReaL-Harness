@@ -1,0 +1,476 @@
+use super::*;
+use Action::*;
+use uuid::Uuid;
+
+pub(crate) fn key() -> Key {
+    Key {
+        principal: "device".into(),
+        execution_project_id: "project".into(),
+        thread_id: "thread".into(),
+        command_id: Uuid::new_v4(),
+    }
+}
+pub(crate) fn submit(text: &str) -> Action {
+    let params = json!({"executionProjectId":"project","threadId":"thread","draftRevision":1,"text":text,"expectedConfigRevision":2});
+    Submit(Box::new(Input {
+        logical_project_id: "logical".into(),
+        source: "source".into(),
+        grant_revision: 1,
+        registration_digest: storage::digest(b"registration"),
+        params: serde_json::from_value(params).unwrap(),
+    }))
+}
+pub(crate) fn fence() -> Box<Fence> {
+    Box::new(Fence {
+        request_id: Uuid::new_v4(),
+        method: "areal/turn/submit".into(),
+        digest: storage::digest(b"submit"),
+        store_binding: CreationAdmission {
+            identity: "store".into(),
+            journal_epoch: Uuid::new_v4().to_string(),
+            core_instance_id: Uuid::new_v4().to_string(),
+        },
+        service_id: "service".into(),
+        generation: "generation".into(),
+        ownership_token: Uuid::new_v4(),
+    })
+}
+#[tokio::test]
+async fn deferred_duplicate_returns_same_durable_receipt() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let (a, b) = tokio::join!(
+        journal.deferred(&k, submit("private")),
+        journal.deferred(&k, submit("private"))
+    );
+    let a = a?;
+    assert_eq!(a.receipt_sequence, b?.receipt_sequence);
+    let reopened = Journal::new(root.path())?;
+    let b = reopened.deferred(&k, submit("private")).await?;
+    assert_eq!(a.receipt_sequence, b.receipt_sequence);
+    assert_eq!(a.stored_at_ms, b.stored_at_ms);
+    assert!(
+        !reopened
+            .native_snapshot("project")
+            .await?
+            .1
+            .to_string()
+            .contains("private")
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn deferred_conflict_and_payload_bounds() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let mut k = key();
+    journal.deferred(&k, submit("a")).await?;
+    assert_eq!(
+        journal
+            .deferred(&k, submit("b"))
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "COMMAND_CONFLICT"
+    );
+    k.principal = "other".into();
+    assert_eq!(
+        journal.deferred(&k, Read).await.err().unwrap().to_string(),
+        "NOT_FOUND"
+    );
+    assert!(
+        journal
+            .deferred(&k, submit(&"x".repeat(65537)))
+            .await
+            .is_err()
+    );
+    journal.deferred(&k, submit("b")).await?;
+    Ok(())
+}
+#[tokio::test]
+async fn deferred_cancel_and_dispatch_race() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    for phase in 0..3 {
+        let k = key();
+        let stored = journal.deferred(&k, submit("private")).await?;
+        let rev = stored.receipt_sequence;
+        if phase == 0 {
+            let (cancel, claim) =
+                tokio::join!(biased; journal.deferred(&k,Cancel),journal.deferred(&k,Claim(rev)));
+            assert!(matches!(cancel?.phase, Phase::Cancelled) && claim.is_err());
+            continue;
+        }
+        let claim = journal.deferred(&k, Claim(rev)).await?;
+        let dispatch = journal.deferred(&k, Dispatch(claim.receipt_sequence, fence()));
+        let cancel = journal.deferred(&k, Cancel);
+        if phase == 1 {
+            let (c, d) = tokio::join!(biased;cancel,dispatch);
+            assert!(matches!(c?.phase, Phase::Cancelled) && d.is_err());
+        } else {
+            let (d, c) = tokio::join!(biased;dispatch,cancel);
+            let d = d?;
+            assert!(matches!(d.phase, Phase::Dispatching));
+            let c = c?;
+            assert!(c.cancel_requested && matches!(c.phase, Phase::Dispatching));
+            assert!(c.receipt_sequence > d.receipt_sequence);
+            for proof in [
+                Completion::Dispatched(Uuid::new_v4()),
+                Completion::BeforeDispatch(c.receipt_sequence),
+            ] {
+                assert!(
+                    journal
+                        .deferred(&k, Finish(proof, Phase::Unknown))
+                        .await
+                        .is_err()
+                );
+            }
+            let done = journal
+                .deferred(
+                    &k,
+                    Finish(
+                        Completion::Dispatched(d.fence.unwrap().ownership_token),
+                        Phase::Accepted {
+                            target: Target::TurnId("turn".into()),
+                        },
+                    ),
+                )
+                .await?;
+            assert!(done.input.is_none() && done.cancel_requested);
+            assert_eq!(serde_json::to_value(done.receipt()?)?["turnId"], "turn");
+        }
+    }
+    let path = root
+        .path()
+        .join("host/journals/records")
+        .join(format!("{}.json", storage::digest(b"project")));
+    assert_eq!(
+        std::fs::metadata(&path)?.permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!std::fs::read_to_string(path)?.contains("private"));
+    Ok(())
+}
+#[tokio::test]
+async fn deferred_restart_reclaims_only_before_dispatch() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let old = Journal::new(root.path())?;
+    let a = key();
+    let b = key();
+    let mut seq = 0;
+    let binding = fence();
+    for k in [&a, &b] {
+        let stored = old.deferred(k, submit("message")).await?;
+        let claim = old.deferred(k, Claim(stored.receipt_sequence)).await?;
+        if k == &a {
+            seq = claim.receipt_sequence;
+        } else {
+            old.deferred(k, Dispatch(claim.receipt_sequence, binding.clone()))
+                .await?;
+        }
+    }
+    let new = Journal::new(root.path())?;
+    let row = new.deferred(&a, Read).await?;
+    assert!(matches!(row.phase, Phase::Stored) && row.receipt_sequence > seq);
+    let claim = new.deferred(&a, Claim(row.receipt_sequence)).await?;
+    assert!(
+        old.deferred(&a, Dispatch(claim.receipt_sequence, fence()))
+            .await
+            .is_err()
+    );
+    let unknown = new.deferred(&b, submit("message")).await?;
+    assert!(matches!(unknown.phase, Phase::Unknown));
+    assert_eq!(unknown.fence.unwrap().request_id, binding.request_id);
+    assert!(
+        new.deferred(&b, Claim(unknown.receipt_sequence))
+            .await
+            .is_err()
+    );
+    let finish = || {
+        Finish(
+            Completion::Dispatched(binding.ownership_token),
+            Phase::Accepted {
+                target: Target::TurnId("original".into()),
+            },
+        )
+    };
+    assert!(old.deferred(&b, finish()).await.is_err());
+    new.deferred(&b, Cancel).await?;
+    assert!(matches!(
+        new.deferred(&b, finish()).await?.phase,
+        Phase::Accepted { .. }
+    ));
+    assert!(new.deferred(&b, finish()).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn deferred_quota_and_failed_fence_keep_the_original_request() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("original")).await?;
+    let claimed = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
+    FAIL_RECORD_WRITES.set(true);
+    let failure = journal
+        .deferred(&k, Dispatch(claimed.receipt_sequence, fence()))
+        .await;
+    FAIL_RECORD_WRITES.set(false);
+    assert!(failure.is_err());
+    let current = journal.deferred(&k, Read).await?;
+    assert!(current.fence.is_none() && matches!(current.phase, Phase::Preparing));
+    assert_eq!(current.receipt_sequence, claimed.receipt_sequence);
+    for _ in 1..MAX_PENDING {
+        journal.deferred(&key(), submit("x")).await?;
+    }
+    assert!(journal.deferred(&key(), submit("full")).await.is_err());
+    assert_eq!(
+        journal
+            .deferred(&k, submit("original"))
+            .await?
+            .receipt_sequence,
+        claimed.receipt_sequence
+    );
+    let error = serde_json::from_value(json!({"code":"TARGET_CHANGED","message":"changed"}))?;
+    let rejected = journal
+        .deferred(
+            &k,
+            Finish(
+                Completion::BeforeDispatch(current.receipt_sequence),
+                Phase::Rejected { error },
+            ),
+        )
+        .await?;
+    assert!(rejected.input.is_none());
+    assert_eq!(
+        serde_json::to_value(rejected.receipt()?)?["error"]["code"],
+        "TARGET_CHANGED"
+    );
+    journal.deferred(&key(), submit("available")).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deferred_lost_ack_stays_in_order_and_keeps_demand() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    journal.native_revision("project").await?;
+    let (entered, release) = pause_next_write();
+    {
+        let admission = journal.deferred(&k, submit("lost"));
+        tokio::pin!(admission);
+        tokio::select! {_ = &mut admission=>panic!("write has not been released"),result=entered=>result?}
+    }
+    assert!(journal.deferred_demand(Some("project")));
+    release.send(())?;
+    let row = journal.deferred(&k, Read).await?;
+    assert!(journal.deferred_demand(None));
+    let claim = journal.deferred(&k, Claim(row.receipt_sequence)).await?;
+    let sent = journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, fence()))
+        .await?;
+    let accepted = journal
+        .deferred(
+            &k,
+            Finish(
+                Completion::Dispatched(sent.fence.unwrap().ownership_token),
+                Phase::Accepted {
+                    target: Target::QueueItemId("queued".into()),
+                },
+            ),
+        )
+        .await?;
+    let receipt = serde_json::to_value(accepted.receipt()?)?;
+    assert_eq!(receipt["queueItemId"], "queued");
+    assert!(receipt.get("turnId").is_none() && !journal.deferred_demand(None));
+    let new = Journal::new(root.path())?;
+    assert_eq!(
+        serde_json::to_value(new.deferred(&k, submit("lost")).await?.receipt()?)?,
+        receipt
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_quarantined_recovery_does_not_hold_host_demand() -> Result<()> {
+    for corrupt in [true, false] {
+        let root = tempfile::tempdir()?;
+        let k = key();
+        let journal = Journal::new(root.path())?;
+        journal.deferred(&k, submit("a")).await?;
+        drop(journal);
+        let path = root
+            .path()
+            .join("host/journals/records")
+            .join(format!("{}.json", storage::digest(b"project")));
+        if corrupt {
+            let mut record: Record = storage::read(&path)?;
+            record.deferred_send_v1[0].semantic_digest = storage::digest(b"corrupt");
+            storage::write(&path, &record)?;
+        }
+        let original = std::fs::read(&path)?;
+        FAIL_RECORD_WRITES.set(!corrupt);
+        let reopened = Journal::new(root.path());
+        FAIL_RECORD_WRITES.set(false);
+        let reopened = reopened?;
+        assert!(reopened.is_project_corrupt("project"));
+        assert!(!reopened.deferred_demand(None));
+        assert!(!reopened.deferred_demand(Some("project")));
+        assert!(reopened.deferred(&k, Read).await.is_err());
+        assert_eq!(std::fs::read(&path)?, original);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_frozen_retry_does_not_replace_original_grant() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("a")).await?;
+    let Submit(mut retry) = submit("a") else {
+        unreachable!()
+    };
+    retry.grant_revision = 2;
+    retry.registration_digest = storage::digest(b"new");
+    retry.source = "different".into();
+    let duplicate = journal.deferred(&k, Submit(retry.clone())).await?;
+    assert_eq!(duplicate.receipt_sequence, stored.receipt_sequence);
+    assert_eq!(duplicate.input.unwrap().grant_revision, 1);
+    let done = journal.deferred(&k, Cancel).await?;
+    assert_eq!(
+        journal
+            .deferred(&k, Submit(retry.clone()))
+            .await?
+            .receipt_sequence,
+        done.receipt_sequence
+    );
+    retry.logical_project_id = "other".into();
+    assert_eq!(
+        journal
+            .deferred(&k, Submit(retry))
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "COMMAND_CONFLICT"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_command_conflict_across_threads() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("a")).await?;
+    let mut other = k.clone();
+    other.thread_id = "elsewhere".into();
+    let Submit(mut retry) = submit("a") else {
+        unreachable!()
+    };
+    retry.params.thread_id = other.thread_id.clone();
+    assert_eq!(
+        journal
+            .deferred(&other, Submit(retry))
+            .await
+            .err()
+            .unwrap()
+            .to_string(),
+        "COMMAND_CONFLICT"
+    );
+    for action in [
+        Cancel,
+        Read,
+        Claim(stored.receipt_sequence),
+        Dispatch(stored.receipt_sequence, fence()),
+    ] {
+        assert_eq!(
+            journal
+                .deferred(&other, action)
+                .await
+                .err()
+                .unwrap()
+                .to_string(),
+            "NOT_FOUND"
+        );
+    }
+    assert_eq!(
+        journal.deferred(&k, Read).await?.receipt_sequence,
+        stored.receipt_sequence
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_model_selection_checks_utf8_bytes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    for (provider, model, valid) in [
+        ("".into(), "x".into(), false),
+        ("x".into(), "".into(), false),
+        ("x".repeat(129), "x".into(), false),
+        ("x".into(), "模".repeat(43), false),
+        ("x".repeat(128), "é".repeat(64), true),
+    ] {
+        let Submit(mut input) = submit("a") else {
+            unreachable!()
+        };
+        input.params.model = Some(areal_protocol::host::RemoteModelSelection {
+            provider_id: provider,
+            model_id: model,
+        });
+        assert_eq!(journal.deferred(&key(), Submit(input)).await.is_ok(), valid);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_missing_lookup_never_creates_a_record() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    for action in [Read, Cancel, Claim(1), Dispatch(2, fence())] {
+        assert_eq!(
+            journal
+                .deferred(&key(), action)
+                .await
+                .err()
+                .unwrap()
+                .to_string(),
+            "NOT_FOUND"
+        );
+        assert_eq!(
+            std::fs::read_dir(root.path().join("host/journals/records"))?.count(),
+            0
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_reserved_id_collision_returns_a_wire_error() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let params = json!({"requestId":Uuid::new_v4(),"expectedGeneration":"g","projectId":"project","expectedRevision":0,"sha256":storage::digest(b"x"),"byteLength":1});
+    let (entered, release) = pause_next_write();
+    let first = journal.dispatch("journal.prepare", params.clone(), "first");
+    let collide = async {
+        entered.await.unwrap();
+        let error = journal
+            .dispatch("journal.prepare", params, "second")
+            .await
+            .unwrap_err();
+        release.send(()).unwrap();
+        error
+    };
+    let (first, error) = tokio::join!(biased;first,collide);
+    assert_eq!(first?["state"], "prepared");
+    assert_eq!(
+        error.downcast_ref::<crate::wire::Error>().map(|e| e.code),
+        Some("requestConflict")
+    );
+    Ok(())
+}

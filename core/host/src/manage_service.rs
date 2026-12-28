@@ -3042,7 +3042,7 @@ impl ManageService {
             "COMMAND_FAILED",
             "缺少原创建请求标识或父任务",
         )?;
-        if let Ok((_, snapshot)) = host.journal.native_snapshot(&scope.canonical_id)
+        if let Ok((_, snapshot)) = host.journal.native_snapshot(&scope.canonical_id).await
             && let Some(pending) = snapshot["pending"].as_array().and_then(|rows| {
                 rows.iter()
                     .find(|r| r["operationId"] == req_id || r["params"]["requestId"] == req_id)
@@ -3142,7 +3142,8 @@ impl ManageService {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                if workbench_submissions::find(host, &scope.canonical_id, &request_id)?
+                if workbench_submissions::find(host, &scope.canonical_id, &request_id)
+                    .await?
                     .is_some_and(|entry| entry.get("status").is_none())
                 {
                     anyhow::bail!("SUBMISSION_UNKNOWN");
@@ -3213,7 +3214,7 @@ impl ManageService {
             ));
         }
 
-        if let Ok((_, snapshot)) = host.journal.native_snapshot(&scope.canonical_id)
+        if let Ok((_, snapshot)) = host.journal.native_snapshot(&scope.canonical_id).await
             && let Some(pending) = snapshot["pending"].as_array().and_then(|rows| {
                 rows.iter()
                     .find(|r| r["operationId"] == req_id || r["params"]["requestId"] == req_id)

@@ -165,7 +165,9 @@ pub(super) async fn resolve_project_scope(
                 let Ok(registration) = worktree_catalog::project(host, source, owner_alias) else {
                     continue;
                 };
-                if let Ok((_, snapshot)) = host.journal.native_snapshot(&registration.project_id) {
+                if let Ok((_, snapshot)) =
+                    host.journal.native_snapshot(&registration.project_id).await
+                {
                     let matched = snapshot["outcomes"].get(req_id).is_some()
                         || snapshot["pending"].as_array().is_some_and(|rows| {
                             rows.iter().any(|row| {
@@ -1362,7 +1364,9 @@ async fn dismiss_recovery(host: &Rc<Host>, source: &str, request: &Value) -> Res
     let req_id = identifier(obj.get("requestId"))?;
     let scope = resolve_project_scope(host, source, request, false, true).await?;
     let _ = core_capabilities(host, &scope.canonical_id).await?;
-    host.journal.native_dismiss(&scope.canonical_id, req_id)?;
+    host.journal
+        .native_dismiss(&scope.canonical_id, req_id)
+        .await?;
     host.changed();
     Ok(json!({
         "projects": [],
@@ -2243,7 +2247,7 @@ mod tests {
                 .await
                 .unwrap();
                 assert_eq!(dismissed["projects"], json!([]));
-                let (_, journal_after) = host.journal.native_snapshot("project").unwrap();
+                let (_, journal_after) = host.journal.native_snapshot("project").await.unwrap();
                 assert!(journal_after["outcomes"].get(&q_req).is_none());
 
                 // 7. side start / list / context / send

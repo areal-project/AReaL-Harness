@@ -213,7 +213,7 @@ async fn detail_case(mode: &str) {
     } else {
         f.request("attention.read", target.clone(), None)
     };
-    let original_journal = f.host.journal.native_snapshot("project").unwrap();
+    let original_journal = f.host.journal.native_snapshot("project").await.unwrap();
     storage::write(&run.join("detail-request.json"), &request).unwrap();
     let reading = Fixture::dispatch(session, request);
     let frame = tokio::time::timeout(Duration::from_secs(20), &mut proxy.observed)
@@ -305,7 +305,7 @@ async fn detail_case(mode: &str) {
         assert_eq!(body, expected_body);
     }
     assert_eq!(
-        f.host.journal.native_snapshot("project").unwrap(),
+        f.host.journal.native_snapshot("project").await.unwrap(),
         original_journal
     );
     if mode == "preflight-revoke" {
@@ -437,7 +437,7 @@ async fn native_delayed_duplicate_preflight_preserves_original_outcome() {
             let accepted = winner.request(&request).await.unwrap();
             assert_eq!(accepted["admissionState"], "accepted");
             assert_eq!(accepted["commandId"], command);
-            let journal = f.host.journal.native_snapshot("project").unwrap();
+            let journal = f.host.journal.native_snapshot("project").await.unwrap();
             let operation = accepted["operationId"].as_str().unwrap();
             assert_eq!(journal.1["outcomes"][operation]["remote"]["commandId"], command);
             let mut journal_target = target.clone();
@@ -449,7 +449,7 @@ async fn native_delayed_duplicate_preflight_preserves_original_outcome() {
                 .expect("duplicate outcome deadline")
                 .unwrap();
             assert_eq!(duplicate.unwrap(), accepted);
-            assert_eq!(f.host.journal.native_snapshot("project").unwrap(), journal);
+            assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), journal);
             let requests = proxy.requests.borrow().clone();
             let responses: Vec<_> = requests
                 .iter()
@@ -542,7 +542,7 @@ async fn native_command_observation_fences_capability_and_service_changes() {
                 .await;
                 assert_eq!(terminal["status"], "completed");
                 assert_eq!(std::fs::read_to_string(&native.effect).unwrap(), "x");
-                let journal = f.host.journal.native_snapshot("project").unwrap();
+                let journal = f.host.journal.native_snapshot("project").await.unwrap();
                 (f.close)();
                 let mut proxy =
                     attach_detail_proxy(&mut f, &native, target.clone(), 0, "answered").await;
@@ -570,7 +570,7 @@ async fn native_command_observation_fences_capability_and_service_changes() {
                     .unwrap();
                 let error = result.unwrap_err().to_string();
                 assert_eq!(error, if mode == "capability" { "FORBIDDEN" } else { "RESYNC_REQUIRED" });
-                assert_eq!(f.host.journal.native_snapshot("project").unwrap(), journal);
+                assert_eq!(f.host.journal.native_snapshot("project").await.unwrap(), journal);
                 assert!(proxy.requests.borrow().iter().all(|r| r["method"] != "areal/interaction/respond"));
                 assert_eq!(std::fs::read_to_string(&native.effect).unwrap(), "x");
                 storage::write(

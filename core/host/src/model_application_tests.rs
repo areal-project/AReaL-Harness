@@ -60,15 +60,15 @@ impl Fixture {
         let path = directory.join(".areal/config.toml");
         storage::private_dir(path.parent().unwrap()).unwrap();
         std::fs::write(&path,"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
-        let fixture = Self::connected(root, base, path).await;
-        assert!(
-            desired(&fixture.host, &fixture.session).unwrap().is_some(),
-            "fixture must have a committed credential source"
-        );
-        fixture
+        Self::connected(root, base, path, true).await
     }
 
-    async fn connected(root: tempfile::TempDir, base: Host, path: PathBuf) -> Self {
+    async fn connected(
+        root: tempfile::TempDir,
+        base: Host,
+        path: PathBuf,
+        require_source: bool,
+    ) -> Self {
         let registration = base.slots.borrow()["project"].registration.clone();
         let launch = LaunchInputs {
             workspace: registration.workspace.clone(),
@@ -154,6 +154,13 @@ impl Fixture {
             session.current(&host),
             "fixture must install a current execution connection"
         );
+        // 异步读取会让出执行权。先验证夹具，再启动观察者，让调用者同步写完初始配置。
+        if require_source {
+            assert!(
+                desired(&host, &session).await.unwrap().is_some(),
+                "fixture must have a committed credential source"
+            );
+        }
         let runner = tokio::task::spawn_local(run(host.clone(), session.clone())).abort_handle();
         Self {
             _root: root,
@@ -265,7 +272,12 @@ async fn unknown_original_apply_is_not_replayed_and_new_desired_configuration_ca
             })
             .await
             .unwrap();
-            let (_, journal) = f.host.journal.native_snapshot(&scope("project")).unwrap();
+            let (_, journal) = f
+                .host
+                .journal
+                .native_snapshot(&scope("project"))
+                .await
+                .unwrap();
             assert_eq!(journal["pending"].as_array().unwrap().len(), 1);
             assert_eq!(journal["pending"][0]["params"]["requestId"], original);
             assert!(journal["pending"][0]["params"].get("credentials").is_none());
@@ -314,6 +326,7 @@ async fn busy_project_defers_without_admission_then_applies_when_idle() {
             let mut f = Fixture::new().await;
             let initial = f.call("areal/server/modelConfiguration/read").await;
             let revision = desired(&f.host, &f.session)
+                .await
                 .unwrap()
                 .unwrap()
                 .document
@@ -325,7 +338,12 @@ async fn busy_project_defers_without_admission_then_applies_when_idle() {
             let read = f.call("areal/server/modelConfiguration/read").await;
             assert_eq!(f.session.model_application.read()["kind"], "deferred");
             assert!(
-                f.host.journal.native_snapshot(&scope("project")).unwrap().1["pending"]
+                f.host
+                    .journal
+                    .native_snapshot(&scope("project"))
+                    .await
+                    .unwrap()
+                    .1["pending"]
                     .as_array()
                     .unwrap()
                     .is_empty()
@@ -338,7 +356,12 @@ async fn busy_project_defers_without_admission_then_applies_when_idle() {
             assert_eq!(apply.request["params"]["targetRevision"], revision);
             f.applied(apply, &revision, 1).await;
             assert!(
-                f.host.journal.native_snapshot(&scope("project")).unwrap().1["pending"]
+                f.host
+                    .journal
+                    .native_snapshot(&scope("project"))
+                    .await
+                    .unwrap()
+                    .1["pending"]
                     .as_array()
                     .unwrap()
                     .is_empty()
@@ -351,7 +374,7 @@ async fn busy_project_defers_without_admission_then_applies_when_idle() {
 async fn known_rejection_waits_for_explicit_intent_before_new_application() {
     tokio::task::LocalSet::new().run_until(async {
         let mut f = Fixture::new().await;
-        let revision = desired(&f.host,&f.session).unwrap().unwrap().document.revision;
+        let revision = desired(&f.host,&f.session).await.unwrap().unwrap().document.revision;
         f.call("areal/server/modelConfiguration/read").await.reply(f.proof("old",0));
         f.call("areal/server/status").await.reply(json!({"restartSafe":true}));
         let apply = f.call("areal/server/modelConfiguration/apply").await;
@@ -365,16 +388,16 @@ async fn known_rejection_waits_for_explicit_intent_before_new_application() {
         assert_eq!(f.session.model_application.read()["kind"],"failed");
         // 第二轮仍只读；明确重试意图才允许新准入，配置文件不需要改写。
         let command = uuid::Uuid::new_v4().to_string();
-        let source = desired(&f.host,&f.session).unwrap().unwrap().source;
-        intent(&f.host,"project",&source,&command,&revision).unwrap();
-        intent(&f.host,"project",&source,&command,&revision).unwrap();
+        let source = desired(&f.host,&f.session).await.unwrap().unwrap().source;
+        intent(&f.host,"project",&source,&command,&revision).await.unwrap();
+        intent(&f.host,"project",&source,&command,&revision).await.unwrap();
         read.reply(f.proof("old",0));
         f.call("areal/server/modelConfiguration/read").await.reply(f.proof("old",0));
         f.call("areal/server/status").await.reply(json!({"restartSafe":true}));
         let apply = f.call("areal/server/modelConfiguration/apply").await;
         assert_ne!(apply.request["params"]["requestId"],original);
         let next = f.applied(apply,&revision,1).await;
-        let journal = f.host.journal.native_snapshot(&scope("project")).unwrap().1;
+        let journal = f.host.journal.native_snapshot(&scope("project")).await.unwrap().1;
         assert_eq!(journal["outcomes"][original]["response"]["error"]["data"]["reason"],"INVALID_CONFIGURATION");
         assert_eq!(journal["outcomes"][next]["response"]["result"]["applied"]["revision"],revision);
     }).await;
@@ -387,6 +410,7 @@ async fn replaced_generation_cannot_publish_late_configuration_proof() {
             let mut f = Fixture::new().await;
             let read = f.call("areal/server/modelConfiguration/read").await;
             let revision = desired(&f.host, &f.session)
+                .await
                 .unwrap()
                 .unwrap()
                 .document
@@ -405,7 +429,12 @@ async fn replaced_generation_cannot_publish_late_configuration_proof() {
             tokio::task::yield_now().await;
             assert_ne!(f.session.model_application.read()["kind"], "applied");
             assert!(
-                f.host.journal.native_snapshot(&scope("project")).unwrap().1["pending"]
+                f.host
+                    .journal
+                    .native_snapshot(&scope("project"))
+                    .await
+                    .unwrap()
+                    .1["pending"]
                     .as_array()
                     .unwrap()
                     .is_empty()
@@ -419,7 +448,7 @@ async fn stored_credentials_only_enter_private_core_apply_and_never_application_
     tokio::task::LocalSet::new().run_until(async {
         let mut f = Fixture::new().await;
         let read = f.call("areal/server/modelConfiguration/read").await;
-        let source = desired(&f.host,&f.session).unwrap().unwrap().source;
+        let source = desired(&f.host,&f.session).await.unwrap().unwrap().source;
         let reference = "AREAL_CREDENTIAL_fixture";
         f.host.registry.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
             "expectedGeneration":f.host.identity.generation,"expectedRevision":0,
@@ -450,7 +479,7 @@ async fn stored_credentials_only_enter_private_core_apply_and_never_application_
         tokio::time::timeout(Duration::from_secs(5),async {
             while f.session.model_application.read()["kind"] != "applied" { changes.changed().await.unwrap(); }
         }).await.unwrap();
-        let journal = f.host.journal.native_snapshot(&scope("project")).unwrap().1;
+        let journal = f.host.journal.native_snapshot(&scope("project")).await.unwrap().1;
         assert!(journal["outcomes"][id]["response"]["result"].is_object());
         assert!(!journal.to_string().contains("synthetic-model-application-key"));
         assert!(!std::fs::read_to_string(&f.path).unwrap().contains("synthetic-model-application-key"));
@@ -471,6 +500,7 @@ async fn missing_environment_key_does_not_reapply_the_loaded_revision_on_catalog
                 })
                 .unwrap();
             let revision = desired(&f.host, &f.session)
+                .await
                 .unwrap()
                 .unwrap()
                 .document
@@ -500,7 +530,12 @@ async fn missing_environment_key_does_not_reapply_the_loaded_revision_on_catalog
             .await
             .unwrap();
             assert!(
-                f.host.journal.native_snapshot(&scope("project")).unwrap().1["outcomes"]
+                f.host
+                    .journal
+                    .native_snapshot(&scope("project"))
+                    .await
+                    .unwrap()
+                    .1["outcomes"]
                     .as_object()
                     .unwrap()
                     .is_empty()
@@ -550,7 +585,7 @@ async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut f = Fixture::with_setup().await;
-            let b = desired(&f.host, &f.session).unwrap().unwrap().source;
+            let b = desired(&f.host, &f.session).await.unwrap().unwrap().source;
             let a = crate::workbench_owner::setup::tests::source(&f.host.registry);
             f.add_setup("prov_a", Some(a)).await;
             f.add_setup("unused", Some(b.clone())).await;
@@ -572,7 +607,7 @@ async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
                 &[],
             )
             .unwrap();
-            let d = desired(&f.host, &f.session).unwrap().unwrap();
+            let d = desired(&f.host, &f.session).await.unwrap().unwrap();
             assert_eq!(d.providers.unavailable.len(), 2);
             assert_eq!(
                 d.providers.unavailable[&name],
@@ -587,7 +622,7 @@ async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
                 .unwrap()
                 .credentials
                 .insert(name.clone(), "held".into());
-            assert!(desired(&f.host, &f.session).is_err());
+            assert!(desired(&f.host, &f.session).await.is_err());
             f.host
                 .slots
                 .borrow_mut()
@@ -607,7 +642,7 @@ async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
                 .unwrap()
                 .enabled = true;
             areal_config::models::write(&config, update, &[]).unwrap();
-            assert!(desired(&f.host, &f.session).is_err());
+            assert!(desired(&f.host, &f.session).await.is_err());
         })
         .await;
 }
@@ -619,6 +654,7 @@ async fn setup_r1_hot_apply_propagates_vault_error() {
             let mut f = Fixture::with_setup().await;
             f.add_setup("prov_b", None).await;
             let revision = desired(&f.host, &f.session)
+                .await
                 .unwrap()
                 .unwrap()
                 .document
@@ -684,10 +720,10 @@ async fn native_save(case: SaveCase) -> Result<()> {
     let id = if external { "other-project" } else { "project" };
     let row = json!({"id":id,"root":registration.workspace,"projectless":projectless});
     storage::write(&native.join("projects.json"), &json!([row]))?;
-    let mut f = Fixture::connected(root, base, launch_home.join("config.toml")).await;
+    let mut f = Fixture::connected(root, base, launch_home.join("config.toml"), false).await;
     f.runner.abort();
     if matches!(case, SaveCase::ExternalAfterWorktree) {
-        assert!(desired(&f.host, &f.session)?.is_none());
+        assert!(desired(&f.host, &f.session).await?.is_none());
         Box::pin(crate::server::worktree_catalog::register_test_worktree(
             &f.host,
             &source,
@@ -712,9 +748,9 @@ async fn native_save(case: SaveCase) -> Result<()> {
     let saved = providers
         .write(&f.host, &source, &command, &request)
         .await?;
-    let journal = f.host.journal.native_snapshot(&scope("project"))?.1;
+    let journal = f.host.journal.native_snapshot(&scope("project")).await?.1;
     let intent = &journal["outcomes"][&command];
-    let target = desired(&f.host, &f.session)?;
+    let target = desired(&f.host, &f.session).await?;
     if external {
         assert!(intent.is_null(), "external CLI received a model intent");
         assert!(target.is_none());
@@ -790,7 +826,7 @@ async fn native_save(case: SaveCase) -> Result<()> {
     if split {
         storage::write(&native.join("projects.json"), &json!([]))?;
         assert!(!f.host.project_uses_shared_config(&registration));
-        assert!(desired(&f.host, &f.session)?.is_none());
+        assert!(desired(&f.host, &f.session).await?.is_none());
     }
     Ok(())
 }
@@ -834,5 +870,72 @@ async fn native_save_accepts_config_directory_alias_on_either_side() -> Result<(
         .await?;
     LocalSet::new()
         .run_until(native_save(SaveCase::LaunchAlias))
+        .await
+}
+
+#[tokio::test]
+async fn r2_model_intent_and_apply_share_one_revision_order() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = crate::server::schedules::tests::fixture(root.path());
+    let scope = scope("project");
+    host.journal.native_revision(&scope).await?;
+    let apply = json!({"method":"areal/server/modelConfiguration/apply","params":{"requestId":"apply"},"operationId":"apply","rustOwner":true});
+    let record = intent(&host, "project", "source", "command", "target");
+    let (record, submit) =
+        tokio::join!(biased; record,host.journal.native_admit(&scope,apply.clone(),false));
+    submit?;
+    record?;
+    intent(&host, "project", "source", "command", "target").await?;
+    assert!(
+        intent(&host, "project", "source", "command", "changed")
+            .await
+            .is_err()
+    );
+    let (revision, snapshot) = host.journal.native_snapshot(&scope).await?;
+    assert_eq!(revision, 2);
+    assert_eq!(snapshot["pending"][0], apply);
+    assert_eq!(snapshot["outcomes"]["command"]["intentRevision"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn r2_intent_during_live_apply_preserves_both_outcomes() -> Result<()> {
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.runner.abort();
+            let (host, session) = (f.host.clone(), f.session.clone());
+            let job = tokio::task::spawn_local(async move { pass(&host, &session).await });
+            f.call("areal/server/modelConfiguration/read")
+                .await
+                .reply(f.proof("old", 0));
+            f.call("areal/server/status")
+                .await
+                .reply(json!({"restartSafe":true}));
+            let apply = f.call("areal/server/modelConfiguration/apply").await;
+            let id = apply.request["params"]["requestId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let target = apply.request["params"]["targetRevision"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let mut proof = f.proof(&target, 1);
+            apply.reply(proof.clone());
+            let read = f.call("areal/server/modelConfiguration/read").await;
+            assert_eq!(read.request["params"]["requestId"], id);
+            proof["operation"] = json!({"requestId":id,"state":"applied","result":proof});
+            read.reply(proof);
+            let (intent, settled) =
+                tokio::join!(biased; intent(&f.host,"project","source","command",&target),job);
+            intent?;
+            settled??;
+            let (_, snapshot) = f.host.journal.native_snapshot(&scope("project")).await?;
+            assert_eq!(snapshot["pending"], json!([]));
+            assert_eq!(snapshot["outcomes"][&id]["status"], "completed");
+            assert_eq!(snapshot["outcomes"]["command"]["status"], "completed");
+            Ok(())
+        })
         .await
 }

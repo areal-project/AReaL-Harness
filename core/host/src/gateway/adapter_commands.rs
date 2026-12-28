@@ -49,10 +49,10 @@ impl Session {
             .as_str()
             .filter(|id| uuid::Uuid::parse_str(id).is_ok());
         let existing = if write || matches!(method, "interaction.respond" | "turn.stop") {
-            command
-                .map(|id| self.command_record(project, id))
-                .transpose()?
-                .flatten()
+            match command {
+                Some(id) => self.command_record(project, id).await?,
+                None => None,
+            }
         } else {
             None
         };
@@ -90,7 +90,7 @@ impl Session {
                 .filter(|v| v.starts_with("adapter-"))
         {
             let scope = self.creation_command_scope(&self.project_id(project)?);
-            let (_, snapshot) = self.host.journal.native_snapshot(&scope)?;
+            let (_, snapshot) = self.host.journal.native_snapshot(&scope).await?;
             let row = snapshot["outcomes"]
                 .as_object()
                 .context("RESOURCE_UNAVAILABLE")?
@@ -158,18 +158,18 @@ impl Session {
                         .check_send_recovery(&self.project_id(project)?)
                         .await?;
                 }
-                self.project(project)
-                    .map_err(|error| {
+                match self.project(project) {
+                    Ok((_, generation)) => generation,
+                    Err(error)
                         if write
                             && error.to_string() == "CORE_UNAVAILABLE"
                             && let Some(command) = command
-                            && matches!(self.command_record(project, command), Ok(None))
-                        {
-                            return ProjectUnavailableBeforeAdmission.into();
-                        }
-                        error
-                    })?
-                    .1
+                            && matches!(self.command_record(project, command).await, Ok(None)) =>
+                    {
+                        return Err(ProjectUnavailableBeforeAdmission.into());
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         };
         if write && existing.is_none() {
@@ -212,7 +212,7 @@ impl Session {
                     && error.to_string() == "RESYNC_REQUIRED"
                     && let Some(command) = command =>
             {
-                self.resync_rejection(project, command)
+                self.resync_rejection(project, command).await
             }
             Err(error) => Err(error),
             _ => Err(fail("INVALID_RESPONSE")),
@@ -256,7 +256,10 @@ impl Session {
             let id = self.project_id(project)?;
             self.host.check_send_recovery(&id).await?;
             self.authorize(Some(project), capability)?;
-            if let Some(row) = self.command_record(project, text(request, "commandId")?)? {
+            if let Some(row) = self
+                .command_record(project, text(request, "commandId")?)
+                .await?
+            {
                 return self.bound_retry(project, request, &row).await;
             }
         }
@@ -384,7 +387,6 @@ impl Session {
         };
         let operation = uuid::Uuid::new_v4().to_string();
         let scope = self.creation_command_scope(&self.project_id(project)?);
-        let (revision, snapshot) = self.host.journal.native_snapshot(&scope)?;
         let mut remote = json!(binding);
         remote.as_object_mut().unwrap().extend(json!({"hostId":self.host_peer,"projectId":project,"devicePeerId":self.peer,"commandId":command,"method":method,"capability":capability,"admittedGrantRevision":self.grant["revision"],"semanticDigest":semantic,"target":{"threadId":thread}}).as_object().unwrap().clone());
         let row = json!({"remote":remote,"operationId":operation,"method":method,"params":{"threadId":thread},"dispatchStarted":true});
@@ -392,13 +394,11 @@ impl Session {
             serde_json::to_vec(&row)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"
         );
-        self.host.journal.native_admit(
-            &scope,
-            revision,
-            snapshot,
-            row.clone(),
-            method == "session.send",
-        )?;
+        self.host
+            .journal
+            .native_admit(&scope, row.clone(), method == "session.send")
+            .await?;
+        self.authorize(Some(project), capability)?;
         let call = Call {
             operation: Some(&operation),
             ..call
@@ -411,7 +411,7 @@ impl Session {
         }
         .unwrap_or(Receipt::Bound(None));
         self.authorize(Some(project), capability)?;
-        self.bound_result(project, &row, receipt)
+        self.bound_result(project, &row, receipt).await
     }
 
     async fn bound_retry(&self, project: &str, request: &Value, row: &Value) -> Result<Value> {
@@ -427,7 +427,7 @@ impl Session {
         self.command_result(project, Some(row), &command).await
     }
 
-    pub(in super::super) fn bound_result(
+    pub(in super::super) async fn bound_result(
         &self,
         project: &str,
         row: &Value,
@@ -458,7 +458,8 @@ impl Session {
                 settled = self
                     .host
                     .journal
-                    .native_finish(&scope, row, Some(settled))?;
+                    .native_finish(&scope, row, Some(settled))
+                    .await?;
             }
         }
         let mut view = Self::command_view(Some(&settled), text(&row["remote"], "commandId")?);

@@ -166,6 +166,7 @@ pub(super) struct Page {
     document: RefCell<Option<transfer::Document>>,
     capture: RefCell<Option<Value>>,
     plan: RefCell<Option<String>>,
+    admission: tokio::sync::Mutex<()>,
     pub input_pending: std::cell::Cell<bool>,
     executing: std::cell::Cell<bool>,
     drained: tokio::sync::Notify,
@@ -307,6 +308,37 @@ impl BrowserService {
         );
         Ok(current.clone())
     }
+    pub async fn admit_page(
+        &self,
+        page: &Rc<Page>,
+        method: &str,
+        input: bool,
+        check: impl Fn() -> Result<()>,
+        admit: impl Future<Output = Result<Value>>,
+    ) -> Result<Value> {
+        // 在首次等待前接管预留页。准入失败或调用者断开时尚未向浏览器派发。
+        struct Reservation<'a>(&'a BrowserService, Option<&'a Rc<Page>>);
+        impl Drop for Reservation<'_> {
+            fn drop(&mut self) {
+                if let Some(page) = self.1 {
+                    self.0.remove(page)
+                }
+            }
+        }
+        let mut reservation = Reservation(self, (method == "browser.session.open").then_some(page));
+        let _guard = page.admission.lock().await;
+        check()?;
+        let record = admit.await?;
+        check()?;
+        if input {
+            page.input_pending.set(true)
+        } else {
+            page.begin(method)
+        }
+        // 调用者在同一次轮询中把已准入的命令转交给独立任务。
+        reservation.1 = None;
+        Ok(record)
+    }
     pub fn reserve(
         &self,
         principal: &str,
@@ -360,6 +392,7 @@ impl BrowserService {
             selection: Default::default(),
             document: Default::default(),
             plan: Default::default(),
+            admission: Default::default(),
             input_pending: Default::default(),
             executing: Default::default(),
             drained: Default::default(),
@@ -534,6 +567,101 @@ mod stop_tests {
         .unwrap()
     }
 
+    fn reserve(service: &BrowserService) -> Result<Rc<Page>> {
+        service.reserve_page(
+            "local-desktop",
+            "project",
+            "lease".into(),
+            Authority::default(),
+            &json!({"target":{"threadId":"thread"}}),
+            Uuid::new_v4(),
+        )
+    }
+
+    async fn persist(host: &Host, method: &str) -> Result<Value> {
+        let entry = json!({"method":method,"operationId":uuid(),"params":{}});
+        host.journal
+            .native_admit("project", entry.clone(), false)
+            .await?;
+        Ok(entry)
+    }
+
+    #[tokio::test]
+    async fn r2_cancelled_open_releases_unstarted_page() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::server::schedules::tests::fixture(root.path());
+        let service = host.browsers();
+        let page = reserve(service)?;
+        let method = "browser.session.open";
+        host.journal.native_revision("project").await?;
+        let (entered, release) = crate::journal::pause_next_write();
+        {
+            let admission =
+                service.admit_page(&page, method, false, || Ok(()), persist(&host, method));
+            tokio::pin!(admission);
+            tokio::select! { _ = &mut admission => panic!("unexpected admission"), result = entered => result? }
+            assert!(reserve(service).is_err());
+        }
+        release.send(())?;
+        assert_eq!(host.journal.pending_read("project").await?.len(), 1);
+        let next = reserve(service)?;
+        assert!(!Rc::ptr_eq(&page, &next));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn r2_page_preconditions_exclude_concurrent_commands() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::server::schedules::tests::fixture(root.path());
+        let service = host.browsers();
+        let page = reserve(service)?;
+        page.state.borrow_mut()["phase"] = json!("ready");
+        let fence = page.snapshot()["fence"].clone();
+        let method = "browser.control.take";
+        let write = || {
+            service.admit_page(
+                &page,
+                method,
+                false,
+                || page.validate(&fence),
+                persist(&host, method),
+            )
+        };
+        let (first, second) = tokio::join!(biased;write(),write());
+        first?;
+        assert_eq!(second.unwrap_err().to_string(), "STALE_EPOCH");
+        assert_eq!(page.snapshot()["fence"]["controlEpoch"], 2);
+        assert_eq!(host.journal.pending_read("project").await?.len(), 1);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn r2_page_revalidates_authority_after_durable_admission() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::server::schedules::tests::fixture(root.path());
+        let service = host.browsers();
+        let page = reserve(service)?;
+        let allowed = std::cell::Cell::new(true);
+        let before = page.snapshot();
+        let method = "browser.close";
+        let result = service
+            .admit_page(
+                &page,
+                method,
+                false,
+                || {
+                    ensure!(allowed.get(), "FORBIDDEN");
+                    Ok(())
+                },
+                async {
+                    let entry = persist(&host, method).await?;
+                    allowed.set(false);
+                    Ok(entry)
+                },
+            )
+            .await;
+        assert_eq!(result.unwrap_err().to_string(), "FORBIDDEN");
+        assert_eq!(page.snapshot(), before);
+        Ok(())
+    }
     #[tokio::test]
     async fn human_page_open_and_command_each_block_idle_but_closed_pages_and_cancel_do_not() {
         for activity in ["human", "open", "command", "closed", "cancel"] {

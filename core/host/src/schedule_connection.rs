@@ -365,7 +365,7 @@ impl Connections {
             session.model_application.revision.get()
         ))
     }
-    pub(super) fn request_model_application(
+    pub(super) async fn request_model_application(
         &self,
         host: &Host,
         project: &str,
@@ -373,7 +373,7 @@ impl Connections {
         command: &str,
         target: &str,
     ) -> Result<()> {
-        model_application::intent(host, project, source, command, target)
+        model_application::intent(host, project, source, command, target).await
     }
     pub(super) fn model_application(&self, host: &Host, id: &str) -> Result<Value> {
         let sessions = self.sessions.borrow();

@@ -540,6 +540,12 @@ impl Window {
             .terminal_command(host, &self.source, &scope, &lease, params)
             .await;
         if start || recovery {
+            let absent = start
+                && result.is_err()
+                && matches!(
+                    super::workbench_submissions::find(host, project, request).await,
+                    Ok(None)
+                );
             let mut resources = self.resources.borrow_mut();
             if let Ok(value) = &result {
                 let process = if recovery { &value["result"] } else { value };
@@ -552,7 +558,7 @@ impl Window {
                 && let Err(e) = &result
                 // 派发前的本地错误没有 journal 准入记录。无法核对或已派发时继续保留归属。
                 && (super::manage_service::rejection(e).is_some()
-                    || matches!(super::workbench_submissions::find(host,project,request),Ok(None)))
+                    || absent)
                 && resources
                     .starts
                     .get(request)

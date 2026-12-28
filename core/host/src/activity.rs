@@ -159,6 +159,13 @@ fn existing_lock(path: &Path) -> Result<Option<File>> {
     Ok(Some(file))
 }
 
+pub(crate) fn with_deferred(mut activity: ProjectActivity, pending: bool) -> ProjectActivity {
+    if pending && let ProjectActivity::Observed { idle_allowed, .. } = &mut activity {
+        *idle_allowed = false;
+    }
+    activity
+}
+
 pub(crate) fn idle_allowed(activity: &ProjectActivity) -> bool {
     matches!(
         activity,

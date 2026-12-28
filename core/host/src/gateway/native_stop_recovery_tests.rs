@@ -73,7 +73,7 @@ async fn attach_stop_proxy(f: &mut Fixture, native: &NativeCore) -> StopProxy {
                                 state.borrow_mut().requests.push(value.clone());
                                 let should_hold=state.borrow().hold_turn.as_deref()==value["params"]["turnId"].as_str();
                                 if should_hold {
-                                    let (_,snapshot)=host.journal.native_snapshot("project").unwrap();
+                                    let (_,snapshot)=host.journal.native_snapshot("project").await.unwrap();
                                     let pending=snapshot["pending"].as_array().unwrap().iter().find(|row|row["method"]=="turn/interrupt" && row["params"]==value["params"]).unwrap().clone();
                                     let mut observation=state.borrow_mut();
                                     observation.hold_turn=None;
@@ -338,7 +338,7 @@ async fn run_stop_races() {
         )
         .unwrap();
         let results = [one, two];
-        let (_, journal) = f.host.journal.native_snapshot("project").unwrap();
+        let (_, journal) = f.host.journal.native_snapshot("project").await.unwrap();
         let records = journal["pending"]
             .as_array()
             .unwrap()

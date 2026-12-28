@@ -48,7 +48,7 @@ impl NativeSession<'_> {
             params: &params,
         })?);
         self.authorize(Some(project), "interrupt")?;
-        if let Some(record) = self.command_record(project, &command)? {
+        if let Some(record) = self.command_record(project, &command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -60,7 +60,7 @@ impl NativeSession<'_> {
             .await;
         if result.is_err() {
             self.authorize(Some(project), "interrupt")?;
-            if let Some(record) = self.command_record(project, &command)? {
+            if let Some(record) = self.command_record(project, &command).await? {
                 ensure!(
                     record["remote"]["semanticDigest"] == digest,
                     "COMMAND_CONFLICT"
@@ -107,7 +107,7 @@ impl NativeSession<'_> {
             .remote_observe(&self.host, &id, generation, &params.thread_id)
             .await?;
         self.authorize(Some(project), "interrupt")?;
-        if let Some(record) = self.command_record(project, command)? {
+        if let Some(record) = self.command_record(project, command).await? {
             ensure!(
                 record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
@@ -150,14 +150,12 @@ impl NativeSession<'_> {
         })?;
         let operation = uuid::Uuid::new_v4().to_string();
         let record = json!({"method":"turn/interrupt","operationId":operation,"params":native,"threadId":params.thread_id,"turnId":params.expected_turn_id,"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"turn.stop","capability":"interrupt","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":params}});
-        let (revision, mut snapshot) = self.host.journal.native_snapshot(&id)?;
-        ensure!(crate::journal::has_capacity(&snapshot), "CAPACITY_EXCEEDED");
         self.authorize(Some(project), "interrupt")?;
-        snapshot["pending"]
-            .as_array_mut()
-            .unwrap()
-            .push(record.clone());
-        self.host.journal.native_replace(&id, revision, snapshot)?;
+        self.host
+            .journal
+            .native_admit(&id, record.clone(), false)
+            .await?;
+        self.authorize(Some(project), "interrupt")?;
         let _sending = gateway_owner::push::sending(&self.host, &record);
         let response = self
             .host
@@ -191,7 +189,7 @@ impl NativeSession<'_> {
                 settled["error"] = rejected.0.clone();
             }
         }
-        let settled = self.settle_command(&id, settled)?;
+        let settled = self.settle_command(&id, settled).await?;
         self.authorize(Some(project), "interrupt")?;
         Ok(Session::command_view(Some(&settled), command))
     }

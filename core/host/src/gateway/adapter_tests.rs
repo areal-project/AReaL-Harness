@@ -98,7 +98,8 @@ impl AgentAdapter for FakeAdapter {
             })));
         }
         let row = s
-            .command_record(c.project, text(c.request, "commandId")?)?
+            .command_record(c.project, text(c.request, "commandId")?)
+            .await?
             .unwrap();
         assert_eq!(row["dispatchStarted"], true);
         assert_eq!(row["operationId"], c.operation.unwrap());
@@ -271,7 +272,7 @@ async fn adapter_contract() {
                 "CAPABILITY_UNAVAILABLE"
             );
             assert!(
-                s.command_record(&f.alias, denied["commandId"].as_str().unwrap())
+                s.command_record(&f.alias, denied["commandId"].as_str().unwrap()).await
                     .unwrap()
                     .is_none()
             );
@@ -305,7 +306,7 @@ async fn adapter_contract() {
             }
             for bad in invalid {
                 assert_eq!(s.request(&bad).await.unwrap_err().to_string(),"INVALID_PARAMS");
-                assert!(s.command_record(&f.alias,bad["commandId"].as_str().unwrap()).unwrap().is_none());
+                assert!(s.command_record(&f.alias,bad["commandId"].as_str().unwrap()).await.unwrap().is_none());
             }
             let key = "x".repeat(s.command_pending_bytes());
             let oversized = write("interaction.respond", json!({
@@ -365,7 +366,7 @@ async fn adapter_contract() {
             assert_eq!(s.request(&crash).await.unwrap(), unknown);
             assert_eq!(s.request(&lookup(&crash)).await.unwrap(), unknown);
             fake.unavailable.set(true);
-            let before=s.command_record(&f.alias,crash["commandId"].as_str().unwrap()).unwrap();
+            let before=s.command_record(&f.alias,crash["commandId"].as_str().unwrap()).await.unwrap();
             assert_eq!(s.request(&lookup(&crash)).await.unwrap(),unknown);
             fake.unavailable.set(false);
             f.host.gateway.adapters.borrow_mut().clear();
@@ -375,7 +376,7 @@ async fn adapter_contract() {
                 assert_eq!(s.request(&lookup(request)).await.unwrap(),saved);
                 assert_eq!(s.request(request).await.unwrap(),saved);
             }
-            assert_eq!(s.command_record(&f.alias,crash["commandId"].as_str().unwrap()).unwrap(),before);
+            assert_eq!(s.command_record(&f.alias,crash["commandId"].as_str().unwrap()).await.unwrap(),before);
             f.host
                 .gateway
                 .adapters
