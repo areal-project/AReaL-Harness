@@ -601,6 +601,24 @@ test("invalid deferred payloads never write, malformed replies never settle, syn
     },
     { ...stored, storedAtMs: 1.5 },
     { commandId: original, admissionState: "notFound", submissionUnknown: 1 },
+    {
+      commandId: original,
+      admissionState: "notFound",
+      submissionUnknown: false,
+      target: { projectId: "foreign" },
+    },
+    {
+      commandId: original,
+      admissionState: "unknown",
+      submissionUnknown: true,
+      receipt: { accepted: "yes" },
+    },
+    {
+      commandId: original,
+      admissionState: "unknown",
+      submissionUnknown: true,
+      sessionCapabilities: {},
+    },
     { commandId: original, admissionState: "unknown", submissionUnknown: true, extra: true },
   ]) {
     result = bad;
@@ -614,4 +632,64 @@ test("invalid deferred payloads never write, malformed replies never settle, syn
   });
   host.close();
   await assert.rejects(c.send("parent", original, message), { submissionUnknown: false });
+});
+
+test("plain catalog-only sends omit the revision, configuration overrides require one", async (t) => {
+  const { host } = await transport(
+    t,
+    {},
+    undefined,
+    deferredHello,
+    undefined,
+    undefined,
+    (frame) => {
+      if (frame.method === "session.sendDeferred") {
+        assert.equal("expectedConfigRevision" in frame.params, false);
+        return stored;
+      }
+    },
+  );
+  const params = { ...target, text: "hello", draftRevision: 4 };
+  for (const change of [
+    { options: { permissionPreset: "ask" } },
+    { model: { providerId: "p", modelId: "m" } },
+    { parameters: { reasoningEffort: "high" } },
+  ])
+    await assert.rejects(host.deferred().send("parent", original, { ...params, ...change }), {
+      submissionUnknown: false,
+    });
+  assert.deepEqual(await host.deferred().send("parent", original, params), stored);
+});
+
+test("restored worktree ledger reads the logical project and handles deferred phases before native admission parsing", async (t) => {
+  const contexts = [];
+  let value = { ...stored, executionProjectId: context.projectId };
+  const { host } = await transport(
+    t,
+    {},
+    undefined,
+    deferredHello,
+    undefined,
+    undefined,
+    (frame) => {
+      if (frame.method === "shell.subscribe")
+        return {
+          ...connection,
+          subscriptionId: "shell",
+          snapshot: { projects: [{ ...context, logicalProjectId: "parent" }] },
+        };
+      if (frame.method === "command.read") {
+        contexts.push(frame.context);
+        return value;
+      }
+    },
+  );
+  await host.openThread(context.projectId, "thread", context.serviceGeneration);
+  const read = () => host.checkCommandReceipt(original, context.projectId, "thread");
+  assert.deepEqual(await read(), { outcome: "stillUnknown" });
+  value = { ...value, preparationPhase: "accepted", turnId: "turn" };
+  assert.deepEqual(await read(), { outcome: "accepted", turnId: "turn" });
+  value = { ...value, threadId: "other" };
+  assert.deepEqual(await read(), { outcome: "stillUnknown" });
+  assert.deepEqual(contexts, Array(3).fill({ projectId: "parent" }));
 });

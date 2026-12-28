@@ -84,7 +84,8 @@ function validSend(v: RemoteSessionSendDeferredParams) {
       "attachments",
     ]) &&
     counter(v.draftRevision) &&
-    counter(v.expectedConfigRevision) &&
+    (counter(v.expectedConfigRevision) ||
+      (!("expectedConfigRevision" in v) && !v.model && !v.parameters && !v.options)) &&
     typeof v.text === "string" &&
     bytes(v.text) <= 65536 &&
     optional(v, "attachments", (a) => Array.isArray(a) && a.length <= 16 && a.every(attachment)) &&
@@ -147,7 +148,13 @@ export function parseReceipt(v: unknown): RemoteDeferredReceipt | undefined {
   ];
   if (v.preparationPhase === "accepted" && binding(v.turnId)) fields.push("turnId");
   else if (v.preparationPhase === "accepted" && binding(v.queueItemId)) fields.push("queueItemId");
-  else if (v.preparationPhase === "rejected" && errorShape(v.error)) fields.push("error");
+  else if (
+    v.preparationPhase === "rejected" &&
+    errorShape(v.error) &&
+    record(v.error) &&
+    optional(v.error, "commandId", (id) => id === v.commandId)
+  )
+    fields.push("error");
   else if (
     !oneOf(v.preparationPhase, ["stored", "preparing", "dispatching", "cancelled", "unknown"])
   )
@@ -161,7 +168,44 @@ function receipt(raw: unknown, id: string, target: Target) {
   if (!r || !matches(r, id, target)) throw Error("Invalid deferred receipt");
   return r;
 }
-function admission(v: unknown, id: string, t: Target): v is RemoteCommandResult {
+function commandMetadata(v: unknown) {
+  return (
+    record(v) &&
+    strings(v, ["queueItemId", "goalId", "taskId", "runId", "messageId"]) &&
+    ["queueRevision", "revision", "channelSequence", "configRevision"].every((key) =>
+      optional(v, key, counter),
+    ) &&
+    optional(v, "accepted", bool) &&
+    optional(v, "registered", bool)
+  );
+}
+function sessionCapabilities(v: unknown) {
+  const flags = [
+    "history",
+    "resume",
+    "receiptLookup",
+    "cancel",
+    "approval",
+    "tools",
+    "attachments",
+    "watch",
+    "browser",
+    "terminal",
+    "tasks",
+    "modelParams",
+  ];
+  if (
+    !record(v) ||
+    !only(v, ["backendId", "capabilitiesRevision", "capabilities", "degradedReason"]) ||
+    !binding(v.backendId) ||
+    !binding(v.capabilitiesRevision) ||
+    !strings(v, ["degradedReason"])
+  )
+    return false;
+  const values = v.capabilities;
+  return record(values) && only(values, flags) && flags.every((key) => bool(values[key]));
+}
+function admission(v: unknown, id: string, t: Target, projectId: string): v is RemoteCommandResult {
   const stringsOnly = ["nativeRequestId", "threadId", "turnId", "serviceGeneration"];
   return (
     record(v) &&
@@ -186,7 +230,11 @@ function admission(v: unknown, id: string, t: Target): v is RemoteCommandResult 
     strings(v, stringsOnly) &&
     optional(v, "threadId", (x) => x === t.threadId) &&
     optional(v, "configRevision", counter) &&
-    optional(v, "error", errorShape) &&
+    optional(
+      v,
+      "error",
+      (x) => errorShape(x) && record(x) && optional(x, "commandId", (idValue) => idValue === id),
+    ) &&
     ["method", "operationId"].every((k) => v[k] === null || strings(v, [k])) &&
     optional(
       v,
@@ -194,6 +242,20 @@ function admission(v: unknown, id: string, t: Target): v is RemoteCommandResult 
       (x) =>
         x === null ||
         (record(x) &&
+          strings(x, [
+            "turnId",
+            "expectedTurnId",
+            "interactionId",
+            "operation",
+            "taskId",
+            "runId",
+            "questionId",
+            "expectedRunId",
+            "serviceGeneration",
+          ]) &&
+          optional(x, "expectedRevision", counter) &&
+          optional(x, "expectedConfigRevision", counter) &&
+          optional(x, "projectId", (s) => s === projectId || s === t.executionProjectId) &&
           optional(x, "threadId", (s) => s === t.threadId) &&
           optional(x, "executionProjectId", (s) => s === t.executionProjectId)),
     ) &&
@@ -202,7 +264,9 @@ function admission(v: unknown, id: string, t: Target): v is RemoteCommandResult 
       "observedState",
       (x) => record(x) && typeof x.source === "string" && x.provesCommandAdmission === false,
     ) &&
-    ["receipt", "browserResult", "sessionCapabilities"].every((k) => optional(v, k, record))
+    optional(v, "receipt", commandMetadata) &&
+    optional(v, "sessionCapabilities", sessionCapabilities) &&
+    optional(v, "browserResult", record)
   );
 }
 function identity(project: string, id: string, t: Target) {
@@ -236,7 +300,7 @@ export function deferredCommands(
       identity(projectId, id, target);
       if (!current()) throw notSent();
       const value = await rpc("command.read", { commandId: id }, { context: { projectId } });
-      return admission(value, id, target) ? value : receipt(value, id, target);
+      return admission(value, id, target, projectId) ? value : receipt(value, id, target);
     },
     async cancel(projectId, id, target) {
       identity(projectId, id, target);
