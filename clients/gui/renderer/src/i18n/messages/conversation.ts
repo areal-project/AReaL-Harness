@@ -183,6 +183,7 @@ export const conversationMessages = {
     "zh-CN": "消息未发出，已保留在待发送列表。请检查后重试。",
     en: "Message not sent. Check the saved message in the queue before retrying.",
   },
+  "chat.queue.preparing": { "zh-CN": "准备发送…", en: "Preparing…" },
   "chat.queue.unknown": { "zh-CN": "待确认", en: "Unconfirmed" },
   "chat.queue.configureFailed": {
     "zh-CN": "设置未生效，消息已保留。请确认设置后重试。",

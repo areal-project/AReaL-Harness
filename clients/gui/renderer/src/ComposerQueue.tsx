@@ -423,6 +423,30 @@ export function ComposerQueue({
               <TitleTooltip title={label}>
                 <span className="composer-queue-copy">{label}</span>
               </TitleTooltip>
+              {item.status === "active" && item.deferred && (
+                <>
+                  <small className="composer-queue-status" role="status">
+                    {item.preparation?.unknown
+                      ? t("chat.queue.unknown")
+                      : t("chat.queue.preparing")}
+                  </small>
+                  {item.preparation?.error != null && (
+                    <TitleTooltip title={errorText(t, item.preparation.error)}>
+                      <span aria-label={errorText(t, item.preparation.error)}>?</span>
+                    </TitleTooltip>
+                  )}
+                  {item.preparation?.cancel && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={item.preparation.cancel}
+                    >
+                      {t("chat.side.cancelSend")}
+                    </Button>
+                  )}
+                </>
+              )}
               {item.status === "unknown" && (
                 <small className="composer-queue-status">{t("chat.queue.unknown")}</small>
               )}
