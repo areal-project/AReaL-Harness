@@ -95,12 +95,82 @@ function fixture(options: { interactive?: boolean; owner?: "agent" | "human" } =
     false,
     interactive,
   );
-  return { client, pending, seen, calls };
+  return { client, pending, seen, calls, rpc };
 }
 
 async function flush() {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 }
+
+for (const admissionState of ["accepted", "rejected", "notFound", "failed"]) {
+  test("Browser reconciles the disconnected write before resuming a newer page: " + admissionState, async () => {
+    const original = fixture();
+    const method = "browser.page.command";
+    const first = new Viewport(target, (name, params, id) => {
+      if (name !== method) return original.rpc(name, params, id);
+      first.disconnect();
+      return Promise.reject(Error("disconnected"));
+    });
+    await first.open("");
+    const resumePage = first.view.state!.fence.page;
+    await expect(first.command(method, { op: "navigate", url: "https://example.org" })).rejects.toThrow("disconnected");
+    const pendingCommand = first.view.pendingCommand!;
+    expect(pendingCommand.state).toBe("unknown");
+    const host = fixture({ owner: "human" });
+    const calls: string[] = [];
+    const request: Request = async <T,>(name: string, params: Record<string, unknown>) => {
+      calls.push(name);
+      if (name !== "command.read") return host.rpc<T>(name, params);
+      expect(params.commandId).toBe(pendingCommand.commandId);
+      return {
+        commandId: params.commandId, method,
+        browserResult: { admissionState, submissionUnknown: false, state: agentState },
+      } as T;
+    };
+    const vp = new Viewport(target, request, undefined, { pages: [], pendingCommand },
+      false, false, undefined, false, resumePage);
+    const canResume = vp.hasSubscriptionTarget;
+    if (admissionState === "notFound") vp.onChange = () => {};
+    else await vp.show();
+    const beforeRead = [canResume, calls.length, vp.view.state];
+    expect((await vp.checkPendingCommand())?.admissionState).toBe(admissionState);
+    expect(beforeRead).toEqual([false, 0, undefined]);
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.error).toBe(admissionState === "accepted" ? undefined : "Browser command rejected");
+    expect(calls).toEqual(["command.read", "browser.session.subscribe"]);
+    expect(vp.hasActiveSubscription).toBe(true);
+    expect(vp.view.state?.revision).toBe(humanState.revision);
+  });
+}
+
+for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "invalid", "HOST_TIMEOUT"]) {
+  test("Browser retains the resume page only on transient subscription failure: " + code, async () => {
+    const request: Request = async <T,>(method: string) => {
+      if (method === "subscription.close") return {} as T;
+      if (code === "invalid") return { subscriptionId: "invalid" } as T;
+      if (code === "STALE_GENERATION") throw Error(code);
+      throw Object.assign(Error(code), { rpcError: true, code });
+    };
+    const vp = new Viewport(target, request, undefined, undefined, false, false, undefined, false, page);
+    const error = await vp.show().catch(String);
+    expect(error).toBe("Error: " + (code === "invalid" ? "Invalid browser subscription" : code));
+    expect(vp.hasSubscriptionTarget).toBe(code === "HOST_TIMEOUT");
+    expect(vp.hasActiveSubscription).toBe(false);
+  });
+}
+
+test("Browser ignores a late resume rejection after hide", async () => {
+  let reject!: (error: Error) => void;
+  const request: Request = () => new Promise((_, fail) => { reject = fail; });
+  const vp = new Viewport(target, request, undefined, undefined, false, false, undefined, false, page);
+  const attempt = vp.show().catch(String);
+  await flush();
+  await vp.hide();
+  reject(Object.assign(Error("FORBIDDEN"), { rpcError: true, code: "FORBIDDEN" }));
+  await attempt;
+  expect(vp.hasSubscriptionTarget).toBe(true);
+  expect(vp.hasActiveSubscription).toBe(false);
+});
 
 test("Browser coalesces slow frames and revocation fences late decode", async () => {
   const { client, pending, seen } = fixture();

@@ -326,7 +326,7 @@ export class Viewport {
   }
 
   get hasSubscriptionTarget(): boolean {
-    return Boolean(this.view.state || this.resumePage);
+    return Boolean(this.view.state || (this.resumePage && !isUnsettledUnknown(this.view.pendingCommand)));
   }
 
   get hasActiveSubscription(): boolean {
@@ -579,7 +579,10 @@ export class Viewport {
     if (rev !== this.revision) return;
     this.visible = true;
     // 页面标识只用于重新申请订阅，核权通过且回执匹配前不向视图发布任何旧状态。
-    const page = this.view.state?.fence.page ?? this.resumePage;
+    // 先按原命令核对回执，避免新订阅的 revision 使旧回执失效。
+    const resuming = !this.view.state;
+    const page = this.view.state?.fence.page ??
+      (isUnsettledUnknown(this.view.pendingCommand) ? undefined : this.resumePage);
     if (!page || !equal(page.target, this.target)) return;
     const expectedCodec = hybrid ? "hybrid" : "jpeg";
     const expectedMaxBytes = hybrid ? HYBRID_MAX_PAYLOAD_BYTES : JPEG_MAX_PAYLOAD_BYTES;
@@ -588,26 +591,36 @@ export class Viewport {
       frames: true,
       maxFps: requestedFps,
       codec: expectedCodec,
+    }).catch((error: unknown) => {
+      const code = (error as { code?: string } | null)?.code ??
+        (error instanceof Error ? error.message : error);
+      if (resuming && rev === this.revision &&
+          (code === "FORBIDDEN" || code === "STALE_GENERATION" || isDefinitePreDispatchOrRejectedError(error))) {
+        this.resumePage = undefined;
+      }
+      throw error;
     });
     if (
       rev !== this.revision ||
-      !s.stream?.streamId ||
+      !s?.stream?.streamId ||
       s.stream.codec !== expectedCodec ||
       s.stream.maxBytes !== expectedMaxBytes ||
       s.stream.maxFps !== requestedFps ||
       !s.subscriptionId ||
       !Number.isSafeInteger(s.sequence) ||
-      !equal(s.state?.fence.page, page) ||
+      !equal(s.state?.fence?.page, page) ||
+      !Number.isSafeInteger(s.state.revision) ||
       s.state.revision < (this.view.state?.revision ?? 0)
     ) {
-      await this.unsubscribe(s.subscriptionId);
+      if (resuming && rev === this.revision) this.resumePage = undefined;
+      if (s?.subscriptionId) await this.unsubscribe(s.subscriptionId);
       if (rev === this.revision) throw Error("Invalid browser subscription");
       return;
     }
     this.resumePage = undefined;
     this.sub = s;
     this.seq = 0;
-    this.set({ error: undefined });
+    if (!resuming) this.set({ error: undefined });
     this.publish(s.state, undefined, s.pages);
   }
 
@@ -799,6 +812,8 @@ export class Viewport {
         error: undefined,
         ...(nextPages ? { pages: nextPages } : {}),
       });
+      // 受理回执已给出权威页面或确认清理，不能再退回断连前的页面。
+      this.resumePage = undefined;
       this.publish(ack.state, undefined, nextPages);
       const shouldSubscribe =
         !ack.state.cleanupConfirmed &&
@@ -820,6 +835,10 @@ export class Viewport {
         pendingCommand: undefined,
         error: ack.error?.code ?? "Browser command rejected",
       });
+      // 面板首次绑定时若有未决命令，会跳过 show，此时 visible 仍为 false。
+      if (this.resumePage && (this.visible || (this.revision === 0 && this.onChange))) {
+        await this.show();
+      }
       return ack;
     }
     return ack;
