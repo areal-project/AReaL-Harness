@@ -192,6 +192,7 @@ test("a rejected package user check cannot arm native installation on normal exi
   });
   await controller.check();
   assert.equal((await downloadAndRestart(controller)).status, "deferred");
+  assert.equal(controller.state().diagnosticCode, "LIFECYCLE_BLOCKED");
   assert.equal(armed, false);
   assert.deepEqual(calls.slice(1), ["download"]);
 });

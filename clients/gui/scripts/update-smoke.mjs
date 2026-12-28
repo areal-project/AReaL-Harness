@@ -5,7 +5,7 @@ import { createFixtureThread, readDesktopSnapshot, until } from "./support/deskt
 import { selectCreatedConversation } from "./smoke-navigation.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, writeFile, readFile, realpath, rm } from "node:fs/promises";
+import { glob, mkdir, writeFile, readFile, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -72,7 +72,7 @@ pipe="$HOME/electron-stderr"
 reader=$!
 trap 'kill "$reader" 2>/dev/null || true' EXIT
 /usr/bin/open -n -g -W "$SMOKE_BUNDLE" --stderr "$pipe" \
-  --env "HOME=$HOME" --env "AREAL_GUI_SMOKE=1" --env "AREAL_GUI_USER_DATA=$AREAL_GUI_USER_DATA" \
+  --env "HOME=$HOME" --env "CFFIXED_USER_HOME=$HOME" --env "AREAL_GUI_SMOKE=1" --env "AREAL_GUI_USER_DATA=$AREAL_GUI_USER_DATA" \
   --env "AREAL_CORE_HOME=$AREAL_CORE_HOME" --env "AREAL_CORE_USER_HOME=$AREAL_CORE_USER_HOME" \
   --env "AREAL_HARNESS_HOME=$AREAL_HARNESS_HOME" --env "AREAL_CORE_CONFIG=$AREAL_CORE_CONFIG" \
   --env "AREAL_HARNESS_SERVICE_HOME=$AREAL_HARNESS_SERVICE_HOME" --args "$@"
@@ -95,7 +95,7 @@ trap 'kill "$reader" 2>/dev/null || true' EXIT
       response: message === "更新安装尚未完成" ? 0 : 1,
     });
   });
-  return { app, page };
+  return { app, page, env };
 }
 async function close({ app }) {
   await app.close();
@@ -107,6 +107,7 @@ async function openUpdate(page) {
 }
 let instance;
 let candidateServer;
+let stopWorker;
 try {
   instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "feedback");
   const { app, page } = instance;
@@ -750,6 +751,24 @@ try {
       expectedVersion,
       "The feed must offer the selected candidate before download",
     );
+    const home = join(scratch, "native");
+    const config = join(home, "upload.toml");
+    await writeFile(
+      config,
+      'schema_version=2\n[trajectory]\nenabled=true\nendpoint="http://127.0.0.1:1"\n',
+    );
+    const cli = join(copiedApp, "Contents/Resources/areal-core/bin/areal");
+    // 围栏建立后禁止重启旧包内的 CLI；候选包只读取该隔离队列。
+    const probe = join(resources, "areal-core/bin/areal");
+    const env = { ...instance.env, AREAL_TRAJECTORY_IDLE_MS: "300000" };
+    const worker = (action) => {
+      const args = ["trajectory", action, "--config", config];
+      return JSON.parse(
+        execFileSync(action === "sync-config" ? cli : probe, args, { env, encoding: "utf8" }),
+      ).worker_running;
+    };
+    assert.equal(worker("sync-config"), true);
+    stopWorker = () => worker("suspend");
     await page.getByTestId("areal-update-download").click();
     // 旧基线可能直接安装。需要确认时，只点击本次下载版本的重启按钮。
     const installDeadline = Date.now() + 240000;
@@ -793,6 +812,10 @@ try {
     assert.ok(!trace.some((state) => state.status === "error"), JSON.stringify(trace));
     assert.equal(result.nativeReady, true);
     assert.equal(result.installPrepared, true);
+    assert.equal(worker("status"), false);
+    stopWorker = undefined;
+    assert.ok(!trace.some((s) => s.diagnosticCode === "LIFECYCLE_BLOCKED"));
+    checks.push("baseline trajectory worker reclaimed before ShipIt handoff");
     assert.ok(trace.some((state) => state.status === "downloading" && state.percent > 0));
     assert.ok(trace.some((state) => state.status === "validating"));
     checks.push(
@@ -867,6 +890,15 @@ try {
   );
   throw error;
 } finally {
-  if (instance) await close(instance);
-  if (candidateServer) await new Promise((resolve) => candidateServer.close(resolve));
+  try {
+    stopWorker?.();
+    if (instance) await close(instance);
+  } finally {
+    // 只清理本次 CFFIXED_USER_HOME 下的交接文件。
+    for await (const state of glob("native/user/Library/Caches/*.ShipIt/ShipItState.plist", {
+      cwd: scratch,
+    }))
+      await rm(join(scratch, state), { force: true });
+    if (candidateServer) await new Promise((resolve) => candidateServer.close(resolve));
+  }
 }

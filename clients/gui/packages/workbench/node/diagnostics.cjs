@@ -42,7 +42,7 @@ const OPERATION_NAMES = new Set([
  * | {type:'unhandled-rejection',errorName:unknown,code:unknown}
  * | {type:'renderer-error',source:unknown,level?:unknown,scope?:unknown,errorName:unknown,code?:unknown,frames?:unknown}
  * | {type:'desktop-exit-timeout',cause:'completed-lifecycle'|'external-quit'|'signal',stage:'disconnect'|'metadata'}
- * | {type:'quit-stage',attempt:number,elapsedMs:number,stage:'checking'|'readiness'|'reconcile'|'native-confirmation'|'stop'|'terminal'|'finalizing'|'disconnect'|'exit-ready'|'canceled'|'failed'|'incomplete'}
+ * | {type:'quit-stage',code?:unknown,blockers?:unknown,attempt:number,elapsedMs:number,stage:'checking'|'readiness'|'reconcile'|'native-confirmation'|'stop'|'terminal'|'finalizing'|'disconnect'|'exit-ready'|'canceled'|'failed'|'incomplete'}
  * | {type:'exit-requested'|'process-exit',exitCode:number} | {type:'crash-reporter',state:'ready'|'unavailable'}} Incident
  */
 const RUNS = 8,
@@ -94,6 +94,10 @@ const CODES = new Set([
   "NATIVE_STATE_INVALID",
   "SNAPSHOT_DEGRADED",
   "UPDATER_ERROR",
+  "LIFECYCLE_BLOCKED",
+  "LIFECYCLE_INCOMPLETE",
+  "CONFIRMATION_STALE",
+  "CORE_RESOURCES",
   "ca_cert_invalid",
   "config_unreadable",
   "STORAGE_QUOTA_EXCEEDED",
@@ -484,6 +488,16 @@ function projectIncident(event, maps) {
       value.attempt = event.attempt;
       value.elapsedMs = event.elapsedMs;
       value.stage = event.stage;
+      if (event.stage === "failed") {
+        value.code = choose(CODES, event.code, "OTHER");
+        if (Array.isArray(event.blockers)) {
+          const names = new Set(["areal", "areal-runtime", "ShipIt", "AReaL Harness GUI"]);
+          value.blockers = event.blockers.slice(0, 10).flatMap((child) => {
+            const pid = object(child) && integer(child.pid, 1, 0x7fffffff);
+            return pid ? [{ pid, name: choose(names, child.name, "other") }] : [];
+          });
+        }
+      }
       break;
     case "crash-reporter":
       value.state = event.state === "ready" ? "ready" : "unavailable";
@@ -516,6 +530,7 @@ function projectIncident(event, maps) {
           )
         ? "warn"
         : "info";
+  if (event.type === "quit-stage" && event.stage === "failed") value.level = "error";
   value.component =
     event.type === "operation"
       ? "operation"

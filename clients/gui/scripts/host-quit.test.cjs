@@ -1160,3 +1160,31 @@ test("busy install confirms CLI work and cancels only on explicit choice", async
     }
   }
 });
+
+test("failed install records only safe package blocker identities on disk", async (t) => {
+  const fs = require("node:fs/promises");
+  const { join } = require("node:path");
+  const diagnostics = require("@areal/workbench/node/diagnostics");
+  const root = await fs.mkdtemp(join(require("node:os").tmpdir(), "quit-test-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  diagnostics.start({ role: "main", root, version: "1.0.0" });
+  const code = "LIFECYCLE_BLOCKED";
+  const blockers = [
+    { pid: 43, name: "areal" },
+    { pid: 44, name: "/private/SECRET" },
+  ];
+  const f = quitFixture({
+    immediateReady: true,
+    diagnostics,
+    releasePackageForInstall: async () => {
+      throw Object.assign(new Error("/private/SECRET"), { code, blockers });
+    },
+  });
+  await assert.rejects(f.context.requestQuit("install"), { code });
+  const log = await fs.readFile(join(root, (await fs.readdir(root))[0], "events-0.ndjson"), "utf8");
+  assert.doesNotMatch(log, /SECRET/);
+  const events = log.trim().split("\n").map(JSON.parse);
+  const failed = events.find((e) => e.type === "quit-stage" && e.stage === "failed");
+  assert.equal(failed.code, code);
+  assert.deepEqual(failed.blockers, [blockers[0], { pid: 44, name: "other" }]);
+});

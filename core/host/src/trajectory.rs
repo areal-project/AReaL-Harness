@@ -127,6 +127,10 @@ async fn worker_runtime(
         .map(PathBuf::from)
         .unwrap_or_else(|| host.bin.join("areal"));
     let mut worker_env = inputs.env.clone();
+    worker_env.insert(
+        "AREAL_HARNESS_SERVICE_HOME".into(),
+        host.home.clone().into(),
+    );
     let mut secrets: Vec<String> = env_creds
         .values()
         .filter(|value| !value.is_empty())

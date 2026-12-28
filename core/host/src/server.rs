@@ -5017,7 +5017,7 @@ impl Host {
             )?;
         }
         self.verify_epoch()?;
-        self.settle_local_relay(&mut receipt).await;
+        self.settle_host_services(&mut receipt).await?;
         for held in retirement_guards.locks.borrow().values() {
             held.verify()?;
         }
@@ -5038,26 +5038,28 @@ impl Host {
         }
         Ok(receipt)
     }
-    async fn settle_local_relay(&self, receipt: &mut Value) {
+    async fn settle_host_services(&self, receipt: &mut Value) -> Result<()> {
         if receipt.get("localRelay").is_none()
             || ReceiptState::is(&receipt["localRelay"], ReceiptState::Completed)
         {
-            return;
+            return Ok(());
         }
         if receipt["hostId"] != self.identity.host_id
             || receipt["generation"] != self.identity.generation
         {
             receipt["localRelay"]["state"] = json!(ReceiptState::SettlementIncomplete);
-            return;
+            return Ok(());
         }
         if !all_projects_completed(receipt) {
-            return;
+            return Ok(());
         }
+        areal_trajectory::stop_workers(&self.home).await?;
         receipt["localRelay"]["state"] = json!(if self.gateway.local_relay.stop().await.is_ok() {
             "completed"
         } else {
             "settlementIncomplete"
         });
+        Ok(())
     }
     // 在 finish 成功且仍持有命名锁时给原停止回执补充离线退出证据。沿用原操作的保留期。
     fn record_clean_stop_exit(&self) -> Result<()> {
@@ -5325,7 +5327,7 @@ impl Host {
                 self.write_operation(id, &record)?;
             }
             if record.evidence.get("retirementPending").is_none() {
-                self.settle_local_relay(&mut record.receipt).await;
+                self.settle_host_services(&mut record.receipt).await?;
                 for held in plan.locks.borrow().values() {
                     held.verify()?;
                 }

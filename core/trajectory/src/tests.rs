@@ -1276,3 +1276,43 @@ fn hot_worker_observes_other_producers_and_rebuilds_after_log_rotation() {
     assert_eq!(second.turn_id, "second");
     assert_eq!(queue::stats(dir.path()).uploaded, 1);
 }
+
+#[test]
+fn drained_worker_exits_and_next_enqueue_wakes_it() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(root) = std::env::var_os("TEST_UPLOAD_ROOT") {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(run_worker(root.into()));
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let binary = root.join("worker");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\nexec \"$TEST_BINARY\" --exact tests::drained_worker_exits_and_next_enqueue_wakes_it\n",
+    )?;
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))?;
+    let env = [
+        ("TEST_BINARY".into(), std::env::current_exe()?.into()),
+        ("TEST_UPLOAD_ROOT".into(), root.into()),
+        ("AREAL_HARNESS_SERVICE_HOME".into(), root.into()),
+        ("AREAL_TRAJECTORY_IDLE_MS".into(), "300".into()),
+    ]
+    .into();
+    let mut c = config(root);
+    for i in 1..=2 {
+        c.endpoint = http_fixture(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-protobuf\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+        configure(&c)?;
+        queue::enqueue(&c, &event(&i.to_string(), true, 0), None)?;
+        ensure_worker_with_runtime(root, false, Some((&binary, &env)))?;
+        let start = std::time::Instant::now();
+        while worker_running(root) && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(status(&c)?["queue"]["uploaded"], i);
+        assert!(!worker_running(root), "drained worker still owns lease");
+    }
+    Ok(())
+}

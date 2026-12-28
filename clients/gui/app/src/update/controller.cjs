@@ -103,6 +103,8 @@ function createUpdater({
   // 更新器异常可能包含下载地址、票据或本机路径。只传递已知类别，不透传原文。
   /** @param {unknown} cause @param {string} fallback */
   const diagnose = (cause, fallback) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "LIFECYCLE_BLOCKED")
+      return cause.code;
     const text = cause instanceof Error ? cause.message : String(cause);
     const code = /ERR_NETWORK_CHANGED/.test(text)
       ? "ERR_NETWORK_CHANGED"
@@ -292,6 +294,7 @@ function createUpdater({
         set("error", nativeText("update.stopUnknown"), "UPDATE_STOP_UNKNOWN");
         return state();
       }
+      const code = "code" in error && typeof error.code === "string" ? error.code : "";
       if (
         [
           "CORE_RESOURCES",
@@ -299,9 +302,9 @@ function createUpdater({
           "LIFECYCLE_BLOCKED",
           "LIFECYCLE_INCOMPLETE",
           "CONFIRMATION_STALE",
-        ].includes("code" in error && typeof error.code === "string" ? error.code : "")
+        ].includes(code)
       ) {
-        set("deferred", nativeText("update.blocked"), "UPDATE_BLOCKED");
+        set("deferred", nativeText("update.blocked"), code);
         if (!onState) {
           const answer = await question(
             "warning",
