@@ -389,7 +389,7 @@ pub async fn run_worker(root: PathBuf) -> Result<()> {
             queue::save_stats(&root, &stats)?;
         }
     }
-    let client = reqwest::Client::builder()
+    let client = areal_http::builder()?
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let mut idle = Instant::now();

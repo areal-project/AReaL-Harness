@@ -1,6 +1,6 @@
 use crate::AuthorizedCredential;
 use futures_util::stream::BoxStream;
-use reqwest_mcp::header::{HeaderName, HeaderValue};
+use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::{
     model::{ClientJsonRpcMessage, JsonRpcMessage, RequestId},
     transport::streamable_http_client::*,
@@ -48,7 +48,7 @@ pub struct HttpFailure {
     pub status: Option<u16>,
 }
 pub(crate) type StartupHttpFailure = Arc<std::sync::Mutex<Option<HttpFailure>>>;
-pub(crate) fn classify(error: &StreamableHttpError<reqwest_mcp::Error>) -> HttpFailure {
+pub(crate) fn classify(error: &StreamableHttpError<reqwest::Error>) -> HttpFailure {
     use StreamableHttpError::*;
     let (kind, status) = match error {
         Client(e) => (
@@ -121,7 +121,7 @@ impl SentCredentials {
         id: RequestId,
         credential: AuthorizedCredential,
         token: Option<String>,
-    ) -> Result<(), StreamableHttpError<reqwest_mcp::Error>> {
+    ) -> Result<(), StreamableHttpError<reqwest::Error>> {
         let mut entries = self.0.lock().map_err(|_| {
             StreamableHttpError::UnexpectedServerResponse(
                 "MCP credential binding unavailable".into(),
@@ -144,7 +144,7 @@ impl SentCredentials {
 }
 #[derive(Clone)]
 pub(crate) struct HttpClient {
-    pub client: reqwest_mcp::Client,
+    pub client: reqwest::Client,
     pub credential: Option<AuthorizedCredential>,
     pub failed: Arc<AtomicBool>,
     pub rejected: AuthRejections,
@@ -157,7 +157,7 @@ impl HttpClient {
         &self,
         fallback: Option<String>,
         endpoint: &str,
-    ) -> Result<Option<String>, StreamableHttpError<reqwest_mcp::Error>> {
+    ) -> Result<Option<String>, StreamableHttpError<reqwest::Error>> {
         if fallback.is_some() {
             return Ok(fallback);
         }
@@ -185,7 +185,7 @@ impl HttpClient {
         &self,
         endpoint: &str,
         mut headers: HashMap<HeaderName, HeaderValue>,
-    ) -> Result<HashMap<HeaderName, HeaderValue>, StreamableHttpError<reqwest_mcp::Error>> {
+    ) -> Result<HashMap<HeaderName, HeaderValue>, StreamableHttpError<reqwest::Error>> {
         if let Some(c) = &self.credential
             && let Some((name, value)) = c
                 .fixed_header(endpoint)
@@ -206,8 +206,8 @@ impl HttpClient {
     async fn result<T>(
         &self,
         token: Option<&str>,
-        r: Result<T, StreamableHttpError<reqwest_mcp::Error>>,
-    ) -> Result<T, StreamableHttpError<reqwest_mcp::Error>> {
+        r: Result<T, StreamableHttpError<reqwest::Error>>,
+    ) -> Result<T, StreamableHttpError<reqwest::Error>> {
         if let Err(error) = &r {
             if let Some(challenge) = error.auth_challenge() {
                 self.challenge.capture(challenge);
@@ -232,7 +232,7 @@ impl HttpClient {
     }
 }
 impl StreamableHttpClient for HttpClient {
-    type Error = reqwest_mcp::Error;
+    type Error = reqwest::Error;
     async fn post_message(
         &self,
         uri: Arc<str>,

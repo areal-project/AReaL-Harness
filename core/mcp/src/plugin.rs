@@ -588,9 +588,9 @@ fn normalize(portable: bool, v: &Value, root: &Path, data: &Path) -> Result<Plug
     let mut seen = BTreeSet::new();
     for (k, v) in &headers {
         ensure!(seen.insert(k.to_ascii_lowercase()), "duplicate HTTP header");
-        reqwest_mcp::header::HeaderName::from_bytes(k.as_bytes())
+        reqwest::header::HeaderName::from_bytes(k.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid HTTP header"))?;
-        reqwest_mcp::header::HeaderValue::from_str(v)
+        reqwest::header::HeaderValue::from_str(v)
             .map_err(|_| anyhow::anyhow!("invalid HTTP header"))?;
     }
     if portable {
@@ -615,7 +615,7 @@ fn normalize(portable: bool, v: &Value, root: &Path, data: &Path) -> Result<Plug
             crate::config::valid_env(v),
             "invalid header environment reference"
         );
-        reqwest_mcp::header::HeaderName::from_bytes(k.as_bytes())
+        reqwest::header::HeaderName::from_bytes(k.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid HTTP header"))?;
     }
     let transport = if let Some(mut command) = text(o.get("command"))? {
@@ -1001,7 +1001,7 @@ fn portable_auth(v: &Value) -> Result<Option<AuthPolicy>> {
                 !OWNED.contains(&header.to_ascii_lowercase().as_str()),
                 "reserved API key header"
             );
-            reqwest_mcp::header::HeaderName::from_bytes(header.as_bytes())
+            reqwest::header::HeaderName::from_bytes(header.as_bytes())
                 .map_err(|_| anyhow::anyhow!("invalid API key header"))?;
         } else {
             ensure!(

@@ -99,10 +99,7 @@ pub(super) fn validate_host(policy: &AuthPolicy, host: &HostAuthConfiguration) -
 pub(super) fn api_key_header(
     policy: &AuthPolicy,
     host: &HostAuthConfiguration,
-) -> Result<(
-    reqwest_mcp::header::HeaderName,
-    reqwest_mcp::header::HeaderValue,
-)> {
+) -> Result<(reqwest::header::HeaderName, reqwest::header::HeaderValue)> {
     let key = host
         .api_key
         .as_ref()
@@ -131,18 +128,18 @@ pub(super) fn api_key_header(
         ),
         _ => anyhow::bail!("invalid API key scheme"),
     };
-    let mut value = reqwest_mcp::header::HeaderValue::from_str(&value)
+    let mut value = reqwest::header::HeaderValue::from_str(&value)
         .map_err(|_| anyhow::anyhow!("invalid API key credential"))?;
     value.set_sensitive(true);
     Ok((
-        reqwest_mcp::header::HeaderName::from_bytes(name.as_bytes())?,
+        reqwest::header::HeaderName::from_bytes(name.as_bytes())?,
         value,
     ))
 }
 async fn metadata_document(raw: &str) -> Result<AuthorizationMetadata> {
     valid_url(raw)?;
-    let client = reqwest_mcp::Client::builder()
-        .redirect(reqwest_mcp::redirect::Policy::none())
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .build()?;
     let mut response = client.get(raw).send().await?.error_for_status()?;

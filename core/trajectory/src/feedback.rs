@@ -76,7 +76,7 @@ async fn invoke(config: &TrajectoryConfig, input: Option<Value>) -> Result<Value
         anyhow::ensure!(input.is_none(), "feedback_export_disabled");
         return Ok(json!({"enabled":false,"connected":false}));
     }
-    let client = reqwest::Client::builder()
+    let client = areal_http::builder()?
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(25))
         .build()?;

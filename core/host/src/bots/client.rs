@@ -57,7 +57,7 @@ pub(crate) struct GatewayHttpClient {
 
 impl GatewayHttpClient {
     pub(crate) fn new() -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = areal_http::builder()?
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10));
         #[cfg(test)]

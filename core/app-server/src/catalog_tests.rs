@@ -328,9 +328,13 @@ async fn first_page_does_not_wait_for_a_later_sessions_state_lock() {
         let entered = entered.clone();
         let release = release.clone();
         tokio::spawn(async move {
-            engine
-                .test_hold_thread_state(&uuid::Uuid::from_u128(16).to_string(), entered, release)
-                .await;
+            crate::rpc_isolation_tests::hold_state(
+                &engine,
+                &uuid::Uuid::from_u128(16).to_string(),
+                entered,
+                release,
+            )
+            .await;
         })
     };
     entered.notified().await;
@@ -356,9 +360,13 @@ async fn denied_sessions_cannot_block_an_authorized_directory_query() {
         let entered = entered.clone();
         let release = release.clone();
         tokio::spawn(async move {
-            engine
-                .test_hold_thread_state(&uuid::Uuid::from_u128(1).to_string(), entered, release)
-                .await;
+            crate::rpc_isolation_tests::hold_state(
+                &engine,
+                &uuid::Uuid::from_u128(1).to_string(),
+                entered,
+                release,
+            )
+            .await;
         })
     };
     entered.notified().await;

@@ -13,6 +13,7 @@ name = "integration"
 path = "tests/integration.rs"
 
 [dependencies]
+areal-http.workspace = true
 areal-mcp.workspace = true
 anyhow.workspace = true
 serde.workspace = true

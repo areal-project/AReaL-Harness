@@ -11,7 +11,7 @@ const INDEX_BYTES: usize = 2048;
 const INDEX_ROWS: usize = 64;
 const INDEX_PACK_BYTES: usize = 128 * 1024;
 
-#[cfg(feature = "test-support")]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskCommitFault {
     BeforeLeaf,
@@ -19,9 +19,7 @@ pub enum TaskCommitFault {
     BeforeRoot,
     AfterRootReplace,
     AfterRootSync,
-    #[cfg(test)]
     KillBeforeRoot,
-    #[cfg(test)]
     KillAfterRootReplace,
 }
 
@@ -255,10 +253,9 @@ impl Snapshot {
         Ok(self.root.join("desktop/task-ledger").join(digest))
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     fn check_fault(&self, phase: TaskCommitFault) -> Result<()> {
         let mut fault = self.fault.lock().unwrap();
-        #[cfg(test)]
         if matches!(
             (*fault, phase),
             (
@@ -286,12 +283,12 @@ impl Snapshot {
         if bytes.len() > FILE_BYTES {
             return Err(storage("task ledger leaf exceeds read limit"));
         }
-        #[cfg(feature = "test-support")]
+        #[cfg(test)]
         self.check_fault(TaskCommitFault::BeforeLeaf)?;
         let digest =
             crate::store::write_immutable_staged(&self.root.join("desktop/task-ledger"), &bytes)
                 .map_err(storage)?;
-        #[cfg(feature = "test-support")]
+        #[cfg(test)]
         self.check_fault(TaskCommitFault::AfterLeaf)?;
         Ok(digest)
     }
@@ -1508,21 +1505,21 @@ impl Snapshot {
                 .and_then(|f| f.sync_all())
                 .map_err(storage)?;
         }
-        #[cfg(feature = "test-support")]
+        #[cfg(test)]
         self.check_fault(TaskCommitFault::BeforeRoot)?;
         crate::store::write_metadata_after_replace(
             &self.root.join("desktop"),
             "task-mode",
             &bytes,
             || {
-                #[cfg(feature = "test-support")]
+                #[cfg(test)]
                 self.check_fault(TaskCommitFault::AfterRootReplace)
                     .map_err(|e| anyhow::anyhow!(e))?;
                 Ok(())
             },
         )
         .map_err(storage)?;
-        #[cfg(feature = "test-support")]
+        #[cfg(test)]
         self.check_fault(TaskCommitFault::AfterRootSync)?;
         Ok(())
     }
@@ -1693,7 +1690,7 @@ impl Engine {
     pub fn task_projection(task: &Task) -> Value {
         summary(task)
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     pub async fn set_task_commit_fault(&self, fault: TaskCommitFault) {
         *self.task_modes.state.lock().await.fault.lock().unwrap() = Some(fault);
     }

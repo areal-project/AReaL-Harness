@@ -971,7 +971,6 @@ async fn foreground_task_advances_after_a_full_batch_of_future_schedules() {
     assert_eq!(run["id"], before["runs"][0]["id"]);
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn offline_schedule_cursor_restarts_at_the_committed_window() {
     if let Some(root) = std::env::var_os("AREAL_SCHEDULE_CRASH_ROOT") {

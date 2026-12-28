@@ -218,6 +218,7 @@ RUST_TEST_SHARDS = [
             "areal-plugins",
             "areal-mcp",
             "areal-trajectory",
+            "areal-http",
             "areal-service-host",
             "areal-local-service",
             "areal-runtime-protocol",

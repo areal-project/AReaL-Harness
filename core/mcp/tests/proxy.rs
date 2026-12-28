@@ -119,8 +119,8 @@ async fn mcp_search_uses_proxy_environment() {
 async fn mcp_http_transport_supports_tls_proxies_and_tunnels() {
     // 独立客户端显式信任测试证书；不向宿主系统信任库安装 fixture CA。
     if let Ok(endpoint) = std::env::var("AREAL_TEST_TLS_ENDPOINT") {
-        let client = reqwest_mcp::Client::builder()
-            .tls_certs_only([reqwest_mcp::Certificate::from_pem(proxy::CERT).unwrap()])
+        let client = reqwest::Client::builder()
+            .tls_certs_only([reqwest::Certificate::from_pem(proxy::CERT).unwrap()])
             .timeout(Duration::from_secs(10))
             .build()
             .unwrap();

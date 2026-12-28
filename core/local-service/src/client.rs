@@ -1180,7 +1180,7 @@ fn probe_client() -> Result<&'static reqwest::Client> {
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .tls_built_in_native_certs(false)
+                .tls_certs_only([])
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(2))

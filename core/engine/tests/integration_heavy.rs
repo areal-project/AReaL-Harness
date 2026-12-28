@@ -4,7 +4,6 @@
 mod proxy;
 
 mod agents;
-mod delegation;
 mod model_proxy;
 mod tool_call_stream;
 mod watchdog;

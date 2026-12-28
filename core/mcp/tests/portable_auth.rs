@@ -170,13 +170,7 @@ async fn complete(manager: &AuthManager, name: &str, status: AuthStatus, issuer:
         .append_pair("code", "fixture-code")
         .append_pair("state", &pairs["state"])
         .append_pair("iss", issuer);
-    assert!(
-        reqwest_mcp::get(callback)
-            .await
-            .unwrap()
-            .status()
-            .is_success()
-    );
+    assert!(reqwest::get(callback).await.unwrap().status().is_success());
     for _ in 0..100 {
         if matches!(manager.status(name).await, Some(AuthStatus::Ready)) {
             return serde_json::to_value(pairs).unwrap();

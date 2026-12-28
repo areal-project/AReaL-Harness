@@ -245,16 +245,16 @@ fn core_blob_url(service: &Service, path: &str, thread_id: &str) -> Result<(url:
 async fn core_client() -> Result<&'static reqwest::Client> {
     // 每个 Host 进程复用传输池；令牌和目标地址仍由每次操作的当前服务身份提供。
     static CLIENT: tokio::sync::OnceCell<reqwest::Client> = tokio::sync::OnceCell::const_new();
-    Ok(CLIENT
+    CLIENT
         .get_or_try_init(|| async {
-            reqwest::Client::builder()
+            Ok(areal_http::builder()?
                 .no_proxy()
                 .retry(reqwest::retry::never())
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(30))
-                .build()
+                .build()?)
         })
-        .await?)
+        .await
 }
 
 /// 桌面附件上传：Core 按内容寻址去重，同一份字节重发只会得到同一个 URI。

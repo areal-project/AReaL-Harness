@@ -542,7 +542,7 @@ impl Engine {
         preview(input, self.schedule_now())
     }
     pub(super) fn schedule_now(&self) -> i64 {
-        #[cfg(feature = "test-support")]
+        #[cfg(test)]
         {
             let value = self.task_modes.clock.load(Ordering::SeqCst);
             if value >= 0 {
@@ -551,7 +551,7 @@ impl Engine {
         }
         now()
     }
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     pub fn set_schedule_time(&self, at: i64) -> Result<()> {
         timestamp(at)?;
         let previous = self.task_modes.clock.load(Ordering::SeqCst);

@@ -154,7 +154,7 @@ async fn callback_provided_dcr_cimd_wrong_state_cancel_and_private_store() {
                     &base
                 },
             );
-        reqwest_mcp::get(callback).await.unwrap();
+        reqwest::get(callback).await.unwrap();
         for _ in 0..100 {
             if !matches!(manager.status(name).await, Some(AuthStatus::Pending { .. })) {
                 break;
@@ -369,7 +369,7 @@ async fn refresh_rejection_and_provider_failure_do_not_submit_mcp_or_leak_errors
             .append_pair("code", "fixture")
             .append_pair("state", &q["state"])
             .append_pair("iss", &base);
-        reqwest_mcp::get(callback).await.unwrap();
+        reqwest::get(callback).await.unwrap();
         for _ in 0..100 {
             if matches!(manager.status("server").await, Some(AuthStatus::Ready)) {
                 break;
@@ -481,13 +481,7 @@ async fn finish_callback(
         .append_pair("code", code)
         .append_pair("state", &q["state"])
         .append_pair("iss", &state.base);
-    assert!(
-        reqwest_mcp::get(callback)
-            .await
-            .unwrap()
-            .status()
-            .is_success()
-    );
+    assert!(reqwest::get(callback).await.unwrap().status().is_success());
     for _ in 0..100 {
         if matches!(manager.status(name).await, Some(AuthStatus::Ready)) {
             return;
@@ -692,7 +686,7 @@ async fn superseded_callbacks_cannot_publish_or_overwrite_newer_credentials() {
         .append_pair("code", "stale-code")
         .append_pair("state", &q["state"])
         .append_pair("iss", &state.base);
-    let result = reqwest_mcp::get(callback).await;
+    let result = reqwest::get(callback).await;
     assert!(result.is_err() || !result.unwrap().status().is_success());
     assert!(matches!(
         second.status("server").await,

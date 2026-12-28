@@ -506,7 +506,7 @@ impl Engine {
             {
                 record.result = json!({"threadId":thread_id,"turnId":turn.id});
             }
-            #[cfg(feature = "test-support")]
+            #[cfg(test)]
             engine.test_derivation_barrier(method).await;
             let (_commit, source_state) = engine.turn_admission(&source_cell).await;
             if engine.side_source_configuration(&source_cell, &source_state)? != source_config
@@ -783,7 +783,7 @@ impl Engine {
                     hash.clone(),
                     result,
                 );
-                #[cfg(feature = "test-support")]
+                #[cfg(test)]
                 engine.test_derivation_barrier(method).await;
                 let (commit, source_state) = engine.turn_admission(&source_cell).await;
                 if engine.side_source_configuration(&source_cell, &source_state)? != source_config

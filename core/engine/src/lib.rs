@@ -30,7 +30,7 @@ pub use store::baseline::PersistedBaseline;
 pub use store::persisted::PersistedConversation;
 mod task_mode;
 pub use areal_plugins::PluginComponentId;
-#[cfg(feature = "test-support")]
+#[cfg(test)]
 pub use task_mode::TaskCommitFault;
 pub use task_mode::TaskRunNowAdmission;
 pub use task_mode::{
@@ -152,7 +152,7 @@ impl Default for Limits {
         Self {
             execution_enabled: true,
             session_catalog: {
-                #[cfg(feature = "test-support")]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     match std::env::var("AREAL_TEST_SESSION_CATALOG").as_deref() {
                         Ok("memory-lazy") => SessionCatalog::MemoryLazy,
@@ -160,7 +160,7 @@ impl Default for Limits {
                         _ => SessionCatalog::Memory,
                     }
                 }
-                #[cfg(not(feature = "test-support"))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 {
                     SessionCatalog::Memory
                 }
@@ -449,7 +449,7 @@ impl Cell {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(test)]
 type DerivationBarrier = (
     &'static str,
     Arc<tokio::sync::Notify>,
@@ -465,7 +465,7 @@ pub struct Engine {
     threads: RwLock<catalog::ThreadCatalog>,
     pending_thread_creations: AtomicUsize,
     thread_creations_settled: tokio::sync::Notify,
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     derivation_commit_barrier: std::sync::Mutex<Option<DerivationBarrier>>,
     store: store::Store,
     model: Arc<dyn Model>,
@@ -894,7 +894,7 @@ impl Engine {
             )),
             pending_thread_creations: AtomicUsize::new(0),
             thread_creations_settled: Default::default(),
-            #[cfg(feature = "test-support")]
+            #[cfg(test)]
             derivation_commit_barrier: Default::default(),
             store,
             model,
@@ -1007,17 +1007,7 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|runtime| runtime.client.is_closed())
     }
-    /// 仅测试 feature 启用；在真实 Fork 持久提交窗口暂停，不替代 Core 锁。
-    #[cfg(feature = "test-support")]
-    pub fn test_pause_fork_commit(
-        &self,
-        entered: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-    ) {
-        *self.derivation_commit_barrier.lock().unwrap() =
-            Some(("areal/thread/fork", entered, release));
-    }
-    #[cfg(feature = "test-support")]
+    #[cfg(test)]
     async fn test_derivation_barrier(&self, method: &str) {
         let barrier = {
             let mut pending = self.derivation_commit_barrier.lock().unwrap();
@@ -1028,19 +1018,17 @@ impl Engine {
             release.notified().await;
         }
     }
-    /// 仅测试 feature 启用；模拟配置持久化持有真实目标状态锁。
-    #[cfg(feature = "test-support")]
-    pub async fn test_hold_thread_state(
+    /// 在目标会话的状态锁内完成操作，不暴露内部状态。期间不可重入同一会话。
+    pub async fn with_thread_exclusive<T>(
         &self,
         id: &str,
-        entered: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-    ) {
-        let cell = self.raw_cell(id).await.unwrap();
+        operation: impl Future<Output = T>,
+    ) -> Result<T> {
+        let cell = self.raw_cell(id).await?;
         let _state = cell.state.lock().await;
-        entered.notify_one();
-        release.notified().await;
+        Ok(operation.await)
     }
+
     pub fn corrupted_sessions(&self) -> Vec<store::CorruptedSession> {
         self.store.corrupted_sessions()
     }
@@ -1270,3 +1258,19 @@ mod tests;
 pub fn state_version() -> u32 {
     store::STATE_VERSION
 }
+
+// 依赖私有时钟或提交故障注入的用例随单测编译，依赖方始终链接生产库。
+#[cfg(test)]
+extern crate self as areal_engine;
+#[cfg(test)]
+#[path = "../tests/delegation.rs"]
+mod delegation_tests;
+#[cfg(test)]
+#[path = "../tests/fault_isolation.rs"]
+mod fault_isolation_tests;
+#[cfg(test)]
+#[path = "../tests/task_ledger.rs"]
+mod task_ledger_tests;
+#[cfg(test)]
+#[path = "../tests/task_modes.rs"]
+mod task_modes_tests;

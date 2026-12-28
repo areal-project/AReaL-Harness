@@ -1,5 +1,5 @@
 [workspace]
-members = ["core/host", "core/plugins", "core/mcp", "core/config", "core/protocol", "core/host-protocol", "core/engine", "core/app-server", "core/server", "core/trajectory", "core/service-host", "core/local-service", "clients/client-core", "clients/client-transport", "clients/tui", "clients/cli",
+members = ["core/host", "core/http", "core/plugins", "core/mcp", "core/config", "core/protocol", "core/host-protocol", "core/engine", "core/app-server", "core/server", "core/trajectory", "core/service-host", "core/local-service", "clients/client-core", "clients/client-transport", "clients/tui", "clients/cli",
     "runtime/protocol", "runtime/host-tools", "runtime/client", "runtime/supervisor", "runtime/exec-native", "runtime/daemon", "runtime/fs-helper"]
 resolver = "2"
 
@@ -33,7 +33,7 @@ fs2 = "0.4.3"
 futures-util = "0.3.32"
 jsonschema = { version = "0.33.0", default-features = false }
 ratatui = { version = "0.30.0", default-features = false, features = ["crossterm"] }
-reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots", "socks"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls", "socks"] }
 rustix = { version = "1.1.4", features = ["fs"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
@@ -68,6 +68,7 @@ areal-host-protocol = { path = "core/host-protocol" }
 areal-config = { path = "core/config" }
 areal-local-service = { path = "core/local-service" }
 areal-host = { path = "core/host" }
+areal-http = { path = "core/http" }
 areal-engine = { path = "core/engine" }
 areal-app-server = { path = "core/app-server" }
 areal-runtime-protocol = { path = "runtime/protocol" }

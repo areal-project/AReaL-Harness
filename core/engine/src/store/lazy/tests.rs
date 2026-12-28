@@ -430,14 +430,14 @@ async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
         // 启动时已有 pending 项的会话必须立即恢复。先命中休眠目录，再给其中一个会话入队。
         assert_eq!(warm["loading"]["historyMaterializations"], 0);
         let pending = &original[0];
-        let resume_scheduler = engine.test_defer_goal_scheduler();
+        let deferred = engine.defer_goal_scheduler().unwrap();
         let queued = engine.start_durable("owner".into(), serde_json::from_value(serde_json::json!({
             "requestId":"pending", "threadId":pending.id, "input":[{"type":"text","text":"pending"}]
         })).unwrap(), true).await.unwrap();
         let before = queued["queueRevision"].as_u64().unwrap();
         assert_eq!(engine.store.loading_metrics()["historyMaterializations"], 1);
         engine.drain("cancel".into(), 5000).await.unwrap();
-        resume_scheduler();
+        drop(deferred);
         assert_eq!(
             engine.store.loading_metrics()["historyMaterializations"],
             original.len()
@@ -1204,7 +1204,7 @@ async fn lazy_catalog_normalizes_stale_empty_queue_pause_without_rewriting_disk(
 
             if !archived {
                 // 后续用户真正发起提交时，不应被幽灵暂停阻塞，并自然将归零后的队列状态落盘。
-                let resume_scheduler = engine.test_defer_goal_scheduler();
+                let deferred = engine.defer_goal_scheduler().unwrap();
                 let queued = engine
                     .start_durable(
                         "owner".into(),
@@ -1219,7 +1219,7 @@ async fn lazy_catalog_normalizes_stale_empty_queue_pause_without_rewriting_disk(
                     .await
                     .unwrap();
                 assert_eq!(queued["queueRevision"].as_u64(), Some(3));
-                resume_scheduler();
+                drop(deferred);
                 let persisted: Record =
                     serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
                 let persisted_queue = &persisted.thread.desktop.as_ref().unwrap().queue;

@@ -177,7 +177,7 @@ impl SourceSubscription {
         let token = transport["token"]
             .as_str()
             .ok_or_else(|| Failure::new("credential_invalid", "transport"))?;
-        let response=reqwest::Client::builder().no_proxy().build().map_err(|_|Failure::new("network_error","transport"))?.post(endpoint).bearer_auth(token).timeout(std::time::Duration::from_secs(30)).json(&json!({"model":model,"stream":true,"input":[{"role":"user","content":"Reply with OK."}]})).send().await.map_err(|_|Failure::new("network_error","transport"))?;
+        let response=areal_http::builder().and_then(|builder| Ok(builder.no_proxy().build()?)).map_err(|_|Failure::new("network_error","transport"))?.post(endpoint).bearer_auth(token).timeout(std::time::Duration::from_secs(30)).json(&json!({"model":model,"stream":true,"input":[{"role":"user","content":"Reply with OK."}]})).send().await.map_err(|_|Failure::new("network_error","transport"))?;
         if !response.status().is_success() {
             return Err(network::response_error(response, "admission", &[token]).await);
         }

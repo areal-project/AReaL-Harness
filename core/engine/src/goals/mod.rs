@@ -105,16 +105,22 @@ fn emit(cell: &Cell, thread: &Thread) {
     cell.emit("areal/goal/updated", projection(thread));
 }
 
+struct DeferredStart(Arc<Engine>);
+
+impl Drop for DeferredStart {
+    fn drop(&mut self) {
+        self.0.goals.started.store(false, Ordering::Release);
+        self.0.spawn_goal_scheduler();
+    }
+}
+
 impl Engine {
-    // 在独立测试实例首次调度前暂缓启动，保留真实的唤醒和待派发集合。
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn test_defer_goal_scheduler(self: &Arc<Self>) -> impl FnOnce() + use<> {
-        assert!(!self.goals.started.swap(true, Ordering::AcqRel));
-        let engine = self.clone();
-        move || {
-            engine.goals.started.store(false, Ordering::Release);
-            engine.spawn_goal_scheduler();
+    /// 在开始接收任务之前保留调度器的启动权，释放时处理积累的唤醒。已启动则返回 None。
+    pub fn defer_goal_scheduler(self: &Arc<Self>) -> Option<impl Drop + use<>> {
+        if self.goals.started.swap(true, Ordering::AcqRel) {
+            return None;
         }
+        Some(DeferredStart(self.clone()))
     }
 
     pub(super) fn spawn_goal_scheduler(self: &Arc<Self>) {
@@ -987,7 +993,7 @@ async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() 
     let engine = Engine::open(home.path(), model.clone(), Limits::default()).unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
     // 暂缓启动调度任务，保留真实的完成通知和待派发集合，精确停在结算与推进之间。
-    let resume_scheduler = engine.test_defer_goal_scheduler();
+    let deferred = engine.defer_goal_scheduler().unwrap();
     let send = |text: &str| {
         engine.submit_turn(
             "owner".into(),
@@ -1014,7 +1020,7 @@ async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() 
     let fourth = send("4").await.unwrap();
     assert_eq!(third, send("3").await.unwrap());
     let mut events = engine.subscribe(&thread.id).await.unwrap();
-    resume_scheduler();
+    drop(deferred);
     tokio::time::timeout(Duration::from_secs(5), async {
         for _ in 0..3 {
             while events.recv().await.unwrap()["method"] != "turn/completed" {}

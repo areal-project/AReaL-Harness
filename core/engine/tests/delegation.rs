@@ -730,7 +730,6 @@ async fn pending_task_worker_scope_check_allows_unrelated_admission_and_respects
     f.close().await;
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn task_worker_scope_commit_failure_never_leaves_unbound_in_progress() {
     use areal_engine::TaskCommitFault;
@@ -2426,7 +2425,6 @@ async fn refused_task_registration_returns_parent_capacity_and_a_failed_receipt(
     f.close().await;
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn uncertain_task_registration_never_claims_a_workgroup_started() {
     let f = Fixture::open(Some(true)).await;
