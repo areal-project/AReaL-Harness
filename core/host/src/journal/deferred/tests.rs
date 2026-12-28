@@ -632,3 +632,60 @@ async fn deferred_unsent_release_requires_live_token_and_honors_cancel() -> Resu
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn deferred_updates_follow_commits_and_isolate_slow_readers() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let k = key();
+    let slow = journal.subscribe_deferred(k.principal.clone());
+    let mut active = journal.subscribe_deferred(k.principal.clone());
+    let mut row = journal.deferred(&k, submit("private")).await?;
+    let mut last = 0;
+    let mut check = |row: &Row| -> Result<()> {
+        let update = active.try_recv()?;
+        assert_eq!(update.logical, "logical");
+        assert_eq!(
+            serde_json::to_value(&update.event)?,
+            json!({"event":"command.updated","receipt":row.receipt()?})
+        );
+        assert!(row.receipt_sequence > last);
+        last = row.receipt_sequence;
+        Ok(())
+    };
+    check(&row)?;
+    for _ in 0..=slow.max_capacity() / 2 {
+        let claim = journal.deferred(&k, Claim(row.receipt_sequence)).await?;
+        check(&claim)?;
+        row = journal
+            .deferred(&k, Release(claim.receipt_sequence))
+            .await?;
+        check(&row)?;
+    }
+    assert!(slow.is_closed());
+    let claim = journal.deferred(&k, Claim(row.receipt_sequence)).await?;
+    check(&claim)?;
+    let dispatch = journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, fence()))
+        .await?;
+    check(&dispatch)?;
+    let token = dispatch.fence.unwrap().ownership_token;
+    let unknown = journal
+        .deferred(&k, Finish(Completion::Dispatched(token), Phase::Unknown))
+        .await?;
+    check(&unknown)?;
+    let rejected = journal
+        .deferred(
+            &k,
+            Finish(
+                Completion::Dispatched(token),
+                Phase::rejected("TARGET_CHANGED"),
+            ),
+        )
+        .await?;
+    check(&rejected)?;
+    journal.deferred(&k, Read).await?;
+    journal.deferred(&k, submit("private")).await?;
+    assert!(active.is_empty());
+    Ok(())
+}

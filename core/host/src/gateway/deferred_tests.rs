@@ -1165,3 +1165,167 @@ async fn deferred_missing_base_rejects_each_config_override_and_scrubs_input() {
         })
         .await;
 }
+
+type NoiseClient = wire::AuthenticatedChannel<tokio_util::compat::Compat<tokio::io::DuplexStream>>;
+
+async fn noise_read(client: &mut NoiseClient) -> Value {
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(3),
+        wire::read_json(&mut client.stream, client.limits),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn noise_client(f: &Fixture, device: &wire::Identity, offered: bool) -> NoiseClient {
+    use tokio_util::compat::TokioAsyncReadCompatExt;
+    let config = &f.host.remote.snapshot(&f.host.registry).unwrap()["config"];
+    let identity =
+        Rc::new(wire::Identity::from_base64(config["identity"].as_str().unwrap()).unwrap());
+    let kind = gateway_owner::TransportKind::Direct;
+    let admission = gateway_owner::Admission {
+        generation: "gateway".into(),
+        kind,
+        transport: gateway_owner::transport_key(config, kind),
+        close: Rc::new(|| {}),
+    };
+    let (server, client) = tokio::io::duplex(16384);
+    tokio::task::spawn_local(Session::run(
+        f.host.clone(),
+        server.compat(),
+        identity.clone(),
+        admission,
+    ));
+    let mut client = wire::authenticate(
+        client.compat(),
+        device,
+        Some(identity.peer()),
+        wire::WireLimits::default(),
+    )
+    .await
+    .unwrap();
+    let mut capabilities = vec!["gui-read-v1", "gui-write-v1"];
+    if offered {
+        capabilities.push("deferredSendV1");
+    }
+    let hello = json!({"method":"hello","apiVersion":"areal.remote.v2","clientVersion":"1","displayName":"test","capabilities":capabilities});
+    wire::write_json(
+        &mut client.stream,
+        &serde_json::to_vec(&hello).unwrap(),
+        client.limits,
+    )
+    .await
+    .unwrap();
+    let ready = noise_read(&mut client).await;
+    assert_eq!(ready["event"], "ready", "{ready}");
+    assert_eq!(
+        ready["negotiatedCapabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("deferredSendV1")),
+        offered
+    );
+    client
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_noise_updates_only_reach_negotiated_owner() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let device = |seed| {
+                wire::Identity::from_base64(
+                    &base64::engine::general_purpose::STANDARD.encode(
+                        libp2p_identity::Keypair::ed25519_from_bytes([seed; 32])
+                            .unwrap()
+                            .to_protobuf_encoding()
+                            .unwrap(),
+                    ),
+                )
+                .unwrap()
+            };
+            let owner = device(11);
+            let other = device(12);
+            f.grant("a", |grant| {
+                grant["devicePeerId"] = json!(owner.peer().to_string())
+            });
+            f.grant("b", |grant| {
+                grant["devicePeerId"] = json!(other.peer().to_string())
+            });
+            let mut session = enabled(&f, &owner.peer().to_string());
+            let mut subscribed = noise_client(&f, &owner, true).await;
+            let mut unnegotiated = noise_client(&f, &owner, false).await;
+            let mut unrelated = noise_client(&f, &other, true).await;
+            let req = send(&f, "private");
+            let stored = session.request(&req).await.unwrap();
+            let call = submit(&mut f).await;
+            let cancel = cancel(&req);
+            let intent = session.request(&cancel).await.unwrap();
+            assert_eq!(session.request(&cancel).await.unwrap(), intent);
+            call.reply(json!({"turn":{"id":"turn"}}));
+            let mut sequence = 0;
+            for (phase, cancelled) in [
+                ("stored", false),
+                ("preparing", false),
+                ("dispatching", false),
+                ("dispatching", true),
+                ("accepted", true),
+            ] {
+                let frame = noise_read(&mut subscribed).await;
+                let _: areal_protocol::host::RemoteNotification =
+                    serde_json::from_value(frame.clone()).unwrap();
+                let receipt = &frame["receipt"];
+                assert_eq!(frame, json!({"event":"command.updated","receipt":receipt}));
+                assert_eq!(receipt["commandId"], req["commandId"]);
+                assert_eq!(receipt["preparationPhase"], phase);
+                assert_eq!(receipt["cancelRequested"] == true, cancelled);
+                let next = receipt["receiptSequence"].as_u64().unwrap();
+                assert!(next > sequence);
+                sequence = next;
+                if phase == "stored" {
+                    assert_eq!(*receipt, stored);
+                }
+                if phase == "accepted" {
+                    assert_eq!(*receipt, session.request(&read(&f, &req)).await.unwrap());
+                }
+            }
+            for client in [&mut unrelated, &mut unnegotiated, &mut subscribed] {
+                let barrier = read(&f, &req);
+                wire::write_json(
+                    &mut client.stream,
+                    &serde_json::to_vec(&barrier).unwrap(),
+                    client.limits,
+                )
+                .await
+                .unwrap();
+                assert_eq!(noise_read(client).await["id"], barrier["id"]);
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_queued_update_rechecks_live_project_grant() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let mut session = enabled(&f, "a");
+            let mut updates = session.deferred_updates();
+            let req = send(&f, "private");
+            let cold = f
+                .host
+                .install_live_ensure("project", &uuid::Uuid::new_v4().to_string())
+                .unwrap();
+            session.request(&req).await.unwrap();
+            assert!(session.can_observe_deferred(&f.alias));
+            f.grant("a", |grant| grant["projectIds"] = json!([]));
+            let update = updates.recv().await.unwrap();
+            assert_eq!(update.logical, f.alias);
+            assert!(!session.can_observe_deferred(&update.logical));
+            drop(cold);
+        })
+        .await;
+}

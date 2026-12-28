@@ -2,8 +2,13 @@
 use super::*;
 use areal_protocol::{
     desktop::CreationAdmission,
-    host::{RemoteError, RemoteSessionSendDeferredParams as Params},
+    host::{
+        RemoteCommandUpdated, RemoteCommandUpdatedFieldEvent, RemoteError,
+        RemoteSessionSendDeferredParams as Params,
+    },
 };
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,7 +100,7 @@ const MAX_PENDING: usize = 32;
 const MAX_COUNTER: u64 = (1 << 53) - 1;
 const EXPIRY_MS: u64 = 86_400_000;
 const MAX_ROWS: usize = 256;
-type DemandMap = std::sync::Arc<std::sync::Mutex<BTreeMap<String, usize>>>;
+type DemandMap = Arc<Mutex<BTreeMap<String, usize>>>;
 
 // 只缓存路由与原始插入顺序。查回执仍通过写者重读精确的 Key。
 struct Route {
@@ -116,12 +121,21 @@ impl Route {
             .collect()
     }
 }
+pub(crate) struct Update {
+    pub logical: String,
+    pub event: RemoteCommandUpdated,
+}
+struct Subscriber {
+    principal: String,
+    sender: mpsc::Sender<Arc<Update>>,
+}
 // 在排队前计入需求，调用方中断时由实际写者负责交还。
 #[derive(Clone, Default)]
 pub(super) struct Demand {
-    pending: std::sync::Arc<std::sync::Mutex<BTreeMap<String, bool>>>,
+    subscribers: Arc<Mutex<Vec<Subscriber>>>,
+    pending: Arc<Mutex<BTreeMap<String, bool>>>,
     admitting: DemandMap,
-    routes: std::sync::Arc<std::sync::Mutex<BTreeMap<String, Vec<Route>>>>,
+    routes: Arc<Mutex<BTreeMap<String, Vec<Route>>>>,
 }
 struct Admission(DemandMap, String);
 impl Drop for Admission {
@@ -135,6 +149,29 @@ impl Drop for Admission {
     }
 }
 impl Demand {
+    // 单写者在落盘后按版本顺序发布。慢连接队列满时断开该订阅，重连后按原命令查回执。
+    fn notify(&self, row: &Row) {
+        let mut subscribers = self.subscribers.lock().unwrap();
+        if subscribers.is_empty() {
+            return;
+        }
+        let Ok(receipt) = row.receipt() else { return };
+        let update = Arc::new(Update {
+            logical: row.logical_project_id.clone(),
+            event: RemoteCommandUpdated {
+                event: RemoteCommandUpdatedFieldEvent::Value1,
+                receipt,
+            },
+        });
+        subscribers.retain(|sub| {
+            if sub.principal == row.key.principal {
+                sub.sender.try_send(update.clone()).is_ok()
+            } else {
+                !sub.sender.is_closed()
+            }
+        });
+    }
+
     fn summary(record: &Record) -> Option<bool> {
         record.deferred_send_v1.iter().any(Row::pending).then(|| {
             record
@@ -156,6 +193,14 @@ impl Demand {
     }
 }
 impl Journal {
+    pub(crate) fn subscribe_deferred(&self, principal: String) -> mpsc::Receiver<Arc<Update>> {
+        let (sender, receiver) = mpsc::channel(128);
+        let mut subscribers = self.demand.subscribers.lock().unwrap();
+        subscribers.retain(|sub| !sub.sender.is_closed());
+        subscribers.push(Subscriber { principal, sender });
+        receiver
+    }
+
     pub(crate) fn deferred_heads(&self, project: Option<&str>) -> Vec<Key> {
         let routes = self.demand.routes.lock().unwrap();
         let mut heads = BTreeMap::new();
@@ -645,6 +690,7 @@ impl Store {
         let routes = Route::collect(&record);
         self.store_record_owned(&self.record_path(project)?, record)?;
         self.demand.publish(project, demand, routes);
+        self.demand.notify(&row);
         Ok(row)
     }
 }

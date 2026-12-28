@@ -117,7 +117,39 @@ impl std::fmt::Display for ProjectUnavailableBeforeAdmission {
 
 impl std::error::Error for ProjectUnavailableBeforeAdmission {}
 
+type DeferredUpdate = std::sync::Arc<crate::journal::deferred::Update>;
+#[derive(Default)]
+pub(in crate::server) struct DeferredUpdates(Option<tokio::sync::mpsc::Receiver<DeferredUpdate>>);
+impl DeferredUpdates {
+    pub(in crate::server) async fn recv(&mut self) -> Result<DeferredUpdate> {
+        match &mut self.0 {
+            Some(rx) => rx.recv().await.context("RESYNC_REQUIRED"),
+            None => std::future::pending().await,
+        }
+    }
+}
+impl Session {
+    fn deferred_updates(&self) -> DeferredUpdates {
+        DeferredUpdates(self.deferred_send.then(|| {
+            self.host
+                .journal
+                .subscribe_deferred(self.deferred_principal())
+        }))
+    }
+    fn can_observe_deferred(&self, project: &str) -> bool {
+        self.deferred_send
+            && self.authorize(Some(project), "observe").is_ok()
+            && self.authorize(Some(project), "submit").is_ok()
+    }
+}
 impl gateway_owner::LocalSession {
+    pub(in crate::server) fn deferred_updates(&self) -> DeferredUpdates {
+        self.0.deferred_updates()
+    }
+    pub(in crate::server) fn can_observe_deferred(&self, project: &str) -> bool {
+        self.0.can_observe_deferred(project)
+    }
+
     pub(crate) async fn annotate_submission_rejection(
         &self,
         request: &Value,
@@ -755,6 +787,7 @@ impl Session {
             .borrow_mut()
             .insert(session.peer.clone(), gateway_owner::now_ms());
         session.host.changed();
+        let mut updates = session.deferred_updates();
         let ready = session.describe(true);
         wire::write_json(&mut writer, &serde_json::to_vec(&ready)?, limits).await?;
         let mut budget = RequestBudget::new(Instant::now());
@@ -771,6 +804,7 @@ impl Session {
         loop {
             enum Incoming {
                 Request(Option<RequestMessage>),
+                Deferred(DeferredUpdate),
                 Event(Result<observer::ViewerEvent>),
                 Browser,
                 Shell,
@@ -786,11 +820,19 @@ impl Session {
             let incoming = tokio::select! {
                 _=browser_tick.tick(), if browser.is_some()=>Incoming::Browser,
                 request = requests.recv() => Incoming::Request(request),
+                update = updates.recv() => Incoming::Deferred(update?),
                 event = session.next_event() => Incoming::Event(event),
                 _ = shell_tick.tick(), if session.shell.is_some() => Incoming::Shell,
                 opened = async { (&mut pending_open.as_mut().unwrap().2).await }, if pending_open.is_some() => Incoming::Opened(Box::new(opened)),
             };
             let bytes = match incoming {
+                Incoming::Deferred(update) => {
+                    if session.can_observe_deferred(&update.logical) {
+                        wire::write_json(&mut writer, &serde_json::to_vec(&update.event)?, limits)
+                            .await?;
+                    }
+                    continue;
+                }
                 Incoming::Browser => {
                     session.authorize(None, "observe")?;
                     let events = browser

@@ -1170,7 +1170,11 @@ async fn connection(
             .capabilities
             .iter()
             .any(|v| v == "sessionCapabilitiesV1");
-    let capability_reader = if capabilities_v1 {
+    let deferred_send = host.gateway.deferred_enabled()
+        && writer.is_some()
+        && hello.capabilities.iter().any(|v| v == "deferredSendV1");
+    // 写会话会转交给命令任务，通知必须能在任务进行期间独立复核当前授权。
+    let mut reader_session = if capabilities_v1 || deferred_send {
         Some(match &device_id {
             Some(id) => super::gateway_owner::LocalSession::browser_with_key(
                 host.clone(),
@@ -1187,14 +1191,18 @@ async fn connection(
     } else {
         None
     };
-    let deferred_send = host.gateway.deferred_enabled()
-        && writer.is_some()
-        && hello.capabilities.iter().any(|v| v == "deferredSendV1");
     let catalog_v1 = writer.is_some() && hello.capabilities.iter().any(|v| v == "modelsCatalogV1");
     if let Some(local) = writer.as_mut() {
         local.set_adapter_features(capabilities_v1, catalog_v1);
         local.set_deferred_send(deferred_send);
     }
+    let mut updates = reader_session
+        .as_mut()
+        .map(|local| {
+            local.set_deferred_send(deferred_send);
+            local.deferred_updates()
+        })
+        .unwrap_or_default();
     let mut streams = super::browser_service::Streams::default();
     let mut stream_tick =
         tokio::time::interval(Duration::from_millis(if interactive { 8 } else { 50 }));
@@ -1546,7 +1554,7 @@ async fn connection(
                             if interactive {
                                 host.prepare_browser_standby(&connection_id, opened_reader.project(), opened_reader.generation());
                             }
-                            if let Some(local)=&capability_reader && let Ok(caps)=local.native_capabilities(&req_project){
+                            if capabilities_v1 && let Some(local)=&reader_session && let Ok(caps)=local.native_capabilities(&req_project){
                                 value["sessionCapabilities"]=caps;
                             }
                             reader = Some(opened_reader);
@@ -1558,6 +1566,13 @@ async fn connection(
                     }
                 };
                 send(&mut socket, &response).await?;
+            }
+            update = updates.recv() => {
+                let update = update?;
+                ensure!(alive(), "authentication failed");
+                if reader_session.as_ref().is_some_and(|local| local.can_observe_deferred(&update.logical)) {
+                    notify(&mut socket, serde_json::to_value(&update.event)?).await?;
+                }
             }
             event = bot_events.recv(), if writable => {
                 let event = match event {

@@ -5613,6 +5613,7 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
         .install_live_ensure("project", &uuid::Uuid::new_v4().to_string())
         .unwrap();
     let cli = fixture.client().await;
+    let mut unnegotiated = Vec::new();
     for (enabled, offered) in [(false, true), (true, false), (true, true)] {
         host.gateway.enable_deferred.set(enabled);
         let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
@@ -5633,6 +5634,7 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
                 .contains(&json!("deferredSendV1")),
             negotiated
         );
+        let mut sequence = 0;
         let command = uuid::Uuid::new_v4();
         for method in ["session.sendDeferred", "command.cancel"] {
             assert_eq!(
@@ -5656,7 +5658,34 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
                 json!({"executionProjectId":"project","threadId":"thread","text":"local","expectedConfigRevision":0,"draftRevision":1})
             };
             write(&mut socket,json!({"version":1,"id":"mutate","method":method,"commandId":command,"context":{"projectId":"project"},"params":params})).await;
-            let reply = read(&mut socket).await;
+            let mut phases = if !negotiated {
+                vec![]
+            } else if method == "command.cancel" {
+                vec!["cancelled"]
+            } else {
+                vec!["preparing", "stored"]
+            };
+            let mut response = None;
+            while response.is_none() || !phases.is_empty() {
+                let frame = read(&mut socket).await;
+                if frame["id"] == "mutate" {
+                    assert!(response.replace(frame).is_none());
+                    continue;
+                }
+                let _: areal_protocol::host::LoopbackNotification =
+                    serde_json::from_value(frame.clone()).unwrap();
+                let receipt = &frame["params"]["receipt"];
+                assert_eq!(
+                    frame,
+                    json!({"version":1,"method":"command.updated","params":{"event":"command.updated","receipt":receipt}})
+                );
+                assert_eq!(receipt["commandId"], json!(command));
+                assert_eq!(receipt["preparationPhase"], phases.pop().unwrap());
+                let next = receipt["receiptSequence"].as_u64().unwrap();
+                assert!(next > sequence);
+                sequence = next;
+            }
+            let reply = response.unwrap();
             if !negotiated {
                 assert_eq!(reply["error"]["code"], "CAPABILITY_UNAVAILABLE", "{reply}");
                 assert_eq!(reply["error"]["commandId"], json!(command));
@@ -5677,7 +5706,13 @@ async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline(
             write(&mut socket,json!({"version":1,"id":"lookup","method":"command.read","context":{"projectId":"project"},"params":{"commandId":command}})).await;
             let reply = read(&mut socket).await;
             assert_eq!(reply["result"]["preparationPhase"], "cancelled", "{reply}");
+        } else {
+            unnegotiated.push(socket);
         }
+    }
+    for mut socket in unnegotiated {
+        write(&mut socket,json!({"version":1,"id":"barrier","method":"command.read","context":{"projectId":"project"},"params":{"commandId":uuid::Uuid::new_v4()}})).await;
+        assert_eq!(read(&mut socket).await["id"], "barrier");
     }
     drop(cold);
 }
