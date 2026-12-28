@@ -31,6 +31,8 @@ mod artifacts;
 pub(super) mod controls;
 #[path = "create.rs"]
 mod create;
+#[path = "deferred.rs"]
+mod deferred;
 #[cfg(test)]
 #[path = "interaction_tests.rs"]
 mod interaction_tests;
@@ -124,10 +126,11 @@ impl gateway_owner::LocalSession {
     ) {
         let method = request["method"].as_str().unwrap_or_default();
         // 禁用期间这两个方法在解析项目和查日志前就已拒绝，不能依赖项目可用性。
-        let disabled = !DEFERRED_SEND_ENABLED
+        let disabled = !self.0.deferred_send
             && DEFERRED_METHODS.contains(&method)
             && reply["code"] == "CAPABILITY_UNAVAILABLE";
-        if !disabled && !matches!(method, "session.create" | "session.send") {
+        let deferred = self.0.deferred_send && DEFERRED_METHODS.contains(&method);
+        if !disabled && !deferred && !matches!(method, "session.create" | "session.send") {
             return;
         }
         let (Some(project), Some(command)) = (
@@ -136,6 +139,25 @@ impl gateway_owner::LocalSession {
         ) else {
             return;
         };
+        if deferred {
+            reply["commandId"] = json!(command);
+            let code = reply["code"].as_str().unwrap_or_default();
+            // 只有查明原主体没有持久记录时，才能声明这次拒绝未受理。
+            let absent = if let Ok(id) = uuid::Uuid::parse_str(command) {
+                matches!(
+                    self.0
+                        .host
+                        .journal
+                        .deferred_find(&self.0.deferred_principal(), project, id)
+                        .await,
+                    Ok(None)
+                )
+            } else {
+                false
+            };
+            reply["submissionUnknown"] = json!(!absent || submission_unknown(code, error));
+            return;
+        }
         // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
         let deterministic = matches!(
             reply["code"].as_str(),
@@ -287,6 +309,7 @@ pub(crate) fn error_code(message: &str) -> &str {
     }
     match message {
         "INVALID_PARAMS"
+        | "EXPIRED"
         | "STALE_GENERATION"
         | "STALE_EPOCH"
         | "CONTROL_BUSY"
@@ -355,6 +378,7 @@ pub(crate) struct Session {
     gui_write: bool,
     pub(super) capabilities_v1: bool,
     pub(super) catalog_v1: bool,
+    pub(super) deferred_send: bool,
     adapter_subscriptions: std::collections::BTreeMap<String, (String, adapter::Binding)>,
     session_open_auto: bool,
     pub(super) activation_errors: bool,
@@ -678,6 +702,10 @@ impl Session {
             shell: None,
             gui_read: offered("gui-read-v1"),
             capabilities_v1: offered("gui-read-v1") && offered("sessionCapabilitiesV1"),
+            deferred_send: host_browser.gateway.deferred_enabled()
+                && offered("gui-read-v1")
+                && offered("gui-write-v1")
+                && offered("deferredSendV1"),
             catalog_v1: offered("gui-read-v1") && offered("modelsCatalogV1"),
             adapter_subscriptions: Default::default(),
             gui_write: offered("gui-write-v1"),
@@ -727,17 +755,7 @@ impl Session {
             .borrow_mut()
             .insert(session.peer.clone(), gateway_owner::now_ms());
         session.host.changed();
-        let mut ready = session.describe(true);
-        if DEFERRED_SEND_ENABLED
-            && session.gui_read
-            && session.gui_write
-            && offered("deferredSendV1")
-        {
-            ready["negotiatedCapabilities"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!("deferredSendV1"));
-        }
+        let ready = session.describe(true);
         wire::write_json(&mut writer, &serde_json::to_vec(&ready)?, limits).await?;
         let mut budget = RequestBudget::new(Instant::now());
         let mut shell_tick = tokio::time::interval(Duration::from_millis(500));
@@ -1182,6 +1200,9 @@ impl Session {
             if self.capabilities_v1 {
                 negotiated.push("sessionCapabilitiesV1");
             }
+            if self.deferred_send {
+                negotiated.push("deferredSendV1");
+            }
             if self.catalog_v1 {
                 negotiated.push("modelsCatalogV1");
             }
@@ -1243,6 +1264,7 @@ impl Session {
             gui_write: true,
             capabilities_v1: false,
             catalog_v1: false,
+            deferred_send: false,
             adapter_subscriptions: Default::default(),
             session_open_auto: true,
             activation_errors: false,
@@ -1607,7 +1629,7 @@ impl Session {
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
         ensure!(
-            !DEFERRED_METHODS.contains(&method),
+            self.deferred_send || !DEFERRED_METHODS.contains(&method),
             "CAPABILITY_UNAVAILABLE"
         );
         // 来源解析仅供本机父连接使用，配对浏览器即使有管理权限也不能跳转。
@@ -1925,6 +1947,9 @@ impl Session {
             text(&request["context"], "projectId")?.to_owned()
         };
         self.authorize(Some(&project), "observe")?;
+        if DEFERRED_METHODS.contains(&method) {
+            return Box::pin(self.deferred_request(&project, request)).await;
+        }
         if method == "project.activate" {
             return Box::pin(self.activate_project(&project, request)).await;
         }
@@ -2063,7 +2088,9 @@ impl Session {
         let id = self.project_id(project)?;
         // 新工作台创建命令与原生受理日志分离；旧记录仍按原 scope 只读恢复。
         for scope in [self.creation_command_scope(&id), id] {
-            let (_, snapshot) = self.host.journal.native_snapshot(&scope).await?;
+            let Some(snapshot) = self.host.journal.existing_snapshot(&scope).await? else {
+                continue;
+            };
             let mut entries = snapshot["outcomes"]
                 .as_object()
                 .context("RESOURCE_UNAVAILABLE")?
@@ -2136,7 +2163,12 @@ impl Session {
     async fn command_read(&self, project: &str, params: &Value) -> Result<Value> {
         ensure!(exact(params, &["commandId"]), "INVALID_PARAMS");
         let command = text(params, "commandId")?;
-        uuid::Uuid::parse_str(command).map_err(|_| fail("INVALID_PARAMS"))?;
+        let id = uuid::Uuid::parse_str(command).map_err(|_| fail("INVALID_PARAMS"))?;
+        if self.deferred_send
+            && let Some(receipt) = Box::pin(self.read_deferred(project, id)).await?
+        {
+            return Ok(receipt);
+        }
         let record = self.command_record(project, command).await?;
         self.authorize(
             Some(project),

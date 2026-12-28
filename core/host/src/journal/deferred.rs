@@ -81,6 +81,8 @@ pub(crate) enum Action {
     Read,
     Cancel,
     Claim(u64),
+    Release(u64),
+    ReleaseUnsent(uuid::Uuid),
     Dispatch(u64, Box<Fence>),
     Finish(Completion, Phase),
 }
@@ -95,11 +97,31 @@ const EXPIRY_MS: u64 = 86_400_000;
 const MAX_ROWS: usize = 256;
 type DemandMap = std::sync::Arc<std::sync::Mutex<BTreeMap<String, usize>>>;
 
+// 只缓存路由与原始插入顺序。查回执仍通过写者重读精确的 Key。
+struct Route {
+    key: Key,
+    logical: String,
+    pending: bool,
+}
+impl Route {
+    fn collect(record: &Record) -> Vec<Self> {
+        record
+            .deferred_send_v1
+            .iter()
+            .map(|r| Self {
+                key: r.key.clone(),
+                logical: r.logical_project_id.clone(),
+                pending: r.pending(),
+            })
+            .collect()
+    }
+}
 // 在排队前计入需求，调用方中断时由实际写者负责交还。
 #[derive(Clone, Default)]
 pub(super) struct Demand {
     pending: std::sync::Arc<std::sync::Mutex<BTreeMap<String, bool>>>,
     admitting: DemandMap,
+    routes: std::sync::Arc<std::sync::Mutex<BTreeMap<String, Vec<Route>>>>,
 }
 struct Admission(DemandMap, String);
 impl Drop for Admission {
@@ -121,7 +143,10 @@ impl Demand {
                 .any(|row| matches!(row.phase, Phase::Dispatching))
         })
     }
-    fn publish(&self, project: &str, demand: Option<bool>) {
+    fn publish(&self, project: &str, demand: Option<bool>, routes: Vec<Route>) {
+        if !routes.is_empty() {
+            self.routes.lock().unwrap().insert(project.into(), routes);
+        }
         let mut map = self.pending.lock().unwrap();
         if let Some(dispatching) = demand {
             map.insert(project.into(), dispatching);
@@ -131,6 +156,59 @@ impl Demand {
     }
 }
 impl Journal {
+    pub(crate) fn deferred_heads(&self, project: Option<&str>) -> Vec<Key> {
+        let routes = self.demand.routes.lock().unwrap();
+        let mut heads = BTreeMap::new();
+        for (id, rows) in routes
+            .iter()
+            .filter(|(id, _)| project.is_none_or(|p| p == *id))
+        {
+            for row in rows.iter().filter(|row| row.pending) {
+                heads
+                    .entry((id, &row.key.thread_id))
+                    .or_insert_with(|| row.key.clone());
+            }
+        }
+        heads.into_values().collect()
+    }
+    pub(crate) async fn deferred_find(
+        &self,
+        principal: &str,
+        logical: &str,
+        command: uuid::Uuid,
+    ) -> Result<Option<Row>> {
+        let principal = principal.to_owned();
+        let logical = logical.to_owned();
+        self.run(move |store| {
+            let key = {
+                let routes = store.demand.routes.lock().unwrap();
+                let mut owned = routes.values().flatten().filter(|r| {
+                    r.key.command_id == command
+                        && r.logical == logical
+                        && r.key.principal == principal
+                });
+                let Some(first) = owned.next() else {
+                    return Ok(None);
+                };
+                ensure!(owned.next().is_none(), "COMMAND_CONFLICT");
+                first.key.clone()
+            };
+            store.apply(&key, Action::Read).map(Some)
+        })
+        .await
+    }
+    // 只有首次在已受理行写入取消意图的调用方负责通知 Core。
+    // 若派发尚未结算，通知责任属于持有派发令牌的结算者。
+    pub(crate) async fn cancel_deferred(&self, key: &Key) -> Result<(Row, bool)> {
+        let key = key.clone();
+        self.run(move |store| {
+            let previous = store.apply(&key, Action::Read)?;
+            let forward =
+                matches!(previous.phase, Phase::Accepted { .. }) && !previous.cancel_requested;
+            Ok((store.apply(&key, Action::Cancel)?, forward))
+        })
+        .await
+    }
     pub(crate) async fn deferred(&self, key: &Key, action: Action) -> Result<Row> {
         let key = key.clone();
         let guard = matches!(action, Action::Submit(_) | Action::Dispatch(..)).then(|| {
@@ -259,6 +337,14 @@ impl Fence {
         Ok(())
     }
 }
+impl Phase {
+    pub(crate) fn rejected(code: &str) -> Self {
+        Self::Rejected {
+            error: serde_json::from_value(json!({"code":code,"message":"消息未发送"}))
+                .expect("valid public rejection"),
+        }
+    }
+}
 impl Row {
     // 对外只投影协议回执，不暴露正文、授权绑定或派发凭据。
     pub(crate) fn receipt(&self) -> Result<areal_protocol::host::RemoteDeferredReceipt> {
@@ -291,15 +377,38 @@ impl Row {
         match action {
             Action::Cancel => match self.phase {
                 Stored | Preparing => self.phase = Cancelled,
-                Dispatching | Unknown if !self.cancel_requested => self.cancel_requested = true,
+                Dispatching | Unknown | Accepted { .. } if !self.cancel_requested => {
+                    self.cancel_requested = true
+                }
                 _ => return Ok(false),
             },
-            Action::Claim(seq)
-                if seq == self.receipt_sequence
-                    && matches!(self.phase, Stored)
-                    && now < self.expires_at_ms =>
+            Action::Release(seq)
+                if seq == self.receipt_sequence && matches!(self.phase, Preparing) =>
             {
-                self.phase = Preparing
+                self.phase = Stored
+            }
+            // 只有原派发者能证明请求没有进入发送队列。崩溃恢复后的 Unknown 不得回退。
+            Action::ReleaseUnsent(token)
+                if matches!(self.phase, Dispatching)
+                    && self
+                        .fence
+                        .as_ref()
+                        .is_some_and(|f| f.ownership_token == token) =>
+            {
+                self.fence = None;
+                self.phase = if self.cancel_requested {
+                    Cancelled
+                } else {
+                    Stored
+                };
+            }
+            Action::Claim(seq) if seq == self.receipt_sequence && matches!(self.phase, Stored) => {
+                // 入队与写者领取之间也可能跨过截止时间，过期队首必须原子结算并释放后续消息。
+                self.phase = if now >= self.expires_at_ms {
+                    Phase::rejected("EXPIRED")
+                } else {
+                    Preparing
+                };
             }
             Action::Dispatch(seq, fence)
                 if seq == self.receipt_sequence
@@ -340,7 +449,7 @@ impl Row {
         if !self.pending() || matches!(self.phase, Unknown) {
             self.input = None;
         }
-        if !self.pending() {
+        if !self.pending() && self.settled_at.is_none() {
             self.settled_at = Some(now / 1000);
         }
         Ok(true)
@@ -407,14 +516,32 @@ impl Store {
                 .context("journal revision exhausted")?;
             self.store_record_cold(path, &record)?;
         }
-        self.demand
-            .publish(&record.project_id, Demand::summary(&record));
+        self.demand.publish(
+            &record.project_id,
+            Demand::summary(&record),
+            Route::collect(&record),
+        );
         Ok(())
     }
     fn apply(&self, key: &Key, action: Action) -> Result<Row> {
         let project = &key.execution_project_id;
         let submit = matches!(action, Action::Submit(_));
-        if submit {
+        if let Action::Submit(input) = &action {
+            input.validate(key)?;
+            ensure!(
+                !self
+                    .demand
+                    .routes
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .flatten()
+                    .any(|r| r.key.principal == key.principal
+                        && r.key.command_id == key.command_id
+                        && r.logical == input.logical_project_id
+                        && r.key.execution_project_id != *project),
+                "COMMAND_CONFLICT"
+            );
             self.ensure_empty(project)?;
         } else {
             let path = self.record_path(project)?;
@@ -422,6 +549,15 @@ impl Store {
             ensure!(path.try_exists()?, "NOT_FOUND");
         }
         let (stamp, mut record) = self.take_record(project)?;
+        if let Action::Dispatch(_, fence) = &action {
+            let entry = json!({"operationId":fence.request_id,"method":fence.method,"params":{"threadId":key.thread_id}});
+            check_target_admission(
+                &serde_json::to_value(&record.snapshot)?,
+                &record.deferred_send_v1,
+                &entry,
+                true,
+            )?;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis() as u64;
@@ -506,8 +642,9 @@ impl Store {
         };
         record.revision = revision;
         let demand = Demand::summary(&record);
+        let routes = Route::collect(&record);
         self.store_record_owned(&self.record_path(project)?, record)?;
-        self.demand.publish(project, demand);
+        self.demand.publish(project, demand, routes);
         Ok(row)
     }
 }

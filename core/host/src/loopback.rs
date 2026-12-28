@@ -1187,12 +1187,13 @@ async fn connection(
     } else {
         None
     };
-    let deferred_send = super::gateway_owner::DEFERRED_SEND_ENABLED
+    let deferred_send = host.gateway.deferred_enabled()
         && writer.is_some()
         && hello.capabilities.iter().any(|v| v == "deferredSendV1");
     let catalog_v1 = writer.is_some() && hello.capabilities.iter().any(|v| v == "modelsCatalogV1");
     if let Some(local) = writer.as_mut() {
         local.set_adapter_features(capabilities_v1, catalog_v1);
+        local.set_deferred_send(deferred_send);
     }
     let mut streams = super::browser_service::Streams::default();
     let mut stream_tick =
@@ -1701,7 +1702,7 @@ async fn connection(
                                         ),
                                     };
                                     match local {
-                                        Ok(mut local) => {local.set_adapter_features(capabilities_v1,catalog_v1); revocable(&cancel, local_request(&host, &mut local, device.as_deref(), activation_errors, raw)).await.unwrap_or_default()},
+                                        Ok(mut local) => {local.set_adapter_features(capabilities_v1,catalog_v1); local.set_deferred_send(deferred_send); revocable(&cancel, local_request(&host, &mut local, device.as_deref(), activation_errors, raw)).await.unwrap_or_default()},
                                         Err(error) => json!({"version":VERSION,"id":id,"error":loopback_error_with_host(Some(&host), &raw, &error)}),
                                     }
                                 });

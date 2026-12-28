@@ -259,8 +259,6 @@ fn record_stamp(path: &Path) -> Result<RecordStamp> {
     record_stamp_metadata(&std::fs::symlink_metadata(path)?)
 }
 
-// Slice 5 接入调度与路由之前不对外开放。
-#[allow(dead_code)]
 pub(crate) mod deferred;
 mod lane;
 pub(crate) use lane::Journal;
@@ -681,8 +679,15 @@ impl Store {
         entry: &Value,
         block_target: bool,
     ) -> Result<()> {
-        let (_, snapshot) = self.native_snapshot(project)?;
-        check_admission(&snapshot, entry, block_target)
+        self.ensure_empty(project)?;
+        self.with_record(project, |record| {
+            check_target_admission(
+                &serde_json::to_value(&record.snapshot)?,
+                &record.deferred_send_v1,
+                entry,
+                block_target,
+            )
+        })?
     }
 
     pub(crate) fn native_admit(
@@ -693,7 +698,9 @@ impl Store {
         entry: Value,
         block_target: bool,
     ) -> Result<()> {
-        check_admission(&snapshot, &entry, block_target)?;
+        self.with_record(project, |record| {
+            check_target_admission(&snapshot, &record.deferred_send_v1, &entry, block_target)
+        })??;
         snapshot["pending"].as_array_mut().unwrap().push(entry);
         self.native_replace(project, revision, snapshot)
     }
@@ -1138,7 +1145,28 @@ impl Store {
     }
 }
 
+// 同一目标的前序请求尚未结算。只有尚未越过派发栅栏的后继请求可以重新准备。
+#[derive(Debug)]
+pub(crate) struct PendingTarget;
+
+impl std::fmt::Display for PendingTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SUBMISSION_UNKNOWN")
+    }
+}
+
+impl std::error::Error for PendingTarget {}
+
 fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Result<()> {
+    check_target_admission(snapshot, &[], entry, block_target)
+}
+
+fn check_target_admission(
+    snapshot: &Value,
+    deferred: &[deferred::Row],
+    entry: &Value,
+    block_target: bool,
+) -> Result<()> {
     let key = submission_id(entry).context("INVALID_PARAMS")?;
     let pending = snapshot["pending"].as_array().context("INVALID_PARAMS")?;
     let outcomes = snapshot["outcomes"].as_object().context("INVALID_PARAMS")?;
@@ -1179,6 +1207,18 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
                     .filter(|id| id.as_str().is_some_and(|id| !id.is_empty()))
                     .map(|id| ("threadId", id))
             });
+        if let Some(("threadId", thread)) = target {
+            ensure!(
+                !deferred.iter().any(|row| {
+                    *thread == row.key.thread_id
+                        && matches!(
+                            row.phase,
+                            deferred::Phase::Dispatching | deferred::Phase::Unknown
+                        )
+                }),
+                PendingTarget
+            );
+        }
         ensure!(
             !pending.iter().any(|row| {
                 let settled = row["remote"].is_object()
@@ -1224,7 +1264,7 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
                 }
                 target.is_some_and(|(field, id)| !id.is_null() && row["params"][field] == *id)
             }),
-            "SUBMISSION_UNKNOWN"
+            PendingTarget
         );
     }
     Ok(())

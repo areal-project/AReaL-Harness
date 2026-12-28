@@ -9,6 +9,9 @@ mod creation_recovery_tests;
 #[path = "artifact_tests.rs"]
 mod artifact_tests;
 
+#[path = "deferred_tests.rs"]
+mod deferred_tests;
+
 #[path = "queue_tests.rs"]
 mod queue_tests;
 
@@ -341,6 +344,7 @@ impl Fixture {
             gui_write: false,
             capabilities_v1: false,
             catalog_v1: false,
+            deferred_send: false,
             adapter_subscriptions: Default::default(),
             session_open_auto: false,
             activation_errors: false,

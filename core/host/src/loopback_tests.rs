@@ -5598,3 +5598,86 @@ fn native_and_loopback_dispatch_tables_cover_declared_methods() {
         assert!(request_lane(name, &json!({})).is_some(), "{name}");
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_loopback_requires_negotiation_and_reads_precancel_offline() {
+    tokio::task::LocalSet::new()
+        .run_until(run_deferred_loopback_requires_negotiation_and_reads_precancel_offline())
+        .await;
+}
+async fn run_deferred_loopback_requires_negotiation_and_reads_precancel_offline() {
+    let fixture = Fixture::start().await;
+    let host = &fixture.host;
+    register_runtime_project(host);
+    let cold = host
+        .install_live_ensure("project", &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let cli = fixture.client().await;
+    for (enabled, offered) in [(false, true), (true, false), (true, true)] {
+        host.gateway.enable_deferred.set(enabled);
+        let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+        let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+        let mut request = hello(&ticket);
+        request["params"]["capabilities"] = if offered {
+            json!(["gui-read-v1", "gui-write-v1", "deferredSendV1"])
+        } else {
+            json!(["gui-read-v1", "gui-write-v1"])
+        };
+        write(&mut socket, request).await;
+        let ready = read(&mut socket).await;
+        let negotiated = enabled && offered;
+        assert_eq!(
+            ready["result"]["negotiatedCapabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("deferredSendV1")),
+            negotiated
+        );
+        let command = uuid::Uuid::new_v4();
+        for method in ["session.sendDeferred", "command.cancel"] {
+            assert_eq!(
+                ready["result"]["writeMethods"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(method)),
+                negotiated
+            );
+            if negotiated {
+                let fresh = uuid::Uuid::new_v4();
+                write(&mut socket,json!({"version":1,"id":"invalid","method":method,"commandId":fresh,"context":{"projectId":"project"},"params":{}})).await;
+                let invalid = read(&mut socket).await;
+                assert_eq!(invalid["error"]["code"], "INVALID_PARAMS", "{invalid}");
+                assert_eq!(invalid["error"]["commandId"], json!(fresh));
+                assert_eq!(invalid["error"]["submissionUnknown"], false);
+            }
+            let params = if method == "command.cancel" {
+                json!({"executionProjectId":"project","threadId":"thread"})
+            } else {
+                json!({"executionProjectId":"project","threadId":"thread","text":"local","expectedConfigRevision":0,"draftRevision":1})
+            };
+            write(&mut socket,json!({"version":1,"id":"mutate","method":method,"commandId":command,"context":{"projectId":"project"},"params":params})).await;
+            let reply = read(&mut socket).await;
+            if !negotiated {
+                assert_eq!(reply["error"]["code"], "CAPABILITY_UNAVAILABLE", "{reply}");
+                assert_eq!(reply["error"]["commandId"], json!(command));
+                assert_eq!(reply["error"]["submissionUnknown"], false);
+                assert!(!host.journal.deferred_demand(None));
+            } else if method == "command.cancel" {
+                assert_eq!(reply["result"]["outcome"], "cancelled", "{reply}");
+            } else {
+                assert_eq!(reply["result"]["preparationPhase"], "stored", "{reply}");
+            }
+        }
+        if negotiated {
+            write(&mut socket,json!({"version":1,"id":"duplicate","method":"session.sendDeferred","commandId":command,"context":{"projectId":"project"},"params":{}})).await;
+            let duplicate = read(&mut socket).await;
+            assert_eq!(duplicate["error"]["code"], "INVALID_PARAMS");
+            assert_eq!(duplicate["error"]["commandId"], json!(command));
+            assert_eq!(duplicate["error"]["submissionUnknown"], true);
+            write(&mut socket,json!({"version":1,"id":"lookup","method":"command.read","context":{"projectId":"project"},"params":{"commandId":command}})).await;
+            let reply = read(&mut socket).await;
+            assert_eq!(reply["result"]["preparationPhase"], "cancelled", "{reply}");
+        }
+    }
+    drop(cold);
+}
