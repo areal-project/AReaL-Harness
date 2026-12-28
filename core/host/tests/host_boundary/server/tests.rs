@@ -476,6 +476,8 @@ fn startup_isolates_fifo_project_registration_without_blocking_healthy_project()
             };
             let list = client.list().await.unwrap();
             task.abort();
+            // 在执行器退出前释放连接，断开回调仍需要运行时来清理日志队列。
+            assert!(task.await.is_err_and(|error| error.is_cancelled()));
             list
         }));
         let _ = tx.send(listed);

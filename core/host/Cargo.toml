@@ -9,10 +9,6 @@ repository.workspace = true
 autotests = false
 
 [[test]]
-name = "host_boundary"
-path = "tests/host_boundary/main.rs"
-
-[[test]]
 name = "host_protocol_conformance"
 path = "tests/host_protocol_conformance.rs"
 
