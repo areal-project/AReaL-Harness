@@ -62,6 +62,7 @@ test("cancel preserves the follow-up and recalls the original without a failed r
     await app.waitUntil(() => app.count(cancel) === 0);
     expect(app.value(input)).toBe("second");
     expect(app.texts().join(" ")).toContain("cancel/parent/true");
+    expect(app.texts().includes("Message not sent. Review settings and send again.")).toBe(false);
     await app.press("id:composer.recall");
     expect(app.value(input)).toContain("first");
     expect(app.value(input)).toContain("second");
@@ -179,4 +180,102 @@ test("missing and pending attachments prevent deferred writes", async () => {
         expect(app.value(input)).toBe("body");
         expect(app.texts().join(" ").includes("sent/")).toBe(false);
     }
+});
+
+for (const id of ["child", "side", "thread-stage0-alt"]) {
+    test("AppShell checks the full summary while opening " + id, async () => {
+        const app = await open("./ForkHandoffProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+        await app.waitFor("Stage 0 Host history loaded");
+        await app.press("id:open-" + id);
+        await app.waitFor("id:chat.opening");
+        await app.type(input, "first");
+        for (const control of enabled) expect(app.enabled(control)).toBe(id === "thread-stage0-alt");
+    });
+}
+
+test("persisted child is blocked only until opening and sends through live activation", async () => {
+    const app = await probe();
+    await app.press("id:child");
+    await app.type(input, "hello");
+    expect(app.enabled(send)).toBe(false);
+    await app.press("id:warm");
+    await app.waitUntil(() => app.count("id:chat.opening") === 0);
+    expect(app.enabled(send)).toBe(true);
+    await app.press(send);
+    await app.waitUntil(() => app.texts().join(" ").includes("activate live-send"));
+    expect(app.texts().join(" ").includes("sent/")).toBe(false);
+});
+
+test("a disconnected pending send hides Cancel and keeps status recovery", async () => {
+    const app = await probe();
+    await app.type(input, "first");
+    await app.press(send);
+    await app.waitFor(cancel);
+    await app.press("id:drop");
+    await app.waitFor("id:composer.deferredCheck");
+    expect(app.count(cancel)).toBe(0);
+});
+
+for (const effort of ["high", "xhigh", "default"]) {
+    test("cold model change keeps only supported or default effort " + effort, async () => {
+        const app = await probe();
+        await app.type(input, "switch");
+        await app.press("id:composer.effortMenu");
+        await app.press("id:composer.effortOption." + effort);
+        await app.press("id:composer.modelMenu");
+        await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
+        await app.keyboard.press("escape");
+        await app.press(send);
+        await app.waitFor(cancel);
+        expect(app.texts().join(" ")).toContain("parameters/" + (effort !== "xhigh"));
+    });
+}
+
+test("Retry loads a failed model catalog before session.open completes", async () => {
+    const app = await probe();
+    await app.press("id:retry");
+    await app.press("id:composer.modelMenu");
+    await app.waitFor("id:composer.modelCatalog.error");
+    await app.press("text:Retry");
+    expect(app.count("id:composer.modelGroup.openai")).toBe(1);
+    expect(app.count("id:chat.opening")).toBe(1);
+});
+
+test("warm mode controls stay disabled during deferred dispatch", async () => {
+    const app = await probe();
+    await app.type(input, "busy");
+    await app.press(send);
+    await app.waitFor(cancel);
+    await app.press("id:warm");
+    await app.waitUntil(() => !app.count("id:chat.opening"));
+    expect(app.enabled("id:composer.modeMenu")).toBe(false);
+    await app.press("id:accepted");
+    await app.waitUntil(() => app.enabled("id:composer.modeMenu"));
+});
+
+test("cold base permissions show effective policy", async () => {
+    const app = await probe();
+    expect(app.texts()).toContain("Unsupported");
+    expect(app.accessibility("id:composer.permissionMenu")?.label).toContain("Permission mode unsupported");
+});
+
+test("unsaved cold edits gate live Plan changes after hydration", async () => {
+    const app = await probe();
+    await app.press("id:composer.permissionMenu");
+    await app.press("id:composer.permission.ask");
+    await app.press("id:warm");
+    await app.waitUntil(() => !app.count("id:chat.opening"));
+    await app.press("id:composer.modeMenu");
+    await app.press("id:composer.mode.planToggle");
+    expect(app.count("id:composer.deferredGate")).toBe(1);
+    expect(app.texts().join(" ").includes("live-control")).toBe(false);
+});
+
+test("cold send omits absent attachment names", async () => {
+    const app = await probe();
+    await app.press("id:unnamed");
+    await app.waitUntil(() => app.value(input) === "file");
+    await app.press(send);
+    await app.waitFor(cancel);
+    expect(app.texts().join(" ")).toContain("name/false");
 });

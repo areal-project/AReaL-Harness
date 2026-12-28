@@ -42,6 +42,9 @@ void store.saveDraft(projectId, "upload", {
     text: "body",
     files: [{ ...file, chunks: [], sizeBytes: 1 }],
 });
+disk.set(JSON.stringify(["areal:nsh", "probe", "draft", projectId, "unnamed"]), JSON.stringify({
+    revision: 2, text: "file", attachments: [{ type: "file", url: "areal://blob/" + "a".repeat(64) }],
+}));
 let connectionId = "original";
 let ownerThread = "A";
 let connected = true;
@@ -63,9 +66,20 @@ function chat(id: string) {
             await new Promise<void>((resolve) => {
                 release = resolve;
             });
-        return open(...args);
+        const opened = await open(...args);
+        if (id === "child" && !args[2]) {
+            opened.access = { kind: "persisted", snapshotId: "history" };
+            Object.assign(opened.snapshot.thread as object, { parentThreadId: "parent" });
+        }
+        return opened;
     };
+    host.activateProject = async () => {
+        record("activate");
+        return { connectionId: "conn-comp-1", serviceGeneration: COMPOSER_PROJECT.serviceGeneration };
+    };
+    let attempts = 0;
     host.composerModels = async () => {
+        if (id === "retry" && !attempts++) throw Error("Catalog failed");
         if (id === "slow")
             await new Promise<void>((resolve) => {
                 loadModels = resolve;
@@ -89,6 +103,8 @@ function chat(id: string) {
                   },
                   async send(project, request, params) {
                       ownerThread = params.threadId;
+                      if (params.attachments?.length) record("name/" + ("name" in params.attachments[0]));
+                      if (params.model) record("parameters/" + ("parameters" in params));
                       if (command) record("retry/" + connectionId + "/" + (command !== request));
                       command = request;
                       record(
@@ -115,6 +131,11 @@ function chat(id: string) {
                       return { commandId: request, receiptSequence: 4, outcome: "cancelled" };
                   },
               };
+    const control = host.composerControl!;
+    host.composerControl = async (...args) => {
+        record("live-control");
+        return control(...args);
+    };
     host.sendTurn = async () => {
         record("live-send");
         return { outcome: "accepted" };
@@ -138,6 +159,7 @@ function chat(id: string) {
                 logicalProjectId: "parent",
                 summary: {
                     id,
+                    parentThreadId: id === "child" ? "parent" : undefined,
                     desktop: {
                         archived: id === "archived",
                         configuration:
@@ -171,11 +193,18 @@ mount(() => (
                     "locked",
                     "missing",
                     "upload",
+                    "child",
+                    "retry",
+                    "unnamed",
                 ].map((id) => (
                     <Button testID={id} onPress={() => thread.set(id)}>
                         {id}
                     </Button>
                 ))}
+                <Button testID="drop" onPress={() => {
+                    connected = false;
+                    for (const fn of lost) fn();
+                }}>Drop</Button>
                 <Button testID="models" onPress={() => loadModels()}>
                     Models
                 </Button>

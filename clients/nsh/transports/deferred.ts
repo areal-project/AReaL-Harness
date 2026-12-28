@@ -330,7 +330,15 @@ export function deferredCommands(
       if (!record(event) || event.event !== "command.updated" || !only(event, ["event", "receipt"]))
         return;
       const result = parseReceipt(event.receipt);
-      if (result) for (const listener of listeners) listener(result);
+      if (!result) return;
+      for (const listener of [...listeners]) {
+        try {
+          listener(result);
+        } catch {
+          // 观察者失败不代表回执无效，其余观察者仍须收到这一帧。
+          continue;
+        }
+      }
     },
   };
 }

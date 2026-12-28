@@ -13,6 +13,7 @@ export type Summary = {
   createdAt?: number;
   updatedAt?: number;
   parentThreadId?: string;
+  cloud?: unknown;
   conversation?: { kind: string };
 };
 export type ShellProjectRow = {

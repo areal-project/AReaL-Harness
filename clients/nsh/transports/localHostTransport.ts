@@ -2243,7 +2243,7 @@ export function createOrdinaryHostWsAdapter(
         const catalog = await active.rpc<RemoteProjectModelsResult>("project.models", {}, { context: { projectId } });
         if (closed || active.ws !== socket || catalog.projectId !== projectId ||
             catalog.gatewayGeneration !== active.generation || !Array.isArray(catalog.models)) throw Error("Catalog changed");
-        return catalog;
+        return catalog.serviceGeneration ? catalog : { ...catalog, features: undefined };
       }
       resolveServiceGeneration(projectId, serviceGeneration);
       // 分页摘要只有能力位，完整目录才有强度列表、不可用原因和权限能力。
@@ -2529,11 +2529,13 @@ export function createOrdinaryHostWsAdapter(
     },
     async checkCommandReceipt(requestId, projectId, threadId) {
       const active = await ready();
+      // 查回执只要求当前选中同一线程，持久历史也必须能在激活前解除未决提交锁。
+      const bound = live ?? selected;
       if (
         !authority?.capabilities.canCheckReceipt ||
-        !live ||
-        live.projectId !== projectId ||
-        live.threadId !== threadId
+        !bound ||
+        bound.projectId !== projectId ||
+        bound.threadId !== threadId
       )
         return { outcome: "stillUnknown" };
       const lookup = (projectId: string) => active.rpc<unknown>(
@@ -2545,7 +2547,7 @@ export function createOrdinaryHostWsAdapter(
       if (logical !== projectId && isPlainRecord(value) && value.commandId === requestId &&
           value.admissionState === "notFound" && !("preparationPhase" in value))
         value = await lookup(projectId);
-      if (isPlainRecord(value) && "preparationPhase" in value) {
+      if (deferred && isPlainRecord(value) && "preparationPhase" in value) {
         const r = parseReceipt(value);
         if (!r || r.commandId !== requestId || r.threadId !== threadId || r.executionProjectId !== projectId)
           return { outcome: "stillUnknown" };

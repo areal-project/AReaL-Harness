@@ -1,4 +1,5 @@
 import { test, expect } from "nsh/test";
+import { createThreadPersistenceStore } from "../app-shell/AppShell";
 import type { DeferredCommands } from "../features/chat/types";
 import { trackDeferred, type Preparation } from "../features/chat/composer/deferredSubmission";
 import type {
@@ -141,4 +142,43 @@ test("a definitive miss after reconnection can release an unacknowledged command
     if (ack) expect(unknown).toBe(true);
     monitor.stop();
   }
+});
+
+test("partial or foreign outbox records never lock a valid local draft or recall another thread", async () => {
+  const message = { text: "original" };
+  const valid = { ...original, message, draftRevision: 1 };
+  const load = async (deferred: unknown, recalled: unknown) => {
+    const store = createThreadPersistenceStore("recovery", {
+      async getItem() {
+        return JSON.stringify({ text: "next", revision: 3, deferred, recalled });
+      },
+      async setItem() {
+        throw Error("unexpected write");
+      },
+    });
+    return store.loadDraft(target.executionProjectId, target.threadId);
+  };
+  for (const invalid of [
+    null,
+    {},
+    { ...valid, commandId: "bad" },
+    { ...valid, projectId: "" },
+    { ...valid, executionProjectId: "other" },
+    { ...valid, threadId: "B" },
+    { ...valid, connectionId: 0 },
+    { ...valid, message: { text: 12 } },
+    { ...valid, receiptSequence: -1 },
+    { ...valid, storedAtMs: "later" },
+  ]) {
+    expect(await load(invalid, { text: "bad", attachments: [null] })).toEqual({
+      text: "next",
+      revision: 3,
+    });
+  }
+  expect(await load(valid, message)).toEqual({
+    text: "next",
+    revision: 3,
+    deferred: valid,
+    recalled: message,
+  });
 });

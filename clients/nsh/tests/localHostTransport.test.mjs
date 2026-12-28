@@ -693,3 +693,117 @@ test("restored worktree ledger reads the logical project and handles deferred ph
   assert.deepEqual(await read(), { outcome: "stillUnknown" });
   assert.deepEqual(contexts, Array(3).fill({ projectId: "parent" }));
 });
+
+test("persisted selection reconciles a worktree ledger without requiring activation", async (t) => {
+  const reads = [];
+  const handshake = {
+    ...deferredHello,
+    negotiatedCapabilities: [...deferredHello.negotiatedCapabilities, "persistedHistoryV1"],
+  };
+  const { host } = await transport(t, {}, undefined, handshake, undefined, undefined, (frame) => {
+    if (frame.method === "shell.subscribe")
+      return {
+        ...connection,
+        subscriptionId: "shell",
+        snapshot: { projects: [{ projectId: context.projectId, logicalProjectId: "parent" }] },
+      };
+    if (frame.method === "session.open") {
+      assert.equal(frame.params.mode, "auto");
+      assert.equal("serviceGeneration" in frame.context, false);
+    }
+    if (frame.method === "command.read") {
+      reads.push([frame.context.projectId, frame.params.commandId]);
+      return {
+        ...stored,
+        executionProjectId: context.projectId,
+        preparationPhase: "accepted",
+        turnId: "t",
+      };
+    }
+  });
+  const opened = await host.openThread(context.projectId, "thread");
+  assert.equal(opened.access.kind, "persisted");
+  assert.deepEqual(await host.checkCommandReceipt(original, context.projectId, "another"), {
+    outcome: "stillUnknown",
+  });
+  assert.deepEqual(await host.checkCommandReceipt(original, context.projectId, "thread"), {
+    outcome: "accepted",
+    turnId: "t",
+  });
+  assert.deepEqual(reads, [["parent", original]]);
+});
+
+test("an unnegotiated connection keeps ledger decoding on the native bridge", async (t) => {
+  const { host } = await transport(t, {}, undefined, hello, undefined, undefined, (frame) => {
+    if (frame.method === "command.read")
+      return {
+        ...stored,
+        executionProjectId: context.projectId,
+        preparationPhase: "accepted",
+        turnId: "unexpected",
+      };
+  });
+  await host.openThread(context.projectId, "thread");
+  const calls = [];
+  const native = SessionBridge.prototype.sendReceipt;
+  SessionBridge.prototype.sendReceipt = (...args) => {
+    calls.push(args.slice(1, 4));
+    return JSON.stringify({ outcome: "stillUnknown" });
+  };
+  try {
+    assert.deepEqual(await host.checkCommandReceipt(original, context.projectId, "thread"), {
+      outcome: "stillUnknown",
+    });
+    assert.deepEqual(calls, [[context.projectId, "thread", original]]);
+  } finally {
+    SessionBridge.prototype.sendReceipt = native;
+  }
+});
+
+test("a throwing command observer cannot suppress a sibling or report a bad wire frame", async (t) => {
+  const notices = [],
+    updates = [];
+  const { host, push } = await transport(
+    t,
+    {},
+    { onNotice: (notice) => notices.push(notice) },
+    deferredHello,
+  );
+  const commands = host.deferred();
+  const first = commands.watch(original, target, () => {
+    throw Error("observer failed");
+  });
+  const second = commands.watch(original, target, (r) => updates.push(r));
+  push({
+    version: 1,
+    method: "command.updated",
+    params: { event: "command.updated", receipt: stored },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  first();
+  second();
+  assert.deepEqual(updates, [stored]);
+  assert.equal(notices.includes("Invalid command update"), false);
+});
+
+test("cold catalogs expose permission capabilities only with a service generation", async (t) => {
+  const features = { permissionPresets: true, permissionFullAccess: true };
+  const handshake = {
+    ...deferredHello,
+    writeMethods: [...deferredHello.writeMethods, "project.models"],
+  };
+  let live = false;
+  const { host } = await transport(t, {}, undefined, handshake, undefined, undefined, (frame) => {
+    if (frame.method === "project.models")
+      return {
+        projectId: context.projectId,
+        gatewayGeneration: context.gatewayGeneration,
+        ...(live && { serviceGeneration: context.serviceGeneration }),
+        models: [],
+        features,
+      };
+  });
+  assert.equal((await host.composerModels(context.projectId, "")).features, undefined);
+  live = true;
+  assert.deepEqual((await host.composerModels(context.projectId, "")).features, features);
+});

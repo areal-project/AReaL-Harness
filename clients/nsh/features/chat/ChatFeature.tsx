@@ -391,13 +391,17 @@ export function ChatFeature(props: ChatFeatureProps) {
       Effort | "default";
   const pickerPermission = () =>
     local()
-      ? (outbox?.delta?.options?.permissionPreset ?? cold()?.base?.options?.permissionPreset)
+      ? (outbox?.delta?.options?.permissionPreset ?? displayedPermission(cold()?.base))
       : displayedPermission(effectiveConfig());
-  const editLocal = (change: ConfigDelta) => {
+  const editLocal = (change: ConfigDelta, model?: ModelOption) => {
     const state = cold();
     if (!outbox || !state?.local || deferredBusy()) return;
     const revision = state.cold ? state.expectedConfigRevision : state.base?.revision;
-    outbox.edit({ ...outbox.delta, ...change, expectedConfigRevision: revision });
+    const next = { ...outbox.delta, ...change, expectedConfigRevision: revision };
+    const effort = next.parameters?.reasoningEffort;
+    if (model && effort && effort !== "default" && !model.efforts.includes(effort))
+      delete next.parameters;
+    outbox.edit(next);
     gate.set("");
   };
   const changeEffort = (reasoningEffort: Effort | "default") =>
@@ -827,7 +831,11 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
   const retryPanel = async (panel: "model" | "context") => {
     const owner = boundOwner;
-    if (disposed || activatingPanel || !owner) return;
+    if (disposed || activatingPanel) return;
+    if (!owner) {
+      if (panel === "model" && local()) return refreshCatalog();
+      return;
+    }
     if (shellHost?.composerLive?.(owner)) {
       return panel === "model" ? refreshCatalog() : refreshUsage();
     }
@@ -1264,7 +1272,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   ) => {
     if (local()) {
       if (effort !== undefined) changeEffort(effort);
-      else editLocal({ model: { providerId: row.providerId, modelId: row.modelId } });
+      else editLocal({ model: { providerId: row.providerId, modelId: row.modelId } }, row);
       return;
     }
     const ctrl = stageAComposer;
@@ -1352,6 +1360,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const handleTogglePlan = (next: boolean) => {
+    if (deferredBusy() || blockFallback()) return;
     const ctrl = stageAComposer;
     const cfg = effectiveConfig();
     if (!ctrl || !cfg || configuring() || submissionPending()) return;
@@ -1384,7 +1393,8 @@ export function ChatFeature(props: ChatFeatureProps) {
       attachments: attachments(),
       chips: chips(),
       pendingLock: Boolean(
-        sending() ||
+        deferredBusy() ||
+          sending() ||
           configuring() ||
           submissionPending() ||
           sidePending() ||
@@ -1396,6 +1406,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const handleApprovePlan = () => {
+    if (deferredBusy() || blockFallback()) return;
     const ctrl = stageAComposer;
     const cfg = effectiveConfig();
     if (!ctrl || !cfg || !isPlanApprovalAllowed()) return;
@@ -1606,7 +1617,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (
       state &&
       (state.readOnly ||
-        (state.cold && state.blocked) ||
         (shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
     )
       return false;
@@ -1775,7 +1785,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       const files = attachments().map(({ type, url, name, mimeType }) => ({
         type,
         url,
-        name,
+        ...(name !== undefined && { name }),
         ...(mimeType && { mimeType }),
       }));
       void outbox
@@ -1991,7 +2001,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             {tr("Check status")}
           </Button>
         ) : null}
-        {pending?.storedAtMs !== undefined && !pending.cancelling ? (
+        {outbox?.canCancel ? (
           <Button
             variant="ghost"
             size="xs"
@@ -3178,7 +3188,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         return Boolean(c && isPlan(c));
                       }}
                       goalActive={goalMode}
-                      disabled={() => Boolean(opening || configuring() || sending() || submissionPending())}
+                      disabled={() => Boolean(opening || deferredBusy() || configuring() || sending() || submissionPending())}
                       onToggle={() =>
                         openOverlay.set(openOverlay() === "mode" ? "none" : "mode")
                       }
@@ -3210,7 +3220,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                       }}
                       goalActive={goalMode}
                       restrictions={() => restrictions}
-                      pending={() => Boolean(configuring() || sending())}
+                      pending={() => Boolean(deferredBusy() || configuring() || sending())}
                       onTogglePlan={handleTogglePlan}
                       onToggleGoal={(next) => goalMode.set(next)}
                     />

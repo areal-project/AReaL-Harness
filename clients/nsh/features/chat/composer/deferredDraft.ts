@@ -42,6 +42,9 @@ class DeferredDraft {
     private thread: string,
     private release: () => void,
   ) {}
+  get canCancel() {
+    return Boolean(this.monitor && this.preparation?.storedAtMs !== undefined && !this.preparation.cancelling);
+  }
   get busy() {
     return this.saving || !!this.pending;
   }
