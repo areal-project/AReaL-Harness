@@ -2323,10 +2323,16 @@ endpoint = "http://127.0.0.1:9"
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn deferred_real_cold_restart_accepts_one_original_turn() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send())).await
+    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send(false))).await
 }
 
-async fn real_cold_send() -> Result<()> {
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
+async fn deferred_real_cold_restart_applies_atomic_config() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(real_cold_send(true))).await
+}
+
+async fn real_cold_send(delta: bool) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
     let mut host = schedules::tests::fixture(root.path());
     let _lease = hold_host_lease(&mut host);
@@ -2338,8 +2344,11 @@ async fn real_cold_send() -> Result<()> {
     let host = Rc::new(host);
     write_activation_inputs(&host, "project")?;
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
-    let outcome =
-        tokio::time::timeout(Duration::from_secs(60), Box::pin(exercise_cold_send(&host))).await;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(60),
+        Box::pin(exercise_cold_send(&host, delta)),
+    )
+    .await;
     let mut stop = quit(&host);
     stop.strategy = StopStrategy::Cancel;
     let stopped = host.stop_host(stop).await?;
@@ -2348,7 +2357,7 @@ async fn real_cold_send() -> Result<()> {
     outcome?
 }
 
-async fn exercise_cold_send(host: &Rc<Host>) -> Result<()> {
+async fn exercise_cold_send(host: &Rc<Host>, delta: bool) -> Result<()> {
     let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
     session.set_deferred_send(true);
     let context = json!({"projectId":"project"});
@@ -2376,7 +2385,13 @@ async fn exercise_cold_send(host: &Rc<Host>) -> Result<()> {
         "{stopped}"
     );
     let command = id();
-    let request = json!({"id":"cold","method":"session.sendDeferred","context":context,"commandId":command,"params":{"executionProjectId":"project","threadId":thread,"draftRevision":1,"text":"one cold turn","expectedConfigRevision":created["thread"]["desktop"]["configuration"]["revision"]}});
+    let initial = &created["thread"]["desktop"]["configuration"];
+    let revision = initial["revision"].as_u64().context("missing revision")?;
+    let mut request = json!({"id":"cold","method":"session.sendDeferred","context":context,"commandId":command,"params":{"executionProjectId":"project","threadId":thread,"draftRevision":1,"text":"one cold turn","expectedConfigRevision":revision}});
+    if delta {
+        ensure!(initial["options"]["permissionPreset"] != "autoReview");
+        request["params"]["options"] = json!({"permissionPreset":"autoReview"});
+    }
     let start = std::time::Instant::now();
     let stored = session.request(&request).await?;
     let elapsed = start.elapsed();
@@ -2410,5 +2425,27 @@ async fn exercise_cold_send(host: &Rc<Host>) -> Result<()> {
         .as_array()
         .context("missing turns")?;
     ensure!(turns.len() == 1 && turns[0]["id"] == accepted["turnId"]);
+    if delta {
+        let config = &read["thread"]["desktop"]["configuration"];
+        ensure!(config["revision"] == revision + 1);
+        ensure!(config["options"]["permissionPreset"] == "autoReview");
+        let record: Value = storage::read(
+            &host
+                .home
+                .join("host/journals/records")
+                .join(format!("{}.json", storage::digest(b"project"))),
+        )?;
+        let fence = &record["deferredSendV1"][0]["fence"];
+        let status = areal_local_service::rpc(
+            &next,
+            "areal/request/read",
+            json!({"threadId":thread,"requestId":fence["requestId"]}),
+        )
+        .await?;
+        let receipt = &status["data"][0];
+        ensure!(receipt["digest"] == fence["digest"] && receipt["digest"].is_string());
+        ensure!(receipt["result"]["turnId"] == accepted["turnId"]);
+        ensure!(receipt["result"]["configRevision"] == revision + 1);
+    }
     Ok(())
 }

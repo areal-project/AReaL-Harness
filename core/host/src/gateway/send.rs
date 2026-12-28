@@ -491,7 +491,7 @@ impl NativeSession<'_> {
         let operation = uuid::Uuid::new_v4().to_string();
         let input = message_input(params)?;
         let (native, native_bytes) = if submit {
-            let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
+            let typed: areal_protocol::desktop::TurnSubmitParams = serde_json::from_value(json!({
                 "requestId":operation,"threadId":thread_id,
                 "expectedConfigRevision":expected_config_revision,
                 "intent":{"type":"message","input":input,"command":params.command},

@@ -94,7 +94,7 @@ fn request_digest(method: &str, params: &Value, caps: &Value) -> Option<String> 
     match method {
         "areal/thread/start" => digest::<d::ThreadStart>(params),
         "areal/turn/start" | "areal/turn/enqueue" => digest::<d::TurnStart>(params),
-        "areal/turn/submit" => digest::<d::TurnSubmit>(params),
+        "areal/turn/submit" => digest::<d::TurnSubmitParams>(params),
         "areal/thread/configure" => digest::<d::ConfigureThread>(params),
         "areal/thread/fork" => digest::<d::ForkThread>(params),
         "areal/side/start" => digest::<d::SideStart>(params),
@@ -1145,6 +1145,22 @@ mod tests {
         rows["data"][0]["error"]["data"]["outcome"]["kind"] = json!("rejected");
         rows["data"][0]["digest"] = json!("different");
         assert!(failed_queue_steer(&expected, &rows).is_none());
+    }
+
+    #[test]
+    fn turn_submit_digest_includes_only_supplied_configuration() {
+        let mut params = json!({"requestId":"original","threadId":"thread","expectedConfigRevision":1,
+            "intent":{"type":"message","input":[{"type":"text","text":"hello"}]}});
+        let method = "areal/turn/submit";
+        let original = digest::<areal_protocol::desktop::TurnSubmit>(&params).unwrap();
+        assert_eq!(
+            request_digest(method, &params, &Value::Null),
+            Some(original.clone())
+        );
+        params["parameters"] = json!({"reasoningEffort":"high"});
+        let changed = digest::<areal_protocol::desktop::TurnSubmitParams>(&params).unwrap();
+        assert_ne!(changed, original);
+        assert_eq!(request_digest(method, &params, &Value::Null), Some(changed));
     }
 
     #[test]
