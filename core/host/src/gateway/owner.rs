@@ -67,6 +67,9 @@ impl LocalSession {
         self.0.capabilities_v1 = capabilities;
         self.0.catalog_v1 = catalog;
     }
+    pub(crate) fn set_deferred_send(&mut self, enabled: bool) {
+        self.0.deferred_send = enabled;
+    }
     pub(crate) fn set_activation_errors(&mut self, enabled: bool) {
         self.0.activation_errors = enabled;
     }
@@ -80,6 +83,8 @@ impl LocalSession {
 
 #[derive(Default)]
 pub(super) struct Gateway {
+    #[cfg(test)]
+    pub(super) enable_deferred: Cell<bool>,
     #[cfg(test)]
     adapters: RefCell<BTreeMap<String, Rc<dyn session::adapter::AgentAdapter>>>,
     pub(super) local_relay: crate::local_relay::LocalRelay,
@@ -553,6 +558,13 @@ pub(super) fn transport_key(config: &Value, kind: TransportKind) -> String {
 impl Gateway {
     pub(super) fn has_direct(&self) -> bool {
         self.direct.borrow().is_some()
+    }
+    pub(super) fn deferred_enabled(&self) -> bool {
+        #[cfg(test)]
+        if self.enable_deferred.get() {
+            return true;
+        }
+        DEFERRED_SEND_ENABLED
     }
     pub fn current(&self, generation: &str) -> bool {
         self.generation.borrow().as_str() == generation

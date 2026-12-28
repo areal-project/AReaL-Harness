@@ -344,6 +344,7 @@ impl Fixture {
             gui_write: false,
             capabilities_v1: false,
             catalog_v1: false,
+            deferred_send: false,
             adapter_subscriptions: Default::default(),
             session_open_auto: false,
             activation_errors: false,

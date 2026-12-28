@@ -124,7 +124,7 @@ impl gateway_owner::LocalSession {
     ) {
         let method = request["method"].as_str().unwrap_or_default();
         // 禁用期间这两个方法在解析项目和查日志前就已拒绝，不能依赖项目可用性。
-        let disabled = !DEFERRED_SEND_ENABLED
+        let disabled = !self.0.deferred_send
             && DEFERRED_METHODS.contains(&method)
             && reply["code"] == "CAPABILITY_UNAVAILABLE";
         if !disabled && !matches!(method, "session.create" | "session.send") {
@@ -355,6 +355,7 @@ pub(crate) struct Session {
     gui_write: bool,
     pub(super) capabilities_v1: bool,
     pub(super) catalog_v1: bool,
+    pub(super) deferred_send: bool,
     adapter_subscriptions: std::collections::BTreeMap<String, (String, adapter::Binding)>,
     session_open_auto: bool,
     pub(super) activation_errors: bool,
@@ -678,6 +679,10 @@ impl Session {
             shell: None,
             gui_read: offered("gui-read-v1"),
             capabilities_v1: offered("gui-read-v1") && offered("sessionCapabilitiesV1"),
+            deferred_send: host_browser.gateway.deferred_enabled()
+                && offered("gui-read-v1")
+                && offered("gui-write-v1")
+                && offered("deferredSendV1"),
             catalog_v1: offered("gui-read-v1") && offered("modelsCatalogV1"),
             adapter_subscriptions: Default::default(),
             gui_write: offered("gui-write-v1"),
@@ -727,17 +732,7 @@ impl Session {
             .borrow_mut()
             .insert(session.peer.clone(), gateway_owner::now_ms());
         session.host.changed();
-        let mut ready = session.describe(true);
-        if DEFERRED_SEND_ENABLED
-            && session.gui_read
-            && session.gui_write
-            && offered("deferredSendV1")
-        {
-            ready["negotiatedCapabilities"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!("deferredSendV1"));
-        }
+        let ready = session.describe(true);
         wire::write_json(&mut writer, &serde_json::to_vec(&ready)?, limits).await?;
         let mut budget = RequestBudget::new(Instant::now());
         let mut shell_tick = tokio::time::interval(Duration::from_millis(500));
@@ -1182,6 +1177,9 @@ impl Session {
             if self.capabilities_v1 {
                 negotiated.push("sessionCapabilitiesV1");
             }
+            if self.deferred_send {
+                negotiated.push("deferredSendV1");
+            }
             if self.catalog_v1 {
                 negotiated.push("modelsCatalogV1");
             }
@@ -1243,6 +1241,7 @@ impl Session {
             gui_write: true,
             capabilities_v1: false,
             catalog_v1: false,
+            deferred_send: false,
             adapter_subscriptions: Default::default(),
             session_open_auto: true,
             activation_errors: false,
