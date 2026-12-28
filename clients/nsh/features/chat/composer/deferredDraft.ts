@@ -43,7 +43,9 @@ class DeferredDraft {
     private release: () => void,
   ) {}
   get canCancel() {
-    return Boolean(this.monitor && this.preparation?.storedAtMs !== undefined && !this.preparation.cancelling);
+    return Boolean(
+      this.monitor && this.preparation?.storedAtMs !== undefined && !this.preparation.cancelling,
+    );
   }
   get busy() {
     return this.saving || !!this.pending;
@@ -151,6 +153,7 @@ class DeferredDraft {
       commands,
       pending,
       (state) => {
+        const previous = this.preparation;
         this.preparation = state;
         const current = this.pending!;
         if (
@@ -171,11 +174,20 @@ class DeferredDraft {
             }
           });
         }
-        this.notify();
+        // 轮询会反复返回相同状态。按下和释放之间重建按钮会丢失取消点击。
+        if (
+          this.monitor &&
+          (previous?.unknown !== state.unknown ||
+            previous.cancelling !== state.cancelling ||
+            previous.storedAtMs !== state.storedAtMs)
+        )
+          this.notify();
       },
       (result) => void this.finish(result),
       send,
     );
+    // 恢复会在设置 monitor 前同步发布首个状态，绑定完成后才可取消。
+    if (!send) this.notify();
   }
   private stop() {
     this.monitor?.stop();

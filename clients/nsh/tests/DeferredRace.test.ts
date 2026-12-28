@@ -1,6 +1,8 @@
 import { test, expect } from "nsh/test";
 import { createThreadPersistenceStore } from "../app-shell/AppShell";
 import type { DeferredCommands } from "../features/chat/types";
+import { deferredDraft } from "../features/chat/composer/deferredDraft";
+import { createDeterministicTestAdapter } from "../transports/localHostTransport";
 import { trackDeferred, type Preparation } from "../features/chat/composer/deferredSubmission";
 import type {
   RemoteCommandReadResult,
@@ -181,4 +183,59 @@ test("partial or foreign outbox records never lock a valid local draft or recall
     deferred: valid,
     recalled: message,
   });
+});
+
+test("repeated preparation receipts keep the Cancel control mounted until the state changes", async () => {
+  const saved = {
+    text: "",
+    revision: 2,
+    deferred: {
+      ...original,
+      draftRevision: 1,
+      message: { text: "first" },
+      storedAtMs: 2,
+      receiptSequence: 4,
+    },
+  };
+  const store = createThreadPersistenceStore("stable", {
+    async getItem() {
+      return JSON.stringify(saved);
+    },
+    async setItem() {},
+  });
+  const host = createDeterministicTestAdapter();
+  let push!: (r: RemoteDeferredReceipt) => void;
+  host.deferred = () => ({
+    connectionId: "current",
+    watch(_id, _target, listener) {
+      push = listener;
+      return () => {};
+    },
+    async read() {
+      return stored;
+    },
+    async send() {
+      throw Error("unexpected send");
+    },
+    async cancel() {
+      throw Error("unexpected cancel");
+    },
+  });
+  const outbox = deferredDraft(store, target.executionProjectId, target.threadId);
+  let updates = 0;
+  const off = outbox.subscribe(() => {
+    updates++;
+  });
+  outbox.restore(host, saved);
+  await Promise.resolve();
+  expect(outbox.canCancel).toBe(true);
+  const before = updates;
+  push({ ...stored, preparationPhase: "preparing" });
+  const after = updates;
+  push(accepted);
+  await store.flush();
+  expect(after).toBe(before);
+  expect(updates > after).toBe(true);
+  expect(outbox.canCancel).toBe(false);
+  off();
 });
