@@ -2,7 +2,6 @@
 // 只有外部模型是假的；Host、后台、Core 都是真实构建产物，状态全在临时目录里，不碰本机真实数据。
 import assert from "node:assert/strict";
 import { launchTestChromium } from "./test-browser-launch.mjs";
-import { testBrowserArgs } from "./test-browser-args.mts";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -11,7 +10,6 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { makeTempDir } from "./temp.mjs";
-import { recordToasts } from "../ux-checks.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -459,39 +457,6 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
     });
   }
 
-  /** 启动桌面窗口，等输入框出现；返回 Electron 应用、窗口与关闭方法。 */
-  async function launchDesktop(name, modelPort, options) {
-    const env = await environment(name, modelPort, options);
-    const app = await playwright._electron.launch({
-      executablePath: require("electron"),
-      // Chromium 拒绝以 root 带沙箱启动；只在云端容器这类 root 环境关掉。
-      args: testBrowserArgs([
-        ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
-        join(gui, "app"),
-      ]),
-      env,
-      timeout: 120_000,
-    });
-    const page = await app.firstWindow();
-    page.setDefaultTimeout(20_000);
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
-    await page.getByTestId("chat-input").first().waitFor({ timeout: 90_000 });
-    // 重载一次让提示记录先于界面装上，启动时冒出的提示也算在内。
-    await app.context().addInitScript(recordToasts);
-    await page.reload();
-    await page.getByTestId("chat-input").first().waitFor({ timeout: 90_000 });
-    // 后台退出可能等待保存或确认；限时关闭后强制结束这一个 Electron 进程。
-    const close = async () => {
-      const proc = app.process();
-      await Promise.race([app.close(), new Promise((done) => setTimeout(done, 10_000))]);
-      try {
-        proc?.kill("SIGKILL");
-      } catch {}
-    };
-    return { app, page, env, close };
-  }
-
-  // 杀掉 Electron 后，它拉起的后台进程可能还在；只按本次临时目录认领，不按名字匹配。
   async function stopLeftovers() {
     // macOS 没有可读的 /proc；先用本次现场自己的 Host 元数据发出一次
     // 有界停止，再由 Linux 的 PID 兜底清理 Core/Runtime 子进程。
@@ -543,7 +508,7 @@ export async function createScene(prefix, { scratch: ownedRoot, baseEnv = proces
     await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
   }
 
-  return { scratch, project, environment, launchDesktop, launchWebWorkbench, dispose };
+  return { scratch, project, environment, launchWebWorkbench, dispose };
 }
 
 /** 在桌面窗口里把示例项目加进侧边栏（替换系统文件选择框），再新建一个对话。 */

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { installHostTransportBarrier } from "./host-transport-barrier.mjs";
+import { runInNewContext } from "node:vm";
+import { installHostTransportBarrier, redirectHostSocket } from "./host-transport-barrier.mjs";
 
 class Socket {
   sent = [];
@@ -14,8 +15,7 @@ class Socket {
 }
 
 test("matches request and response identity, holds and releases only the selected response", () => {
-  globalThis.WebSocket = Socket;
-  installHostTransportBarrier();
+  installHostTransportBarrier(Socket);
   const entry = { response: "hold" };
   const barrier = createHostTransportBarrier((frame) => (frame.method === "save" ? entry : null));
   const socket = new Socket();
@@ -39,9 +39,41 @@ test("matches request and response identity, holds and releases only the selecte
   assert.equal(socket.onmessage, handler);
 });
 
+test("drops a selected push before the onmessage handler bound before session.open", () => {
+  installHostTransportBarrier(Socket);
+  const socket = new Socket();
+  const received = [];
+  const handler = (event) => received.push(JSON.parse(event.data));
+  socket.onmessage = handler;
+  const inspected = [];
+  const barrier = createHostTransportBarrier(
+    (frame) => (frame.method === "session.open" ? {} : null),
+    (message, source) => {
+      assert.equal(source, socket);
+      inspected.push(message);
+      return message.method === "session.updated" && message.params.threadId === "target";
+    },
+  );
+  const opened = { version: 1, id: 1, result: {} };
+  const other = { version: 1, method: "session.updated", params: { threadId: "other" } };
+  const terminal = { ...other, params: { threadId: "target" } };
+  try {
+    socket.send(JSON.stringify({ id: 1, method: "session.open" }));
+    socket.reply(opened);
+    socket.reply(terminal);
+    socket.reply(other);
+    assert.deepEqual(received, [opened, other]);
+    assert.deepEqual(inspected, [terminal, other]);
+  } finally {
+    barrier.restore();
+  }
+  assert.equal(socket.onmessage, handler);
+  socket.reply(terminal);
+  assert.deepEqual(received, [opened, other, terminal]);
+});
+
 test("rejects before send, replaces only a successful matching response, and restores held gates", async () => {
-  globalThis.WebSocket = Socket;
-  installHostTransportBarrier();
+  installHostTransportBarrier(Socket);
   const rejected = { reject: { code: "DENIED" } };
   const lost = { response: "replace", error: { code: "LOST", submissionUnknown: true } };
   const held = { holdRequest: true };
@@ -84,8 +116,7 @@ test("rejects before send, replaces only a successful matching response, and res
 });
 
 test("restore forwards pending replies and does not hide real errors", () => {
-  globalThis.WebSocket = Socket;
-  installHostTransportBarrier();
+  installHostTransportBarrier(Socket);
   const pending = { response: "replace", error: { code: "LOST" } };
   const barrier = createHostTransportBarrier((frame) => (frame.method === "save" ? pending : null));
   const socket = new Socket();
@@ -104,8 +135,7 @@ test("restore forwards pending replies and does not hide real errors", () => {
 });
 
 test("explicit request data replacement reaches the transport with the same id", () => {
-  globalThis.WebSocket = Socket;
-  installHostTransportBarrier();
+  installHostTransportBarrier(Socket);
   const entry = { data: JSON.stringify({ id: 7, method: "read", params: { path: "changed" } }) };
   const barrier = createHostTransportBarrier((frame) => (frame.id === 7 ? entry : null));
   const socket = new Socket();
@@ -113,4 +143,46 @@ test("explicit request data replacement reaches the transport with the same id",
   assert.equal(entry.requestId, 7);
   assert.equal(socket.sent[0].params.path, "changed");
   barrier.restore();
+});
+
+test("redirects only the selected Host endpoint and keeps subprotocols", () => {
+  const opened = [];
+  const context = {
+    WebSocket: class {
+      constructor(...args) {
+        opened.push(args);
+      }
+    },
+  };
+  runInNewContext(
+    `(${redirectHostSocket})({target: "host", replacement: "proxy"});
+    new WebSocket("other", "a"); new WebSocket("host", "b");`,
+    context,
+  );
+  assert.deepEqual(opened, [
+    ["other", "a"],
+    ["proxy", "b"],
+  ]);
+});
+
+test("the same request id on two sockets resolves against its own session", () => {
+  installHostTransportBarrier(Socket);
+  const a = new Socket(),
+    b = new Socket(),
+    seen = [];
+  const barrier = createHostTransportBarrier((frame, socket) => ({
+    onResponse: (message) => seen.push([socket, frame.params.threadId, message.result]),
+  }));
+  try {
+    a.send(JSON.stringify({ id: 1, params: { threadId: "a" } }));
+    b.send(JSON.stringify({ id: 1, params: { threadId: "b" } }));
+    b.reply({ id: 1, result: "second" });
+    a.reply({ id: 1, result: "first" });
+    assert.deepEqual(seen, [
+      [b, "b", "second"],
+      [a, "a", "first"],
+    ]);
+  } finally {
+    barrier.restore();
+  }
 });

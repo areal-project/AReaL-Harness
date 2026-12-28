@@ -27,8 +27,11 @@
 | React Hooks 不可放在早返回或条件分支后 | `clients/gui/vite.config.mts` `react/rules-of-hooks`（`vp check` / `pre-commit` / CI `gui-check`） |
 | 禁止改写 `@areal/ui-web` 外观、原生 `title`、`transition-all`、裸 `ResizeObserver`、静默吞 IDB 事务中止、函数式 `*ErrorBoundary` 空壳、无原因禁用 lint | `clients/gui/vite.config.mts` `areal/no-restyle`、`areal/no-functional-error-boundary` 等规则（`vp check` / `pre-commit` / CI `gui-check`） |
 | 独立控件抵抗宿主元素重置，渲染器工具类可覆盖默认样式 | `clients/gui/scripts/verify-ui-tarballs.mjs` (`pnpm test:ui-browser`) |
-| 验收脚本禁止 monkey-patch 传输原型、`async` `waitForFunction`、直接导入 `vite`/`vite-plus` `createServer` 与向 Vite `optimizeDeps` 抓取 `package.json` `exports` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`、`areal/no-direct-vite-smoke-server`、`areal/no-smoke-exports-scrape`（`vp check` / `pre-commit` / CI `gui-check`） |
+| 验收脚本禁止替换或继承 WebSocket、修改传输原型、`async` `waitForFunction`、直接导入 `vite`/`vite-plus` `createServer` 与向 Vite `optimizeDeps` 抓取 `package.json` `exports` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`、`areal/no-direct-vite-smoke-server`、`areal/no-smoke-exports-scrape`（`vp check` / `pre-commit` / CI `gui-check`） |
 | GUI 脚本的 Chromium 启动统一经共享助手保留原生滚动条。 | `areal/no-raw-chromium-launch` · `vp check` · `test:script-units` |
+| Host 和 local-service 的 Rust 源文件须命中旅程或有明确豁免 | `scripts/check-journeys.py` 和 `test_architecture_journeys.py` 的 Linux、Darwin 单文件选检测试 |
+| GUI 的 `testFiles` 必须从对应命令可达，Electron 依赖核查包含导入的辅助模块 | `pnpm --dir clients/gui run verify:tests` 和 `test:manifest`。钩子执行和回执另跑 `test:plugin-p2-hooks`。 |
+| CI 中 Linux 路径隔离测试必须具备原生沙箱能力 | `runtime/exec-native/src/tests.rs` 和两种原生测试镜像中的 `AREAL_REQUIRE_NATIVE=1` |
 | HoverActions 内的弹窗触发器必须登记，悬停和打开状态不得引发布局偏移 | `make pre-review` 对 GUI 改动运行 `popup-anchor-lint.mjs`，推送和 CI 在选中 `gui-design-contracts` 时运行完整的 `design-suite` |
 | 本地推送隔离配置目录、按 crate 选择集成测试并为队列和模型选择追加网页冒烟。仅纯 GUI 差异且不涉及编译输入时，校验本地 Core 及 Runtime 文件摘要、构建回执和二进制内嵌输入哈希，校验失败则重新构建 | `scripts/check-changed.py --phase push` · `scripts/verification.py ensure-smoke-core` · `python3 -m unittest scripts.tests.test_check_changed scripts.tests.test_verification` |
 | 布局角色仅允许共享 UI 和指定外壳组件使用七种物理语义字面量。每个文件、角色、计数和理由登记在 `design-system/layout-roles-baseline.json`，修改须经设计系统审查签核。 | `areal/valid-layout-role` · `ui-guardrails-lint.mjs` · `gui-health.mjs --check --base=<commit>` |
@@ -52,7 +55,7 @@
 | Host↔Desktop 生命周期回执结算与私有文件有界非阻塞读取一致 | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-owner.test.cjs` |
 | 桌面 Main、client Node 和 workbench Node 不得直接写入 Host 生命周期文件、来源交接目录或恢复配置目录的意图账本 | `scripts/check-architecture.py` (`host-lifecycle-writer`) + `scripts/tests/test_check_architecture.py` |
 | Main 仅保留一条系统订阅，禁止反向工具回调与重复工作台投影，校验系统设置完整性及 Host 失联后的退出时限 | `scripts/check-architecture.py` (`desktop-os-events-only`), `check-desktop-ipc-freeze.cjs`, `make host-protocol-fast`, `test:service-connection`, `test:desktop-owner` |
-| 桌面附着、普通退出、原代停止证明和安装包占用分开核查 | `test:desktop-owner`, `test:service-connection`, `test:host-quit`, `clients/gui/scripts/package-users.test.cjs`, `scripts/host-lifetime-smoke.py` |
+| 桌面附着、普通退出、原代停止证明和安装包占用分开核查 | `test:desktop-owner`, `test:service-connection`, `test:host-quit`, `clients/gui/scripts/package-users.test.cjs`。继承 owner 的生命期和 EOF 清理由 `scripts/host-lifetime-smoke.py` 手动验证。 |
 | 修复模式启动、离线安装、两次包占用检查与扣除草稿选择时间的四秒自动退出预算 | `test:service-connection`, `test:script-units`, `test:ui-browser` |
 | 发审前按改动面一键快检（卫生、格式、clippy、GUI 静态/文案/诚实度/i18n/设计系统增量/术语拼写、NSH 清单/冒烟与文档） | `make pre-review`（`scripts/pre-review.py`、`clients/nsh/scripts/smoke.sh`） |
 | GUI 测试脚本的 Electron 依赖声明与实际入口一致，Web 与桌面测试分配到正确平台 | `make gui-manifest-fast`（清单、脚本或分类规则相关改动触发 pre-review、pre-push 和 CI） |

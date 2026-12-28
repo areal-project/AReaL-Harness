@@ -70,6 +70,7 @@ RUN cargo build --offline --locked --profile ci -p areal-runtime-exec-native --b
     && test -x target/ci/areal-runtime-fs \
     && test -x target/ci/deps/areal-runtime-reaper \
     && test -r tests/fixtures/mcp-server.py
+ENV AREAL_REQUIRE_NATIVE=1
 ENV AREAL_TEST_BIN_DIR=/src/target/ci
 CMD ["sh", "-c", "result=0; cargo test --offline --locked --no-fail-fast --profile ci -p areal-runtime-exec-native -p areal-runtime --features areal-runtime/native-tests || result=$?; cargo test --offline --locked --profile ci -p areal-engine --features native-tests --test provider_replay || result=$?; cargo test --offline --locked --profile ci -p areal-app-server --test side_workspace_read -- --ignored || result=$?; exit $result"]
 

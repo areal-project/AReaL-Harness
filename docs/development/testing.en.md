@@ -73,6 +73,8 @@ macOS native smoke tests require Seatbelt; Linux native smoke tests require `/us
 
 Linux host checks use `make verify CARGO_TEST_ARGS='--exclude areal-runtime-exec-native'`. Native backend tests require `/usr/bin/bwrap` and user namespaces; a separate CI job builds the Dockerfile's `runtime-tests` target and runs every backend test, including `outer-container-perf`, inside the controlled Bubblewrap container. It also enables `areal-runtime/native-tests` and runs the daemon's `native_transport` target. That target starts the real daemon over private stdio with the complete Runtime bundle, so Linux resolves the reaper beside the daemon. Its native sandbox test keeps the ordinary-command/hook progress and foreign-writer exclusion assertions; the four portable transport tests remain in the default suite. `make verify-native` builds the bundle before explicitly running the same native target on macOS. The feature selects this test target only and changes no production behavior. Excluding native tests from the portable host lane alone does not complete validation.
 
+The Linux path isolation test fails on `Unsupported` when `CI` or `AREAL_REQUIRE_NATIVE` is set. Both native test images set `AREAL_REQUIRE_NATIVE=1`. An unsupported local sandbox prints a skip diagnostic with `--nocapture`.
+
 Cargo 1.100 places test executables under `target/<profile>/build/<package>/<hash>/out/`. Tests that embed Runtime load macOS `shells/` or the Linux `areal-runtime-reaper` from the same profile root. Prebuilt Linux tests staged in `deps/` still load the reaper beside the executable. The `runtime-tests` image keeps this copy. The offline CI contract checks its location, bytes and executable permissions. The Linux container tests exercise native behavior.
 
 Native Side acceptance also starts an MCP fixture at runtime through `CARGO_MANIFEST_DIR`. The image must copy that file to the corresponding source path. The offline contract extracts these paths from the test source and checks the image's COPY mappings; the Docker build also checks readability. Successful compilation does not establish delivery of runtime fixtures.
@@ -89,9 +91,10 @@ Select relevant entry points from the repository root:
 make check-changed CI_BASE=<actual-comparison-ref> ARGS=--plan
 make check-changed CI_BASE=<actual-comparison-ref>
 python3 -m unittest scripts.tests.test_check_changed
-cargo test --locked -p areal-engine --test http_model --test provider_replay --test model_timeouts
+cargo test --locked -p areal-engine --test integration -- http_model:: model_timeouts::
+cargo test --locked -p areal-engine --test provider_replay
 cargo test --locked -p areal-engine --lib first_event_deadline_is_fixed_and_activity_starts_a_new_idle_window
-cargo test --locked -p areal-engine --test model_input_budget
+cargo test --locked -p areal-engine --test integration -- model_input_budget::
 pnpm --dir clients/gui test:host-client
 pnpm --dir clients/gui test:navigation-cache
 pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
@@ -415,7 +418,8 @@ python3 scripts/native-rust-smoke.py --bin-dir target/debug
 On macOS, the creation-admission kill fixture uses the same trusted Python parent entry as the local service. It verifies that the worker actually receives SIGKILL and retains the crash-point, persisted-binding, recovery, and no-replay assertions; other Unix platforms launch the worker directly.
 
 ```sh
-cargo test --locked -p areal-engine --test truncated_usage --test tool_call_stream --test http_model --test context --test tools --test async_agents --test recovery
+cargo test --locked -p areal-engine --test integration -- truncated_usage:: http_model:: context:: tools:: async_agents:: recovery::
+cargo test --locked -p areal-engine --test integration_heavy -- tool_call_stream::
 python3 -m unittest discover -s scripts/tests
 python3 scripts/native-tools-smoke.py --bin-dir target/debug --sandbox-profile outer-container-perf
 ```

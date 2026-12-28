@@ -1,3 +1,4 @@
+import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { waitForPaint } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
@@ -427,8 +428,7 @@ try {
     }, "Host backend launch record");
   }
   if (snapshotCompletion) {
-    await page.addInitScript(() => {
-      const NativeWebSocket = window.WebSocket;
+    function observeSnapshot() {
       const fixture = (window.__stopSnapshotFixture = {
         sessions: [],
         target: null,
@@ -436,119 +436,88 @@ try {
         recovered: null,
         candidates: [],
       });
-      window.WebSocket = class extends NativeWebSocket {
-        constructor(...args) {
-          super(...args);
-          const pending = new Map();
-          this.__stopPending = pending;
-          this.addEventListener("close", () => {
-            fixture.sessions = fixture.sessions.filter(
-              (entry) => entry.socket !== this.__stopSocket,
-            );
+      const sockets = new WeakMap();
+      function shouldDropEvent(message, socket) {
+        const value = message.params;
+        const target = fixture.target;
+        if (!target || message.method !== "session.updated") return false;
+        if (fixture.candidates.length < 64) {
+          fixture.candidates.push({
+            projectId: value?.projectId,
+            serviceGeneration: value?.serviceGeneration,
+            connectionId: value?.connectionId,
+            subscriptionId: value?.subscriptionId,
+            threadId: value?.threadId,
+            turns: value?.patch?.turns?.map((turn) => ({
+              id: turn.id,
+              status: turn.head?.status,
+            })),
           });
-          this.__stopSocket = crypto.randomUUID();
-          this.addEventListener(
-            "message",
-            (event) => {
-              if (typeof event.data !== "string") return;
-              let message;
-              try {
-                message = JSON.parse(event.data);
-              } catch {
-                return;
-              }
-              if (pending.has(String(message.id))) {
-                const request = pending.get(String(message.id));
-                pending.delete(String(message.id));
-                const result = message.result;
-                if (result?.view !== "conversation" || result.threadId !== request.threadId) return;
-                const identity = {
-                  projectId: result.projectId,
-                  serviceGeneration: result.serviceGeneration,
-                  connectionId: result.connectionId,
-                  subscriptionId: result.subscriptionId,
-                  threadId: result.threadId,
-                };
-                fixture.sessions.push({ ...identity, socket: this.__stopSocket });
-                const target = fixture.target;
-                const turn = result.snapshot?.thread?.turns?.find(
-                  (item) => item.id === target?.turnId,
-                );
-                if (
-                  fixture.omitted &&
-                  target &&
-                  identity.projectId === target.projectId &&
-                  identity.serviceGeneration === target.serviceGeneration &&
-                  identity.threadId === target.threadId &&
-                  identity.connectionId !== target.connectionId &&
-                  turn?.status === "interrupted"
-                ) {
-                  fixture.recovered = { ...identity, turnId: turn.id, status: turn.status };
-                }
-                return;
-              }
-              const value = message.params;
-              const target = fixture.target;
-              if (
-                target &&
-                message.method === "session.updated" &&
-                fixture.candidates.length < 64
-              ) {
-                fixture.candidates.push({
-                  projectId: value?.projectId,
-                  serviceGeneration: value?.serviceGeneration,
-                  connectionId: value?.connectionId,
-                  subscriptionId: value?.subscriptionId,
-                  threadId: value?.threadId,
-                  turns: value?.patch?.turns?.map((turn) => ({
-                    id: turn.id,
-                    status: turn.head?.status,
-                  })),
-                });
-              }
-              if (
-                !target ||
-                fixture.omitted ||
-                message.method !== "session.updated" ||
-                value?.projectId !== target.projectId ||
-                value.serviceGeneration !== target.serviceGeneration ||
-                value.connectionId !== target.connectionId ||
-                value.subscriptionId !== target.subscriptionId ||
-                value.threadId !== target.threadId
-              )
-                return;
-              const turn = value.patch?.turns?.find(
-                (item) => item.id === target.turnId && item.head?.status === "interrupted",
-              );
-              if (!turn) return;
-              fixture.omitted = {
-                ...target,
-                turnId: turn.id,
-                sequence: value.sequence,
-                status: turn.head.status,
-              };
-              event.stopImmediatePropagation();
-              this.close();
-            },
-            true,
-          );
         }
-        send(data) {
-          if (typeof data === "string") {
-            try {
-              const request = JSON.parse(data);
-              if (request.method === "session.open" && request.params?.view === "conversation")
-                pendingFor(this).set(String(request.id), request.params);
-            } catch {
-              /* 非 Host 请求原样发送。 */
-            }
-          }
-          return super.send(data);
-        }
-      };
-      function pendingFor(socket) {
-        return socket.__stopPending;
+        if (
+          fixture.omitted ||
+          value?.projectId !== target.projectId ||
+          value.serviceGeneration !== target.serviceGeneration ||
+          value.connectionId !== target.connectionId ||
+          value.subscriptionId !== target.subscriptionId ||
+          value.threadId !== target.threadId
+        )
+          return false;
+        const turn = value.patch?.turns?.find(
+          (item) => item.id === target.turnId && item.head?.status === "interrupted",
+        );
+        if (!turn) return false;
+        fixture.omitted = {
+          ...target,
+          turnId: turn.id,
+          sequence: value.sequence,
+          status: turn.head.status,
+        };
+        socket.close();
+        return true;
       }
+      globalThis.createHostTransportBarrier((frame, socket) => {
+        if (frame.method !== "session.open" || frame.params?.view !== "conversation") return;
+        const request = frame.params;
+        if (!sockets.has(socket)) {
+          const id = crypto.randomUUID();
+          sockets.set(socket, id);
+          socket.addEventListener("close", () => {
+            fixture.sessions = fixture.sessions.filter((entry) => entry.socket !== id);
+          });
+        }
+        return {
+          onResponse(message) {
+            const result = message.result;
+            if (result?.view !== "conversation" || result.threadId !== request.threadId) return;
+            const identity = {
+              projectId: result.projectId,
+              serviceGeneration: result.serviceGeneration,
+              connectionId: result.connectionId,
+              subscriptionId: result.subscriptionId,
+              threadId: result.threadId,
+            };
+            fixture.sessions.push({ ...identity, socket: sockets.get(socket) });
+            const target = fixture.target;
+            const turn = result.snapshot?.thread?.turns?.find((item) => item.id === target?.turnId);
+            if (
+              fixture.omitted &&
+              target &&
+              identity.projectId === target.projectId &&
+              identity.serviceGeneration === target.serviceGeneration &&
+              identity.threadId === target.threadId &&
+              identity.connectionId !== target.connectionId &&
+              turn?.status === "interrupted"
+            ) {
+              fixture.recovered = { ...identity, turnId: turn.id, status: turn.status };
+            }
+          },
+        };
+      }, shouldDropEvent);
+    }
+    // 单个初始化脚本保证首个 session.open 之前已安装观察器。
+    await page.addInitScript({
+      content: `(${installHostTransportBarrier})(); (${observeSnapshot})();`,
     });
     await page.reload();
     await page.getByTestId("areal-workbench").waitFor({ timeout: 120000 });

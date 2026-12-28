@@ -183,6 +183,7 @@
   },
   {
     "script": "test:stop-turn",
+    "testFiles": ["scripts/application-fixture.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle"],
@@ -774,11 +775,15 @@
     "platforms": ["darwin", "linux"],
     "areas": ["plugins"],
     "requires": ["electron", "core-binary", "gui-build", "git"],
-    "testFiles": [
-      "scripts/plugin-detail-ui-smoke.mjs",
-      "scripts/plugin-p2-hooks-smoke.mjs",
-      "scripts/plugin-resource-smoke.mjs"
-    ]
+    "testFiles": ["scripts/plugin-resource-smoke.mjs"]
+  },
+  {
+    "script": "test:plugin-p2-hooks",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["plugins"],
+    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git"],
+    "notes": "Exercises hook review, lost-reply recovery, Runtime execution and revocation against an isolated Host."
   },
   {
     "script": "test:bug-report",
@@ -1160,7 +1165,7 @@
     "platforms": ["darwin"],
     "platformReason": "Runs Electron, Core and the isolated Rust test Host on macOS.",
     "areas": ["lifecycle", "tasks"],
-    "requires": ["core-binary", "native-runtime", "gui-build"],
+    "requires": ["electron", "core-binary", "native-runtime", "gui-build"],
     "notes": "CLI setup, Electron and a scheduled run share one detached Host. Builds the isolated Host fixture unless AREAL_SETUP_TEST_HOST selects the test executable."
   },
   {
@@ -1257,12 +1262,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["testing", "browser"],
     "requires": [],
-    "testFiles": [
-      "scripts/application-fixture.mjs",
-      "scripts/browser-preflight.mjs",
-      "scripts/browser-preflight.test.mjs",
-      "scripts/browser-preflight-cli.mjs"
-    ],
+    "testFiles": ["scripts/browser-preflight.mjs", "scripts/browser-preflight.test.mjs"],
     "notes": "Offline prerequisite checks for pinned Node, Cargo, Playwright environment, browser worker and matching Runtime/GUI build fingerprints."
   }
 ]

@@ -219,9 +219,11 @@ async function main() {
       throw new Error(
         requirementViolations
           .map((item) =>
-            item.type === "missing-electron"
-              ? `${item.script} launches Electron (${item.evidence}) but omits "electron" from requires`
-              : `${item.script} declares "electron" in requires but none of its scripts launch Electron (${item.evidence})`,
+            item.type === "unreachable"
+              ? `${item.script} has unreachable testFiles entry: ${item.evidence}`
+              : item.type === "missing-electron"
+                ? `${item.script} launches Electron (${item.evidence}) but omits "electron" from requires`
+                : `${item.script} declares "electron" in requires but none of its scripts launch Electron (${item.evidence})`,
           )
           .join("\n"),
       );

@@ -1,3 +1,4 @@
+import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { waitForPaint } from "./support/frame-wait.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { packagedJourneyIdentity } from "./verification-build.mjs";
@@ -328,74 +329,6 @@ async function launch() {
     if (String(d).includes("Error")) process.stderr.write(d);
   });
   page = await app.firstWindow();
-  if (filesRegression)
-    await page.addInitScript(() => {
-      const NativeWebSocket = WebSocket;
-      class FixtureWebSocket extends NativeWebSocket {
-        constructor(...args) {
-          super(...args);
-          this.addEventListener("message", (event) => {
-            let reply;
-            try {
-              reply = JSON.parse(event.data);
-            } catch {
-              return;
-            }
-            if (reply.id === this.filesSearchId) globalThis.filesSearchCompleted = true;
-            if (reply.id === this.filesListId) globalThis.filesListCompleted = true;
-          });
-        }
-        send(data) {
-          let frame;
-          try {
-            frame = JSON.parse(data);
-          } catch {
-            return super.send(data);
-          }
-          const request =
-            frame.method === "desktop.command" && frame.params?.command === "workspace"
-              ? frame.params.request
-              : null;
-          if (request?.operation === "search" && request.query === globalThis.filesFailSearch) {
-            globalThis.filesFailSearch = null;
-            queueMicrotask(() =>
-              this.dispatchEvent(
-                new MessageEvent("message", {
-                  data: JSON.stringify({
-                    version: 1,
-                    id: frame.id,
-                    error: { code: "INTERNAL", message: "FILE_SEARCH_FIXTURE_FAILURE" },
-                  }),
-                }),
-              ),
-            );
-            return;
-          }
-          if (request?.operation === "search" && request.query === globalThis.filesHoldSearch) {
-            globalThis.filesHoldSearch = null;
-            globalThis.filesSearchEntered = true;
-            this.filesSearchId = frame.id;
-            globalThis.filesReleaseSearch = () => {
-              globalThis.filesReleaseSearch = null;
-              super.send(data);
-            };
-            return;
-          }
-          if (request?.operation === "list" && !request.path && globalThis.filesHoldList) {
-            globalThis.filesHoldList = false;
-            globalThis.filesListEntered = true;
-            this.filesListId = frame.id;
-            globalThis.filesReleaseList = () => {
-              globalThis.filesReleaseList = null;
-              super.send(data);
-            };
-            return;
-          }
-          super.send(data);
-        }
-      }
-      globalThis.WebSocket = FixtureWebSocket;
-    });
   page.setDefaultTimeout(15000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (message) => {
@@ -543,7 +476,7 @@ try {
   };
   const acceptedTurn = (thread, turn) =>
     thread.desktop?.receipts?.some(
-      (receipt) => receipt.method === "areal/turn/start" && receipt.result?.turn?.id === turn.id,
+      (receipt) => receipt.method === "areal/turn/submit" && receipt.result?.turn?.id === turn.id,
     );
   const waitForSend = async (threadId, previous, count, label, expectedText) => {
     try {
@@ -649,6 +582,41 @@ try {
       "SnapShots settings acceptance is incomplete; see coverage",
     );
   } else if (filesRegression) {
+    await page.evaluate(installHostTransportBarrier);
+    await page.evaluate(() => {
+      globalThis.filesBarrier = globalThis.createHostTransportBarrier((frame) => {
+        if (frame.method !== "desktop.command" || frame.params?.command !== "workspace") return;
+        const request = frame.params.request;
+        if (request?.operation === "search" && request.query === globalThis.filesFailSearch) {
+          globalThis.filesFailSearch = null;
+          return { reject: { code: "INTERNAL", message: "FILE_SEARCH_FIXTURE_FAILURE" } };
+        }
+        if (request?.operation === "search" && request.query === globalThis.filesHoldSearch) {
+          globalThis.filesHoldSearch = null;
+          globalThis.filesSearchEntered = true;
+          const gate = {
+            holdRequest: true,
+            onResponse: () => {
+              globalThis.filesSearchCompleted = true;
+            },
+          };
+          globalThis.filesReleaseSearch = () => gate.releaseRequest();
+          return gate;
+        }
+        if (request?.operation === "list" && !request.path && globalThis.filesHoldList) {
+          globalThis.filesHoldList = false;
+          globalThis.filesListEntered = true;
+          const gate = {
+            holdRequest: true,
+            onResponse: () => {
+              globalThis.filesListCompleted = true;
+            },
+          };
+          globalThis.filesReleaseList = () => gate.releaseRequest();
+          return gate;
+        }
+      });
+    });
     await runComposerFilesAcceptance({
       app,
       page,
@@ -2212,11 +2180,7 @@ try {
   throw error;
 } finally {
   await writeFile(join(scratch, "model-requests.json"), JSON.stringify(received, null, 2));
-  if (filesRegression && page)
-    await page.evaluate(() => {
-      globalThis.filesReleaseList?.();
-      globalThis.filesReleaseSearch?.();
-    });
+  if (filesRegression && page) await page.evaluate(() => globalThis.filesBarrier?.restore());
   for (const finish of filesFixture.held) finish();
   for (const gate of labelGates)
     await unlink(gate).catch((error) => {
@@ -2336,7 +2300,7 @@ try {
         skillCatalogEvents,
         nativeDialogs: "project picker and archive/quit confirmations injected",
         filesBarrier: filesRegression
-          ? "Source Main IPC delivery delay for workspace/list and search, plus one injected search failure; original handler performs validation and returns real file results"
+          ? "Host transport request delay for workspace/list and search, plus one injected search failure; original handler performs validation and returns real file results"
           : undefined,
         worktreeFixture: filesRegression
           ? "Public create command prepares a real Git worktree thread; search, selection, and send use UI"
