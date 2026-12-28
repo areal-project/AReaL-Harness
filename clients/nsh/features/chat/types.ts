@@ -1,4 +1,9 @@
 import type {
+  RemoteDeferredReceipt,
+  RemoteCommandCancelParams,
+  RemoteCommandCancelResult,
+  RemoteCommandReadResult,
+  RemoteSessionSendDeferredParams,
   LocalSchedulesChanged,
   NativeTerminalsSettleResult,
   RemoteMethodMap,
@@ -391,7 +396,32 @@ export type ReceiptCheckResult =
   | { outcome: "rejected"; code: string; message: string; noMutation: boolean }
   | { outcome: "stillUnknown" };
 
+export type DeferredCommands = {
+  connectionId: string;
+  send(
+    projectId: string,
+    id: string,
+    params: RemoteSessionSendDeferredParams,
+  ): Promise<RemoteDeferredReceipt>;
+  read(
+    projectId: string,
+    id: string,
+    target: RemoteCommandCancelParams,
+  ): Promise<RemoteCommandReadResult>;
+  cancel(
+    projectId: string,
+    id: string,
+    target: RemoteCommandCancelParams,
+  ): Promise<RemoteCommandCancelResult>;
+  watch(
+    id: string,
+    target: RemoteCommandCancelParams,
+    listener: (r: RemoteDeferredReceipt) => void,
+  ): () => void;
+};
+
 export type ChatHostAdapter = {
+  deferred?(): DeferredCommands | undefined;
   actions?(identity: OpenSessionResult["identity"]): SessionActions;
   activateProject?(
     projectId: string,
@@ -599,7 +629,14 @@ export type PersistedPastedBlock = {
   text: string;
 };
 
+export type DeferredMessage = { text: string; attachments?: Attachment[] };
+export type PendingSend = import("./composer/deferredSubmission").DeferredIdentity & {
+  draftRevision: number;
+  message: DeferredMessage;
+};
 export type ThreadDraftPayload = {
+  deferred?: PendingSend;
+  recalled?: DeferredMessage;
   /** 只在线程内存中保留原始字节，禁止序列化到 Storage。 */
   files?: Upload[];
   text: string;
@@ -609,6 +646,10 @@ export type ThreadDraftPayload = {
 };
 
 export type ThreadDraftMutation =
+  | { kind: "defer"; pending: PendingSend }
+  | { kind: "progress"; pending: PendingSend }
+  | { kind: "settle"; commandId: string; accepted: boolean }
+  | { kind: "recall" }
   | { kind: "handoff"; draft: Omit<ThreadDraftPayload, "revision"> }
   | { kind: "finish_upload"; file: Upload; attachment?: Attachment }
   | { kind: "set_text"; text: string }

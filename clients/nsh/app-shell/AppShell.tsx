@@ -5,7 +5,9 @@ import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
 import { BrowserPane, type BrowserPaneObserver } from "../features/browser/BrowserPane";
 import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
-import type { ThreadDraftMutation } from "../features/chat/types";
+import type { DeferredMessage, PendingSend, ThreadDraftMutation } from "../features/chat/types";
+import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
+import { isPlainRecord } from "../shared/hostRpcError";
 import type { BrowserProviderEffective } from "../../gui/packages/client/generated/host-protocol";
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
@@ -302,6 +304,46 @@ function formatMemoryMiB(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
+function isDeferredMessage(value: unknown): value is DeferredMessage {
+  return (
+    isPlainRecord(value) &&
+    typeof value.text === "string" &&
+    Object.keys(value).every((key) => key === "text" || key === "attachments") &&
+    (value.attachments === undefined ||
+      (Array.isArray(value.attachments) &&
+        value.attachments.every(
+          (file) =>
+            isPlainRecord(file) &&
+            (file.type === "image" || file.type === "file") &&
+            typeof file.url === "string" &&
+            typeof file.mimeType === "string" &&
+            (file.name === undefined || typeof file.name === "string"),
+        )))
+  );
+}
+
+function isPendingSend(value: unknown, projectId: string, threadId: string): value is PendingSend {
+  const nonempty = (id: unknown) => typeof id === "string" && !!id.trim();
+  const counter = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return (
+    isPlainRecord(value) &&
+    typeof value.commandId === "string" &&
+    LOWERCASE_UUID_PATTERN.test(value.commandId) &&
+    value.commandId !== "00000000-0000-0000-0000-000000000000" &&
+    nonempty(value.projectId) &&
+    nonempty(value.connectionId) &&
+    nonempty(value.executionProjectId) &&
+    value.executionProjectId === projectId &&
+    nonempty(value.threadId) &&
+    value.threadId === threadId &&
+    counter(value.draftRevision) &&
+    (value.storedAtMs === undefined || counter(value.storedAtMs)) &&
+    (value.receiptSequence === undefined || counter(value.receiptSequence)) &&
+    (value.cancelRequested === undefined || typeof value.cancelRequested === "boolean") &&
+    isDeferredMessage(value.message)
+  );
+}
+
 export type DraftStorageBackend = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
@@ -336,7 +378,11 @@ export function createThreadPersistenceStore(
   const draftKey = (projectId: string, threadId: string) =>
     JSON.stringify(["areal:nsh", namespace, "draft", projectId, threadId]);
 
-  const readDraftFromStorage = async (key: string): Promise<Draft | null> => {
+  const readDraftFromStorage = async (
+    key: string,
+    projectId: string,
+    threadId: string,
+  ): Promise<Draft | null> => {
     if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
     try {
       const raw = await storage.getItem(key);
@@ -347,12 +393,21 @@ export function createThreadPersistenceStore(
         revision?: unknown;
         attachments?: unknown;
         pastedBlocks?: unknown;
+        deferred?: unknown;
+        recalled?: unknown;
       };
       if (typeof parsed.text === "string" && typeof parsed.revision === "number") {
         const entry: Draft = {
           text: parsed.text,
           revision: parsed.revision,
-          ...(Array.isArray(parsed.attachments) ? { attachments: parsed.attachments } : {}),
+          ...(isPendingSend(parsed.deferred, projectId, threadId) && { deferred: parsed.deferred }),
+          ...(isDeferredMessage(parsed.recalled) && { recalled: parsed.recalled }),
+          // 线上的附件允许省略 MIME 类型，输入卡用空字符串表示未知类型。
+          ...(Array.isArray(parsed.attachments) && {
+            attachments: parsed.attachments.map((file) =>
+              file && file.mimeType === undefined ? { ...file, mimeType: "" } : file,
+            ),
+          }),
           ...(Array.isArray(parsed.pastedBlocks) ? { pastedBlocks: parsed.pastedBlocks } : {}),
         };
         memoryDrafts.set(key, entry);
@@ -364,10 +419,10 @@ export function createThreadPersistenceStore(
     return null;
   };
 
-  const ensureDraftChain = (key: string): Promise<Draft | null> => {
+  const ensureDraftChain = (key: string, projectId: string, threadId: string): Promise<Draft | null> => {
     const existing = draftChains.get(key);
     if (existing) return existing;
-    const initial = readDraftFromStorage(key);
+    const initial = readDraftFromStorage(key, projectId, threadId);
     draftChains.set(key, initial);
     return initial;
   };
@@ -393,11 +448,11 @@ export function createThreadPersistenceStore(
     },
     loadDraft(projectId, threadId) {
       const key = draftKey(projectId, threadId);
-      return ensureDraftChain(key);
+      return ensureDraftChain(key, projectId, threadId);
     },
     async saveDraft(projectId, threadId, draft) {
       const key = draftKey(projectId, threadId);
-      const prev = ensureDraftChain(key);
+      const prev = ensureDraftChain(key, projectId, threadId);
       const next = prev.then(async () => {
         memoryDrafts.set(key, draft);
         await storage
@@ -410,17 +465,30 @@ export function createThreadPersistenceStore(
     },
     mutateDraft(projectId, threadId, mutation: ThreadDraftMutation) {
       const key = draftKey(projectId, threadId);
-      const prev = ensureDraftChain(key);
+      const prev = ensureDraftChain(key, projectId, threadId);
       // 无论组件是否已卸载，所有正文/附件/引用变更都串联在按线程持久链上，合并完再落盘。
       const next = prev.then(async (current) => {
         const updated = applyThreadDraftMutation(current, mutation);
+        // 发送前必须先持久化原命令号，失败时保持原稿和串行链可用。
+        if (
+          mutation.kind === "defer" ||
+          mutation.kind === "settle" ||
+          mutation.kind === "progress" ||
+          mutation.kind === "recall"
+        ) {
+          await storage.setItem(key, serializeDraft(updated));
+        } else {
+          await storage
+            .setItem(key, serializeDraft(updated))
+            .catch(() => notify(() => tr("Draft kept in memory. Storage unavailable.")));
+        }
         memoryDrafts.set(key, updated);
-        await storage
-          .setItem(key, serializeDraft(updated))
-          .catch(() => notify(() => tr("Draft kept in memory. Storage unavailable.")));
         return updated;
       });
-      draftChains.set(key, next);
+      draftChains.set(
+        key,
+        next.catch(() => prev),
+      );
       return track(next);
     },
   };
@@ -3317,6 +3385,12 @@ export function AppShell(props: AppShellProps) {
           return (
             <Chat
               adapter={chatAdapter(target)}
+              coldProject={host.deferred?.() ? {
+                logicalProjectId: activeGroup()?.project.logicalProjectId,
+                kind: activeGroup()?.project.kind,
+                executionReady: activeGroup()?.project.executionReady,
+                summary: activeGroup()?.project.summaries?.items?.find((item) => item.id === target.threadId),
+              } : undefined}
               host={host}
               projectAlias={activeGroup()?.project.alias}
               workbenchSourceId={chatSource()}

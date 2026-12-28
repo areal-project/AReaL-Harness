@@ -1,3 +1,4 @@
+import { canDefer, deferredCommands, notSent, parseReceipt } from "./deferred";
 import { declaredCommandIds, LOWERCASE_UUID_PATTERN, requireLowerUuid, requireNonEmptyId } from "../shared/commandIdentity";
 import { validateSideDesktopCommand } from "../features/side/command";
 import { terminalWindow } from "./windowTerminal";
@@ -360,6 +361,7 @@ export function createOrdinaryHostWsAdapter(
   const watchGenerations = new Map<string, number>();
   const watchedPolicyByThread = new Map<string, SidePolicyKind>();
   // 权威项目代际表：仅由 shell.snapshot 与 shell.updated (projects.upsert/remove) 驱动，断连立即清空，绝不接受其他只读 RPC 回写。
+  const logicalProjects = new Map<string, string>();
   const authoritativeShellGenerations = new Map<string, string>();
   // 旁聊 V2 能力追踪代际表：同步 shell 权威代际并接受 project.models 回报，仅用于 sideCommand V2 门禁与旧代缓存作废。
   const latestSideGenerationByProject = new Map<string, string>();
@@ -409,6 +411,9 @@ export function createOrdinaryHostWsAdapter(
         const pid = typeof item.projectId === "string" ? item.projectId : "";
         if (!pid) continue;
         seen?.add(pid);
+        if (deferred && typeof item.logicalProjectId === "string" && item.logicalProjectId)
+          logicalProjects.set(pid, item.logicalProjectId);
+        else logicalProjects.delete(pid);
         const gen = typeof item.serviceGeneration === "string" ? item.serviceGeneration : "";
         if (gen) recordAuthoritativeShellGeneration(pid, gen);
         else clearProjectGeneration(pid);
@@ -417,6 +422,7 @@ export function createOrdinaryHostWsAdapter(
     if (isPlainRecord(frame.snapshot)) {
       // 全量快照替换时必须清理已从权威快照消失的项目旧代际。
       const seen = new Set<string>();
+      logicalProjects.clear();
       applyList(frame.snapshot.projects, seen);
       for (const existing of [
         ...new Set([
@@ -436,6 +442,7 @@ export function createOrdinaryHostWsAdapter(
         if (Array.isArray(deltaProjects.remove)) {
           for (const removed of deltaProjects.remove) {
             if (typeof removed === "string") {
+              logicalProjects.delete(removed);
               clearProjectGeneration(removed);
             }
           }
@@ -475,6 +482,7 @@ export function createOrdinaryHostWsAdapter(
       return () => scheduleListeners.delete(listener);
     },
   };
+  let deferred: ReturnType<typeof deferredCommands> | undefined;
   let socket: Socket | undefined;
   let releaseParent: (() => void) | undefined;
   let closed = false;
@@ -682,9 +690,14 @@ export function createOrdinaryHostWsAdapter(
             reject(e);
           },
         });
-        void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
-          pending.get(id)?.reject(Error("Host communication failed. Try again."));
-        });
+        try {
+          if (closed || socket !== ws) throw preDispatchError("Host unavailable");
+          void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
+            pending.get(id)?.reject(Error("Host communication failed. Try again."));
+          });
+        } catch (error) {
+          pending.get(id)?.reject(method === "session.sendDeferred" || method === "command.cancel" ? notSent() : error instanceof Error ? error : Error("Host unavailable"));
+        }
       });
     }
     async function receive() {
@@ -698,6 +711,14 @@ export function createOrdinaryHostWsAdapter(
             continue;
           }
           const frame = JSON.parse(raw);
+          if (frame.method === "command.updated") {
+            // 推送不含订阅身份，按本连接的命令与目标核对。坏帧只丢弃本次提示，查询仍可继续。
+            if (frame.version === 1 && !frame.id) {
+              try { deferred?.update(frame.params); }
+              catch { options?.onNotice?.("Invalid command update"); }
+            }
+            continue;
+          }
           if (frame.version !== 1) break;
           if (frame.id) {
             const waiter = pending.get(frame.id);
@@ -838,6 +859,7 @@ export function createOrdinaryHostWsAdapter(
           browser?.disconnect();
           browser = undefined;
           current = undefined;
+          deferred = undefined;
           socket = undefined;
           selected = live = shell = authority = undefined;
           staged.clear();
@@ -845,6 +867,7 @@ export function createOrdinaryHostWsAdapter(
           watchedListeners.clear();
           watchGenerations.clear();
           watchedPolicyByThread.clear();
+          logicalProjects.clear();
           authoritativeShellGenerations.clear();
           latestSideGenerationByProject.clear();
           sideExecutableV2ByProject.clear();
@@ -859,7 +882,7 @@ export function createOrdinaryHostWsAdapter(
     try {
       const capabilities = [
         "gui-read-v1",
-        "gui-write-v1", "sideCreateWatchV1",
+        "gui-write-v1", "sideCreateWatchV1", "deferredSendV1",
         "persistedHistoryV1",
         "sessionOpenAutoV1",
         "activationErrorV1",
@@ -955,6 +978,9 @@ export function createOrdinaryHostWsAdapter(
         submit && manage && !blocked && local?.includes("nativeDesktopV2") === true &&
         (!invalid || localDesktop) && permitted("manage.command") && permitted("manage.read");
       const writable = !blocked && submit && permitted("session.send") && permitted("command.read");
+      deferred = writable && canDefer(hello)
+        ? deferredCommands(hello.connectionId, rpc, () => !closed && socket === ws)
+        : undefined;
       const canSurfaceBootstrap =
         !blocked && (!invalid || localDesktop) && manage &&
         hello.negotiatedCapabilities.includes("gui-write-v1") &&
@@ -2212,6 +2238,13 @@ export function createOrdinaryHostWsAdapter(
       const active = current && await current;
       if (!active || closed || socket !== active.ws || !active.permitted("project.models"))
         throw preDispatchError("Catalog unavailable");
+      // 首帧仅借用目录展示，不能凭模型列表给线程授予实时租约。
+      if (!serviceGeneration && deferred) {
+        const catalog = await active.rpc<RemoteProjectModelsResult>("project.models", {}, { context: { projectId } });
+        if (closed || active.ws !== socket || catalog.projectId !== projectId ||
+            catalog.gatewayGeneration !== active.generation || !Array.isArray(catalog.models)) throw Error("Catalog changed");
+        return catalog.serviceGeneration ? catalog : { ...catalog, features: undefined };
+      }
       resolveServiceGeneration(projectId, serviceGeneration);
       // 分页摘要只有能力位，完整目录才有强度列表、不可用原因和权限能力。
       const [full, summary] = await Promise.all([
@@ -2253,6 +2286,7 @@ export function createOrdinaryHostWsAdapter(
         (method, params) => scoped(false, method, params, identity),
         (method, params) => scoped(true, method, params, identity),
       ),
+    deferred: () => closed ? undefined : deferred?.commands,
     authority: () => authority,
     async subscribeShell(listener) {
       shellListener = listener;
@@ -2428,7 +2462,7 @@ export function createOrdinaryHostWsAdapter(
       }
       return {
         snapshot,
-        writable: writable && (live !== undefined || permitted("project.activate")),
+        writable: writable && (live !== undefined || permitted("project.activate") || !!deferred),
         access: access ?? { kind: "live" },
         identity,
       };
@@ -2495,23 +2529,37 @@ export function createOrdinaryHostWsAdapter(
     },
     async checkCommandReceipt(requestId, projectId, threadId) {
       const active = await ready();
+      // 查回执只要求当前选中同一线程，持久历史也必须能在激活前解除未决提交锁。
+      const bound = live ?? selected;
       if (
         !authority?.capabilities.canCheckReceipt ||
-        !live ||
-        live.projectId !== projectId ||
-        live.threadId !== threadId
+        !bound ||
+        bound.projectId !== projectId ||
+        bound.threadId !== threadId
       )
         return { outcome: "stillUnknown" };
-      return receipt(
-        await active.rpc<unknown>(
-          "command.read",
-          { commandId: requestId },
-          { context: { projectId } },
-        ),
-        requestId,
-        projectId,
-        threadId,
+      const lookup = (projectId: string) => active.rpc<unknown>(
+        "command.read", { commandId: requestId }, { context: { projectId } },
       );
+      const logical = deferred ? logicalProjects.get(projectId) ?? projectId : projectId;
+      let value = await lookup(logical);
+      // 原账本只有命令号。延迟命令归逻辑项目，普通实时写仍按执行项目查账。
+      if (logical !== projectId && isPlainRecord(value) && value.commandId === requestId &&
+          value.admissionState === "notFound" && !("preparationPhase" in value))
+        value = await lookup(projectId);
+      if (deferred && isPlainRecord(value) && "preparationPhase" in value) {
+        const r = parseReceipt(value);
+        if (!r || r.commandId !== requestId || r.threadId !== threadId || r.executionProjectId !== projectId)
+          return { outcome: "stillUnknown" };
+        if (r.preparationPhase === "accepted")
+          return "turnId" in r ? { outcome: "accepted", turnId: r.turnId } : { outcome: "accepted", queueItemId: r.queueItemId };
+        if (r.preparationPhase === "rejected" || r.preparationPhase === "cancelled") {
+          const code = r.preparationPhase === "rejected" ? r.error.code : "CANCELLED";
+          return { outcome: "rejected", code, message: code, noMutation: false };
+        }
+        return { outcome: "stillUnknown" };
+      }
+      return receipt(value, requestId, projectId, threadId);
     },
     onDisconnect(listener) {
       disconnectListeners.add(listener);
@@ -2794,6 +2842,8 @@ export function createOrdinaryHostWsAdapter(
       latestSideGenerationByProject.clear();
       sideExecutableV2ByProject.clear();
       listeners.clear();
+      if (deferred) for (const notify of disconnectListeners) notify();
+      deferred = undefined;
       disconnectListeners.clear();
       releaseParent?.();
       void socket?.close().catch(() => {});

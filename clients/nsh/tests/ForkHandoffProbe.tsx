@@ -7,6 +7,32 @@ import { createDeterministicTestAdapter } from "../transports/localHostTransport
 
 const adapter = createDeterministicTestAdapter();
 adapter.liveServiceGeneration = () => "svc-1";
+const subscribe = adapter.subscribeShell;
+adapter.subscribeShell = (listener) =>
+  subscribe((frame) => {
+    const projects = frame.snapshot?.projects as { summaries: { items: unknown[] } }[];
+    projects[0].summaries.items.push(
+      { id: "child", parentThreadId: "thread-stage0" },
+      { id: "side", conversation: { kind: "side" } },
+    );
+    listener(frame);
+  });
+const open = adapter.openThread;
+adapter.openThread = (...args) =>
+  ["child", "side", "thread-stage0-alt"].includes(args[1]) ? new Promise(() => {}) : open(...args);
+adapter.deferred = () => ({
+  connectionId: "conn-stage0",
+  watch: () => () => {},
+  async send() {
+    throw Error("unexpected send");
+  },
+  async cancel() {
+    throw Error("unexpected cancel");
+  },
+  async read() {
+    throw Error("unexpected read");
+  },
+});
 mount(() => (
   <Window id="main" title="Fork handoff">
     <AppShell
@@ -15,6 +41,21 @@ mount(() => (
       slots={{
         chat: (props) => (
           <View style={{ flex: 1 }}>
+            {["child", "side", "thread-stage0-alt"].map((threadId) => (
+              <Button
+                testID={"open-" + threadId}
+                onPress={() =>
+                  props.onOpenForkThread?.({
+                    projectId: props.projectId,
+                    sourceThreadId: props.threadId,
+                    threadId,
+                    requestId: "fork-" + threadId,
+                  })
+                }
+              >
+                {threadId}
+              </Button>
+            ))}
             <Button
               testID="handoff"
               onPress={() =>
@@ -28,7 +69,10 @@ mount(() => (
             >
               Fork
             </Button>
-            <ChatFeature {...props} />
+            <ChatFeature
+              {...props}
+              demo={props.threadId === "thread-stage0" || props.threadId === "new-child"}
+            />
           </View>
         ),
       }}

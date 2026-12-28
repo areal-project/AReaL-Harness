@@ -191,6 +191,10 @@ export class ExistingThreadWorkflow {
     return this.opened && !this.disposed ? this.opened.identity : undefined;
   }
 
+  persisted() {
+    return this.opened?.access.kind === "persisted";
+  }
+
   gatewayGeneration(): string {
     return this.opened?.identity.gatewayGeneration ?? "";
   }

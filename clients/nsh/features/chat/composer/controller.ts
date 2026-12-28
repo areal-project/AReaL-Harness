@@ -129,6 +129,9 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
   return r;
 }
 export class Submissions {
+  static busy(key: string) {
+    return locks.has(key) || sideLocks.has(key) || compactLocks.has(key);
+  }
   constructor(
     private host: ShellHostAdapter,
     private project: Project,
