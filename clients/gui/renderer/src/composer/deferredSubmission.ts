@@ -14,7 +14,7 @@ export type FrozenSend = NonNullable<ComposerProps["deferred"]> & {
     "expectedConfigRevision" | "options" | "parameters" | "model"
   >;
   draftRevision: number;
-  accepted: () => void;
+  clearSelection: () => void;
 };
 export type Preparation = {
   unknown: boolean;
@@ -88,7 +88,7 @@ export function sendDeferred(
         switch (result.preparationPhase) {
           case "accepted":
             finish();
-            frozen.accepted();
+            frozen.clearSelection();
             resolve(
               "turnId" in result
                 ? { turnId: result.turnId }

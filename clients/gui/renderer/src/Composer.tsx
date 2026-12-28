@@ -139,7 +139,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     return {
       ...owner,
       delta: session.cold.delta,
-      accepted: session.cold.reset,
+      clearSelection: session.cold.reset,
       draftRevision: Number.isSafeInteger(version) && version >= 0 ? version : 0,
     };
   }
@@ -618,7 +618,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           errorCode(error) ?? "",
         )
       )
-        deferred.accepted();
+        deferred.clearSelection();
       // 准备附件可能抛出它自己的 UNKNOWN；只有已派发的操作才有可核对的消息、配置或目标回执。
       const resolvedRequestId = preDispatchPendingId
         ? (error.requestId ?? preDispatchPendingId)

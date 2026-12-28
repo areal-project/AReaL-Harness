@@ -70,6 +70,7 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       warming?: boolean;
       submitOnly?: boolean;
       catalogOnly?: boolean;
+      implicit?: boolean;
       stageSend?: ComposerProps["stageSend"];
       outcomes?: Data;
       id?: string;
@@ -87,7 +88,8 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
       modelId: options.modelId ?? "areal_3d_self_improve_v2_preview",
     };
     const config = {
-      model,
+      model: options.implicit ? null : model,
+      ...(options.implicit ? { modelName: "implicit" } : {}),
       revision: options.revision ?? 1,
       parameters: { reasoningEffort: "high" },
       options: { permissionPreset: "autoReview" },
@@ -107,6 +109,15 @@ function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Acti
         options.configured || options.catalogOnly
           ? [
               { ...model, available: true, reasoningEffortOptions: ["low", "high"] },
+              ...(options.implicit
+                ? [
+                    {
+                      modelId: "implicit",
+                      available: true,
+                      reasoningEffortOptions: ["low", "high"],
+                    },
+                  ]
+                : []),
               ...(options.deferred
                 ? [
                     {
@@ -496,6 +507,59 @@ test("cold deferred fallback uses ordinary send when negotiation is absent", asy
   );
 });
 
+test("cold deferred returning to the implicit model omits the overridden choice", async () => {
+  const { render, host, draftKey, send } = mount();
+  const api = coldHost();
+  composerDraftStorage.setItem(draftKey, "reset");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    implicit: true,
+    deferred: api.deferred,
+  });
+  const model = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!;
+  await userEvent.click(model());
+  await userEvent.click(page.getByRole("tab", { name: "test" }));
+  await userEvent.click(page.getByText("other", { exact: true }));
+  expect(model().textContent).toContain("other");
+  await userEvent.click(model());
+  await userEvent.click(page.getByRole("tab", { name: "服务默认" }));
+  await userEvent.click(page.getByText("implicit", { exact: true }));
+  expect(model().textContent).toContain("implicit");
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  expect(api.send.mock.calls[0][2]).toEqual({
+    ...api.target,
+    text: "reset",
+    draftRevision: 0,
+    expectedConfigRevision: 1,
+  });
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
+});
+
+test("cold deferred upload failure identifies the original file before any send", async () => {
+  const { render, host, draftKey, send, action, input } = mount();
+  const api = coldHost();
+  const file = new File(["note"], "note.txt", { type: "text/plain" });
+  attachmentDrafts.set(draftKey, [file]);
+  composerDraftStorage.setItem(draftKey, "original");
+  action.mockRejectedValueOnce(
+    Object.assign(new Error("note.txt: unavailable"), { code: "ATTACHMENT_UNSUPPORTED" }),
+  );
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(host.textContent).toContain("note.txt: "));
+  expect(input().textContent).toContain("original");
+  expect(attachmentDrafts.get(draftKey)).toEqual([file]);
+  expect(api.send).not.toHaveBeenCalled();
+});
+
 test("cold deferred reload reads persisted identity and settles only a matching accepted turn", async () => {
   const requestId = crypto.randomUUID();
   const api = coldHost();
@@ -544,9 +608,13 @@ test("cold deferred reload reads persisted identity and settles only a matching 
   expect(api.send).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  "cold deferred notFound uncertainty %s never resubmits",
-  async (submissionUnknown) => {
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+])(
+  "cold deferred notFound uncertainty %s on original connection %s never resubmits",
+  async (submissionUnknown, originalConnection) => {
     const { render, draftKey, send, input, host } = mount();
     const api = coldHost();
     api.send.mockRejectedValueOnce(
@@ -555,6 +623,7 @@ test.each([false, true])(
     let reads = 0;
     const commands: NonNullable<ComposerProps["deferred"]>["commands"] = {
       ...api.deferred.commands,
+      originalConnection: () => originalConnection,
       read: async (project, commandId) => {
         reads++;
         if (reads === 1) return { commandId, admissionState: "notFound", submissionUnknown };
@@ -568,7 +637,7 @@ test.each([false, true])(
       deferred: { ...api.deferred, commands },
     });
     await userEvent.click(send());
-    if (submissionUnknown) {
+    if (submissionUnknown || originalConnection) {
       await vi.waitFor(() => expect(reads).toBe(1));
       await vi.waitFor(() => expect(host.textContent).toContain("检查操作状态"));
       expect(localStorage.getItem(draftKey + ":pending")).toBe(api.send.mock.calls[0][1]);
