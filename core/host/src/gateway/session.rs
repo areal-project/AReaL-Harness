@@ -31,6 +31,8 @@ mod artifacts;
 pub(super) mod controls;
 #[path = "create.rs"]
 mod create;
+#[path = "deferred.rs"]
+mod deferred;
 #[cfg(test)]
 #[path = "interaction_tests.rs"]
 mod interaction_tests;
@@ -1606,7 +1608,7 @@ impl Session {
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
         ensure!(
-            !DEFERRED_METHODS.contains(&method),
+            self.deferred_send || !DEFERRED_METHODS.contains(&method),
             "CAPABILITY_UNAVAILABLE"
         );
         // 来源解析仅供本机父连接使用，配对浏览器即使有管理权限也不能跳转。
@@ -1924,6 +1926,9 @@ impl Session {
             text(&request["context"], "projectId")?.to_owned()
         };
         self.authorize(Some(&project), "observe")?;
+        if DEFERRED_METHODS.contains(&method) {
+            return Box::pin(self.deferred_request(&project, request)).await;
+        }
         if method == "project.activate" {
             return Box::pin(self.activate_project(&project, request)).await;
         }
@@ -2135,7 +2140,12 @@ impl Session {
     async fn command_read(&self, project: &str, params: &Value) -> Result<Value> {
         ensure!(exact(params, &["commandId"]), "INVALID_PARAMS");
         let command = text(params, "commandId")?;
-        uuid::Uuid::parse_str(command).map_err(|_| fail("INVALID_PARAMS"))?;
+        let id = uuid::Uuid::parse_str(command).map_err(|_| fail("INVALID_PARAMS"))?;
+        if self.deferred_send
+            && let Some(receipt) = Box::pin(self.read_deferred(project, id)).await?
+        {
+            return Ok(receipt);
+        }
         let record = self.command_record(project, command).await?;
         self.authorize(
             Some(project),

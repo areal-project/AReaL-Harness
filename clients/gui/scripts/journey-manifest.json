@@ -420,6 +420,8 @@
         "core/host/src/service_run.rs",
         "core/host/src/lifecycle_v2/**",
         "core/host/src/activation_recovery.rs",
+        "core/host/src/gateway/deferred.rs",
+        "core/host/src/gateway/deferred_dispatch.rs",
         "core/host/src/gateway/deferred_tests.rs",
         "core/host/src/recovery_index.rs",
         "core/host/src/retirement.rs",
