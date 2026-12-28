@@ -80,17 +80,31 @@ impl Host {
             return;
         }
         for key in self.journal.deferred_heads(project) {
-            let host = self.clone();
-            tokio::task::spawn_local(async move {
-                if let Ok(row) = host.journal.deferred(&key, Action::Read).await {
-                    match row.phase {
-                        Phase::Stored => host.prepare_deferred(row).await,
-                        Phase::Unknown => host.reconcile_deferred(&row).await,
-                        _ => {}
-                    }
-                }
-            });
+            self.start_deferred_head(key);
         }
+    }
+    // 同项目其他线程可能正在等待换代。一个队首的进展不能唤醒所有退避中的请求。
+    pub(super) fn advance_deferred(self: &Rc<Self>, key: &Key) {
+        if let Some(head) = self
+            .journal
+            .deferred_heads(Some(&key.execution_project_id))
+            .into_iter()
+            .find(|head| head.thread_id == key.thread_id)
+        {
+            self.start_deferred_head(head);
+        }
+    }
+    fn start_deferred_head(self: &Rc<Self>, key: Key) {
+        let host = self.clone();
+        tokio::task::spawn_local(async move {
+            if let Ok(row) = host.journal.deferred(&key, Action::Read).await {
+                match row.phase {
+                    Phase::Stored => host.prepare_deferred(row).await,
+                    Phase::Unknown => host.reconcile_deferred(&row).await,
+                    _ => {}
+                }
+            }
+        });
     }
     fn revalidate_deferred(&self, row: &Row) -> Result<Authority> {
         ensure!(gateway_owner::now_ms() < row.expires_at_ms, "EXPIRED");
@@ -139,7 +153,6 @@ impl Host {
     }
     async fn prepare_deferred(self: &Rc<Self>, stored: Row) {
         let key = &stored.key;
-        let id = &key.execution_project_id;
         let row = if gateway_owner::now_ms() >= stored.expires_at_ms {
             stored.clone()
         } else {
@@ -187,19 +200,28 @@ impl Host {
                 }
                 self.changed();
                 if retry {
-                    let mut changes = self.changes.subscribe();
-                    tokio::select! {_=changes.changed()=>{},_=tokio::time::sleep(Duration::from_secs(2))=>{}}
+                    tokio::select! {
+                        _ = self.schedules.connections.changed.notified() => {},
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                    }
                 }
             }
         }
         if self.stop.borrow().is_none() && !self.stop_admission.exiting.get() {
-            self.resume_deferred(Some(id));
+            self.advance_deferred(key);
         }
     }
     async fn dispatch_deferred(self: &Rc<Self>, row: &Row) -> Result<()> {
         let key = &row.key;
         let id = &key.execution_project_id;
         self.revalidate_deferred(row)?;
+        ensure!(
+            self.slots
+                .borrow()
+                .get(id)
+                .is_some_and(|s| s.state != "stopping" || s.live_idle_stop.is_some()),
+            "RECONNECTING"
+        );
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         let generation = match self
             .activate_project_normal(id, deadline)
@@ -417,7 +439,7 @@ impl Host {
                 .await
                 .is_ok()
         {
-            self.resume_deferred(Some(id));
+            self.advance_deferred(key);
         }
     }
     pub(super) fn forward_deferred_cancel(self: &Rc<Self>, row: &Row) {

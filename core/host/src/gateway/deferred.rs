@@ -196,7 +196,7 @@ impl Session {
                 if forward {
                     host.forward_deferred_cancel(&row);
                 } else if matches!(row.phase,Phase::Cancelled) {
-                    host.resume_deferred(Some(&row.key.execution_project_id));
+                    host.advance_deferred(&row.key);
                 }
                 let outcome = match row.phase {
                     Phase::Cancelled => "cancelled",
@@ -241,7 +241,9 @@ impl Session {
                 .journal
                 .deferred(&key, Action::Submit(Box::new(input)))
                 .await?;
-            host.resume_deferred(Some(&key.execution_project_id));
+            if matches!(row.phase, Phase::Stored) {
+                host.advance_deferred(&key);
+            }
             Ok::<_, anyhow::Error>(row)
         })
         .await??;
