@@ -1,3 +1,4 @@
+import type { AppUpdates } from "../../../app-shell/updater";
 import { statusText, tr } from "../../../shared/i18n";
 import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import {
@@ -66,6 +67,7 @@ export type SharedSettingsPageContext = {
   onTrySkillInDraft?: (binding: SkillDraftBinding) => void;
   storage?: SettingsStorage;
   native?: SettingsContext["native"];
+  appUpdates?: AppUpdates;
   networkPolicy?: () => Record<string, unknown> | undefined;
   power?: () => Record<string, unknown> | undefined;
   onNavigate?: (page: SettingsPageId) => void;
@@ -112,6 +114,47 @@ const FILE_OPEN_TARGETS = [
   { value: "vscode", en: "VS Code", zh: "VS Code" },
   { value: "cursor", en: "Cursor", zh: "Cursor" },
 ] as const;
+
+function AppUpdateRow(props: { updates: AppUpdates; beta: boolean; locked: boolean }) {
+  const updates = props.updates;
+  const phase = () => {
+    const current = updates.state();
+    if (!updates.enabled(props.beta)) return "unavailable";
+    if (current.beta !== undefined && props.beta !== current.beta) return "idle";
+    return current.phase;
+  };
+  const description = () => {
+    const version = updates.state().version;
+    switch (phase()) {
+      case "unavailable": return tr("This build has no signed update feed for this channel.");
+      case "checking": return tr("Checking…");
+      case "current": return tr("The app is up to date.");
+      case "available": return tr("Version {0} is available.", version);
+      case "manual": return tr("Version {0} requires manual installation.", version);
+      case "checkFailed": return tr("Could not check for updates. Try again.");
+      case "downloading": return tr("Downloading version {0}…", version);
+      case "blocked": return tr("Installation blocked. Check the app signature and close other processes using the app.");
+      case "restarting": return tr("Restarting the app…");
+      case "installFailed": return tr("Could not download or install the update. Check again.");
+      case "idle": return props.beta ? tr("Beta channel") : tr("Stable channel");
+    }
+  };
+  return (
+    <SettingsRow testID="settings.general.appUpdate" divider title={tr("App updates")}
+      description={description()}
+      control={
+        <Button size="xs" variant="outline"
+          testID={phase() === "available" ? "settings.general.appUpdate.install" : "settings.general.appUpdate.check"}
+          disabled={props.locked || updates.busy() || !updates.enabled(props.beta)}
+          onPress={() => {
+            if (phase() === "available") void updates.install(props.beta);
+            else void updates.check(props.beta);
+          }}>
+          {phase() === "available" ? tr("Install and restart") : tr("Check for updates")}
+        </Button>
+      } />
+  );
+}
 
 export function GeneralPage(props: {
   ctx: SharedSettingsPageContext;
@@ -1038,12 +1081,15 @@ export function GeneralPage(props: {
               testID="settings.general.betaUpdates.switch"
               size="sm"
               checked={setting("betaUpdates") === true}
-              disabled={generalDisabled()}
+              disabled={generalDisabled() || !!props.ctx.appUpdates?.busy()}
               accessibilityLabel={props.ctx.copy().general.betaUpdatesTitle}
               onChange={(e) => void saveGeneralKey("betaUpdates", e.checked)}
             />
           }
         />
+        {props.ctx.appUpdates ? (
+          <AppUpdateRow updates={props.ctx.appUpdates} beta={setting("betaUpdates") === true} locked={opLocked()} />
+        ) : null}
         <SettingsRow
           testID="settings.general.hostUpdates"
           divider

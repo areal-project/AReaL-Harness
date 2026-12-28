@@ -1,4 +1,4 @@
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import { createNativeSettings, type DesktopSettingsBridge } from "../app-shell/nativeSettings";
 import { createGeneralController, createSnapShotsController, type SettingsContext } from "../features/settings/controls";
 
@@ -80,4 +80,19 @@ test("shortcut validates collisions and refuses global binding without a capture
   expect(() => shots.registerShortcut({ key: "q", metaKey: true, shiftKey: false, ctrlKey: false, altKey: false, modKey: false })).toThrow();
   expect(await shots.registerShortcut({ kind: "both-shift-keys" })).toBe(false);
   expect(shots.snapshot().errors.registerShortcut).toBe("CAPTURE_UNAVAILABLE");
+});
+
+test("AppShell mounts native actions and disables real updates for headless runs", async () => {
+  const app = await open("./visual/ProdNativeTasksApp.tsx", { platform: "macos", width: 1280, height: 900 });
+  await app.waitFor("id:surface.settings");
+  await app.press("id:surface.settings");
+  await app.press("id:settings.nav.general");
+  await app.waitFor("id:settings.general.loginItem.switch");
+  await app.waitFor("id:settings.general.notificationStatus.check");
+  await app.waitFor("id:settings.general.retryNetwork");
+  await app.waitFor("id:settings.general.appUpdate.check");
+  expect(app.accessibility("id:settings.general.appUpdate.check")?.disabled).toBe(true);
+  await app.press("id:settings.nav.snapshots");
+  await app.waitFor("id:settings.snapshots.registerShortcut.button");
+  await app.waitFor("id:settings.snapshots.previewSound.button");
 });

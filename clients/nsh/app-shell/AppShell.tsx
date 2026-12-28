@@ -1,3 +1,4 @@
+import { createStandaloneUpdater } from "./updater";
 import { createNativeSettings } from "./nativeSettings";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
@@ -430,6 +431,8 @@ export function createThreadPersistenceStore(
  */
 export function AppShell(props: AppShellProps) {
   const shellBridge = new SessionBridge();
+  const appUpdates = createStandaloneUpdater().settings();
+  cleanup(appUpdates.dispose);
   let threadStore: ReturnType<typeof createThreadPersistenceStore> = props.store!;
   let sideStore: SideChatStore | undefined = props.sideStore;
   const Chat: (
@@ -3546,6 +3549,7 @@ export function AppShell(props: AppShellProps) {
             <NativeSettingsWindow
               host={host}
               native={settingsNative}
+              appUpdates={appUpdates}
               onRestartHostWhenIdle={canRestart ? () => void restartHostWhenIdle() : undefined}
               snapshot={buildNativeSettingsSnapshot()}
               appearance={settingsAppearance()}
