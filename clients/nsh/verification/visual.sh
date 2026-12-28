@@ -16,6 +16,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
     def do_GET(self):
+        if self.path == "/tasks":
+            self.send_response(302)
+            self.send_header("Location", "/tasks")
+            self.end_headers()
+            return
         if self.path == "/__visual_ping":
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")

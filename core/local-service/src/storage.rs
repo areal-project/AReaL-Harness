@@ -839,11 +839,12 @@ pub fn file_digest(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut bytes = [0u8; 65536];
     loop {
-        let n = file.read(&mut bytes)?;
-        if n == 0 {
-            break;
+        match file.read(&mut bytes) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&bytes[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
         }
-        hash.update(&bytes[..n]);
     }
     Ok(format!("{:x}", hash.finalize()))
 }

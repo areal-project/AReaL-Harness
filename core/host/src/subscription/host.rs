@@ -418,23 +418,54 @@ impl Host {
                 if let Some(receipt) = self.subscription_original(&input.request_id, &digest)? {
                     return Ok(receipt);
                 }
-                let source = self.native_subscription(&input.source_id)?;
-                ensure!(
-                    source.account_epoch() == input.expected_account_epoch,
-                    error("accountChanged", "subscription account changed")
-                );
+                wire::request_id(&input.source_id)?;
+                let source = match self.native_subscription(&input.source_id) {
+                    Ok(source) => {
+                        ensure!(
+                            source.account_epoch() == input.expected_account_epoch,
+                            error("accountChanged", "subscription account changed")
+                        );
+                        Some(source)
+                    }
+                    Err(_)
+                        if input.expected_account_epoch == 0
+                            && input.action["kind"] == "begin"
+                            && input.action["target"].is_null() =>
+                    {
+                        None
+                    }
+                    Err(failure) => return Err(failure),
+                };
+                let first_login = source.is_none();
                 let receipt = self.subscription_accept_operation(
                     &input.request_id,
                     &digest,
                     method,
                     json!({"sourceId":input.source_id,"generation":self.identity.generation,"expectedAccountEpoch":input.expected_account_epoch,"action":input.action["kind"]}),
                 )?;
+                // 先持久准入，初始化与授权不随调用连接断开而取消。首登界面收到回执后立即读登录链接。
                 let host = connection.host.clone();
+                let (started, ready) = tokio::sync::oneshot::channel();
+                let request = input.request_id.clone();
                 tokio::task::spawn_local(async move {
+                    let source = match source {
+                        Some(source) => source,
+                        None => match host.load_subscription(&input.source_id, true).await {
+                            Ok(source) => source,
+                            Err(failure) => {
+                                let _ = host.subscription_save_operation(&input.request_id, &digest,
+                                    json!({"requestId":input.request_id,"method":"subscription.command","state":"blocked","error":{"code":"subscriptionUnavailable","message":failure.to_string()}}));
+                                return;
+                            }
+                        },
+                    };
                     let result = if input.action["kind"] == "begin" {
                         let command = source.command_gate.lock().await;
                         let authorization = source.begin_login(&input.action["target"]).await;
                         drop(command);
+                        if authorization.is_ok() {
+                            let _ = started.send(());
+                        }
                         match authorization {
                             Ok(authorization) => match authorization.completion.await {
                                 Ok(record) => {
@@ -498,6 +529,9 @@ impl Host {
                     };
                     let _ = host.subscription_save_operation(&input.request_id, &digest, receipt);
                 });
+                if first_login && ready.await.is_err() {
+                    return Ok(self.subscription_operation(&request)?.unwrap_or(receipt));
+                }
                 Ok(receipt)
             }
             _ => Err(error("methodNotFound", "unknown subscription method")),
@@ -1486,21 +1520,33 @@ impl Host {
     }
 
     async fn ensure_native_subscription(&self, source_id: &str) -> Result<Rc<SourceSubscription>> {
+        self.load_subscription(source_id, false).await
+    }
+
+    async fn load_subscription(
+        &self,
+        source_id: &str,
+        fresh_only: bool,
+    ) -> Result<Rc<SourceSubscription>> {
         let settings = super::library_store::read_source(self, source_id)?;
         let env: BTreeMap<String, String> = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
             .collect();
         let net_input = crate::network::desktop(&settings["settings"], &env).await?;
-        if let Some(existing) = self.subscriptions.sources.borrow().get(source_id).cloned() {
+        if !fresh_only
+            && let Some(existing) = self.subscriptions.sources.borrow().get(source_id).cloned()
+        {
             existing.network_input(net_input)?;
             return Ok(existing);
         }
         let _handoff = self.subscriptions.handoff_gate.lock().await;
         if let Some(existing) = self.subscriptions.sources.borrow().get(source_id).cloned() {
+            ensure!(!fresh_only, "accountChanged");
             existing.network_input(net_input)?;
             return Ok(existing);
         }
         if self.registry.vault.subscription_owner(source_id)?.is_some() {
+            ensure!(!fresh_only, "accountChanged");
             let network = Network::new(net_input)?;
             let source =
                 SourceSubscription::load_async(self.registry.clone(), source_id.into(), network)
@@ -1540,6 +1586,10 @@ impl Host {
                 &self.registry,
             )
             .await?;
+        ensure!(
+            !fresh_only || (account_revision == 0 && transport_revision == 0),
+            "subscriptionOwnerRequired"
+        );
         let network = Network::new(net_input.clone())?;
         if transport.is_null() {
             transport = json!({
@@ -1903,6 +1953,59 @@ mod chatgpt_tests {
                 }
             })
             .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn first_subscription_begin_returns_only_after_login_is_readable() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (host, id) = host_with_registered_source(&root.path().canonicalize().unwrap());
+                let connection = ConnectionGuard {
+                    host: host.clone(),
+                    id: "sign-in".into(),
+                };
+                let begin = json!({"requestId":uuid::Uuid::new_v4().to_string(),"sourceId":id,
+                    "expectedGeneration":host.identity.generation,"expectedAccountEpoch":0,
+                    "action":{"kind":"begin"}});
+                let dispatch = || {
+                    host.subscription_dispatch("subscription.command", begin.clone(), &connection)
+                };
+                assert_eq!(dispatch().await.unwrap()["state"], "acceptedPending");
+                let status = host.subscription_snapshot(&id).await.unwrap();
+                assert_eq!(status["owner"], "nativeV1");
+                assert!(
+                    status["login"]["authUrl"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("https://")
+                );
+                assert_eq!(dispatch().await.unwrap()["state"], "acceptedPending");
+                let again = host.subscription_snapshot(&id).await.unwrap();
+                assert_eq!(again["login"]["loginId"], status["login"]["loginId"]);
+                host.close_subscriptions().await;
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn first_subscription_begin_cannot_claim_an_imported_transport() {
+        let root = tempfile::tempdir().unwrap();
+        let (host, id) = host_with_registered_source(&root.path().canonicalize().unwrap());
+        let vault = &host.registry.vault;
+        let request = uuid::Uuid::new_v4().to_string();
+        let value = json!({"token":"fixture","port":0});
+        let saved = vault
+            .replace_subscription_transport_async(&id, &request, 0, value, &host.registry)
+            .await
+            .unwrap();
+        assert_eq!(saved["state"], "completed");
+        assert!(host.load_subscription(&id, true).await.is_err());
+        assert!(vault.subscription_owner(&id).unwrap().is_none());
+        assert_eq!(
+            host.subscription_snapshot(&id).await.unwrap()["transportRevision"],
+            1
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

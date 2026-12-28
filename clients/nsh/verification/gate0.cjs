@@ -160,18 +160,24 @@ async function main(mode = "desktop") {
         "-qm",
         "fixture",
     );
+    let targetVersion;
     if (update) {
+        const { stdout } = await promisify(execFile)(bin, ["--version"], { cwd: workspace, env });
+        const match = /^areal ((\d+\.\d+)\.(\d+)(?:-beta\.[1-9]\d*)?)$/.exec(stdout.trim());
+        assert(match, "Unexpected areal version");
+        const [, currentVersion, majorMinor, patch] = match;
+        targetVersion = `${majorMinor}.${BigInt(patch) + 1n}`;
         const arch = process.arch === "x64" ? "x86_64" : process.arch;
         const suffix = (process.platform === "darwin" ? "macos" : process.platform) + "-" + arch;
-        const current = join(root, `lib/areal/0.1.38-${suffix}/bin`),
-            future = join(root, `lib/areal/0.1.39-${suffix}`);
+        const current = join(root, `lib/areal/${currentVersion}-${suffix}/bin`),
+            future = join(root, `lib/areal/${targetVersion}-${suffix}`);
         await fs.mkdir(current, { recursive: true });
         await fs.mkdir(join(root, "bin"));
         env.AREAL_CORE_BIN = join(current, "areal");
         await fs.copyFile(bin, env.AREAL_CORE_BIN, require("node:fs").constants.COPYFILE_FICLONE);
         const files = {};
         for (const [f, content] of Object.entries({
-            "bin/areal": "#!/bin/sh\necho 'areal 0.1.39'\n",
+            "bin/areal": `#!/bin/sh\necho 'areal ${targetVersion}'\n`,
             "libexec/areal/areal-runtime": "fixture",
             "libexec/areal/areal-runtime-fs": "fixture",
             LICENSE: "fixture",
@@ -184,7 +190,7 @@ async function main(mode = "desktop") {
             join(future, "manifest.json"),
             JSON.stringify({
                 manifestVersion: 1,
-                productVersion: "areal 0.1.39",
+                productVersion: `areal ${targetVersion}`,
                 platform: `${process.platform}/${arch}`,
                 files,
             }),
@@ -382,8 +388,7 @@ async function main(mode = "desktop") {
             app.settingsRequest(target, { method, params });
         if (update) {
             await localRequest("host.updateStatus");
-            const requestId = uid(),
-                targetVersion = "0.1.39";
+            const requestId = uid();
             const receipt = await localRequest("host.update", {
                 action: "prepare",
                 requestId,
@@ -391,12 +396,15 @@ async function main(mode = "desktop") {
                 expectedGeneration,
             });
             assert.equal(receipt.state, "prepared");
-            assert.equal((await localRequest("host.updateStatus")).prepareRequestId, requestId);
+            assert.equal(receipt.targetVersion, targetVersion);
+            const status = await localRequest("host.updateStatus");
+            assert.equal(status.prepareRequestId, requestId);
+            assert.equal(status.targetVersion, targetVersion);
             assert.equal(
                 (await localRequest("host.operation", { requestId })).operation.requestId,
                 requestId,
             );
-            console.log("PASS Updates");
+            console.log("PASS Updates", targetVersion);
             return;
         }
         const { sourceId } = await call("host.shellSettings.read");

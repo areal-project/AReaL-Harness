@@ -708,3 +708,25 @@ test("discovery bulk actions affect only filtered matches", async () => {
   await app.waitFor(modelId("modelRow.gpt-5.4-nano"));
   expect(app.count(modelId("modelRow.gpt-5.4-pro"))).toBe(0);
 });
+
+test("empty subscription starts ChatGPT sign-in without a migration ID", async () => {
+  const app = await open("./FreshSubscription.tsx", { platform: "macos", width: 1080, height: 820 });
+  await app.press("id:settings.models.chatgptEntry");
+  await app.waitFor("id:settings.models.chatgpt.statusRow");
+  expect(app.count("id:settings.models.chatgpt.handoffRow")).toBe(0);
+  await app.press("id:settings.models.chatgpt.beginLogin");
+  await app.waitFor("id:settings.models.chatgpt.openAuthUrl");
+});
+
+test("imported subscription requires handoff and shows both fields at Settings width", async () => {
+  const app = await open("./ImportedSubscription.tsx", { platform: "macos", width: 1080, height: 820 });
+  await app.press("id:settings.models.chatgptEntry");
+  await app.waitFor("id:settings.models.chatgpt.handoffRow");
+  expect(app.count("id:settings.models.chatgpt.beginLogin")).toBe(0);
+  for (const id of ["migrationId", "proxyUrl"]) {
+    expect(app.layout("id:settings.models.chatgpt." + id)!.width).toBeGreaterThan(210);
+  }
+  await app.type("id:settings.models.chatgpt.migrationId", "confirmed-import");
+  await app.press("id:settings.models.chatgpt.handoff");
+  await app.waitFor("id:settings.models.chatgpt.beginLogin");
+});

@@ -679,8 +679,15 @@ async fn execute_session(
         options["automaticSessionName"] = json!(enabled);
     }
     let mut configure = json!({"threadId":session,"expectedRevision":config["revision"].as_u64().unwrap_or(1),"options":options});
-    if local.profile.is_some() {
-        configure["agentProfile"] = local.profile.clone().unwrap();
+    // 恢复只沿用已授权的连接进程能力，不能用新生成的 CLI Profile 覆盖旧拒绝。
+    if let Some(profile) = &local.profile
+        && !(resumed
+            && args.allow_write
+            && args.permission_mode != "plan"
+            && (config["profile"]["allowConnectionProcesses"] != true
+                || configure["options"]["readOnly"] == true))
+    {
+        configure["agentProfile"] = profile.clone();
     }
     if let Some(effort) = &args.effort {
         configure["parameters"] = json!({"reasoningEffort":effort});

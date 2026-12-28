@@ -432,7 +432,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           return;
         }
         if (next.phase === "ready") {
-          if (vp.view.state && !vp.hasActiveSubscription) await vp.show();
+          if (vp.hasSubscriptionTarget && !vp.hasActiveSubscription) await vp.show();
         } else if (next.operationId && resolvedCard.kind !== "olderHostReadOnly") {
           refreshTimer = setTimeout(() => {
             if (alive && bindingGeneration === myGen && boundBrowser === vp) {
@@ -511,7 +511,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       };
       if (vp.runtimeAvailable) {
         manage("status", {}, { force: true });
-      } else if (vp.view.state) {
+      } else if (vp.hasSubscriptionTarget) {
         void run(() => vp.show(), { force: true });
       }
     });
