@@ -76,7 +76,10 @@ async fn deferred_conflict_and_payload_bounds() -> Result<()> {
         "COMMAND_CONFLICT"
     );
     k.principal = "other".into();
-    assert!(journal.deferred(&k, Read).await.is_err());
+    assert_eq!(
+        journal.deferred(&k, Read).await.err().unwrap().to_string(),
+        "NOT_FOUND"
+    );
     assert!(
         journal
             .deferred(&k, submit(&"x".repeat(65537)))

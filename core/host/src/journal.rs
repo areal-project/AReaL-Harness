@@ -1164,7 +1164,8 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
             original["remote"]["semanticDigest"] == remote["semanticDigest"],
             "COMMAND_CONFLICT"
         );
-        anyhow::bail!("SUBMISSION_UNKNOWN");
+        // 相同命令已经获准，调用方只需查询原回执。
+        anyhow::bail!("SUBMISSION_PENDING");
     }
     if block_target {
         let params = &entry["params"];

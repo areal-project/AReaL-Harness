@@ -423,7 +423,7 @@ impl Store {
             row.clone()
         } else {
             let Action::Submit(input) = action else {
-                anyhow::bail!("COMMAND_NOT_FOUND")
+                anyhow::bail!("NOT_FOUND")
             };
             let semantic_digest = input.digest(key)?;
             let rows = &mut record.deferred_send_v1;
