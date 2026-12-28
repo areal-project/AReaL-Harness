@@ -14,8 +14,8 @@ mod push;
 mod session;
 pub(crate) use session::models::projectless_models;
 pub(crate) use session::{
-    CATALOG_METHODS, UploadAdmissions, error_code, parse_first_message,
-    rich_message_input_with_command, write_limits,
+    CATALOG_METHODS, DEFERRED_METHODS, DEFERRED_SEND_ENABLED, UploadAdmissions, error_code,
+    parse_first_message, rich_message_input_with_command, write_limits,
 };
 
 /// 执行方明确报出的失败：结果已知，不记成“结果未知”，也不需要事后核对。

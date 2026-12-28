@@ -113,6 +113,7 @@ class HostProtocolSchemaTests(unittest.TestCase):
             strings("loopback.rs", "WRITE_METHODS")
             | strings("loopback.rs", "BROWSER_WRITES")
             | strings("gateway/session.rs", "CATALOG_METHODS")
+            | strings("gateway/session.rs", "DEFERRED_METHODS")
             | {
                 m
                 for m in methods

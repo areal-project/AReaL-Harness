@@ -398,6 +398,18 @@ Direct 现为纯传输监听器，仅提供 `/remote/socket`（保留原 Host、
 
 本机协商 `gui-write-v1` 且绑定 GUI 来源后，`session.create` 接受原桌面 `requestId/parameters/options/profile/model/worktree/browserEnabled`。Host 先在独立工作台命令 scope 保存完整原请求，再调用原 worktree 创建流程；Host 在项目原生 journal 保存 typed Core 请求，同一 requestId 不变；不先创建再配置。`command.read` 只读原创建记录，未完成保持 UNKNOWN；完成回执的 `result.executionProjectId` 是 Host 登记的执行项目 ID。该入口的 `project.models` 读取共享连接后台核验的 Core 模型与配置档、已保存的默认配置，附带 `profiles/defaultProfile/lastAcceptedModel`、模型参数、能力和 `features`（按 Core 公开声明的方法与功能投影出界面入口，如侧边聊天、预测、进程；不据此授权），不公开 provider 端点或凭据；未协商客户端保留精简目录与空创建参数。`session.control` 的 `steer` 同样保留附件、引用与 MCP 内容。
 
+**待发送协议（未启用）**　Host 暂不协商 `deferredSendV1`。Remote 和可写本机 WebSocket 对 `session.sendDeferred` 和 `command.cancel` 返回 `CAPABILITY_UNAVAILABLE`，在准入前拒绝，不写入命令记录、不派发、不推送。拒绝响应原样返回有效的 `commandId` 和 `submissionUnknown: false`。旧端继续使用 `session.send`。
+
+协商启用后，客户端在点击时冻结 UUID `commandId`、逻辑项目 `context.projectId`、`params` 中的 `executionProjectId`、`threadId`、`draftRevision`、正文和已上传的不可变附件引用。可省略 `serviceGeneration`。显式改动使用 `model`、`parameters.reasoningEffort` 和 `options.permissionPreset`。缺少 `expectedConfigRevision` 时须有可核验的 Host 基线或完整选择，不能推断权限。
+
+`attachments` 最多包含 16 个引用。每项必填 `type`（`image`、`audio` 或 `file`）和符合 `^areal://blob/[A-Za-z0-9_-]+$` 的 `url`（最多 256 个字符）。可选字段仅有 `name`（最多 255 个字符）和 `mimeType`（1–128 个可打印 ASCII 字符）。
+
+发送响应、`command.read` 结果和 `command.updated.receipt` 共用回执。查询工作树命令时，即使 `executionProjectId` 不同，配对的 Remote 客户端也须以原主体查询，`context.projectId` 仍填写原授权逻辑项目，`params.commandId` 填写原命令 ID。Host 根据原命令绑定定位执行项目。按执行项目、线程和原命令核对 `receiptSequence` 与落盘时间 `storedAtMs`（Unix 毫秒）。
+
+`preparationPhase` 从持久化后的 `stored` 经 `preparing`、`dispatching` 到 `accepted`，仅此时返回真实的 `turnId` 或 `queueItemId`，二者互斥。`cancelled` 和 `rejected` 表示确定终态。仅 `rejected` 必须携带 `RemoteError` 类型的 `error`，其中包含 `code` 和 `message`。其他阶段禁止携带 `error`。`unknown` 或响应丢失只查原命令，不重发。准备阶段不写 Core 的 `admissionState`。
+
+`command.cancel` 在顶层携带原 `commandId`，沿用原逻辑项目和认证主体，`params` 指定原执行项目和线程。取消在派发前赢得持久化竞态时才返回 `outcome: cancelled`。已越过派发边界则返回 `cancelRequested`，回合或队列项的 `accepted` 回执也可保留 `cancelRequested: true`，不能据此显示已撤销。已有结果如实返回 `accepted`、`rejected` 或 `unknown`。按响应中的原 ID 和回执序号核对，拒绝取消请求不会改变原发送结果。
+
 `session.send` 沿用 `{threadId,expectedConfigRevision,text,enqueue?,expectedTurnId?}`，使用当前项目、Gateway、grant 与 Core 代际的写入 `context`。发布版远端客户端的正文非空，正文上限为 64 KiB。可选字段显式 `null` 非法，省略 `enqueue` 与显式 `false` 的命令语义摘要不同。
 
 Core 声明 `ordinaryTurnSubmit` 时，`session.send` 省略 `enqueue` 或传 `true` 都使用 `areal/turn/submit`。Core 在锁内核对普通归属与配置，空闲且无待处理项时直接启动，否则追加队尾并恢复队列。传入的 `expectedTurnId` 仍参与命令摘要，但不绑定活动轮次。显式 `enqueue: false` 始终使用受保护的 `areal/turn/start`，要求空闲且无待处理项。没有 `ordinaryTurnSubmit` 时，省略该字段按观察到的活动轮次选择启动或排队，显式 `true` 必须为受保护的 `areal/turn/enqueue` 提供匹配活动轮次的 `expectedTurnId`。空闲但有待处理项时，显式 `false` 在准入前返回 `TARGET_CHANGED` 与 `submissionUnknown: false`。忙碌、目标变化与不支持的 Workflow profile 分别保留 `TURN_BUSY`、`TARGET_CHANGED`、`UNSUPPORTED_PROFILE` 语义。 Core 在展开附件和上下文后拒绝超过 1 MiB 的输入时，原命令回执返回 `INPUT_LIMIT_EXCEEDED`；这与并发容量不足不同。

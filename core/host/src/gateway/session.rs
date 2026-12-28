@@ -2,6 +2,9 @@
 pub(super) mod adapter;
 use adapter::{AgentAdapter, NativeCoreAdapter, native::NativeSession};
 pub(crate) const CATALOG_METHODS: &[&str] = &["project.models.page"];
+// 协议先行，持久接收、恢复和两端交付前不得协商启用。
+pub(crate) const DEFERRED_SEND_ENABLED: bool = false;
+pub(crate) const DEFERRED_METHODS: &[&str] = &["session.sendDeferred", "command.cancel"];
 #[path = "browser.rs"]
 mod browser;
 const BROWSER_METHODS: &[&str] = &[
@@ -119,10 +122,12 @@ impl gateway_owner::LocalSession {
         error: &anyhow::Error,
         reply: &mut Value,
     ) {
-        if !matches!(
-            request["method"].as_str(),
-            Some("session.create" | "session.send")
-        ) {
+        let method = request["method"].as_str().unwrap_or_default();
+        // 禁用期间这两个方法在解析项目和查日志前就已拒绝，不能依赖项目可用性。
+        let disabled = !DEFERRED_SEND_ENABLED
+            && DEFERRED_METHODS.contains(&method)
+            && reply["code"] == "CAPABILITY_UNAVAILABLE";
+        if !disabled && !matches!(method, "session.create" | "session.send") {
             return;
         }
         let (Some(project), Some(command)) = (
@@ -147,7 +152,7 @@ impl gateway_owner::LocalSession {
         if error.is::<ProjectUnavailableBeforeAdmission>()
             || (deterministic
                 && uuid::Uuid::parse_str(command).is_ok()
-                && matches!(self.0.command_record(project, command), Ok(None)))
+                && (disabled || matches!(self.0.command_record(project, command), Ok(None))))
         {
             reply["commandId"] = json!(command);
             reply["submissionUnknown"] = json!(false);
@@ -209,6 +214,8 @@ impl RequestBudget {
                     | "project.activate"
                     | "session.create"
                     | "session.send"
+                    | "session.sendDeferred"
+                    | "command.cancel"
                     | "session.control"
                     | "turn.stop"
                     | "task.pause"
@@ -720,7 +727,17 @@ impl Session {
             .borrow_mut()
             .insert(session.peer.clone(), gateway_owner::now_ms());
         session.host.changed();
-        let ready = session.describe(true);
+        let mut ready = session.describe(true);
+        if DEFERRED_SEND_ENABLED
+            && session.gui_read
+            && session.gui_write
+            && offered("deferredSendV1")
+        {
+            ready["negotiatedCapabilities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("deferredSendV1"));
+        }
         wire::write_json(&mut writer, &serde_json::to_vec(&ready)?, limits).await?;
         let mut budget = RequestBudget::new(Instant::now());
         let mut shell_tick = tokio::time::interval(Duration::from_millis(500));
@@ -904,6 +921,7 @@ impl Session {
     fn known_method(method: &str) -> bool {
         BROWSER_METHODS.contains(&method)
             || CATALOG_METHODS.contains(&method)
+            || DEFERRED_METHODS.contains(&method)
             || METHODS.contains(&method)
             || shared_reads::METHODS.contains(&method)
             || uploads::METHODS.contains(&method)
@@ -1027,6 +1045,8 @@ impl Session {
             Some(
                 "session.create"
                     | "session.send"
+                    | "session.sendDeferred"
+                    | "command.cancel"
                     | "session.control"
                     | "turn.stop"
                     | "task.pause"
@@ -1586,6 +1606,10 @@ impl Session {
         let params = &request["params"];
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
+        ensure!(
+            !DEFERRED_METHODS.contains(&method),
+            "CAPABILITY_UNAVAILABLE"
+        );
         // 来源解析仅供本机父连接使用，配对浏览器即使有管理权限也不能跳转。
         if matches!(
             (method, params["operation"].as_str()),

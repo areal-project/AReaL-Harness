@@ -8653,6 +8653,438 @@
         }
       ]
     },
+    "RemoteBindingId": {
+      "type": "string",
+      "minLength": 1,
+      "x-maxUtf8Bytes": 128
+    },
+    "RemoteSafeCounter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "RemoteSessionSendDeferredParams": {
+      "type": "object",
+      "properties": {
+        "executionProjectId": {
+          "$ref": "#/$defs/RemoteBindingId"
+        },
+        "threadId": {
+          "$ref": "#/$defs/RemoteBindingId"
+        },
+        "draftRevision": {
+          "$ref": "#/$defs/RemoteSafeCounter"
+        },
+        "text": {
+          "type": "string",
+          "x-maxUtf8Bytes": 65536
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "audio",
+                  "file"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^areal://blob/[A-Za-z0-9_-]+$",
+                "maxLength": 256
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 255
+              },
+              "mimeType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[ -~]+$"
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "expectedConfigRevision": {
+          "$ref": "#/$defs/RemoteSafeCounter"
+        },
+        "model": {
+          "$ref": "#/$defs/RemoteModelSelection"
+        },
+        "parameters": {
+          "$ref": "#/$defs/RemoteSessionCreateFirstMessageParameters"
+        },
+        "options": {
+          "$ref": "#/$defs/RemoteSessionCreateFirstMessageOptions"
+        }
+      },
+      "required": [
+        "executionProjectId",
+        "threadId",
+        "draftRevision",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteSessionSendDeferredRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "session.sendDeferred"
+        },
+        "params": {
+          "$ref": "#/$defs/RemoteSessionSendDeferredParams"
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "context": {
+          "$ref": "#/$defs/RemoteMutationContext"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params",
+        "commandId",
+        "context"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "example",
+          "method": "session.sendDeferred",
+          "params": {
+            "executionProjectId": "checkout",
+            "threadId": "thread",
+            "draftRevision": 1,
+            "expectedConfigRevision": 0,
+            "text": "hello"
+          },
+          "commandId": "11111111-1111-4111-8111-111111111111",
+          "context": {
+            "projectId": "project"
+          }
+        }
+      ]
+    },
+    "RemoteDeferredReceipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "executionProjectId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "threadId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "receiptSequence": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "storedAtMs": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "preparationPhase": {
+              "type": "string",
+              "enum": [
+                "stored",
+                "preparing",
+                "dispatching",
+                "cancelled",
+                "unknown"
+              ]
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
+            }
+          },
+          "required": [
+            "commandId",
+            "executionProjectId",
+            "threadId",
+            "receiptSequence",
+            "storedAtMs",
+            "preparationPhase"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "executionProjectId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "threadId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "receiptSequence": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "storedAtMs": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "preparationPhase": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "turnId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
+            }
+          },
+          "required": [
+            "commandId",
+            "executionProjectId",
+            "threadId",
+            "receiptSequence",
+            "storedAtMs",
+            "preparationPhase",
+            "turnId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "executionProjectId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "threadId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "receiptSequence": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "storedAtMs": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "preparationPhase": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "queueItemId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
+            }
+          },
+          "required": [
+            "commandId",
+            "executionProjectId",
+            "threadId",
+            "receiptSequence",
+            "storedAtMs",
+            "preparationPhase",
+            "queueItemId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "executionProjectId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "threadId": {
+              "$ref": "#/$defs/RemoteBindingId"
+            },
+            "receiptSequence": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "storedAtMs": {
+              "$ref": "#/$defs/RemoteSafeCounter"
+            },
+            "preparationPhase": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "cancelRequested": {
+              "type": "boolean",
+              "description": "A durable request after the dispatch fence, never proof of cancellation."
+            },
+            "error": {
+              "$ref": "#/$defs/RemoteError"
+            }
+          },
+          "required": [
+            "commandId",
+            "executionProjectId",
+            "threadId",
+            "receiptSequence",
+            "storedAtMs",
+            "preparationPhase",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "examples": [
+        {
+          "commandId": "11111111-1111-4111-8111-111111111111",
+          "executionProjectId": "checkout",
+          "threadId": "thread",
+          "preparationPhase": "stored",
+          "receiptSequence": 1,
+          "storedAtMs": 1000
+        }
+      ]
+    },
+    "RemoteCommandUpdated": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "command.updated"
+        },
+        "receipt": {
+          "$ref": "#/$defs/RemoteDeferredReceipt"
+        }
+      },
+      "required": [
+        "event",
+        "receipt"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteCommandCancelParams": {
+      "type": "object",
+      "properties": {
+        "executionProjectId": {
+          "$ref": "#/$defs/RemoteBindingId"
+        },
+        "threadId": {
+          "$ref": "#/$defs/RemoteBindingId"
+        }
+      },
+      "required": [
+        "executionProjectId",
+        "threadId"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteCommandCancelRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "command.cancel"
+        },
+        "params": {
+          "$ref": "#/$defs/RemoteCommandCancelParams"
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "context": {
+          "$ref": "#/$defs/RemoteMutationContext"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params",
+        "commandId",
+        "context"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "example",
+          "method": "command.cancel",
+          "params": {
+            "executionProjectId": "checkout",
+            "threadId": "thread"
+          },
+          "commandId": "11111111-1111-4111-8111-111111111111",
+          "context": {
+            "projectId": "project"
+          }
+        }
+      ],
+      "description": "Target the original deferred commandId, execution project and thread under the authenticated principal."
+    },
+    "RemoteCommandCancelResult": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "receiptSequence": {
+          "$ref": "#/$defs/RemoteSafeCounter"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "cancelled",
+            "cancelRequested",
+            "accepted",
+            "rejected",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "commandId",
+        "receiptSequence",
+        "outcome"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "commandId": "11111111-1111-4111-8111-111111111111",
+          "receiptSequence": 2,
+          "outcome": "cancelled"
+        }
+      ]
+    },
     "RemoteSessionControlParams": {
       "oneOf": [
         {
@@ -9525,7 +9957,14 @@
       "additionalProperties": false
     },
     "RemoteCommandReadResult": {
-      "$ref": "#/$defs/RemoteCommandResult",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RemoteCommandResult"
+        },
+        {
+          "$ref": "#/$defs/RemoteDeferredReceipt"
+        }
+      ],
       "examples": [
         {
           "commandId": "example",
@@ -11884,7 +12323,7 @@
             "minLength": 1,
             "maxLength": 80
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Offer deferredSendV1 with gui-read-v1 and gui-write-v1. Disabled unless explicitly negotiated."
         }
       },
       "required": [
@@ -11997,7 +12436,8 @@
               "browserTransferV1",
               "browserProfileV1",
               "sessionCapabilitiesV1",
-              "modelsCatalogV1"
+              "modelsCatalogV1",
+              "deferredSendV1"
             ]
           }
         },
@@ -13058,6 +13498,12 @@
         },
         {
           "$ref": "#/$defs/RemoteProjectModelsPageRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteSessionSendDeferredRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteCommandCancelRequest"
         }
       ]
     },
@@ -13173,6 +13619,12 @@
         },
         {
           "$ref": "#/$defs/RemoteProjectModelsPageResult"
+        },
+        {
+          "$ref": "#/$defs/RemoteDeferredReceipt"
+        },
+        {
+          "$ref": "#/$defs/RemoteCommandCancelResult"
         }
       ]
     },
@@ -13262,6 +13714,9 @@
         },
         {
           "$ref": "#/$defs/BrowserInvalidated"
+        },
+        {
+          "$ref": "#/$defs/RemoteCommandUpdated"
         }
       ]
     },
@@ -13992,7 +14447,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Writable native desktop clients may offer sideCreateWatchV1 for side.create."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently. Writable native desktop clients may offer sideCreateWatchV1 for side.create. Offer deferredSendV1 with gui-read-v1 and gui-write-v1. Disabled unless explicitly negotiated."
         },
         "ticket": {
           "type": "string"
@@ -14146,7 +14601,8 @@
               "surfaceV2",
               "sessionCapabilitiesV1",
               "modelsCatalogV1",
-              "sideCreateWatchV1"
+              "sideCreateWatchV1",
+              "deferredSendV1"
             ]
           }
         },
@@ -14223,7 +14679,9 @@
               "schedules.runNow",
               "schedules.stop",
               "schedules.delete",
-              "schedules.receipt"
+              "schedules.receipt",
+              "session.sendDeferred",
+              "command.cancel"
             ]
           }
         },
@@ -14528,6 +14986,12 @@
         },
         {
           "$ref": "#/$defs/LoopbackSideCreateResult"
+        },
+        {
+          "$ref": "#/$defs/RemoteDeferredReceipt"
+        },
+        {
+          "$ref": "#/$defs/RemoteCommandCancelResult"
         }
       ]
     },
@@ -16185,6 +16649,28 @@
         },
         {
           "$ref": "#/$defs/BrowserInvalidatedNotification"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "const": 1
+            },
+            "method": {
+              "type": "string",
+              "const": "command.updated"
+            },
+            "params": {
+              "$ref": "#/$defs/RemoteCommandUpdated"
+            }
+          },
+          "required": [
+            "version",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -68612,6 +69098,20 @@
           "result": "#/$defs/RemoteSessionSendResult",
           "source": "core/host/src/gateway/send.rs"
         },
+        "session.sendDeferred": {
+          "x-lane": "mutation",
+          "request": "#/$defs/RemoteSessionSendDeferredRequest",
+          "result": "#/$defs/RemoteDeferredReceipt",
+          "source": "core/host/src/gateway/session.rs",
+          "capability": "deferredSendV1"
+        },
+        "command.cancel": {
+          "x-lane": "control",
+          "request": "#/$defs/RemoteCommandCancelRequest",
+          "result": "#/$defs/RemoteCommandCancelResult",
+          "source": "core/host/src/gateway/session.rs",
+          "capability": "deferredSendV1"
+        },
         "session.control": {
           "x-lane": "mutation",
           "request": "#/$defs/RemoteSessionControlRequest",
@@ -69170,7 +69670,8 @@
         "shell.updated": "#/$defs/ShellUpdated",
         "shell.invalidated": "#/$defs/ShellInvalidated",
         "browser.updated": "#/$defs/BrowserUpdated",
-        "browser.invalidated": "#/$defs/BrowserInvalidated"
+        "browser.invalidated": "#/$defs/BrowserInvalidated",
+        "command.updated": "#/$defs/RemoteCommandUpdated"
       },
       "limits": {
         "applicationMessageBytes": 8388608,
@@ -69649,7 +70150,8 @@
         "bots.event": "#/$defs/LoopbackNotification",
         "browser.updated": "#/$defs/BrowserUpdatedNotification",
         "browser.invalidated": "#/$defs/BrowserInvalidatedNotification",
-        "schedules.changed": "#/$defs/LocalSchedulesChanged"
+        "schedules.changed": "#/$defs/LocalSchedulesChanged",
+        "command.updated": "#/$defs/LoopbackNotification"
       }
     }
   },

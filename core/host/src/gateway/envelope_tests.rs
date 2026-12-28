@@ -302,3 +302,41 @@ async fn native_envelopes_preserve_configuration_review_and_queue_outcomes() {
         (f.close)();
     }).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_send_is_unavailable_before_admission() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let mut session = paired(&f);
+            let schema: Value = serde_json::from_str(include_str!(
+                "../../../../schemas/areal-host-protocol-v1.json"
+            ))
+            .unwrap();
+            for method in DEFERRED_METHODS {
+                let entry = &schema["x-current"]["remote"]["methods"][*method];
+                let example = |key: &str| {
+                    schema.pointer(&entry[key].as_str().unwrap()[1..]).unwrap()["examples"][0]
+                        .clone()
+                };
+                let mut request = example("request");
+                request["context"]["projectId"] = json!(f.alias);
+                let parsed: areal_protocol::host::RemoteRequest =
+                    serde_json::from_value(request.clone()).unwrap();
+                assert_eq!(serde_json::to_value(parsed).unwrap(), request);
+                let result = example("result");
+                let parsed: areal_protocol::host::RemoteResult =
+                    serde_json::from_value(result.clone()).unwrap();
+                assert_eq!(serde_json::to_value(parsed).unwrap(), result);
+                let error = session.request(&request).await.unwrap_err();
+                assert_eq!(error.to_string(), "CAPABILITY_UNAVAILABLE");
+                assert!(
+                    session
+                        .command_record(&f.alias, request["commandId"].as_str().unwrap())
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        })
+        .await;
+}
