@@ -94,7 +94,7 @@ fn request_digest(method: &str, params: &Value, caps: &Value) -> Option<String> 
     match method {
         "areal/thread/start" => digest::<d::ThreadStart>(params),
         "areal/turn/start" | "areal/turn/enqueue" => digest::<d::TurnStart>(params),
-        "areal/turn/submit" => digest::<d::TurnSubmit>(params),
+        "areal/turn/submit" => digest::<d::TurnSubmitParams>(params),
         "areal/thread/configure" => digest::<d::ConfigureThread>(params),
         "areal/thread/fork" => digest::<d::ForkThread>(params),
         "areal/side/start" => digest::<d::SideStart>(params),

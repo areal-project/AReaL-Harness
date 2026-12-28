@@ -511,7 +511,7 @@ impl Session {
         let operation = uuid::Uuid::new_v4().to_string();
         let mut native = if degrade_steer {
             let input = super::send::rich_message_input(steer_text, &params.values)?;
-            let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
+            let typed: areal_protocol::desktop::TurnSubmitParams = serde_json::from_value(json!({
                 "requestId": operation,
                 "threadId": params.thread_id,
                 "expectedConfigRevision": params.expected_revision,
@@ -712,7 +712,7 @@ pub(crate) fn native_digest(method: &str, params: &Value) -> Result<Option<Strin
             areal_protocol::desktop::QueueSteer,
         >(params.clone())?)?,
         "areal/turn/submit" => serde_json::to_vec(&serde_json::from_value::<
-            areal_protocol::desktop::TurnSubmit,
+            areal_protocol::desktop::TurnSubmitParams,
         >(params.clone())?)?,
         "areal/queue/update"
         | "areal/queue/remove"

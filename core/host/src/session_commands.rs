@@ -781,7 +781,7 @@ async fn edit_message(
     if let Some(cmd) = obj.get("command") {
         intent["command"] = cmd.clone();
     }
-    let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
+    let typed: areal_protocol::desktop::TurnSubmitParams = serde_json::from_value(json!({
         "requestId": request_id,
         "threadId": thread_id,
         "expectedConfigRevision": expected_config_revision,
@@ -853,7 +853,7 @@ async fn continue_turn(
             .as_u64()
             .context("INVALID_RESPONSE")?,
     };
-    let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
+    let typed: areal_protocol::desktop::TurnSubmitParams = serde_json::from_value(json!({
         "requestId": request_id,
         "threadId": thread_id,
         "expectedConfigRevision": expected_config_revision,
