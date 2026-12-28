@@ -83,7 +83,23 @@ export function renderComposerDock({
         <FeedbackNotice
           layout={session.deliveryNotice.inline ? "inline" : undefined}
           transient={!session.deliveryNotice.inline}
-          tone="error"
+          tone={session.deliveryNotice.resetSelection ? "info" : "error"}
+          actions={
+            session.deliveryNotice.resetSelection &&
+            session.cold.dirty && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  session.cold.reset();
+                  session.setDeliveryNotice(null);
+                }}
+              >
+                {t("chat.queue.resetSelection")}
+              </Button>
+            )
+          }
           message={session.deliveryNotice.message}
           detail={session.deliveryNotice.detail}
           onDismiss={() => session.setDeliveryNotice(null)}

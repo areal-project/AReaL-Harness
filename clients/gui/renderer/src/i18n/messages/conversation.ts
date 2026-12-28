@@ -183,6 +183,16 @@ export const conversationMessages = {
     "zh-CN": "消息未发出，已保留在待发送列表。请检查后重试。",
     en: "Message not sent. Check the saved message in the queue before retrying.",
   },
+  "chat.queue.selectionPending": {
+    "zh-CN": "选择尚未应用。请先重置选择，再按会话当前设置操作。",
+    en: "Your choices haven’t been applied. Reset them to use the current conversation settings.",
+  },
+  "chat.queue.resetSelection": { "zh-CN": "重置选择", en: "Reset choices" },
+  "chat.queue.waitForConfig": {
+    "zh-CN": "正在读取会话设置。草稿已保留，请稍后再发送。",
+    en: "Loading conversation settings. Your draft is saved. Try sending again shortly.",
+  },
+  "chat.queue.preparing": { "zh-CN": "准备发送…", en: "Preparing…" },
   "chat.queue.unknown": { "zh-CN": "待确认", en: "Unconfirmed" },
   "chat.queue.configureFailed": {
     "zh-CN": "设置未生效，消息已保留。请确认设置后重试。",

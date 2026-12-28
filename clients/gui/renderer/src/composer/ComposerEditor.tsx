@@ -63,6 +63,8 @@ export function renderComposerEditor({
           />
         )
       }
+      deferredConfig={!!session.cold.local}
+      allowImplicitReset={session.cold.implicit}
       modelConfig={config}
       modelControl={
         config ? undefined : (
@@ -70,7 +72,7 @@ export function renderComposerEditor({
         )
       }
       modelDisabled={
-        session.readOnly ||
+        (session.readOnly && !session.cold.local) ||
         editorDisabled ||
         executionBlocked ||
         session.compacting ||

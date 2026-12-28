@@ -1410,6 +1410,22 @@ export function createHostReadServices(
     }
   >();
   const writes: NonNullable<PlatformServices["writes"]> = {
+    deferred(projectId, threadId) {
+      const commands = client.deferredCommands();
+      const target = hostTarget({ projectId, threadId });
+      if (
+        !commands ||
+        !target ||
+        target.project.workspaceAvailable === false ||
+        threadTargets.get(projectId + ":" + threadId) !== target.hostProjectId
+      )
+        return;
+      return {
+        commands,
+        projectId: target.project.hostProjectId,
+        executionProjectId: target.hostProjectId,
+      };
+    },
     isPreparingSend: (requestId) => stagedSends.has(requestId),
     stageSend(projectId, threadId, requestId, dispatch, signal, isSide, origin) {
       const owner = client.snapshot();
@@ -1853,7 +1869,12 @@ export function createHostReadServices(
             : project.hostProjectId;
         return {
           routed: true,
-          value: await commands.reconcile(project, params.requestId, fallbackOwner),
+          value: await commands.reconcile(
+            project,
+            params.requestId,
+            fallbackOwner,
+            client.deferredCommands() ? project.hostProjectId : undefined,
+          ),
         };
       }
       const persistedThreadId =

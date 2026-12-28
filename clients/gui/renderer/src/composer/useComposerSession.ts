@@ -40,6 +40,7 @@ import { attachmentDrafts, sending } from "../composerDraftAttachments.js";
 import type { ComposerContext } from "./types.js";
 import { useComposerDraft, useComposerDraftRestoration } from "./useComposerDraft.js";
 import { isLocalSend, markSending, subscribeSending, unknownSendId } from "./sending.js";
+import { useColdConfiguration } from "./coldConfiguration.js";
 import { resolveComposerConfig } from "./handoffConfig.js";
 
 export function useComposerSession({
@@ -49,6 +50,7 @@ export function useComposerSession({
   readAction,
   executionBlocked,
   persistentEditor,
+  deferred,
 }: ComposerContext) {
   const readOnly = useReadOnly();
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();
@@ -97,7 +99,8 @@ export function useComposerSession({
     attempt: number;
   } | null>(null);
   const [deliveryNotice, setDeliveryNotice] = useState<
-    (Pick<PresentedError, "message" | "detail"> & { inline?: boolean }) | null
+    | (Pick<PresentedError, "message" | "detail"> & { inline?: boolean; resetSelection?: boolean })
+    | null
   >(null);
   // 已有专门说明的失败（待确认、需要设置等）用 recoveryMessage，原始文字只进详情。
   const showDeliveryNotice = (cause: unknown) => {
@@ -159,12 +162,44 @@ export function useComposerSession({
     enabled:
       !readOnly && !conversationSubmitReadOnly && !archived && !thread.cloud && !deliveryNotice,
   });
+  const authoritativeConfig = project.configurations?.[thread.id];
+  const live = resolveComposerConfig(project.id, thread.id, authoritativeConfig);
+  const summary =
+    deferred && !authoritativeConfig
+      ? dataItems(project.summaries).find((item: Data) => item.id === thread.id)
+      : undefined;
+  const base =
+    deferred && !authoritativeConfig
+      ? (thread.desktop?.configuration ?? summary?.desktop?.configuration ?? live)
+      : live;
+  const cached = thread.persistedHistory === true || thread.staleHistory === true;
+  const canDefer =
+    !conversationSubmitReadOnly &&
+    !thread.cloud &&
+    !draft.creatingGoal &&
+    isOrdinaryConversation(thread, base) &&
+    !compacting;
+  const cold = useColdConfiguration(
+    canDefer ? deferred : undefined,
+    thread.id,
+    project,
+    base,
+    !running &&
+      (cached ||
+        wakeable ||
+        silentWarming ||
+        !project.state?.connected ||
+        (thread.executionLocalReady ?? project.localExecutionReady) === false ||
+        !base),
+  );
+  const config = cold.local ? cold.config : live;
   const connectionUnavailable =
-    (!project.state?.connected &&
+    !cold.local &&
+    ((!project.state?.connected &&
       !wakeable &&
       !silentWarming &&
       !("persistedHistory" in thread && thread.persistedHistory === true)) ||
-    !!project.observationErrors?.[thread.id];
+      !!project.observationErrors?.[thread.id]);
   const baseDisabled = archived || !!draft.reviewDraft.error;
   const queueEditor = useComposerQueueEdit({
     project,
@@ -188,25 +223,32 @@ export function useComposerSession({
   const draftDisabled = baseDisabled || (queueEditor.busy && !configuring) || queueEditor.locked;
   const editorDisabled = draftDisabled || connectionUnavailable || pending || !!unknown;
   const localExecutionBlocked =
+    !cold.local &&
     (thread.executionLocalReady ?? project.localExecutionReady) === false &&
     !wakeable &&
     !silentWarming;
   // 配置写入只阻断提交与重复配置，不把权限/发送/继续按钮整排置灰闪烁。
   // 上下文压缩期间保持输入可提交并平滑降级为 Queue，不再禁用发送。
-  const controlsDisabled = editorDisabled || executionBlocked || localExecutionBlocked || stopping;
+  const controlsDisabled =
+    !!activeDraft?.deferred ||
+    editorDisabled ||
+    executionBlocked ||
+    localExecutionBlocked ||
+    stopping;
   const disabled = controlsDisabled || configuring;
   const compatibilityDescription = useId();
   const desktopUnsupported =
     conversationSubmitReadOnly ||
-    (!readOnly && project.desktopCapabilities?.currentCommands === false);
-  const { startingTurn, selectorsLocked } = composerControls({
+    (!cold.local && !readOnly && project.desktopCapabilities?.currentCommands === false);
+  const { startingTurn: pendingTurn, selectorsLocked } = composerControls({
     activeDraft,
     projectionPending,
     compacting,
     running,
     editing: !!queueEditor.edit,
-    cached: thread.persistedHistory === true || thread.staleHistory === true,
+    cached: cached && !cold.local,
   });
+  const startingTurn = pendingTurn && !activeDraft?.deferred;
   const stop = () => {
     if (executionBlocked) return;
     if (running || startingTurn) {
@@ -219,8 +261,7 @@ export function useComposerSession({
     if (disabled || draft.workspaceReferencePending || sending.has(key)) return;
     await queueEditor.save();
   };
-  const authoritativeConfig = project.configurations?.[thread.id];
-  const config = resolveComposerConfig(project.id, thread.id, authoritativeConfig);
+
   const skills = useComposerSkills({
     project,
     threadId: thread.id,
@@ -291,7 +332,8 @@ export function useComposerSession({
     emptyDraft &&
     !draft.creatingGoal &&
     !queueEditor.edit;
-  const permission = config ? permissionMode(config) : undefined;
+  const permission =
+    cold.local && !base && !cold.preset ? "custom" : config ? permissionMode(config) : undefined;
   const planActive = permission === "plan";
   const executionPermission = planActive
     ? permissionMode({
@@ -302,12 +344,13 @@ export function useComposerSession({
     : permission;
   // 持久快照或冷启切在线尚未回填 permissions 时保留已知预设展示，不误闪“不支持”。
   const cachedPermission =
-    executionPermission === "unsupported" &&
+    cold.preset ??
+    (executionPermission === "unsupported" &&
     (thread.persistedHistory ||
       thread.staleHistory ||
       (!config?.permissions && project.core?.features?.permissionPresets === true))
       ? permissionChoices.find((choice) => choice.id === config?.options?.permissionPreset)?.id
-      : undefined;
+      : undefined);
   const planReady = canExecutePlan(config ?? {}, thread, project.state?.queues?.[thread.id]);
   const clear = () =>
     draft.clear(() => {
@@ -397,6 +440,7 @@ export function useComposerSession({
     stop,
     saveQueueEdit,
     authoritativeConfig,
+    cold,
     config,
     skills,
     plugins,

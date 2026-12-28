@@ -23,6 +23,8 @@ type ConversationComposerProps = Omit<
   fallbackModelConfig?: Data;
   modelDisabled?: boolean;
   modelPending?: boolean;
+  deferredConfig?: boolean;
+  allowImplicitReset?: boolean;
   onConfigureModel: (values: Data) => void | Promise<void>;
   persistentEditor?: PersistentEditorBridge;
 };
@@ -34,6 +36,8 @@ export function ConversationComposer({
   fallbackModelConfig,
   modelDisabled,
   modelPending,
+  deferredConfig,
+  allowImplicitReset,
   onConfigureModel,
   contextControl,
   modelControl,
@@ -59,7 +63,9 @@ export function ConversationComposer({
     .filter(
       (item: Data) =>
         item.providerId ||
-        !project.models.some((candidate: Data) => candidate.providerId && candidate.isDefault),
+        allowImplicitReset ||
+        (!deferredConfig &&
+          !project.models.some((candidate: Data) => candidate.providerId && candidate.isDefault)),
     )
     .map(composerModelOption);
   if (config?.model && !options.some((option: { value: string }) => option.value === value)) {
@@ -83,7 +89,9 @@ export function ConversationComposer({
         ? composerModelOption(implicitModel)
         : { efforts: implicitModel?.reasoningEffortOptions }),
       value: "",
-      label: config.modelName || "历史默认模型未知",
+      label:
+        config.modelName ||
+        (deferredConfig ? t("chat.composer.serviceDefault") : "历史默认模型未知"),
       historical: !implicit || !currentImplicit,
     };
     if (implicit) options.splice(options.indexOf(implicit), 1, historical);
@@ -129,10 +137,13 @@ export function ConversationComposer({
             pending={modelPending}
             effort={effort}
             serviceTier={serviceTier}
-            onServiceTierChange={(value) =>
-              onConfigureModel({
-                parameters: { ...config?.parameters, serviceTier: value },
-              })
+            onServiceTierChange={
+              deferredConfig
+                ? undefined
+                : (value) =>
+                    onConfigureModel({
+                      parameters: { ...config?.parameters, serviceTier: value },
+                    })
             }
             value={value}
             options={options}

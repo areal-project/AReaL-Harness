@@ -278,6 +278,16 @@ export interface PlatformServices {
   /** 写开关打开时由 Host 接管的命令；返回 undefined 表示仍走桌面原路径。 */
   writes?: {
     /** 仅本地有效。捕获发送目标，等到真正派发前才登记回执身份。 */
+    deferred?(
+      projectId: string,
+      threadId: string,
+    ):
+      | {
+          projectId: string;
+          executionProjectId: string;
+          commands: import("@areal/client").DeferredCommands;
+        }
+      | undefined;
     stageSend?(
       projectId: string,
       threadId: string,

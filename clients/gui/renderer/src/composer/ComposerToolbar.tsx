@@ -26,6 +26,7 @@ export function composerLeadingActions({
   const { key, config, queueEditor, t, draft } = session;
   const { reconciling, reconcileUnknown } = recovery;
   const { cachedPermission } = session;
+  const canSelect = !session.readOnly || !!session.cold.local;
   return (
     <>
       {session.unknown && (
@@ -33,22 +34,21 @@ export function composerLeadingActions({
           type="button"
           variant="ghost"
           size="sm"
-          disabled={!project.state?.connected || reconciling}
+          disabled={(!project.state?.connected && !session.cold.local) || reconciling}
           onClick={() => void reconcileUnknown(true)}
         >
           {t(reconciling ? "recovery.checkingOriginal" : "recovery.checkOriginal")}
         </Button>
       )}
-      {!session.readOnly && !session.executionPermission && (
-        <span aria-hidden="true" className="w-20" />
-      )}
-      {!session.readOnly && session.executionPermission && (
+      {canSelect && !session.executionPermission && <span aria-hidden="true" className="w-20" />}
+      {canSelect && session.executionPermission && (
         <ComposerPermissionMenu
           key="permission"
           value={cachedPermission ?? session.executionPermission}
           configuration={config}
           capabilitiesPending={
-            !!cachedPermission || (!project.core?.features && !config?.permissions)
+            (!project.core?.features && !config?.permissions) ||
+            (!!cachedPermission && !session.cold.preset)
           }
           permissionsSupported={project.core?.features?.permissionPresets === true}
           fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
@@ -58,13 +58,17 @@ export function composerLeadingActions({
           onClose={() => draft.api.current?.focus()}
           onChange={(mode) => {
             if (
-              session.readOnly ||
+              !canSelect ||
               session.selectorsLocked ||
               session.disabled ||
               sending.has(key) ||
-              !session.authoritativeConfig
+              (!session.cold.local && !session.authoritativeConfig)
             )
               return;
+            if (session.cold.local) {
+              void configure({ options: { permissionPreset: mode } });
+              return;
+            }
             setApplicationPreferences({ defaultPermissionPreset: mode });
             void configure({
               options: planModeOptions(
@@ -80,6 +84,7 @@ export function composerLeadingActions({
           key="plan"
           disabled={
             session.readOnly ||
+            !!session.cold.local ||
             session.controlsDisabled ||
             session.selectorsLocked ||
             config?.profile?.readOnly === true
