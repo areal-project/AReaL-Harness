@@ -1647,7 +1647,7 @@ export function PluginsMcpPage(props: {
               size="xs"
               onPress={() => activeSegment.set(id)}
             >
-              {{ plugins: tr("Plugins"), mcp: "MCP", skills: tr("Skills"),
+              {{ plugins: tr("Plugins"), mcp: l("MCP", "MCP 服务"), skills: tr("Skills"),
                  marketplaces: l("Marketplace", "市场") }[id]}
             </Button>
           ))}
@@ -1706,7 +1706,7 @@ export function PluginsMcpPage(props: {
                   <Button variant="outline" size="xs" testID="settings.plugins.uploadZip"
                     disabled={!getCanWrite() || (void tick(), Boolean(pluginCtrl.pending)) || busy() || !resolveProject()}
                     onPress={() => void handleUploadZip()}>
-                    {l("Add", "添加")}
+                    {l("Add", "上传 ZIP")}
                   </Button>
                 </View>
                 <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>

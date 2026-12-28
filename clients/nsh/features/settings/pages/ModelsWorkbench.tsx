@@ -2240,7 +2240,7 @@ export function ModelsPage(props: {
                                 onPress={() => void handleDiscover()}
                               >
                                 <Icon icon={RefreshCw} size={12} class={iconClassFor(scheme, "default")} />
-                                {discovering() ? l("Fetching…", "获取中…") : l("Fetch models", "获取模型")}
+                                {discovering() ? l("Fetching…", "获取中…") : l("Fetch models", "发现模型")}
                               </Button>
                             </View>
 
