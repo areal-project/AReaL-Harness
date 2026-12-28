@@ -203,7 +203,7 @@ test("Bots status rejection blocks configuration until an authoritative retry", 
   const app = await botsApp("readFail");
   expect(app.count("id:bots.auth.configureUrl")).toBe(0);
   await app.press("id:bots.auth.retry");
-  await app.waitFor("https://bots.example.test");
+  await app.waitFor("text:https://bots.example.test");
   await app.press("id:bots.auth.configureUrl");
   await app.waitFor("id:bots.auth.gatewayUrlInput");
 });
@@ -220,7 +220,7 @@ test("Bots refresh failure hides stale signed-in controls and retries", async ()
 
 test("Bots read-only status never offers a gateway mutation", async () => {
   const app = await botsApp("readonly");
-  await app.waitFor("https://bots.example.test");
+  await app.waitFor("text:https://bots.example.test");
   await credentials(app);
   expect(app.accessibility("id:bots.auth.submit")?.disabled).toBe(true);
   expect(app.count("id:bots.auth.configureUrl")).toBe(0);
@@ -267,3 +267,129 @@ for (const scenario of ["unknown", "disconnect", "foreign"]) {
     expect(app.texts()).not.toContain("private detail");
   });
 }
+
+async function emptyApp(scenario: string) {
+  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene: "empty", scenario } });
+  await app.waitFor("id:projectless.composer.input");
+  return app;
+}
+
+const logOf = (app: Awaited<ReturnType<typeof open>>) => app.accessibility("id:probe.calls")?.name ?? "";
+async function firstSend(app: Awaited<ReturnType<typeof open>>) {
+  await app.type("id:projectless.composer.input", "  first message  ");
+  await app.press("id:projectless.composer.send");
+}
+
+async function expectReceipt(app: Awaited<ReturnType<typeof open>>) {
+  await app.waitFor("First turn received");
+  const calls = logOf(app);
+  expect(calls.split("session.create").length).toBe(2);
+  expect(calls.split("session.send").length).toBe(2);
+  expect(calls).toContain("session.create:openai:gpt-5.4:autoReview");
+  expect(calls).toContain("session.send:[  first message  ]");
+  expect(calls).toContain("root:/workspace/prepared");
+}
+
+test("Projectless catalog rejection is retryable and matches provider and model", async () => {
+  const app = await emptyApp("catalogFail");
+  await app.waitFor("id:projectless.catalog.error");
+  await app.press("id:projectless.catalog.retry");
+  await app.waitFor("Provider two");
+  expect(app.texts()).not.toContain("Provider one");
+});
+
+for (const scenario of ["empty", "unavailable"]) {
+  test("Projectless catalog prevents submission when " + scenario, async () => {
+    const app = await emptyApp(scenario);
+    await app.waitFor("id:projectless.catalog." + scenario);
+    await app.type("id:projectless.composer.input", "wait");
+    expect(app.accessibility("id:projectless.composer.send")?.disabled).toBe(true);
+  });
+}
+
+test("Projectless Send prepares once and submits the first turn once", async () => {
+  const app = await emptyApp("send");
+  await firstSend(app);
+  await expectReceipt(app);
+  expect(logOf(app).split("prepare:").length).toBe(2);
+});
+
+test("Projectless edits during prepare become the next thread draft", async () => {
+  const app = await emptyApp("delay");
+  await firstSend(app);
+  await app.type("id:projectless.composer.input", "later");
+  await app.press("id:probe.release");
+  await expectReceipt(app);
+  await app.waitUntil(() => app.value("id:composer.input") === "later");
+});
+
+test("Projectless tab switch preserves pending draft without stealing navigation", async () => {
+  const app = await emptyApp("delay");
+  await firstSend(app);
+  await app.press("id:surface.tasks");
+  await app.waitFor("id:tasks.backToChat");
+  await app.press("id:probe.release");
+  expect(logOf(app)).not.toContain("session.create");
+  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:projectless.composer.input");
+  expect(app.value("id:projectless.composer.input")).toBe("  first message  ");
+  await app.press("id:projectless.composer.send");
+  await expectReceipt(app);
+  expect(logOf(app).split("prepare:").length).toBe(2);
+});
+
+for (const scenario of ["activateFail", "refreshFail", "disconnectPrepare"]) {
+  test("Projectless retry keeps original allocation after " + scenario, async () => {
+    const app = await emptyApp(scenario);
+    await firstSend(app);
+    if (scenario === "disconnectPrepare") {
+      await app.waitFor("id:connection.reconnect");
+      await app.press("id:connection.reconnect");
+      await app.waitFor("id:projectless.composer.input");
+    } else await app.waitFor("id:projectless.error");
+    expect(app.value("id:projectless.composer.input")).toBe("  first message  ");
+    expect(logOf(app)).not.toContain("session.create");
+    await app.press("id:projectless.composer.send");
+    await expectReceipt(app);
+    const ids = logOf(app).split(",").filter(part => part.startsWith("prepare:"));
+    expect(ids.length).toBe(scenario === "disconnectPrepare" ? 2 : 1);
+    expect(new Set(ids).size).toBe(1);
+  });
+}
+
+test("Cold-start typing hands the draft to the connected composer", async () => {
+  const app = await open("./ParityLoop2Probe.tsx", { ...desktop, storage: { scene: "empty", scenario: "cold" } });
+  await app.waitFor("id:workspace.startupDraft");
+  await app.type("id:workspace.startupDraft", "already typing");
+  await app.press("id:probe.release");
+  await app.waitFor("id:projectless.composer.input");
+  expect(app.value("id:projectless.composer.input")).toBe("already typing");
+  expect(app.accessibility("id:projectless.composer.send")?.disabled).toBe(false);
+});
+
+test("History goes back and forward from an empty workbench and honors the Bots back action", async () => {
+  const app = await botsApp("login", "empty");
+  await app.press("id:sidebar.nav.back");
+  await app.waitFor("id:projectless.composer.input");
+  await app.press("id:sidebar.nav.forward");
+  await app.waitFor("id:bots.auth.card");
+  await app.press("id:bots.backToChat");
+  await app.waitFor("id:projectless.composer.input");
+});
+
+test("History skips disabled Labs Bots and keeps the thread selected", async () => {
+  const app = await botsApp("nativeOnly");
+  await app.press("Native UI settings rollout");
+  await app.waitFor("id:bots.auth.card", { state: "gone" });
+  await toggleBots(app);
+  expect(app.count("id:surface.bots")).toBe(0);
+  if (!app.accessibility("id:sidebar.nav.back")?.disabled) await app.press("id:sidebar.nav.back");
+  expect(app.count("id:bots.auth.card")).toBe(0);
+  expect(app.count("id:composer.input")).toBe(1);
+});
+
+test("Projectless last accepted model uses both provider and model IDs", async () => {
+  const app = await emptyApp("duplicateModel");
+  expect(app.texts()).toContain("Provider two");
+  expect(app.texts()).not.toContain("Provider one");
+});
