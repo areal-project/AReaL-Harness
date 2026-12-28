@@ -12,13 +12,15 @@ import {
   ToggleGroupItem,
 } from "nsh-longbridge";
 import {
-  InlinePathField,
+  SettingsDisclosure,
   SettingsGroup,
   SettingsNotice,
   SettingsRow,
+  SettingsSwitch,
+  segmentedItemStyle,
   type SettingsLocale,
 } from "../../../components/settings-kit";
-import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
+import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { Preferences } from "../../chat/composer/controller";
 import type { ShellHostAdapter } from "../../chat/types";
 import type { ScopedAppearancePreference } from "../../surfaces/ManageWindow";
@@ -409,22 +411,14 @@ export function GeneralPage(props: {
           title={props.ctx.copy().general.taskFolderTitle}
           description={props.ctx.copy().general.taskFolderDesc}
           control={
-            <Badge variant={taskFolderConfigured() ? "secondary" : "outline"}>
-              {taskFolderConfigured()
-                ? props.ctx.copy().general.taskFolderConfigured
-                : props.ctx.copy().general.taskFolderDefault}
-            </Badge>
-          }
-          detail={
-            <InlinePathField
-              testID="settings.general.taskFolder.field"
-              value={taskFolder()}
-              placeholder={props.ctx.copy().general.taskFolderPlaceholder}
-              browseLabel={props.ctx.copy().chooseFolder}
-              readonly
-              disabled={!props.ctx.caps().canChooseTaskFolder}
-              onPickFolder={props.onPickFolder ? () => void pickTaskFolder() : undefined}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+              <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted, maxWidth: 200, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                {taskFolderConfigured() ? taskFolder() : props.ctx.copy().general.taskFolderPlaceholder}
+              </Text>
+              <Button testID="settings.general.taskFolder.field.browse" variant="outline" size="xs" disabled={!props.ctx.caps().canChooseTaskFolder || !props.onPickFolder} onPress={() => void pickTaskFolder()}>
+                {props.ctx.copy().chooseFolder}
+              </Button>
+            </View>
           }
         />
         <SettingsRow
@@ -504,10 +498,10 @@ export function GeneralPage(props: {
                 }
               }}
             >
-              <ToggleGroupItem testID="settings.general.proxyMode.system" value="system">
+              <ToggleGroupItem testID="settings.general.proxyMode.system" value="system" {...segmentedItemStyle(proxyMode() === "system")}>
                 {props.ctx.copy().general.proxySystem}
               </ToggleGroupItem>
-              <ToggleGroupItem testID="settings.general.proxyMode.custom" value="custom">
+              <ToggleGroupItem testID="settings.general.proxyMode.custom" value="custom" {...segmentedItemStyle(proxyMode() === "custom")}>
                 {props.ctx.copy().general.proxyCustom}
               </ToggleGroupItem>
             </ToggleGroup>
@@ -550,7 +544,7 @@ export function GeneralPage(props: {
           divider
           title={props.ctx.copy().general.proxyNoProxyTitle}
           disabled={generalDisabled()}
-          control={
+          control={proxyNoProxyDraft().trim() !== String(setting("httpProxyNoProxy") ?? "") ? (
             <Button
               testID="settings.general.proxyNoProxy.save"
               variant="outline"
@@ -560,7 +554,7 @@ export function GeneralPage(props: {
             >
               {props.ctx.copy().save}
             </Button>
-          }
+          ) : undefined}
           detail={
             <Input
               testID="settings.general.proxyNoProxy.input"
@@ -578,7 +572,7 @@ export function GeneralPage(props: {
           divider
           title={props.ctx.copy().general.proxyCaCertTitle}
           disabled={generalDisabled()}
-          control={
+          control={proxyCaDraft().trim() !== String(setting("httpProxyCaCertPath") ?? "") ? (
             <Button
               testID="settings.general.proxyCaCert.save"
               variant="outline"
@@ -588,7 +582,7 @@ export function GeneralPage(props: {
             >
               {props.ctx.copy().save}
             </Button>
-          }
+          ) : undefined}
           detail={
             <Input
               testID="settings.general.proxyCaCert.input"
@@ -610,7 +604,7 @@ export function GeneralPage(props: {
           description={props.ctx.copy().general.preventSleepDesc}
           disabled={!props.ctx.caps().canWriteLibrary}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.general.preventSleep.switch"
               size="sm"
               checked={setting("preventSleep") !== false}
@@ -642,10 +636,10 @@ export function GeneralPage(props: {
                 }
               }}
             >
-              <ToggleGroupItem value="queue">
+              <ToggleGroupItem value="queue" {...segmentedItemStyle(setting("busyEnter") !== "steer")}>
                 {props.ctx.copy().general.queueOption}
               </ToggleGroupItem>
-              <ToggleGroupItem value="steer">
+              <ToggleGroupItem value="steer" {...segmentedItemStyle(setting("busyEnter") === "steer")}>
                 {props.ctx.copy().general.steerOption}
               </ToggleGroupItem>
             </ToggleGroup>
@@ -658,7 +652,7 @@ export function GeneralPage(props: {
           description={props.ctx.copy().general.hardwareAccelDesc}
           disabled={generalDisabled()}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.general.hardwareAcceleration.switch"
               size="sm"
               checked={setting("hardwareAcceleration") !== false}
@@ -1097,24 +1091,23 @@ const CODE_THEME_ITEMS = [
   "catppuccin-mocha",
 ].map((v) => ({ value: v, title: v }));
 
+function ThemeMiniHalf(props: { dark: boolean }) {
+  const b = props.dark ? "#52525b" : "#d4d4d8";
+  return <View style={{ flex: 1, flexDirection: "row", height: "100%", backgroundColor: props.dark ? "#18181b" : "#ffffff" }}><View style={{ width: "28%", height: "100%", backgroundColor: props.dark ? "#232327" : "#f5f5f7" }} /><View style={{ flex: 1, justifyContent: "center", gap: 4, paddingLeft: 6, paddingRight: 6 }}><View style={{ height: 3, width: "70%", borderRadius: 2, backgroundColor: b }} /><View style={{ height: 3, width: "90%", borderRadius: 2, backgroundColor: "#3a83f7" }} /><View style={{ height: 3, width: "50%", borderRadius: 2, backgroundColor: b }} /></View></View>;
+}
+
+function ThemePreviewCard(props: { mode: "system" | "light" | "dark"; label: string; selected: boolean; onSelect: () => void }) {
+  return <Button testID={`settings.appearance.theme.${props.mode}`} variant="ghost" size="xs" role="radio" accessibilityLabel={props.label} accessibilityState={{ checked: props.selected }} onPress={props.onSelect} style={{ width: 72, height: 48, padding: 0, borderRadius: 10, borderCurve: "continuous", overflow: "hidden", borderWidth: props.selected ? 2 : 1, borderColor: props.selected ? "#3a83f7" : hairlineTokens(colorScheme()).strong }}><View style={{ flexDirection: "row", width: "100%", height: "100%" }}>{props.mode === "system" ? (<><ThemeMiniHalf dark={false} /><ThemeMiniHalf dark={true} /></>) : <ThemeMiniHalf dark={props.mode === "dark"} />}</View></Button>;
+}
+
 function AppearanceSegment(props: {
   group: string;
   value: string;
   selected: string;
   children: string;
 }) {
-  const palette = () => surfacePalette(colorScheme());
-  const active = () => props.value === props.selected;
-  return (
-    <ToggleGroupItem
-      testID={`settings.appearance.${props.group}.${props.value}`}
-      value={props.value}
-      style={active() ? { backgroundColor: palette().accent, borderColor: palette().accent } : {}}
-      labelStyle={{ color: active() ? palette().accentText : palette().text }}
-    >
-      {props.children}
-    </ToggleGroupItem>
-  );
+  const seg = () => segmentedItemStyle(props.value === props.selected);
+  return <ToggleGroupItem testID={`settings.appearance.${props.group}.${props.value}`} value={props.value} style={seg().style} labelStyle={seg().labelStyle}>{props.children}</ToggleGroupItem>;
 }
 
 export function AppearancePage(props: {
@@ -1220,11 +1213,11 @@ export function AppearancePage(props: {
 
   const fontItems = [12, 13, 14, 15, 16, 17, 18].map((pt) => ({
     value: String(pt),
-    title: tr("{0} pt", pt),
+    title: tr("{0} px", pt),
   }));
   const contentSizeItems = [12, 13, 14, 15, 16, 18, 20, 24].map((pt) => ({
     value: String(pt),
-    title: tr("{0} pt", pt),
+    title: tr("{0} px", pt),
   }));
   const codeSizeItems = [10, 11, 12, 13, 14, 16, 18, 20].map((px) => ({
     value: String(px),
@@ -1250,33 +1243,11 @@ export function AppearancePage(props: {
           title={props.copy().appearance.themeTitle}
           description={props.copy().appearance.themeDesc}
           control={
-            <ToggleGroup
-              testID="settings.appearance.theme.toggle"
-              variant="outline"
-              size="sm"
-              role="radiogroup"
-              accessibilityLabel={props.copy().appearance.themeTitle}
-              value={[props.appearance().theme]}
-              onChange={(e) => {
-                const next = e.value[0];
-                if (next === "system" || next === "light" || next === "dark") {
-                  props.onAppearanceChange({
-                    ...props.appearance(),
-                    theme: next,
-                  });
-                }
-              }}
-            >
-              <AppearanceSegment group="theme" value="system" selected={props.appearance().theme}>
-                {props.copy().appearance.themeSystem}
-              </AppearanceSegment>
-              <AppearanceSegment group="theme" value="light" selected={props.appearance().theme}>
-                {props.copy().appearance.themeLight}
-              </AppearanceSegment>
-              <AppearanceSegment group="theme" value="dark" selected={props.appearance().theme}>
-                {props.copy().appearance.themeDark}
-              </AppearanceSegment>
-            </ToggleGroup>
+            <View testID="settings.appearance.theme.toggle" role="radiogroup" accessibilityLabel={props.copy().appearance.themeTitle} style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
+              <ThemePreviewCard mode="system" label={props.copy().appearance.themeSystem} selected={props.appearance().theme === "system"} onSelect={() => props.onAppearanceChange({ ...props.appearance(), theme: "system" })} />
+              <ThemePreviewCard mode="light" label={props.copy().appearance.themeLight} selected={props.appearance().theme === "light"} onSelect={() => props.onAppearanceChange({ ...props.appearance(), theme: "light" })} />
+              <ThemePreviewCard mode="dark" label={props.copy().appearance.themeDark} selected={props.appearance().theme === "dark"} onSelect={() => props.onAppearanceChange({ ...props.appearance(), theme: "dark" })} />
+            </View>
           }
         />
         <SettingsRow
@@ -1308,6 +1279,7 @@ export function AppearancePage(props: {
         <SettingsRow
           testID="settings.appearance.contentSize"
           title={props.copy().appearance.contentSizeTitle}
+          detail={<Text testID="settings.appearance.readingSample" style={{ fontSize: prefs().contentSize, color: palette().muted }}>{(props.ctx?.locale() ?? "en") === "zh-CN" ? "阅读示例。正文字号调整会立即应用到对话文本。" : "Reading sample. Content size changes apply to conversation text immediately."}</Text>}
           control={
             <Select
               testID="settings.appearance.contentSize.select"
@@ -1343,7 +1315,7 @@ export function AppearancePage(props: {
           divider
           title={props.copy().appearance.lineNumbersTitle}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.appearance.lineNumbers.switch"
               size="sm"
               checked={prefs().showLineNumbers}
@@ -1357,7 +1329,7 @@ export function AppearancePage(props: {
           divider
           title={props.copy().appearance.wrapLinesTitle}
           control={
-            <Switch
+            <SettingsSwitch
               testID="settings.appearance.wrapLines.switch"
               size="sm"
               checked={prefs().wrapLongLines}
@@ -1417,6 +1389,8 @@ export function AppearancePage(props: {
         />
       </SettingsGroup>
 
+      <SettingsDisclosure testID="settings.appearance.customizeColors" title={props.copy().appearance.modeProfileGroup}>
+      <View style={{ gap: tokens.spacing.lg }}>
       <SettingsGroup
         title={props.copy().appearance.modeProfileGroup}
         action={
@@ -1671,10 +1645,9 @@ export function AppearancePage(props: {
         >
           {(
             [
-              { ln: "14", kind: "ctx", text: "export function resolvePolicy(mode: string) {" },
-              // 过渡：到 0.2.0 删。更新旧值示例。
-              { ln: "15", kind: "del", text: "  return mode || 'legacy';" },
-              { ln: "16", kind: "add", text: "  return mode === 'custom' ? customUrl : '';" },
+              { ln: "14", kind: "ctx", text: "function format(mode: string) {" },
+              { ln: "15", kind: "del", text: "  return mode || 'auto';" },
+              { ln: "16", kind: "add", text: "  return mode === 'dark' ? 'dark' : 'light';" },
               { ln: "17", kind: "ctx", text: "}" },
             ] as const
           ).map((line) => (
@@ -1806,6 +1779,8 @@ export function AppearancePage(props: {
           }
         />
       </SettingsGroup>
+      </View>
+      </SettingsDisclosure>
     </View>
   );
 }

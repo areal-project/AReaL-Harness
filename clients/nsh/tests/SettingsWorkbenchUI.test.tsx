@@ -1,5 +1,4 @@
 import { expect, open, test } from "nsh/test";
-import { surfacePalette } from "../ui-kit/desktopTokens";
 
 test("ModelsPage dual-pane: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", {
@@ -829,13 +828,16 @@ for (const theme of ["light", "dark"] as const) {
     const id = (key: string) => "id:settings.appearance." + key;
     await app.waitFor(id("theme.system"));
     const fill = (key: string) => app.viewStyle(id(key))?.backgroundColor?.slice(0, 7).toLowerCase();
-    const active = surfacePalette(theme).accent.toLowerCase();
-    await app.waitUntil(() => fill("theme.system") === active);
-    for (const key of ["theme.dark", "diffMarkers.signs", "variant.dark"]) {
+    const active = theme === "dark" ? "#3a3a40" : "#eef0f4";
+    expect(app.accessibility(id("theme.system"))?.checked).toBe("true");
+    await app.press(id("theme.dark"));
+    await app.waitUntil(() => app.accessibility(id("theme.dark"))?.checked === "true");
+    await app.press(id("customizeColors.toggle"));
+    for (const key of ["diffMarkers.signs", "variant.dark"]) {
       await app.press(id(key));
       await app.waitUntil(() => fill(key) === active);
     }
-    for (const key of ["theme.system", "diffMarkers.color", "variant.light"])
+    for (const key of ["diffMarkers.color", "variant.light"])
       expect(fill(key) === active).toBe(false);
   });
 }

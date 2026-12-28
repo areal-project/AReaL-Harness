@@ -3,6 +3,7 @@ import { olderHostMessage } from "../features/settings/copy";
 import { resolveSurfaceRuntimeMode } from "../app-shell/AppShell";
 import {
   NATIVE_SETTINGS_PAGE_IDS,
+  SETTINGS_NAV_GROUPS,
   executeGuardedSettingsWrite,
   reconcilePendingSettingsWrite,
   resolveNativeSettingsCapabilities,
@@ -786,7 +787,7 @@ test("headless UI: Native Settings preserves default model on project.models err
   await app.waitFor("id:settings.models.projectDiagnostic");
 
   // All 15 nav entries present (Slice 5A full Electron parity).
-  for (const pageId of NATIVE_SETTINGS_PAGE_IDS) {
+  for (const pageId of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
     expect(app.count(`id:settings.nav.${pageId}`)).toBe(1);
   }
   expect(app.count("id:settings.nav.usage")).toBe(1);
@@ -945,7 +946,8 @@ test("An older Host explains all settings pages without permission notices", asy
   const app = await open("./OldHostSettingsProbe.tsx", { platform: "macos", width: 1120, height: 900 });
   await app.waitFor("id:native.settings.shell");
   for (const id of NATIVE_SETTINGS_PAGE_IDS) {
-    await app.press(`id:settings.nav.${id}`);
+    if (id === "diagnostics") { await app.press("id:settings.nav.general"); await app.press("id:settings.general.openDiagnostics"); }
+    else await app.press(`id:settings.nav.${id}`);
     expect(app.count("id:settings.olderHost")).toBe(1);
     expect(app.count("id:settings.readonly.notice")).toBe(0);
     expect(app.count("id:settings.plugins.readOnly")).toBe(0);

@@ -1,7 +1,6 @@
 import { Text, View, colorScheme } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
-import { Card, CardContent } from "nsh-longbridge";
-import { elevationLadder, hairlineTokens, surfacePalette, surfaceShadows, tokens } from "../../ui-kit/desktopTokens";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 
 export interface SettingsGroupProps {
   title: string;
@@ -59,30 +58,7 @@ export function SettingsGroup(props: SettingsGroupProps) {
         {() => (props.action ? <View style={{ flexShrink: 0 }}>{props.action}</View> : null)}
       </View>
 
-      <Card
-        style={{
-          backgroundColor: elevationLadder(colorScheme()).L2,
-          borderColor: hairlineTokens(colorScheme()).resting,
-          borderWidth: hairlineTokens(colorScheme()).width,
-          borderRadius: tokens.radius.md,
-          borderCurve: "continuous",
-          boxShadow: [...surfaceShadows(colorScheme()).card],
-          paddingTop: 0,
-          paddingBottom: 0,
-          gap: 0,
-        }}
-      >
-        <CardContent
-          style={{
-            paddingLeft: tokens.spacing.lg,
-            paddingRight: tokens.spacing.lg,
-            paddingTop: 0,
-            paddingBottom: 0,
-          }}
-        >
-          {props.children}
-        </CardContent>
-      </Card>
+      <View>{props.children}</View>
     </View>
   );
 }

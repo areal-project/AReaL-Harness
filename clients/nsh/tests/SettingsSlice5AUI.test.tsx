@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { NATIVE_SETTINGS_PAGE_IDS } from "../features/settings";
+import { SETTINGS_NAV_GROUPS } from "../features/settings";
 
 test("Slice 5A UI: 15-page grouped navigation renders all pages and honest native degradation on General & SnapShots", async () => {
   const app = await open("./visual/ProdSettingsSlice5AGeneralApp.tsx", {
@@ -15,10 +15,10 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   await app.waitFor("id:settings.nav.group.integrations");
   await app.waitFor("id:settings.nav.group.coding");
   await app.waitFor("id:settings.nav.group.labs");
-  await app.waitFor("id:settings.nav.group.system");
+  expect(app.count("id:settings.nav.group.system")).toBe(0);
+  expect(app.count("id:settings.nav.search")).toBe(0);
 
-  // All 15 Electron-parity pages are present in the grouped nav.
-  for (const id of NATIVE_SETTINGS_PAGE_IDS) {
+  for (const id of SETTINGS_NAV_GROUPS.flatMap((g) => g.pages)) {
     expect(app.count(`id:settings.nav.${id}`)).toBe(1);
   }
 
@@ -49,6 +49,7 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   // Appearance: diff preview, contrast ratio, export theme string.
   await app.press("id:settings.nav.appearance");
   await app.waitFor("id:settings.page.appearance");
+  await app.press("id:settings.appearance.customizeColors.toggle");
   await app.waitFor("id:settings.appearance.diffPreview");
   await app.waitFor("id:settings.appearance.contrastRatio.badge");
   await app.press("id:settings.appearance.export");
@@ -92,7 +93,8 @@ test("Slice 5A UI: 15-page grouped navigation renders all pages and honest nativ
   await app.waitUntil(() => app.count("id:settings.usage.skill.Review") === 0);
 
   // Diagnostics: live service status, collect bundle, and guided Drain -> GC flow.
-  await app.press("id:settings.nav.diagnostics");
+  await app.press("id:settings.nav.general");
+  await app.press("id:settings.general.openDiagnostics");
   await app.waitFor("id:settings.page.diagnostics");
   await app.waitFor("id:settings.diagnostics.service");
   expect(app.accessibility("id:settings.diagnostics.gc")?.disabled).toBe(true);

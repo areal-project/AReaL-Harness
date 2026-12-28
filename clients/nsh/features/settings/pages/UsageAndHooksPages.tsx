@@ -1,12 +1,12 @@
 import { statusText, tr } from "../../../shared/i18n";
-import { View, cleanup, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { Badge, Button, Input, Select, Textarea } from "nsh-longbridge";
 import type {
   LocalDesktopResourceHook as Hook,
   WorkbenchAnalyticsSummary,
 } from "../../../../gui/packages/client/generated/host-protocol";
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
-import { tokens } from "../../../ui-kit/desktopTokens";
+import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { createHooksController, createUsageController, validateHooks } from "../controls";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import {
@@ -72,55 +72,29 @@ export function UsagePage(props: { ctx: SharedSettingsPageContext }) {
       {() => summary()?.error?.trim() ? (
         <SettingsNotice compact testID="settings.usage.error" tone="warning" message={summary()!.error!} />
       ) : null}
-      <SettingsGroup
-        title={props.ctx.copy().usage.summaryGroup}
-        action={
-          <View style={{ flexDirection: "row", gap: tokens.spacing.xs }}>
-            <Button
-              testID="settings.usage.refresh"
-              variant="outline"
-              size="xs"
-              disabled={!transportAvailable() || opLocked()}
-              onPress={() => void controller().refresh()}
-            >
-              {props.ctx.copy().refresh}
-            </Button>
-            <Button
-              testID="settings.usage.sync"
-              variant="default"
-              size="xs"
-              disabled={!transportAvailable() || opLocked() || summary()?.syncing || props.ctx.caps().readOnly}
-              onPress={() => void handleSync()}
-            >
-              {summary()?.syncing ? props.ctx.copy().usage.syncing : props.ctx.copy().usage.syncNow}
-            </Button>
-          </View>
-        }
-      >
-        <UsageStats ctx={props.ctx} summary={summary} />
-      </SettingsGroup>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.sm }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: surfacePalette(colorScheme()).successText }} />
+          <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+            {props.ctx.locale() === "zh-CN" ? "本地记录 · 全部工作区" : "Local records · All workspaces"}
+          </Text>
+        </View>
+        <Button testID="settings.usage.sync" variant="outline" size="xs" disabled={!transportAvailable() || opLocked() || summary()?.syncing || props.ctx.caps().readOnly} onPress={() => void handleSync()}>
+          {summary()?.syncing ? props.ctx.copy().usage.syncing : props.ctx.copy().usage.syncNow}
+        </Button>
+      </View>
+      <UsageStats ctx={props.ctx} summary={summary} />
 
       <UsageChart ctx={props.ctx} summary={summary} />
 
-      <SettingsGroup title={props.ctx.copy().usage.skillsGroup}>
-        <SettingsRow
-          testID="settings.usage.skillsSearch"
-          title={tr("Filter skills")}
-          detail={
-            <Input
-              testID="settings.usage.skillsSearch.input"
-              size="sm"
-              value={searchQuery()}
-              placeholder={props.ctx.copy().usage.searchPlaceholder}
-              accessibilityLabel={props.ctx.copy().usage.searchPlaceholder}
-              onChange={(e) => searchQuery.set(e.value)}
-            />
-          }
-        />
+      <SettingsGroup
+        title={props.ctx.copy().usage.skillsGroup}
+        action={(summary()?.skills.length ?? 0) > 0 ? <Input testID="settings.usage.skillsSearch.input" size="xs" style={{ width: 180 }} value={searchQuery()} placeholder={props.ctx.copy().usage.searchPlaceholder} accessibilityLabel={props.ctx.copy().usage.searchPlaceholder} onChange={(e) => searchQuery.set(e.value)} /> : undefined}
+      >
         {() => {
           const skills = details().skills;
           if (skills.length === 0) {
-            return <SettingsRow divider title={summary() ? tr("No skill calls in this period.") : tr("Unavailable")} />;
+            return <SettingsRow title={summary() ? (props.ctx.locale() === "zh-CN" ? "暂无技能调用记录" : "No skill calls yet") : tr("Unavailable")} />;
           }
           return (
             <View>

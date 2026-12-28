@@ -3,7 +3,12 @@ import { expect, open, test } from "nsh/test";
 async function settings(page: string, setup?: string) {
   const app = await open("./LazySettingsProbe.tsx", { platform: "macos", width: 1120, height: 920 });
   if (setup) await app.press("id:probe." + setup);
-  await app.press("id:settings.nav." + page);
+  if (page === "diagnostics") {
+    await app.press("id:settings.nav.general");
+    await app.press("id:settings.general.openDiagnostics");
+  } else {
+    await app.press("id:settings.nav." + page);
+  }
   await app.waitFor("id:settings.page." + page);
   return app;
 }

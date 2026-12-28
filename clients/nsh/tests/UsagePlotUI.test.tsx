@@ -16,13 +16,13 @@ test("usage keeps daily values visible during sync errors and switches chart met
     expect(app.texts()).toContain("12-04");
   }
   await app.press("id:settings.usage.range.14");
-  expect(app.texts()).toContain("2026-01-02 · 24,800 tokens · 1h 30m · 4 skills");
+  expect(app.texts()).toContain("2026-01-02 — 24,800 tokens, 1h 30m, 4 skills");
   await app.press("id:settings.usage.previous");
-  const yesterday = "2026-01-01 · 0 tokens · 0m · 0 skills";
+  const yesterday = "2026-01-01 — 0 tokens, 0m, 0 skills";
   expect(app.texts()).toContain(yesterday);
   await app.hover(plot);
-  await app.waitUntil(() => app.texts().some(t => /^2025-12-2[67] · 0 tokens/.test(t)));
-  await app.hover("id:settings.usage.refresh");
+  await app.waitUntil(() => app.texts().some(t => /^2025-12-2[67] — 0 tokens/.test(t)));
+  await app.hover("id:settings.usage.sync");
   await app.waitUntil(() => app.texts().includes(yesterday));
 });
 
@@ -44,8 +44,8 @@ test("usage changes units on a zero domain", async () => {
 
 test("usage switches units at matching four-minute and four-skill peaks", async () => {
   const app = await openRollover();
-  await app.press("id:settings.usage.refresh");
-  await app.waitUntil(() => app.texts().some(t => t.startsWith("2026-01-03 ·")));
+  await app.press("id:settings.usage.sync");
+  await app.waitUntil(() => app.texts().some(t => t.startsWith("2026-01-03 —")));
   await app.press("id:settings.usage.metric.activeMinutes");
   expect(app.texts()).toContain("4m");
   await app.press("id:settings.usage.metric.skillCalls");
@@ -57,8 +57,8 @@ test("usage refresh shifts both date ticks without changing range", async () => 
   const app = await openRollover();
   expect(app.texts()).toContain("12-20");
   expect(app.texts()).toContain("01-02");
-  await app.press("id:settings.usage.refresh");
-  await app.waitUntil(() => app.texts().some(t => t.startsWith("2026-01-03 ·")));
+  await app.press("id:settings.usage.sync");
+  await app.waitUntil(() => app.texts().some(t => t.startsWith("2026-01-03 —")));
   expect(app.texts()).toContain("12-21");
   expect(app.texts()).toContain("01-03");
   expect(app.count("id:settings.usage.error")).toBe(0);
@@ -69,9 +69,9 @@ test("usage retains the selected day when shrinking past the hovered row", async
   await app.press("id:settings.usage.range.30");
   await app.press("id:settings.usage.previous");
   await app.hover("id:settings.usage.plot");
-  await app.waitUntil(() => app.texts().some(t => /^2025-12-1[89] ·/.test(t)));
+  await app.waitUntil(() => app.texts().some(t => /^2025-12-1[89] —/.test(t)));
   await app.press("id:settings.usage.range.14");
-  expect(app.texts()).toContain("2026-01-01 · 0 tokens · 0m · 0 skills");
+  expect(app.texts()).toContain("2026-01-01 — 0 tokens, 0m, 0 skills");
 });
 
 test("usage falls back to selection before the native hover clear arrives", () => {
