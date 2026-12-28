@@ -951,6 +951,15 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
       ? sideChats.creationError(project.id, thread.id)
       : undefined;
 
+  const deferred =
+    isActiveView &&
+    project &&
+    thread &&
+    !conversationSubmitReadOnly &&
+    !thread.cloud &&
+    !startup.restorationFailed
+      ? services.writes?.deferred?.(project.id, thread.id)
+      : undefined;
   const activeComposerProps: Omit<
     React.ComponentProps<typeof Composer>,
     "persistentEditor"
@@ -960,6 +969,7 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
           surfaceLayout: workspaceView === "panel" ? "compact" : "default",
           surfacePlacement: empty ? "home" : "thread",
           onAnnotate: openImageAnnotation,
+          deferred,
           stageSend: services.writes?.stageSend,
           conversationReferences,
           project,
@@ -968,6 +978,7 @@ function WorkspaceComposerHost({ isActiveView }: { isActiveView: boolean }) {
             (!session.thread && (!services.writes?.stageSend || startup.restorationFailed)) ||
             snapshot.connection?.state !== "ready" ||
             (viewRefreshing &&
+              !deferred &&
               !canWakeForChat(project) &&
               (!projectUserState(project).canAct ||
                 ("persistedHistory" in thread && thread.persistedHistory === true) ||

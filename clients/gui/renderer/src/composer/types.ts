@@ -11,6 +11,7 @@ export interface ComposerProps {
   project: Data;
   thread: Data;
   executionBlocked: boolean;
+  deferred?: ReturnType<NonNullable<NonNullable<PlatformServices["writes"]>["deferred"]>>;
   stageSend?: NonNullable<PlatformServices["writes"]>["stageSend"];
   action: Action;
   readAction?: Action;
