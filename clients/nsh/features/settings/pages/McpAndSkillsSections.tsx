@@ -712,7 +712,7 @@ export function McpServersSection(props: {
               <View testID="settings.mcp.list" style={{ gap: tokens.spacing.sm }}>
                 {rows.map((r) => {
                   const directEntry = r.direct ? direct?.data.find(d => d.id === r.owner) : undefined;
-                  const target = [r.transport, r.transport === "HTTP" ? (r.endpoint ?? r.summary) : r.summary].filter(Boolean).join(" · ");
+                  const target = [r.transport, r.endpoint].filter(Boolean).join(" · ");
                   const showConnect = Boolean(r.digest && ["Connection failed", "Sign in required", "Startup problem", "Tool discovery failed"].includes(r.status));
                   return (
                     <View testID={`settings.mcp.item.${r.owner}`}
@@ -736,7 +736,7 @@ export function McpServersSection(props: {
                           <Button size="xs" variant="outline" testID={`settings.mcp.connect.${r.name}`}
                             disabled={!props.canWrite() || locked || saving() || !props.ctx.host.settingsDesktop}
                             onPress={() => void connect(r.owner, r.digest!)}>
-                            {tr("Connect")}
+                            {r.direct ? tr("Connect") : l("Connect plugin", "连接插件")}
                           </Button>
                         ) : null}
                         {r.direct ? (
@@ -985,6 +985,8 @@ export function SkillsSection(props: {
   pluginCatalog: () => WorkbenchManagedPluginsResult | null;
   canWrite: () => boolean;
   initialSkillId?: string;
+  onOpenPlugin: (id: string) => void;
+  registerRefresh: (reload: () => void) => () => void;
 }) {
   const userReader = new SettingsReader<ResourceSkillList>();
   const projectReader = new SettingsReader<ResourceSkillList>();
@@ -1032,7 +1034,8 @@ export function SkillsSection(props: {
   let disposed = false;
   let scopeEpoch = 0;
   let detailEpoch = 0;
-  let activeScopeKey = readScope().key;
+  let activeScope = readScope();
+  let loadEpoch = 0;
 
   const invalidateAllReaders = () => {
     userReader.invalidate();
@@ -1050,8 +1053,8 @@ export function SkillsSection(props: {
 
   const syncScopeIfChanged = (): boolean => {
     const next = readScope();
-    if (next.key === activeScopeKey) return false;
-    activeScopeKey = next.key;
+    if (next.key === activeScope.key && next.ctrl === activeScope.ctrl) return false;
+    activeScope = next;
     scopeEpoch += 1;
     detailEpoch += 1;
     busyScopeEpoch.set(null);
@@ -1086,9 +1089,9 @@ export function SkillsSection(props: {
   };
 
   const loadScopes = async () => {
-    if (disposed) return;
+    if (disposed || syncScopeIfChanged()) return;
     const snap = readScope();
-    activeScopeKey = snap.key;
+    const request = ++loadEpoch;
     const epoch = scopeEpoch;
     errorText.set("");
     const tasks: Array<Promise<unknown>> = [];
@@ -1115,7 +1118,7 @@ export function SkillsSection(props: {
       taskReader.invalidate();
     }
     await Promise.allSettled(tasks);
-    if (disposed || epoch !== scopeEpoch || readScope().key !== snap.key) return;
+    if (disposed || request !== loadEpoch || epoch !== scopeEpoch || syncScopeIfChanged()) return;
     bump();
 
     if (props.initialSkillId && !selectedSkill()) {
@@ -1126,6 +1129,7 @@ export function SkillsSection(props: {
   };
 
   const allMergedRows = (): SkillRow[] => {
+    void tick();
     syncScopeIfChanged();
     const snap = readScope();
     return skillRows(
@@ -1301,6 +1305,7 @@ export function SkillsSection(props: {
     }
   };
 
+  cleanup(props.registerRefresh(loadScopes));
   queueMicrotask(() => {
     void loadScopes();
   });
@@ -1344,7 +1349,6 @@ export function SkillsSection(props: {
         </View>
 
         {() => {
-          void tick();
           const scheme = colorScheme();
           const palette = surfacePalette(scheme);
           const rows = allMergedRows();
@@ -1386,8 +1390,14 @@ export function SkillsSection(props: {
                           onChange={(e) => void handleToggle(row, e.checked)} />
                       ) : null}
                       <Button variant="ghost" size="xs" testID={`settings.skills.view.${row.scope}.${row.id}`} onPress={() => void openSkillDetail(row)}>
-                        {row.scope === "plugin" ? l("Manage plugin", "管理插件") : tr("Details")}
+                        {tr("Details")}
                       </Button>
+                      {row.scope === "plugin" && row.pluginId ? (
+                        <Button variant="outline" size="xs" testID={`settings.skills.manage.${row.pluginId}.${row.id}`}
+                          onPress={() => props.onOpenPlugin(row.pluginId!)}>
+                          {l("Manage plugin", "管理插件")}
+                        </Button>
+                      ) : null}
                     </View>
                   </View>
                 );

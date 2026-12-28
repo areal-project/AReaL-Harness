@@ -1406,6 +1406,12 @@ export function PluginsMcpPage(props: {
     }
   };
 
+  let refreshSkills: (() => void) | undefined;
+  const openPlugin = (id: string) => {
+    openPluginId.set(id);
+    activeSegment.set("plugins");
+  };
+
   const loadAll = async () => {
     if (disposed) return;
     rebindControllers();
@@ -1615,7 +1621,10 @@ export function PluginsMcpPage(props: {
                 <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>{`${l("Managed project", "当前项目")} · ${projects[0].name}`}</Text>
               ) : <View />}
               <Button variant="ghost" size="xs" iconOnly accessibilityLabel={props.ctx.copy().refresh}
-                testID="settings.plugins.refresh" onPress={() => void loadAll()}>
+                testID="settings.plugins.refresh" onPress={() => {
+                  void loadAll();
+                  refreshSkills?.();
+                }}>
                 <Icon icon={RefreshCw} size={13} class={iconClassFor(scheme, "muted")} />
               </Button>
             </View>
@@ -1631,7 +1640,9 @@ export function PluginsMcpPage(props: {
           {() => (["plugins", "mcp", "skills", "marketplaces"] as const).map(id => (
             <Button
               testID={`settings.plugins.tab.${id}`}
-              variant="ghost" style={activeSegment() === id ? { backgroundColor: surfacePalette(colorScheme()).bg, borderRadius: tokens.radius.pill } : undefined}
+              variant={activeSegment() === id ? "default" : "ghost"}
+              style={activeSegment() === id ? { backgroundColor: surfacePalette(colorScheme()).accent, borderRadius: tokens.radius.pill } : undefined}
+              labelStyle={activeSegment() === id ? { color: surfacePalette(colorScheme()).accentText } : undefined}
               accessibilityState={{ selected: activeSegment() === id }}
               size="xs"
               onPress={() => activeSegment.set(id)}
@@ -1811,10 +1822,7 @@ export function PluginsMcpPage(props: {
             })}
             canWrite={getCanWrite}
             initialEditorOpen={props.initialMcpEditorOpen}
-            onOpenPlugin={(pluginId) => {
-              openPluginId.set(pluginId);
-              activeSegment.set("plugins");
-            }}
+            onOpenPlugin={openPlugin}
             onChanged={loadAll}
           />
           </View>
@@ -1834,6 +1842,13 @@ export function PluginsMcpPage(props: {
             pluginCatalog={() => getCatalog()?.userOnly ? null : getCatalog()}
             canWrite={canManage}
             initialSkillId={props.initialSkillId}
+            onOpenPlugin={openPlugin}
+            registerRefresh={reload => {
+              refreshSkills = reload;
+              return () => {
+                if (refreshSkills === reload) refreshSkills = undefined;
+              };
+            }}
           />
           </View>
         ) : null}

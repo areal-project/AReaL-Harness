@@ -1,6 +1,7 @@
 import { Text, View, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
+import type { WorkbenchProviderStatus } from "../../gui/packages/client/generated/host-protocol";
 import { NativeSettingsView } from "../features/settings";
 import { createSettingsWorkbenchFixture } from "./visual/settingsWorkbenchFixtures";
 
@@ -8,25 +9,38 @@ const fixture = createSettingsWorkbenchFixture({ pendingApply: true });
 let fail = false;
 const saved = signal("");
 const write = fixture.host.workbenchWrite!;
+const read = fixture.host.workbenchRead!;
+const catalog = signal("");
+const operations = signal("");
+fixture.host.workbenchRead = async <T,>(...args: Parameters<typeof read>) => {
+  const result = await read<T>(...args);
+  if (args[0] === "providers.read") {
+    const status = result as WorkbenchProviderStatus;
+    const provider = status.data.find(p => p.id === "openai")!;
+    const custom = status.data.find(p => p.name === "Offline");
+    const models = provider.models.filter(m => m.enabled).map(m => m.id);
+    catalog.set([status.revision, status.defaultModel?.modelId ?? "none", provider.enabled,
+      models.join(","), custom?.models.length ?? "-"].join("|"));
+  }
+  return result;
+};
 let hold = false;
 let release: (() => void) | undefined;
-fixture.host.workbenchWrite = async (method, params, opts) => {
+fixture.host.workbenchWrite = async <T,>(method: Parameters<typeof write>[0], params: Record<string, unknown>, opts: Parameters<typeof write>[2]) => {
   if ((params.operation === "save" || params.operation === "saveAndApply") && params.apiKey === "replacement") saved.set("replacement received");
   if (fail) throw Object.assign(new Error("Failed operation " + params.operation), {
     commandId: opts.commandId, submissionUnknown: false,
   });
-  if (params.operation === "default") {
-    const model = params.model as { providerId: string; modelId: string };
-    saved.set("default:" + model.providerId + "/" + model.modelId);
-  }
+  operations.update(previous => previous + " " + params.operation);
   if (params.operation === "discover" && hold) {
     await new Promise<void>(resolve => { release = resolve; });
   }
+  const result = await write<T>(method, params, opts);
   if (params.operation === "save" || params.operation === "saveAndApply") {
     const provider = params.provider as { enabled: boolean };
     saved.set(`save:${provider.enabled}:${params.authentication}`);
   }
-  return write(method, params, opts);
+  return result;
 };
 mount(() => (
   <Window id="main" title="Provider lifecycle" defaultSize={{ width: 1160, height: 820 }}>
@@ -36,6 +50,8 @@ mount(() => (
         <Button testID="hold" onPress={() => { hold = true; }}>Hold</Button>
         <Button testID="release" onPress={() => release?.()}>Release</Button>
         <Text>{saved}</Text>
+        <Text>{catalog}</Text>
+        <Text>{`ops${operations()}`}</Text>
       </View>
       <NativeSettingsView host={fixture.host}
         snapshot={{ projects: fixture.projects, activeTarget: null, librarySettings: {}, sourceId: "src-s3" }}

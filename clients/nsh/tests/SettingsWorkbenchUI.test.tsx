@@ -498,7 +498,7 @@ test("late discovery belongs to the previous provider editor", async () => {
   expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
 });
 
-test("discard restores API Key before disable and save dispatch", async () => {
+test("R2 discard restores API Key before clearing the default and disabling the provider", async () => {
   const app = await providerProbe();
   await app.waitFor("id:settings.models.editor.auth.none");
   await app.press("id:settings.models.editor.auth.none");
@@ -507,8 +507,11 @@ test("discard restores API Key before disable and save dispatch", async () => {
   expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
   await app.press("id:settings.models.editor.enabled");
   await app.waitFor("id:settings.models.disabledNotice");
-  await app.press("id:settings.models.saveProvider");
-  await app.waitUntil(() => app.texts().some(t => t.startsWith("save:")));
+  await app.press(modelId("clearDefault"));
+  await app.waitFor("prov-rev-13|none|true|gpt-5.4,gpt-5.4-mini|-");
+  await app.waitFor(modelId("disabledNotice"));
+  await app.press(modelId("saveProvider"));
+  await app.waitFor("prov-rev-14|none|false|gpt-5.4,gpt-5.4-mini|-");
   expect(app.texts()).toContain("save:false:apiKey");
 });
 
@@ -831,3 +834,139 @@ for (const theme of ["light", "dark"] as const) {
       expect(fill(key) === active).toBe(false);
   });
 }
+
+for (const edit of ["disable", "rename", "remove"]) test("R2 resolve default before model " + edit, async () => {
+  const app = await providerProbe();
+  await app.waitFor("prov-rev-12|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|-");
+  if (edit === "rename") {
+    await app.press(modelId("modelEdit.gpt-5.4"));
+    await app.clear(modelId("modelEditor.id"));
+    await app.type(modelId("modelEditor.id"), "renamed");
+    await app.press(modelId("modelEditor.save"));
+  } else {
+    await app.press(modelId(edit === "remove" ? "modelDelete.gpt-5.4" : "modelToggle.gpt-5.4"));
+  }
+  expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
+  expect(app.texts()).toContain("ops");
+  await app.press(modelId("clearDefault"));
+  await app.waitFor("prov-rev-13|none|true|gpt-5.4,gpt-5.4-mini|-");
+  await app.waitFor(modelId("dirtyBadge"));
+  await app.press(modelId("saveProvider"));
+  await app.waitFor("prov-rev-14|none|true|" + (edit === "rename" ? "renamed," : "") + "gpt-5.4-mini|-");
+  expect(app.texts()).toContain("ops default save");
+  expect(app.count(modelId("modelRow.gpt-5.4"))).toBe(edit === "disable" ? 1 : 0);
+});
+
+test("R2 new empty provider saves and rereads without discovery", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("addProvider"));
+  await app.press(modelId("addProvider"));
+  await app.press(modelId("template.custom-compatible"));
+  await app.clear(modelId("editor.name"));
+  await app.type(modelId("editor.name"), "Offline");
+  await app.clear(modelId("editor.baseUrl"));
+  await app.type(modelId("editor.baseUrl"), "https://offline.example/v1");
+  await app.press(modelId("editor.auth.none"));
+  await app.press(modelId("saveProvider"));
+  expect(app.texts()).toContain("ops save");
+  await app.waitFor("prov-rev-13|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|0");
+  await app.waitFor(modelId("provider.offline"));
+  expect(app.value(modelId("editor.baseUrl"))).toBe("https://offline.example/v1");
+  expect(app.texts()).toContain("Provider saved. Application to this project is pending.");
+});
+
+test("R2 model ordering survives save without clearing the default", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("modelRow.gpt-5.4-mini"));
+  await app.press(modelId("modelUp.gpt-5.4-mini"));
+  await app.press(modelId("saveProvider"));
+  await app.waitFor("prov-rev-13|gpt-5.4|true|gpt-5.4-mini,gpt-5.4|-");
+  expect(app.texts()).toContain("ops save");
+});
+
+const pluginsProbe = (entry = "./visual/ProdSettingsPluginsApp.tsx", colorScheme: "light" | "dark" = "light") =>
+  open(entry, { platform: "macos", width: 1160, height: 900, colorScheme });
+
+test("R2 MCP inventory hides argv and URL credentials from text and accessibility", async () => {
+  const app = await pluginsProbe();
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.mcp.item.private-url@local-mcp");
+  const visible = app.texts().join(" ");
+  const accessible = JSON.stringify(app.accessibility());
+  expect([visible.includes("private-marker"), accessible.includes("private-marker")]).toEqual([false, false]);
+  expect(app.texts()).toContain("stdio · npx");
+  expect(app.texts()).toContain("HTTP · https://mcp.areal.internal");
+});
+
+test("R2 bundled MCP connection names its plugin scope", async () => {
+  const app = await pluginsProbe();
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.mcp.connect.github-actions");
+  expect(app.accessibility("id:settings.mcp.connect.github-actions")?.name).toBe("Connect plugin");
+});
+
+test("R2 Manage plugin opens the owner while Details remains separate", async () => {
+  const app = await pluginsProbe();
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.view.plugin.pr-checklist");
+  expect(app.accessibility("id:settings.skills.view.plugin.pr-checklist")?.name).toBe("Details");
+  await app.press("text:Manage plugin");
+  await app.waitFor("id:settings.plugins.component.skill.pr-checklist");
+  expect(app.count("id:settings.skills.detailSheet")).toBe(0);
+});
+
+for (const theme of ["light", "dark"] as const) test("R2 Plugins active tab in " + theme, async () => {
+  const app = await pluginsProbe(undefined, theme);
+  const tabs = ["plugins", "mcp", "skills", "marketplaces"];
+  for (const tab of tabs) {
+    await app.press("id:settings.plugins.tab." + tab);
+    for (const id of tabs) {
+      const selector = "id:settings.plugins.tab." + id;
+      const fill = app.viewStyle(selector)?.backgroundColor?.slice(0, 7).toLowerCase();
+      expect(fill === surfacePalette(theme).accent.toLowerCase()).toBe(id === tab);
+      expect(app.accessibility(selector)?.selected).toBe(id === tab);
+    }
+  }
+});
+
+const delayedSkills = async () => {
+  const app = await pluginsProbe("./SkillsRefreshProbe.tsx");
+  await app.waitFor("id:settings.plugins.item.github-review@areal-official");
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("reads 1/1/1/1");
+  return app;
+};
+
+test("R2 delayed standalone read updates the Installed count with the rows", async () => {
+  const app = await delayedSkills();
+  await app.press("id:release");
+  await app.waitFor("id:settings.skills.item.user.standalone-1");
+  expect(app.texts()).toContain("Installed  5");
+});
+
+for (const late of [false, true]) test("R2 same-scope Refresh rereads catalog and all skill scopes, late=" + late, async () => {
+  const app = await delayedSkills();
+  if (!late) {
+    await app.press("id:release");
+    await app.waitFor("id:settings.skills.item.user.standalone-1");
+  }
+  await app.press("id:settings.plugins.refresh");
+  expect(app.texts()).toContain("reads 2/2/2/2");
+  await app.waitFor("id:settings.skills.item.user.standalone-2");
+  if (late) await app.press("id:release");
+  expect(app.count("id:settings.skills.item.user.standalone-1")).toBe(0);
+  expect(app.count("id:settings.skills.item.user.standalone-2")).toBe(1);
+});
+
+test("R2 rejected default change leaves the provider draft unsaved", async () => {
+  const app = await providerProbe();
+  await app.waitFor(modelId("modelRow.gpt-5.4"));
+  await app.press(modelId("modelDelete.gpt-5.4"));
+  await app.press("id:fail");
+  await app.press(modelId("clearDefault"));
+  await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation default")));
+  expect(app.count(modelId("dirtyBadge"))).toBe(1);
+  expect(app.count(modelId("modelRow.gpt-5.4"))).toBe(0);
+  expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
+  expect(app.texts()).toContain("prov-rev-12|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|-");
+});

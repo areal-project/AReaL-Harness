@@ -104,3 +104,9 @@ test("rail status, calm Electron layout and filtered discovery stay tied to the 
   await app.waitFor(id("dirtyBadge"));
   expect(app.count(id("dirtySwitchDialog"))).toBe(0);
 });
+
+test("R2 ChatGPT rail uses the OpenAI image", async () => {
+  const app = await settings();
+  await app.waitFor(id("chatgptEntry"));
+  expect(app.layout(id("chatgptEntry") + " >> " + id("openaiMark"))?.width).toBe(16);
+});
