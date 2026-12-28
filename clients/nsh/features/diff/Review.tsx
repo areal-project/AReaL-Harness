@@ -174,7 +174,7 @@ export function ReviewPane(
       if (id !== epoch) return;
       data.set(review);
       draft.set(readReviewComments(key()));
-      if (!turnId && review.git !== false && props.host.command) {
+      if (!turnId && props.project.alias && review.git !== false && props.host.command) {
         void readGitState(props).then(
           (state) => {
             if (!disposed && data() === review) git.set(state);

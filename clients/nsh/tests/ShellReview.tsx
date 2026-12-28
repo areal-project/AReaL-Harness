@@ -82,7 +82,7 @@ mount(() => (
   <Window id="main" title="Changes">
     <ReviewPane
       host={host}
-      project={{ projectId: "p" }}
+      project={{ projectId: "p", alias: { projectId: "p", sourceId: "source" } }}
       target={{ projectId: "p", threadId: "t" }}
       turns={["original"]}
       onSendComments={(batch) => {
