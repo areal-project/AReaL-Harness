@@ -631,6 +631,11 @@ export function useSessionNavigation(
             }
           }
           if (current()) {
+            // 同一次后台重读的错误由 observationErrors 持有，避免读成功后仍展示旧恢复错误。
+            if (services.reads?.recoveringSession?.(cause)) {
+              setRestoration({ ...owner, pending: false, error: "" });
+              return;
+            }
             attempt.failure = failure;
             setRestoration({
               ...owner,
@@ -823,6 +828,7 @@ export function useSessionNavigation(
   ) => {
     explicitSelection.current = true;
     const epoch = ++selectionEpoch.current;
+    services.reads?.cancelSessionRecovery?.({ projectId: pid, threadId: id });
     beginSessionLoad(id);
     if (id) void preloadMessageResponse();
     const logicalBefore = snapshotRef.current.projects.find((item) => item.id === pid);
@@ -870,6 +876,7 @@ export function useSessionNavigation(
   };
   const invalidateSelection = () => {
     selectionEpoch.current++;
+    services.reads?.cancelSessionRecovery?.();
     chosenHost.current = undefined;
     pendingSelection.current = undefined;
   };
