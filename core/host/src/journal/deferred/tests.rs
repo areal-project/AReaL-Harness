@@ -474,3 +474,58 @@ async fn r2_reserved_id_collision_returns_a_wire_error() -> Result<()> {
     );
     Ok(())
 }
+#[tokio::test]
+async fn deferred_lookup_and_fifo_survive_release_and_restart() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let first = key();
+    let second = key();
+    assert!(
+        journal
+            .deferred_find("other", "logical", first.command_id)
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        std::fs::read_dir(root.path().join("host/journals/records"))?.count(),
+        0
+    );
+    let a = journal.deferred(&first, submit("one")).await?;
+    journal.deferred(&second, submit("two")).await?;
+    let claimed = journal.deferred(&first, Claim(a.receipt_sequence)).await?;
+    let returned = journal
+        .deferred(&first, Release(claimed.receipt_sequence))
+        .await?;
+    assert!(matches!(returned.phase, Phase::Stored));
+    assert!(
+        journal
+            .deferred(&first, Dispatch(claimed.receipt_sequence, fence()))
+            .await
+            .is_err()
+    );
+    let journal = Journal::new(root.path())?;
+    assert!(journal.deferred_heads(None).as_slice() == std::slice::from_ref(&first));
+    assert!(
+        journal
+            .deferred_find("other", "logical", first.command_id)
+            .await
+            .is_err()
+    );
+    assert!(
+        journal
+            .deferred_find("device", "other", first.command_id)
+            .await
+            .is_err()
+    );
+    assert!(
+        journal
+            .deferred_find("device", "logical", first.command_id)
+            .await?
+            .unwrap()
+            .key
+            == first
+    );
+    journal.deferred(&first, Cancel).await?;
+    assert!(journal.deferred_heads(Some("project")) == [second]);
+    Ok(())
+}
