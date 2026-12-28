@@ -1,6 +1,12 @@
 import { storedThreadReader } from "./support/smoke-projects.mts";
 import { evaluateFrames } from "./support/frame-wait.mjs";
-import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
+import {
+  migrationSelection,
+  runMigration,
+  migrationRequest,
+  migrationToolState,
+  migrationPreviewMode,
+} from "./migration-scenarios.mjs";
 import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
@@ -170,17 +176,9 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" } }] }));
     return;
   }
-  const msgs = body.messages ?? [],
-    last = msgs.findLastIndex(
-      (m) =>
-        m.role === "user" &&
-        (!journey ||
-          typeof m.content !== "string" ||
-          !m.content.startsWith("AReaL runtime context (not a user request):")),
-    ),
-    content = msgs[last]?.content;
-  const text =
-    typeof content === "string" ? content : (content ?? []).map((x) => x.text ?? "").join("");
+  const msgs = body.messages ?? [];
+  const { last, text } = migrationRequest(msgs);
+  const toolState = migrationToolState(msgs, last);
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   const send = (delta, finish_reason = null) =>
     res.write(
@@ -202,7 +200,7 @@ const server = createServer(async (req, res) => {
     };
     return;
   }
-  if (text.includes("启动子任务") && msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  if (text.includes("启动子任务") && toolState === "pending") {
     send({ content: "父任务继续处理，子任务运行中。" });
     finishAgentParent = () => {
       send({ content: "父任务已完成。" });
@@ -211,9 +209,17 @@ const server = createServer(async (req, res) => {
     };
     return;
   }
+  if (text.includes("等待停止")) {
+    send({ content: "正在运行，等待下一步指令。" });
+    return;
+  }
+  const marker = "Current authoritative goal: ";
+  const context = msgs.findLast((m) => typeof m.content === "string" && m.content.includes(marker));
+  const view = context && JSON.parse(context.content.split(marker).at(-1));
+  // 定时任务和普通聊天使用同一提示，定时任务沿用下方的 Goal 回执流程。
   if (
-    (text.includes("子任务完成") || text === "检查当前项目") &&
-    !msgs.slice(last + 1).some((m) => m.role === "tool")
+    (text.includes("子任务完成") || (text === "检查当前项目" && !view?.goal)) &&
+    toolState === "none"
   ) {
     send({
       tool_calls: [
@@ -229,17 +235,7 @@ const server = createServer(async (req, res) => {
       ],
     });
     send({}, "tool_calls");
-    res.end("data: [DONE]\n\n");
-    return;
-  }
-  if (text.includes("等待停止")) {
-    send({ content: "正在运行，等待下一步指令。" });
-    return;
-  }
-  const marker = "Current authoritative goal: ";
-  const context = msgs.findLast((m) => typeof m.content === "string" && m.content.includes(marker));
-  const view = context && JSON.parse(context.content.split(marker).at(-1));
-  if (view?.goal?.objective === "检查当前项目" && view.goal.report?.status !== "complete") {
+  } else if (view?.goal?.objective === "检查当前项目" && view.goal.report?.status !== "complete") {
     const args = {
       expectedRevision: view.revision,
       status: "complete",
@@ -250,7 +246,7 @@ const server = createServer(async (req, res) => {
     const fn = { name: "goal_update", arguments: JSON.stringify(args) };
     send({ tool_calls: [{ index: 0, id: randomUUID(), type: "function", function: fn }] });
     send({}, "tool_calls");
-  } else if (text.includes("审批写入") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  } else if (text.includes("审批写入") && toolState === "none") {
     send({
       tool_calls: [
         {
@@ -268,7 +264,7 @@ const server = createServer(async (req, res) => {
       ],
     });
     send({}, "tool_calls");
-  } else if (text.includes("需要问答") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  } else if (text.includes("需要问答") && toolState === "none") {
     send({
       tool_calls: [
         {
@@ -292,7 +288,7 @@ const server = createServer(async (req, res) => {
       ],
     });
     send({}, "tool_calls");
-  } else if (text.includes("启动子任务") && !msgs.slice(last + 1).some((m) => m.role === "tool")) {
+  } else if (text.includes("启动子任务") && toolState === "none") {
     send({
       tool_calls: ["子任务完成", "子任务等待停止", "子任务完成 · 检查参考来源"].map(
         (prompt, index) => ({
@@ -1730,27 +1726,9 @@ try {
           await openPanel("预览");
           const { openMigrationPreview, closeHostPreview } =
             await import("./conversation-native.mjs");
-          let mode = "bundled";
-          if (packagedResources) {
-            const build = JSON.parse(
-              await readFile(join(packagedResources, "desktop-build.json"), "utf8"),
-            );
-            mode = build.browserRuntimeMode;
-            assert.equal(
-              mode,
-              existsSync(join(packagedResources, "areal-browser")) ? "bundled" : "external",
-            );
-            if (mode === "external") {
-              const core = JSON.parse(
-                await readFile(join(packagedResources, "areal-core/manifest.json"), "utf8"),
-              );
-              assert.match(build.browserRuntime?.descriptorSha256, /^[a-f0-9]{64}$/);
-              assert.equal(
-                core.browserRuntimeDescriptorSha256,
-                build.browserRuntime.descriptorSha256,
-              );
-            }
-          }
+          const mode = packagedResources
+            ? await migrationPreviewMode(packagedResources)
+            : "bundled";
           await openMigrationPreview(page, previewUrl, mode);
           if (mode === "bundled") {
             await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
@@ -1759,7 +1737,9 @@ try {
           } else {
             assert.deepEqual(previewLoads, []);
             checks.push(
-              "External browser offers download and signed offline import before first use",
+              mode === "unavailable"
+                ? "Local build without signed browser media reports installation unavailable"
+                : "External browser offers download and signed offline import before first use",
             );
           }
           await shot("06-preview");
