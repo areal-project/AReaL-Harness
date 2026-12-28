@@ -123,6 +123,26 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     };
   }, [key]);
   const isSide = thread.conversation?.kind === "side";
+  function blockUnappliedSelection() {
+    if (!session.cold.dirty) return false;
+    setDeliveryNotice({
+      inline: true,
+      resetSelection: true,
+      message: t("chat.queue.selectionPending"),
+    });
+    return true;
+  }
+  function freezeSelection() {
+    const owner = session.cold.local;
+    if (!owner) return;
+    const version = Number(composerDraftStorage.getItem(key + ":version"));
+    return {
+      ...owner,
+      delta: session.cold.delta,
+      accepted: session.cold.reset,
+      draftRevision: Number.isSafeInteger(version) && version >= 0 ? version : 0,
+    };
+  }
   const submit = async (value: string, invert = false, approvePlan = false) => {
     if (
       consumed.current === draft ||
@@ -193,9 +213,13 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       }
       // 引用与批注只有实时发送协议能完整表达，不能把它们从请求中裁掉。
       const owner =
-        session.cold.local && !captured.comments.length && !captured.references.length
-          ? session.cold.local
-          : undefined;
+        !captured.comments.length && !captured.references.length ? freezeSelection() : undefined;
+      if (!owner && blockUnappliedSelection()) return;
+      if (owner && owner.delta.expectedConfigRevision === undefined) {
+        draft.setAdmissionError(t("chat.queue.waitForConfig"));
+        return;
+      }
+      setDeliveryNotice(null);
       const isSlashCommand = /^\/[A-Za-z0-9_-]/.test(submittedInput.text.trimStart());
       const prior = getPendingMessage(key);
       const acceptedTurn =
@@ -221,16 +245,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       consumed.current = draft;
       enqueueDraft(key, {
         id: crypto.randomUUID(),
-        ...(owner
-          ? {
-              deferred: {
-                ...owner,
-                delta: session.cold.delta,
-                accepted: session.cold.accepted,
-                draftRevision: Number(composerDraftStorage.getItem(key + ":version") ?? 0),
-              },
-            }
-          : {}),
+        ...(owner ? { deferred: owner } : {}),
         text: value,
         files: [...draft.files],
         context: captured,
@@ -277,7 +292,14 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     sideCommand: ReturnType<typeof parseSideSlashCommand> | null,
     job?: OutgoingDraft,
   ) => {
-    const deferred = job?.deferred;
+    const deferred = job?.retryDeferred ? freezeSelection() : job?.deferred;
+    if (job?.retryDeferred) {
+      if (deferred && deferred.delta.expectedConfigRevision === undefined) {
+        updateDraft(key, job.id, { status: "failed", reason: t("chat.queue.waitForConfig") });
+        return;
+      }
+      updateDraft(key, job.id, { status: "active", deferred, retryDeferred: false });
+    }
     const files = job?.files ?? draft.files;
     const submittedInput = composerInput(value, files);
     const prior = getPendingMessage(key);
@@ -588,6 +610,15 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         draft.api.current?.setText(value);
       const error = e as RecoveryFailure;
       const isUnknown = Boolean(error.submissionUnknown);
+      if (
+        deferred &&
+        sendStarted &&
+        !isUnknown &&
+        ["TARGET_CHANGED", "CORE_INCOMPATIBLE", "EXPIRED", "FORBIDDEN"].includes(
+          errorCode(error) ?? "",
+        )
+      )
+        deferred.accepted();
       // 准备附件可能抛出它自己的 UNKNOWN；只有已派发的操作才有可核对的消息、配置或目标回执。
       const resolvedRequestId = preDispatchPendingId
         ? (error.requestId ?? preDispatchPendingId)
@@ -610,7 +641,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           unsupportedEffort ||
           preDispatchAbortOrBlock ||
           (!sendStarted && files.length)) &&
-        ((deferred && e instanceof SendCancelled) || isCurrent()) &&
+        (!!deferred || isCurrent()) &&
         draftVersion() === submittedDraftVersion &&
         !composerDraftStorage.getItem(key) &&
         !attachmentDrafts.get(key)?.some((file) => !files.includes(file)) &&
@@ -626,7 +657,9 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         }
         if (draft.ownsSharedEditor()) draft.api.current?.setText(value);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
-        if (deferred) {
+        if (deferred && !sendStarted && files.length) {
+          if (isCurrent()) draft.setAdmissionError(draft.admissionText(error, job.files));
+        } else if (deferred) {
           if (!(e instanceof SendCancelled) && isCurrent())
             setDeliveryNotice({ ...presentError(t, error), inline: true });
         } else if (unsupportedEffort) session.showDeliveryNotice(error);
@@ -644,6 +677,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
             });
           }
         } else draft.setAdmissionError(draft.admissionText(error, job.files));
+      } else if (job && deferred && e instanceof SendCancelled) {
+        updateDraft(key, job.id);
       } else if (job) {
         updateDraft(
           key,
@@ -654,7 +689,13 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
                 requestId: resolvedRequestId,
                 ...(stopRequested ? { stopOnAcceptance: true } : {}),
               }
-            : { status: "failed", reason: draft.admissionText(error, job.files) },
+            : {
+                status: "failed",
+                reason: draft.admissionText(error, job.files),
+                ...(deferred
+                  ? { deferred: undefined, preparation: undefined, retryDeferred: true }
+                  : {}),
+              },
         );
         if (isCurrent() && !(e instanceof SendCancelled) && !(isUnknown && resolvedRequestId))
           session.showDeliveryNotice(error);
@@ -720,7 +761,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   };
   const continueExecution = async () => {
     if (session.desktopUnsupported || !session.canContinue || disabled || sending.has(key)) return;
-    if (session.inspection.request()) return;
+    if (blockUnappliedSelection() || session.inspection.request()) return;
     markSending(key, true);
     setDeliveryNotice(null);
     try {

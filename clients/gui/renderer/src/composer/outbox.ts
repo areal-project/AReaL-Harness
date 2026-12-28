@@ -10,7 +10,7 @@ import type { captureMessageContext } from "../ComposerSubmission.js";
 export type OutgoingDraft = outbox.OutgoingDraft<
   ComposerDraftAttachment,
   ReturnType<typeof captureMessageContext>
-> & { deferred?: FrozenSend; preparation?: Preparation };
+> & { deferred?: FrozenSend; preparation?: Preparation; retryDeferred?: boolean };
 
 // 仅存放本窗口尚未交给服务的输入。每个会话只有队首能登记持久请求身份。
 const rows = new Map<string, readonly OutgoingDraft[]>();
@@ -106,7 +106,14 @@ export function updateDraft(
   id: string,
   patch?: Pick<
     OutgoingDraft,
-    "status" | "requestId" | "reason" | "queueItemId" | "stopOnAcceptance" | "preparation"
+    | "status"
+    | "requestId"
+    | "reason"
+    | "queueItemId"
+    | "stopOnAcceptance"
+    | "preparation"
+    | "deferred"
+    | "retryDeferred"
   >,
 ) {
   const items = read(key);
