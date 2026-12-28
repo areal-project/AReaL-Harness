@@ -147,7 +147,7 @@ impl Host {
 }
 
 impl Session {
-    fn deferred_principal(&self) -> String {
+    pub(super) fn deferred_principal(&self) -> String {
         principal(&self.host_peer, &self.source_id, &self.peer)
     }
     pub(super) async fn deferred_request(&self, project: &str, request: &Value) -> Result<Value> {

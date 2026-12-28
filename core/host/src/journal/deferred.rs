@@ -535,7 +535,12 @@ impl Store {
         let (stamp, mut record) = self.take_record(project)?;
         if let Action::Dispatch(_, fence) = &action {
             let entry = json!({"operationId":fence.request_id,"method":fence.method,"params":{"threadId":key.thread_id}});
-            check_admission(&serde_json::to_value(&record.snapshot)?, &entry, true)?;
+            check_target_admission(
+                &serde_json::to_value(&record.snapshot)?,
+                &record.deferred_send_v1,
+                &entry,
+                true,
+            )?;
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?

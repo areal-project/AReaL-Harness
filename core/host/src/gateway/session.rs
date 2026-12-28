@@ -129,7 +129,8 @@ impl gateway_owner::LocalSession {
         let disabled = !self.0.deferred_send
             && DEFERRED_METHODS.contains(&method)
             && reply["code"] == "CAPABILITY_UNAVAILABLE";
-        if !disabled && !matches!(method, "session.create" | "session.send") {
+        let deferred = self.0.deferred_send && DEFERRED_METHODS.contains(&method);
+        if !disabled && !deferred && !matches!(method, "session.create" | "session.send") {
             return;
         }
         let (Some(project), Some(command)) = (
@@ -138,6 +139,25 @@ impl gateway_owner::LocalSession {
         ) else {
             return;
         };
+        if deferred {
+            reply["commandId"] = json!(command);
+            let code = reply["code"].as_str().unwrap_or_default();
+            // 只有查明原主体没有持久记录时，才能声明这次拒绝未受理。
+            let absent = if let Ok(id) = uuid::Uuid::parse_str(command) {
+                matches!(
+                    self.0
+                        .host
+                        .journal
+                        .deferred_find(&self.0.deferred_principal(), project, id)
+                        .await,
+                    Ok(None)
+                )
+            } else {
+                false
+            };
+            reply["submissionUnknown"] = json!(!absent || submission_unknown(code, error));
+            return;
+        }
         // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
         let deterministic = matches!(
             reply["code"].as_str(),
@@ -289,6 +309,7 @@ pub(crate) fn error_code(message: &str) -> &str {
     }
     match message {
         "INVALID_PARAMS"
+        | "EXPIRED"
         | "STALE_GENERATION"
         | "STALE_EPOCH"
         | "CONTROL_BUSY"

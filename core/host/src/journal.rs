@@ -679,8 +679,15 @@ impl Store {
         entry: &Value,
         block_target: bool,
     ) -> Result<()> {
-        let (_, snapshot) = self.native_snapshot(project)?;
-        check_admission(&snapshot, entry, block_target)
+        self.ensure_empty(project)?;
+        self.with_record(project, |record| {
+            check_target_admission(
+                &serde_json::to_value(&record.snapshot)?,
+                &record.deferred_send_v1,
+                entry,
+                block_target,
+            )
+        })?
     }
 
     pub(crate) fn native_admit(
@@ -691,7 +698,9 @@ impl Store {
         entry: Value,
         block_target: bool,
     ) -> Result<()> {
-        check_admission(&snapshot, &entry, block_target)?;
+        self.with_record(project, |record| {
+            check_target_admission(&snapshot, &record.deferred_send_v1, &entry, block_target)
+        })??;
         snapshot["pending"].as_array_mut().unwrap().push(entry);
         self.native_replace(project, revision, snapshot)
     }
@@ -1149,6 +1158,15 @@ impl std::fmt::Display for PendingTarget {
 impl std::error::Error for PendingTarget {}
 
 fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Result<()> {
+    check_target_admission(snapshot, &[], entry, block_target)
+}
+
+fn check_target_admission(
+    snapshot: &Value,
+    deferred: &[deferred::Row],
+    entry: &Value,
+    block_target: bool,
+) -> Result<()> {
     let key = submission_id(entry).context("INVALID_PARAMS")?;
     let pending = snapshot["pending"].as_array().context("INVALID_PARAMS")?;
     let outcomes = snapshot["outcomes"].as_object().context("INVALID_PARAMS")?;
@@ -1189,6 +1207,18 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
                     .filter(|id| id.as_str().is_some_and(|id| !id.is_empty()))
                     .map(|id| ("threadId", id))
             });
+        if let Some(("threadId", thread)) = target {
+            ensure!(
+                !deferred.iter().any(|row| {
+                    *thread == row.key.thread_id
+                        && matches!(
+                            row.phase,
+                            deferred::Phase::Dispatching | deferred::Phase::Unknown
+                        )
+                }),
+                PendingTarget
+            );
+        }
         ensure!(
             !pending.iter().any(|row| {
                 let settled = row["remote"].is_object()
