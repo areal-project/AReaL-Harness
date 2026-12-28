@@ -1148,6 +1148,22 @@ mod tests {
     }
 
     #[test]
+    fn turn_submit_digest_includes_only_supplied_configuration() {
+        let mut params = json!({"requestId":"original","threadId":"thread","expectedConfigRevision":1,
+            "intent":{"type":"message","input":[{"type":"text","text":"hello"}]}});
+        let method = "areal/turn/submit";
+        let original = digest::<areal_protocol::desktop::TurnSubmit>(&params).unwrap();
+        assert_eq!(
+            request_digest(method, &params, &Value::Null),
+            Some(original.clone())
+        );
+        params["parameters"] = json!({"reasoningEffort":"high"});
+        let changed = digest::<areal_protocol::desktop::TurnSubmitParams>(&params).unwrap();
+        assert_ne!(changed, original);
+        assert_eq!(request_digest(method, &params, &Value::Null), Some(changed));
+    }
+
+    #[test]
     fn plugin_runtime_receipt_digest_includes_the_original_request_id() {
         let method = "areal/plugin/hooks/configure";
         let params = json!({"requestId":"original","id":"example@market","expectedDigest":"package","definitionDigest":"definition","enabled":true,"trusted":true});

@@ -16,6 +16,13 @@ fn send(f: &Fixture, text: &str) -> Value {
         .remove("serviceGeneration");
     req
 }
+fn configured_send(f: &Fixture, text: &str) -> Value {
+    let mut req = send(f, text);
+    req["params"]["model"] = json!({"providerId":"provider","modelId":"model"});
+    req["params"]["parameters"] = json!({"reasoningEffort":"high"});
+    req["params"]["options"] = json!({"permissionPreset":"ask"});
+    req
+}
 fn read(f: &Fixture, req: &Value) -> Value {
     f.request("command.read", json!({"commandId":req["commandId"]}), None)
 }
@@ -31,9 +38,17 @@ fn ready() -> Value {
 fn caps() -> Value {
     json!({"features":{"ordinaryTurnSubmit":true,"atomicObserveOwnership":true,"threadCreationJournal":{"binding":{"identity":"store","journalEpoch":"epoch","coreInstanceId":"instance"}}},"methods":["areal/turn/submit","areal/request/read"]})
 }
+fn atomic_caps() -> Value {
+    let mut value = caps();
+    value["features"]["atomicTurnSubmitConfig"] = json!(true);
+    value
+}
 async fn submit(f: &mut Fixture) -> CoreCall {
+    submit_with_caps(f, caps()).await
+}
+async fn submit_with_caps(f: &mut Fixture, capabilities: Value) -> CoreCall {
     f.call("areal/server/status").await.reply(ready());
-    f.call("areal/capabilities").await.reply(caps());
+    f.call("areal/capabilities").await.reply(capabilities);
     f.call("areal/thread/observe")
         .await
         .reply(Fixture::idle_thread(2));
@@ -285,22 +300,40 @@ async fn run_deferred_dispatch_cancel_uses_real_target_once() {
 #[tokio::test(flavor = "current_thread")]
 async fn deferred_drop_reconciles_strict_original_request_after_restart() {
     tokio::task::LocalSet::new()
-        .run_until(run_deferred_drop_reconciles_strict_original_request_after_restart())
+        .run_until(recover_dropped_submit(false))
         .await;
 }
-async fn run_deferred_drop_reconciles_strict_original_request_after_restart() {
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_atomic_config_recovers_only_the_original_digest() {
+    tokio::task::LocalSet::new()
+        .run_until(recover_dropped_submit(true))
+        .await;
+}
+async fn recover_dropped_submit(delta: bool) {
     let mut f = Fixture::new().await;
-    let req = send(&f, "only once");
+    let (req, capabilities) = if delta {
+        (configured_send(&f, "only once"), atomic_caps())
+    } else {
+        (send(&f, "only once"), caps())
+    };
     enabled(&f, "a").request(&req).await.unwrap();
-    let call = submit(&mut f).await;
+    let call = submit_with_caps(&mut f, capabilities).await;
     let params = call.request["params"].clone();
     let fence = persisted(&f)["fence"].clone();
     assert_eq!(params["requestId"], fence["requestId"]);
-    let typed: areal_protocol::desktop::TurnSubmit =
+    assert_eq!(params["expectedConfigRevision"], 2);
+    for field in ["model", "parameters", "options"] {
+        assert_eq!(params.get(field), req["params"].get(field));
+    }
+    let typed: areal_protocol::desktop::TurnSubmitParams =
         serde_json::from_value(params.clone()).unwrap();
+    let digest = storage::digest(&serde_json::to_vec(&typed).unwrap());
+    let original = storage::digest(&serde_json::to_vec(&typed.submission).unwrap());
+    assert_eq!(digest != original, delta);
+    assert_eq!(digest, fence["digest"]);
     assert_eq!(
-        storage::digest(&serde_json::to_vec(&typed).unwrap()),
-        fence["digest"]
+        controls::native_digest("areal/turn/submit", &params).unwrap(),
+        Some(digest)
     );
     let crash = tempfile::tempdir().unwrap();
     let dir = crash.path().join("host/journals/records");
@@ -336,7 +369,11 @@ async fn run_deferred_drop_reconciles_strict_original_request_after_restart() {
         );
         let mut result = json!({"requestId":params["requestId"],"method":"areal/turn/submit","threadId":"thread","identity":"store","digest":fence["digest"],"operation":{"method":"areal/turn/submit","requestId":params["requestId"],"target":{"kind":"thread","threadId":"thread"}},"status":"completed","result":{"turn":{"id":"recovered"}}});
         if !valid {
-            result["digest"] = json!(ORIGINAL_DIGEST);
+            result["digest"] = if delta {
+                json!(original)
+            } else {
+                json!(ORIGINAL_DIGEST)
+            };
         }
         lookup.reply(json!({"data":[result]}));
         let receipt = reading.await.unwrap().1.unwrap();
@@ -496,33 +533,30 @@ async fn config_rejections() {
         "NOT_FOUND"
     );
     assert_eq!(storage::json_records(&records, false).unwrap(), before);
-    for delta in [true, false] {
-        let mut req = send(&f, "original");
-        if delta {
-            req["params"]["model"] = json!({"providerId":"provider","modelId":"model"});
-        } else {
+    for (capabilities, expected) in [
+        (caps(), "CORE_INCOMPATIBLE"),
+        (atomic_caps(), "TARGET_CHANGED"),
+    ] {
+        let mut req = configured_send(&f, "original");
+        if expected == "TARGET_CHANGED" {
             req["params"]["expectedConfigRevision"] = json!(1);
         }
         session.request(&req).await.unwrap();
         f.call("areal/server/status").await.reply(ready());
-        f.call("areal/capabilities").await.reply(caps());
-        f.call("areal/thread/observe")
-            .await
-            .reply(Fixture::idle_thread(2));
+        f.call("areal/capabilities").await.reply(capabilities);
+        if expected == "TARGET_CHANGED" {
+            f.call("areal/thread/observe")
+                .await
+                .reply(Fixture::idle_thread(2));
+        }
         let receipt = phase(&f, &req, "rejected").await;
-        assert_eq!(
-            receipt["error"]["code"],
-            if delta {
-                "CORE_INCOMPATIBLE"
-            } else {
-                "TARGET_CHANGED"
-            }
-        );
+        assert_eq!(receipt["error"]["code"], expected);
+        assert_eq!(session.request(&req).await.unwrap(), receipt);
         assert!(f.calls.try_recv().is_err());
     }
-    let req = send(&f, "rejection");
+    let req = configured_send(&f, "rejection");
     session.request(&req).await.unwrap();
-    let call = submit(&mut f).await;
+    let call = submit_with_caps(&mut f, atomic_caps()).await;
     let response = json!({"id":call.request["id"],"error":{"code":-32009,"message":"private diagnostic","data":{"outcome":{"kind":"rejected"}}}});
     call.responses
         .send(CoreResponse::Message(response))
@@ -530,6 +564,10 @@ async fn config_rejections() {
     let result = phase(&f, &req, "rejected").await;
     assert_eq!(result["error"]["code"], "TARGET_CHANGED");
     assert!(!result.to_string().contains("private diagnostic"));
+    let record: Value = storage::read(&record_path(&f)).unwrap();
+    let rows = record["deferredSendV1"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| row["input"].is_null()));
     assert_eq!(session.request(&req).await.unwrap(), result);
     assert!(f.calls.try_recv().is_err());
 }
