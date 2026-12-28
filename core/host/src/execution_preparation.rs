@@ -1,5 +1,6 @@
 //! Host 准备目录、配置和工具归属；Core 与原请求回执拥有执行结果。
 use super::browser_service::{BrowserProvider, PendingPageBind};
+use super::schedule_connection::PreDispatchError;
 use super::{Host, library_store, session_commands, worktree_catalog};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -260,16 +261,14 @@ impl PreparedCore {
         }
     }
 
-    fn validate_dispatch(&self, source: &str, params: &Value) -> Result<Rc<Host>> {
-        let host = self.host.upgrade().context("CAPABILITY_UNAVAILABLE")?;
-        host.admission()?;
+    fn validate_dispatch(&self, host: &Host, source: &str, params: &Value) -> Result<()> {
         ensure!(
             host.gateway.workbench.active_source().as_deref() == Some(source),
             "RESYNC_REQUIRED"
         );
         let connections = &host.schedules.connections;
         ensure!(
-            connections.shared_identity(&host, &self.project)? == self.scope,
+            connections.shared_identity(host, &self.project)? == self.scope,
             "RESYNC_REQUIRED"
         );
         if let Some((lease, identity)) = &self.browser {
@@ -281,19 +280,26 @@ impl PreparedCore {
             );
             ensure!(
                 connections.frontend_owns(lease)
-                    && connections.workbench_identity(&host, &self.project, lease)? == *identity,
+                    && connections.workbench_identity(host, &self.project, lease)? == *identity,
                 "CAPABILITY_UNAVAILABLE"
             );
-            connections.workbench_validate(&host, &self.project, lease, &self.method, params)?;
+            connections.workbench_validate(host, &self.project, lease, &self.method, params)?;
         }
-        Ok(host)
+        Ok(())
     }
 
     pub(super) async fn dispatch(&mut self, source: &str, params: &Value) -> Result<Value> {
         let pending = self.pending.take();
+        let rejected = |e| PreDispatchError::wrap(e, false);
         let host = self
-            .validate_dispatch(source, params)
-            .map_err(|e| super::schedule_connection::PreDispatchError::wrap(e, false))?;
+            .host
+            .upgrade()
+            .context("CAPABILITY_UNAVAILABLE")
+            .map_err(rejected)?;
+        host.admission()
+            .map_err(|e| PreDispatchError::wrap(e, true))?;
+        self.validate_dispatch(&host, source, params)
+            .map_err(rejected)?;
         let connections = &host.schedules.connections;
         let result = if let Some((lease, _)) = &self.browser {
             core_result(

@@ -370,6 +370,7 @@ impl Host {
         let gate = self.gate(id)?;
         let _guard = gate.read().await;
         self.revalidate_deferred(row)?;
+        self.admission().map_err(|_| fail("RECONNECTING"))?;
         ensure!(self.scope_current(id, &scope), "RECONNECTING");
         let fence = Fence {
             request_id: Uuid::parse_str(&typed.request_id)?,
@@ -394,7 +395,7 @@ impl Host {
                 Completion::Dispatched(token),
                 Phase::rejected(&error.to_string()),
             )
-        } else if !self.scope_current(id, &scope) {
+        } else if !self.scope_current(id, &scope) || self.admission().is_err() {
             Action::ReleaseUnsent(token)
         } else {
             let response = if let Some(prepared) = &mut execution {

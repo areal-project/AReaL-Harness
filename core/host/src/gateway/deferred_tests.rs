@@ -851,6 +851,74 @@ async fn deferred_project_lifecycle_blocker_releases_before_dispatch() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn deferred_host_stop_before_prepared_dispatch_is_retryable() {
+    use crate::server::schedule_connection::PreDispatchError;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let mut prepared = f
+                .host
+                .gateway
+                .workbench
+                .prepare_execution(
+                    &f.host,
+                    "connection",
+                    "project",
+                    "areal/turn/submit",
+                    json!({"threadId":"thread"}),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let _active = f.host.stop_admission.begin();
+            let error = prepared.dispatch().await.unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<crate::wire::Error>().unwrap().code,
+                "stopInProgress"
+            );
+            assert!(error.downcast_ref::<PreDispatchError>().unwrap().retry);
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_host_stop_after_fence_preserves_prepared_input() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.workbench.test_source(&f.source);
+            let req = send(&f, "original");
+            f.host.gateway.before_deferred_rpc.set(Some(|host| {
+                assert!(host.journal.deferred_blocks_stop(Some("project"), true));
+                let _active = host.stop_admission.begin();
+                let pending = json!({"method":"host.stop","strategy":"cancel","state":"acceptedPending","projects":[]});
+                host.publish_host_stop(&pending).unwrap();
+            }));
+            enabled(&f, "a").request(&req).await.unwrap();
+            observe(&mut f, Fixture::idle_thread(2)).await;
+            f.workspace_admission().await;
+            let stored = durable_phase(&f, "stored").await;
+            assert_eq!(f.host.slots.borrow()["project"].state, "ready");
+            assert!(stored["fence"].is_null());
+            assert_eq!(stored["input"]["params"]["text"], "original");
+            assert!(f.calls.try_recv().is_err());
+            let mut stop = f.host.stop.borrow().clone().unwrap();
+            stop["state"] = json!("blocked");
+            stop["hostBlocked"] = json!(true);
+            f.host.publish_host_stop(&stop).unwrap();
+            let call = submit(&mut f).await;
+            assert_eq!(call.request["params"]["intent"]["input"][0]["text"], "original");
+            call.reply(json!({"turn":{"id":"once"}}));
+            assert_eq!(phase(&f, &req, "accepted").await["turnId"], "once");
+            assert!(f.calls.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn deferred_connection_lost_after_fence_before_rpc_is_retryable() {
     tokio::task::LocalSet::new()
         .run_until(async {
