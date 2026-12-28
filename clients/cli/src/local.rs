@@ -43,6 +43,49 @@ fn token(path: &std::path::Path) -> Result<String> {
         .context("missing launcher identity")?
         .into())
 }
+fn builtin_profile(
+    instructions: &str,
+    skills: &[Value],
+    read_only: bool,
+    allow_write: bool,
+) -> Value {
+    let connection = allow_write && !read_only;
+    // 权限属于不可变的 Profile 版本。旧会话仍可引用原先的默认版本。
+    let mut digest = Sha256::new();
+    digest.update(format!("{instructions}{skills:?}"));
+    if connection {
+        digest.update(b":connection");
+    } else if read_only {
+        digest.update(b":plan");
+    }
+    json!({
+        "id":"claude-cli", "revision":format!("{:x}", digest.finalize()),
+        "displayName":"Claude CLI client", "instructions":instructions, "skills":skills,
+        "readOnly":read_only, "allowThreadProcesses":false, "allowConnectionProcesses":connection,
+    })
+}
+
+fn register_builtin(
+    deployment: &mut Value,
+    args: &Cli,
+    instructions: &str,
+    skill_refs: &[Value],
+) -> Result<Value> {
+    let read_only = args.permission_mode == "plan";
+    let connection = args.agent.is_none() && args.allow_write && !read_only;
+    let profile = builtin_profile(instructions, skill_refs, read_only, connection);
+    let profiles = deployment["profiles"]
+        .as_array_mut()
+        .context("deployment profiles must be an array")?;
+    profiles.push(profile.clone());
+    // 恢复并切换模型时 Core 会重新解析会话保留的版本，不能改绑到可写版本。
+    if connection {
+        profiles.push(builtin_profile(instructions, skill_refs, false, false));
+        profiles.push(builtin_profile(instructions, skill_refs, true, false));
+    }
+    Ok(profile)
+}
+
 impl Local {
     pub async fn start(args: &Cli) -> Result<Self> {
         if let Some(endpoint) = &args.endpoint {
@@ -167,11 +210,7 @@ impl Local {
             String::new()
         };
         let read_only = args.permission_mode == "plan";
-        let profile = json!({"id":"claude-cli","revision":format!("{:x}",Sha256::digest(format!("{instructions}{skill_refs:?}").as_bytes())),"displayName":"Claude CLI client","instructions":instructions,"skills":skill_refs,"readOnly":read_only,"allowThreadProcesses":false});
-        deployment["profiles"]
-            .as_array_mut()
-            .context("deployment profiles must be an array")?
-            .push(profile.clone());
+        let profile = register_builtin(&mut deployment, args, &instructions, &skill_refs)?;
         let deployment_path = temporary.path().join("deployment.json");
         protected(&deployment_path, &serde_json::to_vec(&deployment)?)?;
         let mut env = BTreeMap::<String, String>::new();
@@ -431,4 +470,99 @@ impl Local {
         }
         Ok(())
     }
+}
+
+#[test]
+fn cli_profile_versions_separate_window_process_authority() {
+    let ordinary = builtin_profile("", &[], false, false);
+    let writable = builtin_profile("", &[], false, true);
+    let plan = builtin_profile("", &[], true, true);
+    assert_eq!(writable["allowConnectionProcesses"], true);
+    assert_eq!(writable["allowThreadProcesses"], false);
+    for denied in [ordinary, plan] {
+        assert_eq!(denied["allowConnectionProcesses"], false);
+        assert_ne!(denied["revision"], writable["revision"]);
+    }
+}
+
+#[tokio::test]
+async fn writable_model_resume_preserves_ordinary() -> Result<()> {
+    writable_model_resume(false).await
+}
+
+#[tokio::test]
+async fn writable_model_resume_preserves_plan() -> Result<()> {
+    writable_model_resume(true).await
+}
+
+#[cfg(test)]
+async fn writable_model_resume(plan: bool) -> Result<()> {
+    use areal_engine::{Engine, desktop::ConfiguredModels, model::UnconfiguredModel};
+    use std::{fs, sync::Arc};
+
+    let state = tempfile::tempdir()?;
+    let open = || {
+        Engine::open(
+            state.path(),
+            Arc::new(UnconfiguredModel),
+            Default::default(),
+        )
+    };
+    let engine = open()?;
+    let saved = builtin_profile("project", &[], plan, false);
+    let path = state.path().join("deployment.json");
+    fs::write(&path, json!({"profiles":[saved]}).to_string())?;
+    engine.install_deployment(&path)?;
+    let thread = engine.create("/workspace".into()).await?;
+    let previous = engine
+        .configure_thread(serde_json::from_value(json!({
+            "threadId":thread.id,"expectedRevision":1,
+            "agentProfile":{"id":saved["id"],"revision":saved["revision"]}
+        }))?)
+        .await?;
+    engine.shutdown().await;
+    drop(engine);
+    // 只保留会话，验证新部署能独立解析旧版本，避免缓存目录掩盖缺失。
+    fs::remove_file(state.path().join("desktop/catalog.json"))?;
+    let Some(Command::Exec(args)) = MultitoolCli::try_parse_from([
+        "areal",
+        "exec",
+        "next",
+        "--resume",
+        &thread.id,
+        "--allow-write",
+        "--model",
+        "fixture:other",
+    ])?
+    .command
+    else {
+        panic!("expected exec")
+    };
+    let mut deployment = json!({"profiles":[]});
+    let active = register_builtin(&mut deployment, &args, "project", &[])?;
+    assert_eq!(active["allowConnectionProcesses"], true);
+    fs::write(&path, deployment.to_string())?;
+    let engine = open()?;
+    engine.install_deployment(&path)?;
+    engine.install_configured_models(ConfiguredModels {
+        providers: serde_json::from_value(json!([{
+            "id":"fixture","revision":0,"endpoint":"http://127.0.0.1:9",
+            "protocol":"chatCompletions","models":["other"]
+        }]))?,
+        provider_ids: ["fixture".into()].into(),
+        ..Default::default()
+    })?;
+    let (provider, model) = args.model.as_deref().unwrap().split_once(':').unwrap();
+    assert_eq!(engine.read(&thread.id, false).await?.id, thread.id);
+    let resumed = engine
+        .configure_thread(serde_json::from_value(json!({
+            "threadId":args.resume,"expectedRevision":previous.revision,
+            "model":{"providerId":provider,"modelId":model}
+        }))?)
+        .await?;
+    assert_eq!(resumed.profile, previous.profile);
+    assert_eq!(resumed.read_only, plan);
+    assert!(!resumed.profile.unwrap().allow_connection_processes);
+    engine.shutdown().await;
+    Ok(())
 }

@@ -391,6 +391,10 @@ host-release-soak: $(CORE_BUILD_DEP) ## 隔离独立 Host 多代浸泡，参数�
 host-release-soak-test:
 	node --test scripts/tests/test_host_release_soak.mjs
 
+.PHONY: packaged-terminal-smoke
+packaged-terminal-smoke: ## 在指定的 macOS 发行目录验证 CLI 会话的 NSH 窗口终端
+	node --experimental-transform-types scripts/packaged-terminal.mjs "$(APP)"
+
 .PHONY: nsh-release-test
 nsh-release-test:
 	node --test scripts/tests/test_assemble_nsh_release.mjs

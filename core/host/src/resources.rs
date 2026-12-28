@@ -389,9 +389,7 @@ fn current(home: &Path, options: &Value) -> Result<Hooks> {
         }
         Err(error) => return Err(error.into()),
     };
-    let extensions: areal_engine::tools::ToolExtensions = serde_json::from_str(&raw)?;
-    extensions.validate()?;
-    let value: Value = serde_json::from_str(&raw)?;
+    let value = workbench_utility::extensions(raw.as_bytes())?;
     ensure!(value.is_object(), "invalid extensions document");
     let revision = storage::digest(&serde_json::to_vec(&json!([path, raw, missing]))?);
     Ok(Hooks {

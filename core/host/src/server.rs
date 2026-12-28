@@ -768,7 +768,7 @@ async fn run_local_mode_inner(
         auth_file: directory.join("auth.json"),
         pid: std::process::id(),
         executable_version: env!("CARGO_PKG_VERSION").into(),
-        executable_digest: Some(storage::digest(&std::fs::read(std::env::current_exe()?)?)),
+        executable_digest: Some(storage::file_digest(&std::env::current_exe()?)?),
     };
     discovery_guard.write("auth.json", &token)?;
     let mut slots = BTreeMap::new();

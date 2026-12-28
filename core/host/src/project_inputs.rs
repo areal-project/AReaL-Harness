@@ -465,9 +465,7 @@ fn hooks(home: &Path, options: &Value) -> Result<Value> {
         }
         Err(error) => return Err(error.into()),
     };
-    let value: areal_engine::tools::ToolExtensions = serde_json::from_slice(&bytes)?;
-    value.validate()?;
-    Ok(serde_json::from_slice(&bytes)?)
+    workbench_utility::extensions(&bytes)
 }
 
 fn prepare_tool_extensions(
