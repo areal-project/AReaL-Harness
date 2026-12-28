@@ -39,7 +39,7 @@
     "clipboard": true,
     "notifications": true,
     "openUrl": {
-      "schemes": ["http", "https", "x-apple.systempreferences"]
+      "schemes": ["http", "https"]
     },
     "picker": true,
     "webview": {

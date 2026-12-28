@@ -1,4 +1,5 @@
-import { Notifications, Sound, openUrl, type NotificationPermission } from "nsh";
+import { Notifications, Sound, type NotificationPermission } from "nsh";
+import { SessionBridge } from "areal-nsh-native";
 import { Application } from "nsh/desktop";
 import whoosh from "../assets/snap-shot-whoosh.mp3";
 import click from "../assets/snap-shot-click.mp3";
@@ -23,8 +24,7 @@ const desktop: DesktopSettingsBridge = {
   permission: () => Notifications.permission(),
   requestPermission: () => Notifications.requestPermission(),
   async openSettings() {
-    const result = await openUrl("x-apple.systempreferences:com.apple.Notifications-Settings.extension");
-    if (!result.opened) fail("NOTIFICATION_SETTINGS_UNAVAILABLE");
+    if (!await SessionBridge.openNotificationSettings()) fail("NOTIFICATION_SETTINGS_UNAVAILABLE");
   },
   async preview(sound) {
     if (!await Sound.available()) fail("AUDIO_UNAVAILABLE");

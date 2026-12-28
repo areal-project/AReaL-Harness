@@ -538,6 +538,27 @@ impl SessionBridge {
             .map(|snapshot| areal_client_core::sanitize_session_display(&json!({"snapshot":snapshot}))["snapshot"].to_string())
             .unwrap_or_else(|| "null".into())
     }
+    /// 仅打开固定的通知面板，不向通用外链开放系统设置协议。
+    pub async fn open_notification_settings() -> bool {
+        if !cfg!(target_os = "macos") || !matches!(Self::installed_bundle_path(), Ok(Some(_))) {
+            return false;
+        }
+        let (sender, result) = futures_channel::oneshot::channel();
+        if std::thread::Builder::new()
+            .spawn(move || {
+                let opened = std::process::Command::new("/usr/bin/open")
+                    .arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+                    .output()
+                    .is_ok_and(|out| out.status.success());
+                let _ = sender.send(opened);
+            })
+            .is_err()
+        {
+            return false;
+        }
+        result.await.unwrap_or(false)
+    }
+
     /// 只读探测 macOS 屏幕录制与辅助功能权限状态（不触发系统弹窗）。
     pub fn check_macos_permissions() -> String {
         #[cfg(target_os = "macos")]
