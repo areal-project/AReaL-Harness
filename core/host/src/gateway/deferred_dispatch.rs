@@ -125,7 +125,7 @@ impl Host {
         ensure!(gateway_owner::now_ms() < row.expires_at_ms, "EXPIRED");
         let input = row.input.as_ref().context("INVALID_PARAMS")?;
         let auth = self
-            .deferred_authority(&row.key, &row.logical_project_id, "submit")
+            .deferred_submit_authority(&row.key, &row.logical_project_id, &input.params)
             .context("FORBIDDEN")?;
         ensure!(
             auth.revision == input.grant_revision && auth.source == input.source,
@@ -288,6 +288,14 @@ impl Host {
         let params = &row.input.as_ref().context("INVALID_PARAMS")?.params;
         let has_delta =
             params.model.is_some() || params.parameters.is_some() || params.options.is_some();
+        if let Some(options) = &params.options {
+            ensure!(
+                features["permissionPresets"] == true
+                    && (!matches!(options.permission_preset, Preset::Value3)
+                        || features["permissionFullAccess"] == true),
+                "CORE_INCOMPATIBLE"
+            );
+        }
         ensure!(
             features["ordinaryTurnSubmit"] == true
                 && (!has_delta || features["atomicTurnSubmitConfig"] == true)

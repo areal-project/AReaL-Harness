@@ -41,6 +41,8 @@ fn caps() -> Value {
 fn atomic_caps() -> Value {
     let mut value = caps();
     value["features"]["atomicTurnSubmitConfig"] = json!(true);
+    value["features"]["permissionPresets"] = json!(true);
+    value["features"]["permissionFullAccess"] = json!(true);
     value
 }
 async fn submit(f: &mut Fixture) -> CoreCall {
@@ -506,6 +508,130 @@ async fn worktree_binding() {
     assert_eq!(rejected["error"]["code"], "TARGET_CHANGED");
     assert!(f.calls.try_recv().is_err());
     close();
+}
+
+fn preset_send(f: &Fixture, preset: &str) -> Value {
+    let mut req = send(f, "sensitive-body");
+    req["params"]["options"] = json!({"permissionPreset":preset});
+    req
+}
+
+async fn rejected_without_more_rpc(f: &mut Fixture, code: &str) {
+    let mut changes = f.host.changes.subscribe();
+    loop {
+        let row = persisted(f);
+        if row["phase"]["preparationPhase"] == "rejected" {
+            assert_eq!(row["phase"]["error"]["code"], code);
+            assert!(row["input"].is_null() && row["fence"].is_null());
+            assert!(!row.to_string().contains("sensitive-body"));
+            assert!(f.calls.is_empty());
+            return;
+        }
+        tokio::select! {
+            call = f.calls.recv() => panic!("unexpected RPC {}", call.unwrap().request["method"]),
+            change = tokio::time::timeout(Duration::from_secs(5), changes.changed()) => change.unwrap().unwrap(),
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_preset_submit_only_peer_cannot_store_elevated_permissions() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("a", |g| g["capabilities"] = json!(["observe", "submit"]));
+            let mut session = enabled(&f, "a");
+            for preset in ["autoReview", "fullAccess"] {
+                let error = session.request(&preset_send(&f, preset)).await.unwrap_err();
+                assert_eq!(error.to_string(), "FORBIDDEN");
+                assert!(!record_path(&f).exists());
+                assert!(f.calls.is_empty());
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_preset_remote_answer_revoked_during_preparation() {
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        let req = preset_send(&f, "autoReview");
+        let stored = enabled(&f, "a").request(&req).await.unwrap();
+        assert_eq!(stored["preparationPhase"], "stored");
+        f.call("areal/server/status").await.reply(ready());
+        f.call("areal/capabilities").await.reply(atomic_caps());
+        f.call("areal/thread/observe").await.reply(Fixture::idle_thread(2));
+        let thread = f.call("thread/read").await;
+        f.grant("a", |g| g["capabilities"] = json!(["observe", "submit"]));
+        let root = f.host.slots.borrow()["project"].registration.workspace.clone();
+        thread.reply(json!({"thread":{"id":"thread","sessionId":"thread","cwd":root,"desktop":{"configuration":{"options":{}}}}}));
+        f.call("areal/task/list").await.reply(json!({"data":[],"nextCursor":null,"hasMore":false}));
+        rejected_without_more_rpc(&mut f, "FORBIDDEN").await;
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_preset_browser_rechecks_live_scopes_at_revision_zero() {
+    use ring::signature::KeyPair;
+    tokio::task::LocalSet::new().run_until(async {
+        let mut f = Fixture::new().await;
+        let random = ring::rand::SystemRandom::new();
+        let algorithm = &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+        let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(algorithm, &random).unwrap();
+        let key = ring::signature::EcdsaKeyPair::from_pkcs8(algorithm, pkcs8.as_ref(), &random).unwrap();
+        let device = uuid::Uuid::new_v4().to_string();
+        let set_scopes = |scopes: Value| {
+            storage::write(&f.host.home.join("host/browser-grants.json"), &json!({"version":1,"devices":[{
+                "deviceId":device,"publicKey":URL_SAFE_NO_PAD.encode(key.public_key().as_ref()),"scopes":scopes
+            }]})).unwrap();
+        };
+        set_scopes(json!(["observe","submit","manage"]));
+        let listener = crate::server::loopback::bind(f.host.clone(), true).await.unwrap();
+        let mut session = Session::browser(f.host.clone(), "browser-options".into(), device.clone()).unwrap();
+        f.host.gateway.enable_deferred.set(true);
+        session.deferred_send = true;
+        let mut req = preset_send(&f, "fullAccess");
+        req["context"] = json!({"projectId":"project","grantRevision":0});
+        let cold = f.host.install_live_ensure("project", &uuid::Uuid::new_v4().to_string()).unwrap();
+        assert_eq!(session.request(&req).await.unwrap()["preparationPhase"], "stored");
+        durable_phase(&f, "preparing").await;
+        drop(listener);
+        set_scopes(json!(["observe","submit"]));
+        let _listener = crate::server::loopback::bind(f.host.clone(), true).await.unwrap();
+        assert!(session.authorize(Some("project"), "submit").is_ok());
+        assert!(session.authorize(Some("project"), "manage").is_err());
+        drop(cold);
+        rejected_without_more_rpc(&mut f, "FORBIDDEN").await;
+        req["commandId"] = json!(uuid::Uuid::new_v4());
+        assert_eq!(session.request(&req).await.unwrap_err().to_string(), "FORBIDDEN");
+        assert!(f.calls.is_empty());
+    }).await;
+}
+
+async fn unsupported_preset(preset: &str, feature: &str) {
+    let mut f = Fixture::new().await;
+    let req = preset_send(&f, preset);
+    let stored = enabled(&f, "a").request(&req).await.unwrap();
+    assert_eq!(stored["preparationPhase"], "stored");
+    let mut features = atomic_caps();
+    features["features"][feature] = json!(false);
+    f.call("areal/server/status").await.reply(ready());
+    f.call("areal/capabilities").await.reply(features);
+    rejected_without_more_rpc(&mut f, "CORE_INCOMPATIBLE").await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_preset_requires_core_presets_before_observe() {
+    tokio::task::LocalSet::new()
+        .run_until(unsupported_preset("ask", "permissionPresets"))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn deferred_preset_requires_core_full_access_before_observe() {
+    tokio::task::LocalSet::new()
+        .run_until(unsupported_preset("fullAccess", "permissionFullAccess"))
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]

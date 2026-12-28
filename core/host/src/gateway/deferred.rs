@@ -3,7 +3,11 @@ use super::*;
 use crate::journal::deferred::{Action, Completion, Fence, Input, Key, Phase, Row, Target};
 use crate::server::{library_store, worktree_catalog};
 use areal_local_service::storage;
-use areal_protocol::host::{RemoteCommandCancelParams, RemoteSessionSendDeferredParams};
+use areal_protocol::host::{
+    RemoteCommandCancelParams,
+    RemoteSessionCreateFirstMessageOptionsFieldPermissionPreset as Preset,
+    RemoteSessionSendDeferredParams,
+};
 use std::os::unix::fs::MetadataExt;
 use uuid::Uuid;
 
@@ -23,6 +27,25 @@ struct Authority {
     local: bool,
 }
 impl Host {
+    // 提交权限始终必需。浏览器的授权版本固定为 0，不能用版本相同替代实时权限检查。
+    fn deferred_submit_authority(
+        &self,
+        key: &Key,
+        project: &str,
+        params: &RemoteSessionSendDeferredParams,
+    ) -> Result<Authority> {
+        let auth = self.deferred_authority(key, project, "submit")?;
+        match params.options.as_ref().map(|o| &o.permission_preset) {
+            None | Some(Preset::Value1) => {}
+            // fullAccess 允许管理者直接授权，autoReview 始终要求审批权。
+            Some(Preset::Value3) if self.deferred_authority(key, project, "manage").is_ok() => {}
+            Some(Preset::Value2 | Preset::Value3) => {
+                self.deferred_authority(key, project, "answer")?;
+            }
+        }
+        Ok(auth)
+    }
+
     fn deferred_authority(&self, key: &Key, project: &str, capability: &str) -> Result<Authority> {
         let peer = key.principal.split_once(':').context("FORBIDDEN")?.1;
         if key.principal == principal(&self.identity.host_id, "", peer) {
@@ -223,7 +246,9 @@ impl Session {
             execution_project_id: params.execution_project_id.clone(),
             thread_id: params.thread_id.clone(),
         };
-        let auth = self.host.deferred_authority(&key, project, "submit")?;
+        let auth = self
+            .host
+            .deferred_submit_authority(&key, project, &params)?;
         let registration_digest = self.host.registration_digest(&auth, &key)?;
         self.host
             .check_thread_binding(&auth, &key)
@@ -241,6 +266,15 @@ impl Session {
         let host = self.host.clone();
         // 客户端丢失响应也不能截断落盘后的唤醒。
         let row = tokio::task::spawn_local(async move {
+            // 线程绑定查询和任务交接期间，设备的权限可能已被收回。
+            if input.params.options.is_some() {
+                let current =
+                    host.deferred_submit_authority(&key, &input.logical_project_id, &input.params)?;
+                ensure!(
+                    current.revision == input.grant_revision && current.source == input.source,
+                    "FORBIDDEN"
+                );
+            }
             let row = host
                 .journal
                 .deferred(&key, Action::Submit(Box::new(input)))
