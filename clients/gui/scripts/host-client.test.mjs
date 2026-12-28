@@ -1,4 +1,6 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { RemoteConnection } from "@areal/remote-client";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { once } from "node:events";
@@ -17,7 +19,14 @@ const { outputFiles } = await buildRequire("esbuild").build({
   format: "esm",
   platform: "browser",
 });
-const { HostClient, readHostBootstrap, beginSessionLoad, sessionLoadTiming } = await import(
+const {
+  HostClient,
+  readHostBootstrap,
+  beginSessionLoad,
+  sessionLoadTiming,
+  remoteReadConnection,
+  commandOutcome,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`
 );
 
@@ -1726,6 +1735,106 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
   });
 });
 
+test("deferred recovery validates receipts and maps all phases to original operations", () => {
+  const commandId = crypto.randomUUID();
+  const base = {
+    commandId,
+    threadId: "thread",
+    executionProjectId: "tree",
+    storedAtMs: 10,
+    receiptSequence: 1,
+  };
+  for (const [preparationPhase, admissionState] of Object.entries({
+    stored: "pending",
+    preparing: "pending",
+    dispatching: "pending",
+    unknown: "unknown",
+    accepted: "accepted",
+    rejected: "rejected",
+    cancelled: "rejected",
+  })) {
+    const error = { code: "EXPIRED", message: "expired" };
+    const result = commandOutcome(
+      {
+        ...base,
+        preparationPhase,
+        ...(preparationPhase === "accepted"
+          ? { queueItemId: "queue" }
+          : preparationPhase === "rejected"
+            ? { error }
+            : {}),
+      },
+      commandId,
+    ).outcome;
+    assert.equal(result?.admissionState, admissionState);
+    assert.deepEqual(result.operation, {
+      method: "turn/start",
+      requestId: commandId,
+      target: { kind: "thread", threadId: "thread" },
+    });
+    if (admissionState === "accepted") assert.equal(result.queueItemId, "queue");
+    if (admissionState === "rejected") assert.ok(result.error.code);
+    if (admissionState === "pending" || admissionState === "unknown")
+      assert.equal(result.accepted, undefined);
+  }
+  for (const invalid of [
+    { receiptSequence: -1 },
+    { threadId: "" },
+    { executionProjectId: "" },
+    { queueItemId: "both" },
+  ])
+    assert.ok(
+      commandOutcome(
+        { ...base, preparationPhase: "accepted", turnId: "turn", ...invalid },
+        commandId,
+      ).errorCode,
+    );
+});
+
+test("Noise negotiates deferred writes with the fixed RemoteReady method list and submit scope", async (t) => {
+  const methods = JSON.parse(
+    readFileSync(new URL("../../../schemas/areal-host-protocol-v1.json", import.meta.url), "utf8"),
+  ).$defs.RemoteReady.properties.methods.items.enum;
+  assert.equal(methods.length, 26);
+  for (const submit of [false, true]) {
+    const client = new HostClient({
+      origin,
+      writes: true,
+      transport: async () =>
+        remoteReadConnection(
+          { request: async () => new Promise(() => {}) },
+          {
+            methods,
+            negotiatedCapabilities: ["gui-read-v1", "gui-write-v1", "deferredSendV1"],
+            capabilities: submit ? ["observe", "submit"] : ["observe"],
+            connectionId: "conn",
+            authorityHostId: hostId,
+            hostGeneration: generation,
+            gatewayGeneration: generation,
+            grantRevision: 1,
+            writeLimits: {},
+          },
+          { writes: true, close() {} },
+        ),
+    });
+    t.after(() => client.close());
+    client.retry();
+    await waitReads(client, () => client.snapshot().connection === "ready");
+    assert.equal(!!client.deferredCommands(), submit);
+  }
+});
+
+test("Noise forwards negotiated command updates only", async () => {
+  const conn = new RemoteConnection({ socket: {}, isCurrent: () => true });
+  const events = [];
+  const message = { event: "command.updated", receipt: { commandId: crypto.randomUUID() } };
+  for (const negotiatedCapabilities of [[], ["deferredSendV1"]]) {
+    conn.ready = { negotiatedCapabilities };
+    await conn.receive([message], (event) => events.push(event));
+  }
+  assert.deepEqual(events, [message]);
+});
+
 for (const negotiated of [false, true]) {
   test("cold deferred command wire contract, negotiated=" + negotiated, async (t) => {
     const frames = [];
@@ -1750,8 +1859,10 @@ for (const negotiated of [false, true]) {
       storedAtMs: 123,
     };
     const cancelled = { commandId, receiptSequence: 2, outcome: "cancelled" };
+    let peer;
     let result = stored;
     const { websocketUrl } = await server(t, (socket, frame) => {
+      peer = socket;
       const reply = (result) => socket.send(JSON.stringify({ version: 1, id: frame.id, result }));
       if (frame.method === "hello")
         return reply({
@@ -1811,6 +1922,46 @@ for (const negotiated of [false, true]) {
       { method: "command.read", params: { commandId }, context },
       { method: "command.cancel", params: target, context, commandId },
     ]);
+    const closing = t.mock.getter(WebSocket.prototype, "readyState", () => WebSocket.CLOSING);
+    try {
+      await assert.rejects(api.send(projectId, crypto.randomUUID(), params), {
+        submissionUnknown: false,
+      });
+    } finally {
+      closing.mock.restore();
+    }
+    assert.equal(frames.length, 3);
+    for (const admissionState of ["notFound", "unknown"])
+      for (const submissionUnknown of [false, true]) {
+        result = { commandId, admissionState, submissionUnknown };
+        assert.deepEqual(await api.read(projectId, commandId, target), result);
+      }
+    for (const malformed of [
+      { commandId: "other" },
+      { submissionUnknown: "true" },
+      { preparationPhase: "stored" },
+    ]) {
+      result = { commandId, admissionState: "notFound", submissionUnknown: false, ...malformed };
+      await assert.rejects(api.read(projectId, commandId, target));
+    }
+    const events = [];
+    const unwatch = api.watch(commandId, target, (event) => events.push(event));
+    for (const receipt of [
+      { ...stored, receiptSequence: -1 },
+      { ...stored, threadId: "other" },
+      stored,
+    ])
+      peer.send(
+        JSON.stringify({
+          version: 1,
+          method: "command.updated",
+          params: { event: "command.updated", receipt },
+        }),
+      );
+    result = stored;
+    assert.deepEqual(await api.read(projectId, commandId, target), stored);
+    unwatch();
+    assert.deepEqual(events, [stored]);
     for (const invalid of [
       { turnId: "too" },
       { threadId: "other" },

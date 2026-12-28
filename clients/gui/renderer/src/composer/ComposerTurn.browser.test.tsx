@@ -3,6 +3,12 @@ import "../Worktree.layout.css";
 import "../workspace.layout.css";
 import type {} from "@vitest/browser-playwright";
 import { colorContrastRatio } from "@areal/ui-tokens/theme";
+import { hostCommandOutcome } from "../host-command-lifecycle.js";
+import {
+  addConversationSelection,
+  conversationSelectionScope,
+  clearConversationSelections,
+} from "../conversationSelectionReference.js";
 import { HostClient } from "@areal/client";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -202,7 +208,7 @@ function coldHost() {
   const deferred = {
     projectId: "logical",
     executionProjectId: target.executionProjectId,
-    commands: { hostId: "host", send, cancel, read, watch: () => () => {} },
+    commands: { hostId: crypto.randomUUID(), send, cancel, read, watch: () => () => {} },
   };
   return { deferred, send, cancel, read, target };
 }
@@ -376,6 +382,7 @@ test("cold deferred cancelRequested keeps the row until a newer accepted event w
   await userEvent.click(page.getByRole("button", { name: "取消发送" }));
   await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.preparation?.cancel).toBeUndefined());
   expect(readOutbox(draftKey)[0]?.status).toBe("active");
+  expect(readOutbox(draftKey)[0]?.preparation?.unknown).toBe(false);
   const commandId = api.send.mock.calls[0][1];
   publish!({
     ...api.target,
@@ -436,9 +443,25 @@ test("cold deferred uses the last catalog before configuration without submittin
     false,
   );
   await userEvent.click(send());
+  expect(api.send).not.toHaveBeenCalled();
+  expect(composerDraftStorage.getItem(draftKey)).toBe("start");
+  render("a", "completed", [], false, {
+    warming: true,
+    submitOnly: true,
+    configured: true,
+    revision: 7,
+    deferred: api.deferred,
+  });
+  await userEvent.click(send());
   await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
-  expect(api.send.mock.calls[0][2]).toEqual({ ...api.target, text: "start", draftRevision: 0 });
+  expect(api.send.mock.calls[0][2]).toEqual({
+    ...api.target,
+    text: "start",
+    draftRevision: 0,
+    expectedConfigRevision: 7,
+  });
   await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
 });
 
 test("cold deferred selectors are enabled during warm-up before the history arrives", async () => {
@@ -464,6 +487,334 @@ test("cold deferred fallback uses ordinary send when negotiation is absent", asy
   await vi.waitFor(() =>
     expect(action).toHaveBeenCalledWith("send", expect.objectContaining({ text: "ordinary" })),
   );
+});
+
+test("cold deferred reload reads persisted identity and settles only a matching accepted turn", async () => {
+  const requestId = crypto.randomUUID();
+  const api = coldHost();
+  const read = vi.fn(async () => ({}));
+  const { render, draftKey, projectId, input, action } = mount(read as unknown as Action);
+  localStorage.setItem(draftKey + ":pending", requestId);
+  localStorage.setItem(
+    draftKey + ":pending-outbox",
+    JSON.stringify({
+      requestId,
+      id: "saved",
+      text: "before reload",
+      steer: false,
+      context: { comments: [], references: [], skills: [], plugins: [] },
+    }),
+  );
+  composerDraftStorage.setItem(draftKey, "next");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("reconcile", { projectId, requestId }));
+  const receipt = {
+    ...api.target,
+    commandId: requestId,
+    storedAtMs: 1,
+    receiptSequence: 1,
+    preparationPhase: "preparing",
+  };
+  for (const result of [
+    receipt,
+    { ...receipt, receiptSequence: 2, preparationPhase: "accepted", turnId: "turn" },
+  ]) {
+    render("a", "completed", [], false, {
+      configured: true,
+      deferred: api.deferred,
+      outcomes: { [requestId]: hostCommandOutcome(result, requestId) },
+    });
+    if (result === receipt) expect(localStorage.getItem(draftKey + ":pending")).toBe(requestId);
+  }
+  await vi.waitFor(() => expect(localStorage.getItem(draftKey + ":pending")).toBeNull());
+  expect(localStorage.getItem(draftKey + ":pending-outbox")).toBeNull();
+  expect(input().textContent).toBe("next");
+  expect(action).not.toHaveBeenCalled();
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  "cold deferred notFound uncertainty %s never resubmits",
+  async (submissionUnknown) => {
+    const { render, draftKey, send, input, host } = mount();
+    const api = coldHost();
+    api.send.mockRejectedValueOnce(
+      Object.assign(new Error("lost"), { clientCode: "DISCONNECTED" }),
+    );
+    let reads = 0;
+    const commands: NonNullable<ComposerProps["deferred"]>["commands"] = {
+      ...api.deferred.commands,
+      read: async (project, commandId) => {
+        reads++;
+        if (reads === 1) return { commandId, admissionState: "notFound", submissionUnknown };
+        return api.read(project, commandId);
+      },
+    };
+    composerDraftStorage.setItem(draftKey, "original");
+    render("a", "completed", [], false, {
+      configured: true,
+      persisted: true,
+      deferred: { ...api.deferred, commands },
+    });
+    await userEvent.click(send());
+    if (submissionUnknown) {
+      await vi.waitFor(() => expect(host.textContent).toContain("检查操作状态"));
+      expect(localStorage.getItem(draftKey + ":pending")).toBe(api.send.mock.calls[0][1]);
+      await userEvent.click(page.getByRole("button", { name: "检查操作状态" }));
+      await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.queueItemId).toBe("q"));
+      expect(api.read).toHaveBeenCalledWith("logical", api.send.mock.calls[0][1]);
+    } else {
+      await vi.waitFor(() => expect(input().textContent).toBe("original"));
+      expect(readOutbox(draftKey)).toEqual([]);
+      expect(send().disabled).toBe(false);
+    }
+    expect(api.send).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(draftKey + ":pending")).toBeNull();
+  },
+);
+
+test("cold deferred cancel queues an immediate read behind a stale in-flight reply", async () => {
+  const { render, draftKey, send } = mount();
+  const api = coldHost();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  const commands: NonNullable<ComposerProps["deferred"]>["commands"] = {
+    ...api.deferred.commands,
+    cancel: async (_p, commandId) => ({
+      commandId,
+      receiptSequence: 3,
+      outcome: "cancelRequested",
+    }),
+    read: async (p, id) => {
+      if (++reads === 1) {
+        await held;
+        return { ...(await api.read(p, id)), receiptSequence: 2 };
+      }
+      return { ...(await api.read(p, id)), receiptSequence: 4 };
+    },
+  };
+  composerDraftStorage.setItem(draftKey, "queued");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: { ...api.deferred, commands },
+  });
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(reads).toBe(1));
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  release();
+  await vi.waitFor(() => expect(reads).toBe(2), { timeout: 300 });
+  await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.queueItemId).toBe("q"));
+});
+
+test("cold deferred cancel keeps a newer draft without a failed row", async () => {
+  const { render, draftKey, send, input } = mount();
+  const api = coldHost();
+  composerDraftStorage.setItem(draftKey, "original");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(send());
+  await userEvent.click(input());
+  await userEvent.keyboard("newer");
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
+  expect(input().textContent).toBe("newer");
+});
+
+test("cold deferred rejection while B is active restores A and clears the stale revision", async () => {
+  const { render, draftKey, send, input, action } = mount();
+  const api = coldHost();
+  let reject!: (error: Error) => void;
+  api.send.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+  );
+  composerDraftStorage.setItem(draftKey, "first");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+  await userEvent.click(page.getByText("请求审批", { exact: true }));
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  render("b", "completed", [], false, { id: "b" });
+  await userEvent.click(input());
+  await userEvent.keyboard("second");
+  reject(Object.assign(new Error("changed"), { code: "TARGET_CHANGED", submissionUnknown: false }));
+  await vi.waitFor(() => expect(composerDraftStorage.getItem(draftKey)).toBe("first"));
+  expect(input().textContent).toBe("second");
+  render("a", "completed", [], false, { configured: true, revision: 8, deferred: api.deferred });
+  await vi.waitFor(() => expect(input().textContent).toBe("first"));
+  await userEvent.click(send());
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith("send", expect.objectContaining({ text: "first" })),
+  );
+  expect(api.send).toHaveBeenCalledOnce();
+});
+
+test("cold deferred retry uses a new connection and configuration when another draft prevents restoration", async () => {
+  const { render, draftKey, send, input } = mount();
+  const api = coldHost(),
+    next = coldHost();
+  next.deferred.commands.hostId = api.deferred.commands.hostId;
+  let reject!: (error: Error) => void;
+  api.send.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+  );
+  composerDraftStorage.setItem(draftKey, "original");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(send());
+  await userEvent.click(input());
+  await userEvent.keyboard("newer");
+  reject(Object.assign(new Error("expired"), { code: "EXPIRED", submissionUnknown: false }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)[0]?.status).toBe("failed"));
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    revision: 8,
+    deferred: next.deferred,
+  });
+  await userEvent.click(page.getByRole("button", { name: "重试 original" }));
+  await vi.waitFor(() => expect(next.send).toHaveBeenCalledOnce());
+  expect(next.send.mock.calls[0][2].expectedConfigRevision).toBe(8);
+  expect(api.send).toHaveBeenCalledOnce();
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
+  expect(input().textContent).toBe("newer");
+});
+
+test.each(["quote", "comment"])(
+  "cold deferred dirty permissions block %s live sends until explicitly reset",
+  async (kind) => {
+    const { render, host, draftKey, projectId, send, input, action } = mount();
+    const api = coldHost();
+    const scope = conversationSelectionScope(projectId, "thread");
+    onTestFinished(() => clearConversationSelections(scope));
+    if (kind === "comment")
+      writeReviewComments(reviewCommentKey(projectId, "thread"), {
+        comments: [
+          {
+            id: "c",
+            path: "a.ts",
+            root: "/work",
+            scope: "branch",
+            ref: "main",
+            token: "token",
+            head: "head",
+            base: "base",
+            side: "additions",
+            start: 1,
+            end: 1,
+            snippet: "line",
+            body: "fix",
+          },
+        ],
+        attachedIds: ["c"],
+      });
+    else
+      addConversationSelection(scope, {
+        id: "r",
+        sourceSessionId: "src",
+        sourceRowId: "row",
+        contentType: "user",
+        text: "quote",
+      });
+    composerDraftStorage.setItem(draftKey, "quoted");
+    render("a", "completed", [], false, {
+      configured: true,
+      persisted: true,
+      deferred: api.deferred,
+    });
+    await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+    await userEvent.click(page.getByText("请求审批", { exact: true }));
+    render("a", "completed", [], false, { configured: true, revision: 8, deferred: api.deferred });
+    await userEvent.click(send());
+    expect(action).not.toHaveBeenCalled();
+    expect(api.send).not.toHaveBeenCalled();
+    expect(input().textContent).toBe("quoted");
+    expect(host.textContent).toContain("尚未应用");
+    await userEvent.click(page.getByRole("button", { name: "重置选择" }));
+    await userEvent.click(send());
+    await vi.waitFor(() =>
+      expect(action).toHaveBeenCalledWith(
+        "send",
+        expect.objectContaining({
+          text: "quoted",
+          [kind === "comment" ? "contextParts" : "conversationQuotes"]: expect.any(Array),
+        }),
+      ),
+    );
+  },
+);
+
+test("cold deferred dirty permissions block Continue", async () => {
+  const { render, host, action } = mount();
+  const api = coldHost();
+  render("a", "interrupted", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+  await userEvent.click(page.getByText("请求审批", { exact: true }));
+  render("a", "interrupted", [], false, { configured: true, revision: 8, deferred: api.deferred });
+  await userEvent.click(
+    host.querySelector<HTMLButtonElement>('[data-testid="chat-continue-button"]')!,
+  );
+  expect(action).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("尚未应用");
+});
+
+test("cold deferred validates draft counter and rebases an explicit warm re-edit", async () => {
+  const { render, draftKey, send } = mount();
+  const api = coldHost();
+  composerDraftStorage.setItem(draftKey, "first");
+  composerDraftStorage.setItem(draftKey + ":version", "bad");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: api.deferred,
+  });
+  await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+  await userEvent.click(page.getByText("请求审批", { exact: true }));
+  render("a", "completed", [], false, { configured: true, revision: 8, deferred: api.deferred });
+  await userEvent.click(page.getByRole("button", { name: /更改权限/ }));
+  const full = [...document.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+    el.textContent?.includes("完全访问"),
+  );
+  expect(full).toBeTruthy();
+  expect(full?.getAttribute("aria-disabled")).not.toBe("true");
+  await userEvent.click(page.getByText("帮我审批", { exact: true }));
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  expect(api.send.mock.calls[0][2]).toMatchObject({
+    draftRevision: 0,
+    expectedConfigRevision: 8,
+    options: { permissionPreset: "autoReview" },
+  });
+  await userEvent.click(page.getByRole("button", { name: "取消发送" }));
+  await vi.waitFor(() => expect(readOutbox(draftKey)).toEqual([]));
 });
 
 function key(target: HTMLElement, values: KeyboardEventInit, type = "keydown") {

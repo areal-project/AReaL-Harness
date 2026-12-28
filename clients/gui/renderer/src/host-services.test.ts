@@ -890,6 +890,88 @@ it("projects a failed initial read with its owner and clears it on a successful 
   }
 });
 
+it("recovers a deferred worktree receipt through its stopped logical owner after reload", async () => {
+  const requestId = crypto.randomUUID();
+  const wire = transport(
+    { ...observation, thread: { ...observation.thread, id: "cold" } },
+    undefined,
+    {
+      projects: [
+        { ...project, state: "stopped", serviceGeneration: undefined },
+        {
+          ...project,
+          projectId: "checkout",
+          logicalProjectId: project.projectId,
+          alias: undefined,
+          workspace: "/checkout",
+          summaries: {
+            ...project.summaries,
+            items: [{ ...project.summaries.items[0], id: "cold" }],
+          },
+        },
+      ],
+      navigation: [navigation],
+    },
+  );
+  const write = vi.fn(
+    async (method: string, params: JsonObject, context: { projectId: string } | null) => {
+      if (method !== "command.read") throw new Error(method);
+      return context?.projectId === "canonical"
+        ? {
+            commandId: params.commandId,
+            executionProjectId: "checkout",
+            threadId: "cold",
+            preparationPhase: "accepted",
+            turnId: "original",
+            storedAtMs: 5,
+            receiptSequence: 3,
+          }
+        : { commandId: params.commandId, admissionState: "notFound", submissionUnknown: false };
+    },
+  );
+  const services = createHostReadServices(
+    undefined,
+    options(async (lifecycle) => {
+      const base = await wire.factory(lifecycle);
+      return {
+        ...base,
+        identity: {
+          ...base.identity,
+          deferredSendV1: true,
+          writeMethods: ["session.sendDeferred", "command.read", "command.cancel"],
+        },
+        transport: { ...base.transport, write },
+      };
+    }),
+  );
+  try {
+    await until(services);
+    await services.reads!.selectSession({ projectId: "alias", threadId: "cold" });
+    expect(
+      wire.requests.some((r) => r.method === "session.open" && r.context?.projectId === "checkout"),
+    ).toBe(true);
+    const expected = {
+      accepted: true,
+      threadId: "cold",
+      turnId: "original",
+      operation: { method: "turn/start", requestId, target: { kind: "thread", threadId: "cold" } },
+    };
+    expect(await call(services, "reconcile", { projectId: "alias", requestId })).toMatchObject({
+      outcomes: { [requestId]: expected },
+    });
+    expect(write).toHaveBeenCalledWith(
+      "command.read",
+      { commandId: requestId },
+      { projectId: "canonical" },
+    );
+    expect(
+      (await services.snapshot()).projects.find((p) => p.id === "alias")?.outcomes?.[requestId],
+    ).toMatchObject(expected);
+  } finally {
+    disposeHostReadServices(services);
+  }
+});
+
 it("binds deferred writes to the logical Host project and the worktree behind a GUI alias", async () => {
   const wire = transport(observation, undefined, {
     projects: [
