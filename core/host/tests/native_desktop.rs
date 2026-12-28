@@ -1,4 +1,22 @@
-//! 使用独立进程启动真正的 Host，并从另一 PID 验证本地控制面和原请求恢复。
+//! Host 公开边界的聚合入口。保留原测试全名，供精确筛选和子进程调用。
+#[path = "host_boundary/history_snapshot"]
+mod history_snapshot {
+    mod tests;
+}
+#[path = "host_boundary/schedule_store"]
+mod schedule_store {
+    mod tests;
+}
+#[path = "host_boundary/server"]
+mod server {
+    mod tests;
+}
+#[path = "host_boundary/service"]
+mod service {
+    mod tests;
+}
+
+// 使用独立进程启动真正的 Host，并从另一 PID 验证本地控制面和原请求恢复。
 use areal_host::{Client, HostExit, RunOptions, StopStrategy};
 use areal_local_service::storage;
 use serde_json::{Value, json};
