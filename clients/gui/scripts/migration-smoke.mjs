@@ -209,7 +209,18 @@ const server = createServer(async (req, res) => {
     };
     return;
   }
-  if ((text.includes("子任务完成") || text === "检查当前项目") && toolState === "none") {
+  if (text.includes("等待停止")) {
+    send({ content: "正在运行，等待下一步指令。" });
+    return;
+  }
+  const marker = "Current authoritative goal: ";
+  const context = msgs.findLast((m) => typeof m.content === "string" && m.content.includes(marker));
+  const view = context && JSON.parse(context.content.split(marker).at(-1));
+  // 定时任务和普通聊天使用同一提示，定时任务沿用下方的 Goal 回执流程。
+  if (
+    (text.includes("子任务完成") || (text === "检查当前项目" && !view?.goal)) &&
+    toolState === "none"
+  ) {
     send({
       tool_calls: [
         {
@@ -224,17 +235,7 @@ const server = createServer(async (req, res) => {
       ],
     });
     send({}, "tool_calls");
-    res.end("data: [DONE]\n\n");
-    return;
-  }
-  if (text.includes("等待停止")) {
-    send({ content: "正在运行，等待下一步指令。" });
-    return;
-  }
-  const marker = "Current authoritative goal: ";
-  const context = msgs.findLast((m) => typeof m.content === "string" && m.content.includes(marker));
-  const view = context && JSON.parse(context.content.split(marker).at(-1));
-  if (view?.goal?.objective === "检查当前项目" && view.goal.report?.status !== "complete") {
+  } else if (view?.goal?.objective === "检查当前项目" && view.goal.report?.status !== "complete") {
     const args = {
       expectedRevision: view.revision,
       status: "complete",
