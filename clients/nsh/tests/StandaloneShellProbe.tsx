@@ -28,6 +28,15 @@ host.composerControl = async (_, id, params) => {
 const record = (kind: string, target: Record<string, unknown>) =>
   sent.set([...sent(), kind + "/" + target.projectId + "/" + target.threadId]);
 host.request = async <T,>(_: string, params?: Record<string, unknown>) => {
+  if (params?.command === "workspace" && params.threadId === "thread-main") {
+    return {
+      root: "/repo", token: "patch-1", scope: "unstaged", head: "head", base: "base", git: false,
+      files: [{ path: "src/file.ts", additions: 1, deletions: 1, hunks: [{
+        oldStart: 7, newStart: 7, oldLines: 1, newLines: 1,
+        lines: [{ kind: "del", text: "before" }, { kind: "add", text: "after" }],
+      }] }],
+    } as T;
+  }
   if (params?.command === "workspace") record("review", params);
   return { files: [] } as T;
 };
@@ -52,7 +61,25 @@ host.command = async <T,>(method: string, params?: Record<string, unknown>) => {
   return { method, commandId: params?.commandId, admissionState: "accepted",
     submissionUnknown: false, threadId: "thread-new", target: { requestId: params?.commandId, projectId: params?.projectId } } as T;
 };
+let reviewId = "";
+let checks = 0;
+host.readFrozenReceipt = async (projectId, commandId) => {
+  if (projectId !== "proj-areal" || !reviewId || commandId !== reviewId) throw Error("Wrong receipt");
+  checks++;
+  sent.set([...sent(), "check-" + checks]);
+  return { method: "session.send", commandId: checks === 1 ? "foreign" : reviewId,
+    admissionState: "accepted", submissionUnknown: false,
+    target: { projectId, threadId: "thread-main", expectedConfigRevision: 2 } };
+};
 host.composerSend = async (id, commandId, params) => {
+  if (params.contextParts?.length) {
+    reviewId = commandId;
+    const [part] = params.contextParts;
+    const c = part.comment;
+    sent.set([...sent(), [id.projectId, id.threadId, params.expectedConfigRevision, params.text,
+      params.contextParts.length, part.type, c.token, c.path, c.side, c.start, c.snippet, c.body].join("/")]);
+    throw Error("Disconnected");
+  }
   sent.set([...sent(), params.enqueue ? "queue/" + params.expectedTurnId : id.threadId + "/" + params.text]);
   return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false,
     target: { projectId: id.projectId, threadId: id.threadId, expectedConfigRevision: params.expectedConfigRevision } };

@@ -1,3 +1,6 @@
+import { addReviewComment, deleteReviewComment, editReviewComment, readReviewComments,
+  reviewCommentKey, reviewContextParts, reviewCommentText } from "../features/diff/reviewComments";
+
 import { localizedStatus } from "../shared/i18n";
 import { test, expect } from "nsh/test";
 import { sessionActions } from "../features/chat/actions";
@@ -1446,4 +1449,58 @@ test("a previous rejection cannot settle a different send", async () => {
   expect(composer.submissions.pending).toBe(undefined);
   await fails(() => composer.send(2, { text: "B", draftRevision: 2 }), "Rejected");
   expect(composer.submissions.pending?.commandId).toBe(current);
+});
+
+test("Composer sends review context across files once and reconciles only the matching UNKNOWN", async () => {
+  const key = reviewCommentKey(owner.projectId, owner.threadId, "version");
+  const first = { id: "one", path: "a.ts", root: "/repo", scope: "unstaged", ref: "", token: "version",
+    head: "head", base: "base", side: "deletions" as const, start: 5, end: 6, snippet: "a\nb", body: "old" };
+  addReviewComment(key, first);
+  addReviewComment(key, { ...first, id: "remove" });
+  deleteReviewComment(key, "remove");
+  editReviewComment(key, "one", "keep");
+  const { comments } = addReviewComment(key, { ...first, id: "two", path: "b.ts", side: "additions" });
+  expect(comments).toHaveLength(2);
+  expect(reviewCommentText(comments[0])).toBe("审查反馈：keep\n\n位置：/repo/a.ts\na.ts 旧版第 5–6 行\n原始代码：\na\nb\n\n比较范围：未暂存的更改\n基准提交：base\n当前提交：head\n审查版本：version\n以上代码来自采集时的版本，请核对当前文件再修改。");
+  let writes = 0, id = "", receiptId = "foreign";
+  let sent: unknown;
+  const host = adapter({
+    composerSend: async (_: unknown, commandId: string, params: unknown) => {
+      writes++; id = commandId; sent = params; throw Error("disconnect");
+    },
+    readFrozenReceipt: async () => ({ commandId: receiptId, method: "session.send", admissionState: "accepted",
+      submissionUnknown: false, target: { threadId: owner.threadId, expectedConfigRevision: 2 } }),
+  });
+  const message = { text: "", draftRevision: 9, review: { key, comments } };
+  await fails(() => new Composer(host, owner).send(2, message), "disconnect");
+  expect((sent as { contextParts: unknown }).contextParts).toEqual(reviewContextParts(comments));
+  expect(readReviewComments(key).submission?.requestId).toBe(id);
+  const next = new Composer(host, { ...owner, subscriptionId: "again" });
+  await next.check();
+  expect(readReviewComments(key).comments).toHaveLength(2);
+  editReviewComment(key, "two", "newer draft");
+  receiptId = id;
+  await next.check();
+  expect(readReviewComments(key).comments.map(c => c.body)).toEqual(["newer draft"]);
+  expect(readReviewComments(key).submission).toBe(undefined);
+  expect(writes).toBe(1);
+});
+
+test("review-only steer omits blank text and consumes the batch on admission", async () => {
+  const key = reviewCommentKey(owner.projectId, owner.threadId, "patch");
+  const { comments } = addReviewComment(key, {
+    id: "review-1", path: "file.ts", root: "/repo", scope: "unstaged", ref: "", token: "patch",
+    head: "head", base: "base", side: "additions", start: 7, end: 7, snippet: "after", body: "fix this",
+  });
+  let sent: unknown;
+  const target = { threadId: owner.threadId, operation: "steer", expectedRevision: 2 };
+  const host = adapter({
+    composerControl: async (_: unknown, commandId: string, params: unknown) => {
+      sent = JSON.parse(JSON.stringify(params));
+      return { commandId, method: "session.control", target, admissionState: "accepted", submissionUnknown: false };
+    },
+  });
+  await new Composer(host, owner).send(2, { review: { key, comments } }, { turnId: "active", mode: "steer" });
+  expect(sent).toEqual({ ...target, values: { expectedTurnId: "active", contextParts: reviewContextParts(comments) } });
+  expect(readReviewComments(key).comments).toHaveLength(0);
 });

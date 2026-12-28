@@ -439,6 +439,7 @@ export function AppShell(props: AppShellProps) {
     props: Parameters<typeof ChatFeature>[0] & ChatActions,
   ) => ReturnType<typeof ChatFeature> = props.slots?.chat ?? ChatFeature;
   const host: WorkbenchHost = props.adapter;
+  let activeComposer: { instance: number; key: string; handle: ChatComposerHandle } | undefined;
   const sidebarWidth = signal<number>(
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
@@ -3350,6 +3351,10 @@ export function AppShell(props: AppShellProps) {
                 if (activeChatInstanceId === chatInstanceId) activateBrowser = activate;
               }}
               onComposerObserver={(handle) => {
+                if (handle && activeChatInstanceId === chatInstanceId)
+                  activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
+                else if (!handle && activeComposer?.instance === chatInstanceId)
+                  activeComposer = undefined;
                 props.browserObserver?.onComposerReady?.(keyOf(target), handle);
               }}
               onDispose={() => {
@@ -3768,6 +3773,11 @@ export function AppShell(props: AppShellProps) {
                 project={project}
                 turns={turns()}
                 close={() => inspectorOpen.set(false)}
+                onSendComments={(batch) =>
+                  activeComposer?.instance === activeChatInstanceId &&
+                  activeComposer.key === keyOf(target) &&
+                  activeComposer.handle.sendReview(batch)
+                }
               />
             );
           return null;

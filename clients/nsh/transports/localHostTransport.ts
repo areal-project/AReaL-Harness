@@ -1168,6 +1168,7 @@ export function createOrdinaryHostWsAdapter(
     ].includes(method);
     const allowed = write
       ? [
+          "desktop.command",
           "session.create",
           "library.command",
           "manage.command",
@@ -1218,13 +1219,15 @@ export function createOrdinaryHostWsAdapter(
         request?.threadId !== target.threadId ||
         !request.projectId ||
         params.command !== "workspace" ||
-        !["review", "turnReview"].includes(String(request.operation))
+        !(write
+          ? ["gitStage", "gitUnstage", "gitCommit", "gitPush"]
+          : ["review", "turnReview", "gitState"]).includes(String(request.operation))
       )
         throw Error("Review target changed");
       delete params.threadId;
     }
     if (library) params.projectId = projectId;
-    const scope = method === "interaction.respond" ? "approve" : library ? "manage" : "submit";
+    const scope = method === "interaction.respond" ? "approve" : library || workspace ? "manage" : "submit";
     if (mutation && !active.scopes.includes(scope)) throw Error("Permission required");
     const context = {
       projectId,
@@ -1237,6 +1240,17 @@ export function createOrdinaryHostWsAdapter(
       }),
     };
     const id = write ? (commandId ?? crypto.randomUUID()) : undefined;
+    if (workspace && write) {
+      if (!live || live !== target) throw preDispatchError("Review target changed");
+      // 原生网关在请求体中绑定命令号并核对回执，普通桌面命令只返回操作结果。
+      const result = authority.nativeDesktop
+        ? await active.native.write("workspace.command", { ...(params.request as Fields), projectId },
+            requireLowerUuid(id, "commandId"))
+        : await active.rpc<T>(method, params);
+      if (closed || socket !== active.ws || !ownsTarget())
+        throw Object.assign(Error("UNKNOWN"), { submissionUnknown: true });
+      return result as T;
+    }
     const result = workspace && authority?.nativeDesktop
       ? await active.native.read<T>("workspace.command",{...(params.request as Fields),projectId})
       : method === "project.models" ? await modelsFor<T>(active, String(projectId)) : await active.rpc<T>(method, params, {
