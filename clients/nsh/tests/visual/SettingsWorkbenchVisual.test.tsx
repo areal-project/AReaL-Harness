@@ -62,6 +62,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.press("id:settings.plugins.tab.mcp");
     await app.waitFor("id:settings.mcp.item.filesystem@local-mcp");
     await app.waitFor("id:settings.mcp.item.github-review@areal-official");
+    await app.screenshot(`${OUT}/settings-mcp-inspector-${theme}.png`);
     await app.press("id:settings.mcp.edit.filesystem");
     await app.waitFor("id:settings.mcp.editorDialog");
     await app.screenshot(`${OUT}/settings-mcp-editor-${theme}.png`);
@@ -74,6 +75,7 @@ for (const theme of ["light", "dark"] as const) {
     await app.press("id:settings.plugins.tab.skills");
     await app.waitFor("id:settings.skills.item.user.tdd-guard");
     await app.waitFor("id:settings.skills.overridden.tdd-guard");
+    await app.screenshot(`${OUT}/settings-skills-list-${theme}.png`);
     await app.press("id:settings.skills.view.user.tdd-guard");
     await app.waitFor("id:settings.skills.detailSheet");
     await app.waitFor("id:settings.skills.detail.body");

@@ -336,6 +336,10 @@ export interface SettingsCopy {
     pluginsGroup: string;
     installed: string;
     mcpGroup: string;
+    connectBundle: string;
+    discovery: string;
+    allowed: string;
+    mcpHint: (status: string) => string;
     skillsGroup: string;
     sectionUnavailable: string;
     versionPrefix: string;
@@ -801,6 +805,10 @@ const EN_COPY: SettingsCopy = {
     pluginsGroup: "Plugins",
     installed: "Installed",
     mcpGroup: "MCP Servers",
+    connectBundle: "Connect plugin",
+    discovery: "Discovered tools not reported",
+    allowed: "Allowed tools",
+    mcpHint: status => mcpHint(status, false),
     skillsGroup: "Skills",
     sectionUnavailable: "Unavailable for this project",
     versionPrefix: "v",
@@ -1259,6 +1267,10 @@ const ZH_COPY: SettingsCopy = {
     pluginsGroup: "插件",
     installed: "已安装",
     mcpGroup: "MCP 服务",
+    connectBundle: "连接插件",
+    discovery: "暂无已发现的工具数量",
+    allowed: "允许的工具",
+    mcpHint: status => mcpHint(status, true),
     skillsGroup: "技能",
     sectionUnavailable: "当前项目不可用",
     versionPrefix: "v",
@@ -1403,4 +1415,21 @@ export function olderHostMessage(locale: SettingsLocale, guidance?: string) {
   const copy = settingsCopy(locale);
   const restart = guidance ? localizedStatus(guidance, locale) : copy.olderHostRestart;
   return copy.olderHostNotice + (locale === "zh-CN" ? "" : " ") + restart;
+}
+
+function mcpHint(status: string, zh: boolean) {
+  switch (status) {
+    case "Connected": return zh ? "连接正常。" : "The server is connected.";
+    case "Connecting": return zh ? "正在连接，请稍后刷新。" : "Give the server a moment, then refresh.";
+    case "Sign in required": case "Authentication problem":
+      return zh ? "检查登录状态与凭据后重新连接。" : "Check sign-in and credentials, then reconnect.";
+    case "Disabled": return zh ? "请先启用此服务。" : "Enable the server before connecting.";
+    case "Changes not applied": return zh ? "应用更改后刷新。" : "Apply the changes, then refresh.";
+    case "Check access policy": return zh ? "请核对项目访问权限。" : "Review project access permissions.";
+    case "Tool discovery failed": return zh ? "检查服务的工具列表后重连。" : "Check the server’s tool list, then reconnect.";
+    case "Disconnected": return zh ? "连接后即可使用工具。" : "Connect to use this server’s tools.";
+    case "Disconnect not confirmed": case "Refresh required": case "Status unavailable":
+      return zh ? "请打开项目并刷新状态。" : "Open the project and refresh the status.";
+    default: return zh ? "检查服务配置和可用性后重试。" : "Check the server settings and availability, then retry.";
+  }
 }

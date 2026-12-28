@@ -250,7 +250,7 @@ export function createSettingsWorkbenchFixture(
       source: "/workspace/marketplaces/areal-official/github-review",
       sourceDigest: "sha256:gh-240",
       installedDigest: "sha256:gh-240",
-      components: ["skills", "mcpServers", "hooks"],
+      components: ["skills", options.userOnly ? "mcp" : "mcpServers", "hooks"],
       diagnostics: [],
       installedSkills: [
         {
@@ -334,7 +334,7 @@ export function createSettingsWorkbenchFixture(
     {
       id: "linear-triage@areal-official",
       name: "linear-triage",
-      displayName: "Linear Issue Triage",
+      displayName: "",
       description: "Synchronize backlog issues and sprint priorities from Linear workspaces.",
       installed: false,
       enabled: false,
@@ -493,7 +493,8 @@ export function createSettingsWorkbenchFixture(
       id: "docs-search@local-mcp",
       name: "docs-search",
       server: {
-        url: "https://mcp.areal.internal/docs",
+        url: "https://mcp.areal.internal/docs?key=private-marker",
+        headers: { Authorization: "private-marker" }, env: { TOKEN: "private-marker" }, enabled_tools: ["lookup"],
         bearer_token_env_var: "DOCS_MCP_TOKEN",
         tool_timeout_sec: 30,
       },
@@ -862,9 +863,10 @@ export function createSettingsWorkbenchFixture(
           if (conn) {
             const nextState = request.connect ? "connected" : "disconnected";
             conn.state = nextState;
+            conn.diagnostics = [];
             conn.servers = conn.servers.map((s) => ({ ...s, state: nextState }));
           }
-          return { pluginId: request.id, state: request.connect ? "connected" : "disconnected" };
+          return { data: pluginConnections };
         }
         if (op === "pluginComponentConfigure") {
           const list = pluginComponents[String(request.id)] ?? [];
@@ -972,7 +974,10 @@ export function createSettingsWorkbenchFixture(
       }
       if (method === "manage.read") {
         const op = String(params.operation ?? "");
-        if (op === "pluginMcp") return { data: pluginConnections } as T;
+        if (op === "pluginMcp") return { data: [...pluginConnections, ...directMcp.map(({ id }, i) => ({
+          pluginId: id, installedDigest: "direct", servers: [], diagnostics: [],
+          state: i ? "failed" : "pendingApply",
+        }))] } as T;
         if (op === "pluginHooks") return { data: pluginHooks } as T;
         if (op === "pluginComponents") {
           const id = String(params.id ?? "");

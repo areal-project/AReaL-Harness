@@ -31,6 +31,10 @@ import {
 import { mcpConfig, mcpName } from "./mcp";
 
 const labels = {
+  ready: "Connected",
+  needsAuth: "Sign in required",
+  pendingApply: "Changes not applied",
+  configurationRequired: "Check configuration",
   connected: "Connected",
   disconnected: "Disconnected",
   failed: "Connection failed",
@@ -91,22 +95,36 @@ export function pluginRows(catalog: Catalog, view: "public" | "personal" | "mana
       reasons: blocked(item) ? item.installedComponentSupport!.compatibility.reasonCodes : [],
     }));
 }
+function issues(items: unknown[], id: string) {
+  return items.filter(d => !record(d) || !d.serverId || d.serverId === id)
+    .map(d => connectionLabel(record(d) ? String(d.class) : String(d)));
+}
 export function mcpRows(local: Direct, catalog: Catalog, live: Connections, query = "") {
   const rows = local.data.map((m) => {
-    const state = live.data.find((c) => c.pluginId === m.id);
+    const digest = catalog.data.find(p => p.id === m.id)?.installedDigest;
+    const state = live.data.find(c => c.pluginId === m.id && (!digest || digest === c.installedDigest));
+    // 直连服务也使用运行时生成的服务标识，每个本地包只包含一个服务。
+    const server = state?.servers.find(v => v.serverId === m.name || /^p[a-f0-9]{16}_/.test(v.serverId));
     const s = m.server;
     return {
       name: m.name,
       owner: m.id,
       source: "Direct",
+      direct: true,
+      digest: state?.installedDigest,
+      transport: typeof s.url === "string" ? "HTTP" : "stdio",
+      endpoint: typeof s.url === "string"
+        ? s.url.match(/^https?:\/\/[a-z0-9.\-\[\]:]+(?=[/?#]|$)/i)?.[0]
+        : typeof s.command === "string" ? s.command.match(/^(?:[\w./-]*\/)?([\w.-]+)$/)?.[1] : undefined,
+      allowed: Array.isArray(s.enabled_tools) ? s.enabled_tools.length : undefined,
       summary:
         typeof s.url === "string"
           ? s.url
           : [s.command, ...(Array.isArray(s.args) ? s.args : [])].join(" "),
       status: connectionLabel(
-        state?.servers.find((v) => v.serverId === m.name)?.state ?? state?.state ?? "unknown",
+        server?.state ?? state?.state ?? (s.enabled === false ? "disabled" : "unknown"),
       ),
-      diagnostics: state?.diagnostics.map(diagnosticLabel) ?? [],
+      diagnostics: issues(state?.diagnostics ?? [], server?.serverId ?? m.name),
     };
   });
   for (const c of live.data) {
@@ -119,13 +137,18 @@ export function mcpRows(local: Direct, catalog: Catalog, live: Connections, quer
         name: s.serverId,
         owner: c.pluginId,
         source: plugin.displayName || plugin.name,
+        direct: false,
+        digest: c.installedDigest,
+        transport: s.config.transport === "stdio" ? "stdio" : "HTTP",
+        endpoint: undefined,
+        allowed: s.config.enabledTools?.length,
         summary: s.config.transport === "stdio" ? "Standard input/output" : "Streamable HTTP",
         status: connectionLabel(s.state),
-        diagnostics: c.diagnostics.map(diagnosticLabel),
+        diagnostics: issues(c.diagnostics, s.serverId),
       });
   }
   return rows.filter((r) =>
-    [r.name, r.owner, r.source, r.summary]
+    [r.name, r.owner, r.source, r.endpoint, r.transport]
       .join(" ")
       .toLowerCase()
       .includes(query.trim().toLowerCase()),

@@ -1,4 +1,6 @@
 import { test, expect } from "nsh/test";
+import { settingsCopy } from "../features/settings/copy";
+import { localizedStatus } from "../shared/i18n";
 import type { ShellHostAdapter } from "../features/chat/types";
 import { createOrdinaryHostWsAdapter } from "../transports/localHostTransport";
 import {
@@ -337,6 +339,14 @@ test("catalog separates trusted markets and installed rows, stale digests and MC
       " ",
     );
   expect(new Set(states.map(connectionLabel)).size).toBe(18);
+  for (const state of [...states, "needsAuth", "ready", "pendingApply"]) {
+    const label = connectionLabel(state);
+    expect(localizedStatus(label, "zh-CN") === label).toBe(false);
+    expect(settingsCopy("en").plugins.mcpHint(label) === settingsCopy("zh-CN").plugins.mcpHint(label)).toBe(false);
+  }
+  expect(connectionLabel("ready")).toBe("Connected");
+  expect(connectionLabel("needsAuth")).toBe("Sign in required");
+  expect(connectionLabel("pendingApply")).toBe("Changes not applied");
   const connection = {
     pluginId: plugin.id,
     installedDigest: "digest",
