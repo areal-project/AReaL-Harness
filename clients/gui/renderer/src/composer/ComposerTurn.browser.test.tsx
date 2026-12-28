@@ -316,6 +316,32 @@ test.each(["EXPIRED", "TARGET_CHANGED", "FORBIDDEN"])(
   },
 );
 
+test("cold deferred terminal rejection after storage restores the original draft", async () => {
+  const { render, input, send, draftKey } = mount();
+  const api = coldHost();
+  const commands: NonNullable<ComposerProps["deferred"]>["commands"] = {
+    ...api.deferred.commands,
+    read: async (_project, commandId) => ({
+      ...api.target,
+      commandId,
+      receiptSequence: 2,
+      storedAtMs: 10,
+      preparationPhase: "rejected",
+      error: { code: "EXPIRED", message: "Expired" },
+    }),
+  };
+  composerDraftStorage.setItem(draftKey, "保留原文");
+  render("a", "completed", [], false, {
+    configured: true,
+    persisted: true,
+    deferred: { ...api.deferred, commands },
+  });
+  await userEvent.click(send());
+  await vi.waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(input().textContent).toContain("保留原文"));
+  expect(api.send).toHaveBeenCalledOnce();
+});
+
 test("cold deferred cancelRequested keeps the row until a newer accepted event wins", async () => {
   const { render, send, draftKey, input } = mount();
   const api = coldHost();

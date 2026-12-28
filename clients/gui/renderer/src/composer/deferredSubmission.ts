@@ -1,3 +1,4 @@
+import { hasDefiniteSubmission, hasUnknownSubmission } from "@areal/client";
 import type {
   RemoteDeferredReceipt,
   RemoteSessionSendDeferredParams,
@@ -91,10 +92,12 @@ export function sendDeferred(
             finish();
             reject(new SendCancelled());
             return;
-          case "rejected":
+          case "rejected": {
             finish();
-            reject({ ...result.error, submissionUnknown: false });
+            const { code, detail, diagnosticId, coreCode } = result.error;
+            reject({ code, detail, diagnosticId, coreCode });
             return;
+          }
           default:
             pending(result.preparationPhase === "unknown");
         }
@@ -143,11 +146,11 @@ export function sendDeferred(
         })
         .then(receive, (error: unknown) => {
           if (done) return;
-          const failure = error as { submissionUnknown?: boolean; code?: string };
+          const failure = error as { code?: string };
           if (
             storedAt === undefined &&
-            (failure?.submissionUnknown === false ||
-              (failure?.submissionUnknown !== true &&
+            (hasDefiniteSubmission(error) ||
+              (!hasUnknownSubmission(error) &&
                 [
                   "EXPIRED",
                   "TARGET_CHANGED",
