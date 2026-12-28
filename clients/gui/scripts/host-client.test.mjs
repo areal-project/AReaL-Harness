@@ -1647,6 +1647,7 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
   assert.deepEqual(frames[0].params.capabilities, [
     "gui-read-v1",
     "gui-write-v1",
+    "deferredSendV1",
     "persistedHistoryV1",
     "sessionWatchPersistedV1",
     "sessionOpenAutoV1",
@@ -1724,6 +1725,106 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
     code: "LIMIT_EXCEEDED",
   });
 });
+
+for (const negotiated of [false, true]) {
+  test("cold deferred command wire contract, negotiated=" + negotiated, async (t) => {
+    const frames = [];
+    const projectId = "logical";
+    const commandId = crypto.randomUUID();
+    const target = { executionProjectId: "worktree", threadId: "t" };
+    const params = {
+      ...target,
+      draftRevision: 1,
+      expectedConfigRevision: 0,
+      text: "你好",
+      model: { providerId: "p", modelId: "m" },
+      parameters: { reasoningEffort: "high" },
+      options: { permissionPreset: "ask" },
+      attachments: [{ type: "file", url: "areal://blob/abc", name: "a", mimeType: "text/plain" }],
+    };
+    const stored = {
+      ...target,
+      commandId,
+      preparationPhase: "stored",
+      receiptSequence: 1,
+      storedAtMs: 123,
+    };
+    const cancelled = { commandId, receiptSequence: 2, outcome: "cancelled" };
+    let result = stored;
+    const { websocketUrl } = await server(t, (socket, frame) => {
+      const reply = (result) => socket.send(JSON.stringify({ version: 1, id: frame.id, result }));
+      if (frame.method === "hello")
+        return reply({
+          version: 1,
+          hostId,
+          generation,
+          capabilities: [],
+          negotiatedCapabilities: negotiated
+            ? frame.params.capabilities
+            : ["gui-read-v1", "gui-write-v1"],
+          connectionId: "connection",
+          gatewayGeneration: generation,
+          writeMethods: ["session.send", "session.sendDeferred", "command.read", "command.cancel"],
+          writeLimits: {},
+        });
+      if (frame.method === "host.status") return reply(status);
+      if (frame.method === "shell.subscribe")
+        return reply({
+          connectionId: "connection",
+          gatewayGeneration: generation,
+          subscriptionId: "shell",
+          sequence: 0,
+          snapshot: { projects: [], navigation: [] },
+        });
+      const { id, version, ...request } = frame;
+      assert.ok(id);
+      assert.equal(version, 1);
+      frames.push(request);
+      reply(frame.method === "command.cancel" ? cancelled : result);
+    });
+    const client = new HostClient({
+      origin,
+      writes: true,
+      bootstrap: async () => ({
+        version: 1,
+        hostId,
+        generation,
+        origin,
+        websocketUrl,
+        ticket: "t",
+        expiresAt: Date.now() + 30000,
+      }),
+    });
+    t.after(() => client.close());
+    client.retry();
+    await waitReads(client, (state) => state.shell.state === "fresh");
+    assert.equal(client.writable("session.send"), true);
+    const api = client.deferredCommands();
+    if (!negotiated) return assert.equal(api, undefined);
+    assert.deepEqual(await api.send(projectId, commandId, params), stored);
+    result = { ...stored, preparationPhase: "accepted", queueItemId: "q", receiptSequence: 2 };
+    assert.deepEqual(await api.read(projectId, commandId, target), result);
+    assert.deepEqual(await api.cancel(projectId, commandId, target), cancelled);
+    const context = { projectId, gatewayGeneration: generation, grantRevision: 0 };
+    assert.deepEqual(frames, [
+      { method: "session.sendDeferred", params, context, commandId },
+      { method: "command.read", params: { commandId }, context },
+      { method: "command.cancel", params: target, context, commandId },
+    ]);
+    for (const invalid of [
+      { turnId: "too" },
+      { threadId: "other" },
+      { commandId: "wrong" },
+      { storedAtMs: -1 },
+      { receiptSequence: 1.5 },
+      { error: {} },
+      { preparationPhase: "rejected" },
+    ]) {
+      result = { ...stored, preparationPhase: "accepted", queueItemId: "q", ...invalid };
+      await assert.rejects(api.read(projectId, commandId, target));
+    }
+  });
+}
 
 test("browser clients never offer gui-write-v1", async (t) => {
   let hello;
