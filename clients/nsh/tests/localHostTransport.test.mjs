@@ -59,7 +59,7 @@ const hello = {
   ],
 };
 
-async function transport(t, ticket = {}, options, handshake = hello, replyError, activation) {
+async function transport(t, ticket = {}, options, handshake = hello, replyError, activation, replyResult) {
   const frames = [];
   let deliver;
   const host = createOrdinaryHostWsAdapter(
@@ -86,6 +86,8 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
         if (commandId && hello.writeMethods.includes(method)) frames.push(frame);
         const error = replyError?.(frame);
         if (error) return deliver(JSON.stringify({ version: 1, id, error }));
+        const custom = replyResult?.(frame);
+        if (custom !== undefined) return deliver(JSON.stringify({ version: 1, id, result: custom }));
         const result =
           method === "project.activate" ? activation :
           method === "hello"
@@ -120,6 +122,20 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
   await host.subscribeShell(() => {});
   return { host, frames };
 }
+
+test("projectless refresh rejects a foreign subscription and malformed catalog", async t => {
+  let subscribed = false;
+  const { host } = await transport(t, { principal: "local-desktop", nativeParent: "parent" }, undefined,
+    { ...hello, methods: [...hello.methods, "projectless.command"] }, undefined, undefined, frame => {
+      if (frame.method === "projectless.command") return null;
+      if (frame.method === "shell.subscribe") {
+        if (subscribed) return { ...connection, connectionId: "old", subscriptionId: "stale", snapshot: {} };
+        subscribed = true;
+      }
+    });
+  await assert.rejects(host.projectlessCatalog(), /Invalid projectless catalog/);
+  await assert.rejects(host.refreshShell(), /RESYNC_REQUIRED/);
+});
 
 function checkFrame(frame, method) {
   // 与 loopback.rs 一致，剥离本机版本号后按 Gateway 对应方法校验。

@@ -1,4 +1,5 @@
 import { Button } from "nsh/base";
+import { sessionActions } from "../features/chat/actions";
 import type { Model, ShellHostAdapter } from "../features/chat/types";
 import type { RemoteCommandResult } from "../../gui/packages/client/generated/host-protocol";
 import { mount, signal, Storage, Text, View } from "nsh";
@@ -152,8 +153,15 @@ const fixture: Partial<ShellHostAdapter> = {
       ] : [] } } };
   },
   composerLive: identity => identity.connectionId === connectionId(),
+  actions: identity => sessionActions(identity, async <T,>(method: string, params: Record<string, unknown>) => {
+    if (method !== "attachment.upload") throw Error("Unexpected query");
+    record(method);
+    return { uploadId: params.uploadId, receivedBytes: params.sizeBytes,
+      attachment: { uri: "areal://blob/" + "5".repeat(64), mimeType: params.mimeType, sizeBytes: params.sizeBytes } } as T;
+  }, async () => { throw Error("Unexpected action"); }),
   async composerSend(identity, commandId, params) {
     record("session.send:[" + params.text + "]");
+    for (const file of params.attachments ?? []) record("attachment:" + file.name);
     sent = true;
     return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false,
       target: { projectId, threadId: identity.threadId, expectedConfigRevision: params.expectedConfigRevision } } as RemoteCommandResult;
@@ -227,6 +235,9 @@ mount(() => (
       <Button testID="probe.release" style={{ height: 2 }} onPress={() => release()} />
       <AppShell
         adapter={host}
+        pickUploads={async () => JSON.stringify([
+          { name: "notes.txt", type: "file", sizeBytes: 1, mimeType: "text/plain", chunks: ["YQ=="] },
+        ])}
         demo={false}
         terminalChannelFactory={failingTerminal}
         supportsIsolatedStore={async () => false}

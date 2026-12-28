@@ -2137,12 +2137,10 @@ export function createOrdinaryHostWsAdapter(
       if (refreshingShell) return refreshingShell;
       const run = (async () => {
         const active = current && (await current);
-        if (!active || closed || socket !== active.ws || !shell) return;
+        if (!active || closed || socket !== active.ws || !shell) throw preDispatchError("Host unavailable");
         try {
           const fresh = await active.rpc<ShellFrame>("shell.subscribe", {});
-          if (!active.adoptShell(fresh) && !closed && socket === active.ws) {
-            active.scheduleShellRecovery(0);
-          }
+          if (!active.adoptShell(fresh)) throw Error("RESYNC_REQUIRED");
         } catch (error) {
           if (!closed && socket === active.ws) {
             active.scheduleShellRecovery(shellRecoveryDelayMs);

@@ -349,7 +349,7 @@ for (const scenario of ["activateFail", "refreshFail", "disconnectPrepare"]) {
     } else await app.waitFor("id:projectless.error");
     expect(app.value("id:projectless.composer.input")).toBe("  first message  ");
     expect(logOf(app)).not.toContain("session.create");
-    await app.press("id:projectless.composer.send");
+    await app.press(scenario === "disconnectPrepare" ? "id:projectless.composer.send" : "id:projectless.retry");
     await expectReceipt(app);
     const ids = logOf(app).split(",").filter(part => part.startsWith("prepare:"));
     expect(ids.length).toBe(scenario === "disconnectPrepare" ? 2 : 1);
@@ -392,4 +392,20 @@ test("Projectless last accepted model uses both provider and model IDs", async (
   const app = await emptyApp("duplicateModel");
   expect(app.texts()).toContain("Provider two");
   expect(app.texts()).not.toContain("Provider one");
+});
+
+test("Projectless model, permission and upload survive navigation and reach the submitted turn", async () => {
+  const app = await emptyApp("attachment");
+  await app.press("id:projectless.modelLabel");
+  await app.press("id:projectless.model.anthropic.claude-opus-4-6");
+  await app.press("id:projectless.permission");
+  await app.press("id:projectless.permission.ask");
+  await app.press("id:projectless.attach");
+  await app.waitFor("id:projectless.file.0");
+  await app.press("id:surface.tasks");
+  await app.press("id:tasks.backToChat");
+  await app.waitFor("id:projectless.file.0");
+  await firstSend(app);
+  await app.waitFor("First turn received");
+  expect(logOf(app)).toContain("session.create:anthropic:claude-opus-4-6:ask,attachment.upload,session.send:[  first message  ],attachment:notes.txt");
 });
