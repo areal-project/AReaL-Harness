@@ -1,22 +1,9 @@
-import { Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, signal, untracked } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { Icon } from "nsh-icon";
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  FolderPlus,
-  Plus,
-  ShieldCheck,
-  X,
-} from "nsh-icon-lucide";
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  Spinner,
-} from "nsh-longbridge";
+import { ArrowUp, Check, ChevronDown, FolderPlus, Plus, ShieldCheck, X } from "nsh-icon-lucide";
+import { Button, DropdownMenu, DropdownMenuItem, Spinner } from "nsh-longbridge";
 import { statusText, tr } from "../../shared/i18n";
 import {
   BREAKPOINTS,
@@ -26,12 +13,52 @@ import {
 } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { ContextMeterTrigger } from "./ComposerControls";
+import { SessionBridge } from "areal-nsh-native";
+import { MAX_ATTACHMENTS } from "./composer/uiHelpers";
+import type { Draft } from "./composer/draft";
 import { isPlainRecord } from "../../shared/hostRpcError";
 import { modelAvailable, type Catalog } from "./composer/catalog";
-import type { Model, ShellHostAdapter } from "./types";
+import type { Model, ShellHostAdapter, Upload } from "./types";
 
 type Choice = Model & { label: string };
 type CatalogState = "loading" | "error" | "empty" | "unavailable" | "ready";
+
+export function createProjectlessDraft() {
+  const initial = (): Draft => ({ text: "", permission: "autoReview", files: [] });
+  const value = signal(initial());
+  const preparing = signal(false);
+  const error = signal("");
+  const allocation = signal<{
+    requestId: string;
+    projectId?: string;
+    hostId: string;
+    principal: string;
+  } | null>(null);
+  let revision = 0;
+  const change = (fields: Partial<Draft>) => {
+    revision++;
+    value.set({ ...untracked(value), ...fields });
+  };
+  return {
+    value,
+    change,
+    preparing,
+    error,
+    allocation,
+    snapshot: () => ({ draft: value(), revision }),
+    remainder(submitted: { draft: Draft; revision: number }) {
+      if (revision === submitted.revision) return "";
+      const text = value().text;
+      return text.startsWith(submitted.draft.text) ? text.slice(submitted.draft.text.length) : text;
+    },
+    reset() {
+      allocation.set(null);
+      value.set(initial());
+      error.set("");
+      revision++;
+    },
+  };
+}
 
 /**
  * 无项目工作台就绪态（1:1 对齐 Electron ProjectlessDraft）：
@@ -43,19 +70,25 @@ export function ProjectlessEmptyComposer(props: {
   canAddProject: boolean;
   busy: boolean;
   onAddProject: () => void;
-  onPreparedSend: (projectId: string, initialText: string) => Promise<void>;
+  state: ReturnType<typeof createProjectlessDraft>;
+  onSubmit: () => Promise<void>;
+  pickUploads?: () => Promise<string>;
   onOpenModelsSettings?: () => void;
 }) {
-  const text = signal("");
-  const preparing = signal(false);
-  const error = signal("");
+  const { value, change, preparing, error } = props.state;
+  const text = () => value().text;
+  const picking = signal(false);
+  const composing = signal(false);
   const catalog = signal<CatalogState>("loading");
   const models = signal<Choice[]>([]);
-  const selection = signal<Model | undefined>(undefined);
-  const selected = () => models().find(m => m.providerId === selection()?.providerId && m.modelId === selection()?.modelId);
+  const selection = () => value().model;
+  const selected = () =>
+    models().find((m) => m.providerId === selection()?.providerId && m.modelId === selection()?.modelId);
   let disposed = false;
-  let requestId = "";
-  cleanup(() => { disposed = true; });
+
+  cleanup(() => {
+    disposed = true;
+  });
 
   const loadModels = async () => {
     catalog.set("loading");
@@ -65,8 +98,12 @@ export function ProjectlessEmptyComposer(props: {
       if (!raw || !Array.isArray(raw.models)) throw Error("Invalid catalog");
       const choices: Choice[] = [];
       for (const row of raw.models) {
-        if (!isPlainRecord(row) || typeof row.modelId !== "string" ||
-            (row.providerId !== null && typeof row.providerId !== "string")) throw Error("Invalid model");
+        if (
+          !isPlainRecord(row) ||
+          typeof row.modelId !== "string" ||
+          (row.providerId !== null && typeof row.providerId !== "string")
+        )
+          throw Error("Invalid model");
         if (row.providerId && modelAvailable(row as Catalog["models"][number])) {
           const label = typeof row.displayName === "string" ? row.displayName.trim() : "";
           choices.push({ providerId: row.providerId, modelId: row.modelId, label: label || row.modelId });
@@ -74,8 +111,10 @@ export function ProjectlessEmptyComposer(props: {
       }
       models.set(choices);
       const last = isPlainRecord(raw.lastAcceptedModel) ? raw.lastAcceptedModel.model : null;
-      const preferred = isPlainRecord(last) && choices.find(m => m.providerId === last.providerId && m.modelId === last.modelId);
-      if (!selected() && choices.length) selection.set(preferred || choices[0]);
+      const preferred =
+        isPlainRecord(last) &&
+        choices.find((m) => m.providerId === last.providerId && m.modelId === last.modelId);
+      if (!selection() && choices.length) change({ model: preferred || choices[0] });
       catalog.set(!raw.models.length ? "empty" : choices.length ? "ready" : "unavailable");
     } catch {
       if (!disposed) catalog.set("error");
@@ -83,30 +122,36 @@ export function ProjectlessEmptyComposer(props: {
   };
   void loadModels();
 
-  const handleSubmit = async () => {
-    const trimmed = text().trim();
-    if (catalog() !== "ready" || !selected() || !trimmed || preparing() || props.busy || !props.host.prepareProjectless) return;
-    preparing.set(true);
-    error.set("");
+  const disabled = () =>
+    catalog() !== "ready" ||
+    !selected() ||
+    (!text().trim() && !value().files?.length) ||
+    preparing() ||
+    picking() ||
+    composing() ||
+    props.busy;
+  const handleSubmit = () => {
+    if (!disabled()) void props.onSubmit();
+  };
+  const attach = async () => {
+    if (picking() || preparing()) return;
+    picking.set(true);
     try {
-      if (!requestId) {
-        requestId = crypto.randomUUID();
-      }
-      const prepared = await props.host.prepareProjectless(requestId);
-      if (disposed) return;
-      requestId = "";
-      const draft = trimmed;
-      text.set("");
-      await props.onPreparedSend(prepared.projectId, draft);
-    } catch (e) {
-      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
+      const raw = await (props.pickUploads ? props.pickUploads() : SessionBridge.pickUploads());
+      if (!raw || disposed) return;
+      const files: Upload[] = JSON.parse(raw);
+      const next = [...(value().files ?? []), ...files];
+      if (next.length > MAX_ATTACHMENTS) return error.set(tr("Select up to 16 files"));
+      change({ files: next });
+      error.set("");
+    } catch {
+      if (!disposed) error.set(tr("Missing attachments in draft"));
     } finally {
-      if (!disposed) preparing.set(false);
+      if (!disposed) picking.set(false);
     }
   };
 
-  const horizontalPadding = () =>
-    transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
+  const horizontalPadding = () => transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
 
   return (
     <View
@@ -154,7 +199,14 @@ export function ProjectlessEmptyComposer(props: {
       >
         {() =>
           error() ? (
-            <View style={{ paddingBottom: tokens.spacing.xs }}>
+            <View
+              style={{
+                paddingBottom: tokens.spacing.xs,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: tokens.spacing.sm,
+              }}
+            >
               <Text
                 testID="projectless.error"
                 role="alert"
@@ -162,6 +214,17 @@ export function ProjectlessEmptyComposer(props: {
               >
                 {statusText(error())}
               </Text>
+              {props.state.allocation() ? (
+                <Button
+                  testID="projectless.retry"
+                  variant="ghost"
+                  size="xs"
+                  disabled={disabled()}
+                  onPress={handleSubmit}
+                >
+                  {tr("Retry")}
+                </Button>
+              ) : null}
             </View>
           ) : null
         }
@@ -169,16 +232,36 @@ export function ProjectlessEmptyComposer(props: {
         {() => {
           const phase = catalog();
           if (phase === "ready") return null;
-          const label = phase === "loading" ? tr("Loading available models…") : phase === "error" ? tr("Could not load model catalog") :
-            phase === "empty" ? tr("No models configured.") : tr("No models available.");
+          const label =
+            phase === "loading"
+              ? tr("Loading available models…")
+              : phase === "error"
+                ? tr("Could not load model catalog")
+                : phase === "empty"
+                  ? tr("No models configured.")
+                  : tr("No models available.");
           return (
             <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
-              <Text testID={"projectless.catalog." + phase} style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>{label}</Text>
+              <Text
+                testID={"projectless.catalog." + phase}
+                style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}
+              >
+                {label}
+              </Text>
               {phase !== "loading" ? (
-                <Button testID="projectless.catalog.retry" variant="ghost" size="xs" onPress={() => void loadModels()}>{tr("Retry")}</Button>
+                <Button
+                  testID="projectless.catalog.retry"
+                  variant="ghost"
+                  size="xs"
+                  onPress={() => void loadModels()}
+                >
+                  {tr("Retry")}
+                </Button>
               ) : null}
               {props.onOpenModelsSettings && phase !== "loading" ? (
-                <Button variant="ghost" size="xs" onPress={props.onOpenModelsSettings}>{tr("Open Models settings")}</Button>
+                <Button variant="ghost" size="xs" onPress={props.onOpenModelsSettings}>
+                  {tr("Open Models settings")}
+                </Button>
               ) : null}
             </View>
           );
@@ -270,6 +353,20 @@ export function ProjectlessEmptyComposer(props: {
             gap: 0,
           }}
         >
+          {() =>
+            (value().files ?? []).map((file, index) => (
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={preparing()}
+                onPress={() => change({ files: value().files?.filter((f) => f !== file) })}
+                testID={"projectless.file." + index}
+              >
+                {file.name}
+                <Icon icon={X} size={12} class={iconClassFor(colorScheme(), "muted")} />
+              </Button>
+            ))
+          }
           <Input
             testID="projectless.composer.input"
             role="textbox"
@@ -278,7 +375,8 @@ export function ProjectlessEmptyComposer(props: {
             submitBehavior="submit"
             placeholder={tr("Describe the task, @ to reference files, / for commands")}
             value={text()}
-            onChange={(e) => text.set(e.value)}
+            onCompositionChange={(e) => composing.set(e.composing)}
+            onChange={(e) => change({ text: e.value })}
             onSubmit={() => void handleSubmit()}
             style={{
               minHeight: 44,
@@ -295,46 +393,77 @@ export function ProjectlessEmptyComposer(props: {
                 variant="ghost"
                 size="xs"
                 iconOnly
-                testID="projectless.addProjectAction"
-                accessibilityLabel={tr("Open project")}
-                disabled={!props.canAddProject || props.busy}
-                onPress={props.onAddProject}
+                testID="projectless.attach"
+                accessibilityLabel={tr("Attach files")}
+                disabled={preparing() || picking() || props.busy}
+                onPress={() => void attach()}
               >
                 <Icon icon={Plus} size={15} class={iconClassFor(colorScheme(), "muted")} />
               </Button>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 5,
-                  paddingLeft: 6,
-                  paddingRight: 6,
-                  height: 26,
-                }}
+              <DropdownMenu
+                placement="top"
+                align="start"
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    testID="projectless.permission"
+                    disabled={preparing()}
+                    labelStyle={{
+                      fontSize: tokens.typography.meta,
+                      color: surfacePalette(colorScheme()).muted,
+                    }}
+                  >
+                    <Icon icon={ShieldCheck} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                    {value().permission === "ask" ? tr("Ask") : tr("Review for me")}
+                  </Button>
+                }
               >
-                <Icon icon={ShieldCheck} size={14} class={iconClassFor(colorScheme(), "muted")} />
-                <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
-                  {tr("Review for me")}
-                </Text>
-              </View>
+                {(["ask", "autoReview"] as const).map((permission) => (
+                  <DropdownMenuItem
+                    testID={"projectless.permission." + permission}
+                    onSelect={() => change({ permission })}
+                  >
+                    {permission === "ask" ? tr("Ask") : tr("Review for me")}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenu>
             </View>
 
             <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 2 }}>
-              {() => selected() ? (
-                <DropdownMenu placement="top" align="end" trigger={
-                  <Button variant="ghost" size="xs" testID="projectless.modelLabel" disabled={preparing()}
-                    labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "500", color: surfacePalette(colorScheme()).text }}>
-                    {selected()?.label}
-                    <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
-                  </Button>
-                }>
-                  {models().map(model => (
-                    <DropdownMenuItem onSelect={() => selection.set(model)}>
-                      {model.label + " · " + model.providerId}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenu>
-              ) : null}
+              {() =>
+                models().length ? (
+                  <DropdownMenu
+                    placement="top"
+                    align="end"
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        testID="projectless.modelLabel"
+                        disabled={preparing()}
+                        labelStyle={{
+                          fontSize: tokens.typography.meta,
+                          fontWeight: "500",
+                          color: surfacePalette(colorScheme()).text,
+                        }}
+                      >
+                        {selected()?.label ?? tr("Select an available model before sending.")}
+                        <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                      </Button>
+                    }
+                  >
+                    {models().map((model) => (
+                      <DropdownMenuItem
+                        testID={"projectless.model." + model.providerId + "." + model.modelId}
+                        onSelect={() => change({ model })}
+                      >
+                        {model.label + " · " + model.providerId}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenu>
+                ) : null
+              }
               <View
                 style={{
                   flexDirection: "row",
@@ -361,12 +490,12 @@ export function ProjectlessEmptyComposer(props: {
             {() => {
               const scheme = colorScheme();
               const palette = surfacePalette(scheme);
-              const disabled = catalog() !== "ready" || !selected() || !text().trim() || preparing() || props.busy;
+              const blocked = disabled();
               return (
                 <BaseButton
                   testID="projectless.composer.send"
                   accessibilityLabel={tr("Send")}
-                  disabled={disabled}
+                  disabled={blocked}
                   onPress={() => void handleSubmit()}
                   style={{
                     width: 28,
@@ -375,7 +504,7 @@ export function ProjectlessEmptyComposer(props: {
                     alignItems: "center",
                     justifyContent: "center",
                     backgroundColor: palette.accent,
-                    opacity: disabled ? 0.38 : 1,
+                    opacity: blocked ? 0.38 : 1,
                   }}
                 >
                   <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />

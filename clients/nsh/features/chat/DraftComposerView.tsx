@@ -96,6 +96,7 @@ export type DraftComposerViewProps = {
   onOpenModelsSettings?: () => void;
   onOpenWorktreeSettings?: () => void;
   existingDraft?: DraftComposer;
+  initialSubmission?: { catalog: Catalog; completion: Promise<boolean> };
   initialText?: string;
   initialSkillBinding?: SkillDraftBinding;
   initialWorktreeOpen?: boolean;
@@ -292,7 +293,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   };
 
   let catalogRequest = 0;
-  let restoredPermission = false;
+  let restoredPermission = !!props.initialSubmission;
   const refreshCatalog = async () => {
     if (disposed || !props.host.composerModels) return;
     const request = ++catalogRequest;
@@ -379,7 +380,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     tick();
     if (ctrl.rebindGeneration(generation)) untracked(() => void refreshCatalog());
   });
-  void refreshCatalog();
+  // 工作台在用户按下发送时已启动首发。重挂载只订阅共享控制器，不重放操作。
+  if (props.initialSubmission) {
+    catalogState.set({ kind: "ready", catalog: props.initialSubmission.catalog });
+    void props.initialSubmission.completion.then(ok => {
+      if (!disposed && !ok) {
+        error.set(ctrl.phase === "unknown" ? tr("Previous creation status is unconfirmed. Use Check status before retrying.") : tr("New conversation unavailable"));
+        bump();
+      }
+    });
+  } else void refreshCatalog();
   cleanup(prefs.watchSendShortcut(
     (value) => sendShortcut.set(value),
     (e) => error.set(e instanceof Error ? e.message : String(e)),

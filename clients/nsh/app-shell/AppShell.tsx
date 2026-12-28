@@ -127,14 +127,15 @@ import {
 import type { SettingsPageId } from "../features/settings/copy";
 import { NativeTasksWorkspace } from "../features/tasks";
 import { NativeBotsAuthView, type PendingBotCommand } from "../features/surfaces/NativeBotsAuthView";
-import { ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
+import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
 import { createLabsController, createWorktreeController, type SettingsContext } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
 import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
 import { DraftComposerView } from "../features/chat/DraftComposerView";
-import type { Project as ComposerProject } from "../features/chat/composer/catalog";
+import { creationParams, DraftComposer } from "../features/chat/composer/draft";
+import { loadCatalog, type Catalog, type Project as ComposerProject } from "../features/chat/composer/catalog";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
@@ -226,6 +227,7 @@ export type AppShellProps = {
   > & { chat?: typeof ChatFeature };
   adapter: ShellHostAdapter;
   demo: boolean;
+  pickUploads?: () => Promise<string>;
   pickProjectlessDirectory?: () => Promise<string | null>;
   manageObserver?: AppShellManageObserver;
   browserObserver?: AppShellBrowserObserver;
@@ -711,7 +713,9 @@ export function AppShell(props: AppShellProps) {
     } else busy.set(message);
   });
   let preOverlayToken: FocusToken | undefined;
+  const projectless = createProjectlessDraft();
   const draftTarget = signal<{
+    initialSubmission?: { catalog: Catalog; completion: Promise<boolean>; remainder: string };
     project: ComposerProject;
     name: string;
     sourceRoot: string;
@@ -2377,8 +2381,94 @@ export function AppShell(props: AppShellProps) {
     !active() &&
     !draftTarget() &&
     connectionPhase() === "connected" &&
-    groups().length === 0 &&
+    (groups().length === 0 || !!projectless.allocation()) &&
     canWorkProjectless();
+
+  effect(() => {
+    if (!startupEditing() || startupComposing() || !isProjectlessEmpty()) return;
+    queueMicrotask(() => {
+      if (disposed || !startupEditing() || startupComposing() || !isProjectlessEmpty()) return;
+      batch(() => {
+        projectless.change({ text: startupText() });
+        startupText.set("");
+        startupEditing.set(false);
+      });
+    });
+  });
+
+  const submitProjectless = async () => {
+    const owner = host.connectionIdentity?.();
+    const authority = host.authority?.();
+    if (projectless.preparing() || !owner || !authority || !host.prepareProjectless || !isProjectlessEmpty()) return;
+    const myNav = ++navEpoch;
+    const sameHost = () => host.authority?.()?.hostId === authority.hostId && host.authority?.()?.principal === authority.principal;
+    const current = () => !disposed && navEpoch === myNav && surfaceOwner() === "chat" && isProjectlessEmpty() && sameHost() &&
+      connection === owner.connectionId && generation === owner.generation &&
+      host.connectionIdentity?.()?.connectionId === owner.connectionId && host.connectionIdentity?.()?.generation === owner.generation;
+    const submitted = projectless.snapshot();
+    const allocation = projectless.allocation() ?? {
+      requestId: crypto.randomUUID(), hostId: authority.hostId, principal: authority.principal,
+    };
+    if (allocation.hostId !== authority.hostId || allocation.principal !== authority.principal) {
+      projectless.error.set(tr("New conversation unavailable"));
+      return;
+    }
+    projectless.allocation.set(allocation);
+    projectless.preparing.set(true);
+    projectless.error.set("");
+    try {
+      if (!allocation.projectId) {
+        const prepared = await host.prepareProjectless(allocation.requestId);
+        if (disposed || !sameHost() || projectless.allocation() !== allocation || connection !== owner.connectionId) return;
+        allocation.projectId = prepared.projectId;
+      }
+      if (!current()) return;
+      const projectId = allocation.projectId;
+      const latest = () => groups().find(g => g.project.projectId === projectId);
+      if (!host.refreshShell || !host.composerModels || !host.command || !host.composerSend) throw Error("Unavailable");
+      await host.refreshShell();
+      if (!current()) return;
+      let serviceGeneration = latest()?.project.serviceGeneration;
+      if (!serviceGeneration) {
+        if (!host.activateProject) throw Error("Activation unavailable");
+        const result = await host.activateProject(projectId, current);
+        if (!current()) return;
+        if (result.connectionId !== owner.connectionId) throw Error("Connection changed");
+        serviceGeneration = result.serviceGeneration;
+      }
+      const root = authority.nativeDesktop && host.resolveWorkspace ? await host.resolveWorkspace(projectId) : latest()?.project.workspace;
+      if (!current()) return;
+      if (!root || !serviceGeneration || latest()?.project.serviceGeneration !== serviceGeneration) throw Error("Workspace unavailable");
+      const project = { projectId, serviceGeneration, alias: latest()?.project.alias };
+      const catalog = await loadCatalog(host, project);
+      if (!current()) return;
+      const group = latest();
+      const caps = host.authority?.()?.capabilities;
+      if (!group || group.project.serviceGeneration !== serviceGeneration || getLiveServiceGeneration(projectId) !== serviceGeneration ||
+          !caps?.canCreate || !caps.canSend || catalog.projectId !== projectId || catalog.serviceGeneration !== serviceGeneration)
+        throw Error("Project changed");
+      // 前置检查失败仍归无项目草稿。首发一经登记即由普通草稿控制器跨重挂载核对原回执。
+      creationParams(submitted.draft, catalog);
+      const ctrl = new DraftComposer(host, project, root);
+      if (ctrl.phase !== "editing" || ctrl.submissions.pending) {
+        ctrl.dispose();
+        throw Error("Draft unavailable");
+      }
+      ctrl.change(submitted.draft);
+      const completion = ctrl.submit(catalog, { preserveText: true }).then(result => !!result, () => false).finally(() => ctrl.dispose());
+      if (!ctrl.submissions.pending) throw Error("Submission unavailable");
+      const remainder = projectless.remainder(submitted);
+      batch(() => {
+        draftTarget.set({ project, name: group.name, sourceRoot: root, navEpoch: myNav,
+          initialSubmission: { catalog, completion, remainder } });
+        projectless.reset();
+      });
+    } catch {
+      if (current()) projectless.error.set(tr("Could not prepare the workspace. Try again."));
+    } finally {
+      if (!disposed) projectless.preparing.set(false);
+    }
+  };
 
   const renderEmptyWorkspace = () => {
     const phase = connectionPhase();
@@ -2444,7 +2534,7 @@ export function AppShell(props: AppShellProps) {
     }
     const primaryProject = groups()[0]?.name;
     const hasAnyProject = groups().length > 0;
-    if (!hasAnyProject && canWorkProjectless()) {
+    if (isProjectlessEmpty()) {
       return (
         <ProjectlessEmptyComposer
           host={host}
@@ -2452,28 +2542,9 @@ export function AppShell(props: AppShellProps) {
           busy={!!busy()}
           onAddProject={() => void addProject()}
           onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-          onPreparedSend={async (projectId, initialText) => {
-            await host.refreshShell?.().catch(() => {});
-            const preparedGroup = groups().find((g) => g.project.projectId === projectId);
-            const createNav = ++navEpoch;
-            let gen = preparedGroup?.project.serviceGeneration ?? getLiveServiceGeneration(projectId);
-            if (!gen && host.activateProject) {
-              const res = await host.activateProject(projectId, () => !disposed && navEpoch === createNav);
-              gen = res.serviceGeneration;
-            }
-            if (disposed || navEpoch !== createNav || !gen) return;
-            draftTarget.set({
-              project: {
-                projectId,
-                serviceGeneration: gen,
-                alias: preparedGroup?.project.alias,
-              },
-              name: preparedGroup?.name || tr("Work outside a project"),
-              sourceRoot: preparedGroup?.project.workspace ?? "",
-              navEpoch: createNav,
-              initialText,
-            });
-          }}
+          state={projectless}
+          pickUploads={props.pickUploads}
+          onSubmit={submitProjectless}
         />
       );
     }
@@ -3153,6 +3224,7 @@ export function AppShell(props: AppShellProps) {
                 projectName={currentDraft.name}
                 sourceRoot={currentDraft.sourceRoot}
                 initialText={currentDraft.initialText}
+                initialSubmission={currentDraft.initialSubmission}
                 initialSkillBinding={currentDraft.initialSkillBinding}
                 projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
                   threadId: row.summary.id,
@@ -3164,6 +3236,11 @@ export function AppShell(props: AppShellProps) {
                 onCancel={() => draftTarget.set(null)}
                 onCreated={async (created, preservedDraft, isCurrent) => {
                   if (disposed) return false;
+                  const remainder = currentDraft.initialSubmission?.remainder;
+                  if (remainder) {
+                    const draft = typeof preservedDraft === "string" ? { text: preservedDraft } : preservedDraft;
+                    preservedDraft = { ...draft, text: (draft?.text ?? "") + remainder };
+                  }
                   if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
                   if (!isCurrent()) return false;
                   if (disposed || draftTarget() !== currentDraft) return true;
