@@ -973,3 +973,30 @@ test("user citation metadata belongs to the referenced image, never the prose or
   expect(view.attachments[0].citation).toBe("example.org:8080 · 32,32 356×26");
   expect(project(image.replace("aaaa", "bbbb")).text).toContain(block);
 });
+
+test("approval denial needs no detail token and retains the original UNKNOWN lock", async () => {
+  for (const loading of [true, false]) {
+    const writes: Record<string, unknown>[] = [];
+    let fail!: () => void;
+    const actions = sessionActions({ ...owner }, () => new Promise((_, reject) => {
+      fail = () => reject(Error("unreadable"));
+    }), async (_method, params) => {
+      writes.push(params);
+      throw Error("UNKNOWN");
+    });
+    const controller = new DecisionController(() => actions);
+    controller.update([...queue].reverse(), 1);
+    expect(controller.snapshot().queue[0].kind).toBe("approval");
+    const reading = controller.refresh();
+    if (!loading) { fail(); await reading; }
+    expect(controller.snapshot().detail?.kind).toBe(loading ? "loading" : "error");
+    await rejects(() => controller.denyPending(queue[0]), "UNKNOWN");
+    if (loading) { fail(); await reading; }
+    await rejects(() => controller.denyPending(queue[0]), "TARGET_CHANGED");
+    expect(writes).toEqual([{
+      commandId: controller.snapshot().submission?.commandId, threadId: owner.threadId,
+      turnId: "turn", interactionId: "a", argumentsDigest: digest, decision: "deny",
+    }]);
+    expect(controller.snapshot().submission?.kind).toBe("unknown");
+  }
+});

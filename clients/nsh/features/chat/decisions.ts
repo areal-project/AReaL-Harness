@@ -200,7 +200,8 @@ export class DecisionController {
   update(interactions: readonly Interaction[], generation: number) {
     const previous = this.item,
       key = this.key;
-    this.queue = interactions.filter((i) => i.status === "pending");
+    this.queue = interactions.filter((i) => i.status === "pending")
+      .sort((a, b) => Number(b.kind === "approval") - Number(a.kind === "approval"));
     this.selected = Math.max(
       0,
       this.queue.findIndex((i) => keyOf(i) === key),
@@ -305,11 +306,17 @@ export class DecisionController {
     // 草稿保留当前输入，提交前统一校验选项，避免无效编辑后误交旧答案。
     draft.answers = setNullDict(draft.answers, q.id, text);
   }
+  async denyPending(item: Interaction) {
+    const actions = this.actions();
+    const digest = item.argumentsDigest;
+    if (!actions?.denyPending || item !== this.item || item.kind !== "approval" ||
+        !digest || !/^[a-f0-9]{64}$/i.test(digest) || this.submissions.has(this.submissionKey()))
+      throw Error("TARGET_CHANGED");
+    this.invalidate();
+    return this.dispatch((id) => actions.denyPending!(targetOf(item), digest, id));
+  }
   async submit(card: DecisionCard, decision?: Decision) {
-    const actions = this.actions(),
-      key = this.key,
-      subKey = this.submissionKey(key),
-      rev = this.revision;
+    const actions = this.actions(), key = this.key, subKey = this.submissionKey(key);
     if (
       !actions ||
       this.detail?.kind !== "ready" ||
@@ -325,10 +332,14 @@ export class DecisionController {
       if (failure(error).code === "TARGET_CHANGED") await this.refresh();
       throw error;
     }
+    return this.dispatch((id) => actions.respond(card.review, answer, id));
+  }
+  private async dispatch(send: (commandId: string) => Promise<void>) {
+    const subKey = this.submissionKey(), rev = this.revision;
     const commandId = crypto.randomUUID();
     this.submissions.set(subKey, { kind: "submitting", commandId });
     try {
-      await actions.respond(card.review, answer, commandId);
+      await send(commandId);
       this.submissions.set(subKey, { kind: "accepted", commandId });
       if (rev === this.revision) this.detail = undefined;
     } catch (error) {

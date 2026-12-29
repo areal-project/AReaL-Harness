@@ -810,6 +810,7 @@ export type SessionActions = {
   fragment(cursor: string, sequence: number): Promise<HistoryFragmentPage>;
   interrupt(expectedTurnId: string): Promise<void>;
   review(target: Target): Promise<Review>;
+  denyPending?(target: Target, argumentsDigest: string, commandId: string): Promise<void>;
   respond(review: Review, answer: Answer, commandId?: string): Promise<void>;
   upload(file: Upload): Promise<Attachment>;
   models(): Promise<Model[]>;
