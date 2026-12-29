@@ -22,6 +22,12 @@ function utility(word) {
   return word.slice(word.lastIndexOf(":") + 1).replace(/^!|!$/g, "");
 }
 
+function inlineProperty(key) {
+  return key
+    .replace(/^border(?:Top|Right|Bottom|Left)(Width|Color)$/, "border$1")
+    .replace(/^border(?:Top|Bottom)(?:Left|Right)Radius$/, "borderRadius");
+}
+
 function property(name) {
   if (name.startsWith("bg-")) return "backgroundColor";
   if (name.startsWith("opacity-")) return "opacity";
@@ -53,7 +59,11 @@ function* values(node) {
       yield* values(node.alternate);
       break;
     case "LogicalExpression":
+      if (node.operator !== "&&") yield* values(node.left);
+      yield* values(node.right);
+      break;
     case "BinaryExpression":
+      if (node.operator !== "+") break;
       yield* values(node.left);
       yield* values(node.right);
       break;
@@ -86,12 +96,13 @@ const cascade = {
             name.replace(/class(?:List)?$/, "style").replace(/Class(?:List)?$/, "Style"),
           );
           if (!style) continue;
-          const keys = new Set(values(style.value));
+          const keys = new Map();
+          for (const key of values(style.value)) keys.set(inlineProperty(key), key);
           for (const value of values(attr.value)) {
             for (const word of value.split(/\s+/)) {
               if (!word.includes(":") || word.includes(":!") || word.endsWith("!")) continue;
-              const key = property(utility(word));
-              if (key && keys.has(key))
+              const key = keys.get(property(utility(word)));
+              if (key)
                 context.report({
                   node: attr,
                   message:

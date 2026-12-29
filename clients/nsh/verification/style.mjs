@@ -7,7 +7,20 @@ import { fileURLToPath } from "node:url";
 const root = resolve(import.meta.dirname, "..");
 // 与 nsh-typecheck 共用锁定的开发工具，只解析第三方依赖，不加载 GUI 模块。
 const require = createRequire(import.meta.url);
-const ts = require("typescript");
+let ts;
+try {
+  ts = require("typescript");
+} catch (error) {
+  if (
+    error.code !== "MODULE_NOT_FOUND" ||
+    !error.message.startsWith("Cannot find module 'typescript'")
+  )
+    throw error;
+  throw new Error(
+    "NSH lint needs TypeScript. Install clients/gui dependencies with pnpm --dir clients/gui install --frozen-lockfile, then run npm --prefix clients/nsh run lint from the repository root.",
+    { cause: error },
+  );
+}
 const vp = dirname(require.resolve("vite-plus/package.json"));
 const oxlint = join(dirname(require.resolve("oxlint/package.json", { paths: [vp] })), "bin/oxlint");
 

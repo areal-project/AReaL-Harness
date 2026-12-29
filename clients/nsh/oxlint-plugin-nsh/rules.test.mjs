@@ -14,7 +14,21 @@ test("Oxlint catches state overrides, including classList, part props and revers
     join(import.meta.dirname, "../oxlint.nsh-style.json"),
     join(cwd, "oxlint.nsh-style.json"),
   );
+  const sides = ["Top", "Right", "Bottom", "Left"];
+  const corners = ["TopLeft", "TopRight", "BottomLeft", "BottomRight"];
   const fixtures = {
+    "features/Borders.tsx": [
+      ...sides.map((s) => `<View class="focus-visible:border" style={{ border${s}Width: 1 }} />;`),
+      ...sides.map((s) => `<View class="hover:border-muted" style={{ border${s}Color: ink }} />;`),
+      ...corners.map((c) => `<View class="hover:rounded-sm" style={{ border${c}Radius: 2 }} />;`),
+    ].join("\n"),
+    "features/Expressions.tsx": `
+      <View class={"hover:bg-muted " + extra} style={{ backgroundColor }} />;
+      <View class={extra + " hover:bg-muted"} style={{ backgroundColor }} />;
+      <View class={enabled && "hover:bg-muted"} style={{ backgroundColor }} />;
+      <View class={"hover:bg-muted" || extra} style={{ backgroundColor }} />;
+      <View class={extra ?? "hover:bg-muted"} style={{ backgroundColor }} />;
+    `,
     "features/Bad.tsx": `
       <Button style={{ backgroundColor: selected ? fill : "transparent" }} class="hover:bg-muted" />;
       <View classList={{ "active:opacity-50": busy }} style={{ opacity }} />;
@@ -23,6 +37,10 @@ test("Oxlint catches state overrides, including classList, part props and revers
       <View class="selected:rounded-sm" style={{ borderRadius: 4 }} />;
     `,
     "features/Clean.tsx": `
+      <View class={mode === "hover:bg-muted" && "bg-surface"} style={{ backgroundColor }} />;
+      <View class={"hover:bg-muted" && "bg-surface"} style={{ backgroundColor }} />;
+      <View class={mode === "hover:bg-muted"} style={{ backgroundColor }} />;
+      <View class="focus-visible:border" style={{ borderTopColor: ink, borderTopLeftRadius: 1 }} />;
       <Button class="bg-surface hover:bg-muted focus-visible:border-foreground" style={{ borderWidth: 1 }} />;
       <View classList={{ "bg-nav-selected": selected }} hoverStyle={{ backgroundColor: fill }} />;
       <View class="hover:!bg-muted active:opacity-40! hover:text-sm" style={{ backgroundColor, opacity, color }} />;
@@ -48,6 +66,8 @@ test("Oxlint catches state overrides, including classList, part props and revers
   const results = lint(Object.keys(fixtures), cwd);
   const codes = (name) => results.filter((d) => d.filename === name).map((d) => d.code);
   for (const [file, count, rule] of [
+    ["features/Borders.tsx", 12, "no-style-override-state-class"],
+    ["features/Expressions.tsx", 5, "no-style-override-state-class"],
     ["features/Bad.tsx", 6, "no-style-override-state-class"],
     ["app-shell/colors.ts", 7, "no-raw-color-literal"],
     ["components/Palette.tsx", 5, "no-palette-classes"],
