@@ -1,5 +1,6 @@
 import { statusText, tr } from "../../shared/i18n";
 import {
+  Image,
   List,
   Text,
   View,
@@ -16,10 +17,13 @@ import {
 import { windowState } from "nsh/desktop";
 import { MarkdownDocument } from "areal-nsh-native";
 import {
+  Button as BaseButton,
   Input,
   TextView,
   type TextViewCodeBlock,
   type TextViewDocument,
+  type TextViewImage,
+  type TextViewImageContext,
   type TextViewRange,
   type TextViewRef,
 } from "nsh/base";
@@ -48,6 +52,11 @@ import {
   transcriptHorizontalPadding,
 } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import {
+  normalizeWorkspacePath,
+  openWorkspaceFileExternal,
+  resolveStreamLink,
+} from "../files/fileRouting";
 import { openExternalUrl } from "../surfaces/launch";
 import type { AdvancedSnapshot } from "./advancedController";
 import type { Selection, TranscriptAnchor } from "./advancedProjection";
@@ -56,6 +65,8 @@ import { MermaidBlock } from "./MermaidBlock";
 import { AttachmentPreviewList } from "./AttachmentPreview";
 import type { ChatFeatureProps } from "./ChatFeature";
 import { ForkActionButton, InheritedTurnsHeader } from "./ForkActionAndInheritedHeader";
+import { fetchHostWorkspaceMedia, inferHostMediaOperation } from "./hostMedia";
+import { StreamImageModal, type LightboxImage } from "./StreamImageModal";
 import { TurnUsagePopover } from "./TurnUsagePopover";
 import { UserFeedbackBar } from "./UserFeedbackBar";
 import { UserPromptEditPanel, UserPromptEditTrigger } from "./UserPromptEditPanel";
@@ -64,6 +75,7 @@ import {
   findToolAtSearchOffset,
   formatBytes,
   formatDurationMs,
+  previewToDataUrl,
 } from "./chatFormat";
 import { CopyFeedbackController, type CopyFeedbackState } from "./copy";
 import type { LoadState } from "./decisions";
@@ -149,12 +161,195 @@ export function Transcript(props: {
   const expandedTurnFiles = new KeyedStore<boolean>();
   const previewCache = new KeyedStore<LoadState<Preview>>();
   const expandedPreviews = new KeyedStore<boolean>();
+  const markdownImages = new KeyedStore<LoadState<Preview>>();
+  const lightbox = signal<LightboxImage | null>(null);
   const expandedReasoning = new KeyedStore<boolean>();
   const expandedFailures = new KeyedStore<boolean>();
   const deferredItems = new KeyedStore<LoadState<TimelineItem>>();
   const deferredMarkdownCache = new Map<string, { text: string; doc: TextViewDocument }>();
   const selectionOwner = {};
   takeShownCopies(selectionOwner, chat.clipboardWriter);
+  const mediaProjectId = () => chat.projectAlias?.projectId ?? chat.projectId;
+
+  function handleStreamLinkPress(rawUrl: string) {
+    const resolved = resolveStreamLink(rawUrl, chat.workspaceRoot);
+    if (resolved.kind === "anchor") return;
+    if (resolved.kind === "http") {
+      void openExternalUrl(resolved.url).then((opened) => {
+        if (!opened && !disposed) {
+          props.fail(tr("Could not open link. Only http and https links are allowed."));
+        }
+      });
+      return;
+    }
+    if (resolved.kind === "blocked") {
+      if (!disposed) {
+        props.fail(tr("Blocked link: {0}", statusText(resolved.reason)));
+      }
+      return;
+    }
+    if (resolved.previewKind === "external") {
+      void openWorkspaceFileExternal(resolved.path, chat.workspaceRoot, chat.externalFileOps).then(
+        (res) => {
+          if (res.ok || disposed) return;
+          if (chat.onOpenFile) {
+            chat.onOpenFile(resolved.path, resolved.line);
+          } else {
+            props.fail(tr("Could not open file externally: {0}", statusText(res.reason)));
+          }
+        },
+      );
+      return;
+    }
+    if (chat.onOpenFile) {
+      chat.onOpenFile(resolved.path, resolved.line);
+    } else if (!disposed) {
+      props.fail(tr("File preview pane is unavailable."));
+    }
+  }
+
+  function loadMarkdownImage(relPath: string) {
+    if (markdownImages.peek(relPath)?.kind === "loading") return;
+    const loader = chat.hostMediaLoader ?? fetchHostWorkspaceMedia;
+    markdownImages.set(relPath, { kind: "loading" });
+    void loader({
+      projectId: mediaProjectId(),
+      threadId: chat.threadId,
+      path: relPath,
+      operation: "readImage",
+    })
+      .then((value) => {
+        if (!disposed) markdownImages.set(relPath, { kind: "ready", value });
+      })
+      .catch((err) => {
+        if (!disposed) {
+          markdownImages.set(relPath, {
+            kind: "error",
+            code: (err as { code?: string })?.code ?? "MEDIA_READ_FAILED",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
+  }
+
+  function renderMarkdownImage(value: TextViewImage, context: TextViewImageContext) {
+    const label = value.alt || value.title || value.src;
+    if (/^data:image\//i.test(value.src)) {
+      return (
+        <BaseButton
+          testID="chat.markdown.image.open"
+          accessibilityLabel={label}
+          class="my-1 self-start rounded-md overflow-hidden border border-border bg-card hover:opacity-90"
+          onPress={() => {
+            if (context.link?.url) handleStreamLinkPress(context.link.url);
+            else lightbox.set({ src: value.src, title: label });
+          }}
+        >
+          <Image
+            testID="chat.markdown.image"
+            accessibilityLabel={label}
+            src={value.src}
+            fadeDuration={0}
+            class="w-72 h-44 object-contain"
+          />
+        </BaseButton>
+      );
+    }
+    if (/^https?:\/\//i.test(value.src)) {
+      return (
+        <View class="my-1 rounded-sm border border-border bg-surface px-2 py-1">
+          <Text class="text-xs text-muted-foreground">{label}</Text>
+        </View>
+      );
+    }
+    const normalized = normalizeWorkspacePath(value.src, chat.workspaceRoot);
+    if (!normalized.ok || inferHostMediaOperation(normalized.path) !== "readImage") {
+      return (
+        <View
+          testID="chat.markdown.image.blocked"
+          class="my-1 rounded-sm border border-border bg-surface px-2 py-1"
+        >
+          <Text class="text-xs text-muted-foreground">
+            {tr("Image unavailable: {0}", label)}
+          </Text>
+        </View>
+      );
+    }
+    const relPath = normalized.path;
+    if (!markdownImages.peek(relPath)) {
+      queueMicrotask(() => {
+        if (!disposed && !markdownImages.peek(relPath)) loadMarkdownImage(relPath);
+      });
+    }
+    return (
+      <View testID={`chat.markdown.image.box.${relPath}`} class="my-1 self-start">
+        {() => {
+          const state = markdownImages.get(relPath);
+          if (!state || state.kind === "loading") {
+            return (
+              <View class="flex-row items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 py-1.5">
+                <Spinner size="xs" />
+                <Text class="text-xs text-muted-foreground">{tr("Loading image…")}</Text>
+              </View>
+            );
+          }
+          if (state.kind === "error") {
+            return (
+              <View class="flex-row items-center gap-2 rounded-sm border border-border bg-surface px-2.5 py-1.5">
+                <Text class="text-xs text-muted-foreground">{label}</Text>
+                <Button size="xs" variant="ghost" onPress={() => loadMarkdownImage(relPath)}>
+                  {tr("Retry")}
+                </Button>
+                {chat.onOpenFile ? (
+                  <Button size="xs" variant="ghost" onPress={() => chat.onOpenFile?.(relPath)}>
+                    {tr("Open in Files")}
+                  </Button>
+                ) : null}
+              </View>
+            );
+          }
+          let dataUrl = "";
+          try {
+            dataUrl = previewToDataUrl(state.value);
+          } catch {
+            return (
+              <Text class="text-xs text-muted-foreground">
+                {tr("Could not render image preview")}
+              </Text>
+            );
+          }
+          const meta = `${state.value.mimeType} · ${formatBytes(state.value.totalBytes)}`;
+          return (
+            <BaseButton
+              testID={`chat.markdown.image.open.${relPath}`}
+              accessibilityLabel={label}
+              class="self-start rounded-md overflow-hidden border border-border bg-card hover:opacity-90"
+              onPress={() => {
+                if (context.link?.url) {
+                  handleStreamLinkPress(context.link.url);
+                } else {
+                  lightbox.set({
+                    src: dataUrl,
+                    title: label,
+                    meta,
+                    workspacePath: relPath,
+                  });
+                }
+              }}
+            >
+              <Image
+                testID={`chat.markdown.image.${relPath}`}
+                accessibilityLabel={label}
+                src={dataUrl}
+                fadeDuration={0}
+                class="w-72 h-44 object-contain"
+              />
+            </BaseButton>
+          );
+        }}
+      </View>
+    );
+  }
 
   function promptText(text: string, matches: TextViewRange[] = [], currentIndex: number | null = null) {
     const palette = surfacePalette(colorScheme());
@@ -259,6 +454,7 @@ export function Transcript(props: {
     expandedTurnFiles.clear();
     previewCache.clear();
     expandedPreviews.clear();
+    markdownImages.clear();
     expandedReasoning.clear();
     expandedFailures.clear();
     deferredItems.clear();
@@ -542,6 +738,7 @@ export function Transcript(props: {
         toolStores.toolDiffs.clear();
         turnFilesCache.clear();
         previewCache.clear();
+        markdownImages.clear();
         deferredItems.clear();
       }
       const prevRows = source();
@@ -1115,15 +1312,8 @@ export function Transcript(props: {
                         style={{ maxWidth: BREAKPOINTS.readingMaxWidth }}
                         styles={markdownViewStyles(colorScheme())}
                         links="report"
-                        onLinkPress={(event) => {
-                          void openExternalUrl(event.url).then((opened) => {
-                            if (!opened && !disposed) {
-                              props.fail(
-                                tr("Could not open link. Only http and https links are allowed."),
-                              );
-                            }
-                          });
-                        }}
+                        renderImage={renderMarkdownImage}
+                        onLinkPress={(event) => handleStreamLinkPress(event.url)}
                       />
                     );
                   }
@@ -1230,6 +1420,8 @@ export function Transcript(props: {
                       workflow={workflow}
                       summaryCache={turnFilesCache}
                       expandedFiles={expandedTurnFiles}
+                      onOpenFile={chat.onOpenFile}
+                      onOpenReview={chat.onOpenReview}
                     />
                   );
                 }
@@ -1244,6 +1436,15 @@ export function Transcript(props: {
                       toolStores={toolStores}
                       copyFeedback={copyFeedback()}
                       onCopy={(k, text) => void handleCopyText(k, text)}
+                      onOpenFile={chat.onOpenFile}
+                      workspaceRoot={chat.workspaceRoot}
+                      onOpenImage={(img) => lightbox.set(img)}
+                      previewCache={previewCache}
+                      expandedPreviews={expandedPreviews}
+                      projectId={mediaProjectId()}
+                      threadId={chat.threadId}
+                      hostMediaLoader={chat.hostMediaLoader}
+                      externalFileOps={chat.externalFileOps}
                     />
                   );
                 }
@@ -1257,6 +1458,15 @@ export function Transcript(props: {
                       stores={toolStores}
                       copyFeedback={copyFeedback()}
                       onCopy={(k, text) => void handleCopyText(k, text)}
+                      onOpenFile={chat.onOpenFile}
+                      workspaceRoot={chat.workspaceRoot}
+                      onOpenImage={(img) => lightbox.set(img)}
+                      previewCache={previewCache}
+                      expandedPreviews={expandedPreviews}
+                      projectId={mediaProjectId()}
+                      threadId={chat.threadId}
+                      hostMediaLoader={chat.hostMediaLoader}
+                      externalFileOps={chat.externalFileOps}
                     />
                   );
                 }
@@ -1304,6 +1514,13 @@ export function Transcript(props: {
                                 previewCache={previewCache}
                                 expandedPreviews={expandedPreviews}
                                 variant="user"
+                                projectId={mediaProjectId()}
+                                threadId={chat.threadId}
+                                workspaceRoot={chat.workspaceRoot}
+                                onOpenImage={(img) => lightbox.set(img)}
+                                onOpenFile={chat.onOpenFile}
+                                hostMediaLoader={chat.hostMediaLoader}
+                                externalFileOps={chat.externalFileOps}
                               />
                             ) : null}
                           </View>
@@ -1338,6 +1555,7 @@ export function Transcript(props: {
                             styles={markdownViewStyles(scheme)}
                             links="report"
                             renderCodeBlock={codeRenderer(r)}
+                            renderImage={renderMarkdownImage}
                             onSelectionChange={(event) => {
                               const selected = event.text ?? "";
                               if (selected.trim()) {
@@ -1346,15 +1564,7 @@ export function Transcript(props: {
                                 forgetShown(selectionOwner);
                               }
                             }}
-                            onLinkPress={(event) => {
-                              void openExternalUrl(event.url).then((opened) => {
-                                if (!opened && !disposed) {
-                                  props.fail(
-                                    tr("Could not open link. Only http and https links are allowed."),
-                                  );
-                                }
-                              });
-                            }}
+                            onLinkPress={(event) => handleStreamLinkPress(event.url)}
                           />
                           <View
                             style={{
@@ -1379,8 +1589,13 @@ export function Transcript(props: {
                             previewCache={previewCache}
                             expandedPreviews={expandedPreviews}
                             variant="agentMedia"
-                            projectId={chat.projectId}
+                            projectId={mediaProjectId()}
                             threadId={chat.threadId}
+                            workspaceRoot={chat.workspaceRoot}
+                            onOpenImage={(img) => lightbox.set(img)}
+                            onOpenFile={chat.onOpenFile}
+                            hostMediaLoader={chat.hostMediaLoader}
+                            externalFileOps={chat.externalFileOps}
                           />
                         </View>
                       );
@@ -1536,6 +1751,13 @@ export function Transcript(props: {
                             previewCache={previewCache}
                             expandedPreviews={expandedPreviews}
                             variant="user"
+                            projectId={mediaProjectId()}
+                            threadId={chat.threadId}
+                            workspaceRoot={chat.workspaceRoot}
+                            onOpenImage={(img) => lightbox.set(img)}
+                            onOpenFile={chat.onOpenFile}
+                            hostMediaLoader={chat.hostMediaLoader}
+                            externalFileOps={chat.externalFileOps}
                           />
                         ) : null}
                       </View>
@@ -1587,8 +1809,13 @@ export function Transcript(props: {
                           previewCache={previewCache}
                           expandedPreviews={expandedPreviews}
                           variant="agentMedia"
-                          projectId={chat.projectId}
+                          projectId={mediaProjectId()}
                           threadId={chat.threadId}
+                          workspaceRoot={chat.workspaceRoot}
+                          onOpenImage={(img) => lightbox.set(img)}
+                          onOpenFile={chat.onOpenFile}
+                          hostMediaLoader={chat.hostMediaLoader}
+                          externalFileOps={chat.externalFileOps}
                         />
                       ) : (
                         <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
@@ -1624,6 +1851,7 @@ export function Transcript(props: {
                         styles={markdownViewStyles(scheme)}
                         links="report"
                         renderCodeBlock={codeRenderer(r)}
+                        renderImage={renderMarkdownImage}
                         onSelectionChange={(event) => {
                           const selected = event.text ?? "";
                           if (selected.trim()) {
@@ -1652,15 +1880,7 @@ export function Transcript(props: {
                             });
                           }
                         }}
-                        onLinkPress={(event) => {
-                          void openExternalUrl(event.url).then((opened) => {
-                            if (!opened && !disposed) {
-                              props.fail(
-                                tr("Could not open link. Only http and https links are allowed."),
-                              );
-                            }
-                          });
-                        }}
+                        onLinkPress={(event) => handleStreamLinkPress(event.url)}
                       />
                       <View
                         testID={`chat.assistantFooter.${r.key}`}
@@ -1844,6 +2064,16 @@ export function Transcript(props: {
             </Button>
           </View>
         );
+      }}
+      {() => {
+        const current = lightbox();
+        return current ? (
+          <StreamImageModal
+            image={current}
+            close={() => lightbox.set(null)}
+            onOpenInFiles={chat.onOpenFile}
+          />
+        ) : null;
       }}
     </View>
   );

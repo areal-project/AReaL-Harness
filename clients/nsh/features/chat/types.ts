@@ -238,11 +238,14 @@ export type ContentPart = {
   type: string;
   text?: string;
   name?: string;
+  path?: string;
   uri?: string;
   url?: string;
   attachmentId?: string;
   mimeType?: string;
   sizeBytes?: number;
+  modality?: string;
+  media?: Omit<ContentPart, "type">;
 };
 export type ProcessObservation = {
   stdout?: string;

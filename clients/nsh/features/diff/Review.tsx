@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../shared/i18n";
-import { Scroll, Storage, Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Scroll, Storage, Text, View, cleanup, colorScheme, effect, signal, untracked } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
@@ -51,12 +51,14 @@ import {
   type ReviewCommentDraft,
   type ReviewBatch,
 } from "./reviewComments";
+import type { StreamReviewTarget } from "../files/fileRouting";
 export { filePatch, readReview } from "./workspace";
 
 export function ReviewPane(
   props: Scope & {
     turns: string[];
     close: () => void;
+    targetReview?: StreamReviewTarget | null | (() => StreamReviewTarget | null);
     onSendComments?: (batch: ReviewBatch) => boolean;
   },
 ) {
@@ -156,7 +158,11 @@ export function ReviewPane(
     epoch++;
   });
 
-  async function load(turnId?: string, confirmation = "") {
+  const readTargetReview = (): StreamReviewTarget | null | undefined =>
+    typeof props.targetReview === "function" ? props.targetReview() : props.targetReview;
+  let lastTargetRequestId = -1;
+
+  async function load(turnId?: string, confirmation = "", preferredPath?: string) {
     receipt.set(confirmation);
     const id = ++epoch;
     git.set(null);
@@ -186,7 +192,12 @@ export function ReviewPane(
         );
       }
       loading.set(false);
-      const first = review.files[0];
+      const matched = preferredPath
+        ? review.files.find(
+            (f) => f.path === preferredPath || f.path.endsWith("/" + preferredPath),
+          )
+        : undefined;
+      const first = matched ?? review.files[0];
       if (first) {
         selected.set(first.path);
         patch.set(first.binary ? "" : filePatch(review, review, first.path));
@@ -229,7 +240,22 @@ export function ReviewPane(
     }
   }
 
-  void load();
+  const initialTarget = untracked(readTargetReview);
+  if (initialTarget) {
+    lastTargetRequestId = initialTarget.requestId;
+    void load(initialTarget.turnId, "", initialTarget.path);
+  } else {
+    void load();
+  }
+
+  effect(() => {
+    const next = readTargetReview();
+    if (!next || next.requestId === lastTargetRequestId) return;
+    lastTargetRequestId = next.requestId;
+    untracked(() => {
+      void load(next.turnId, "", next.path);
+    });
+  });
 
   const totalAdditions = () =>
     (data()?.files ?? []).reduce((sum, f) => sum + (f.binary ? 0 : f.additions), 0);

@@ -7,8 +7,13 @@ import { iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { executionGroupHeading, type KeyedStore } from "./chatFormat";
 import type { CopyFeedbackState } from "./copy";
+import type { LoadState } from "./decisions";
+import type { fetchHostWorkspaceMedia } from "./hostMedia";
+import type { LightboxImage } from "./StreamImageModal";
+import type { ExternalFileOps } from "../files/fileRouting";
 import { toolEvent, type ExecutionGroup } from "./projection";
 import { ToolEventCard, type ToolEventStores } from "./ToolEventCard";
+import type { Preview } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
 export type TurnExecutionGroupProps = {
@@ -19,6 +24,15 @@ export type TurnExecutionGroupProps = {
   toolStores: ToolEventStores;
   copyFeedback?: CopyFeedbackState | null;
   onCopy?: (key: string, text: string) => void;
+  onOpenFile?: (path: string, line?: number) => void;
+  workspaceRoot?: string;
+  onOpenImage?: (image: LightboxImage) => void;
+  previewCache?: KeyedStore<LoadState<Preview>>;
+  expandedPreviews?: KeyedStore<boolean>;
+  projectId?: string;
+  threadId?: string;
+  hostMediaLoader?: typeof fetchHostWorkspaceMedia;
+  externalFileOps?: ExternalFileOps;
 };
 
 function groupIcon(group: ExecutionGroup) {
@@ -132,6 +146,15 @@ export function TurnExecutionGroup(props: TurnExecutionGroupProps) {
                       stores={props.toolStores}
                       copyFeedback={props.copyFeedback}
                       onCopy={props.onCopy}
+                      onOpenFile={props.onOpenFile}
+                      workspaceRoot={props.workspaceRoot}
+                      onOpenImage={props.onOpenImage}
+                      previewCache={props.previewCache}
+                      expandedPreviews={props.expandedPreviews}
+                      projectId={props.projectId}
+                      threadId={props.threadId}
+                      hostMediaLoader={props.hostMediaLoader}
+                      externalFileOps={props.externalFileOps}
                     />
                   );
                 })}

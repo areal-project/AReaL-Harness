@@ -1,7 +1,7 @@
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme } from "nsh";
 import { MarkdownDocument } from "areal-nsh-native";
-import { DiffView, TextView, type TextViewDocument } from "nsh/base";
+import { Button as BaseButton, DiffView, TextView, type TextViewDocument } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
   Bot,
@@ -26,6 +26,10 @@ function fencedBlockDocument(lang: string, body: string): TextViewDocument {
   return new MarkdownDocument().update(`${fence}${lang}\n${body}\n${fence}`);
 }
 import { CommandDetailsView } from "./CommandDetailsView";
+import { AttachmentPreviewList } from "./AttachmentPreview";
+import type { fetchHostWorkspaceMedia } from "./hostMedia";
+import type { LightboxImage } from "./StreamImageModal";
+import { normalizeWorkspacePath, type ExternalFileOps } from "../files/fileRouting";
 import {
   changedFileToPatch,
   estimateDiffViewHeight,
@@ -39,8 +43,14 @@ import {
 } from "./chatFormat";
 import type { CopyFeedbackState } from "./copy";
 import type { LoadState } from "./decisions";
-import { mergeCommandRecords, toolEvent, type ToolCategory, type ToolEvent } from "./projection";
-import type { TimelineItem, TurnFileSummary } from "./types";
+import {
+  mergeCommandRecords,
+  toolEvent,
+  type AttachmentView,
+  type ToolCategory,
+  type ToolEvent,
+} from "./projection";
+import type { Preview, TimelineItem, TurnFileSummary } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
 
 export type ToolEventStores = {
@@ -57,7 +67,71 @@ export type ToolEventCardProps = {
   stores: ToolEventStores;
   copyFeedback?: CopyFeedbackState | null;
   onCopy?: (key: string, text: string) => void;
+  onOpenFile?: (path: string, line?: number) => void;
+  workspaceRoot?: string;
+  onOpenImage?: (image: LightboxImage) => void;
+  previewCache?: KeyedStore<LoadState<Preview>>;
+  expandedPreviews?: KeyedStore<boolean>;
+  projectId?: string;
+  threadId?: string;
+  hostMediaLoader?: typeof fetchHostWorkspaceMedia;
+  externalFileOps?: ExternalFileOps;
 };
+
+/** 从文件读写类工具参数提取可安全打开的工作区文件路径与可选行号。 */
+function resolveToolFileTarget(
+  tool: ToolEvent,
+  workspaceRoot?: string,
+): { path: string; line?: number } | null {
+  if (tool.category !== "fileEdit" && tool.category !== "fileRead") return null;
+  if (tool.toolName === "fs_list" || tool.toolName === "environment_info") return null;
+  const args = tool.arguments;
+  const rawPath =
+    typeof args.path === "string"
+      ? args.path
+      : typeof args.file_path === "string"
+        ? args.file_path
+        : Array.isArray(args.files) &&
+            args.files.length === 1 &&
+            args.files[0] &&
+            typeof args.files[0] === "object" &&
+            typeof (args.files[0] as Record<string, unknown>).path === "string"
+          ? String((args.files[0] as Record<string, unknown>).path)
+          : "";
+  if (!rawPath.trim()) return null;
+  const normalized = normalizeWorkspacePath(rawPath, workspaceRoot);
+  if (!normalized.ok) return null;
+  const rawLine = args.line ?? args.start_line ?? args.startLine;
+  const line =
+    typeof rawLine === "number" && Number.isSafeInteger(rawLine) && rawLine >= 1
+      ? rawLine
+      : undefined;
+  return { path: normalized.path, line };
+}
+
+/** 提取工具返回内容里的 `arealMedia` 图片（对齐 Electron `ToolEvent.tsx`）。 */
+function extractToolMediaImages(tool: ToolEvent): AttachmentView[] {
+  const images: AttachmentView[] = [];
+  for (let i = 0; i < tool.contentItems.length; i++) {
+    const part = tool.contentItems[i];
+    if (part.type !== "arealMedia" || part.modality !== "image") continue;
+    const media = part.media ?? part;
+    const uri = media.uri ?? media.url;
+    const path = media.path;
+    if (!uri && !path) continue;
+    images.push({
+      type: "image",
+      name: media.name || tr("Tool image {0}", i + 1),
+      path,
+      uri,
+      mimeType: media.mimeType || "image/png",
+      sizeBytes: media.sizeBytes,
+      preview:
+        uri && /^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri) ? { uri } : undefined,
+    });
+  }
+  return images;
+}
 
 function categoryIcon(category: ToolCategory) {
   switch (category) {
@@ -371,6 +445,13 @@ export function ToolEventCard(props: ToolEventCardProps) {
         }
 
         // 标准工具行（command / fileEdit / fileRead / search / browser / generic）
+        const fileTarget = resolveToolFileTarget(resolvedTool, props.workspaceRoot);
+        const toolImages = extractToolMediaImages(resolvedTool);
+        const showInlineImages =
+          toolImages.length > 0 &&
+          resolvedTool.status === "completed" &&
+          resolvedTool.success !== false &&
+          Boolean(props.previewCache && props.expandedPreviews);
         return (
           <View
             style={{
@@ -402,17 +483,30 @@ export function ToolEventCard(props: ToolEventCardProps) {
                   {verb}
                 </Text>
                 {target ? (
-                  <Text
-                    style={{
-                      flex: 1,
-                      fontSize: tokens.typography.meta,
-                      color: palette.muted,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {target}
-                  </Text>
+                  fileTarget && props.onOpenFile ? (
+                    <BaseButton
+                      testID={`tool.file.${resolvedTool.callId}`}
+                      accessibilityLabel={tr("Open {0} in Files", fileTarget.path)}
+                      class="flex-1 flex-row items-center rounded px-1 py-0.5 hover:bg-muted focus-visible:border focus-visible:border-ring"
+                      onPress={() => props.onOpenFile?.(fileTarget.path, fileTarget.line)}
+                    >
+                      <Text class="flex-1 text-xs text-muted-foreground truncate">
+                        {target}
+                      </Text>
+                    </BaseButton>
+                  ) : (
+                    <Text
+                      style={{
+                        flex: 1,
+                        fontSize: tokens.typography.meta,
+                        color: palette.muted,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {target}
+                    </Text>
+                  )
                 ) : null}
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -456,6 +550,26 @@ export function ToolEventCard(props: ToolEventCardProps) {
               </Text>
             ) : null}
 
+            {showInlineImages ? (
+              <View testID={`tool.media.${resolvedTool.callId}`} class="w-full pt-1">
+                <AttachmentPreviewList
+                  rowKey={`tool.${props.turnId}.${resolvedTool.callId}`}
+                  items={toolImages}
+                  workflow={props.workflow}
+                  previewCache={props.previewCache!}
+                  expandedPreviews={props.expandedPreviews!}
+                  variant="agentMedia"
+                  projectId={props.projectId}
+                  threadId={props.threadId}
+                  workspaceRoot={props.workspaceRoot}
+                  onOpenImage={props.onOpenImage}
+                  onOpenFile={props.onOpenFile}
+                  hostMediaLoader={props.hostMediaLoader}
+                  externalFileOps={props.externalFileOps}
+                />
+              </View>
+            ) : null}
+
             {expanded ? (
               <ToolBodyContent
                 turnId={props.turnId}
@@ -466,6 +580,7 @@ export function ToolEventCard(props: ToolEventCardProps) {
                 stores={props.stores}
                 copyFeedback={props.copyFeedback}
                 onCopy={props.onCopy}
+                onOpenFile={props.onOpenFile}
                 onRetryBody={() => requestBodyDetail()}
                 onRetryDiff={() => requestToolDiff()}
               />
@@ -486,6 +601,7 @@ function ToolBodyContent(props: {
   stores: ToolEventStores;
   copyFeedback?: CopyFeedbackState | null;
   onCopy?: (key: string, text: string) => void;
+  onOpenFile?: (path: string, line?: number) => void;
   onRetryBody: () => void;
   onRetryDiff: () => void;
 }) {
@@ -581,7 +697,7 @@ function ToolBodyContent(props: {
           </View>
         ) : diff?.kind === "ready" && diff.value.state === "available" ? (
           <View style={{ gap: tokens.spacing.xs }}>
-            {diff.value.files.map((file) => {
+            {diff.value.files.map((file, fileIdx) => {
               const patch = changedFileToPatch(file);
               return (
                 <View
@@ -606,18 +722,31 @@ function ToolBodyContent(props: {
                       backgroundColor: palette.surfaceElevated,
                     }}
                   >
-                    <Text
-                      style={{
-                        flex: 1,
-                        fontSize: tokens.typography.micro,
-                        fontWeight: "600",
-                        color: palette.text,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {file.path}
-                    </Text>
+                    {props.onOpenFile ? (
+                      <BaseButton
+                        testID={`tool.diff.file.${props.tool.callId}.${fileIdx}`}
+                        accessibilityLabel={tr("Open {0} in Files", file.path)}
+                        class="flex-1 flex-row items-center rounded px-1 py-0.5 hover:bg-muted focus-visible:border focus-visible:border-ring"
+                        onPress={() => props.onOpenFile?.(file.path)}
+                      >
+                        <Text class="flex-1 text-xs font-semibold text-foreground truncate">
+                          {file.path}
+                        </Text>
+                      </BaseButton>
+                    ) : (
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontSize: tokens.typography.micro,
+                          fontWeight: "600",
+                          color: palette.text,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {file.path}
+                      </Text>
+                    )}
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <Badge variant="outline">{tr("changed")}</Badge>
                       <Text style={{ fontSize: tokens.typography.micro, color: palette.successText }}>

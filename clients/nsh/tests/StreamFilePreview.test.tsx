@@ -1,0 +1,219 @@
+import { expect, open, test } from "nsh/test";
+import {
+  buildPdfPreviewHtml,
+  classifyFilePreview,
+  normalizeWorkspacePath,
+  openWorkspaceFileExternal,
+  parseLineAnchor,
+  resolveAbsoluteWorkspacePath,
+  resolveStreamLink,
+  revealWorkspaceFileInFinder,
+} from "../features/files/fileRouting";
+
+test("fileRouting classifies formats, parses line anchors, and blocks traversal/unsafe schemes", async () => {
+  expect(parseLineAnchor("src/app.ts:42")).toEqual({ path: "src/app.ts", line: 42 });
+  expect(parseLineAnchor("src/app.ts:42:9")).toEqual({ path: "src/app.ts", line: 42 });
+  expect(parseLineAnchor("docs/guide.md#L15-L20")).toEqual({ path: "docs/guide.md", line: 15 });
+
+  expect(classifyFilePreview("src/app.ts")).toBe("code");
+  expect(classifyFilePreview("docs/guide.md")).toBe("markdown");
+  expect(classifyFilePreview("assets/shot.png")).toBe("image");
+  expect(classifyFilePreview("assets/icon.svg")).toBe("svg");
+  expect(classifyFilePreview("docs/report.pdf")).toBe("pdf");
+  expect(classifyFilePreview("dist/preview.html")).toBe("html");
+  expect(classifyFilePreview("docs/deck.pptx")).toBe("external");
+  expect(classifyFilePreview("media/clip.mp4")).toBe("external");
+
+  expect(resolveStreamLink("src/app.ts:42", "/repo")).toEqual({
+    kind: "workspaceFile",
+    path: "src/app.ts",
+    line: 42,
+    previewKind: "code",
+  });
+  expect(resolveStreamLink("/repo/docs/guide.md#L7", "/repo")).toEqual({
+    kind: "workspaceFile",
+    path: "docs/guide.md",
+    line: 7,
+    previewKind: "markdown",
+  });
+  expect(resolveStreamLink("file:///repo/docs/report.pdf", "/repo")).toEqual({
+    kind: "workspaceFile",
+    path: "docs/report.pdf",
+    line: undefined,
+    previewKind: "pdf",
+  });
+  expect(resolveStreamLink("https://example.com/docs", "/repo")).toEqual({
+    kind: "http",
+    url: "https://example.com/docs",
+  });
+  expect(resolveStreamLink("#heading-1", "/repo")).toEqual({
+    kind: "anchor",
+    anchor: "heading-1",
+  });
+
+  // 安全边界：拒绝路径遍历、工作区外绝对路径与非 http(s) 脚本协议。
+  for (const bad of [
+    "../../etc/passwd",
+    "src/../../etc/passwd",
+    "src/%2e%2e/%2e%2e/secret.txt",
+    "/etc/passwd",
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+  ]) {
+    expect(resolveStreamLink(bad, "/repo").kind).toBe("blocked");
+  }
+  expect(normalizeWorkspacePath("/repo/src/app.ts", undefined).ok).toBe(false);
+  expect(resolveAbsoluteWorkspacePath("src/app.ts", "/repo")).toBe("/repo/src/app.ts");
+  expect(resolveAbsoluteWorkspacePath("../escape.txt", "/repo")).toBeNull();
+
+  // 离线 PDF HTML 生成拒绝非 base64 注入载荷。
+  const pdfHtml = buildPdfPreviewHtml("data:application/pdf;base64,JVBERi0xLjQK", "Spec <1>");
+  expect(pdfHtml).toContain("default-src 'none'");
+  expect(pdfHtml).toContain("Spec &lt;1&gt;");
+  expect(() => buildPdfPreviewHtml("data:text/html;base64,abc")).toThrow("Invalid PDF data URL");
+  expect(() => buildPdfPreviewHtml("data:application/pdf;base64,abc\" onload=1")).toThrow(
+    "Invalid PDF data URL",
+  );
+
+  // 外部打开与访达定位校验工作区边界。
+  const opened: string[] = [];
+  const revealed: string[] = [];
+  const ops = {
+    openPath: async (p: string) => {
+      opened.push(p);
+    },
+    revealPath: async (p: string) => {
+      revealed.push(p);
+    },
+  };
+  expect(await openWorkspaceFileExternal("docs/deck.pptx", "/repo", ops)).toEqual({
+    ok: true,
+    absPath: "/repo/docs/deck.pptx",
+  });
+  expect(await revealWorkspaceFileInFinder("src/app.ts", "/repo", ops)).toEqual({
+    ok: true,
+    absPath: "/repo/src/app.ts",
+  });
+  expect((await openWorkspaceFileExternal("../../etc/passwd", "/repo", ops)).ok).toBe(false);
+  expect(opened).toEqual(["/repo/docs/deck.pptx"]);
+  expect(revealed).toEqual(["/repo/src/app.ts"]);
+});
+
+test("Stage 3: stream Markdown links, workspace images, tool cards, file summary, auto-inline lightbox & multi-format FilesPane", async () => {
+  const app = await open("./StreamFilePreviewProbe.tsx", {
+    platform: "macos",
+    width: 1320,
+    height: 880,
+  });
+
+  // 1. Auto-inline images render automatically WITHOUT clicking any Preview button:
+  //    - User message attachment (u-1)
+  //    - Tool arealMedia image (tool-shot-1)
+  //    - Agent media image (m-1)
+  //    - Markdown workspace image (assets/diagram.png), while traversal image is blocked
+  await app.waitFor("id:attachment.image.open.chat.turn/turn-1/u-1.0");
+  await app.waitFor("id:attachment.image.open.chat.turn/turn-1/m-1.0");
+  await app.waitFor("id:chat.markdown.image.open.assets/diagram.png");
+  await app.waitFor("id:chat.markdown.image.blocked");
+  const eventsText = () => app.texts().find((t) => t.includes("hostMedia:") || t.includes("blob:")) ?? "";
+  expect(eventsText()).toContain("hostMedia:readImage:assets/diagram.png");
+  expect(eventsText()).not.toContain("etc/secret.png");
+
+  // 2. Clicking an auto-inline image opens fullscreen zoomable lightbox; zoom & Esc close work
+  await app.press("id:attachment.image.open.chat.turn/turn-1/m-1.0");
+  await app.waitFor("id:stream.image.modal");
+  expect(app.texts()).toContain("100%");
+  await app.press("id:stream.image.zoomIn");
+  await app.waitUntil(() => app.texts().includes("125%"));
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("id:stream.image.modal") === 0);
+
+  // 3. Markdown links in Transcript:
+  //    (a) Code link with :42 opens right-side FilesPane on src/app.ts + L42 badge
+  await app.press("Link app.ts:42");
+  await app.waitFor("id:files.pane");
+  await app.waitFor("id:files.editor");
+  await app.waitFor("id:files.targetLine");
+  expect(app.texts()).toContain("L42");
+  expect(app.texts()).toContain("src/app.ts");
+
+  //    (b) Markdown file link opens in Preview mode with Preview | Source toggle
+  await app.press("Link guide.md");
+  await app.waitFor("id:files.markdown");
+  await app.waitFor("id:files.mode.preview");
+  await app.waitFor("id:files.mode.source");
+  await app.press("id:files.mode.source");
+  await app.waitFor("id:files.editor");
+  await app.press("id:files.mode.preview");
+  await app.waitFor("id:files.markdown");
+
+  //    (c) Image link opens native Image preview in FilesPane via POST /host/media (readImage)
+  await app.press("Link shot.png");
+  await app.waitFor("id:files.image");
+  await app.waitUntil(() => eventsText().includes("hostMedia:readImage:assets/shot.png"));
+
+  //    (d) PDF link opens offline sandboxed WebView preview via POST /host/media (readPdf)
+  await app.press("Link report.pdf");
+  await app.waitFor("id:files.pdf");
+  await app.waitUntil(() => eventsText().includes("hostMedia:readPdf:docs/report.pdf"));
+
+  //    (e) HTML link opens offline HTML WebView preview with Source toggle
+  await app.press("Link preview.html");
+  await app.waitFor("id:files.html");
+  await app.press("id:files.mode.source");
+  await app.waitFor("id:files.editor");
+
+  //    (f) External binary/office link invokes native external openPath
+  await app.press("Link deck.pptx");
+  await app.waitUntil(() => eventsText().includes("openPath:/repo/docs/deck.pptx"));
+
+  //    (g) External https link invokes openExternalUrl
+  await app.press("Link example.com");
+  await app.waitUntil(() => eventsText().includes("externalUrl:https://example.com/docs"));
+
+  //    (h) Traversal link is safely blocked (never opens or reads)
+  await app.press("Link escape");
+  await app.waitUntil(() =>
+    app.texts().some((t) => t.includes("Path traversal outside workspace is not allowed")),
+  );
+  expect(eventsText()).not.toContain("etc/passwd");
+
+  // 4. FilesPane header Reveal & Open actions work on binary files too
+  await app.press("archive.bin");
+  await app.waitFor("id:files.binary");
+  await app.press("id:files.reveal");
+  await app.waitUntil(() => eventsText().includes("revealPath:/repo/src/archive.bin"));
+  await app.press("id:files.openExternal");
+  await app.waitUntil(() => eventsText().includes("openPath:/repo/src/archive.bin"));
+
+  // 5. TurnFileSummaryCard: click file row -> opens FilesPane; click Review -> opens ReviewPane on turn-1 & file
+  await app.waitFor("id:turn.files.available.turn-1");
+  await app.press("id:turn.file.open.turn-1.1");
+  await app.waitFor("id:files.editor");
+  await app.waitUntil(() => app.texts().includes("src/utils.ts"));
+
+  await app.press("id:turn.file.review.turn-1.1");
+  await app.waitFor("id:review.pane");
+  await app.waitUntil(() => eventsText().includes("workspace.turnReview:turn-1"));
+  await app.waitFor("id:review.file.src%2Futils.ts");
+  expect(app.accessibility("id:review.file.src%2Futils.ts")?.selected).toBe(true);
+
+  // 6. ToolEventCard: expand group, click file path in header & diff header, verify tool arealMedia image
+  await app.press("id:execution.group.toggle.tools:u-1");
+  await app.waitFor("id:execution.group.items.tools:u-1");
+  await app.waitFor("id:tool.media.tool-shot-1");
+  await app.waitFor("id:attachment.image.open.tool.turn-1.tool-shot-1.0");
+  await app.press("id:tool.file.tool-edit-1");
+  await app.waitFor("id:files.pane");
+  await app.waitFor("id:files.editor");
+  await app.waitFor("id:files.targetLine");
+  expect(app.texts()).toContain("L12");
+
+  // Expand tool edit diff and click its diff header path
+  await app.press("id:tool.toggle.tool-edit-1");
+  await app.waitFor("id:tool.diff.file.tool-edit-1.0");
+  await app.press("id:tool.diff.file.tool-edit-1.0");
+  await app.waitFor("id:files.pane");
+  await app.waitFor("id:files.editor");
+});
