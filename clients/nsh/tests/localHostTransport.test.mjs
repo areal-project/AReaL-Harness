@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire, registerHooks } from "node:module";
 import { test } from "node:test";
+import { validateDesktopCommandReceipt } from "../../client-ts/generated/host-protocol.ts";
 import protocol from "../../../schemas/areal-host-protocol-v1.json" with { type: "json" };
 
 const Ajv = createRequire(new URL("../../gui/package.json", import.meta.url))("ajv/dist/2020.js");
@@ -125,6 +126,61 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
   t.after(() => host.close());
   await host.subscribeShell(() => {});
   return { host, frames, push: frame => deliver(JSON.stringify(frame)) };
+}
+
+const desktopMethod = "desktop.command";
+const directoryParams = { command: "projectless", request: { operation: "directory" } };
+const createParams = { command: "manage", request: { operation: "taskCreate", projectId: "project" } };
+const taskSummary = {
+  id: "task-1", revision: 0, objective: "Nightly check", mode: "scheduled",
+  paused: false, cancelled: false, runs: [],
+};
+
+async function desktopWrite(t, params, commandId, response) {
+  const handshake = { ...hello, writeMethods: [...hello.writeMethods, desktopMethod] };
+  const writes = [];
+  const { host } = await transport(t, {}, undefined, handshake, undefined, undefined, frame => {
+    if (frame.method !== desktopMethod) return;
+    writes.push(frame);
+    return response;
+  });
+  t.after(() => {
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].commandId, undefined);
+    assert.equal(writes[0].params.request.requestId, commandId);
+  });
+  return host.workbenchWrite(desktopMethod, params, { commandId, expectedConnectionId: hello.connectionId });
+}
+
+for (const [name, params, payload] of [
+  ["empty receipt", directoryParams, () => ({ receipt: {} })],
+  ["negative receipt", directoryParams, () => ({ receipt: { accepted: false } })],
+  ["receipt echoing only the ID", directoryParams, requestId => ({ receipt: { requestId } })],
+  ["rejected admission", directoryParams, () => ({ admissionState: "rejected" })],
+  ["fractional task revision", createParams, () => ({ ...taskSummary, revision: 0.5 })],
+]) {
+  test(`desktop.command keeps ${name} UNKNOWN despite a matching requestId`, async t => {
+    const commandId = crypto.randomUUID();
+    const response = { requestId: commandId, ...payload(commandId) };
+    const unknown = { submissionUnknown: true, commandId, method: desktopMethod };
+    assert.throws(() => validateDesktopCommandReceipt(response, commandId, desktopMethod, params), unknown);
+    await assert.rejects(desktopWrite(t, params, commandId, response), unknown);
+  });
+}
+
+for (const [name, params, payload] of [
+  ["explicit acceptance", directoryParams, requestId => ({ requestId, accepted: true })],
+  ["task summary without echoed ID", createParams, () => taskSummary],
+]) {
+  test(`desktop.command accepts ${name}`, async t => {
+    const commandId = crypto.randomUUID();
+    const response = payload(commandId);
+    const result = await desktopWrite(t, params, commandId, response);
+    assert.deepEqual(result, validateDesktopCommandReceipt(response, commandId, desktopMethod, params));
+    assert.equal(result.admissionState, "accepted");
+    assert.equal(result.submissionUnknown, false);
+    assert.deepEqual(result.receipt, response);
+  });
 }
 
 test("projectless refresh rejects a foreign subscription and malformed catalog", async t => {
