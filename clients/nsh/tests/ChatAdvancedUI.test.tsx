@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { localizedStatus } from "../shared/i18n";
 import { retainedEditBadges } from "../features/chat/UserPromptEditPanel";
 import { feedbackUnavailableReason } from "../features/chat/UserFeedbackBar";
 import { quoteLimitNoticeText } from "../features/chat/SelectionQuoteBar";
@@ -95,6 +96,50 @@ test("fork disables inherited turns, displays read-only frozen prefix and perfor
   await app.waitFor("id:chat.fork.trigger.turn");
   await app.press("id:chat.fork.trigger.turn");
   await app.waitUntil(() => app.texts().some((t) => t.includes("handoff:forked-child-thread")));
+});
+
+test("fork definite Host rejection surfaces dismissible error without showing unconfirmed banner", async () => {
+  const app = await open("./visual/chatAdvancedScenes.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+    host: { params: { scene: "probe-fork-rejected" } },
+  });
+
+  await app.waitFor("id:chat.fork.trigger.turn");
+  await app.press("id:chat.fork.trigger.turn");
+  await app.waitFor("id:chat.fork.errorBanner");
+  expect(app.count("id:chat.fork.unknownBanner")).toBe(0);
+  expect(app.accessibility("id:chat.fork.trigger.turn")?.disabled).toBe(false);
+  expect(app.texts().some((t) => t.includes("Could not fork conversation"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("Command failed on Host."))).toBe(true);
+
+  await app.press("id:chat.fork.dismissError");
+  await app.waitUntil(() => app.count("id:chat.fork.errorBanner") === 0);
+  expect(localizedStatus("Could not fork conversation", "zh-CN")).toBe("无法创建会话分支");
+  expect(localizedStatus("Fork request was rejected.", "zh-CN")).toBe("分支请求已被拒绝。");
+  expect(localizedStatus("COMMAND_FAILED", "zh-CN")).toBe("命令执行失败。");
+});
+
+test("fork genuine UNKNOWN error preserves unconfirmed recovery banner without silent replay", async () => {
+  const app = await open("./visual/chatAdvancedScenes.tsx", {
+    platform: "macos",
+    width: 1120,
+    height: 860,
+    host: { params: { scene: "probe-fork-unknown" } },
+  });
+
+  await app.waitFor("id:chat.fork.trigger.turn");
+  await app.press("id:chat.fork.trigger.turn");
+  await app.waitFor("id:chat.fork.unknownBanner");
+  expect(app.count("id:chat.fork.errorBanner")).toBe(0);
+  expect(app.accessibility("id:chat.fork.trigger.turn")?.disabled).toBe(true);
+  expect(app.texts().some((t) => t.includes("writes=1;"))).toBe(true);
+
+  await app.press("id:chat.fork.checkStatus");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("handoff:forked-child-thread")));
+  expect(app.texts().some((t) => t.includes("writes=1;"))).toBe(true);
+  expect(app.count("id:chat.fork.unknownBanner")).toBe(0);
 });
 
 test("feedback degrades gracefully when not opted in, disables inherited turns, and reconciles UNKNOWN submit without replay", async () => {

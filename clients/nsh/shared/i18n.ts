@@ -962,6 +962,8 @@ const zhCN = {
   "Fork": "分支",
   "Fork status unconfirmed": "分支状态未确认",
   "The previous fork request did not return a confirmation. Check its receipt before forking again to avoid creating duplicate threads.": "上次分支请求未收到确认，请核对回执以避免重复创建。",
+  "Could not fork conversation": "无法创建会话分支",
+  "Fork request was rejected.": "分支请求已被拒绝。",
   "Loading inherited conversation history…": "正在加载继承的会话历史…",
   "Could not load inherited history": "无法加载继承的历史",
   "The frozen prefix from the parent thread is temporarily unavailable.": "父会话的历史快照暂不可用。",

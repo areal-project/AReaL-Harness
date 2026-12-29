@@ -511,3 +511,61 @@ test("a late inherited page cannot replace the recovered subscription or start a
   c.dispose();
   next.dispose();
 });
+
+test("fork definite rejection surfaces safe Host error, clears pending lock, and dismisses cleanly while UNKNOWN preserves recovery lock", async () => {
+  const { c, mock } = setup("fork-rejection-surface");
+  mock.write = async (method, _, commandId) => {
+    throw Object.assign(Error("COMMAND_FAILED"), {
+      code: "COMMAND_FAILED",
+      method,
+      commandId,
+      submissionUnknown: false,
+    });
+  };
+  expect(await c.fork("turn")).toBe(false);
+  expect(c.snapshot().operations[0].state).toBe("settled");
+  expect(c.snapshot().forkError).toBe("COMMAND_FAILED");
+
+  // Dismiss clears the error without affecting forkability
+  c.dismissForkError();
+  expect(c.snapshot().forkError).toBe(undefined);
+
+  // Direct admissionState=rejected response also surfaces safe message/code
+  mock.write = async (method, _, commandId) => ({
+    method,
+    commandId,
+    submissionUnknown: false,
+    admissionState: "rejected",
+    receipt: { code: "FORBIDDEN", message: "Permission denied by Host." },
+  });
+  expect(await c.fork("turn")).toBe(false);
+  expect(c.snapshot().operations[0].state).toBe("settled");
+  expect(c.snapshot().forkError).toBe("Permission denied by Host.");
+
+  // Genuine UNKNOWN clears prior error and keeps UNKNOWN recovery lock until reconciled
+  mock.write = async () => {
+    throw Error("transport lost");
+  };
+  expect(await c.fork("turn")).toBe(false);
+  expect(c.snapshot().operations[0].state).toBe("unknown");
+  expect(c.snapshot().forkError).toBe(undefined);
+
+  mock.read = async () => {
+    const reqId = c.snapshot().operations[0].requestId;
+    const base = outcome(reqId, true);
+    return {
+      outcomes: {
+        [reqId]: {
+          ...base.outcomes[reqId],
+          status: "failed",
+          accepted: false,
+          message: "INVALID_PARAMS",
+        },
+      },
+    };
+  };
+  expect(await c.check("fork")).toBe(true);
+  expect(c.snapshot().operations[0].state).toBe("settled");
+  expect(c.snapshot().forkError).toBe("INVALID_PARAMS");
+  c.dispose();
+});

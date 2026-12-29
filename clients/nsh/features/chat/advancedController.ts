@@ -123,6 +123,7 @@ type LocalState = {
   editedTurnId?: string;
   handoff?: { projectId: string; sourceThreadId: string; threadId: string; requestId: string };
   handoffAttempted?: boolean;
+  forkError?: string;
   feedback: Map<string, Feedback>;
   availability?: WorkbenchFeedbackStatus;
   session?: ReturnType<typeof sessionUsage>;
@@ -258,6 +259,7 @@ export function createAdvancedChat(
       delete state.session;
       invalidate("usage");
     } else if (write.kind === "fork") {
+      delete state.forkError;
       state.handoffAttempted = false;
       state.handoff = {
         projectId: owner.identity.projectId,
@@ -283,6 +285,9 @@ export function createAdvancedChat(
         const result = await rpc.receipt(record.meta, id);
         if (!live() || operation(kind) !== record) return "unknown";
         if (result.status === "confirmed") accept(record.meta, result, id);
+        if (result.status === "rejected" && kind === "fork") {
+          state.forkError = result.message || result.code || "Fork request was rejected.";
+        }
         return result.status;
       } catch {
         return "unknown";
@@ -292,6 +297,7 @@ export function createAdvancedChat(
   async function send(write: ChatWrite) {
     const kind = lane(write);
     if (!live() || busy(kind)) return false;
+    if (write.kind === "fork") delete state.forkError;
     const id = crypto.randomUUID();
     const op = ledger.begin(scope(kind), {
       operationId: id,
@@ -309,18 +315,29 @@ export function createAdvancedChat(
         method?: string;
         submissionUnknown?: boolean;
         commandId?: string;
+        code?: string;
+        reason?: string;
+        message?: string;
       };
-      result = {
-        status:
-          e &&
-          ((Object.hasOwn(e, "notDispatched") && e.notDispatched === true) ||
-            (["method", "submissionUnknown", "commandId"].every((k) => Object.hasOwn(e, k)) &&
-              e.method === (kind === "feedback" ? "feedback.command" : "desktop.command") &&
-              e.submissionUnknown === false &&
-              e.commandId === id))
-            ? "rejected"
-            : "unknown",
-      };
+      const rejected =
+        e &&
+        ((Object.hasOwn(e, "notDispatched") && e.notDispatched === true) ||
+          (["method", "submissionUnknown", "commandId"].every((k) => Object.hasOwn(e, k)) &&
+            e.method === (kind === "feedback" ? "feedback.command" : "desktop.command") &&
+            e.submissionUnknown === false &&
+            e.commandId === id));
+      const message =
+        (typeof e?.message === "string" && e.message.trim()) ||
+        (typeof e?.reason === "string" && e.reason.trim()) ||
+        undefined;
+      const code = typeof e?.code === "string" && e.code.trim() ? e.code.trim() : undefined;
+      result = rejected
+        ? {
+            status: "rejected",
+            ...(message ? { message } : {}),
+            ...(code ? { code } : {}),
+          }
+        : { status: "unknown" };
     }
     if (!live() || result.status === "unknown") {
       ledger.markUnknown(op);
@@ -329,6 +346,9 @@ export function createAdvancedChat(
       return false;
     }
     if (result.status === "rejected") {
+      if (write.kind === "fork" && operation(kind) === op) {
+        state.forkError = result.message || result.code || "Fork request was rejected.";
+      }
       ledger.reject(op);
       return false;
     }
@@ -387,6 +407,7 @@ export function createAdvancedChat(
         return op ? [{ lane: k, state: op.state, requestId: op.requestId, kind: op.kind }] : [];
       }),
       forkable: live() ? transcript.turns.filter(canFork).map((t) => t.id) : [],
+      forkError: state.forkError,
       handoff: state.handoff,
       ...(state.handoffAttempted && !openingFork && state.handoff && { reopen: state.handoff }),
       feedback: [...state.feedback.values()],
@@ -471,6 +492,11 @@ export function createAdvancedChat(
     async fork(turnId: string, boundary: "after" | "before" = "after") {
       const turn = transcript.turns.find((t) => t.id === turnId);
       return !!turn && canFork(turn) && send({ kind: "fork", anchor: { turnId, boundary } });
+    },
+    dismissForkError() {
+      if (!active() || !state.forkError) return;
+      delete state.forkError;
+      notify();
     },
     async openFork(open: (target: NonNullable<LocalState["handoff"]>) => Promise<boolean>, retry = false) {
       const target = state.handoff;

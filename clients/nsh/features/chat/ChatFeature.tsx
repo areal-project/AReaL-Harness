@@ -75,7 +75,7 @@ import { FirstMessageBubble } from "./DraftComposerView";
 import { sentPreview } from "./composer/draft";
 import { previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
-import { ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
+import { ForkErrorNotice, ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
 import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
 import { ComposerQuoteReferences, SelectionQuoteBar } from "./SelectionQuoteBar";
 import { Transcript, type TranscriptAdvancedCallbacks } from "./Transcript";
@@ -2578,6 +2578,10 @@ export function ChatFeature(props: ChatFeatureProps) {
             <ForkUnknownNotice
               snapshot={() => advancedSnapshot()!}
               onCheckStatus={() => void advancedChat?.check("fork")}
+            />
+            <ForkErrorNotice
+              snapshot={() => advancedSnapshot()!}
+              onDismiss={() => advancedChat?.dismissForkError()}
             />
             <SelectionQuoteBar
               quote={() => advancedSnapshot()?.quote}
