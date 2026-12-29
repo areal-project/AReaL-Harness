@@ -231,3 +231,51 @@ test("retained Files and Changes preserve rename but refresh for the new service
   expect(refreshed).toContain("workspace:review:svc-3");
   expect(refreshed.some(entry => entry.endsWith(":svc-1"))).toBe(false);
 });
+
+test("Explorer remount loads the root without replaying a superseded chat target", async () => {
+  const app = await open("./StreamFilePreviewProbe.tsx", {
+    platform: "macos",
+    width: 1320,
+    height: 960,
+  });
+  const targetReads = () =>
+    app.texts("id:probe.events").join(" | ").split(" | ")
+      .filter((event) => event === "workspace.read:src/app.ts").length;
+  await app.waitFor("Link app.ts:42");
+  await app.press("Link app.ts:42");
+  await app.waitFor("id:files.editor");
+  expect(app.texts()).toContain("src/app.ts");
+  expect(app.count("utils.ts")).toBe(1);
+  expect(targetReads()).toBe(1);
+
+  await app.press("utils.ts");
+  await app.waitUntil(() => app.texts().includes("src/utils.ts"));
+  await app.press("id:workbench.close");
+  await app.waitFor("id:files.pane", { state: "gone" });
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:files.pane");
+  expect(app.count("Empty folder")).toBe(0);
+  await app.waitFor("src");
+  expect(app.count("id:files.emptyPreview")).toBe(1);
+  expect(app.count("id:files.editor")).toBe(0);
+  expect(targetReads()).toBe(1);
+});
+
+test("Explorer loads the root even when the initial chat target is blocked", async () => {
+  const app = await open("./StreamFilePreviewProbe.tsx", {
+    platform: "macos",
+    width: 1320,
+    height: 960,
+  });
+  await app.waitFor("Link escape");
+  await app.press("Link escape");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes("Path traversal outside workspace is not allowed")),
+  );
+  expect(app.count("id:files.pane")).toBe(0);
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:files.pane");
+  expect(app.count("Empty folder")).toBe(0);
+  await app.waitFor("src");
+  expect(app.texts("id:probe.events").join()).not.toContain("etc/passwd");
+});
