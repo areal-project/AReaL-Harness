@@ -171,3 +171,39 @@ test("empty-text review messages show the file, line range and comment in the tr
   expect(bubble).toContain("7–8");
   expect(bubble).toContain("Check the greeting suffix");
 });
+
+test("user bubble copies only the dragged selection, while Copy keeps the literal prompt", async () => {
+  const app = await openReading();
+  await app.waitFor("id:chat.turn/17/local");
+  await app.press("id:send");
+  await app.waitFor("id:chat.user.text");
+  const prompt = "Next **literal** prompt";
+  expect(app.texts()).toContain(prompt);
+  await app.drag("id:chat.user.text", { x: 34 });
+  await app.keyboard.press("mod+c");
+  const selection = app.clipboard() ?? "";
+  expect(selection.length > 0 && selection.length < prompt.length && prompt.includes(selection)).toBe(true);
+  await app.press("id:copy.chat.turn/18/u");
+  await app.waitUntil(() => app.clipboard() === prompt);
+  await app.waitFor("Copied");
+});
+
+test("user prompt search offsets follow rendered UTF-16 text before attachment names", () => {
+  const snapshot = live("a", "reply");
+  snapshot.turns[0].items[0] = { id: "u", type: "userMessage", text: "", content: [
+    { type: "file", name: "outline.pdf" }, { type: "text", text: "📄 first" },
+    { type: "file", name: "notes.txt" }, { type: "text", text: "second" },
+  ] };
+  const row = new Rows(snapshot).at(0);
+  expect(row.searchableText().indexOf("second")).toBe("📄 first\n".length);
+  expect(row.searchableText()).toContain("outline.pdf");
+});
+
+test("find marks an attachment-only user bubble as the active match", async () => {
+  const app = await openReading();
+  await app.press("id:attachment");
+  await app.waitFor("id:chat.find");
+  await app.type("id:chat.find", "outline");
+  await app.waitFor("id:chat.match");
+  expect(app.count("id:chat.match")).toBe(1);
+});

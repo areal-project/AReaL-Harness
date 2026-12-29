@@ -185,6 +185,14 @@ export function sessionActions(
         cursor = result.nextCursor;
       }
     },
+    async denyPending({ turnId, interactionId }, argumentsDigest, commandId) {
+      if (!/^[a-f0-9]{64}$/i.test(argumentsDigest)) throw Error("TARGET_CHANGED");
+      // 拒绝无需读完参数。取消同一目标尚在分页的审阅，禁止迟到结果恢复许可按钮。
+      tokens.delete(reviewKey({ turnId, interactionId }));
+      return admit("interaction.respond", {
+        commandId, turnId, interactionId, argumentsDigest, decision: "deny",
+      });
+    },
     async respond(detail, answer, commandId = crypto.randomUUID()) {
       const key = reviewKey(detail);
       if (tokens.get(key) !== JSON.stringify(detail)) throw Error("TARGET_CHANGED");

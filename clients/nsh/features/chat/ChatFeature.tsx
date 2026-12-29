@@ -210,6 +210,23 @@ export type ChatFeatureProps = {
   onBenchmarkMetrics?: (metrics: BenchmarkMetrics) => void;
 };
 
+// commitBatch 对纯后缀只替换最后一轮和最后一个条目。其余状态或任意身份变化仍须通知所有订阅者。
+function sameExcept<T extends object>(a: T, b: T, except: keyof T) {
+  const keys = Object.keys(a) as (keyof T)[];
+  return keys.length === Object.keys(b).length && keys.every(k => k === except || a[k] === b[k]);
+}
+
+function onlyReplyText(a: ReadingSnapshot, b: ReadingSnapshot) {
+  const before = a.turns.at(-1), after = b.turns.at(-1);
+  const first = before?.items.at(-1), last = after?.items.at(-1);
+  return !!before && !!after && !!first && !!last && before.status === "inProgress" &&
+    first.type === "agentMessage" && a.turns.length === b.turns.length &&
+    before.items.length === after.items.length && sameExcept(a, b, "turns") &&
+    sameExcept(before, after, "items") && sameExcept(first, last, "text") &&
+    before.items.every((item, i) => i === before.items.length - 1 || after.items[i] === item) &&
+    a.turns.every((turn, i) => i === a.turns.length - 1 || b.turns[i] === turn);
+}
+
 /**
  * `features/chat` 核心视图：只消费 `timeline + readingState + editor + availableActions`。
  * 禁止直接导入 `app-shell`、传输实现、Electron 或 `core/host`。
@@ -225,7 +242,8 @@ export function ChatFeature(props: ChatFeatureProps) {
   const composer = new ComposerController(
     props.initialDraft ?? (props.demo ? tr("Hello from NSH Stage 1") : ""),
   );
-  const snapshot = signal<ReadingSnapshot>(workflow.readSnapshot());
+  const reading = signal<ReadingSnapshot>(workflow.readSnapshot());
+  const snapshot = computed(() => reading(), { equals: props.demo ? undefined : onlyReplyText });
   const composerState = signal(composer.snapshot());
   const error = signal("");
   let input: InputRef | undefined;
@@ -670,7 +688,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const syncSnapshot = (next: ReadingSnapshot) => {
     if (snapshot().turns.at(-1)?.status === "inProgress" && next.turns.at(-1)?.status === "completed") void advancedChat?.readTrajectory();
-    snapshot.set(next);
+    reading.set(next);
     if (next.freshness === "stale" && openOverlay() !== activatingPanel) openOverlay.set("none");
     void refreshUsage(false);
     const prev = benchmark();
@@ -884,7 +902,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       if (restoring?.has(saved.revision)) clearSubmittedDraft(saved.revision);
     }
     if (!disposed) {
-      if (workflow.bridge.pendingUnknownCount) snapshot.set(workflow.readSnapshot());
+      if (workflow.bridge.pendingUnknownCount) reading.set(workflow.readSnapshot());
       outbox?.restore(props.adapter, saved);
     }
     restoring = undefined;
@@ -1086,7 +1104,7 @@ export function ChatFeature(props: ChatFeatureProps) {
               entry.id === itemId ? { ...entry, text: entry.text + chunk } : entry,
             ),
           };
-          snapshot.set({ ...current, turns: updatedTurns });
+          reading.set({ ...current, turns: updatedTurns });
         }
       }
       publishBenchmark({
@@ -1387,12 +1405,12 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
   };
 
-  const isPlanApprovalAllowed = () => {
+  const isPlanApprovalAllowed = (draftText = composerState().draft) => {
     const cfg = effectiveConfig();
     return !pendingUploads().length && canApprovePlan({
       config: cfg,
       snapshot: snapshot(),
-      draftText: composerState().draft,
+      draftText,
       pastedBlocks: pastedBlocks(),
       attachments: attachments(),
       chips: chips(),
@@ -2638,7 +2656,7 @@ export function ChatFeature(props: ChatFeatureProps) {
           <Transcript
             chat={props}
             workflow={workflow}
-            snapshot={snapshot}
+            snapshot={reading}
             publish={syncSnapshot}
             fail={(message) => error.set(message)}
             composerPopup={() => openOverlay() !== "none" || Boolean(activeTrigger())}
@@ -2831,11 +2849,12 @@ export function ChatFeature(props: ChatFeatureProps) {
           );
         }}
 
-        {/* Plan 完成后顶部批准并执行确认条（严格对齐 Electron 门控：末轮真 Plan + 非空回复 + 空草稿 + 空队列 + 无未决写） */}
+        {/* 草稿只禁用批准按钮，提交时仍按真实草稿复核全部条件。 */}
         <PlanApprovalBar
-          visible={isPlanApprovalAllowed}
+          visible={() => isPlanApprovalAllowed("")}
           pending={() => sending() || configuring()}
           disabledReason={() =>
+            composerState().draft.trim() ? tr("Clear the draft to approve this plan.") :
             submissionPending() || sidePending() || compactPending()
               ? tr("Confirm pending action first.")
               : missingAttachments(attachments()).length > 0
@@ -2864,6 +2883,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         />
 
         {/* 模型 / 推理强度 / 权限 / 上下文用量锚定浮层（不占文档流，绝不挤压上方对话流） */}
+        <View class="absolute h-0 w-0">
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
           cold={local}
@@ -2941,7 +2961,11 @@ export function ChatFeature(props: ChatFeatureProps) {
           onClose={() => openOverlay.set("none")}
         />
 
+        </View>
+
         <SessionControls
+          sendShortcut={sendShortcut}
+          restoreFocus={() => { if (!disposed) input?.focus(); }}
           snapshot={snapshot}
           workflow={workflow}
           caps={props.capabilities}
@@ -3373,14 +3397,8 @@ export function ChatFeature(props: ChatFeatureProps) {
                   );
                   const sendVisuallyMuted = sendDisabled || !hasDraft;
                   return (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: COMPOSER_CLUSTER_GAPS.ringToActionGap,
-                      }}
-                    >
-                      {/* 运行中同时保留 Stop 与 Send 双按钮，绝不用 Stop 替换掉 Send！ */}
+                    <View class="w-[62px] flex-row items-center justify-end gap-1.5">
+                      {/* 预留两个 28pt 操作位和 6pt 间距。迟滞只影响视觉强调，停止始终立即可用。 */}
                       {turn && props.capabilities.canInterrupt ? (
                         <BaseButton
                           testID="composer.interrupt"
@@ -3394,7 +3412,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                             alignItems: "center",
                             justifyContent: "center",
                             borderWidth: 1,
-                            borderColor: palette.borderStrong,
+                            borderColor: actionHysteresis.visualRunning() ? palette.borderStrong : palette.border,
                             backgroundColor: palette.surfaceElevated,
                             opacity: !workflow.actions() || stoppingTurn() ? 0.45 : 1,
                           }}

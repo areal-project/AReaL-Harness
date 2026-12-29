@@ -179,7 +179,7 @@ pub fn initialize_result(
             "version": env!("CARGO_PKG_VERSION"),
         },
         "agentCapabilities": {
-            "loadSession": false,
+            "loadSession": true,
             "sessionCapabilities": {
                 "resume": {},
                 "fork": {},
@@ -279,15 +279,9 @@ fn parse_reasoning_efforts(entry: &Value) -> (bool, Vec<String>) {
                 efforts.push(option.to_owned());
             }
         }
-        return (true, efforts);
+        return (efforts.len() > 1, efforts);
     }
-    (
-        true,
-        ALL_REASONING_EFFORTS
-            .iter()
-            .map(|effort| (*effort).to_owned())
-            .collect(),
-    )
+    (false, Vec::new())
 }
 
 pub fn pick_default_model(
@@ -400,9 +394,10 @@ pub fn build_config_options(
         .or_else(|| shown.first().map(|m| m.id.clone()))
         .unwrap_or_default();
 
-    let selected_model = current_model
-        .and_then(|id| models.iter().find(|m| m.id == id))
-        .or_else(|| shown.first().copied());
+    let selected_model = match current_model {
+        Some(id) => models.iter().find(|m| m.id == id),
+        None => shown.first().copied(),
+    };
 
     let mut config_options = vec![json!({
         "id": "model",
@@ -414,12 +409,8 @@ pub fn build_config_options(
     })];
 
     // 若所选模型声明 reasoning=false，则完全省略 reasoning_effort 选择器，避免暴露不可用档位。
-    let show_effort =
-        selected_model.is_none_or(|m| m.supports_reasoning && !m.reasoning_efforts.is_empty());
-    if show_effort {
-        let effort_values: Vec<&str> = selected_model
-            .map(|m| m.reasoning_efforts.iter().map(String::as_str).collect())
-            .unwrap_or_else(|| ALL_REASONING_EFFORTS.to_vec());
+    if let Some(model) = selected_model.filter(|m| m.supports_reasoning) {
+        let effort_values: Vec<&str> = model.reasoning_efforts.iter().map(String::as_str).collect();
         let effective_effort = if effort_values.contains(&current_effort) {
             current_effort
         } else {

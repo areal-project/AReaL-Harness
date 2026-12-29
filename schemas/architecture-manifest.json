@@ -132,7 +132,6 @@
       "owner": "clients/nsh",
       "appliesTo": ["clients/nsh/**/*"],
       "excludedPaths": [],
-      "runtimeOnly": true,
       "forbidUnresolvedRuntimeLoads": true,
       "allowedUnresolvedRuntimeLoads": {
         "clients/nsh/tests/SettingsKitDiscipline.test.ts": {
@@ -147,13 +146,39 @@
           }
         }
       },
-      "forbiddenImportSubstrings": ["clients/gui"],
+      "forbiddenImportSubstrings": ["clients/gui", "../gui"],
+      "forbiddenPackages": ["@areal/ui-web", "@areal/harness-ui", "@areal/client", "@areal/workbench"],
+      "allowedTypeOnlyResolvedImportPrefixes": [
+        "clients/gui/packages/client/generated/host-protocol",
+        "clients/gui/packages/workbench/client/desktop-contract/generated/",
+        "clients/gui/packages/runtime-client/core"
+      ],
       "allowedResolvedImports": {
         "clients/nsh/tests/localHostTransport.test.mjs": ["clients/gui/package.json"],
         "clients/nsh/verification/gate0.cjs": ["clients/gui/scripts/host-protocol-schema-registry.cjs"],
-        "clients/nsh/verification/l1-real-host.mjs": ["clients/gui/scripts/ux-checks.mjs"]
+        "clients/nsh/verification/l1-real-host.mjs": ["clients/gui/scripts/ux-checks.mjs"],
+        "clients/nsh/verification/style.mjs": ["clients/gui/package.json"]
       },
-      "reason": "NSH must consume shared TS via clients/client-ts; existing clients/gui runtime imports are ratcheted and cannot grow."
+      "reason": "NSH must consume shared TS via clients/client-ts and never import GUI packages or new clients/gui modules; only existing generated type-only contracts and audited verification harnesses remain ratcheted."
+    },
+    {
+      "id": "nsh-no-gui-config-or-script-refs",
+      "owner": "clients/nsh",
+      "appliesTo": ["clients/nsh/**/*"],
+      "scanExtensions": [".json", ".toml", ".rs", ".sh"],
+      "excludedPaths": [],
+      "allowedNonJsPaths": {
+        "clients/nsh/verification/verify.sh": "media QA subcommand invokes the workspace audit:video harness"
+      },
+      "forbiddenImportSubstrings": [
+        "clients/gui",
+        "../gui",
+        "@areal/ui-web",
+        "@areal/harness-ui",
+        "@areal/client",
+        "@areal/workbench"
+      ],
+      "reason": "NSH app, build, config, Rust and script files must not reference clients/gui or GUI packages; narrow harness exceptions are explicitly audited and never allow app/build/package.json."
     },
     {
       "id": "renderer-design-system-isolation",

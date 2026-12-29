@@ -1,9 +1,11 @@
+import { createActiveComposerFixture } from "./composerFixtures";
 import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { ChatFeature } from "../../features/chat/ChatFeature";
 import { WINDOW_BACKDROP } from "../../ui-kit/design";
 import { DECISION_OWNER, createDecisionFixture } from "./chatStreamFixtures";
 
+const { host } = createActiveComposerFixture({ threadId: DECISION_OWNER.threadId });
 const fixture = createDecisionFixture({ rememberAllowed: true });
 
 mount(() => (
@@ -15,6 +17,7 @@ mount(() => (
   >
     <ChatFeature
       demo={false}
+      host={host}
       adapter={fixture.adapter}
       projectId={DECISION_OWNER.projectId}
       threadId={DECISION_OWNER.threadId}

@@ -2,6 +2,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "export NODE_PATH=../gui/node_modules && node --test oxlint-plugin-nsh/rules.test.mjs && node verification/style.mjs"
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+    "lint": "node --test oxlint-plugin-nsh/rules.test.mjs && node verification/style.mjs"
+  },
+  "devDependencies": {
+    "oxlint": "1.100.0",
+    "typescript": "5.9.3"
   }
 }

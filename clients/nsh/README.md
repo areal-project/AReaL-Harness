@@ -158,3 +158,16 @@ bash verification/verify.sh media "$ABSOLUTE_WINDOW_MP4"
 移除条目或撤销设备后，Host 会在重新核权时断开订阅连接。换代后需重新授权。远端 PeerId 不能使用本机设备授权。外置提供方沿用其自己的 providerGeneration 策略。
 
 在仓库根执行 make build、cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker 和 pnpm --dir clients/gui --filter @areal/browser-automation build。安装匹配的 Playwright Chromium。按上文设置 AREAL_TEST_BIN_DIR 并执行全套验证后，另跑 bash clients/nsh/verification/verify.sh browser。此入口使用隔离 Host、配对设备与有窗调试 worker，验证 JPEG、接管、冻结、坐标、归还、退订和关闭。不会替生产包批准钥匙串弹窗。
+
+### 离线 Mermaid
+
+在本目录执行 `npm ci` 后可运行 `npm run typecheck` 和 `npm run lint`。NSH 通过 `?url` 打包 `assets/mermaid/mermaid.min.js.gz`，首次需要图表时才读取。构建和运行均无需下载 Mermaid。更新时在空临时目录执行以下步骤，将压缩包及上游 LICENSE 一同放回该资产目录。
+
+~~~sh
+npm pack --ignore-scripts mermaid@11.17.2
+tar -xzf mermaid-11.17.2.tgz package/LICENSE package/dist/mermaid.min.js
+shasum -a 256 package/dist/mermaid.min.js
+gzip -n -9 -c package/dist/mermaid.min.js > mermaid.min.js.gz
+~~~
+
+本版未压缩的 JS SHA-256 为 581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8。

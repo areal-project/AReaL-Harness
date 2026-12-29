@@ -316,7 +316,7 @@ function isDeferredMessage(value: unknown): value is DeferredMessage {
         value.attachments.every(
           (file) =>
             isPlainRecord(file) &&
-            (file.type === "image" || file.type === "file") &&
+            (file.type === "image" || file.type === "audio" || file.type === "file") &&
             typeof file.url === "string" &&
             typeof file.mimeType === "string" &&
             (file.name === undefined || typeof file.name === "string"),

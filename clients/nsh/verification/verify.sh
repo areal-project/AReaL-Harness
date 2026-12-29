@@ -8,7 +8,7 @@ case "${1:-all}" in
   all)
     bash verification/verify.sh cold-start
     bash scripts/smoke.sh --require-nsh
-    ../gui/node_modules/.bin/tsc --project tsconfig.json --noEmit
+    python3 ../../scripts/sync-nsh-types.py --typecheck --project tsconfig.json
     bash verification/verify.sh verify-graph
     bash verification/verify.sh rust
     bash verification/verify.sh host

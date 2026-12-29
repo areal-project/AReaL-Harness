@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -150,6 +151,29 @@ def sync_snapshot(gen_dir: Path, expected: dict[str, str]) -> None:
         target.write_text(content, encoding="utf-8")
 
 
+def resolve_tsc(
+    root: Path, explicit: Path | None = None, path_env: str | None = None
+) -> Path | None:
+    """按 clients/nsh 本地、PATH、仓库根与 GUI 回退顺序查找 TypeScript 编译器。"""
+    if explicit is not None:
+        return explicit
+    nsh_tsc = root / "clients/nsh/node_modules/.bin/tsc"
+    if nsh_tsc.is_file():
+        return nsh_tsc
+    on_path = shutil.which("tsc", path=path_env)
+    if on_path:
+        candidate = Path(on_path)
+        if candidate.is_file():
+            return candidate
+    root_tsc = root / "node_modules/.bin/tsc"
+    if root_tsc.is_file():
+        return root_tsc
+    gui_tsc = root / "clients/gui/node_modules/.bin/tsc"
+    if gui_tsc.is_file():
+        return gui_tsc
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("--sync", "--check", "--require-live", "--typecheck"):
@@ -181,10 +205,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("[nsh-types] standalone declaration check OK (.nsh/ absent)")
     if args.typecheck:
-        tsc = args.tsc or (root / "clients/gui/node_modules/.bin/tsc")
+        tsc = resolve_tsc(root, args.tsc)
         cfg = args.project or (nsh_dir / "tsconfig.typecheck.json")
-        if not tsc.is_file():
-            print(f"[nsh-typecheck] ERROR: tsc not found at {tsc}", file=sys.stderr)
+        if tsc is None or not tsc.is_file():
+            detail = (
+                str(tsc)
+                if tsc is not None
+                else "clients/nsh/node_modules/.bin/tsc, PATH tsc, or fallback node_modules"
+            )
+            print(f"[nsh-typecheck] ERROR: tsc not found at {detail}", file=sys.stderr)
             return 1
         rc = subprocess.run(
             [str(tsc), "--noEmit", "-p", str(cfg)], cwd=root, check=False

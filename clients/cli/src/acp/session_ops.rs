@@ -33,6 +33,7 @@ pub(super) struct SessionCreatedPayload {
     pub auth_missing: bool,
     pub last_completed_turn_id: Option<String>,
     pub emit_commands: bool,
+    pub replay: Option<super::history::Replay>,
 }
 
 pub(super) struct RpcFailure {
@@ -85,6 +86,7 @@ pub(super) enum SessionOpOutcome {
         rpc_id: Value,
         session_id: String,
         conn_gen: Option<u64>,
+        is_delete: bool,
         result: Result<(), RpcFailure>,
     },
 }
@@ -145,12 +147,13 @@ fn record(backend: &Backend, id: &str, core: &ConnectedCore) -> Result<(), RpcFa
 }
 
 pub(super) fn spawn_session_new(
+    tasks: &mut tokio::task::JoinSet<()>,
     backend: Arc<Backend>,
     rpc_id: Value,
     params: Value,
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
 ) {
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut acquired = None;
         let result = async {
             let cwd_str = params["cwd"].as_str().ok_or_else(|| RpcFailure {
@@ -211,6 +214,9 @@ pub(super) fn spawn_session_new(
             let auth_missing = !models.iter().any(|m| m.available);
             let model_ref = picked.as_ref().and_then(ModelChoice::core_model_ref);
 
+            if tx.is_closed() {
+                return Err(RpcFailure::internal("ACP session open cancelled"));
+            }
             let thread = connected
                 .rpc
                 .call(
@@ -242,6 +248,7 @@ pub(super) fn spawn_session_new(
                     no_session_name: backend.options.no_session_name.then_some(true),
                     mode: &mode,
                     perm_caps: connected.perm_caps,
+                    reset_model: false,
                     model_ref: model_ref.as_ref(),
                     reasoning_effort: None,
                 },
@@ -250,10 +257,7 @@ pub(super) fn spawn_session_new(
             .map_err(RpcFailure::from_core)?;
 
             record(&backend, &session_id, &connected)?;
-            let current_model = picked
-                .as_ref()
-                .map(|m| m.id.clone())
-                .or_else(|| format_effective_model(&effective));
+            let current_model = format_effective_model(&effective).or_else(|| picked.map(|m| m.id));
             let current_effort = effective["parameters"]["reasoningEffort"]
                 .as_str()
                 .unwrap_or("default")
@@ -280,6 +284,7 @@ pub(super) fn spawn_session_new(
                 auth_missing,
                 last_completed_turn_id: None,
                 emit_commands: true,
+                replay: None,
             }))
         }
         .await;
@@ -297,13 +302,15 @@ pub(super) fn spawn_session_new(
 }
 
 pub(super) fn spawn_session_resume(
+    tasks: &mut tokio::task::JoinSet<()>,
     backend: Arc<Backend>,
     rpc_id: Value,
     session_id: String,
     params: Value,
+    load: bool,
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
 ) {
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let key_hint = Some(session_id.clone());
         let mut acquired = None;
         let result = async {
@@ -342,7 +349,7 @@ pub(super) fn spawn_session_resume(
                 .await
             {
                 Ok(value) => Ok(value),
-                Err(_) => {
+                Err(_) if !load => {
                     connected
                         .rpc
                         .call(
@@ -351,6 +358,7 @@ pub(super) fn spawn_session_resume(
                         )
                         .await
                 }
+                Err(error) => Err(error),
             };
             let thread_envelope = observed.map_err(|error| {
                 let detail = format!("{error:#}");
@@ -396,18 +404,31 @@ pub(super) fn spawn_session_resume(
             } else {
                 stored_mode(&backend, config, connected.perm_caps)?
             };
-            let current_effort = config["parameters"]["reasoningEffort"]
+            let mut current_effort = config["parameters"]["reasoningEffort"]
                 .as_str()
                 .unwrap_or("default")
                 .to_owned();
-            let current_model = format_effective_model(config).or_else(|| {
+            let mut current_model = format_effective_model(config).or_else(|| {
                 protocol::pick_default_model(&models, catalog.get("lastAcceptedModel"), None, None)
                     .map(|m| m.id)
             });
             let last_completed_turn_id = last_terminal_turn_id(thread);
 
+            // 历史可完整回放后才允许 CAS 写入，分页期间退出也不能再修改配置。
+            let replay = if load {
+                Some(
+                    super::history::read(&connected.rpc, &session_id, thread)
+                        .await
+                        .map_err(RpcFailure::from_core)?,
+                )
+            } else {
+                None
+            };
+            if tx.is_closed() {
+                return Err(RpcFailure::internal("ACP session open cancelled"));
+            }
             let (final_revision, final_options, final_mode) = if append_instructions.is_some()
-                || backend.options.no_session_name
+                || (backend.options.no_session_name && options_val["automaticSessionName"] != false)
                 || needs_ask_install
             {
                 let effective = configure_thread(
@@ -420,12 +441,18 @@ pub(super) fn spawn_session_resume(
                         no_session_name: backend.options.no_session_name.then_some(true),
                         mode: &current_mode,
                         perm_caps: connected.perm_caps,
+                        reset_model: false,
                         model_ref: None,
                         reasoning_effort: None,
                     },
                 )
                 .await
                 .map_err(RpcFailure::from_core)?;
+                current_model = format_effective_model(&effective).or(current_model);
+                current_effort = effective["parameters"]["reasoningEffort"]
+                    .as_str()
+                    .unwrap_or("default")
+                    .to_owned();
                 (
                     effective["revision"].as_u64().unwrap_or(revision),
                     effective.get("options").cloned().unwrap_or(options_val),
@@ -454,6 +481,7 @@ pub(super) fn spawn_session_resume(
                 auth_missing,
                 last_completed_turn_id,
                 emit_commands: true,
+                replay,
             }))
         }
         .await;
@@ -471,13 +499,14 @@ pub(super) fn spawn_session_resume(
 }
 
 pub(super) fn spawn_session_fork(
+    tasks: &mut tokio::task::JoinSet<()>,
     backend: Arc<Backend>,
     warm: Option<WarmForkContext>,
     rpc_id: Value,
     params: Value,
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
 ) {
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut acquired = None;
         let result = async {
             let source_id = params["sessionId"]
@@ -565,6 +594,9 @@ pub(super) fn spawn_session_fork(
                 .map(str::to_owned);
             let intended_append = explicit_append.clone().or(source_append);
 
+            if tx.is_closed() {
+                return Err(RpcFailure::internal("ACP session open cancelled"));
+            }
             let is_empty_clone = anchor_turn.is_none();
             let forked_thread = if let Some(turn_id) = anchor_turn {
                 connected
@@ -668,6 +700,7 @@ pub(super) fn spawn_session_fork(
                             no_session_name: backend.options.no_session_name.then_some(true),
                             mode: &intended_mode,
                             perm_caps: connected.perm_caps,
+                            reset_model: false,
                             model_ref: model_ref.as_ref(),
                             reasoning_effort: Some(&intended_effort),
                         },
@@ -724,6 +757,7 @@ pub(super) fn spawn_session_fork(
                 auth_missing,
                 last_completed_turn_id: last_turn,
                 emit_commands: true,
+                replay: None,
             }))
         }
         .await;
@@ -764,6 +798,7 @@ pub(super) fn spawn_close_or_delete_open(
             rpc_id,
             session_id,
             conn_gen: Some(conn_gen),
+            is_delete,
             result,
         });
     });
@@ -772,12 +807,13 @@ pub(super) fn spawn_close_or_delete_open(
 /// 删除已关闭（不在内存 `sessions` 表中）的会话：通过索引定位原工作区/数据目录并向 Core 确认归档，
 /// 归档失败或未知时保留索引并向客户端返回明确错误（含 `requestId` 以便幂等对账）。
 pub(super) fn spawn_delete_indexed(
+    tasks: &mut tokio::task::JoinSet<()>,
     backend: Arc<Backend>,
     session_id: String,
     rpc_id: Value,
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
 ) {
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let result = async {
             let entry = indexed_route(&backend, &session_id, None)?;
             let connected = backend
@@ -809,6 +845,7 @@ pub(super) fn spawn_delete_indexed(
             rpc_id,
             session_id,
             conn_gen: None,
+            is_delete: true,
             result,
         });
     });

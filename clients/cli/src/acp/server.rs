@@ -21,12 +21,9 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{
-    io::{AsyncWrite, AsyncWriteExt},
-    sync::mpsc,
-    task::JoinHandle,
-};
+use tokio::{sync::mpsc, task::JoinHandle};
 
+mod shutdown;
 const PERSISTENT_WATCHDOG_RETRY_CAP: u64 = 5;
 
 #[derive(Clone, Debug)]
@@ -67,6 +64,7 @@ struct ClosingState {
     dispatched: bool,
 }
 
+#[derive(Clone, PartialEq)]
 struct UnresolvedTurn {
     session_id: String,
     cwd: PathBuf,
@@ -247,7 +245,7 @@ enum InternalEvent {
         rpc_id: Value,
         request_id: String,
         reason: String,
-        outcome: ReconcileOutcome,
+        outcome: Result<(String, Result<bool, String>), String>,
     },
     AuthRefreshed {
         rpc_id: Value,
@@ -275,7 +273,9 @@ pub async fn serve_stdio(options: Options) -> Result<()> {
         .name("areal-acp-stdin".into())
         .spawn(move || read_stdin_cancellable(stdin_tx, stop_flag))?;
 
-    let result = serve_lines(stdin_rx, tokio::io::stdout(), Backend::new(options)).await;
+    use std::os::fd::AsFd;
+    let writer = std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned()?);
+    let result = serve_lines(stdin_rx, writer, Backend::new(options)).await;
     stop_stdin.store(true, Ordering::Release);
     result
 }
@@ -352,7 +352,7 @@ fn read_stdin_cancellable(
 pub async fn serve_io_with_backend<R, W>(reader: R, writer: W, backend: Arc<Backend>) -> Result<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
-    W: AsyncWrite + Unpin + Send + 'static,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let (stdin_tx, stdin_rx) = mpsc::unbounded_channel::<Result<String, std::io::Error>>();
@@ -374,45 +374,78 @@ where
             }
         }
     });
-    let result = serve_lines(stdin_rx, writer, backend).await;
+    struct TestWriter<W>(tokio::runtime::Handle, W);
+    impl<W: tokio::io::AsyncWrite + Unpin> std::io::Write for TestWriter<W> {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .block_on(tokio::io::AsyncWriteExt::write(&mut self.1, data))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0
+                .block_on(tokio::io::AsyncWriteExt::flush(&mut self.1))
+        }
+    }
+    let result = serve_lines(
+        stdin_rx,
+        TestWriter(tokio::runtime::Handle::current(), writer),
+        backend,
+    )
+    .await;
     reader_task.abort();
     result
 }
 
-async fn serve_lines<W>(
+enum Outbound {
+    Frame(Value),
+    History(super::history::Replay),
+}
+struct Output(mpsc::UnboundedSender<Outbound>);
+impl Output {
+    fn send(&self, frame: Value) -> Result<(), mpsc::error::SendError<Outbound>> {
+        self.0.send(Outbound::Frame(frame))
+    }
+}
+async fn serve_lines<W: std::io::Write + Send + 'static>(
     mut stdin_rx: mpsc::UnboundedReceiver<Result<String, std::io::Error>>,
     mut writer: W,
     backend: Arc<Backend>,
-) -> Result<()>
-where
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
-    let writer_task = tokio::spawn(async move {
-        while let Some(frame) = out_rx.recv().await {
-            let Ok(mut line) = serde_json::to_string(&frame) else {
-                continue;
-            };
-            line.push('\n');
-            if writer.write_all(line.as_bytes()).await.is_err() {
-                break;
-            }
-            if writer.flush().await.is_err() {
-                break;
-            }
-        }
-    });
+) -> Result<()> {
+    let (tx, mut out_rx) = mpsc::unbounded_channel();
+    let out_tx = Output(tx);
+    // stdout 可能长期不被读取，不能让 Tokio 退出时等待不可取消的阻塞池写入。
+    let (done, mut writer_task) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("areal-acp-stdout".into())
+        .spawn(move || {
+            let result = (|| -> Result<()> {
+                while let Some(frame) = out_rx.blocking_recv() {
+                    match frame {
+                        Outbound::Frame(frame) => {
+                            let mut line = serde_json::to_vec(&frame)?;
+                            line.push(10);
+                            writer.write_all(&line)?;
+                        }
+                        Outbound::History(replay) => replay.write(&mut writer)?,
+                    }
+                    writer.flush()?;
+                }
+                Ok(())
+            })();
+            let _ = done.send(result);
+        })?;
 
+    let mut writer_exit = None;
     let (internal_tx, mut internal_rx) = mpsc::unbounded_channel::<InternalEvent>();
     let (session_op_tx, mut session_op_rx) = mpsc::unbounded_channel::<SessionOpOutcome>();
     let mut sessions: HashMap<String, SessionState> = HashMap::new();
     let mut in_flight_resumes: HashSet<String> = HashSet::new();
     let mut pending_reverse: HashMap<String, PendingReverseRequest> = HashMap::new();
     let mut unresolved_turns: Vec<UnresolvedTurn> = Vec::new();
-    let mut unresolved_admissions: Vec<(String, String, String)> = Vec::new();
+    let mut unresolved_admissions: Vec<(String, String, PathBuf)> = Vec::new();
     let mut client_supports_elicitation_form = false;
-    let mut stdin_closed = false;
-    let mut in_flight_auth: usize = 0;
+    let mut recovery = tokio::task::JoinSet::new();
+    let mut opens = tokio::task::JoinSet::new();
+    let mut auth = tokio::task::JoinSet::new();
     let reverse_seq = AtomicU64::new(1);
     let mut next_conn_gen: u64 = 1;
 
@@ -421,15 +454,16 @@ where
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
 
     loop {
-        if stdin_closed && in_flight_auth == 0 {
-            break;
-        }
         let deadline = pending_reverse
             .values()
             .filter_map(|req| req.deadline)
             .min();
         tokio::select! {
             biased;
+            result = &mut writer_task => {
+                writer_exit = Some(result);
+                break;
+            }
             _ = async { if let Some(at) = deadline { tokio::time::sleep_until(at).await; } }, if deadline.is_some() => {
                 for (_,req) in pending_reverse.extract_if(|_,req| req.deadline.is_some_and(|at| at <= tokio::time::Instant::now())) {
                     handle_reverse_response(&sessions,req,&Value::Null,&internal_tx);
@@ -451,15 +485,15 @@ where
             } => {
                 break;
             }
-            incoming = stdin_rx.recv(), if !stdin_closed => {
-                let Some(line_res) = incoming else {
-                    stdin_closed = true;
-                    continue;
-                };
-                let Ok(line) = line_res else {
-                    stdin_closed = true;
-                    continue;
-                };
+            Some(joined) = recovery.join_next(), if !recovery.is_empty() => {
+                if let Ok(Some(settled)) = joined {
+                    unresolved_turns.retain(|turn| turn != &settled);
+                }
+            }
+            Some(_) = opens.join_next(), if !opens.is_empty()=>{}
+            Some(_) = auth.join_next(), if !auth.is_empty()=>{}
+            incoming = stdin_rx.recv() => {
+                let Some(Ok(line))=incoming else {break;};
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -498,6 +532,13 @@ where
                 let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
                 let id = frame.get("id").cloned();
 
+                if let Some(sid)=params["sessionId"].as_str().filter(|sid|in_flight_resumes.contains(*sid)) {
+                    if let Some(id)=id {
+                        let _=out_tx.send(protocol::jsonrpc_error(id,protocol::ERR_INVALID_REQUEST,
+                            "Session is being restored",Some(json!({"code":"session_busy","sessionId":sid}))));
+                    }
+                    continue;
+                }
                 match method {
                     "initialize" => {
                         if let Some(id) = id {
@@ -536,8 +577,7 @@ where
                                     ));
                                 }
                             } else {
-                                in_flight_auth += 1;
-                                spawn_authenticate(
+                                spawn_authenticate(&mut auth,
                                     backend.clone(),
                                     &sessions,
                                     id,
@@ -548,7 +588,7 @@ where
                     }
                     "session/new" => {
                         if let Some(id) = id {
-                            session_ops::spawn_session_new(
+                            session_ops::spawn_session_new(&mut opens,
                                 backend.clone(),
                                 id,
                                 params,
@@ -583,11 +623,12 @@ where
                                 ));
                                 continue;
                             }
-                            session_ops::spawn_session_resume(
+                            session_ops::spawn_session_resume(&mut opens,
                                 backend.clone(),
                                 id,
                                 session_id,
                                 params,
+                                method=="session/load",
                                 session_op_tx.clone(),
                             );
                         }
@@ -603,7 +644,7 @@ where
                                     current_model: s.current_model.clone(),
                                     last_completed_turn_id: s.last_completed_turn_id.clone(),
                                 });
-                            session_ops::spawn_session_fork(
+                            session_ops::spawn_session_fork(&mut opens,
                                 backend.clone(),
                                 warm,
                                 id,
@@ -690,7 +731,7 @@ where
                                 );
                             } else if is_delete {
                                 // 会话已关闭不在内存表：通过持久索引重连并向 Core 确认归档，禁止静默返回成功。
-                                session_ops::spawn_delete_indexed(
+                                session_ops::spawn_delete_indexed(&mut opens,
                                     backend.clone(),
                                     session_id,
                                     id,
@@ -783,31 +824,8 @@ where
                                 }
                             }
                             // 若此前连接在已知 Turn 中途断开并保留了未清理归属，收到 cancel 时重连并中断该 Turn。
-                            let matching: Vec<UnresolvedTurn> = unresolved_turns
-                                .extract_if(.., |u| u.session_id == session_id)
-                                .collect();
-                            for item in matching {
-                                let backend_clone = backend.clone();
-                                tokio::spawn(async move {
-                                    if let Ok(reconn) = backend_clone
-                                        .reattach_workspace(&item.session_id, &item.cwd, &item.data_dir)
-                                        .await
-                                    {
-                                        if let Err(err) = interrupt_admitted_turn(
-                                            &reconn.rpc,
-                                            &item.session_id,
-                                            &item.turn_id,
-                                        )
-                                        .await
-                                        {
-                                            eprintln!(
-                                                "AReaL ACP: cancel reconnect interrupt failed ({}/{}): {err}",
-                                                item.session_id, item.turn_id
-                                            );
-                                        }
-                                        backend_clone.release_workspace_binding(&reconn.data_dir).await;
-                                    }
-                                });
+                            for item in unresolved_turns.iter().filter(|u|u.session_id==session_id) {
+                                recovery.spawn(shutdown::cancel_disconnected(backend.clone(), item.clone()));
                             }
                         }
                     }
@@ -892,6 +910,8 @@ where
                                     old.event_pump.abort();
                                     backend.release_workspace_binding(&old.data_dir).await;
                                 }
+                                // 同一写队列内先完整回放，再发结果，随后才处理新泵的事件。
+                                if let Some(replay)=payload.replay { let _=out_tx.0.send(Outbound::History(replay)); }
                                 let _ = out_tx.send(protocol::jsonrpc_result(rpc_id, response));
                                 if payload.emit_commands {
                                     let _ = out_tx.send(protocol::available_commands_update(&session_id));
@@ -911,10 +931,14 @@ where
                         rpc_id,
                         session_id,
                         conn_gen,
+                        is_delete,
                         result,
                     } => {
                         match result {
                             Ok(()) => {
+                                if is_delete {
+                                    unresolved_turns.retain(|turn| turn.session_id != session_id);
+                                }
                                 // 仅清理与本次关闭代际匹配的会话与待决反向请求，绝不误伤新代际连接。
                                 if let Some(expected_gen) = conn_gen {
                                     pending_reverse.retain(|_, req| {
@@ -997,34 +1021,7 @@ where
                                     {
                                         if uncertain_transport {
                                             // 传输断连/超时早于 CoreDisconnected 到达时，同样通过原 requestId 对账 areal/request/read！
-                                            active.reconciling_disconnect = true;
-                                            let rpc = state.rpc.clone();
-                                            let backend_clone = backend.clone();
-                                            let cwd = state.cwd.clone();
-                                            let data_dir = state.data_dir.clone();
-                                            let sid = session_id.clone();
-                                            let req_id = active.start_request_id.clone();
-                                            let reason_clone = err.message;
-                                            let tx = internal_tx.clone();
-                                            tokio::spawn(async move {
-                                                let outcome = reconcile_turn_admission(
-                                                    &rpc,
-                                                    &backend_clone,
-                                                    &cwd,
-                                                    &data_dir,
-                                                    &sid,
-                                                    &req_id,
-                                                )
-                                                .await;
-                                                let _ = tx.send(InternalEvent::AdmissionReconciled {
-                                                    session_id: sid,
-                                                    conn_gen,
-                                                    rpc_id,
-                                                    request_id: req_id,
-                                                    reason: reason_clone,
-                                                    outcome,
-                                                });
-                                            });
+                                            spawn_disconnect(&mut recovery,&backend,state,&session_id,err.message,&internal_tx);
                                         } else {
                                             state.active_prompt = None;
                                             let _ = out_tx.send(protocol::jsonrpc_error(
@@ -1318,24 +1315,14 @@ where
                             .map(|s| (s.cwd.clone(), s.data_dir.clone(), s.closing.is_some()));
                         if let Some((cwd, data_dir, has_closing)) = session_meta {
                             match outcome {
-                                ReconcileOutcome::Admitted(turn_id, reconnect_rpc, release_dir) => {
-                                    // 仅在统一中断路径执行并检查结果后再结算/移交归属；中断被拒绝不静默丢弃。
-                                    let int_res = interrupt_admitted_turn(
-                                        &reconnect_rpc,
-                                        &session_id,
-                                        &turn_id,
-                                    )
-                                    .await;
-                                    if let Some(dir) = release_dir {
-                                        backend.release_workspace_binding(&dir).await;
-                                    }
+                                Ok((turn_id,int_res)) => {
                                     if let Some(state) = sessions.get_mut(&session_id)
                                         && state.conn_gen == conn_gen
                                     {
                                         state.active_prompt = None;
                                     }
                                     match int_res {
-                                        Ok(()) => {
+                                        Ok(interrupted) => {
                                             let _ = out_tx.send(protocol::jsonrpc_error(
                                                 rpc_id,
                                                 protocol::ERR_INTERNAL,
@@ -1345,7 +1332,7 @@ where
                                                     "permanent": false,
                                                     "requestId": request_id,
                                                     "turnId": turn_id,
-                                                    "interrupted": true,
+                                                    "interrupted": interrupted,
                                                 })),
                                             ));
                                             finish_close = has_closing;
@@ -1393,7 +1380,7 @@ where
                                         }
                                     }
                                 }
-                                ReconcileOutcome::Unknown(detail) => {
+                                Err(detail) => {
                                     if let Some(state) = sessions.get_mut(&session_id)
                                         && state.conn_gen == conn_gen
                                     {
@@ -1405,7 +1392,7 @@ where
                                     unresolved_admissions.push((
                                         session_id.clone(),
                                         request_id.clone(),
-                                        detail.clone(),
+                                        data_dir,
                                     ));
                                     let _ = out_tx.send(protocol::jsonrpc_error(
                                         rpc_id,
@@ -1436,8 +1423,11 @@ where
                         updates,
                         has_available,
                     } => {
-                        in_flight_auth = in_flight_auth.saturating_sub(1);
+
                         for (sid, conn_gen, models) in updates {
+                            if in_flight_resumes.contains(&sid) {
+                                continue;
+                            }
                             if let Some(state) = sessions.get_mut(&sid)
                                 && state.conn_gen == conn_gen
                             {
@@ -1485,81 +1475,9 @@ where
                                     state.active_prompt = None;
                                     let _ = out_tx.send(settlement.response);
                                     finish_close = state.closing.is_some();
-                                } else if active.turn_id.is_none() && !active.reconciling_disconnect {
-                                    // 准入回执丢失：通过原 requestId 对账 Core，必要时重连查询 areal/request/read。
-                                    active.reconciling_disconnect = true;
-                                    let rpc = state.rpc.clone();
-                                    let backend_clone = backend.clone();
-                                    let cwd = state.cwd.clone();
-                                    let data_dir = state.data_dir.clone();
-                                    let sid = session_id.clone();
-                                    let rpc_id = active.rpc_id.clone();
-                                    let req_id = active.start_request_id.clone();
-                                    let reason_clone = reason.clone();
-                                    let tx = internal_tx.clone();
-                                    tokio::spawn(async move {
-                                        let outcome = reconcile_turn_admission(
-                                            &rpc,
-                                            &backend_clone,
-                                            &cwd,
-                                            &data_dir,
-                                            &sid,
-                                            &req_id,
-                                        )
-                                        .await;
-                                        let _ = tx.send(InternalEvent::AdmissionReconciled {
-                                            session_id: sid,
-                                            conn_gen,
-                                            rpc_id,
-                                            request_id: req_id,
-                                            reason: reason_clone,
-                                            outcome,
-                                        });
-                                    });
                                 } else if !active.reconciling_disconnect {
-                                    // 已准入 Turn 在完成前断连：保留已知 turnId 归属（取消/关闭中立即重连中断，否则登记到 unresolved_turns 供后续 cancel/EOF 清理）。
-                                    if (active.cancel_requested || state.closing.is_some())
-                                        && let Some(turn_id) = active.turn_id.clone()
-                                    {
-                                        active.reconciling_disconnect = true;
-                                        let backend_clone = backend.clone();
-                                        let cwd = state.cwd.clone();
-                                        let data_dir = state.data_dir.clone();
-                                        let sid = session_id.clone();
-                                        let rpc_id = active.rpc_id.clone();
-                                        let req_id = active.start_request_id.clone();
-                                        let reason_clone = reason.clone();
-                                        let tx = internal_tx.clone();
-                                        tokio::spawn(async move {
-                                            let outcome = match tokio::time::timeout(
-                                                Duration::from_secs(3),
-                                                backend_clone.reattach_workspace(
-                                                    &sid, &cwd, &data_dir,
-                                                ),
-                                            )
-                                            .await
-                                            {
-                                                Ok(Ok(reconn)) => ReconcileOutcome::Admitted(
-                                                    turn_id,
-                                                    reconn.rpc,
-                                                    Some(reconn.data_dir),
-                                                ),
-                                                Ok(Err(error)) => ReconcileOutcome::Unknown(
-                                                    format!("reconnect failed: {error:#}"),
-                                                ),
-                                                Err(_) => ReconcileOutcome::Unknown(
-                                                    "reconnect timed out".into(),
-                                                ),
-                                            };
-                                            let _ = tx.send(InternalEvent::AdmissionReconciled {
-                                                session_id: sid,
-                                                conn_gen,
-                                                rpc_id,
-                                                request_id: req_id,
-                                                reason: reason_clone,
-                                                outcome,
-                                            });
-                                        });
+                                    if active.turn_id.is_none() || active.cancel_requested || state.closing.is_some() {
+                                        spawn_disconnect(&mut recovery,&backend,state,&session_id,reason.clone(),&internal_tx);
                                     } else {
                                         let active = state.active_prompt.take().unwrap();
                                         if let Some(tid) = active.turn_id.clone() {
@@ -1612,6 +1530,10 @@ where
                         conn_gen,
                         event,
                     } => {
+                        // 替换连接在回放入队后才接管事件，旧连接的广播不能插入历史。
+                        if in_flight_resumes.contains(&session_id) {
+                            continue;
+                        }
                         handle_core_event(
                             &mut sessions,
                             &mut pending_reverse,
@@ -1629,128 +1551,53 @@ where
         }
     }
 
-    // 优雅退出：使用统一中断与对账路径，绝不吞掉 Core 拒绝或未确认的 Turn 归属。
-    let mut unresolved_shutdown_errors: Vec<String> = unresolved_admissions
-        .into_iter()
-        .map(|(sid, req_id, detail)| {
-            format!("unresolved turn admission (sessionId={sid}, requestId={req_id}): {detail}")
-        })
-        .collect();
-
-    for (session_id, state) in sessions.drain() {
-        cancel_approvals(&mut pending_reverse, &session_id, &state, &internal_tx);
-        if let Some(mut active) = state.active_prompt {
-            let mut interrupt_target: Option<(String, RpcClient, Option<PathBuf>)> = active
-                .turn_id
-                .take()
-                .map(|tid| (tid, state.rpc.clone(), None));
-            if interrupt_target.is_none() {
-                let outcome = if let Some(handle) = active.start_task.take() {
-                    match tokio::time::timeout(Duration::from_secs(2), handle).await {
-                        Ok(Ok(start_outcome)) => start_outcome,
-                        Ok(Err(_)) | Err(_) => StartOutcome::Uncertain,
-                    }
-                } else {
-                    StartOutcome::Uncertain
-                };
-                match outcome {
-                    StartOutcome::Admitted(tid) => {
-                        interrupt_target = Some((tid, state.rpc.clone(), None));
-                    }
-                    StartOutcome::Rejected => {}
-                    StartOutcome::Uncertain => {
-                        match reconcile_turn_admission(
-                            &state.rpc,
-                            &backend,
-                            &state.cwd,
-                            &state.data_dir,
-                            &session_id,
-                            &active.start_request_id,
-                        )
-                        .await
-                        {
-                            ReconcileOutcome::Admitted(tid, rpc, release_dir) => {
-                                interrupt_target = Some((tid, rpc, release_dir));
-                            }
-                            ReconcileOutcome::Unknown(detail) => {
-                                let msg = format!(
-                                    "shutdown could not confirm turn admission (sessionId={session_id}, requestId={}): {detail}",
-                                    active.start_request_id
-                                );
-                                eprintln!("AReaL ACP: {msg}");
-                                unresolved_shutdown_errors.push(msg);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some((tid, rpc, release_dir)) = interrupt_target {
-                if let Err(err) = interrupt_admitted_turn(&rpc, &session_id, &tid).await {
-                    let msg = format!(
-                        "shutdown turn/interrupt failed (sessionId={session_id}, turnId={tid}): {err}"
-                    );
-                    eprintln!("AReaL ACP: {msg}");
-                    unresolved_shutdown_errors.push(msg);
-                }
-                if let Some(dir) = release_dir {
-                    backend.release_workspace_binding(&dir).await;
-                }
-            }
-        }
-        state.event_pump.abort();
-        backend.release_workspace_binding(&state.data_dir).await;
-    }
-
-    // 对此前断连或中断被拒保留的已知 Turn 归属再做一次重连清理，若仍失败则通过退出错误显式暴露。
-    for item in unresolved_turns {
-        match tokio::time::timeout(
-            Duration::from_secs(3),
-            backend.reattach_workspace(&item.session_id, &item.cwd, &item.data_dir),
-        )
-        .await
-        {
-            Ok(Ok(reconn)) => {
-                if let Err(err) =
-                    interrupt_admitted_turn(&reconn.rpc, &item.session_id, &item.turn_id).await
-                {
-                    let msg = format!(
-                        "shutdown cleanup turn/interrupt failed (sessionId={}, turnId={}, requestId={}): {err}",
-                        item.session_id, item.turn_id, item.request_id
-                    );
-                    eprintln!("AReaL ACP: {msg}");
-                    unresolved_shutdown_errors.push(msg);
-                }
-                backend.release_workspace_binding(&reconn.data_dir).await;
-            }
-            Ok(Err(error)) => {
-                let msg = format!(
-                    "shutdown reconnect failed for unresolved turn (sessionId={}, turnId={}): {error:#}",
-                    item.session_id, item.turn_id
-                );
-                eprintln!("AReaL ACP: {msg}");
-                unresolved_shutdown_errors.push(msg);
-            }
-            Err(_) => {
-                let msg = format!(
-                    "shutdown reconnect timed out for unresolved turn (sessionId={}, turnId={})",
-                    item.session_id, item.turn_id
-                );
-                eprintln!("AReaL ACP: {msg}");
-                unresolved_shutdown_errors.push(msg);
-            }
-        }
-    }
-
-    let shutdown_res = backend.shutdown().await;
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_millis(4650);
+    backend.begin_shutdown();
+    drop(stdin_rx);
     drop(out_tx);
-    let _ = tokio::time::timeout(Duration::from_secs(1), writer_task).await;
-    shutdown_res?;
-    if !unresolved_shutdown_errors.is_empty() {
-        bail!(
-            "ACP shutdown completed with unresolved turn cleanup: {}",
-            unresolved_shutdown_errors.join("; ")
-        );
+    drop(session_op_rx);
+    auth.abort_all();
+    recovery.abort_all();
+    for (id, state) in &sessions {
+        cancel_approvals(&mut pending_reverse, id, state, &internal_tx);
     }
+    let drain = async {
+        auth.shutdown().await;
+        recovery.shutdown().await;
+        while let Some(joined) = opens.join_next().await {
+            joined?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let (opened, cleanup) = tokio::join!(
+        tokio::time::timeout_at(start + Duration::from_secs(2), drain),
+        shutdown::drain(
+            &backend,
+            sessions,
+            unresolved_turns,
+            unresolved_admissions,
+            start + Duration::from_millis(2600)
+        )
+    );
+    if !opens.is_empty() {
+        opens.abort_all();
+        let _ = tokio::time::timeout_at(deadline, opens.shutdown()).await;
+    }
+    drop(internal_rx);
+    let stopped = tokio::time::timeout_at(deadline, backend.shutdown(deadline)).await;
+    let written = match writer_exit {
+        Some(result) => Ok(result),
+        None => {
+            tokio::time::timeout_at(deadline.min(start + Duration::from_secs(3)), writer_task).await
+        }
+    };
+    stopped
+        .map_err(|_| anyhow::anyhow!("isolated Host release unconfirmed at shutdown deadline"))??;
+    cleanup?;
+    opened.map_err(|_| anyhow::anyhow!("unresolved ACP session opens"))??;
+    let delivery = written.map_err(|_| anyhow::anyhow!("ACP stdout drain timed out"))?;
+    delivery??;
     Ok(())
 }
 
@@ -1764,7 +1611,7 @@ async fn interrupt_admitted_turn(
         Duration::from_secs(2),
         rpc.call(
             "turn/interrupt",
-            json!({"threadId": session_id, "turnId": turn_id}),
+            json!({"threadId": session_id, "turnId": turn_id,"admissionGuard":{"ordinarySession":true}}),
         ),
     )
     .await
@@ -1800,8 +1647,68 @@ pub(super) fn is_explicit_core_rejection(error_text: &str) -> bool {
     )
 }
 
+fn spawn_disconnect(
+    tasks: &mut tokio::task::JoinSet<Option<UnresolvedTurn>>,
+    backend: &Arc<Backend>,
+    state: &mut SessionState,
+    sid: &str,
+    reason: String,
+    tx: &mpsc::UnboundedSender<InternalEvent>,
+) {
+    let Some(active) = state.active_prompt.as_mut() else {
+        return;
+    };
+    active.reconciling_disconnect = true;
+    let (rpc_id, request_id, known) = (
+        active.rpc_id.clone(),
+        active.start_request_id.clone(),
+        active.turn_id.clone(),
+    );
+    let (rpc, conn_gen, cwd, data) = (
+        state.rpc.clone(),
+        state.conn_gen,
+        state.cwd.clone(),
+        state.data_dir.clone(),
+    );
+    let (session_id, backend, tx) = (sid.to_owned(), backend.clone(), tx.clone());
+    tasks.spawn(async move {
+        let outcome =
+            match reconcile_turn_admission(&rpc, &backend, &cwd, &data, &session_id, &request_id)
+                .await
+            {
+                ReconcileOutcome::Unknown(detail) => Err(detail),
+                ReconcileOutcome::Admitted(id, rpc, release) => {
+                    let result = if known.as_ref().is_some_and(|t| *t != id) {
+                        Err("turn receipt mismatch".into())
+                    } else {
+                        tokio::time::timeout(
+                            Duration::from_secs(2),
+                            shutdown::finish_turn(&rpc, &session_id, &id),
+                        )
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("turn termination unconfirmed")))
+                        .map_err(|e| e.to_string())
+                    };
+                    if let Some((dir, _events)) = release {
+                        backend.release_workspace_binding(&dir).await;
+                    }
+                    Ok((known.unwrap_or(id), result))
+                }
+            };
+        let _ = tx.send(InternalEvent::AdmissionReconciled {
+            session_id,
+            conn_gen,
+            rpc_id,
+            request_id,
+            reason,
+            outcome,
+        });
+        None
+    });
+}
+
 enum ReconcileOutcome {
-    Admitted(String, RpcClient, Option<PathBuf>),
+    Admitted(String, RpcClient, Option<(PathBuf, EventReceiver)>),
     Unknown(String),
 }
 
@@ -1837,7 +1744,10 @@ async fn reconcile_turn_admission(
         )
         .await
         {
-            Ok(Ok(reconnected)) => (reconnected.rpc, Some(reconnected.data_dir)),
+            Ok(Ok(reconnected)) => (
+                reconnected.rpc,
+                Some((reconnected.data_dir, reconnected.events)),
+            ),
             Ok(Err(error)) => {
                 return ReconcileOutcome::Unknown(format!("reconnect failed: {error:#}"));
             }
@@ -1873,7 +1783,7 @@ async fn reconcile_turn_admission(
             }
         }
     }
-    if let Some(dir) = release_dir {
+    if let Some((dir, _events)) = release_dir {
         backend.release_workspace_binding(&dir).await;
     }
     ReconcileOutcome::Unknown(
@@ -1885,10 +1795,8 @@ async fn reconcile_turn_admission(
 fn extract_admitted_turn_id(value: &Value, session_id: &str, request_id: &str) -> Option<String> {
     value["data"].as_array()?.iter().find_map(|entry| {
         let req_matches = entry["requestId"].as_str() == Some(request_id);
-        let thread_matches = entry["threadId"].as_str().is_none_or(|t| t == session_id);
-        let method_matches = entry["method"]
-            .as_str()
-            .is_none_or(|m| m == "areal/turn/start");
+        let thread_matches = entry["threadId"] == session_id;
+        let method_matches = entry["method"] == "areal/turn/start";
         if req_matches && thread_matches && method_matches {
             entry
                 .pointer("/result/turn/id")
@@ -1958,6 +1866,7 @@ fn check_offline_auth_available(backend: &Backend) -> bool {
 }
 
 fn spawn_authenticate(
+    tasks: &mut tokio::task::JoinSet<()>,
     backend: Arc<Backend>,
     sessions: &HashMap<String, SessionState>,
     rpc_id: Value,
@@ -1967,7 +1876,7 @@ fn spawn_authenticate(
         .iter()
         .map(|(sid, s)| (sid.clone(), s.conn_gen, s.rpc.clone()))
         .collect();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut updates = Vec::new();
         let mut any_live_available = false;
         for (sid, conn_gen, rpc) in &open_sessions {
@@ -2032,7 +1941,7 @@ fn handle_set_config_option(
     no_session_name: bool,
     rpc_id: Value,
     params: Value,
-    out_tx: &mpsc::UnboundedSender<Value>,
+    out_tx: &Output,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
 ) {
     let Some(session_id) = params["sessionId"].as_str().map(str::to_owned) else {
@@ -2130,15 +2039,17 @@ fn handle_set_config_option(
                 ));
                 return;
             }
-            if let Some(model) = state.current_model_choice()
-                && !model.supports_effort(&value)
+            if !state
+                .current_model_choice()
+                .is_some_and(|model| model.supports_effort(&value))
             {
                 let _ = out_tx.send(protocol::jsonrpc_error(
                     rpc_id,
                     protocol::ERR_INVALID_PARAMS,
                     format!(
                         "Model '{}' does not support reasoning_effort '{}'",
-                        model.id, value
+                        state.current_model.as_deref().unwrap_or("unknown"),
+                        value
                     ),
                     Some(json!({"code": "unsupported_option"})),
                 ));
@@ -2199,6 +2110,7 @@ fn handle_set_config_option(
                 no_session_name: no_session_name.then_some(true),
                 mode: &next_mode,
                 perm_caps,
+                reset_model: config_id == "model" && model_ref_override.is_none(),
                 model_ref: model_ref_override.as_ref(),
                 reasoning_effort: send_effort.then_some(next_effort.as_str()),
             },
@@ -2208,16 +2120,10 @@ fn handle_set_config_option(
         .map(|effective| {
             let eff_effort = effective["parameters"]["reasoningEffort"]
                 .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    if send_effort {
-                        next_effort
-                    } else {
-                        "default".into()
-                    }
-                });
+                .unwrap_or("default")
+                .to_owned();
             ConfigUpdatePayload {
-                current_model: next_model,
+                current_model: format_effective_model(&effective).or(next_model),
                 current_effort: eff_effort,
                 current_mode: next_mode,
                 config_revision: effective["revision"]
@@ -2240,7 +2146,7 @@ fn handle_session_prompt(
     sessions: &mut HashMap<String, SessionState>,
     rpc_id: Value,
     params: Value,
-    out_tx: &mpsc::UnboundedSender<Value>,
+    out_tx: &Output,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
 ) {
     let Some(session_id) = params["sessionId"].as_str().map(str::to_owned) else {
@@ -2317,7 +2223,7 @@ fn handle_session_prompt(
     if state.auth_missing
         || state
             .current_model_choice()
-            .is_some_and(|model| !model.available)
+            .is_none_or(|model| !model.available)
     {
         let _ = out_tx.send(protocol::jsonrpc_error(
             rpc_id,
@@ -2358,6 +2264,7 @@ fn handle_session_prompt(
                     "threadId": sid_clone,
                     "input": input,
                     "expectedConfigRevision": expected_revision,
+                    "admissionGuard":{"ordinarySession":true,"configRevision":expected_revision},
                     "interactionMode": "interactive",
                 }),
             )
@@ -2365,7 +2272,7 @@ fn handle_session_prompt(
         let outcome = match &raw_res {
             Ok(value) => match value["turn"]["id"].as_str() {
                 Some(tid) if !tid.is_empty() => StartOutcome::Admitted(tid.to_owned()),
-                _ => StartOutcome::Rejected,
+                _ => StartOutcome::Uncertain,
             },
             Err(error) => {
                 // 仅当收到 Core 明确非存储/非未决的拒绝时判定为 Rejected；存储/未决错误及传输异常一律记为 Uncertain。
@@ -2417,7 +2324,7 @@ fn handle_core_event(
     session_id: &str,
     conn_gen: u64,
     event: &Value,
-    out_tx: &mpsc::UnboundedSender<Value>,
+    out_tx: &Output,
     internal_tx: &mpsc::UnboundedSender<InternalEvent>,
 ) {
     let Some(state) = sessions.get_mut(session_id) else {
@@ -2469,8 +2376,11 @@ fn handle_core_event(
                         state.append_instructions =
                             opts["appendInstructions"].as_str().map(str::to_owned);
                     }
-                    if let Some(m) = format_effective_model(cfg) {
-                        state.current_model = Some(m);
+                    if cfg.get("model").is_some() {
+                        state.current_model = format_effective_model(cfg).or_else(|| {
+                            protocol::pick_default_model(&state.models, None, None, None)
+                                .map(|m| m.id)
+                        });
                     }
                     state.current_effort = cfg["parameters"]["reasoningEffort"]
                         .as_str()

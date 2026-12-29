@@ -71,17 +71,38 @@ const patches = [
     "G7.childTheme",
   ],
   [
+    "M9",
+    "features/chat/ChatFeature.tsx",
+    'class="w-[62px] flex-row items-center justify-end gap-1.5"',
+    'class="flex-row items-center justify-end gap-1.5"',
+    "G3.shift",
+  ],
+  [
     "M10",
     "features/chat/ChatFeature.tsx",
     "{turn && props.capabilities.canInterrupt ? (",
-    "{turn && !showRunningChrome && props.capabilities.canInterrupt ? (",
+    "{turn && composerState().draft.length > 0 && props.capabilities.canInterrupt ? (",
     "G4.interrupt",
+  ],
+  [
+    "M11",
+    "features/chat/ChatFeature.tsx",
+    "equals: props.demo ? undefined : onlyReplyText",
+    "equals: false",
+    "G4.mounts",
+  ],
+  [
+    "M12",
+    "features/chat/ChatFeature.tsx",
+    '<View class="absolute h-0 w-0">',
+    '<View class={openOverlay() === "none" ? "absolute h-0 w-0" : "h-[1px]"}>',
+    "G5.popovers",
   ],
 ].map(([id, file, target, replacement, killer]) => ({ id, file, target, replacement, killer }));
 const opens = ledger.filter((row) => row.status === "baseline_open");
 assert.deepEqual(
   opens.map((row) => row.mutationId),
-  ["M7", "M9", "M11", "M12", "M13"],
+  ["M7", "M13"],
 );
 assert.equal(ledger.length, 13);
 for (const [idx, row] of ledger.entries()) {
@@ -131,7 +152,10 @@ const symptoms = {
   M5: "settings.trajectory.feedback.switch unchecked despite opted_in=true",
   M6: "id:composer.mode.planExit` showing never happened",
   M8: "Settings child did not resolve the application background",
+  M9: "G3 toolbar shift",
   M10: "composer.interrupt missing",
+  M11: "G4 excess mounts",
+  M12: "G5 list moved for",
 };
 async function fixtureProbe(dir, filter) {
   const wrapper = await mkdtemp(join(cwd, ".nsh/l1/fixture-"));
@@ -205,7 +229,7 @@ try {
         `import { open, test } from "nsh/test";
         test("warm up", async () => {
           const app = await open("./L1Stream.tsx", { platform: "macos", width: 1280, height: 860 });
-          await app.waitFor("id:composer.busyMode");
+          await app.waitFor("id:chat.turn/turn-c-running/a-c-2");
         });`,
       );
       await exec("scripts/nsh.sh", ["test", ...flags, "verification/l1-warm.test.tsx"], {
