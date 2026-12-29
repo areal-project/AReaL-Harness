@@ -158,24 +158,51 @@ impl Bus {
         let changed=self.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,brief_md,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,worktree_request_id,read_only,state,desired_model_json,created_at_ms,updated_at_ms) SELECT swarm_id,?,?,?,logical_project_id,logical_project_id,store_binding,?,?,?,?,'starting',?,?,? FROM swarms WHERE swarm_id=? ON CONFLICT(swarm_id,member_id) DO NOTHING",params![name,text(p,"role")?,text(p,"brief")?,text(p,"workspaceMode")?,text(p,"contextMode")?,worktree.then_some(&request),ro,p.get("model").map(Value::to_string),now(),now(),id])?;
         ensure!(changed == 1, err("MEMBER_EXISTS"));
         self.member_changed(id, name)?;
-        let created=async {
-            let mut project=logical.to_owned();
-            let args=compact(json!({"requestId":request,"options":{"readOnly":ro,"automaticSessionName":false},"model":p["model"]}));
-            let thread=if worktree {
-                let target=worktree_catalog::prepare_thread_target(host,"host",logical,json!({"requestId":request,"worktree":{"mode":"worktree"}})).await?;
-                project=text(&target,"projectId")?.into();
+        let created = async {
+            let args = compact(json!({
+                "requestId":request, "options":{"readOnly":ro,"automaticSessionName":false},
+                "model":p["model"]
+            }));
+            let thread = if worktree {
+                let target = worktree_catalog::prepare_thread_target(
+                    host,"host",logical,json!({"requestId":request,"worktree":{"mode":"worktree"}})
+                ).await?;
+                let project = text(&target,"projectId")?;
+                ensure!(project!=logical,err("TARGET_CHANGED"));
+                self.store.0.execute(
+                    "UPDATE swarm_members SET execution_project_id=?,store_binding=? WHERE swarm_id=? AND member_id=?",
+                    params![project,binding_key(host,project)?,id,name],
+                )?;
                 self.store.require_open(id)?;
-                let result=worktree_catalog::bind_thread_target(host,"host",logical,&request,args).await?;text(&result,"threadId")?.to_owned()
-            }else{
-                let c=self.connect(host,logical).await?;
-                let result=if p["contextMode"]=="fork"{
-                    c.call(host,"areal/thread/fork",json!({"requestId":request,"sourceThreadId":state["parentThreadId"],"anchor":{"turnId":p["forkAnchorTurnId"],"boundary":"after"},"workspaceMode":"sharedCurrent","target":{"model":p["model"]}})).await.map_err(|e|if e.is::<super::super::schedule_connection::RpcFailure>(){err("FORK_ANCHOR_UNAVAILABLE")}else{e})?
-                }else{c.call(host,"areal/thread/start",args).await?};text(&result["thread"],"id")?.to_owned()
+                let result = worktree_catalog::bind_thread_target(host,"host",logical,&request,args).await?;
+                text(&result,"threadId")?.to_owned()
+            } else {
+                let c = self.connect(host,logical).await?;
+                self.store.require_open(id)?;
+                let result = if p["contextMode"]=="fork" {
+                    c.call(host,"areal/thread/fork",json!({
+                        "requestId":request,"sourceThreadId":state["parentThreadId"],
+                        "anchor":{"turnId":p["forkAnchorTurnId"],"boundary":"after"},
+                        "workspaceMode":"sharedCurrent","target":compact(json!({"model":p["model"]}))
+                    })).await.map_err(|e| {
+                        if e.is::<super::super::schedule_connection::RpcFailure>() {
+                            err("FORK_ANCHOR_UNAVAILABLE")
+                        } else { e }
+                    })?
+                } else {
+                    c.call(host,"areal/thread/start",args).await?
+                };
+                text(&result["thread"],"id")?.to_owned()
             };
-            self.store.0.execute("UPDATE swarm_members SET execution_project_id=?,thread_id=?,store_binding=? WHERE swarm_id=? AND member_id=?",params![project,thread,binding_key(host,&project)?,id,name])?;
+            self.store.0.execute(
+                "UPDATE swarm_members SET thread_id=? WHERE swarm_id=? AND member_id=?",
+                params![thread,id,name],
+            )?;
+            self.store.require_open(id)?;
             self.bind(host,id,name).await?;
-            let brief=format!("You are {name} ({}). {}",text(p,"role")?,text(p,"brief")?);
-            self.send(host,id,name,&brief,false).await?;self.store.member(id,name)
+            let brief = format!("You are {name} ({}). {}",text(p,"role")?,text(p,"brief")?);
+            self.send(host,id,name,&brief,false).await?;
+            self.store.member(id,name)
         }.await;
         if created.is_err() {
             self.block(id, name, "START_FAILED")?;
@@ -383,6 +410,32 @@ impl Bus {
         }
         if retire {
             self.retire(id, name)?;
+            // 保留工作树和改动供审阅。仅停本成员独占且空闲的执行服务，绝不强制终止其他工作。
+            if t["worktreeRef"].is_string() && t["executionProjectId"] != t["logicalProjectId"] {
+                let project = text(t, "executionProjectId")?;
+                self.check_target(host, id, name, project)?;
+                if self.tasks(Some(project), None)?.is_empty()
+                    && let Some(generation) = host.ready_generation(project)
+                {
+                    if let Some(c) = self.cores.borrow_mut().remove(project) {
+                        c.close();
+                    }
+                    let receipt = host
+                        .stop_project(super::super::Stop {
+                            request_id: uid(),
+                            expected_generation: host.identity.generation.clone(),
+                            strategy: crate::StopStrategy::IfIdle,
+                            suppress_scheduling: false,
+                            project_id: Some(project.into()),
+                            service_generation: Some(generation),
+                        })
+                        .await?;
+                    ensure!(
+                        receipt["state"] == "completed" || receipt["state"] == "blocked",
+                        err("CLEANUP_PENDING")
+                    );
+                }
+            }
             self.deliveries
                 .borrow_mut()
                 .remove(&(id.into(), name.into()));

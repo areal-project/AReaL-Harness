@@ -123,16 +123,20 @@ try {
   const openedSwarm = await swarm("open", { logicalProjectId, parentThreadId: parent.thread.id });
   const swarmId = openedSwarm.swarmId;
   assert.equal(openedSwarm.members[0].target.bound, true);
-  watch = spawn(bin, ["swarm", "subscribe", "--params", JSON.stringify({ swarmId })], options);
-  watch.stderr.pipe(process.stderr);
-  const lines = createInterface({ input: watch.stdout })[Symbol.asyncIterator]();
+  const subscribe = async () => {
+    watch = spawn(bin, ["swarm", "subscribe", "--params", JSON.stringify({ swarmId })], options);
+    watch.stderr.pipe(process.stderr);
+    lines = createInterface({ input: watch.stdout })[Symbol.asyncIterator]();
+    return next();
+  };
+  let lines;
   const next = async () => {
     const { value } = await lines.next();
     if (modelFailure) throw modelFailure;
     assert(value, "subscription ended");
     return JSON.parse(value);
   };
-  const baseline = await next();
+  let baseline = await subscribe();
   let seq = baseline.baselineEventSeq;
   async function until(predicate) {
     for (;;) {
@@ -168,6 +172,28 @@ try {
     mode: "bounded",
   });
   assert.match(JSON.stringify(history.thread.turns), /armed/);
+  core.socket.terminate();
+  const oldGeneration = baseline.hostGeneration;
+  const shutdown = await cli(
+    "host",
+    "settle",
+    "--intent",
+    "stop-host",
+    "--strategy",
+    "cancel",
+    "--json",
+  );
+  assert.equal(shutdown.stopped, true);
+  if (watch.exitCode === null) await once(watch, "exit");
+  await cli("host", "ensure", "--workspace", workspace, "--config", config, "--json");
+  baseline = await subscribe();
+  seq = baseline.baselineEventSeq;
+  assert.notEqual(baseline.hostGeneration, oldGeneration);
+  assert.equal(baseline.snapshot.openAsks[0].askId, ask.askId);
+  if (!baseline.snapshot.members.find((m) => m.memberId === "reviewer").target.bound) {
+    await until((e) => waiting(e) && e.target.bound);
+  }
+  assert.equal(calls, 2);
   await swarm("post", { swarmId, text: "Follow up", mentions: ["reviewer"] });
   await until((e) => e.memberId === "reviewer" && e.state === "working");
   await until(waiting);
@@ -218,10 +244,17 @@ try {
   await until((e) => e.memberId === "isolated" && e.state === "waiting");
   await swarm("close", { swarmId });
   await until((e) => e.status === "closed");
+  const projects = (await cli("host", "status", "--json")).projects;
+  assert.equal(
+    projects.find((p) => p.registration.projectId === worker.target.executionProjectId)?.state,
+    "stopped",
+  );
   const final = await swarm("read", { swarmId, includeRetired: true });
   assert(final.members.every((m) => m.state === "retired" && !m.target.bound));
   console.log(
     JSON.stringify({
+      recoveredWait: true,
+      worktreeStopped: true,
       parkedAfterCalls: 2,
       calls,
       events: seq - baseline.baselineEventSeq,
