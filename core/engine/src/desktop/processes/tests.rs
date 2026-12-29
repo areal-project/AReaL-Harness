@@ -912,14 +912,16 @@ async fn swarm_live_process_summary_is_thread_scoped_and_exit_invalidates() {
     let notice = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let event = events.recv().await.unwrap();
-            if event["method"] == "areal/process/liveChanged" {
+            if event["method"] == "areal/process/updated" && event["params"]["liveChanged"] == true
+            {
                 break event;
             }
         }
     })
     .await
     .unwrap();
-    assert_eq!(notice["params"], json!({"threadId":a.id}));
+    assert_eq!(notice["params"]["threadId"], a.id);
+    assert_eq!(notice["params"]["process"]["id"], id);
     assert!(
         engine
             .process_read(None, &a.id, id, None, 16, 0)

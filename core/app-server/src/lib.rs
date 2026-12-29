@@ -1320,6 +1320,7 @@ impl Connection {
                         data: None,
                     });
                 }
+                // 仅供 Host 专用连接绑定，不向桌面客户端发布 Swarm 能力。
                 if method != "areal/thread/tools/attach" {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1427,14 +1428,7 @@ impl Connection {
                     && self.principal.allows(auth::Permission::Tools)
                     && self.principal.thread_ids.is_none();
                 if !can_attach_browser {
-                    methods.retain(|method| {
-                        !matches!(
-                            *method,
-                            "areal/thread/tools/attach"
-                                | "areal/thread/swarm/attach"
-                                | "areal/thread/swarm/detach"
-                        )
-                    });
+                    methods.retain(|method| *method != "areal/thread/tools/attach");
                 }
                 if self.configuration.is_some() && configuration::authorized(&self.principal) {
                     methods.extend_from_slice(configuration::METHODS);

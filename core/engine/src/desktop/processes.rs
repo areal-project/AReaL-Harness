@@ -273,7 +273,16 @@ impl Engine {
         self.tasks.spawn(async move {
             tokio::select! {
                 _ = shutdown.cancelled() => {},
-                _ = client.wait(&id) => cell.emit("areal/process/liveChanged", json!({"threadId":cell.id})),
+                result = client.wait(&id) => {
+                    if result.is_ok_and(|p| p.state == rt::ProcessState::Exited) {
+                        let state = cell.state.lock().await;
+                        if let Some(process) = state.thread.desktop.iter().flat_map(|d| &d.processes)
+                            .find(|p| p.process_id.as_ref() == Some(&id) && !p.cleanup_confirmed)
+                        {
+                            cell.emit("areal/process/updated", json!({"threadId":cell.id,"process":process,"liveChanged":true}));
+                        }
+                    }
+                },
             }
         });
     }
