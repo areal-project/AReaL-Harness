@@ -1,10 +1,29 @@
+import type { PreviewCache } from "./previewCache";
 import { statusText, tr } from "../../shared/i18n";
-import { Image, Scroll, Text, View, colorScheme, signal } from "nsh";
+import { Image, Scroll, Text, View, WebView, colorScheme, effect, signal } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { Eye, File, Image as ImageIcon, Paperclip, RefreshCw, X } from "nsh-icon-lucide";
+import {
+  ExternalLink,
+  Eye,
+  File,
+  FolderOpen,
+  Image as ImageIcon,
+  Maximize2,
+  Paperclip,
+  RefreshCw,
+  X,
+} from "nsh-icon-lucide";
 import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, Button, Spinner } from "nsh-longbridge";
 import { iconClassFor, l2CardStyle } from "../../ui-kit/design";
-import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import {
+  buildPdfPreviewHtml,
+  normalizeWorkspacePath,
+  openWorkspaceFileExternal,
+  revealWorkspaceFileInFinder,
+  type ExternalFileOps,
+} from "../files/fileRouting";
 import {
   formatBytes,
   isTextPreviewMime,
@@ -13,7 +32,8 @@ import {
   type KeyedStore,
 } from "./chatFormat";
 import { fetchHostWorkspaceMedia, inferHostMediaOperation } from "./hostMedia";
-import type { LoadState } from "./decisions";
+import { offlineWebView } from "./MermaidProvider";
+import { StreamImageModal, type LightboxImage } from "./StreamImageModal";
 import type { AttachmentView } from "./projection";
 import type { Preview } from "./types";
 import type { ExistingThreadWorkflow } from "./workflows";
@@ -22,31 +42,41 @@ export type AttachmentPreviewListProps = {
   rowKey: string;
   items: readonly AttachmentView[];
   workflow: ExistingThreadWorkflow;
-  previewCache: KeyedStore<LoadState<Preview>>;
+  previewCache: PreviewCache;
   expandedPreviews: KeyedStore<boolean>;
   variant: "user" | "agentMedia";
   /** 可选项目与线程身份，用于在仅有工作区路径时经现有 `POST /host/media` 读取图片/PDF。 */
   projectId?: string;
   threadId?: string;
+  workspaceRoot?: string;
+  onOpenImage?: (image: LightboxImage) => void;
+  onOpenFile?: (path: string, line?: number) => void;
+  hostMediaLoader?: typeof fetchHostWorkspaceMedia;
+  externalFileOps?: ExternalFileOps;
 };
 
 /**
  * 用户附件与生成媒体预览组件：
- * - 接入 Stage A `view.attachments` 的 `preview` 目标，统一经 `workflow.loadDetail(a => a.preview(target), publish)`；
- * - 用户附件走 `attachment.read`，生成媒体走 `artifact.read`；
- * - 逐片解码 base64 chunks 后渲染原生 `<Image>`、限高文本预览或元数据，显式展示 loading / error（含 code 与 message）。
+ * - 图片附件自动懒加载并内联渲染缩略图（点击打开全屏可缩放灯箱），无需手动点击 Preview；
+ * - 非图片附件（文本、PDF、二进制）提供按需展开、沙箱 PDF 预览与 Files/外部打开动作；
+ * - 统一经 `workflow.loadDetail(a => a.preview(target), publish)` 或 `POST /host/media` 读取字节。
  */
 export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
   const imageDecodeErrors = signal<Record<string, string>>({});
+  const localLightbox = signal<LightboxImage | null>(null);
+  const actionErrors = signal<Record<string, string>>({});
 
   const keyFor = (att: AttachmentView, idx: number) =>
-    `${props.rowKey}:${att.preview?.uri ?? att.attachmentId ?? att.name ?? idx}`;
+    JSON.stringify([props.rowKey, idx, att.preview ?? att.attachmentId ?? att.path]);
+
+  const isImageAttachment = (att: AttachmentView): boolean =>
+    att.type === "image" || (att.mimeType?.toLowerCase().startsWith("image/") ?? false);
 
   const workspacePathOf = (att: AttachmentView): string | undefined => {
-    const raw = (att as AttachmentView & { path?: string }).path;
-    if (typeof raw === "string" && raw.trim()) return raw.trim();
-    if (att.name && (att.name.includes("/") || att.name.includes("."))) return att.name;
-    return undefined;
+    const candidate = att.path;
+    if (!candidate || !candidate.trim()) return undefined;
+    const normalized = normalizeWorkspacePath(candidate, props.workspaceRoot);
+    return normalized.ok ? normalized.path : undefined;
   };
 
   const canHostMediaPreview = (att: AttachmentView): boolean => {
@@ -56,43 +86,47 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
     return inferHostMediaOperation(candidate, att.mimeType) !== null;
   };
 
+  const canPreview = (att: AttachmentView): boolean =>
+    Boolean(att.preview) || canHostMediaPreview(att);
+
+  const isExpanded = (key: string, att: AttachmentView): boolean => {
+    const stored = props.expandedPreviews.get(key);
+    if (stored !== undefined) return stored;
+    // 图片附件默认自动内联展开，其余附件保持折叠按需预览。
+    return isImageAttachment(att) && canPreview(att);
+  };
+
   const loadPreview = (key: string, att: AttachmentView) => {
     if (props.previewCache.peek(key)?.kind === "loading") return;
     const nextErrs = { ...imageDecodeErrors() };
     delete nextErrs[key];
     imageDecodeErrors.set(nextErrs);
-    if (att.preview) {
-      void props.workflow.loadDetail(
-        (actions) => actions.preview(att.preview!),
-        (state) => props.previewCache.set(key, state),
-      );
+    const cache = props.previewCache;
+    const target = att.preview;
+    if (target) {
+      const workflow = props.workflow;
+      cache.load(key, (_, publish) => workflow.loadDetail((actions) => actions.preview(target), publish));
       return;
     }
-    const candidate = workspacePathOf(att);
-    const op = candidate ? inferHostMediaOperation(candidate, att.mimeType) : null;
-    if (props.projectId && candidate && op) {
-      props.previewCache.set(key, { kind: "loading" });
-      void fetchHostWorkspaceMedia({
-        projectId: props.projectId,
-        threadId: props.threadId,
-        path: candidate,
-        operation: op,
-      })
-        .then((value) => props.previewCache.set(key, { kind: "ready", value }))
-        .catch((err) =>
-          props.previewCache.set(key, {
-            kind: "error",
-            code: (err as { code?: string })?.code ?? "MEDIA_READ_FAILED",
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        );
+    const path = workspacePathOf(att);
+    const operation = path && inferHostMediaOperation(path, att.mimeType);
+    const { projectId, threadId } = props;
+    if (projectId && path && operation) {
+      const loader = props.hostMediaLoader ?? fetchHostWorkspaceMedia;
+      cache.load(key, async (signal, publish) => {
+        const value = await loader({ projectId, threadId, path, operation, signal });
+        publish({ kind: "ready", value });
+      });
     }
   };
 
   const togglePreview = (key: string, att: AttachmentView) => {
-    const next = !(props.expandedPreviews.peek(key) ?? false);
+    const currentlyOpen =
+      props.expandedPreviews.peek(key) ?? (isImageAttachment(att) && canPreview(att));
+    const next = !currentlyOpen;
     props.expandedPreviews.set(key, next);
-    if (next && (att.preview || canHostMediaPreview(att))) {
+    if (!next) props.previewCache.remove(key);
+    if (next && canPreview(att)) {
       const current = props.previewCache.peek(key);
       if (!current || current.kind === "error") {
         loadPreview(key, att);
@@ -100,23 +134,48 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
     }
   };
 
+  const openLightbox = (image: LightboxImage) => {
+    if (props.onOpenImage) props.onOpenImage(image);
+    else localLightbox.set(image);
+  };
+
+  // 列表复用单元格时释放旧消费者。排队的微任务也须核验原代际。
+  effect(() => {
+    const cache = props.previewCache;
+    const epoch = cache.epoch;
+    const entries = props.items.map((att, idx) => ({ att, key: keyFor(att, idx) }));
+    const release = entries.map(({ key }) => cache.retain(key));
+    let live = true;
+    queueMicrotask(() => {
+      if (!live || epoch !== cache.epoch) return;
+      for (const { att, key } of entries) {
+        if (isExpanded(key, att) && canPreview(att) && !cache.peek(key)) loadPreview(key, att);
+      }
+    });
+    return () => {
+      live = false;
+      for (const leave of release) leave();
+    };
+  });
+
   return (
     <View testID={`attachments.${props.rowKey}`} style={{ gap: 6, width: "100%" }}>
       {props.items.map((att, idx) => {
         const key = keyFor(att, idx);
-        const isImage =
-          att.type === "image" || (att.mimeType?.toLowerCase().startsWith("image/") ?? false);
+        const isImage = isImageAttachment(att);
         const title = att.name || (isImage ? tr("Image attachment") : tr("File attachment"));
         const sizeLabel = formatBytes(att.sizeBytes);
+        const wsPath = workspacePathOf(att);
 
         return (
           <View>
             {() => {
               const scheme = colorScheme();
               const palette = surfacePalette(scheme);
-              const expanded = Boolean(props.expandedPreviews.get(key));
+              const expanded = isExpanded(key, att);
               const state = props.previewCache.get(key);
               const imgError = imageDecodeErrors()[key];
+              const actError = actionErrors()[key];
 
               return (
                 <View
@@ -141,18 +200,30 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
                         size={14}
                         class={iconClassFor(scheme, "muted")}
                       />
-                      <Text
-                        style={{
-                          flex: 1,
-                          fontSize: tokens.typography.meta,
-                          fontWeight: "500",
-                          color: palette.text,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {title}
-                      </Text>
+                      {wsPath && props.onOpenFile ? (
+                        <BaseButton
+                          testID={`attachment.openFile.${props.rowKey}.${idx}`}
+                          class="flex-1 flex-row items-center rounded px-1 py-0.5 hover:bg-muted focus-visible:border focus-visible:border-ring"
+                          onPress={() => props.onOpenFile?.(wsPath)}
+                        >
+                          <Text class="flex-1 text-xs font-medium text-foreground truncate">
+                            {title}
+                          </Text>
+                        </BaseButton>
+                      ) : (
+                        <Text
+                          style={{
+                            flex: 1,
+                            fontSize: tokens.typography.meta,
+                            fontWeight: "500",
+                            color: palette.text,
+                            numberOfLines: 1,
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {title}
+                        </Text>
+                      )}
                     </View>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       {att.mimeType ? <Badge variant="outline">{att.mimeType}</Badge> : null}
@@ -161,7 +232,7 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
                           {sizeLabel}
                         </Text>
                       ) : null}
-                      {att.preview || canHostMediaPreview(att) ? (
+                      {canPreview(att) ? (
                         <Button
                           variant="outline"
                           size="xs"
@@ -176,6 +247,16 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
                             class={iconClassFor(scheme, "default")}
                           />
                           {expanded ? tr("Hide") : tr("Preview")}
+                        </Button>
+                      ) : wsPath && props.onOpenFile ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          testID={`attachment.open.${props.rowKey}.${idx}`}
+                          onPress={() => props.onOpenFile?.(wsPath)}
+                        >
+                          <Icon icon={ExternalLink} size={12} class={iconClassFor(scheme, "default")} />
+                          {tr("Open")}
                         </Button>
                       ) : (
                         <Badge variant="secondary">{tr("No preview")}</Badge>
@@ -217,14 +298,29 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
                     ) : state?.kind === "ready" ? (
                       <AttachmentPreviewBody
                         keyId={key}
+                        rowKey={props.rowKey}
+                        idx={idx}
                         preview={state.value}
                         title={title}
+                        workspacePath={wsPath}
+                        workspaceRoot={props.workspaceRoot}
                         imageError={imgError}
+                        actionError={actError}
                         onImageError={(msg) =>
                           imageDecodeErrors.set({ ...imageDecodeErrors(), [key]: msg })
                         }
+                        onOpenLightbox={openLightbox}
+                        onOpenFile={props.onOpenFile}
+                        onActionError={(msg) =>
+                          actionErrors.set({ ...actionErrors(), [key]: msg })
+                        }
+                        externalFileOps={props.externalFileOps}
                       />
-                    ) : null
+                    ) : (
+                      <Button size="xs" variant="ghost" onPress={() => loadPreview(key, att)}>
+                        {tr("Preview")}
+                      </Button>
+                    )
                   ) : null}
                 </View>
               );
@@ -232,16 +328,35 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
           </View>
         );
       })}
+      {() => {
+        const current = localLightbox();
+        return current ? (
+          <StreamImageModal
+            image={current}
+            close={() => localLightbox.set(null)}
+            onOpenInFiles={props.onOpenFile}
+          />
+        ) : null;
+      }}
     </View>
   );
 }
 
 function AttachmentPreviewBody(props: {
   keyId: string;
+  rowKey: string;
+  idx: number;
   preview: Preview;
   title: string;
+  workspacePath?: string;
+  workspaceRoot?: string;
   imageError?: string;
+  actionError?: string;
   onImageError: (msg: string) => void;
+  onOpenLightbox: (image: LightboxImage) => void;
+  onOpenFile?: (path: string, line?: number) => void;
+  onActionError: (msg: string) => void;
+  externalFileOps?: ExternalFileOps;
 }) {
   const scheme = colorScheme();
   const palette = surfacePalette(scheme);
@@ -264,25 +379,43 @@ function AttachmentPreviewBody(props: {
         </Alert>
       );
     }
+    const meta = `${preview.mimeType} · ${formatBytes(preview.totalBytes)}`;
+    const openFull = () =>
+      props.onOpenLightbox({
+        src: dataUrl,
+        title: props.title,
+        meta,
+        workspacePath: props.workspacePath,
+      });
     return (
-      <View style={{ gap: 4 }}>
-        <Image
-          testID={`attachment.image.${props.keyId}`}
-          accessibilityLabel={props.title}
-          src={dataUrl}
-          onError={(e) => props.onImageError(e.message || tr("Image decode failed"))}
-          style={{
-            width: 280,
-            height: 180,
-            borderRadius: tokens.radius.sm,
-            borderWidth: 1,
-            borderColor: palette.border,
-            backgroundColor: palette.bg,
-          }}
-        />
-        <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-          {`${preview.mimeType} · ${formatBytes(preview.totalBytes)}`}
-        </Text>
+      <View class="gap-1.5">
+        <BaseButton
+          testID={`attachment.image.open.${props.rowKey}.${props.idx}`}
+          accessibilityLabel={tr("Open fullscreen image: {0}", props.title)}
+          class="self-start rounded-sm overflow-hidden border border-border bg-background hover:opacity-90 focus-visible:border-ring"
+          onPress={openFull}
+        >
+          <Image
+            testID={`attachment.image.${props.keyId}`}
+            accessibilityLabel={props.title}
+            src={dataUrl}
+            fadeDuration={0}
+            onError={(e) => props.onImageError(e.message || tr("Image decode failed"))}
+            class="w-72 h-44 object-contain"
+          />
+        </BaseButton>
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-xs text-muted-foreground">{meta}</Text>
+          <Button
+            size="xs"
+            variant="ghost"
+            testID={`attachment.image.expand.${props.rowKey}.${props.idx}`}
+            onPress={openFull}
+          >
+            <Icon icon={Maximize2} size={12} class={iconClassFor(scheme, "muted")} />
+            {tr("Expand")}
+          </Button>
+        </View>
       </View>
     );
   }
@@ -304,76 +437,127 @@ function AttachmentPreviewBody(props: {
       );
     }
     return (
-      <Scroll style={{ maxHeight: 180 }}>
-        <View
-          style={{
-            borderRadius: tokens.radius.sm,
-            borderWidth: 1,
-            borderColor: palette.border,
-            backgroundColor: palette.surfaceElevated,
-            padding: tokens.spacing.xs,
-          }}
-        >
-          <Text style={{ fontSize: tokens.typography.micro, lineHeight: 17, color: palette.text }}>
-            {content || tr("(Empty file)")}
-          </Text>
-        </View>
-      </Scroll>
+      <View class="gap-1.5">
+        <Scroll style={{ maxHeight: 180 }}>
+          <View
+            style={{
+              borderRadius: tokens.radius.sm,
+              borderWidth: 1,
+              borderColor: palette.border,
+              backgroundColor: palette.surfaceElevated,
+              padding: tokens.spacing.xs,
+            }}
+          >
+            <Text style={{ fontSize: tokens.typography.micro, lineHeight: 17, color: palette.text }}>
+              {content || tr("(Empty file)")}
+            </Text>
+          </View>
+        </Scroll>
+        {props.workspacePath && props.onOpenFile ? (
+          <View class="flex-row justify-end">
+            <Button
+              size="xs"
+              variant="ghost"
+              onPress={() => props.onOpenFile?.(props.workspacePath!)}
+            >
+              <Icon icon={ExternalLink} size={12} class={iconClassFor(scheme, "muted")} />
+              {tr("Open in Files")}
+            </Button>
+          </View>
+        ) : null}
+      </View>
     );
   }
 
   if (preview.mimeType.toLowerCase() === "application/pdf") {
-    const line = hairlineTokens(scheme);
-    const ladder = elevationLadder(scheme);
+    let pdfHtml = "";
+    try {
+      pdfHtml = buildPdfPreviewHtml(previewToDataUrl(preview), props.title);
+    } catch {
+      pdfHtml = "";
+    }
     return (
       <View
         testID={`attachment.pdf.${props.keyId}`}
-        style={{
-          borderRadius: tokens.radius.sm,
-          borderCurve: "continuous",
-          borderWidth: line.width,
-          borderColor: line.resting,
-          backgroundColor: ladder.L1,
-          padding: tokens.spacing.sm,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: tokens.spacing.xs,
-        }}
+        class="rounded-sm border border-border bg-card overflow-hidden gap-1.5 p-2"
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-          <Icon icon={File} size={15} class={iconClassFor(scheme, "default")} />
-          <Text
-            style={{
-              flex: 1,
-              fontSize: tokens.typography.meta,
-              fontWeight: "500",
-              color: palette.text,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {props.title}
-          </Text>
+        <View class="flex-row items-center justify-between gap-2">
+          <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
+            <Icon icon={File} size={15} class={iconClassFor(scheme, "default")} />
+            <Text class="flex-1 text-xs font-medium text-foreground truncate">
+              {props.title}
+            </Text>
+          </View>
+          <View class="flex-row items-center gap-1">
+            <Badge variant="outline">{tr("PDF · {0}", formatBytes(preview.totalBytes))}</Badge>
+            {props.workspacePath && props.onOpenFile ? (
+              <Button
+                size="xs"
+                variant="outline"
+                testID={`attachment.pdf.openInFiles.${props.rowKey}.${props.idx}`}
+                onPress={() => props.onOpenFile?.(props.workspacePath!)}
+              >
+                {tr("Open in Files")}
+              </Button>
+            ) : null}
+          </View>
         </View>
-        <Badge variant="outline">{tr("PDF · {0}", formatBytes(preview.totalBytes))}</Badge>
+        {pdfHtml ? (
+          <WebView
+            {...offlineWebView}
+            testID={`attachment.pdf.viewer.${props.keyId}`}
+            class="w-full h-64 rounded-sm border border-border"
+            html={pdfHtml}
+          />
+        ) : null}
       </View>
     );
   }
 
   return (
-    <View
-      style={{
-        borderRadius: tokens.radius.sm,
-        borderWidth: 1,
-        borderColor: palette.border,
-        backgroundColor: palette.surfaceElevated,
-        padding: tokens.spacing.xs,
-      }}
-    >
-      <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-        {tr("Binary preview ({0} · {1})", preview.mimeType, formatBytes(preview.totalBytes))}
-      </Text>
+    <View class="rounded-sm border border-border bg-surface-elevated p-2 gap-1.5">
+      <View class="flex-row items-center justify-between gap-2">
+        <Text class="text-xs text-muted-foreground flex-1 truncate">
+          {tr("Binary preview ({0} · {1})", preview.mimeType, formatBytes(preview.totalBytes))}
+        </Text>
+        {props.workspacePath ? (
+          <View class="flex-row items-center gap-1">
+            <Button
+              size="xs"
+              variant="ghost"
+              onPress={async () => {
+                const res = await revealWorkspaceFileInFinder(
+                  props.workspacePath!,
+                  props.workspaceRoot,
+                  props.externalFileOps,
+                );
+                if (!res.ok && !res.cancelled) props.onActionError(res.reason);
+              }}
+            >
+              <Icon icon={FolderOpen} size={12} class={iconClassFor(scheme, "muted")} />
+              {tr("Reveal")}
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              onPress={async () => {
+                const res = await openWorkspaceFileExternal(
+                  props.workspacePath!,
+                  props.workspaceRoot,
+                  props.externalFileOps,
+                );
+                if (!res.ok && !res.cancelled) props.onActionError(res.reason);
+              }}
+            >
+              <Icon icon={ExternalLink} size={12} class={iconClassFor(scheme, "default")} />
+              {tr("Open")}
+            </Button>
+          </View>
+        ) : null}
+      </View>
+      {props.actionError ? (
+        <Text class="text-xs text-muted-foreground">{statusText(props.actionError)}</Text>
+      ) : null}
     </View>
   );
 }

@@ -34,6 +34,11 @@ export class KeyedStore<T> {
     if (entry) entry.set(undefined);
   }
 
+  forget(key: string): void {
+    this.delete(key);
+    this.cells.delete(key);
+  }
+
   clear(): void {
     for (const entry of this.cells.values()) entry.set(undefined);
     this.cells.clear();

@@ -161,6 +161,16 @@ export type ChatFeatureProps = {
   onAskInSideChat?: (
     quote: NonNullable<ReturnType<ReturnType<typeof createAdvancedChat>["takeQuote"]>>,
   ) => void;
+  /** 当前工作区根目录绝对路径，用于校验对话流内的文件链接与外部打开。 */
+  workspaceRoot?: string;
+  /** 从对话流点击工作区文件（Markdown 链接、工具路径、文件汇总等）时在右侧 FilesPane 定位打开。 */
+  onOpenFile?: (path: string, line?: number) => void;
+  /** 从对话流点击轮次变更汇总的审查入口时在右侧 ReviewPane 按轮次/文件定位打开。 */
+  onOpenReview?: (turnId?: string, path?: string) => void;
+  /** 可选自定义 `/host/media` 加载器（主要用于无头测试注入，生产默认走 `fetchHostWorkspaceMedia`）。 */
+  hostMediaLoader?: typeof import("./hostMedia").fetchHostWorkspaceMedia;
+  /** 可选外部打开/访达定位注入（生产默认走 `nsh/desktop` 的 `openPath` / `revealPath`）。 */
+  externalFileOps?: import("../files/fileRouting").ExternalFileOps;
   initialComposerOverlay?: "none" | "model" | "effort" | "permission" | "context" | "mode";
   busyEnter?: "queue" | "steer";
   projectId: string;
