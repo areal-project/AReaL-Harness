@@ -1557,14 +1557,19 @@ mod tests {
 
     #[test]
     fn future_session_header_is_rejected_before_cleanup() {
+        use std::os::unix::fs::OpenOptionsExt;
         for (record, reason) in [
             (
+                serde_json::json!({"version":STATE_VERSION,"thread":{}}),
+                None,
+            ),
+            (
                 serde_json::json!({"version": STATE_VERSION + 1, "thread": false}),
-                "unsupported or inconsistent session",
+                Some("unsupported or inconsistent session"),
             ),
             (
                 serde_json::json!({"version": STATE_VERSION, "thread": {"conversation": {"kind": "restricted"}}}),
-                "unsupported conversation kind",
+                Some("unsupported conversation kind"),
             ),
         ] {
             let directory = tempfile::tempdir().unwrap();
@@ -1575,7 +1580,28 @@ mod tests {
             let sentinel = root.join(".tmp-future-session");
             std::fs::write(&sentinel, b"keep").unwrap();
 
+            // 首次创建锁是准入的前提，预置它后才可逐项比较目录。
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(root.join("owner.lock"))
+                .unwrap();
+            let listing = || {
+                std::fs::read_dir(root)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            let before = listing();
             let result = Store::open(root);
+            let Some(reason) = reason else {
+                result.unwrap();
+                assert!(!sentinel.exists());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                continue;
+            };
+            assert_eq!(listing(), before);
             assert!(!root.join("blobs").exists());
             assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
             assert_eq!(std::fs::read(&path).unwrap(), bytes);

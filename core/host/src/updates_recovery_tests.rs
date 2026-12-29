@@ -411,6 +411,10 @@ async fn apply_server_peer() -> Result<()> {
 }
 
 fn installed_target(root: &Path) -> Result<PathBuf> {
+    installed_target_with_reader(root, 41)
+}
+
+fn installed_target_with_reader(root: &Path, reader: u32) -> Result<PathBuf> {
     use std::{
         fs,
         os::unix::fs::{PermissionsExt, symlink},
@@ -433,13 +437,13 @@ fn installed_target(root: &Path) -> Result<PathBuf> {
         r#"#!/bin/sh
 if [ "$1" = "--version" ]; then echo 'areal 9.0.0'; exit 0; fi
 if [ "$1" = "build-info" ]; then
-  echo '{"stateVersion":41,"apiVersion":"areal.core.v1","sourceRevision":"abc","inputHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","workingTree":"false"}'
+  echo '{"stateVersion":READER_VERSION,"apiVersion":"areal.core.v1","sourceRevision":"abc","inputHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","workingTree":"false"}'
   exit 0
 fi
 [ "$1 $2" = "host run" ] || exit 2
 umask 077
 echo $$ > "$AREAL_HARNESS_HOME/after-exec"
-"#,
+"#.replace("READER_VERSION", &reader.to_string()),
     )?;
     fs::set_permissions(&entry, fs::Permissions::from_mode(0o700))?;
     let path = bundle.join("manifest.json");
@@ -623,39 +627,46 @@ async fn busy_vault_apply(strategy: StopStrategy, during_activity: bool) -> Resu
 #[tokio::test]
 async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> {
     use std::fs;
-    for case in [
-        "busy",
-        "lockless",
-        "oversize",
-        "inactive",
-        "registered",
-        "disk-registration",
-        "during-activity",
-        "missing",
-        "unverified",
-        "equal",
-        "above",
+    let local = areal_engine::state_version();
+    // 目标可以比本机旧或新。v1 也必须比对二进制自报版本，不能只信清单。
+    for (case, real, declared, version, accepted) in [
+        ("busy", 41, 41, 40, false),
+        ("lockless", 41, 41, 40, false),
+        ("oversize", 41, 41, 40, false),
+        ("inactive", 41, 41, 42, false),
+        ("registered", 41, 41, 42, false),
+        ("disk-registration", 41, 41, 42, false),
+        ("during-activity", 41, 41, 40, false),
+        ("missing", 41, 41, 40, false),
+        ("unverified", 41, 99, 42, false),
+        ("equal", 41, 41, 41, true),
+        ("above", 41, 41, 40, true),
+        ("older-at-cap", local - 1, local - 1, local - 1, true),
+        ("older-over-cap", local - 1, local - 1, local, false),
+        ("newer-at-cap", local + 1, local + 1, local + 1, true),
+        ("newer-over-cap", local + 1, local + 1, local + 2, false),
+        ("overstated", local, local + 1, local + 1, false),
+        ("understated", local + 1, local, local, false),
     ] {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().canonicalize()?;
         let mut host = schedules::tests::fixture(&root);
-        host.bin = installed_target(&root)?;
+        host.bin = installed_target_with_reader(&root, real)?;
         host.identity.executable_version = env!("CARGO_PKG_VERSION").into();
         storage::open_private(&host.home.join("host.lock"), true)?;
         super::super::lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
         let entry = root.join("bin/areal").canonicalize()?;
         let manifest = entry.ancestors().nth(2).unwrap().join("manifest.json");
         let mut m: Value = storage::read(&manifest)?;
+        m["stateVersion"] = json!(declared);
         if case == "missing" {
             m.as_object_mut().unwrap().remove("stateVersion");
-        } else if case != "equal" {
-            let version = if case == "unverified" { 99 } else { 41 };
+        } else if !matches!(case, "equal" | "overstated" | "understated") {
             m["manifestVersion"] = json!(2);
-            m["stateVersion"] = json!(version);
             m["apiVersion"] = json!("areal.core.v1");
             m["workingTree"] = json!(false);
             m["sourceRevision"] = json!("abc");
-            m["coreBuild"] = json!({"stateVersion":version,"apiVersion":"areal.core.v1",
+            m["coreBuild"] = json!({"stateVersion":declared,"apiVersion":"areal.core.v1",
                 "inputHash":"a".repeat(64),"sourceRevision":"abc","workingTree":"false"});
         }
         storage::write(&manifest, &m)?;
@@ -683,7 +694,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
         fs::write(inactive.join(".tmp-sentinel"), b"untouched")?;
         fs::write(
             inactive.join("healthy.json"),
-            br#"{"version":17,"thread":{"version":99}}"#,
+            serde_json::to_vec(&json!({"version":local.min(real),"thread":{"version":99}}))?,
         )?;
         let data = if case == "disk-registration" {
             let mut registration = host.registrations().remove(0);
@@ -699,11 +710,6 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
         } else {
             inactive.clone()
         };
-        let version = match case {
-            "equal" => 41,
-            "inactive" | "registered" | "disk-registration" | "unverified" => 42,
-            _ => 40,
-        };
         let record = data.join("thread.json");
         fs::write(&record, format!(r#"{{"thread":null,"version":{version}}}"#))?;
         let paths = [
@@ -712,9 +718,23 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             inactive.join("bad.json"),
             inactive.join("healthy.json"),
             manifest,
+            entry,
             host.home.join("host/update.json"),
         ];
-        let snapshot = || paths.each_ref().map(|p| fs::read(p).unwrap());
+        let snapshot = || {
+            let listing = |dir: &Path| {
+                fs::read_dir(dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            (
+                paths.each_ref().map(|p| fs::read(p).unwrap()),
+                listing(&inactive),
+                listing(&data),
+                listing(&host.home.join("host/operations")),
+            )
+        };
         let before = snapshot();
         if case == "during-activity" {
             let gate = host.gate("project")?.write_owned().await;
@@ -732,13 +752,13 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             assert!(update.await.unwrap_err().to_string().contains("42"));
             assert_eq!(host.receipt(&id)?.unwrap().receipt["state"], "blocked");
             assert!(host.stop.borrow().is_none());
-            assert_eq!(snapshot()[1..], before[1..]);
+            assert_eq!(snapshot().0[1..], before.0[1..]);
             continue;
         }
         let apply = request(Action::Apply, Some(StopStrategy::Cancel));
         let id = apply.request_id.clone();
         let result = host.update(apply).await;
-        if matches!(case, "equal" | "above") {
+        if accepted {
             assert_eq!(result?["state"], "acceptedPending", "{case}");
         } else {
             let err = result.expect_err(case);
@@ -754,7 +774,7 @@ async fn apply_checks_verified_reader_before_admitting_any_stop() -> Result<()> 
             assert_eq!(owner.exists(), case != "lockless");
             assert!(host.receipt(&id)?.is_none() && host.stop.borrow().is_none());
             assert!(!host.home.join("host/stop.json").exists());
-            assert_eq!(snapshot(), before);
+            assert_eq!(snapshot(), before, "{case}");
             assert!(!inactive.join("blobs").exists());
         }
     }
