@@ -408,6 +408,7 @@ pub const NOTIFICATIONS: &[&str] = &[
     "areal/interaction/resolved",
     "areal/thread/tools/attached",
     "areal/process/updated",
+    "areal/process/liveChanged",
     "areal/server/draining",
     "areal/server/configurationChanged",
 ];

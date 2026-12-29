@@ -1569,6 +1569,7 @@ impl Engine {
         let thread = state.thread.clone();
         let active_turn_id = state.active.as_ref().map(|active| active.id.clone());
         drop(state);
+        let live_processes = self.live_process_count(&thread).await;
         let definitions = self
             .authorized_tools(&cell, &config, thread.desktop.is_some(), &thread)
             .await;
@@ -1598,6 +1599,7 @@ impl Engine {
         Ok(
             json!({"modelName":model_metadata.as_ref().map(|(name, _)| name),"resolvedParameters":model_metadata.map(|(_, parameters)| super::catalog::merge_model_parameters(config.parameters.clone(), parameters)),"threadId":thread_id,"sessionId":thread.session_id,"parentThreadId":thread.parent_thread_id,
             "activeTurnId":active_turn_id,"configuration":config,
+            "activeManagedProcessCount":live_processes,"hasLiveManagedProcesses":live_processes > 0,
             "instructionSnapshot":thread.turns.last().and_then(|t|t.instruction_snapshot.as_ref()),"instructionSources":["runtime/defaultOrClientSystem","profile","childTask","clientAppend","workspace/AGENTS.md"],"tools":tools,"headlessTools":headless_tools,"authorizedToolNames":authorized_names,"loadedSkills":thread.desktop.as_ref().map(|d| &d.loaded_skills),
             "contextCheckpoint":thread.context_checkpoint,"usage":thread.turns.last().and_then(|t| t.usage.as_ref()),
             "usageKnown":thread.turns.last().is_some_and(|t| t.usage.is_some()),

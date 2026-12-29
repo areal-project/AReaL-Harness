@@ -76,6 +76,7 @@ impl Fixture {
                 .unwrap()
                 .scope_id
                 .clone();
+            let mut live = None;
             let mut lines = BufReader::new(peer_read).lines();
             while let Some(line) = lines.next_line().await.unwrap() {
                 let request: Value = serde_json::from_str(&line).unwrap();
@@ -122,9 +123,17 @@ impl Fixture {
                                         .limits
                                         .wall_time_ms)
                         );
-                        json!({"processId":format!("{epoch}:process:{}",uuid::Uuid::new_v4()),"scopeId":params["scopeId"]})
+                        let id = format!("{epoch}:process:{}", uuid::Uuid::new_v4());
+                        if params["argv"][0] == "held-service" {
+                            live = Some(json!(id));
+                        }
+                        json!({"processId":id,"scopeId":params["scopeId"]})
                     }
-                    "process.get" => {
+                    "process.wait" if live.as_ref() == Some(&params["processId"]) => continue,
+                    "process.get" if live.as_ref() == Some(&params["processId"]) => {
+                        json!({"processId":params["processId"],"scopeId":"fixture","state":"running","sandboxDenied":false})
+                    }
+                    "process.get" | "process.wait" => {
                         json!({"processId":params["processId"],"scopeId":"fixture","state":"exited","exitCode":1,"signal":null,"sandboxDenied":false,"cleanupError":null})
                     }
                     "output.read" => {
@@ -866,5 +875,66 @@ async fn connection_process_access_is_fenced_even_before_start_reply() {
         );
     }
     engine.close_connection_processes(owner).await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn swarm_live_process_summary_is_thread_scoped_and_exit_invalidates() {
+    let fixture = Fixture::new(false).await;
+    let engine = &fixture.engine;
+    let a = fixture.thread().await;
+    let b = fixture.thread().await;
+    let mut events = engine.subscribe(&a.id).await.unwrap();
+    let owner = ProcessConnection::new(CancellationToken::new());
+    let mut short = request(&a, 60000);
+    short.lifetime = "connection".into();
+    let started = engine
+        .process_start_on_connection("owner".into(), short, owner.clone())
+        .await
+        .unwrap();
+    let mut held = request(&b, 60000);
+    held.argv = vec!["held-service".into()];
+    engine.process_start("owner".into(), held).await.unwrap();
+    let id = started["id"].as_str().unwrap();
+    assert_eq!(
+        engine.process_get(Some(&owner), &a.id, id).await.unwrap()["runtime"]["state"],
+        "exited"
+    );
+    assert_eq!(
+        engine.processes(&a.id).await.unwrap()["data"][0]["state"],
+        "running"
+    );
+    for (thread, count) in [(&a, 0), (&b, 1)] {
+        let view = engine.inspect(&thread.id).await.unwrap();
+        assert_eq!(view["activeManagedProcessCount"], count);
+        assert_eq!(view["hasLiveManagedProcesses"], count > 0);
+    }
+    let notice = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "areal/process/liveChanged" {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(notice["params"], json!({"threadId":a.id}));
+    assert!(
+        engine
+            .process_read(None, &a.id, id, None, 16, 0)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("FORBIDDEN")
+    );
+    assert!(
+        !fixture
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call["method"] == "output.read")
+    );
     fixture.close().await;
 }
