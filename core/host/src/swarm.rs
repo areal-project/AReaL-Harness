@@ -1692,3 +1692,7 @@ mod lifecycle {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "swarm/tests.rs"]
+mod tests;
