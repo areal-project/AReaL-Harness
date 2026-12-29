@@ -41,4 +41,4 @@
 
 - README、CONTRIBUTING、SECURITY 和 `docs/` 下的 Markdown 按现有中英文配对、首行互链，由 `python3 scripts/check-docs.py` 检查。
 - 契约或用法与文档同步，按适用范围更新 [架构](docs/design/architecture.md)、[API](docs/api/)、[指南](docs/guides/)、[开发文档](docs/development/) 或 [功能](docs/features.md)。架构图遵循[图表规范](docs/design/STYLE_GUIDE.md)。
-- 新注释用中文，解释代码无法表达的约束。类型优先推断，避免 `any`。
+- 新注释用中文，解释代码无法表达的约束。避免 `any`。
