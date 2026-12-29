@@ -3207,17 +3207,14 @@ impl Host {
             self.admission()?;
             // 仅对活跃的 `ifIdle` 自动休眠等待交接；调度资源刷新等其他停止不抢占。
             // 先在同步块内拷贝句柄并释放 slots 借用，避免 `if let` 临时 Ref 跨越 `.await`。
-            let idle_stop = if schedule_connection::refresh_path(self, id).exists() {
-                None
-            } else {
-                self.slots.borrow().get(id).and_then(|slot| {
-                    let stop = slot.live_idle_stop.as_ref()?;
-                    let same_generation = slot.service.as_ref().is_none_or(|service| {
-                        service.identity.generation == stop.service_generation
-                    });
-                    same_generation.then(|| stop.clone())
-                })
-            };
+            let idle_stop = self.slots.borrow().get(id).and_then(|slot| {
+                let stop = slot.live_idle_stop.as_ref()?;
+                let same_generation = slot
+                    .service
+                    .as_ref()
+                    .is_none_or(|service| service.identity.generation == stop.service_generation);
+                same_generation.then(|| stop.clone())
+            });
             if let Some(idle_stop) = idle_stop {
                 if !wait_watch_true(&idle_stop.done, deadline).await {
                     return Ok(ActivationOutcome::Pending {
@@ -3269,7 +3266,6 @@ impl Host {
                 }
                 let can_handoff = tokio::time::Instant::now() < deadline
                     && self.admission().is_ok()
-                    && !schedule_connection::refresh_path(self, id).exists()
                     && self.slots.borrow().get(id).is_some_and(|slot| {
                         slot.live_idle_stop.is_some()
                             || slot.state == "stopped"
