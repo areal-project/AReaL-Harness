@@ -52,7 +52,8 @@ export function TurnNavigationRail(props: TurnNavigationRailProps) {
             }}
           >
             <ScrollArea style={{ width: props.gutter ? BREAKPOINTS.turnGutter : 168, maxHeight: "100%" }}>
-              <View style={{ paddingTop: tokens.spacing.sm, paddingBottom: tokens.spacing.sm }}>
+              <View hoverStyle={{ backgroundColor: palette.surfaceElevated }}
+                style={{ borderRadius: tokens.radius.pill, paddingVertical: tokens.spacing.sm }}>
                 {entries.map((entry) => {
                   const active = entry.turnId === props.activeTurnId();
                   const description = tr("Turn {0}: {1}", entry.number, railLabel(entry));
@@ -71,7 +72,7 @@ export function TurnNavigationRail(props: TurnNavigationRailProps) {
                       <View
                         testID={`chat.rail.dot.${entry.turnId}`}
                         style={{
-                          width: active ? 6 : 9, height: active ? 6 : 2, borderRadius: 3,
+                          width: 5, height: 5, borderRadius: tokens.radius.pill,
                           backgroundColor: entry.status === "failed" || entry.status === "inProgress"
                             ? dotColorForStatus(scheme, entry.status, entry.inherited)
                             : active ? palette.text : palette.faint,

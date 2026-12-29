@@ -1187,14 +1187,18 @@ function AppearanceSegment(props: {
       value={props.value}
       accessibilityLabel={props.children}
       style={preview ? {
-        width: 72, height: 48, padding: 0, borderRadius: 10, overflow: "hidden",
+        width: 72, height: 66, padding: 0, borderRadius: 10, overflow: "hidden",
         borderWidth: active() ? 2 : 1, borderColor: active() ? settingsIndicators(colorScheme()).outline : hairlineTokens(colorScheme()).strong,
       } : segmentedItemStyle(active()).style}
       labelStyle={segmentedItemStyle(active()).labelStyle}
     >
-      {preview ? <View style={{ flexDirection: "row", width: "100%", height: "100%" }}>
-        {props.value !== "dark" ? <ThemeMiniHalf dark={false} /> : null}
-        {props.value !== "light" ? <ThemeMiniHalf dark={true} /> : null}
+      {preview ? <View style={{ width: "100%", alignItems: "center", gap: 3 }}>
+        <View style={{ flexDirection: "row", width: "100%", height: 42 }}>
+          {props.value !== "dark" ? <ThemeMiniHalf dark={false} /> : null}
+          {props.value !== "light" ? <ThemeMiniHalf dark={true} /> : null}
+        </View>
+        <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).text,
+          fontWeight: active() ? "600" : "400" }}>{props.children}</Text>
       </View> : props.children}
     </ToggleGroupItem>
   );

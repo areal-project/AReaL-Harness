@@ -538,8 +538,7 @@ test("composer panels clear the card and completion keyboard commands stay insid
   for (const name of ["mode", "model", "permission"]) {
     await app.press("id:composer." + name + "Menu");
     await app.waitFor("id:composer." + name + "Popover");
-    if (name === "model") expect(app.layout("id:composer.modelMenu")!.y - (app.layout("id:composer.modelPopover")!.y + app.layout("id:composer.modelPopover")!.height)).toBeLessThanOrEqual(24);
-    else assertAbove(name + "Popover");
+    assertAbove(name + "Popover");
     await app.keyboard.press("escape");
   }
   const input = "id:composer.input";
@@ -601,4 +600,19 @@ test("Persisted model picks rebind to a live session and preserve the draft with
   await app.press("id:composer.modelOption.openai.gpt-5.4-mini");
   await app.waitUntil(() => app.accessibility("id:composer.modelMenu")?.name.includes("Mini") === true);
   expect(app.value("id:composer.input")).toBe("keep this draft");
+});
+
+test("slash menu hover and keyboard share one selected command and separate skills", async () => {
+  const app = await open("./ComposerUIProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("id:composer.planApprove.exit");
+  await app.press("id:composer.planApprove.exit");
+  await app.type("id:composer.input", "/");
+  const selected = () => ["side", "btw"].map(id => app.accessibility("id:composer.candidate.command." + id)?.selected);
+  await app.waitFor("id:composer.candidate.command.btw");
+  await app.hover("id:composer.candidate.command.btw");
+  expect(selected()).toEqual([false, true]);
+  await app.keyboard.press("up");
+  expect(selected()).toEqual([true, false]);
+  expect(app.texts().join(" ")).toContain("Alias for /side");
+  await app.waitFor("id:composer.candidate.skillsHeading");
 });

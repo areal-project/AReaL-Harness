@@ -33,7 +33,7 @@ export function InlinePathField(props: InlinePathFieldProps) {
         readonly={props.readonly || !props.onChange}
         accessibilityLabel={props.placeholder ?? "Folder path"}
         onChange={(e) => props.onChange?.(e.value)}
-        style={{ flex: 1, minWidth: 0 }}
+        style={{ flex: 1, minWidth: 0, ...(props.readonly || !props.onChange ? { borderWidth: 0, backgroundColor: "transparent" } : {}) }}
       />
       {() =>
         props.onPickFolder ? (

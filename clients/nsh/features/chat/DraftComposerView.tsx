@@ -143,7 +143,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   // 整张输入卡是弹层的安全边界，底栏按钮的位置会随行数与换行变化。
   const cardWidth = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
-  const modelAnchor = signal<ViewRef | undefined>(undefined);
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
@@ -712,7 +711,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                       color: palette.text,
                     }}
                   >
-                    {tr("What should we build in {0} ?", props.projectName)}
+                    {tr("What should we build in {0}?", props.projectName)}
                   </Text>
                 </View>
               </View>
@@ -921,6 +920,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           trigger={activeTrigger}
           items={suggestions.items}
           activeIndex={suggestions.index}
+          onHighlight={index => suggestions.index.set(index)}
           loading={suggestions.loading}
           truncated={suggestions.truncated}
           noFiles={suggestions.noFiles}
@@ -934,7 +934,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         <ComposerModelPopoverPanel
           open={() => openOverlay() === "model"}
           catalogState={catalogState}
-          anchor={() => modelAnchor() ?? cardAnchor()}
+          anchor={cardAnchor}
           selection={() => {
             void tick();
             return {
@@ -1416,7 +1416,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   return ctrl.draft.tier ?? "default";
                 }}
                 open={() => openOverlay() === "model"}
-                anchorRef={node => { if (node) queueMicrotask(() => { if (!disposed && modelAnchor() !== node) modelAnchor.set(node); }); }}
                 onToggle={() => {
                   const next = openOverlay() === "model" ? "none" : "model";
                   openOverlay.set(next);

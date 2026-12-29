@@ -107,9 +107,11 @@ test("compact anchored model & effort popovers float without shifting transcript
   expect(popover.width).toBeGreaterThanOrEqual(300);
   expect(popover.width).toBeLessThanOrEqual(380);
   expect(popover.width).toBeLessThan(cardBefore.width);
-  expect(popover.y + popover.height).toBeLessThanOrEqual(modelBtn.y + 4);
-  expect(modelBtn.y - (popover.y + popover.height)).toBeLessThanOrEqual(24);
-  expect(Math.min(Math.abs(popover.x - modelBtn.x), Math.abs(popover.x + popover.width - (modelBtn.x + modelBtn.width)))).toBeLessThanOrEqual(24);
+  expect(popover.y + popover.height).toBeLessThanOrEqual(cardBefore.y);
+  expect(cardBefore.y - (popover.y + popover.height)).toBeLessThanOrEqual(24);
+  expect(Math.abs(popover.x + popover.width - (cardBefore.x + cardBefore.width))).toBeLessThanOrEqual(24);
+  expect(app.accessibility("id:composer.provider.openai")?.selected).toBe(true);
+  expect(app.accessibility("id:composer.provider.anthropic")?.selected).toBe(false);
   expect(listAfterModel.y).toBe(listBefore.y);
   expect(listAfterModel.height).toBe(listBefore.height);
   expect(cardAfterModel.y).toBe(cardBefore.y);
@@ -182,10 +184,13 @@ test("editable user message exposes discoverable action bar and multi-turn rail 
   // 单轮会话保持极简，不显示轮次导轨
   expect(app.count("id:chat.rail")).toBe(0);
 
-  // 多轮会话自动展现可交互的右侧轮次导轨
   await app.press("id:probe.mode.busy");
-  await app.waitFor("id:chat.rail");
-  await app.waitFor("id:chat.rail.item.turn-c-running");
+  await app.waitFor("id:chat.turn/turn-c-running/a-c-2");
+  expect(app.count("id:chat.rail")).toBe(0);
+  await app.press("id:probe.mode.empty");
+  await app.waitFor("id:chat.rail.item.turn-c-4");
+  const dot = app.layout("id:chat.rail.dot.turn-c-1")!;
+  expect(dot.width).toBe(dot.height);
   const railRect = app.layout("id:chat.rail")!;
   expect(railRect.width).toBeGreaterThan(100);
   expect(railRect.height).toBeGreaterThan(200);

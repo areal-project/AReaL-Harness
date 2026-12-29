@@ -51,6 +51,11 @@ export function TerminalPane(props: TerminalProps) {
   const tabs = signal([first]);
   const active = signal(first);
   const closingSlots = new Map<number, ClosingSlot>();
+  // 各标签独占请求和租约，只串行启动握手。切换标签不会取消前一个在途请求。
+  let starts = Promise.resolve();
+  function enqueue(work: () => Promise<void>) {
+    starts = starts.then(work).catch(() => console.warn("Terminal startup interrupted"));
+  }
   function add() {
     if (tabs().length >= maxTabs) return;
     const available = Array.from({ length: maxTabs }, (_, i) => i + 1)
@@ -125,7 +130,7 @@ export function TerminalPane(props: TerminalProps) {
       </View>
       <Each of={tabs()}>
         {(tab) => (
-          <TerminalSession owner={props} tab={tab()} closingSlots={closingSlots} selected={() => tab() === active()} />
+          <TerminalSession owner={props} tab={tab()} enqueue={enqueue} closingSlots={closingSlots} selected={() => tab() === active()} />
         )}
       </Each>
     </View>
@@ -136,6 +141,7 @@ function TerminalSession(options: {
   owner: TerminalProps;
   tab: TerminalTab;
   closingSlots: Map<number, ClosingSlot>;
+  enqueue(work: () => Promise<void>): void;
   selected(): boolean;
 }) {
   const props = options.owner;
@@ -173,17 +179,31 @@ function TerminalSession(options: {
       connect,
       lifetime.signal,
       terminated,
-    ).catch(() => false);
+    ).catch(() => {
+      reconcileAllowed.set(true);
+      return false;
+    });
     if (!lifetime.signal.aborted) {
       if (clear && reconcileAllowed()) {
         reconcileAllowed.set(false);
-        rejection.set("");
+        // 已确认清理只允许用户显式重试，不自动重放原来的启动。
+        rejection.set(tr("Cleanup confirmed"));
+        retryAllowed.set(true);
       }
       state.set(clear ? "Ready" : "Cleanup unknown");
     }
   };
-  const start = async () => {
+  const start = () => {
     if (state() !== "Ready" || !visible()) return;
+    state.set("Starting");
+    options.enqueue(startSession);
+  };
+  const startSession = async () => {
+    if (lifetime.signal.aborted) return;
+    if (!visible()) {
+      state.set("Ready");
+      return;
+    }
     autoStarted = true;
     const token = props.focusGuard.captureToken();
     rejection.set("");
@@ -191,7 +211,6 @@ function TerminalSession(options: {
     reconcileAllowed.set(false);
     lastExitCode.set(null);
     partialOutput.set(false);
-    state.set("Starting");
     tab.ref?.reset();
     const current = new Session(
       Storage,

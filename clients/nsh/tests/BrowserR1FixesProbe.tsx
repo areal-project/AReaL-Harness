@@ -119,18 +119,32 @@ export function mountBrowserR1FixesProbe() {
   let agentOpenListener: ((target: BrowserTarget, state: BrowserState) => void) | undefined;
   let shellSubSeq = 0;
   let rejectOpen = true;
+  const counter = signal(0);
+  let snapshot = 0;
+  let captureId = "";
+  let update: ReturnType<typeof setTimeout> | undefined;
   const vpAgentA: Viewport = new Viewport(
     targetA,
     async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
       pushLog(`shell:${method}`);
       const media = "areal://blob/" + "a".repeat(64);
-      const captureId = "01234567-89ab-cdef-0123-456789abcdef";
       const selectionId = "11234567-89ab-cdef-0123-456789abcdef";
       const receipt = { commandId, admissionState: "accepted", submissionUnknown: false, state: stateHumanA };
       if (method === "browser.capture") {
         if (params.userIntent !== true || (params.mode === "element" && params.selectionId !== selectionId))
           throw Error("Missing capture intent or selection");
         pushLog("capture-" + params.mode);
+        if (params.mode === "viewport") {
+          captureId = crypto.randomUUID();
+          snapshot = counter();
+          if (!update && await Storage.getItem("dynamic")) {
+            const tick = () => {
+              counter.update(n => n + 1);
+              update = setTimeout(tick, 200);
+            };
+            update = setTimeout(tick, 200);
+          }
+        } else clearTimeout(update);
         return { ...receipt, captureId, mediaRef: params.mode === "element" ?
           "areal://blob/" + "b".repeat(64) : media, mime: "image/png", width: 1, height: 1 } as T;
       }
@@ -138,6 +152,10 @@ export function mountBrowserR1FixesProbe() {
         const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
         return { ...targetA, uri: media, mimeType: "image/png", offset: 0, nextOffset: null,
           base64, totalBytes: atob(base64).length } as T;
+      }
+      if (method === "browser.select" && snapshot !== counter()) {
+        pushLog("stale DOM");
+        return { ...receipt, admissionState: "rejected", error: { code: "CAPTURE_BLOCKED" } } as T;
       }
       if (method === "browser.select" && params.op === "pick" && params.captureId === captureId)
         return { ...receipt, selectionId, rect: { x: 0, y: 0, width: 1, height: 1 } } as T;
@@ -690,6 +708,7 @@ export function mountBrowserR1FixesProbe() {
           FailA
         </Button>
       </View>
+      <Text testID="probe.dynamic">{() => counter() ? "DOM revision " + counter() : ""}</Text>
       <Text testID="probe.log">{() => log().join(",")}</Text>
       <Text testID="probe.statusBCount">{() => `statusB:${statusBCount()}`}</Text>
       <Text testID="probe.ctrl.order">{() => `ctrlOrder:${ctrlRpcOrder().join(">")}`}</Text>

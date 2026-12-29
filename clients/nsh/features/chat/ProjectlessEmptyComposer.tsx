@@ -416,6 +416,7 @@ export function ProjectlessEmptyComposer(props: {
                   >
                     <Icon icon={ShieldCheck} size={14} class={iconClassFor(colorScheme(), "muted")} />
                     {value().permission === "ask" ? tr("Ask") : tr("Review for me")}
+                    <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "default")} />
                   </Button>
                 }
               >

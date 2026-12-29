@@ -107,7 +107,7 @@ function findActiveModelOption(
  * 生产模型触发器与紧凑锚定弹层：
  * - 按 Provider 分组、实时搜索过滤、`available=false` 明确展示不可用原因；
  * - 无可用模型时提供一键跳转 Models 设置页；
- * - 弹层通过原生 `<Overlay>` 锚定在触发器正上方，绝不挤压上方对话流。
+ * - 弹层通过原生 `<Overlay>` 锚定在输入卡上方，绝不挤压上方对话流。
  */
 export function ComposerModelTrigger(props: {
   catalog: () => Catalog | null;
@@ -117,15 +117,10 @@ export function ComposerModelTrigger(props: {
   open: () => boolean;
   disabled?: () => boolean;
   pending?: () => boolean;
-  anchorRef?: (node: ViewRef | undefined) => void;
   onToggle: () => void;
 }) {
   return (
-    <View
-      ref={(node) => {
-        props.anchorRef?.(node);
-      }}
-    >
+    <View>
       {() => {
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
@@ -497,8 +492,10 @@ export function ComposerModelPopoverPanel(props: {
                         >
                           {groupIdx > 0 ? <Separator style={{ marginBottom: 4 }} /> : null}
                           <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-                            <View style={{ width: 120, minHeight: 32, justifyContent: "center", paddingLeft: 10 }}>
-                              <Text style={{ fontSize: 13, numberOfLines: 1, textOverflow: "ellipsis",
+                            <View testID={`composer.provider.${providerId}`} accessibilityState={{ selected: selected?.providerId === providerId }}
+                              style={{ width: 120, minHeight: 32, justifyContent: "center", paddingLeft: 10,
+                                borderRadius: tokens.radius.sm, backgroundColor: selected?.providerId === providerId ? navSelectedFill(scheme) : "transparent" }}>
+                              <Text style={{ fontSize: 13, fontWeight: selected?.providerId === providerId ? "600" : "400", numberOfLines: 1, textOverflow: "ellipsis",
                                 color: selected?.providerId === providerId ? palette.text : palette.muted }}>
                                 {providerDisplayName(providerId, options)}
                               </Text>

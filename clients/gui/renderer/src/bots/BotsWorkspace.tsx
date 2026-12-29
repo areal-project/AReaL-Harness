@@ -266,9 +266,11 @@ export function BotsWorkspace({
     (sum, bot) => (bot.id === selectedBot?.id ? sum : sum + bot.unreadCount),
     0,
   );
+  // 只有独立嵌入页由原生父窗口接管导航。登录后仍需保留 Bot 切换和收件箱。
+  const embedded = !!onOpenSourceWatch;
   const botNavigation = (
     <>
-      {chrome && <div className="bot-workspace-chrome">{chrome}</div>}
+      {!embedded && chrome && <div className="bot-workspace-chrome">{chrome}</div>}
       <div className="bot-header-identity">
         {model.activeView !== "chat" && (
           <Button
@@ -893,7 +895,9 @@ export function BotsWorkspace({
   return (
     <div className="bots-workspace-root" data-testid="bots-workspace" hidden={!active}>
       <main className="bots-main">
-        {!showChat && <header className="bot-header workspace-header">{botNavigation}</header>}
+        {!showChat && (!embedded || model.signedIn || model.activeView === "account") && (
+          <header className="bot-header workspace-header">{botNavigation}</header>
+        )}
         {renderMainStage()}
       </main>
 

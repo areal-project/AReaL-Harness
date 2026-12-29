@@ -129,7 +129,7 @@ test("zh-CN renders localized tool panes, approval and settings, with nested Esc
     expect(text.includes(required)).toBe(true);
     // 仅豁免预览代码、协议名、计量单位和产品名。
     const leaks = text.replace(/^ *(?:export function resolvePolicy\(mode: string\) \{|return mode .*;)/gm, "")
-      .replace(/areal-(?:light|dark|theme-v1)/g, "").replace(/\b(?:AReaL|MCP|Host|URL|Chromium|Agent|Labs|Git|API|macOS|Bots|Skills|V2|SnapShots|WCAG|pt|px)\b/g, "")
+      .replace(/areal-(?:light|dark|theme-v1)/g, "").replace(/\b(?:AReaL|MCP|Host|URL|Chromium|Agent|Labs|Git|API|macOS|Bots|Skills|V2|Snapshots|WCAG|pt|px)\b/g, "")
       .match(/[a-zA-Z]{2,}/g);
     expect(leaks ?? []).toEqual([]);
   };

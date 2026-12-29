@@ -184,6 +184,12 @@ function isDefinitePreDispatchOrRejectedError(error: unknown): boolean {
   return false;
 }
 
+export function deadPage(error: unknown) {
+  const code = (error as { code?: string } | null)?.code ?? (error instanceof Error ? error.message : error);
+  return code === "PROVIDER_LOST" || code === "SESSION_NOT_FOUND" || code === "STALE_GENERATION" ||
+    code === "BROWSER_UNAVAILABLE" || code === "Browser unavailable" || code === "NOT_FOUND";
+}
+
 function isRuntimeLossError(error: unknown): boolean {
   const msg = String(error);
   return (
@@ -289,6 +295,7 @@ type WriteExpectation = {
 
 export class Viewport {
   private resume?: { page: BrowserPage; fromStorage: boolean };
+  private failedFence?: BrowserState["fence"];
   private pageStorage?: PageStorage;
   private readonly pageKeys?: { owner: string; generation: string; target: string };
   private sub?: Subscription;
@@ -490,6 +497,7 @@ export class Viewport {
       pages: [],
       navigation: undefined,
     });
+    await this.forgetPage();
     if (old) await this.unsubscribe(old.subscriptionId);
   }
 
@@ -506,11 +514,9 @@ export class Viewport {
     const frozen = this.view.picture?.captureId && state.phase === "draining";
     if ((!frozen && state.phase !== "ready") || fenceChanged) this.clear();
     if (this.sub) this.sub.state = state;
-    if (state.cleanupConfirmed) {
-      void this.forgetPage();
-      this.sub = undefined;
-      this.lastCssViewport = undefined;
-      this.set({ state: undefined, pages: [], navigation: undefined });
+    if (state.cleanupConfirmed || state.phase === "failed" || state.phase === "closed") {
+      this.failedFence = !state.cleanupConfirmed && state.phase === "failed" ? state.fence : undefined;
+      void this.discardPage().catch(() => this.set({ error: "Could not clear browser page" }));
     } else {
       this.set({
         state,
@@ -541,6 +547,12 @@ export class Viewport {
       return;
     }
     if (e.event === "browser.invalidated") {
+      if (e.reason === "crash" || e.reason === "closed") {
+        this.failedFence = e.reason === "crash" ? s.state.fence : undefined;
+        void this.discardPage().catch(() => this.set({ error: "Could not clear browser page" }));
+        this.onRuntimeRefreshNeeded?.();
+        return;
+      }
       this.clearInputQueue();
       this.onRuntimeRefreshNeeded?.();
       this.restart();
@@ -560,7 +572,7 @@ export class Viewport {
 
   private restart() {
     void this.show().catch((err) => {
-      this.set({ error: "Preview unavailable" });
+      if (!deadPage(err)) this.set({ error: "Preview unavailable" });
       if (isRuntimeLossError(err) || this.runtimeAvailable) {
         this.onRuntimeRefreshNeeded?.();
       }
@@ -582,7 +594,21 @@ export class Viewport {
   }
 
   private async forgetPage() {
-    if (this.pageKeys) await this.pageStorage?.removeItem(this.pageKeys.target).catch(() => {});
+    if (this.pageKeys) await this.pageStorage?.removeItem(this.pageKeys.target);
+  }
+
+  private async discardPage() {
+    this.resume = undefined;
+    this.revision++;
+    this.clearInputQueue();
+    const old = this.sub;
+    this.sub = undefined;
+    this.lastCssViewport = undefined;
+    this.queued = undefined;
+    this.set({ state: undefined, pages: [], picture: undefined, navigation: undefined, error: undefined });
+    // 不把过期订阅的关闭当成页面写入，也不清除待核对的命令。
+    if (old) void this.unsubscribe(old.subscriptionId).catch(() => console.warn("Expired browser subscription"));
+    await this.forgetPage();
   }
 
   // 同一身份只保留当前 Host 代际的页面标识，不存 URL、帧或控制权。
@@ -593,15 +619,18 @@ export class Viewport {
     if (!this.pageKeys) return;
     const rev = this.revision;
     const { owner, generation, target } = this.pageKeys;
-    const keys = await storage.keys().catch(() => []);
+    const keys = await storage.keys();
     if (rev !== this.revision) return;
     for (const key of keys) {
-      if (key.startsWith(owner) && !key.startsWith(generation)) void storage.removeItem(key).catch(() => {});
+      if (key.startsWith(owner) && !key.startsWith(generation)) await storage.removeItem(key);
     }
     let hint: { identity: BrowserViewportIdentity; page: BrowserPage };
+    const saved = await storage.getItem(target);
+    if (this.revision !== rev) return;
     try {
-      hint = JSON.parse(await storage.getItem(target) ?? "null");
+      hint = JSON.parse(saved ?? "null");
     } catch {
+      await this.forgetPage();
       return;
     }
     if (!hint?.page || !equal(hint.identity, this.identity) || !equal(hint.page.target, this.target) ||
@@ -640,8 +669,9 @@ export class Viewport {
     } catch (error) {
       const code = (error as { code?: string } | null)?.code ??
         (error instanceof Error ? error.message : error);
+      if (!resuming && rev === this.revision && deadPage(error)) await this.discardPage();
       if (resuming && rev === this.revision &&
-          (code === "FORBIDDEN" || code === "STALE_GENERATION" || isDefinitePreDispatchOrRejectedError(error))) {
+          (code === "FORBIDDEN" || deadPage(error) || (code !== "CONTROL_BUSY" && isDefinitePreDispatchOrRejectedError(error)))) {
         const fromStorage = this.resume?.fromStorage;
         this.resume = undefined;
         if (fromStorage) {
@@ -675,9 +705,9 @@ export class Viewport {
     this.publish(s.state, undefined, s.pages);
     if (this.pageKeys && s.state.phase === "ready" && !s.state.cleanupConfirmed) {
       const { target, sessionId, pageId, providerGeneration } = page;
-      void this.pageStorage?.setItem(this.pageKeys.target, JSON.stringify({
+      await this.pageStorage?.setItem(this.pageKeys.target, JSON.stringify({
         identity: this.identity, page: { target, sessionId, pageId, providerGeneration },
-      })).catch(() => {});
+      }));
     }
   }
 
@@ -755,8 +785,12 @@ export class Viewport {
           },
         });
       })
-      .catch(() => {
+      .catch((error) => {
         if (this.sub !== sub || this.changing || this.view.picture?.captureId) return;
+        if (deadPage(error)) {
+          void this.discardPage().catch(() => this.set({ error: "Could not clear browser page" }));
+          return;
+        }
         this.clear();
         this.set({ error: "Preview unavailable" });
         this.onRuntimeRefreshNeeded?.();
@@ -895,6 +929,10 @@ export class Viewport {
         pendingCommand: undefined,
         error: ack.error?.code ?? "Browser command rejected",
       });
+      if (deadPage(ack.error?.code)) {
+        await this.discardPage();
+        return ack;
+      }
       // 面板首次绑定时若有未决命令，会跳过 show，此时 visible 仍为 false。
       if (this.resume && (this.visible || (this.revision === 0 && this.onChange))) {
         await this.show();
@@ -928,7 +966,8 @@ export class Viewport {
     try {
       ack = await this.request<Ack>(method, params, commandId);
     } catch (e) {
-      if (isDefinitePreDispatchOrRejectedError(e)) {
+      if (isDefinitePreDispatchOrRejectedError(e) ||
+          (deadPage(e) && (e as { submissionUnknown?: boolean }).submissionUnknown !== true)) {
         if (this.snapshot.pendingCommand?.commandId === commandId) {
           this.set({ pendingCommand: undefined });
         }
@@ -1167,7 +1206,9 @@ export class Viewport {
     } catch (error) {
       this.inputFailures++;
       this.clearNonReleaseInputs();
-      this.set({ error: String(error) });
+      if (deadPage(error) && !this.view.pendingCommand) {
+        await this.discardPage().catch(() => this.set({ error: "Could not clear browser page" }));
+      } else this.set({ error: String(error) });
     } finally {
       this.drainingInput = false;
       this.inFlightInputPromise = undefined;
@@ -1188,6 +1229,21 @@ export class Viewport {
     this.clearInputQueue();
     const rev = this.revision;
     try {
+      // 失败但未确认清理的页面仍占 Host 槽位。仅在用户再次打开时按原 fence 关页。
+      const failed = this.failedFence;
+      if (failed) {
+        try {
+          const closed = await this.write("browser.close", {
+            fence: failed, scope: "page", userIntent: true,
+          }, { expectedFence: failed });
+          if (!equal(closed.state.fence.page, failed.page) || !closed.state.cleanupConfirmed)
+            throw Error("Browser cleanup unconfirmed");
+        } catch (error) {
+          if (this.view.pendingCommand || !deadPage(error)) throw error;
+        }
+        if (rev !== this.revision || this.failedFence !== failed) throw Error("Browser changed");
+        this.failedFence = undefined;
+      }
       const initialViewport: BrowserViewport = {
         width: viewport.width,
         height: viewport.height,
@@ -1207,7 +1263,7 @@ export class Viewport {
     }
   }
 
-  async command(method: string, params: Fields = {}) {
+  async command(method: string, params: Fields = {}, pickAt?: { x: number; y: number }) {
     if (isUnsettledUnknown(this.view.pendingCommand)) {
       throw Error("Previous browser command outcome unknown; check receipt first");
     }
@@ -1220,7 +1276,7 @@ export class Viewport {
     }
     const rev = this.revision;
     let frozen = this.view.picture;
-    if (method === "browser.select" && params.op === "pick" && frozen?.selectionId) {
+    if ((pickAt || (method === "browser.select" && params.op === "pick")) && frozen?.selectionId) {
       // 重新点选后，旧选区即使仍在同一底图上也不能再加入草稿。
       frozen = { ...frozen, selectionId: undefined, rect: undefined };
       this.set({ picture: frozen });
@@ -1313,30 +1369,48 @@ export class Viewport {
             !/^areal:\/\/blob\/[0-9a-f]{64}$/.test(ack.mediaRef)) throw Error("Capture changed");
         this.clear();
       } else if (method === "browser.capture") {
-        await this.freeze(ack, rev);
+        if (pickAt) {
+          // Worker 校验整份 DOM 快照。把截图和命中放在同一次点击内，先命中再分块下载预览。
+          if (!ack.captureId || state.owner !== "human" || !equal(state.fence, effectiveFence) ||
+              !frozen?.captureId || frozen !== this.view.picture ||
+              !ack.width || !ack.height || !equal(frozen.viewport, this.resolveFreezeViewport(ack, ack.width, ack.height)))
+            throw Error("Capture changed");
+          const pick = await this.write("browser.select", {
+            fence: effectiveFence, op: "pick", captureId: ack.captureId, point: pickAt,
+          }, { expectedFence: effectiveFence });
+          if (rev !== this.revision || !equal(pick.state.fence, effectiveFence) ||
+              pick.state.owner !== "human" || pick.state.phase !== "ready" ||
+              pick.state.revision < (this.view.state?.revision ?? 0)) throw Error("Capture changed");
+          this.publish(pick.state);
+          await this.freeze(ack, rev);
+          this.selectElement(pick, this.view.picture, ack.captureId, effectiveFence);
+        } else await this.freeze(ack, rev);
       }
       if (method === "browser.select" && params.op === "pick") {
-        const { rect, selectionId } = ack;
-        if (!frozen?.captureId || frozen !== this.view.picture || frozen.captureId !== params.captureId ||
-            !equal(state.fence, effectiveFence) || state.owner !== "human" ||
-            !selectionId || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(selectionId) ||
-            !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) ||
-            rect.x < 0 || rect.y < 0 || rect.width < 1 || rect.height < 1 ||
-            rect.x + rect.width > (frozen.viewport ?? viewport).width ||
-            rect.y + rect.height > (frozen.viewport ?? viewport).height)
-          throw Error("Capture changed");
-        this.set({ picture: { ...frozen, rect, selectionId } });
+        this.selectElement(ack, frozen, params.captureId, effectiveFence);
       }
       return ack;
     } catch (error) {
-      if (rev === this.revision && (control || tab) && !this.view.pendingCommand) {
-        await this.hide().catch(() => this.set({ error: "Preview unavailable" }));
-      }
+      if (rev === this.revision && deadPage(error) && !this.view.pendingCommand) await this.discardPage();
       throw error;
     } finally {
       this.switchingTab = false;
       this.changing = false;
     }
+  }
+
+  private selectElement(ack: Ack & { state: BrowserState }, frozen: Picture | undefined, captureId: unknown,
+    effectiveFence: BrowserState["fence"]) {
+    const { rect, selectionId } = ack;
+    if (!frozen?.captureId || frozen !== this.view.picture || frozen.captureId !== captureId ||
+        !equal(ack.state.fence, effectiveFence) || ack.state.owner !== "human" ||
+        !selectionId || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(selectionId) ||
+        !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) ||
+        rect.x < 0 || rect.y < 0 || rect.width < 1 || rect.height < 1 ||
+        rect.x + rect.width > (frozen.viewport ?? viewport).width ||
+        rect.y + rect.height > (frozen.viewport ?? viewport).height)
+      throw Error("Capture changed");
+    this.set({ picture: { ...frozen, rect, selectionId } });
   }
 
   private resolveFreezeViewport(ack: Ack, width: number, height: number): BrowserViewport {

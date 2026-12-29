@@ -22,7 +22,7 @@ import {
   Tooltip,
 } from "nsh-longbridge";
 
-import { TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
+import { EDGE_FADE, TITLE_BAR_HEIGHT, iconClassFor, navSelectedFill } from "../../ui-kit/design";
 import {
   elevationLadder,
   hairlineTokens,
@@ -336,12 +336,10 @@ export function ReviewPane(
           paddingBottom: 6,
           borderBottomWidth: 1,
           borderColor: surfacePalette(colorScheme()).border,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
+          gap: 4,
         }}
       >
-        <Scroll horizontal style={{ flex: 1 }}>
+        <Scroll horizontal fadingEdgeLength={EDGE_FADE} style={{ height: 28 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             {(["unstaged", "staged", "uncommitted"] as const).map((value) => {
               const label =
@@ -411,7 +409,7 @@ export function ReviewPane(
           return (
             <View
               testID="review.stats"
-              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              style={{ flexDirection: "row", justifyContent: "flex-end", paddingRight: 6, alignItems: "center", gap: 6 }}
             >
               <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
                 {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
@@ -580,7 +578,7 @@ export function ReviewPane(
                   borderColor: palette.border,
                 }}
               >
-                <View style={{ padding: 6, gap: 2 }}>
+                <View role="listbox" accessibilityLabel={tr("Changes")} style={{ padding: 6, gap: 2 }}>
                   {review.files.map((f) => {
                     const isSelected = selected() === f.path;
                     const rowLabel =
@@ -589,12 +587,12 @@ export function ReviewPane(
                     return (
                       <BaseButton
                         testID={`review.file.${encodeURIComponent(f.path)}`}
-                        role="button"
+                        role="option"
                         accessibilityLabel={rowLabel}
                         accessibilityState={{ selected: isSelected }}
                         onPress={() => void show(f)}
                         style={{
-                          maxWidth: 252,
+                          width: "100%",
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 6,
@@ -626,7 +624,7 @@ export function ReviewPane(
               </Scroll>
             ) : null}
 
-            {selected() || review?.truncated || status() ? (
+            {review?.turnId || review?.truncated || status() ? (
               <View
                 style={{
                   paddingLeft: 12,

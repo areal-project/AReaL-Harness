@@ -19,7 +19,9 @@ export function SettingsSwitch(props: Omit<SwitchProps, "trackStyle" | "thumbSty
   const colors = () => settingsIndicators(colorScheme());
   return <Switch {...props} trackStyle={{
     backgroundColor: props.checked ? colors().track : surfacePalette(colorScheme()).borderStrong,
-    borderColor: props.checked ? "transparent" : hairlineTokens(colorScheme()).resting,
+    borderWidth: !props.checked && colorScheme() === "dark" ? 1 : 0,
+    borderColor: props.checked ? "transparent" : colorScheme() === "dark"
+      ? surfacePalette(colorScheme()).muted : hairlineTokens(colorScheme()).resting,
   }} thumbStyle={{ backgroundColor: colors().thumb }} />;
 }
 

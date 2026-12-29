@@ -1,4 +1,4 @@
-import { mount } from "nsh";
+import { host, mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppShell, createThreadPersistenceStore } from "../../app-shell/AppShell";
 import type { WorkbenchHost } from "../../app-shell/contracts";
@@ -250,6 +250,11 @@ export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
       ],
     },
   ];
+
+  if (host?.params?.rail) turns.splice(1, 0, {
+    id: "middle", status: "completed",
+    items: [{ id: "middle-question", type: "userMessage", text: "Keep the existing navigation shortcuts." }],
+  });
 
   const sideTurns = [
     {

@@ -1703,7 +1703,10 @@ export function PluginsMcpPage(props: {
             return (
               <View style={{ gap: tokens.spacing.sm }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.spacing.xs }}>
-                  <View style={{ flex: 1, minWidth: 180 }}>
+                  <Text style={{ flex: 1, minWidth: 100, fontSize: tokens.typography.body, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>
+                    {marketView() === "managed" ? props.ctx.copy().plugins.installed : marketView() === "public" ? tr("Public Market") : tr("Personal Market")}
+                  </Text>
+                  <View style={{ width: 220 }}>
                     <SettingsSearchInput testID="settings.plugins.search" size="sm"
                       placeholder={tr("Search plugins…")} value={pluginQuery()} onChange={(e) => pluginQuery.set(e.value)} />
                   </View>
@@ -1719,15 +1722,12 @@ export function PluginsMcpPage(props: {
                       <ToggleGroupItem style={selectedFill(marketView() === "personal")} value="personal" testID="settings.plugins.view.personal">{tr("Personal Market")}</ToggleGroupItem>
                     </ToggleGroup>
                   )}
-                  <Button variant="outline" size="xs" testID="settings.plugins.uploadZip"
+                  <Button variant="default" size="xs" testID="settings.plugins.uploadZip"
                     disabled={!getCanWrite() || (void tick(), Boolean(pluginCtrl.pending)) || busy() || !resolveProject()}
                     onPress={() => void handleUploadZip()}>
                     {l("Add", "上传 ZIP")}
                   </Button>
                 </View>
-                <Text style={{ fontSize: tokens.typography.body, fontWeight: "600", color: surfacePalette(colorScheme()).text }}>
-                  {marketView() === "managed" ? props.ctx.copy().plugins.installed : marketView() === "public" ? tr("Public Market") : tr("Personal Market")}
-                </Text>
 
                   {() => {
                     const scheme = colorScheme();
@@ -1769,18 +1769,19 @@ export function PluginsMcpPage(props: {
                                     padding: tokens.spacing.sm,
                                   }}
                                 >
-                                  {tr("No plugins match this view.")}
+                                  {marketView() === "managed" && !pluginQuery().trim()
+                                    ? tr("No plugins installed yet.") : tr("No plugins match this view.")}
                                 </Text>
                               );
                             }
-                            return <View>{rows.map((row, idx) => {
+                            return <View style={{ gap: tokens.spacing.sm }}>{rows.map((row) => {
                               const item = row.item;
                               const title = extensionName(item.displayName?.trim() || item.name, item.id);
                               const showInspect = !item.installed || catalog.userOnly;
                               return (
                                 <View testID={`settings.plugins.item.${item.id}`}
                                   style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.md,
-                                    paddingVertical: tokens.spacing.md, borderTopWidth: idx > 0 ? hairlineTokens(scheme).width : 0, borderTopColor: hairlineTokens(scheme).resting }}>
+                                    padding: tokens.spacing.md, borderRadius: tokens.radius.md, backgroundColor: palette.surface }}>
                                   <Button variant="ghost" size="sm" testID={`settings.plugins.open.${item.id}`}
                                     accessibilityLabel={showInspect ? `${title}, ${tr("Inspect")}` : title}
                                     onPress={() => openPluginId.set(item.id)}

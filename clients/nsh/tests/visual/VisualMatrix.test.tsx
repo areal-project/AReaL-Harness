@@ -615,6 +615,8 @@ test("production prod-browser-normalized-light", async () => {
   );
   const toolbar = app.layout("id:browser.toolbar")!;
   expect(toolbar.height <= 44).toBe(true);
+  const controls = app.layout("id:browser.controls")!;
+  expect(controls.y + controls.height).toBeLessThanOrEqual(toolbar.y);
   const texts = app.texts();
   expect(texts.some((t) => t.includes("Built-in Browser"))).toBe(false);
   expect(texts.some((t) => t.includes("Untrusted citation"))).toBe(false);
@@ -718,6 +720,9 @@ test("production prod-changes-diff-dark", async () => {
   await app.press("id:changes.toggle");
   await app.waitFor("id:review.pane");
   await app.waitFor("id:review.stats");
+  const file = app.layout("id:review.file." + encodeURIComponent("clients/nsh/app-shell/AppShell.tsx"))!;
+  const pane = app.layout("id:review.pane")!;
+  expect(file.width).toBeGreaterThanOrEqual(pane.width - 16);
   await app.press("clients/nsh/app-shell/AppShell.tsx +14 −3");
   await app.waitFor("id:review.patch");
   assertNoDebugLeak(app.texts(), name);

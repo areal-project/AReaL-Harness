@@ -183,6 +183,11 @@ export function AttachmentPreviewList(props: AttachmentPreviewListProps) {
                     </View>
                   </View>
 
+                  {att.citation ? (
+                    <View style={{ alignItems: "flex-start" }}>
+                      <Badge variant="secondary">{"⌖ " + att.citation}</Badge>
+                    </View>
+                  ) : null}
                   {expanded ? (
                     state?.kind === "loading" ? (
                       <View

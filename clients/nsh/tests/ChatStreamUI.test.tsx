@@ -372,7 +372,7 @@ test("R1 fixes: cross-remount UNKNOWN lock + refresh error, merged deferred comm
 });
 
 test("reading to either edge keeps active rail, footer clearance and jump action consistent", async () => {
-  const app = await open("./visual/ProdChatApp.tsx", { platform: "macos", width: 1240, height: 610 });
+  const app = await open("./visual/ProdChatApp.tsx", { platform: "macos", width: 1240, height: 610, host: { params: { rail: true } } });
   const selected = (n: number) => app.accessibility("id:chat.rail.item.turn-" + n)?.selected === true;
   await app.waitFor("id:chat.rail.item.turn-2");
   await app.scroll("id:chat.list", -1200);

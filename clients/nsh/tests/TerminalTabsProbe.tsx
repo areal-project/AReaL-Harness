@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from "nsh";
+import { Storage, mount, signal, Text, View } from "nsh";
 import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { TerminalPane } from "../features/terminal/TerminalPane";
@@ -8,6 +8,7 @@ mount(() => {
   const shown = signal(true);
   const events = signal<string[]>([]);
   const cleanupState = signal("running");
+  let firstReady!: () => void;
   let releaseTerminate!: () => void;
   let releaseSettle!: () => void;
   let firstRequest = "";
@@ -25,7 +26,11 @@ mount(() => {
             record("forbidden");
             throw Error("FORBIDDEN");
           }
-          if (++checks === 1) {
+          if (await Storage.getItem("unknown") && !await Storage.getItem("closed")) {
+            record("unconfirmed");
+            return '{"confirmed":false}';
+          }
+          if (++checks === 1 && !await Storage.getItem("unknown")) {
             record("reaping");
             return '{"confirmed":false}';
           }
@@ -36,6 +41,11 @@ mount(() => {
           id = ++next;
           if (id === 1) firstRequest = JSON.parse(raw).requestId;
           record("start" + id);
+          if (id === 1 && await Storage.getItem("unknown")) return '{"startRejected":"SUBMISSION_UNKNOWN"}';
+          if (id === 1 && await Storage.getItem("hold")) {
+            await new Promise<void>(resolve => { firstReady = resolve; });
+            record("ready1");
+          }
           return JSON.stringify({ leaseId: String(id), streamGeneration: "g" });
         }
         if (operation === "processRead") await new Promise<void>(done => { end = done; });
@@ -48,6 +58,10 @@ mount(() => {
       async close() {
         end?.();
         if (id === 1) {
+          if (await Storage.getItem("unknown")) {
+            cleanupState.set("settled");
+            return;
+          }
           cleanupState.set("settling");
           await new Promise<void>(resolve => { releaseSettle = resolve; });
           cleanupState.set("settled");
@@ -60,6 +74,8 @@ mount(() => {
       <View style={{ flex: 1 }}>
         <Text>{() => events().join(",")}</Text>
         <Text>{() => cleanupState()}</Text>
+        <Button onPress={() => firstReady()}>Ready</Button>
+        <Button onPress={() => void Storage.setItem("closed", "1")}>Confirm cleanup</Button>
         <Button onPress={() => releaseTerminate()}>Terminate</Button>
         <Button onPress={() => releaseSettle()}>Settle</Button>
         <Button onPress={() => shown.set(false)}>Unmount</Button>
