@@ -7,8 +7,8 @@ import { createServer } from "node:http";
 import { resolve, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { connect } from "./core-ws-client.mjs";
-import { respondToSessionName } from "./model-fixture.mjs";
+import { connect } from "../core-ws-client.mjs";
+import { respondToSessionName } from "../model-fixture.mjs";
 const bin = resolve(process.argv[2] ?? "target/debug/areal");
 const root = await realpath(await mkdtemp("/tmp/swm-"));
 const home = join(root, "host"),
@@ -196,6 +196,22 @@ try {
   await until(waiting);
   const retired = await swarm("control", { swarmId, memberId: "reviewer", action: "retire" });
   assert.equal(retired.state, "retired");
+  const worker = await swarm("spawn", {
+    swarmId,
+    name: "isolated",
+    role: "review",
+    brief: "Isolated review",
+    readOnly: true,
+    workspaceMode: "worktree",
+    contextMode: "fresh",
+  });
+  assert(
+    worker.target.bound &&
+      worker.target.worktreeRef &&
+      worker.target.executionProjectId !== logicalProjectId,
+  );
+  await until((e) => e.memberId === "isolated" && e.state === "working");
+  await until((e) => e.memberId === "isolated" && e.state === "waiting");
   await swarm("close", { swarmId });
   await until((e) => e.status === "closed");
   const final = await swarm("read", { swarmId, includeRetired: true });

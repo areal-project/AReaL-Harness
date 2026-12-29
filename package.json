@@ -14,7 +14,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "test:swarm": "node scripts/swarm-smoke.mjs",
+    "test:swarm": "node scripts/suites/swarm.suite.mjs",
     "format": "prettier --write \"{core,runtime}/sdk-typescript/**/*.{ts,mjs,json}\" \"scripts/*.mjs\" package.json .prettierrc.json",
     "format:check": "prettier --check \"{core,runtime}/sdk-typescript/**/*.{ts,mjs,json}\" \"scripts/*.mjs\" package.json .prettierrc.json"
   },
