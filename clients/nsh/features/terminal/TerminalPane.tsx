@@ -47,6 +47,15 @@ type ClosingSlot = { requestId?: string; done?: Promise<void> };
 
 const maxTabs = 4;
 export function TerminalPane(props: TerminalProps) {
+  // 组件属性可原地更新，标签、启动队列和清理中的槽位必须随归属一起换代。
+  return (
+    <Each of={[JSON.stringify([props.hostId, props.principal, props.projectId, props.threadId])]} key={id => id}>
+      {() => <ScopedTerminalPane {...props} />}
+    </Each>
+  );
+}
+
+function ScopedTerminalPane(props: TerminalProps) {
   const first = createTab(1, props.initialPreview);
   const tabs = signal([first]);
   const active = signal(first);
@@ -169,30 +178,37 @@ function TerminalSession(options: {
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
   const visible = () => !lifetime.signal.aborted && (props.visible?.() ?? true);
   let autoStarted = false;
+  let checks = 0;
+  const checkResult = signal("");
   const check = async (terminated?: string) => {
     if (lifetime.signal.aborted) return;
-    const checkingExit = autoStarted && state() === "Cleanup unknown";
+    const manual = state() === "Cleanup unknown";
+    if (manual) checks++;
     state.set("Checking");
-    const clear = await reconcile(
-      Storage,
-      key,
-      target,
-      connect,
-      lifetime.signal,
-      terminated,
-    ).catch(() => {
-      reconcileAllowed.set(true);
-      return false;
-    });
-    if (!lifetime.signal.aborted) {
-      if (clear && (reconcileAllowed() || checkingExit)) {
-        reconcileAllowed.set(false);
-        // 已确认清理只允许用户显式重试，不自动重放原来的启动。
-        rejection.set(tr("Cleanup confirmed"));
-        retryAllowed.set(true);
-      }
-      state.set(clear ? "Ready" : "Cleanup unknown");
+    checkResult.set("");
+    let clear = false;
+    let reason = tr("Cleanup unconfirmed. Check the service receipt.");
+    try {
+      clear = await reconcile(Storage, key, target, connect, lifetime.signal, terminated, () => {
+        reason = uiLocale() === "zh-CN" ? "服务报告终端仍在运行。" : "Host reports the terminal is still running.";
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const detail = error instanceof Error && "reason" in error ? error.reason : undefined;
+      reason = statusText(message);
+      if (typeof detail === "string" && detail !== message) reason += " · " + statusText(detail);
     }
+    if (lifetime.signal.aborted) return;
+    if (!clear) {
+      const label = uiLocale() === "zh-CN" ? "第 " + checks + " 次检查" : "Check " + checks;
+      checkResult.set(manual ? label + " · " + reason : reason);
+    } else if (manual || reconcileAllowed()) {
+      reconcileAllowed.set(false);
+      // 已确认清理只允许用户显式重试，不自动重放原来的启动。
+      rejection.set(tr("Cleanup confirmed"));
+      retryAllowed.set(true);
+    }
+    state.set(clear ? "Ready" : "Cleanup unknown");
   };
   const start = () => {
     if (state() !== "Ready" || !visible()) return;
@@ -333,7 +349,7 @@ function TerminalSession(options: {
       {/* 终端视口区（失败态直接于正文内静默展示消息 + 重试按钮，1:1 对齐 Electron） */}
       <View style={{ flex: 1, padding: showFailureBody() ? 12 : 8, backgroundColor: surfacePalette(colorScheme()).bg }}>
         {() => {
-          if (!rejection() && (state() === "Checking" || state() === "Starting")) {
+          if (state() === "Checking" || state() === "Starting") {
             return (
               <Text testID="terminal.progress" role="status" class="text-sm text-muted-foreground">
                 {state() === "Starting"
@@ -345,9 +361,9 @@ function TerminalSession(options: {
           if (!showFailureBody()) return null;
           const scheme = colorScheme();
           const palette = surfacePalette(scheme);
-          const failureText = rejection()
+          const failureText = checkResult() || (rejection()
             ? formattedRejection()
-            : tr("Cleanup unconfirmed · verify before restarting");
+            : tr("Cleanup unconfirmed · verify before restarting"));
           return (
             <View
               testID="terminal.failure"

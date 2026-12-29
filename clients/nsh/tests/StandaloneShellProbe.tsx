@@ -79,6 +79,12 @@ let release: () => void;
 const terminal = () => ({
   close() {},
   async call(op: string, raw: string) {
+    if (op === "processSubmission" && await Storage.getItem("scene") === "terminal") {
+      const request = JSON.parse(raw);
+      release = () => void Storage.setItem("confirmed", "yes");
+      record("check/" + request.requestId, request);
+      return JSON.stringify({ confirmed: await Storage.getItem("confirmed") === "yes", result: { closed: true } });
+    }
     if (op === "processSubmission") {
       await new Promise<void>(done => { release = done; sent.set(["checking"]); });
       return JSON.stringify({ confirmed: true, result: { closed: true } });

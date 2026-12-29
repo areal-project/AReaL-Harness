@@ -116,7 +116,11 @@ function relative(resource: string) {
 export class SkillsController extends CrudSession {
   private knownIds = new Map<string, Set<string>>();
 
-  constructor(host: ShellHostAdapter, target: SettingsTarget) {
+  constructor(
+    host: ShellHostAdapter,
+    target: SettingsTarget,
+    private observeList?: (scope: Scope | "managed", read: Promise<unknown>) => void,
+  ) {
     super(host, target, "skills");
   }
   private scopeKey(scope: Scope) {
@@ -128,7 +132,12 @@ export class SkillsController extends CrudSession {
       ? ({ scope, projectId: this.project() } as const)
       : ({ scope, ...(this.target.projectId && { projectId: this.target.projectId }) } as const);
   }
-  async list(scope: Scope) {
+  list(scope: Scope) {
+    const read = this.readList(scope);
+    this.observeList?.(scope, read);
+    return read;
+  }
+  private async readList(scope: Scope) {
     const r = await this.desktop("resources", {
       operation: "skills",
       ...(scope === "project" ? {includeDefaultSelection:true} : {}),
@@ -257,11 +266,13 @@ export class SkillsController extends CrudSession {
     };
   }
   managed(context: ReaderContext) {
-    return this.read<WorkbenchManagedSkillsResult>("manage.read", {
+    const read = this.read<WorkbenchManagedSkillsResult>("manage.read", {
       ...this.context(context),
       operation: "skills",
       projectId: this.project(),
     } satisfies WorkbenchManageReadParams);
+    this.observeList?.("managed", read);
+    return read;
   }
   async page(
     context: ReaderContext,
