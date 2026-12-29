@@ -49,6 +49,16 @@ export function createDesktopSwarm(
       if (api() === transport) busy.set(false);
     }
   }
+  async function board(topic?: string, more = false) {
+    if (!session) return;
+    const owner = session;
+    error.set("");
+    try {
+      await owner.board(topic, more);
+    } catch (e) {
+      if (owner === session) error.set(issue(e));
+    }
+  }
   function stop() {
     next();
     const old = session;
@@ -66,6 +76,7 @@ export function createDesktopSwarm(
       parent = active();
     if (!transport || (!parent && !id)) return;
     const valid = next();
+    const stale = () => !valid() || (!resuming && active() !== parent);
     const swarmId =
       id ??
       (
@@ -75,13 +86,26 @@ export function createDesktopSwarm(
           ...(reopen && { reopenNewGeneration: true }),
         })
       ).swarmId;
-    if (!valid() || (!resuming && active() !== parent)) return;
+    if (stale()) return;
     const candidate = swarmSession(transport, swarmId, (s) => {
       if (session === candidate) state.set(s);
     });
     await candidate.start();
-    if (!valid() || (!resuming && active() !== parent)) return candidate.stop();
-    const snapshot = candidate.read().snapshot!;
+    if (stale()) return candidate.stop();
+    // 订阅省略已退休成员，关闭中的协调者也可能已不在基线中。
+    let snapshot = candidate.read().snapshot!;
+    const needsHistory = snapshot.status !== "open" ||
+      !snapshot.members.some((m) => m.memberId === "coordinator");
+    if (needsHistory) {
+      await candidate.refresh();
+      if (stale()) return candidate.stop();
+      const { error: readError } = candidate.read();
+      if (readError) {
+        await candidate.stop();
+        throw Object.assign(Error(readError.message), { code: readError.code });
+      }
+      snapshot = candidate.read().snapshot!;
+    }
     const coordinator = snapshot.members.find((m) => m.memberId === "coordinator");
     const switchParent = !resuming && !memberAt(snapshot, active());
     const target = coordinator && destination(coordinator);
@@ -97,7 +121,7 @@ export function createDesktopSwarm(
     });
     // 重连只恢复订阅，不能抢占用户现在选中的会话。
     if (switchParent && target) await select(target);
-    await candidate.refresh();
+    if (!needsHistory) await candidate.refresh();
   }
   function connect(transport?: SwarmTransport) {
     if (transport === api()) return;
@@ -109,11 +133,16 @@ export function createDesktopSwarm(
   }
   async function drill(m: SwarmMember, ask?: BoardAsk) {
     const target = destination(m);
-    if (!target) throw Error(tr("Session unavailable"));
     const valid = next();
+    error.set("");
     reply.set(undefined);
-    await select(target);
-    if (valid() && member()?.memberId === m.memberId) reply.set(ask);
+    try {
+      if (!target) throw Error(tr("Session unavailable"));
+      await select(target);
+      if (valid() && member()?.memberId === m.memberId) reply.set(ask);
+    } catch (e) {
+      if (valid()) error.set(issue(e));
+    }
   }
   function direct(target: Target) {
     const m = member(target);
@@ -142,6 +171,7 @@ export function createDesktopSwarm(
     state,
     error,
     busy,
+    board,
     wide,
     tab,
     reply,
