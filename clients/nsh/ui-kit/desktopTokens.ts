@@ -3,10 +3,11 @@ import {
   tokens as shared,
   surfacePalette as palette,
   type SurfacePalette as SharedPalette,
-} from "./tokens";
+} from "./tokens.ts";
 export const tokens = {
   ...shared,
-  radius: { ...shared.radius, pill: 999 },
+  radius: { ...shared.radius, nav: 8, pill: 999 },
+  botBadge: { background: "#10b981", foreground: "#ffffff" },
   cornerCurve: "continuous",
   border: { hairline: 0.5, standard: 1, thick: 2 },
 } as const;
@@ -48,6 +49,10 @@ export type SurfacePalette = SharedPalette & {
   sidebarTintOpaque: string;
   sidebarTintVibrant: string;
   navSelected: string;
+  navHover: string;
+  navSelectedHover: string;
+  tabSelected: string;
+  sidebarPanel: string;
   composerBg: string;
   composerBorder: string;
   focusBorder: string;
@@ -256,6 +261,10 @@ const LIGHT_PALETTE: SurfacePalette = {
   sidebarTintOpaque: "#f5f5f7",
   sidebarTintVibrant: "#f5f5f780",
   navSelected: "#1a1c1f0e",
+  navHover: "#0000000d",
+  navSelectedHover: "#1a1c1f1a",
+  tabSelected: palette("light").bg,
+  sidebarPanel: "#f9f9fa",
   composerBg: "#ffffff",
   composerBorder: "#1a1c1f14",
   focusBorder: "#3a83f7",
@@ -293,6 +302,10 @@ const DARK_PALETTE: SurfacePalette = {
   sidebarTintOpaque: "#1c1c1f",
   sidebarTintVibrant: "#1c1c1f80",
   navSelected: "#ffffff14",
+  navHover: "#ffffff1a",
+  navSelectedHover: "#ffffff26",
+  tabSelected: "#333336",
+  sidebarPanel: "#1c1c1f",
   composerBg: "#2c2c31",
   composerBorder: "#ffffff1c",
   focusBorder: "#3a83f7",

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "build": 1,
   "singleInstance": true,
+  "theme": "theme.json",
   "features": ["plot"],
   "timeZones": [
     "UTC",

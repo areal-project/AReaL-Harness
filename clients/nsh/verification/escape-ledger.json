@@ -97,11 +97,11 @@
     "pr": null,
     "summary": "Child settings window lacks its own ThemeScope",
     "defectClass": "BROKEN_RENDER",
-    "rootCause": "clients/nsh/features/settings/NativeSettingsWindow.tsx:666",
+    "rootCause": "clients/nsh/features/settings/NativeSettingsWindow.tsx:269",
     "whyEscaped": "Main-slot color tests ran under the parent theme.",
     "mutationId": "M8",
-    "regressionGate": "clients/nsh/verification/l1-real-host.mjs#G7.childTheme",
-    "status": "baseline_open"
+    "regressionGate": "clients/nsh/verification/L1Journeys.test.tsx#G7.childTheme",
+    "status": "ratcheted"
   },
   {
     "id": "ESC-2026-009",

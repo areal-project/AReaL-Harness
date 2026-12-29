@@ -61,7 +61,6 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  ThemeScope,
   Tooltip,
 } from "nsh-longbridge";
 import { installActions, shellActions } from "./actions";
@@ -2731,7 +2730,7 @@ export function AppShell(props: AppShellProps) {
               }
             : {
                 padding: 0,
-                backgroundColor: colorScheme() === "light" ? "#f9f9fa" : sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
+                backgroundColor: colorScheme() === "light" ? surfacePalette("light").sidebarPanel : sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
               }
         }
       >
@@ -2854,12 +2853,8 @@ export function AppShell(props: AppShellProps) {
               testID="surface.settings"
               accessibilityLabel={tr("Settings")}
               onPress={() => void openSurface("settings")}
-              class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
-              style={{
-                height: 30,
-                borderRadius: 8,
-                opacity: settingsSurfaceUnavailable() ? 0.65 : 1,
-              }}
+              class="flex-row items-center gap-2 h-[30px] rounded-(--radius-nav) px-2.5 hover:bg-nav-hover"
+              classList={{ "opacity-65": settingsSurfaceUnavailable() }}
             >
               <Icon icon={Settings} size={15} class={iconClassFor(colorScheme(), "muted")} />
               <Text
@@ -4028,22 +4023,10 @@ export function AppShell(props: AppShellProps) {
 
   if (props.demo) return panelGroup;
 
-  const lightTokens = surfacePalette("light");
-  const darkTokens = surfacePalette("dark");
   return (
-    <ThemeScope
-      tokens={{
-        primary: { light: lightTokens.accent, dark: darkTokens.accent },
-        "primary-foreground": { light: lightTokens.accentText, dark: darkTokens.accentText },
-        background: { light: lightTokens.bg, dark: darkTokens.bg },
-        foreground: { light: lightTokens.text, dark: darkTokens.text },
-        "muted-foreground": { light: lightTokens.muted, dark: darkTokens.muted },
-        border: { light: lightTokens.border, dark: darkTokens.border },
-      }}
-      style={{ flex: 1 }}
-    >
+    <View class="flex-1">
       {panelGroup}
       <Notices topOffset={116} />
-    </ThemeScope>
+    </View>
   );
 }

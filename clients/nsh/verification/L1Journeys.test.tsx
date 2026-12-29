@@ -415,6 +415,12 @@ export function journeys(cfg: Config) {
             for (const scheme of ["dark", "light"] as const) {
                 await app.setColorScheme(scheme);
                 const palette = surfacePalette(scheme);
+                stage = "G7.childTheme";
+                check(
+                    app.viewStyle("id:native.settings.shell")?.backgroundColor?.slice(0, 7) === palette.bg,
+                    "Settings child did not resolve the application background",
+                );
+                stage = "G7.switch";
                 const ratio = contrastRatio(palette.accentText, palette.accent);
                 check(ratio >= 4.5, "G7 token contrast");
                 for (const id of [feedback, "settings.trajectory.enabled.switch"]) {

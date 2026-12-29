@@ -123,11 +123,7 @@ export function SurfaceButton(props: {
         <Icon
           icon={props.icon}
           size={14}
-          class={
-            (props.variant === "primary") !== (colorScheme() === "dark")
-              ? "text-white"
-              : "text-black"
-          }
+          class={props.variant === "primary" ? "text-primary-foreground" : "text-foreground"}
         />
       )}
       <Text
@@ -185,7 +181,7 @@ export function IconButton(props: {
       <Icon
         icon={props.icon}
         size={props.size ?? 14}
-        class={scheme() === "dark" ? "text-white" : "text-neutral-900"}
+        class="text-foreground"
       />
     </Button>
   );

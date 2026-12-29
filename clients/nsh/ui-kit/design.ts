@@ -91,18 +91,13 @@ export function statusDotColors(scheme: "light" | "dark") {
   };
 }
 
-/** 根据明暗主题与语义角色返回 Lucide `<Icon>` 的 Tailwind 文本色类。 */
+/** 由原生主题跟随窗口外观，调用方只需指定图标角色。 */
 export function iconClassFor(
-  scheme: "light" | "dark",
+  _scheme: "light" | "dark",
   tone: "default" | "muted" | "inverted" = "default",
 ): string {
-  if (tone === "inverted") {
-    return scheme === "dark" ? "text-neutral-900" : "text-white";
-  }
-  if (tone === "muted") {
-    return scheme === "dark" ? "text-neutral-400" : "text-neutral-500";
-  }
-  return scheme === "dark" ? "text-white" : "text-neutral-900";
+  if (tone === "inverted") return "text-primary-foreground";
+  return tone === "muted" ? "text-muted-foreground" : "text-foreground";
 }
 
 /** 冷静的低干扰错误/警告底色与描边（完全消费语义 Token）。 */

@@ -266,11 +266,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
   return (
     <View
       testID="native.settings.shell"
-      style={{
-        flex: 1,
-        flexDirection: "row",
-        backgroundColor: palette().bg,
-      }}
+      class="flex-1 flex-row bg-background"
     >
       <View
         testID="settings.shell.nav"
@@ -385,11 +381,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
 
       <View
         testID="settings.shell.body"
-        style={{
-          flex: 1,
-          minWidth: 0,
-          backgroundColor: palette().bg,
-        }}
+        class="flex-1 min-w-0 bg-background"
       >
         <TitleBar
           testID="settings.shell.body.titlebar"

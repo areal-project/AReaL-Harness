@@ -64,6 +64,13 @@ const patches = [
     "J2.wake",
   ],
   [
+    "M8",
+    "features/settings/NativeSettingsWindow.tsx",
+    'class="flex-1 flex-row bg-background"',
+    'class="flex-1 flex-row bg-muted"',
+    "G7.childTheme",
+  ],
+  [
     "M10",
     "features/chat/ChatFeature.tsx",
     "{turn && props.capabilities.canInterrupt ? (",
@@ -74,7 +81,7 @@ const patches = [
 const opens = ledger.filter((row) => row.status === "baseline_open");
 assert.deepEqual(
   opens.map((row) => row.mutationId),
-  ["M7", "M8", "M9", "M11", "M12", "M13"],
+  ["M7", "M9", "M11", "M12", "M13"],
 );
 assert.equal(ledger.length, 13);
 for (const [idx, row] of ledger.entries()) {
@@ -123,6 +130,7 @@ const symptoms = {
   M4: "id:settings.mobile.approve.req-ipad-1` gone never happened",
   M5: "settings.trajectory.feedback.switch unchecked despite opted_in=true",
   M6: "id:composer.mode.planExit` showing never happened",
+  M8: "Settings child did not resolve the application background",
   M10: "composer.interrupt missing",
 };
 async function fixtureProbe(dir, filter) {

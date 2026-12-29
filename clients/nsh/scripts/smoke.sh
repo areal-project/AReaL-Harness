@@ -63,6 +63,8 @@ if [ "$MANIFEST_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+npm --prefix "$NSH_DIR" run lint
+
 if ! command -v nsh >/dev/null 2>&1; then
   if [ "$REQUIRE_NSH" -eq 1 ]; then
     echo "[nsh-smoke] ERROR: nsh CLI not found on PATH (--require-nsh set)" >&2
@@ -185,6 +187,8 @@ node --experimental-transform-types --test "$NSH_DIR/tests/localHostTransport.te
 
 echo "[nsh-smoke] running nsh check ."
 run_nsh_clean check
+echo "[nsh-smoke] checking bundled classes"
+(cd "$NSH_DIR" && CI=1 scripts/nsh.sh build . -o .nsh/smoke-app)
 if [ "$SKIP_VISUAL" -eq 1 ]; then
   echo "[nsh-smoke] running nsh test (headless/unit only; visual matrices skipped, set AREAL_NSH_FULL_VISUAL=1 to force)"
 else
