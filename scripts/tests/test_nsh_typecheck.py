@@ -81,6 +81,31 @@ class NshTypesSyncTests(unittest.TestCase):
             errs = sync_nsh.verify_standalone(repo / "clients/nsh")
             self.assertTrue(any("forbidden machine-specific path" in e for e in errs))
 
+    def test_resolve_tsc_prefers_nsh_and_path_before_gui_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            repo = base / "repo"
+            path_bin = base / "path-bin"
+            path_tsc = path_bin / "tsc"
+            nsh_tsc = repo / "clients/nsh/node_modules/.bin/tsc"
+            root_tsc = repo / "node_modules/.bin/tsc"
+            gui_tsc = repo / "clients/gui/node_modules/.bin/tsc"
+            explicit_tsc = base / "explicit/tsc"
+            for tool in (path_tsc, nsh_tsc, root_tsc, gui_tsc, explicit_tsc):
+                tool.parent.mkdir(parents=True, exist_ok=True)
+                tool.write_text("#!/bin/sh\nexit 0\n")
+                tool.chmod(0o755)
+
+            self.assertEqual(sync_nsh.resolve_tsc(repo, explicit_tsc, str(path_bin)), explicit_tsc)
+            self.assertEqual(sync_nsh.resolve_tsc(repo, None, str(path_bin)), nsh_tsc)
+            nsh_tsc.unlink()
+            self.assertEqual(sync_nsh.resolve_tsc(repo, None, str(path_bin)), path_tsc)
+            self.assertEqual(sync_nsh.resolve_tsc(repo, None, ""), root_tsc)
+            root_tsc.unlink()
+            self.assertEqual(sync_nsh.resolve_tsc(repo, None, ""), gui_tsc)
+            gui_tsc.unlink()
+            self.assertIsNone(sync_nsh.resolve_tsc(repo, None, ""))
+
 
 class NshTypecheckRoutingTests(unittest.TestCase):
     def test_ci_scope_and_check_changed_route_nsh_typecheck(self):

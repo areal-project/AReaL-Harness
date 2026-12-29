@@ -3,6 +3,7 @@
 import argparse
 import json
 from functools import cache
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -10,6 +11,35 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "schemas/architecture-manifest.json"
+SKIP_DIR_NAMES = frozenset({".git", ".nsh", "node_modules", "target"})
+FORBIDDEN_NSH_ALLOWLIST_EXACT = frozenset(
+    {
+        "clients/nsh/package.json",
+        "clients/nsh/nsh.json",
+        "clients/nsh/App.tsx",
+        "clients/nsh/tsconfig.json",
+        "clients/nsh/tsconfig.typecheck.json",
+    }
+)
+FORBIDDEN_NSH_ALLOWLIST_PREFIXES = (
+    "clients/nsh/app-shell/",
+    "clients/nsh/components/",
+    "clients/nsh/features/",
+    "clients/nsh/shared/",
+    "clients/nsh/transports/",
+    "clients/nsh/ui-kit/",
+    "clients/nsh/ext/",
+    "clients/nsh/scripts/",
+)
+
+
+def _validate_nsh_allowlist_path(rule_id, rel_path):
+    if rel_path in FORBIDDEN_NSH_ALLOWLIST_EXACT or rel_path.startswith(
+        FORBIDDEN_NSH_ALLOWLIST_PREFIXES
+    ):
+        raise ValueError(
+            f"architecture rule {rule_id} cannot allowlist NSH app/build/config path: {rel_path}"
+        )
 
 
 def load_manifest(path=MANIFEST):
@@ -26,6 +56,22 @@ def load_manifest(path=MANIFEST):
         seen.add(rule["id"])
         if not rule["appliesTo"] or not rule["forbiddenImportSubstrings"]:
             raise ValueError(f"architecture rule is empty: {rule['id']}")
+        if "allowedNonJsPaths" in rule:
+            allowed = rule["allowedNonJsPaths"]
+            if not isinstance(allowed, dict) or any(
+                not isinstance(k, str) or not isinstance(v, str) or not v.strip()
+                for k, v in allowed.items()
+            ):
+                raise ValueError(
+                    f"architecture rule {rule['id']} allowedNonJsPaths must map paths to non-empty reasons"
+                )
+        if rule["owner"] == "clients/nsh":
+            for rel_path in rule.get("excludedPaths", ()):
+                _validate_nsh_allowlist_path(rule["id"], rel_path)
+            for rel_path in rule.get("allowedResolvedImports", ()):
+                _validate_nsh_allowlist_path(rule["id"], rel_path)
+            for rel_path in rule.get("allowedNonJsPaths", ()):
+                _validate_nsh_allowlist_path(rule["id"], rel_path)
     return value
 
 
@@ -359,6 +405,119 @@ def js_imports(source):
 
 RUST_USE = re.compile(r"\b(?:use\s+|extern\s+crate\s+)([\w\s:{},*]+);")
 RUST_NONCODE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|\br(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"')
+RUST_COMMENTS_KEEP_STRINGS = re.compile(
+    r'(\br(#*)"[\s\S]*?"\2|"(?:\\.|[^"\\])*")|//[^\n]*|/\*[\s\S]*?\*/'
+)
+
+
+def _compile_non_js_ref_pattern(patterns):
+    parts = []
+    for raw in patterns:
+        if raw == "../gui":
+            parts.append(r"(?:\.\./)+gui(?:/|$|(?![A-Za-z0-9_-]))")
+        else:
+            parts.append(re.escape(raw) + r"(?:/|$|(?![A-Za-z0-9_-]))")
+    return re.compile(r"(?:^|(?<![A-Za-z0-9_.-]))(?:" + "|".join(parts) + r")")
+
+
+def _strip_hash_comment(line, allow_shell_len=False):
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and not in_single:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if allow_shell_len and idx > 0 and line[idx - 1] in ("$", "{"):
+                continue
+            return line[:idx]
+    return line
+
+
+def _walk_json_strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_json_strings(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str):
+                yield key
+            yield from _walk_json_strings(item)
+
+
+def non_js_gui_refs(path, source, patterns):
+    regex = _compile_non_js_ref_pattern(patterns)
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        try:
+            parsed = json.loads(source)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            lines = source.splitlines()
+            seen = set()
+            for text in _walk_json_strings(parsed):
+                for match in regex.finditer(text):
+                    token = match.group(0).rstrip("/")
+                    line_no = next(
+                        (i for i, ln in enumerate(lines, 1) if token in ln),
+                        1,
+                    )
+                    key = (line_no, token)
+                    if key not in seen:
+                        seen.add(key)
+                        yield line_no, token
+            return
+        for i, line in enumerate(source.splitlines(), 1):
+            for match in regex.finditer(line):
+                yield i, match.group(0).rstrip("/")
+        return
+    if suffix == ".rs":
+        stripped = RUST_COMMENTS_KEEP_STRINGS.sub(
+            lambda m: m.group(1) if m.group(1) is not None else " " + "\n" * m.group(0).count("\n"),
+            source,
+        )
+        for i, line in enumerate(stripped.splitlines(), 1):
+            for match in regex.finditer(line):
+                yield i, match.group(0).rstrip("/")
+        return
+    if suffix in (".toml", ".sh"):
+        allow_shell_len = suffix == ".sh"
+        for i, line in enumerate(source.splitlines(), 1):
+            code_line = _strip_hash_comment(line, allow_shell_len=allow_shell_len)
+            for match in regex.finditer(code_line):
+                yield i, match.group(0).rstrip("/")
+
+
+def iter_rule_files(root, pattern):
+    if pattern.endswith("/**/*"):
+        base = root / pattern.removesuffix("/**/*")
+        if not base.is_dir():
+            return
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIR_NAMES)
+            current = Path(dirpath)
+            for name in sorted(filenames):
+                path = current / name
+                if path.is_file():
+                    yield path
+        return
+    for path in sorted(root.glob(pattern)):
+        if not path.is_file():
+            continue
+        if any(part in SKIP_DIR_NAMES for part in path.relative_to(root).parts):
+            continue
+        yield path
 
 
 def rust_imports(source, patterns):
@@ -847,15 +1006,23 @@ def check_sources(root, rules):
     for rule in rules:
         patterns = rule["forbiddenImportSubstrings"]
         forbidden_globals = set(rule.get("forbiddenGlobals", ()))
+        scan_extensions = set(rule.get("scanExtensions", ()))
+        allowed_non_js = rule.get("allowedNonJsPaths", {})
         owner_root = (root_resolved / rule["owner"]).resolve()
         for pattern in rule["appliesTo"]:
-            for path in sorted(root.glob(pattern)):
-                if path.suffix not in JS_EXTENSIONS | {".rs"} or not path.is_file():
-                    continue
+            for path in iter_rule_files(root, pattern):
                 relative = path.relative_to(root).as_posix()
                 if relative in rule.get("excludedPaths", []) or relative.startswith(
                     tuple(rule.get("excludedPrefixes", []))
                 ):
+                    continue
+                if scan_extensions:
+                    if path.suffix.lower() not in scan_extensions or relative in allowed_non_js:
+                        continue
+                    for line, dep in non_js_gui_refs(path, read_text(path), patterns):
+                        violations.append(violation(rule, relative, line=line, dependency=dep))
+                    continue
+                if path.suffix not in JS_EXTENSIONS | {".rs"}:
                     continue
                 if path.suffix == ".rs":
                     for line, specifier in rust_imports(read_text(path), patterns):
