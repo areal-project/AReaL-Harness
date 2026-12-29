@@ -35,7 +35,7 @@ export type SettingsContext = {
     >
   >;
 };
-type Recovery = "pair" | "command" | "configure" | "local" | "none";
+type Recovery = "remoteControl" | "command" | "configure" | "local" | "none";
 type Meta = { recovery: Recovery; thread?: string; action?: string };
 const ledger = createScopedOperationLedger<Meta>();
 
@@ -68,7 +68,7 @@ function localReceipt(r: Fields, op: ScopedOperation<Meta>, target: SettingsTarg
   return r.state === "blocked" ? "rejected" : "unknown";
 }
 type State = {
-  pairTimeoutRequestId?: string;
+  remoteTimeoutRequestId?: string;
   lastRequestId?: string;
   values: Fields;
   loading: Set<string>;
@@ -342,8 +342,8 @@ export function page(ctx: SettingsContext, name: string, initial: Fields = {}, d
         state.errors.write = errorCode(error);
         ledger.reject(op);
       } else {
-        if (recovery === "pair" && failure?.rpcError && failure.code === "outcomeUnknown")
-          state.pairTimeoutRequestId = op.requestId;
+        if (recovery === "remoteControl" && failure?.rpcError && failure.code === "outcomeUnknown")
+          state.remoteTimeoutRequestId = op.requestId;
         ledger.markUnknown(op);
       }
       return false;
@@ -362,8 +362,8 @@ export function page(ctx: SettingsContext, name: string, initial: Fields = {}, d
           return result.status==="accepted"?"confirmed":result.status==="rejected"?"rejected":"unknown";
         }
         if (mode === "none") return "unknown";
-        if (mode === "pair") {
-          // 配对可能在准备凭据时就失败，尚未写入邀请回执。状态读不能替代原请求查询。
+        if (mode === "remoteControl") {
+          // 远控操作可能在首次写入凭据时失败，尚未生成原请求的回执。状态读不能替代原请求查询。
           const status = object(await request(desktop(t.sourceId, "remoteControl", { operation: "status" })));
           if (!g.isCurrent(token) || !current() || ledger.get(scope) !== op ||
               typeof status.enabled !== "boolean" || typeof status.directEnabled !== "boolean" ||
@@ -371,9 +371,16 @@ export function page(ctx: SettingsContext, name: string, initial: Fields = {}, d
           const proof = object(await request({ method: "host.operation", params: { requestId: id } }));
           if (!g.isCurrent(token) || !current() || ledger.get(scope) !== op) return "unknown";
           // 断连时原写入仍可能在准备中。只有 Host 已返回未决结果时，双重查空才可解锁。
-          if (proof.operation === null) return state.pairTimeoutRequestId === id ? "rejected" : "unknown";
+          if (proof.operation === null) return state.remoteTimeoutRequestId === id ? "rejected" : "unknown";
           const receipt = object(proof.operation);
-          if (receipt.sourceId !== t.sourceId || receipt.ephemeral !== true) return "unknown";
+          if (receipt.sourceId !== t.sourceId || receipt.requestId !== id) return "unknown";
+          // 持久化的控制变更以 remote.replace 落盘，普通配置替换没有控制摘要。
+          if (receipt.method === "remote.replace" && typeof receipt.controlDigest === "string" &&
+              /^[a-f0-9]{64}$/.test(receipt.controlDigest)) {
+            if (receipt.state === "completed") return "confirmed";
+            return receipt.state === "blocked" ? "rejected" : "unknown";
+          }
+          if (receipt.ephemeral !== true) return "unknown";
           return localReceipt(receipt, op, t);
         }
         const raw = await request(

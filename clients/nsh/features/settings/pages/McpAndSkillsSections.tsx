@@ -1370,7 +1370,7 @@ export function SkillsSection(props: {
                     style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: tokens.spacing.md,
                       padding: tokens.spacing.md, borderRadius: tokens.radius.md, backgroundColor: palette.surface }}>
                     <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: tokens.spacing.md }}>
-                      <View style={{ width: 28, height: 28, borderRadius: tokens.radius.sm, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" }}>
+                      <View class="w-7 h-7 rounded-(--radius-sm) bg-background items-center justify-center">
                         <Icon icon={Layers} size={15} class={iconClassFor(scheme, "default")} />
                       </View>
                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>

@@ -17,10 +17,11 @@ for (const theme of ["light", "dark"] as const) {
     await app.press("id:composer.modelMenu");
     await app.waitFor("id:composer.modelPopover");
     await app.waitFor("id:composer.modelSelected.openai.gpt-5.4");
-    const button = app.layout("id:composer.modelMenu")!;
+    const card = app.layout("id:composer.card")!;
     const menu = app.layout("id:composer.modelPopover")!;
-    expect(Math.abs(button.y - menu.y - menu.height - 8)).toBeLessThanOrEqual(1);
-    expect(Math.abs(button.x + button.width - menu.x - menu.width)).toBeLessThanOrEqual(1);
+    expect(menu.y + menu.height).toBeLessThanOrEqual(card.y);
+    expect(Math.abs(card.y - menu.y - menu.height - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs(card.x + card.width - menu.x - menu.width)).toBeLessThanOrEqual(1);
     expect(app.count("id:composer.effortGroup")).toBe(0);
     expect(app.count("id:composer.fastSwitch")).toBe(0);
     await app.waitFor("id:composer.permissionMenu");
@@ -83,6 +84,20 @@ for (const theme of ["light", "dark"] as const) {
     await app.waitFor("id:composer.candidateMenu.errors");
 
     await app.screenshot(`${OUT}/composer-queue-trigger-${theme}.png`);
+  });
+
+  test("offscreen draft model picker clears the input card " + theme, async () => {
+    const app = await open("../ComposerUIProbe.tsx", { width: 1120, height: 860, colorScheme: theme });
+    await app.press("id:probe.mode.draftUnknown");
+    await app.waitFor("id:draft.composer.card");
+    await app.press("id:composer.modelMenu");
+    await app.waitFor("id:composer.modelPopover");
+    const card = app.layout("id:draft.composer.card")!;
+    const menu = app.layout("id:composer.modelPopover")!;
+    expect(menu.y + menu.height).toBeLessThanOrEqual(card.y);
+    expect(Math.abs(card.y - menu.y - menu.height - 8)).toBeLessThanOrEqual(1);
+    expect(Math.abs(card.x + card.width - menu.x - menu.width)).toBeLessThanOrEqual(1);
+    await app.screenshot(OUT + "/composer-draft-model-" + theme + ".png");
   });
 
   test(`offscreen draft composer & worktree starter (${theme})`, async () => {

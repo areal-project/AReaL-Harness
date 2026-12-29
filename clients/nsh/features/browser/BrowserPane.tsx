@@ -8,6 +8,7 @@ import {
   colorScheme,
   computed,
   effect,
+  keymap,
   signal,
   untracked,
   type InputRef,
@@ -371,7 +372,6 @@ export function createBrowserTextBridge(inputAdapter: BrowserInputAdapter) {
 export function BrowserPane(props: BrowserPaneProps) {
   const importOpen = signal(false);
   const view = signal<Preview>(props.browser?.view ?? { pages: [] });
-  let pickerCapture: string | undefined;
   const busy = signal(false);
   const error = signal("");
   const runtime = signal<BrowserRuntimeStatus | undefined>(undefined);
@@ -519,7 +519,6 @@ export function BrowserPane(props: BrowserPaneProps) {
         void boundBrowser.hide().catch(() => console.warn("Failed to close previous browser subscription"));
       }
       boundBrowser = vp;
-      pickerCapture = undefined;
       retryOpen.set(false);
       runtime.set(undefined);
       error.set("");
@@ -731,7 +730,7 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   const row = { flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs } as const;
 
-  useLayerEntry({
+  const selection = useLayerEntry({
     id: "browser.annotation.selection",
     kind: "popover",
     open: () => Boolean(view().picture?.captureId),
@@ -741,6 +740,10 @@ export function BrowserPane(props: BrowserPaneProps) {
         command("browser.annotation.command", { op: "endRegion", captureId: cid });
       }
     },
+  });
+  effect(() => {
+    if (!selection.isTop() || busy() || hasPendingUnknown()) return;
+    return keymap.bind("escape", () => selection.dismiss("escape-key"), { when: "always" });
   });
 
   return (
@@ -978,13 +981,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             const cid = view().picture?.captureId;
             if (cid) {
               command("browser.annotation.command", { op: "endRegion", captureId: cid });
-            } else {
-              const vp = props.browser;
-              if (vp) void run(async () => {
-                const ack = await vp.command("browser.capture", { mode: "viewport", ...(vp.interactive && { userIntent: true }) });
-                if (vp === boundBrowser) pickerCapture = ack.captureId;
-              });
-            }
+            } else captureViewport();
           }}
         >
           <Icon
@@ -1385,11 +1382,8 @@ export function BrowserPane(props: BrowserPaneProps) {
               const p = point(boxSize(), pic, e.position.x, e.position.y, pic.viewport);
               if (p) {
                 const vp = boundBrowser;
-                if (vp?.interactive && pic.captureId === pickerCapture) {
-                  void run(async () => {
-                    const ack = await vp.command("browser.capture", { mode: "viewport", userIntent: true }, p);
-                    if (vp === boundBrowser) pickerCapture = ack.captureId;
-                  });
+                if (vp?.interactive) {
+                  void run(() => vp.command("browser.capture", { mode: "viewport", userIntent: true }, p));
                   return;
                 }
                 command("browser.select", {

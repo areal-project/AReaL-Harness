@@ -171,6 +171,7 @@ function TerminalSession(options: {
   let autoStarted = false;
   const check = async (terminated?: string) => {
     if (lifetime.signal.aborted) return;
+    const checkingExit = autoStarted && state() === "Cleanup unknown";
     state.set("Checking");
     const clear = await reconcile(
       Storage,
@@ -184,7 +185,7 @@ function TerminalSession(options: {
       return false;
     });
     if (!lifetime.signal.aborted) {
-      if (clear && reconcileAllowed()) {
+      if (clear && (reconcileAllowed() || checkingExit)) {
         reconcileAllowed.set(false);
         // 已确认清理只允许用户显式重试，不自动重放原来的启动。
         rejection.set(tr("Cleanup confirmed"));
