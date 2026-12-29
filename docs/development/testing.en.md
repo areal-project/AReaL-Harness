@@ -2,6 +2,8 @@
 
 # Testing
 
+Run `cargo test -p areal-host --lib updates::handoff::tests` for all four upgrade handoff cases. The `upgrade` filter misses this module. The tests copy and execute their own binary. On managed macOS machines use an approved local Cargo linker or runner to sign the test program at build time or sign a separate runner copy, leaving shared caches intact. If a peer dies by signal, record the case, signal and binary signature and compare signing environments on identical code before attributing the failure to handoff logic. Keep the copy covered by the manifest digest unchanged.
+
 Long acceptance runs record action prerequisites, business completion, cleanup receipts, process exit and report persistence separately; none substitutes for the others. Before interacting, wait for attachment loading and finite animations that affect the target position. Assert authoritative receipts and visible results separately. Use a monotonic clock for duration diagnostics and deadlines to expose stalled phases; fixed sleeps, wall-clock differences and repeated attempts do not prove completion. Static searches for these patterns are review signals, not behavioral evidence or blanket gates.
 
 Before cleanup, shared `captureSmokeFailure` saves window state, a screenshot, and a payload-free summary of project/execution generations, pending methods, turns and queues. Capture errors remain separate in `failure-state.json`, preserving the original assertion. Side, Composer and model selection reuse the observation/diagnostic helpers. The manifest and selected journeys determine coverage. The planner assigns macOS work by measured duration.
