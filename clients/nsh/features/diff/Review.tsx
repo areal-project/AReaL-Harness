@@ -365,76 +365,82 @@ export function ReviewPane(
                 </Button>
               );
             })}
-            {() =>
-              props.turns.map((id, i) => {
-                const activeTurn = data()?.turnId === id || activeTurnId() === id;
-                const turnLabel = tr("Turn {0}", props.turns.length - i);
-                return (
-                  <BaseButton
-                    testID={`review.scope.turn.${id}`}
-                    accessibilityLabel={turnLabel}
-                    accessibilityState={{ selected: activeTurn }}
-                    disabled={busy()}
-                    onPress={() => void load(id)}
-                    style={{
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 4,
-                      paddingBottom: 4,
-                      borderRadius: 999,
-                      backgroundColor: activeTurn ? navSelectedFill(colorScheme()) : "transparent",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: tokens.typography.meta,
-                        fontWeight: activeTurn ? "500" : "400",
-                        color: activeTurn
-                          ? surfacePalette(colorScheme()).text
-                          : surfacePalette(colorScheme()).muted,
-                      }}
-                    >
-                      {turnLabel}
-                    </Text>
-                  </BaseButton>
-                );
-              })
-            }
           </View>
         </Scroll>
-        {() => {
-          const files = data()?.files ?? [];
-          if (loading() || errorText() || files.length === 0) return null;
-          const palette = surfacePalette(colorScheme());
-          return (
-            <View
-              testID="review.stats"
-              style={{ flexDirection: "row", justifyContent: "flex-end", paddingRight: 6, alignItems: "center", gap: 6 }}
-            >
-              <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
-              </Text>
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  fontWeight: "500",
-                  color: palette.successText,
-                }}
-              >
-                {`+${totalAdditions()}`}
-              </Text>
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  fontWeight: "500",
-                  color: palette.warningText,
-                }}
-              >
-                {`−${totalDeletions()}`}
-              </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Scroll horizontal fadingEdgeLength={EDGE_FADE} style={{ flex: 1, height: props.turns.length ? 28 : 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              {() =>
+                props.turns.map((id, i) => {
+                  const activeTurn = data()?.turnId === id || activeTurnId() === id;
+                  const turnLabel = tr("Turn {0}", props.turns.length - i);
+                  return (
+                    <BaseButton
+                      testID={`review.scope.turn.${id}`}
+                      accessibilityLabel={turnLabel}
+                      accessibilityState={{ selected: activeTurn }}
+                      disabled={busy()}
+                      onPress={() => void load(id)}
+                      style={{
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        paddingTop: 4,
+                        paddingBottom: 4,
+                        borderRadius: 999,
+                        backgroundColor: activeTurn ? navSelectedFill(colorScheme()) : "transparent",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: tokens.typography.meta,
+                          fontWeight: activeTurn ? "500" : "400",
+                          color: activeTurn
+                            ? surfacePalette(colorScheme()).text
+                            : surfacePalette(colorScheme()).muted,
+                        }}
+                      >
+                        {turnLabel}
+                      </Text>
+                    </BaseButton>
+                  );
+                })
+              }
             </View>
-          );
-        }}
+          </Scroll>
+          {() => {
+            const files = data()?.files ?? [];
+            if (loading() || errorText() || files.length === 0) return null;
+            const palette = surfacePalette(colorScheme());
+            return (
+              <View
+                testID="review.stats"
+                style={{ flexDirection: "row", justifyContent: "flex-end", paddingRight: 6, alignItems: "center", gap: 6 }}
+              >
+                <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                  {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: tokens.typography.micro,
+                    fontWeight: "500",
+                    color: palette.successText,
+                  }}
+                >
+                  {`+${totalAdditions()}`}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: tokens.typography.micro,
+                    fontWeight: "500",
+                    color: palette.warningText,
+                  }}
+                >
+                  {`−${totalDeletions()}`}
+                </Text>
+              </View>
+            );
+          }}
+        </View>
       </View>
 
       {() => {

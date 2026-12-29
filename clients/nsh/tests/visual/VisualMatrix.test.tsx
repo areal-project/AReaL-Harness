@@ -722,6 +722,13 @@ test("production prod-changes-diff-dark", async () => {
   await app.waitFor("id:review.stats");
   const file = app.layout("id:review.file." + encodeURIComponent("clients/nsh/app-shell/AppShell.tsx"))!;
   const pane = app.layout("id:review.pane")!;
+  const stats = app.layout("id:review.stats")!;
+  const turns = flatten(app.layoutTree()).filter((node) => node.testID?.startsWith("review.scope.turn."));
+  expect(turns.length).toBe(2);
+  for (const turn of turns) {
+    expect(turn.clipped).toBe(false);
+    expect(turn.frame.x + turn.frame.width <= stats.x).toBe(true);
+  }
   expect(file.width).toBeGreaterThanOrEqual(pane.width - 16);
   await app.press("clients/nsh/app-shell/AppShell.tsx +14 −3");
   await app.waitFor("id:review.patch");
