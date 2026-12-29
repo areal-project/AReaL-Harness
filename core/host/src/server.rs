@@ -70,6 +70,8 @@ mod shell_subscription;
 mod side_owners;
 #[path = "subscription/host.rs"]
 mod subscriptions;
+#[path = "swarm.rs"]
+mod swarm;
 #[path = "task_catalog.rs"]
 mod task_catalog;
 #[path = "trajectory.rs"]
@@ -1536,6 +1538,12 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
+    let swarm_v1 = host
+        .gateway
+        .negotiate_swarm(hello.capabilities.iter().any(|v| v == "swarmV1"));
+    if swarm_v1 && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.push(json!("swarmV1"));
+    }
     if v2 && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.extend([
             json!("nativeDesktopV2"),
@@ -1789,6 +1797,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                         gateway_subscription=Some((input.source_id,id.clone(),0,state.clone()));
                         Ok(json!({"subscriptionId":id,"generation":host.identity.generation,"sequence":0,"state":state}))
                     }.await
+                } else if let Some(error) = swarm::route(&request.method, swarm_v1, true) {
+                    Err(error)
                 } else {host.dispatch_connection(&request.method,request.params,&connection).await};
                 let result = if lifecycle {result.map(|v|host.lifecycle_response(&request.method,v))} else {result};
                 let result = activation_recovery::stop_projection(&request.method, stop_blockers, result);
