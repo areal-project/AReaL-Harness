@@ -144,7 +144,7 @@ import { DraftComposerView } from "../features/chat/DraftComposerView";
 import { creationParams, DraftComposer } from "../features/chat/composer/draft";
 import { loadCatalog, type Catalog, type Project as ComposerProject } from "../features/chat/composer/catalog";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
-import type { ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
+import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
 import {
   BREAKPOINTS,
@@ -519,7 +519,7 @@ export function AppShell(props: AppShellProps) {
   const terminalOpen = signal(false);
   const missing = signal<readonly string[]>([]);
   const showRecovery = signal(false);
-  const diagnostic = signal<Parameters<typeof hostDiagnosticText>[0]>(undefined);
+  const diagnostic = signal<Partial<SessionCapabilities> | undefined>(undefined);
   const restartingHost = signal(false);
   const restartDetail = signal<StopDiagnostic | undefined>(undefined);
   const manageUnavailable = signal<ManageUnavailableInfo | null>(null);
@@ -2812,14 +2812,16 @@ export function AppShell(props: AppShellProps) {
         )}
         {() =>
           !manageUnavailable() && !slotSession() && !manageSession() &&
-          (missing().some(item => item !== "Terminal") || diagnostic()?.diagnostic) ? (
+          diagnostic()?.diagnostic ? (
             <RestartNotice
               demo={!!props.demo}
-              message={(!restartDetail() && missing().length ? missing().map(statusText).join(", ") + tr(" unavailable. ") : "") + hostDiagnosticText(diagnostic())}
+              message={hostDiagnosticText(diagnostic())}
+              upgrade={diagnostic()?.hostRestartRequired}
+              owner={diagnostic()?.hostOwner}
               detail={restartDetail()}
               projectName={groups().find(g => g.project.projectId === restartDetail()?.projectId)?.name}
               busy={restartingHost()}
-              retry={host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
+              retry={(restartDetail() || diagnostic()?.hostRestartRequired) && host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle
                 ? () => void restartHostWhenIdle() : undefined}
             />
           ) : null

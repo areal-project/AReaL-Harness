@@ -176,11 +176,16 @@ function assertProdChromeGeometry(
   }
 
   // 全量检查主工作区与侧面板中所有可见主/次操作按钮均未发生横向拉伸（严格 < 260pt）。
+  // 多轮对话会复用消息文本的 testID，按布局树顺序逐个查询，避免唯一选择器提前终止检查。
+  const occurrences = new Map<string, number>();
   for (const node of nodes) {
-    if (!node.testID || node.hidden || sidebarNodeSet.has(node)) continue;
+    if (!node.testID) continue;
+    const index = occurrences.get(node.testID) ?? 0;
+    occurrences.set(node.testID, index + 1);
+    if (node.hidden || sidebarNodeSet.has(node)) continue;
     // 折叠手风琴触发行（Technical details）按设计占满折叠容器宽，其余按钮均受防拉伸宽度守卫约束。
     if (node.testID === "connection.details.toggle") continue;
-    const ax = app.accessibility(`id:${node.testID}`);
+    const ax = app.accessibility("id:" + node.testID + " >> nth=" + index);
     if (ax?.role === "button") {
       if (node.frame.width <= 0 || node.frame.width >= SPEC_MAX_ACTION_BUTTON_WIDTH_PT) {
         throw new Error(
@@ -269,6 +274,8 @@ for (const theme of ["light", "dark"] as const) {
       colorScheme: theme,
     });
     await app.waitFor("id:workspace.offline");
+    expect(app.count("id:projectless.envStrip")).toBe(0);
+    expect(app.count("id:projectless.composer.input")).toBe(0);
     await app.waitFor("id:connection.reconnect");
     const texts = app.texts();
     assertNoDebugLeak(texts, name);
@@ -307,6 +314,31 @@ test("production prod-empty-light", async () => {
   await app.screenshot(".nsh/visual/capture/" + name + ".png");
 });
 
+for (const [locale, colorScheme, scenario] of [
+  ["en", "light", "empty"],
+  ["zh-CN", "dark", "catalogFail"],
+] as const) {
+  test("production projectless catalog " + locale, async () => {
+    const app = await open(visualEntry("../ParityLoop2Probe.tsx"), {
+      width: 380, height: 650, colorScheme,
+      storage: { scene: "empty", scenario, "areal:nsh:settings-locale": locale },
+    });
+    await app.waitFor("id:sidebar.collapse");
+    await app.press("id:sidebar.collapse");
+    await app.waitUntil(() => app.layout("id:workspace.empty")?.x === 0);
+    await app.waitFor("id:projectless.catalog.retry");
+    await app.waitFor(locale === "en" ? "No models configured." : "无法加载模型列表");
+    const strip = app.layout("id:projectless.envStrip")!;
+    for (const action of ["settings", "retry"]) {
+      const box = app.layout("id:projectless.catalog." + action)!;
+      expect(!box.clipped && box.x >= 0 && box.x + box.width <= 380).toBe(true);
+      expect(box.y + box.height + 8 <= strip.y).toBe(true);
+    }
+    expect(app.count("id:workspace.offline")).toBe(0);
+    await app.screenshot(".nsh/visual/capture/prod-projectless-" + locale + ".png");
+  });
+}
+
 // ─── 3 & 4. 生产活跃对话态（Compact 840×720 & Wide 1440×900，Light & Dark） ───
 for (const [label, width, height] of [
   ["compact", 840, 720],
@@ -326,6 +358,8 @@ for (const [label, width, height] of [
       await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
       const texts = app.texts();
       assertNoDebugLeak(texts, name);
+      expect(app.count("id:host.upgrade")).toBe(0);
+      expect(texts.some(t => t.includes("Older Host"))).toBe(false);
       expect(app.count("id:chat.findbar")).toBe(0);
       expect(app.count("id:composer.unknownAlert")).toBe(0);
       expect(app.count("id:composer.checkReceipt")).toBe(0);
@@ -539,7 +573,7 @@ test("production prod-side-active-dark", async () => {
 // ─── 13. Side Chat 诊断态 + 旧 Host 提示（1440×900 Light，居中 Empty + Retry） ───
 test("production prod-side-diagnostic-light", async () => {
   const name = "prod-side-diagnostic-light";
-  const app = await open(visualEntry("ProdSideDiagnosticApp.tsx"), {
+  const app = await open(visualEntry("ProdBlockedChatApp.tsx"), {
     width: 1440,
     height: 900,
     colorScheme: "light",
@@ -551,7 +585,11 @@ test("production prod-side-diagnostic-light", async () => {
   await app.waitFor("id:side.retry");
   const texts = app.texts();
   assertNoDebugLeak(texts, name);
-  expect(texts.some((t) => t.includes("Older Host"))).toBe(true);
+  expect(texts.some((t) => t.includes("Older Host"))).toBe(false);
+  expect(texts).toContain("Update Host when idle");
+  expect(app.count("id:host.upgrade.dismiss")).toBe(0);
+  expect(app.layout("id:host.upgrade")!.height <= 36).toBe(true);
+  await app.screenshot(".nsh/visual/capture/prod-host-update.png");
   await app.press("id:host.upgrade.restart-when-idle");
   await app.waitUntil(() => app.texts().some((t) => t.includes("Earlier project startup")));
   const sidebar = app.layout("id:sidebar.root")!;
@@ -578,6 +616,7 @@ test("production prod-manage-unavailable-dark", async () => {
     colorScheme: "dark",
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+  expect(app.count("id:host.upgrade")).toBe(0);
   await app.press("id:surface.settings");
   await app.waitFor("id:manage.unavailable");
   const texts = app.texts();

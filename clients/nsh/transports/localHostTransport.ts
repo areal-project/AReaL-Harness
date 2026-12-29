@@ -263,7 +263,9 @@ export type LocalTicket = {
   configurationError?: boolean;
   shutdownBlocked?: boolean;
   restartAvailable?: boolean;
-  restartRequired?: boolean;
+  executableVersion?: string;
+  executableDigest?: string;
+  packagedDigest?: string;
   ownerKind?: "external_desktop_owner" | "managed_service" | "standalone_or_nsh_owned";
   origin: string;
   websocketUrl: string;
@@ -272,6 +274,23 @@ export type LocalTicket = {
   ticket: string;
   principal: string;
 };
+
+// 判断是否需要升级只取决于聊天写入和回执能力。包摘要仅供诊断，可选功能在相应入口说明。
+export function chatWriteCapabilities(
+  ticket: Pick<LocalTicket, "principal" | "shutdownBlocked">,
+  submit: boolean,
+  permitted: (method: string) => boolean,
+) {
+  const writable = !ticket.shutdownBlocked && submit && permitted("command.read");
+  const canSend = writable && permitted("session.send");
+  const canCreate = writable && permitted("session.create");
+  return {
+    canSend,
+    canCreate,
+    hostRestartRequired: ticket.principal === "local-desktop" && !ticket.shutdownBlocked && (!canSend || !canCreate),
+  };
+}
+
 type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
 type Fields = Record<string, unknown>;
@@ -966,12 +985,7 @@ export function createOrdinaryHostWsAdapter(
       const missing = unavailableFeatures(local, hello.methods, manage);
       const localDesktop = ticket.principal === "local-desktop";
       const hostOwner = ticket.ownerKind;
-      const incompatible =
-        (localDesktop &&
-          (!manage || !submit || !permitted("session.send") || !permitted("session.create"))) ||
-        (manage && !permitted("desktop.command"));
-      const terminalOnly = missing.length === 1 && missing[0] === "Terminal";
-      const older = incompatible || (!terminalOnly && (ticket.restartRequired === true || missing.length > 0));
+      const { canSend, canCreate, hostRestartRequired: incompatible } = chatWriteCapabilities(ticket, submit, permitted);
       const guidance = hostOwner === "external_desktop_owner"
         ? "Desktop app owns this Host. Restart it from that app when idle. NSH will reconnect automatically."
         : hostOwner === "managed_service"
@@ -980,14 +994,13 @@ export function createOrdinaryHostWsAdapter(
       const diagnostic = blocked
         ? "Host shutdown blocked. Check the original operation before restarting."
         : !submit && !localDesktop ? "Read-only account."
-        : older || invalid ? guidance ?? "Older Host. Restart Host with the latest version when idle."
-        : !manage ? "Account lacks management access."
+        : incompatible ? guidance ?? "Restart Host when idle"
+        : !manage && !localDesktop ? "Account lacks management access."
         : ticket.configurationError ? "Invalid Host configuration. Fix config.toml and reconnect." : undefined;
       const canTerminal =
         submit && manage && !blocked && local?.includes("nativeDesktopV2") === true &&
         (!invalid || localDesktop) && permitted("manage.command") && permitted("manage.read");
-      const writable = !blocked && submit && permitted("session.send") && permitted("command.read");
-      deferred = writable && canDefer(hello)
+      deferred = canSend && canDefer(hello)
         ? deferredCommands(hello.connectionId, rpc, () => !closed && socket === ws)
         : undefined;
       const canSurfaceBootstrap =
@@ -1049,13 +1062,13 @@ export function createOrdinaryHostWsAdapter(
         nativeDesktop: !!ticket.nativeParent,
         capabilities: {
           canOpen: hello.methods.includes("session.open"),
-          canCreate: !blocked && submit && permitted("session.create") && permitted("command.read"),
+          canCreate,
           canManageSurface: canSurfaceBootstrap,
           canReadNativeTasks: localDesktop && !blocked && manage && nativeTasks,
           canTerminal,
           diagnostic,
-          restartGuidance: older || managementRestartRequired || blocked || invalid ? guidance : undefined,
-          canSend: writable,
+          restartGuidance: incompatible || managementRestartRequired || blocked ? guidance : undefined,
+          canSend,
           canCheckReceipt: permitted("command.read"),
           canLoadHistory: hello.methods.includes("session.history"),
           canInterrupt: hello.scopes.includes("submit") && permitted("turn.stop"),
@@ -1155,7 +1168,7 @@ export function createOrdinaryHostWsAdapter(
         scopes: hello.scopes,
         generation: hello.generation,
         connectionId: hello.connectionId,
-        writable,
+        writable: canSend,
         ws,
       };
     } catch (error) {

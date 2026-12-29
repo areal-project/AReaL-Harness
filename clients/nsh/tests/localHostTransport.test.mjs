@@ -858,3 +858,60 @@ test("Swarm checks every serialized task request, response and push against the 
   await assert.rejects(reader.host.swarm().call("swarm.open",{}),{code:"FORBIDDEN"});
   assert.equal((await transport(t)).host.swarm(),undefined);
 });
+
+const desktopTicket = {
+  principal: "local-desktop", ownerKind: "standalone_or_nsh_owned", restartAvailable: true,
+  localCapabilities: ["nativeDesktopV2", "browserNativeV1"],
+};
+const desktopHello = {
+  ...hello, writeMethods: [...hello.writeMethods, "desktop.command"],
+  methods: [...hello.methods, "web.mintSurfaceBootstrap", "web.redeemSurfaceBootstrap", "web.revokeSurfaceBootstrap"],
+};
+
+for (const [reason, ticket, handshake] of [
+  ["different digest from the same release", { executableVersion: "0.1.42", executableDigest: "host", packagedDigest: "bundle", restartRequired: true }, desktopHello],
+  ["no Browser", { localCapabilities: ["nativeDesktopV2"] }, desktopHello],
+  ["no management windows", {}, hello],
+  ["no desktop command", {}, { ...desktopHello, writeMethods: hello.writeMethods }],
+]) {
+  test("usable chat stays quiet with " + reason, async t => {
+    const { host } = await transport(t, { ...desktopTicket, ...ticket }, undefined, handshake);
+    const caps = host.authority().capabilities;
+    assert.ok(caps.canSend && caps.canCreate);
+    assert.equal(caps.diagnostic, undefined);
+    assert.equal(caps.hostRestartRequired, false);
+  });
+}
+
+for (const method of ["session.send", "session.create", "command.read"]) {
+  test("missing required chat method " + method + " needs an update", async t => {
+    const { host } = await transport(t, desktopTicket, undefined, {
+      ...desktopHello, writeMethods: desktopHello.writeMethods.filter(m => m !== method),
+    });
+    const caps = host.authority().capabilities;
+    assert.equal(caps.hostRestartRequired, true);
+    assert.match(caps.diagnostic, /when idle/);
+    assert.ok(!caps.canSend || !caps.canCreate);
+  });
+}
+
+test("only explicit standalone restart reaches ifIdle and returns the busy receipt", async t => {
+  for (const ownerKind of ["external_desktop_owner", "managed_service", "standalone_or_nsh_owned"]) {
+    const calls = [];
+    const busy = JSON.stringify({ category: "activeWork", stopId: "requested" });
+    const { host } = await transport(t, { ...desktopTicket, ownerKind }, {
+      lifecycle: {
+        async observeHostStop() { return "attachable"; },
+        async restartHostWhenIdle(request, id, generation) {
+          assert.ok(request);
+          calls.push([id, generation]);
+          return busy;
+        },
+      },
+    }, { ...desktopHello, writeMethods: [] });
+    assert.deepEqual(calls, []);
+    const standalone = ownerKind === "standalone_or_nsh_owned";
+    assert.equal(await host.restartHostWhenIdle(), standalone ? busy : "detached");
+    assert.deepEqual(calls, standalone ? [[hello.hostId, hello.generation]] : []);
+  }
+});
