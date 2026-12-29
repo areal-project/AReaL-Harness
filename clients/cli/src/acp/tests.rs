@@ -54,6 +54,12 @@ struct FakeCoreState {
     perm_caps: CorePermissionCapabilities,
     bounded_retry_enforced: bool,
     threads: Arc<Mutex<HashMap<String, Value>>>,
+    observed: Arc<tokio::sync::Notify>,
+    released: Arc<tokio::sync::Notify>,
+    config_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
+    config_entered: Arc<tokio::sync::Notify>,
+    history_entered: Arc<tokio::sync::Notify>,
+    history_pages: Arc<Mutex<HashMap<String, Value>>>,
     inherited_history: Arc<Mutex<HashMap<String, Vec<Value>>>>,
     inherited_page_size: Arc<AtomicU64>,
     fail_history_on_page: Arc<AtomicU64>,
@@ -105,6 +111,12 @@ impl FakeCoreState {
             },
             bounded_retry_enforced: true,
             threads: Arc::new(Mutex::new(HashMap::new())),
+            observed: Default::default(),
+            released: Default::default(),
+            config_gate: Default::default(),
+            config_entered: Default::default(),
+            history_entered: Default::default(),
+            history_pages: Default::default(),
             inherited_history: Arc::new(Mutex::new(HashMap::new())),
             inherited_page_size: Arc::new(AtomicU64::new(0)),
             fail_history_on_page: Arc::new(AtomicU64::new(0)),
@@ -196,12 +208,16 @@ struct LoopbackCoreConnector {
 }
 
 impl WorkspaceConnector for LoopbackCoreConnector {
-    fn shutdown<'a>(&'a self) -> BoxFuture<'a, Result<()>> {
+    fn shutdown<'a>(&'a self, _deadline: tokio::time::Instant) -> BoxFuture<'a, Result<()>> {
         let called = self.state.shutdown_called.clone();
         Box::pin(async move {
             called.store(true, Ordering::SeqCst);
             Ok(())
         })
+    }
+
+    fn release_workspace_binding<'a>(&'a self, _data_dir: &'a Path) -> BoxFuture<'a, ()> {
+        Box::pin(async { self.state.released.notify_one() })
     }
 
     fn connect_workspace<'a>(
@@ -339,6 +355,7 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                 "areal/thread/observe" | "thread/read" => {
                                     let tid = params["threadId"].as_str().unwrap_or("");
                                     let found = server_state.threads.lock().await.get(tid).cloned();
+                                    server_state.observed.notify_one();
                                     match found {
                                         Some(thread) => {
                                             if let Some(frame) = reply(id, json!({"thread": thread})) {
@@ -357,6 +374,12 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                     }
                                 }
                                 "areal/conversation/history" => {
+                                    server_state.history_entered.notify_one();
+                                    let key=format!("{}:{}",params["view"].as_str().unwrap(),params["cursor"].as_str().unwrap_or_default());
+                                    if let Some(page)=server_state.history_pages.lock().await.get(&key).cloned(){
+                                        if let Some(frame)=reply(id,page){let _=ws.send(Wire::Text(frame.to_string().into())).await;}
+                                        continue;
+                                    }
                                     let tid = params["threadId"].as_str().unwrap_or("");
                                     let entries = server_state
                                         .inherited_history
@@ -467,14 +490,24 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                         "model": params.get("model").cloned().unwrap_or(Value::Null),
                                     });
                                     if let Some(thread) = threads.get_mut(&tid) {
-                                        if effective["model"].is_null() {
+                                        if effective["model"].is_null() && params["resetModel"]!=true {
                                             effective["model"] =
                                                 thread["desktop"]["configuration"]["model"].clone();
                                         }
                                         thread["desktop"]["configuration"] = effective.clone();
                                     }
+                                    drop(threads);
                                     if let Some(frame) = reply(id, effective) {
-                                        let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                                        if let Some(gate) = server_state.config_gate.lock().await.take() {
+                                            server_state.config_entered.notify_one();
+                                            let tx = async_reply_tx.clone();
+                                            tokio::spawn(async move {
+                                                gate.notified().await;
+                                                let _ = tx.send(frame);
+                                            });
+                                        } else {
+                                            let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                                        }
                                     }
                                 }
                                 "areal/thread/fork" => {
@@ -1086,6 +1119,8 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                         }
                                         continue;
                                     }
+                                    if let Some(thread)=server_state.threads.lock().await.get_mut(req_tid)
+                                        && let Some(turn)=thread["turns"].as_array_mut().unwrap().iter_mut().find(|t|t["id"]==req_turn_id){turn["status"]=json!("interrupted");}
                                     if let Some(frame) = reply(id, json!({})) {
                                         let _ = ws.send(Wire::Text(frame.to_string().into())).await;
                                     }
@@ -1498,6 +1533,10 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     assert_eq!(cancel_res["result"]["stopReason"], "cancelled");
     let interrupts_after = state.recorded_interrupts.lock().await.clone();
     assert_eq!(interrupts_after.len(), interrupts_before + 1);
+    assert_eq!(
+        interrupts_after.last().unwrap()["admissionGuard"]["ordinarySession"],
+        true
+    );
     assert_eq!(interrupts_after.last().unwrap()["threadId"], session_id);
     assert_eq!(
         interrupts_after.last().unwrap()["turnId"],
@@ -3707,7 +3746,12 @@ async fn acp_route_rejects_missing_corrupt_and_foreign_indices_before_open() {
         } else {
             std::fs::remove_file(&path).unwrap();
         }
-        for method in ["session/resume", "session/fork", "session/delete"] {
+        for method in [
+            "session/resume",
+            "session/load",
+            "session/fork",
+            "session/delete",
+        ] {
             let (result, _) = client
                 .call_collecting(3, method, json!({"sessionId":sid,"cwd":dir.path()}))
                 .await;
@@ -3754,7 +3798,7 @@ async fn acp_policy_refuses_broader_stored_modes_and_external_revisions() {
         .await;
     assert!(result["error"].is_object());
     assert!(state.last_admitted_turn_id.lock().await.is_none());
-    for method in ["session/fork", "session/resume"] {
+    for method in ["session/fork", "session/resume", "session/load"] {
         let (result, _) = client.call_collecting(5, method, params.clone()).await;
         assert!(result["error"].is_object(), "{result}");
     }
@@ -4008,4 +4052,578 @@ async fn acp_index_write_error_reports_created_thread() {
     let sid = result["error"]["data"]["sessionId"].as_str().unwrap();
     assert!(state.threads.lock().await.contains_key(sid));
     client.close().await;
+}
+
+#[tokio::test]
+async fn load_orders_fork_and_own_pages_before_reply_and_rejects_snapshot_drift() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Default::default()
+        },
+        state.clone(),
+    );
+    let (created, _) = client
+        .call_collecting(1, "session/new", json!({"cwd":dir.path()}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap();
+    client.recv().await;
+    state.threads.lock().await.get_mut(sid).unwrap()["conversation"] =
+        json!({"historySeed":{"snapshotId":"base","itemCount":1,"turnCount":1}});
+    let row = |source: &str, item: Value| json!({"sourceThreadId":source,"sourceTurnId":"t","sourceTurnStatus":"completed","sourceItemId":item["id"],"turn":{"id":"t","status":"completed"},"item":item});
+    let page = |snap: &str, entry: Value, next: Option<&str>| json!({"snapshotId":snap,"data":[entry],"complete":next.is_none(),"nextCursor":next});
+    let tool = row(
+        sid,
+        json!({"id":"tool","type":"dynamicToolCall","callId":"c","tool":"read","arguments":{},"status":"completed","success":true,"contentItems":[{"type":"inputText","text":"回执"}]}),
+    );
+    let encoded = tool.to_string();
+    use sha2::{Digest, Sha256};
+    let version = format!("{:x}", Sha256::digest(encoded.as_bytes()));
+    let mut fragment = tool.clone();
+    fragment.as_object_mut().unwrap().remove("item");
+    fragment["fragment"] = json!({"text":encoded,"offsetUtf8":0,"nextOffsetUtf8":encoded.len(),"totalBytes":encoded.len(),"version":version});
+    let mut pages = state.history_pages.lock().await;
+    let mut parent = row(
+        "parent",
+        json!({"id":"u","type":"userMessage","content":[{"type":"text","text":"first"}]}),
+    );
+    let text = parent.to_string();
+    parent.as_object_mut().unwrap().remove("item");
+    let split = text.len() / 2;
+    for (key, offset, end, next) in [
+        ("inherited:", 0, split, Some("tail")),
+        ("inherited:tail", split, text.len(), None),
+    ] {
+        parent["fragment"] = json!({"text":&text[offset..end],"offsetUtf8":offset,"nextOffsetUtf8":end,"totalBytes":text.len()});
+        pages.insert(key.into(), page("base", parent.clone(), next));
+    }
+    pages.insert(
+        "own:".into(),
+        page(
+            "own",
+            row(sid, json!({"id":"a","type":"agentMessage","text":"last"})),
+            Some("older"),
+        ),
+    );
+    pages.insert("own:older".into(),page("own",row(sid,json!({"id":"tool","type":"historyDeferred","originalType":"dynamicToolCall","cursor":"detail","totalBytes":encoded.len(),"version":version})),Some("first")));
+    pages.insert(
+        "own:first".into(),
+        page(
+            "own",
+            row(
+                sid,
+                json!({"id":"early","type":"agentMessage","text":"before tool"}),
+            ),
+            None,
+        ),
+    );
+    pages.insert("own:detail".into(), page("own", fragment, None));
+    drop(pages);
+    let params = json!({"cwd":dir.path(),"sessionId":sid});
+    let (reply, frames) = client
+        .call_collecting(2, "session/load", params.clone())
+        .await;
+    assert!(reply["result"].is_object(), "{reply}");
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| f["params"]["update"]["sessionUpdate"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "user_message_chunk",
+            "agent_message_chunk",
+            "tool_call",
+            "tool_call_update",
+            "agent_message_chunk"
+        ]
+    );
+    let updates: Vec<_> = frames
+        .iter()
+        .map(|frame| &frame["params"]["update"])
+        .collect();
+    assert_eq!(updates[0]["content"]["text"], "first");
+    assert_eq!(updates[1]["content"]["text"], "before tool");
+    assert_eq!(updates[2]["toolCallId"], "c");
+    assert_eq!(updates[3]["toolCallId"], "c");
+    assert_eq!(updates[3]["rawOutput"], "回执");
+    assert_eq!(updates[4]["content"]["text"], "last");
+    client.recv().await;
+    let original = state.history_pages.lock().await.clone();
+    let mut bad_digest = original.clone();
+    for (key, path) in [("own:older", "item"), ("own:detail", "fragment")] {
+        bad_digest.get_mut(key).unwrap()["data"][0][path]["version"] = json!("0".repeat(64));
+    }
+    let mut cases = vec![(bad_digest, "invalid deferred item digest or type")];
+    for (key, path, value, reason) in [
+        (
+            "own:older",
+            "/snapshotId",
+            json!("rotated"),
+            "history snapshot changed",
+        ),
+        (
+            "own:older",
+            "/nextCursor",
+            json!("older"),
+            "history cursor cycle",
+        ),
+        ("own:detail", "/data", json!([]), "empty history page"),
+        (
+            "inherited:tail",
+            "/snapshotId",
+            json!("another"),
+            "history snapshot changed",
+        ),
+        (
+            "own:older",
+            "/data/0/item/originalType",
+            json!("agentMessage"),
+            "invalid deferred item digest or type",
+        ),
+        (
+            "own:detail",
+            "/data/0/fragment/version",
+            json!("changed"),
+            "history version changed",
+        ),
+        (
+            "own:detail",
+            "/data/0/fragment/nextOffsetUtf8",
+            json!(encoded.len() + 1),
+            "invalid history fragment bounds",
+        ),
+        (
+            "inherited:tail",
+            "/data/0/fragment/offsetUtf8",
+            json!(split - 1),
+            "invalid history fragment bounds",
+        ),
+        (
+            "own:first",
+            "/data/0",
+            original["own:"]["data"][0].clone(),
+            "duplicate history item",
+        ),
+        (
+            "own:first",
+            "/data/0/item",
+            json!({"type":"userMessage","id":"early","content":[{"type":"image","url":"data:;base64,AA=="}]}),
+            "invalid image MIME type",
+        ),
+    ] {
+        let mut pages = original.clone();
+        *pages.get_mut(key).unwrap().pointer_mut(path).unwrap() = value;
+        cases.push((pages, reason));
+    }
+    for (i, (pages, reason)) in cases.into_iter().enumerate() {
+        *state.history_pages.lock().await = pages;
+        let (reply, frames) = client
+            .call_collecting(i as i64 + 3, "session/load", params.clone())
+            .await;
+        assert_eq!(reply["error"]["message"], reason, "{reply}");
+        assert!(frames.is_empty(), "{frames:?}");
+    }
+    client.close().await;
+}
+
+#[test]
+fn acp_unknown_reasoning_metadata_does_not_grant_efforts() {
+    let catalog = super::protocol::parse_model_catalog(
+        &json!({"data":[{"modelId":"unknown","available":true}]}),
+    );
+    assert!(!catalog[0].supports_effort("high"));
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let known = protocol::parse_model_catalog(&FakeCoreState::default_catalog());
+    for (models, id) in [
+        (&catalog, catalog[0].id.as_str()),
+        (&known, "local:unlisted"),
+    ] {
+        let options =
+            protocol::build_config_options(models, Some(id), "high", "ask", state.perm_caps);
+        assert!(
+            !options
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["id"] == "reasoning_effort")
+        );
+    }
+}
+
+#[tokio::test]
+async fn acp_eof_after_completion_must_leave_a_peers_pending_queue_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let (mut client, sid) = start_test_session(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
+    client.send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":sid,"prompt":[{"type":"text","text":"owned"}]}})).await;
+    client.recv().await;
+    // 终态广播尚未送达客户端，持久层已完成，而且另一个客户端已入队。
+    {
+        let mut threads = state.threads.lock().await;
+        let thread = threads.get_mut(&sid).unwrap();
+        thread["turns"][0]["status"] = json!("completed");
+        thread["desktop"]["queue"] =
+            json!({"paused":false,"items":[{"status":"pending","id":"peer"}]});
+    }
+    client.close().await;
+    assert_eq!(state.recorded_request_reads.lock().await.len(), 1);
+    assert!(state.recorded_interrupts.lock().await.is_empty());
+    assert!(state.recorded_closes.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn acp_many_unconfirmed_starts_share_one_deadline_and_keep_request_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        state.clone(),
+    );
+    let mut sessions = Vec::new();
+    for n in 1..=10 {
+        let (created, _) = client
+            .call_collecting(n, "session/new", json!({"cwd":dir.path()}))
+            .await;
+        sessions.push(created["result"]["sessionId"].clone());
+        client.recv().await;
+    }
+    state.delay_start_ms.store(10000, Ordering::SeqCst);
+    for (n, sid) in sessions.iter().enumerate() {
+        client.send(json!({"jsonrpc":"2.0","id":30+n,"method":"session/prompt","params":{"sessionId":sid,"prompt":[{"type":"text","text":"wait"}]}})).await;
+    }
+    client
+        .send(json!({"jsonrpc":"2.0","id":41,"method":"authenticate","params":{}}))
+        .await;
+    let start = std::time::Instant::now();
+    assert!(
+        client
+            .close_expect_err()
+            .await
+            .to_string()
+            .contains("unresolved")
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
+    let path = std::fs::read_dir(dir.path().join("unresolved"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let records: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(records.len(), sessions.len());
+    for sid in sessions {
+        assert!(
+            records
+                .iter()
+                .any(|r| r["sessionId"] == sid && r["requestId"].is_string())
+        );
+    }
+    assert!(state.recorded_interrupts.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn acp_provider_reset_clears_model_and_ignores_stale_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut catalog = FakeCoreState::default_catalog();
+    catalog["data"][2]["providerId"] = Value::Null;
+    let state = FakeCoreState::new(catalog);
+    let (mut client, sid) = start_test_session(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    let stale = state.threads.lock().await[&sid]["desktop"]["configuration"].clone();
+    for (id, key, value) in [
+        (3, "reasoning_effort", "high"),
+        (4, "model", "default:plain-c"),
+    ] {
+        let (result, _) = client
+            .call_collecting(
+                id,
+                "session/set_config_option",
+                json!({"sessionId":sid,"configId":key,"value":value}),
+            )
+            .await;
+        assert!(result["result"]["configOptions"].is_array(), "{result}");
+        client.recv().await;
+    }
+    let cfg = state.threads.lock().await[&sid]["desktop"]["configuration"].clone();
+    assert!(
+        cfg["model"].is_null() && cfg["parameters"]["reasoningEffort"].is_null(),
+        "{cfg}"
+    );
+    state.broadcast_tx.send(json!({"method":"areal/thread/configured","params":{"threadId":sid,"configuration":stale}})).unwrap();
+    assert!(
+        client
+            .flush_event_stream_barrier(&state, &sid, "after-stale")
+            .await
+            .is_empty()
+    );
+    let (error, _) = client
+        .call_collecting(
+            5,
+            "session/set_config_option",
+            json!({"sessionId":sid,"configId":"reasoning_effort","value":"high"}),
+        )
+        .await;
+    assert_eq!(error["error"]["code"], protocol::ERR_INVALID_PARAMS);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn warm_load_fences_old_events_and_auth_until_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let (mut client, sid) = start_test_session(
+        Options {
+            no_session_name: true,
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    let mut pages = state.history_pages.lock().await;
+    pages.insert("own:".into(),json!({"snapshotId":"snap","complete":true,"nextCursor":null,"data":[{
+        "sourceThreadId":sid,"sourceTurnId":"t","sourceTurnStatus":"completed","sourceItemId":"i",
+        "turn":{"id":"t","status":"completed"},"item":{"id":"i","type":"agentMessage","text":"history"}
+    }]}));
+    let count = state.recorded_configures.lock().await.len();
+    client
+        .send(json!({"id":3,"method":"session/load","params":{"cwd":dir.path(),"sessionId":sid}}))
+        .await;
+    tokio::time::timeout(Duration::from_secs(3), state.history_entered.notified())
+        .await
+        .unwrap();
+    // 分页连接仍阻塞，旧连接先接收计划，再回应同一连接上的模型刷新。
+    state
+        .broadcast_tx
+        .send(json!({"method":"areal/plan/updated","params":{"threadId":sid,"plan":{"steps":[]}}}))
+        .unwrap();
+    let (auth, before) = client.call_collecting(4, "authenticate", json!({})).await;
+    assert!(auth["result"].is_object(), "{auth}");
+    assert!(before.is_empty(), "{before:?}");
+    drop(pages);
+    assert_eq!(
+        client.recv().await["params"]["update"]["content"]["text"],
+        "history"
+    );
+    assert_eq!(client.recv().await["result"]["sessionId"], sid);
+    assert_eq!(state.recorded_configures.lock().await.len(), count);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn warm_load_invalid_history_never_configures_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let (mut client, sid) = start_test_session(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    let cfg = state.threads.lock().await[&sid]["desktop"]["configuration"].clone();
+    state.history_pages.lock().await.insert(
+        "own:".into(),
+        json!({"snapshotId":"bad","complete":false,"nextCursor":null,"data":[]}),
+    );
+    let (result, frames) = client.call_collecting(3,"session/load",json!({"sessionId":sid,"cwd":dir.path(),"_meta":{"areal":{"systemPrompt":{"append":"must not persist"}}}})).await;
+    assert_eq!(result["error"]["message"], "invalid history continuation");
+    assert!(frames.is_empty());
+    assert_eq!(
+        state.threads.lock().await[&sid]["desktop"]["configuration"],
+        cfg
+    );
+    assert!(
+        client
+            .flush_event_stream_barrier(&state, &sid, "old-connection-restored")
+            .await
+            .is_empty()
+    );
+    client.close().await;
+}
+
+#[tokio::test]
+async fn acp_broken_stdout_terminates_with_stdin_open() {
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(Options::default(), state.clone());
+    drop(client.reader);
+    client
+        .writer
+        .write_all(b"{\"id\":1,\"method\":\"unknown\"}\n")
+        .await
+        .unwrap();
+    let err = tokio::time::timeout(Duration::from_secs(3), client.server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::BrokenPipe
+    );
+    assert!(state.shutdown_called.load(Ordering::SeqCst));
+    drop(client.writer);
+}
+
+#[tokio::test]
+async fn acp_stale_config_reply_cannot_replace_newer_broadcast_or_its_default_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut catalog = FakeCoreState::default_catalog();
+    catalog["data"][0]["isDefault"] = json!(false);
+    let state = FakeCoreState::new(catalog);
+    let (mut client, sid) = start_test_session(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    let mut cfg = state.threads.lock().await[&sid]["desktop"]["configuration"].clone();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *state.config_gate.lock().await = Some(gate.clone());
+    client.send(json!({"id":3,"method":"session/set_config_option","params":{"sessionId":sid,"configId":"model","value":"local:model-b"}})).await;
+    tokio::time::timeout(Duration::from_secs(3), state.config_entered.notified())
+        .await
+        .unwrap();
+    let broadcast = |cfg: &Value| {
+        state.broadcast_tx.send(json!({"method":"areal/thread/configured","params":{"threadId":sid,"configuration":cfg}})).unwrap()
+    };
+    cfg["revision"] = json!(8);
+    cfg["model"] = Value::Null;
+    broadcast(&cfg);
+    let update = client.recv().await;
+    assert_eq!(
+        update["params"]["update"]["configOptions"][0]["currentValue"],
+        "local:model-a"
+    );
+    gate.notify_one();
+    let rejected = client.recv().await;
+    assert_eq!(rejected["id"], 3);
+    assert_eq!(rejected["error"]["message"], "Configuration superseded");
+    let prompt = json!({"sessionId":sid,"prompt":[{"type":"text","text":"go"}]});
+    let (ok, _) = client
+        .call_collecting(4, "session/prompt", prompt.clone())
+        .await;
+    assert_eq!(ok["result"]["stopReason"], "end_turn", "{ok}");
+    cfg["revision"] = json!(9);
+    cfg["model"] = json!({"providerId":"local","modelId":"unlisted"});
+    broadcast(&cfg);
+    assert_eq!(
+        client.recv().await["params"]["update"]["sessionUpdate"],
+        "config_option_update"
+    );
+    let (error, _) = client.call_collecting(5, "session/prompt", prompt).await;
+    assert_eq!(error["error"]["code"], protocol::ERR_AUTH_REQUIRED);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn acp_eof_waits_for_in_progress_turn_without_interrupting_pending_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let (mut client, sid) = start_test_session(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
+    client.send(json!({"id":3,"method":"session/prompt","params":{"sessionId":sid,"prompt":[{"type":"text","text":"owned"}]}})).await;
+    client.recv().await;
+    state.threads.lock().await.get_mut(&sid).unwrap()["desktop"]["queue"] =
+        json!({"paused":false,"items":[{"status":"pending","id":"peer"}]});
+    let close = tokio::spawn(client.close());
+    // 等待第一次观察捕获进行中状态，第二次观察才能看到自然完成。
+    tokio::time::timeout(Duration::from_secs(2), state.observed.notified())
+        .await
+        .unwrap();
+    state.threads.lock().await.get_mut(&sid).unwrap()["turns"][0]["status"] = json!("completed");
+    close.await.unwrap();
+    assert!(state.recorded_interrupts.lock().await.is_empty());
+    assert!(state.recorded_closes.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn acp_disconnected_turn_is_retired_only_after_settlement_or_delete() {
+    for delete in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        let (mut client, sid) = start_test_session(
+            Options {
+                data_dir: Some(dir.path().into()),
+                ..Default::default()
+            },
+            &state,
+            dir.path(),
+        )
+        .await;
+        *state.next_behavior.lock().await = TurnBehavior::DisconnectMidTurn;
+        let (reply, _) = client
+            .call_collecting(
+                3,
+                "session/prompt",
+                json!({"sessionId":sid,"prompt":[{"type":"text","text":"drop"}]}),
+            )
+            .await;
+        assert_eq!(reply["error"]["data"]["code"], "core_disconnected");
+        if delete {
+            state.threads.lock().await.get_mut(&sid).unwrap()["turns"][0]["status"] =
+                json!("completed");
+            let (resumed, _) = client
+                .call_collecting(
+                    4,
+                    "session/resume",
+                    json!({"sessionId":sid,"cwd":dir.path()}),
+                )
+                .await;
+            assert!(resumed["result"].is_object(), "{resumed}");
+            let (deleted, _) = client
+                .call_collecting(5, "session/delete", json!({"sessionId":sid}))
+                .await;
+            assert!(deleted["result"].is_object(), "{deleted}");
+            assert_eq!(state.recorded_archives.lock().await.len(), 1);
+        } else {
+            client
+                .send(json!({"method":"session/cancel","params":{"sessionId":sid}}))
+                .await;
+            tokio::time::timeout(Duration::from_secs(3), state.released.notified())
+                .await
+                .unwrap();
+            let mut threads = state.threads.lock().await;
+            let thread = threads.get_mut(&sid).unwrap();
+            assert_eq!(thread["turns"][0]["status"], "interrupted");
+            thread["turns"] = json!([]);
+        }
+        client.close().await;
+        assert!(!dir.path().join("unresolved").exists());
+    }
 }
