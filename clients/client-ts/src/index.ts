@@ -12,3 +12,4 @@ export * from "./history-projection/index.ts";
 export * from "./model-selection/index.ts";
 export * from "./composer-session/index.ts";
 export * from "./task-center-filter/index.ts";
+export * from "./browser/command-ack.ts";
