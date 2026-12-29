@@ -98,10 +98,11 @@ export class Row {
     smooth = false,
     renderKey?: string,
     onStreamFrame?: () => void,
+    readonly live = false,
   ) {
     this.key = "chat.turn/" + encodeURIComponent(turnId) + "/" + encodeItemSegment(type, itemId);
     this.renderKey = previous?.renderKey ?? renderKey ?? this.key;
-    if (previous?.parser && text.startsWith(previous.text)) {
+    if (live && previous?.parser && text.startsWith(previous.text)) {
       this.parser = previous.parser;
       const suffix = text.slice(previous.text.length);
       if (smooth) {
@@ -122,7 +123,7 @@ export class Row {
     if (this.display) return this.display();
     if (!this.parsed) {
       this.parser = new MarkdownDocument();
-      this.parsed = this.parser.update(this.text);
+      this.parsed = this.live ? this.parser.append(this.text) : this.parser.update(this.text);
     }
     return this.parsed;
   }
@@ -182,13 +183,15 @@ export class Rows implements ReadonlyListSource<Row> {
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
       const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
       if (reply && live && text && old?.text !== text) this.newReply = true;
-      const pace = smooth && reply && turn.status === "inProgress" && turn.items.at(-1) === source;
+      const liveTail = reply && turn.status === "inProgress" && turn.items.at(-1) === source;
+      const pace = smooth && liveTail;
       this.index.set(key, this.rows.length);
       const reusable =
         old &&
         old.rowKey === key &&
         old.text === text &&
         old.type === type &&
+        old.live === liveTail &&
         (type === "agentMessage" ||
           (source && old.source === source) ||
           (type === "userMessage" && !source?.content && !old.source?.content) ||
@@ -211,6 +214,7 @@ export class Rows implements ReadonlyListSource<Row> {
               pace,
               message && !old ? "message:" + this.serial++ : undefined,
               onStreamFrame,
+              liveTail,
             ),
       );
       if (pace) this.streaming = this.rows.at(-1)?.streaming;

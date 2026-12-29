@@ -4,7 +4,7 @@
 use areal_client_core::{ReceiptOutcome, SessionClientCore, SessionFreshness};
 mod projection;
 use areal_client_core::{command, find, recovery, sidebar};
-use nsh_base::text_view::{Document, MarkdownStream, Parser};
+use nsh_base::text_view::{Document, MarkdownOptions, MarkdownStream, Parser};
 use nsh_core::prelude::*;
 use projection::Projection;
 use serde_json::{Value, json};
@@ -45,19 +45,24 @@ impl MarkdownDocument {
     /// 创建空文档。
     pub fn new() -> Self {
         Self {
-            stream: MarkdownStream::new(Parser::new()),
+            stream: MarkdownStream::new(Parser::new().options(MarkdownOptions {
+                streaming: true,
+                ..Default::default()
+            })),
             text: String::new(),
         }
     }
-    /// 追加或替换文本，返回当前文档。
+    /// 完整文本按普通 Markdown 解析，保留终态未闭合的字面标记。
     pub fn update(&mut self, source: String) -> Document {
-        self.text.clone_from(&source);
-        self.stream.update(source)
+        self.text = source;
+        Parser::new().markdown(&self.text)
     }
     /// 仅将新增后缀跨桥传入，MarkdownStream 自行复用已稳定的块。
     pub fn append(&mut self, suffix: String) -> Document {
         self.text.push_str(&suffix);
-        self.stream.update(self.text.clone())
+        // 0.11.1 只接受完整 SharedString，直接从切片构造 Arc，省去临时 String。
+        self.stream
+            .update(std::sync::Arc::<str>::from(self.text.as_str()))
     }
 }
 
@@ -581,3 +586,18 @@ impl SessionBridge {
 
 #[cfg(test)]
 mod vectors;
+
+#[test]
+fn streaming_markdown_repairs_only_the_live_tail() {
+    for (open, close, visible) in [
+        ("**bold", "**", "bold"),
+        ("`code", "`", "code"),
+        ("```rs\nexample", "\n```", "example"),
+    ] {
+        let mut doc = MarkdownDocument::new();
+        assert_eq!(doc.append(open.into()).plain_text().trim(), visible);
+        let complete = format!("{open}{close}");
+        assert_eq!(doc.append(close.into()), Parser::new().markdown(&complete));
+        assert_eq!(doc.update(open.into()), Parser::new().markdown(open));
+    }
+}
