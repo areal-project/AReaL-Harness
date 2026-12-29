@@ -16,6 +16,7 @@ import type {
   RemoteAttachmentReadResult,
 } from "../../../gui/packages/client/generated/host-protocol";
 
+const lastPageKey = "areal:nsh:browser:last-page";
 type Fields = Record<string, unknown>;
 export type Request = <T>(method: string, params: Fields, commandId?: string) => Promise<T>;
 type Ack = BrowserAck & {
@@ -286,6 +287,7 @@ type WriteExpectation = {
 };
 
 export class Viewport {
+  private pageStorage?: Pick<typeof import("nsh").Storage, "getItem" | "setItem" | "removeItem">;
   private sub?: Subscription;
   private revision = 0;
   private seq = 0;
@@ -496,6 +498,9 @@ export class Viewport {
     if ((!frozen && state.phase !== "ready") || fenceChanged) this.clear();
     if (this.sub) this.sub.state = state;
     if (state.cleanupConfirmed) {
+      if (this.pageStorage && this.identity?.principal && this.identity.gatewayGeneration) {
+        void this.pageStorage.removeItem(lastPageKey).catch(() => {});
+      }
       this.sub = undefined;
       this.lastCssViewport = undefined;
       this.set({ state: undefined, pages: [], navigation: undefined });
@@ -569,6 +574,25 @@ export class Viewport {
     if (old) await this.unsubscribe(old.subscriptionId);
   }
 
+  // 重启后仅保留最近一页的标识，不存 URL、帧或控制权。必须重新订阅并由 Host 核权。
+  async showExisting(storage: NonNullable<Viewport["pageStorage"]>) {
+    this.pageStorage = storage;
+    if (this.hasActiveSubscription || this.view.pendingCommand || this.changing) return;
+    if (this.hasSubscriptionTarget) return this.show();
+    if (!this.interactive || !this.identity?.principal || !this.identity.gatewayGeneration) return;
+    const rev = this.revision;
+    let hint: { identity: BrowserViewportIdentity; page: BrowserPage };
+    try {
+      hint = JSON.parse(await storage.getItem(lastPageKey) ?? "null");
+    } catch {
+      return;
+    }
+    if (!hint?.page || !equal(hint.identity, this.identity) || !equal(hint.page.target, this.target) ||
+        this.revision !== rev || this.view.pendingCommand || this.view.state || this.changing) return;
+    this.resumePage = hint.page;
+    await this.show();
+  }
+
   async show(maxFps?: number) {
     const hybrid = this.interactive;
     const requestedFps = maxFps ?? (hybrid ? HYBRID_MAX_FPS : JPEG_DEFAULT_FPS);
@@ -624,6 +648,13 @@ export class Viewport {
     this.seq = 0;
     if (!resuming) this.set({ error: undefined });
     this.publish(s.state, undefined, s.pages);
+    if (this.interactive && this.identity?.principal && this.identity.gatewayGeneration &&
+        s.state.phase === "ready" && !s.state.cleanupConfirmed) {
+      const { target, sessionId, pageId, providerGeneration } = page;
+      void this.pageStorage?.setItem(lastPageKey, JSON.stringify({
+        identity: this.identity, page: { target, sessionId, pageId, providerGeneration },
+      })).catch(() => {});
+    }
   }
 
   // 读循环只替换最后一帧。解码完成后重验当前订阅，禁止旧结果覆盖冻结画面。
@@ -940,7 +971,7 @@ export class Viewport {
       if (isRuntimeLossError(ack.error?.code)) {
         this.onRuntimeRefreshNeeded?.();
       }
-      throw Error(ack.error?.code ?? "Browser outcome unknown");
+      throw Object.assign(Error(ack.error?.code ?? "Browser outcome unknown"), { code: ack.error?.code });
     }
     if (this.snapshot.pendingCommand?.commandId === commandId) {
       this.set({ pendingCommand: undefined });

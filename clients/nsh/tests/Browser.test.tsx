@@ -1847,3 +1847,57 @@ test("[R6-R1 P1-2/P1-3/P1-4] Real component integration: Agent auto-open from cl
   await new Promise((r) => setTimeout(r, 30));
   expect(app.count("id:browser.error")).toBe(0);
 });
+
+test("viewport click keeps the text bridge focused across mouse receipts for ASCII and Unicode", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
+  await app.press("id:probe.mode.ctrl");
+  await app.waitFor("id:browser.frame");
+  await app.press("id:browser.viewport");
+  await app.keyboard.press("a");
+  await app.type("id:browser.input.bridge", "你好");
+  const log = app.texts("id:probe.log").join("");
+  console.log("Browser committed input", log);
+  expect(log.split(",").filter(t => t.startsWith("typed:"))).toEqual(["typed:a", "typed:你", "typed:好"]);
+});
+
+test("definite busy open offers a single explicit retry without a second automatic write", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
+  await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await app.press("id:browser.toggle");
+  await app.waitFor("id:browser.empty");
+  await app.type("id:browser.url", "https://busy.example/");
+  await app.press("id:browser.go");
+  await app.waitFor("id:browser.error");
+  const opens = () => app.texts("id:probe.log").join("").split("shell:browser.session.open").length - 1;
+  expect(opens()).toBe(1);
+  await app.press("id:browser.retryOpen");
+  await app.waitFor("id:browser.viewport");
+  expect(opens()).toBe(2);
+  expect(app.count("id:browser.retryOpen")).toBe(0);
+});
+
+test("restart on the same Host reauthorizes the remembered page without replaying open", async () => {
+  const launch = (storage = {}) => open("./BrowserR1FixesProbe.tsx", {
+    platform: "macos", width: 1200, height: 860, storage,
+  });
+  const first = await launch();
+  await first.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await first.press("id:browser.toggle");
+  await first.press("id:probe.agent.triggerA");
+  await first.waitFor("id:browser.viewport");
+  const saved = first.storage();
+  expect(JSON.stringify(saved).includes("example.org")).toBe(false);
+  const rotated = await launch(Object.fromEntries(Object.entries(saved).map(([k, value]) =>
+    [k, value.replaceAll("gw-1", "gw-2")])));
+  await rotated.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await rotated.press("id:browser.toggle");
+  await rotated.waitFor("id:browser.empty");
+  expect(rotated.texts("id:probe.log").join("").includes("shell:browser.session.subscribe")).toBe(false);
+  const restarted = await launch(saved);
+  await restarted.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await restarted.press("id:browser.toggle");
+  await restarted.waitFor("id:browser.viewport");
+  const log = restarted.texts("id:probe.log").join("");
+  expect(log).toContain("shell:browser.session.subscribe");
+  expect(log.includes("shell:browser.session.open")).toBe(false);
+});
