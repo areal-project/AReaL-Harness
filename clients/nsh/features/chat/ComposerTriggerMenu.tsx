@@ -1,5 +1,5 @@
 import { statusText, tr } from "../../shared/i18n";
-import { Image, Overlay, Text, View, colorScheme, signal, type ViewRef } from "nsh";
+import { effect, Image, Overlay, Text, View, colorScheme, signal, type ViewRef } from "nsh";
 import { Icon } from "nsh-icon";
 import {
   Archive, FolderOpen, Lightbulb, MessageSquare, Paperclip, Search, Target,
@@ -30,11 +30,12 @@ import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import { floatingMaterialStyle } from "../../ui-kit/material";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
-import { decodeBase64Chunks } from "./chatFormat";
+import { imageSource, rememberImage } from "./composer/thumbnails";
+import { ImageLightboxModal } from "./ImageLightboxModal";
+import { Button as ThumbnailButton } from "nsh/base";
 import { missingAttachments, type Candidate, type triggerAt } from "./composer/catalog";
 import {
   candidateErrorMessage,
-  encodeBytesToBase64,
   pastedBlockSummary,
   type PastedBlock,
   type SelectedReferenceChip,
@@ -325,38 +326,34 @@ export function ComposerChipStrip(props: {
   pendingUploads?: () => Upload[];
   actions: ComposerChipStripActions;
 }) {
-  const openPreviewUri = signal<string | null>(null);
-  const previewCache = signal<Record<string, { loading?: boolean; error?: string; dataUri?: string }>>(
-    {},
-  );
-
-  const toggleImagePreview = (att: Attachment) => {
-    if (openPreviewUri() === att.url) {
-      openPreviewUri.set(null);
-      return;
+  const lightbox = signal<{ src: string; label: string } | undefined>(undefined);
+  const loaded = signal(0);
+  const requested = new WeakSet<Attachment>();
+  effect(() => {
+    const read = props.actions.onLoadImagePreview;
+    if (!read) return;
+    for (const file of props.attachments()) {
+      if (file.type !== "image" || imageSource(file) || requested.has(file) || missingAttachments([file]).length) continue;
+      // 只有重开时没有本地字节的附件才需要回读。
+      requested.add(file);
+      void read(file).then(preview => {
+        rememberImage(preview, file);
+        loaded.update(n => n + 1);
+      }).catch(() => requested.delete(file));
     }
-    openPreviewUri.set(att.url);
-    const cached = previewCache()[att.url];
-    if (cached?.dataUri || cached?.loading || !props.actions.onLoadImagePreview) return;
-    previewCache.set({ ...previewCache(), [att.url]: { loading: true } });
-    void props.actions
-      .onLoadImagePreview(att)
-      .then((res) => {
-        // 逐片解码再合并为单一无内部填充的 base64，确保多片图片原生预览零损坏。
-        const mergedBytes = decodeBase64Chunks(res.chunks);
-        const mergedB64 = encodeBytesToBase64(mergedBytes);
-        previewCache.set({
-          ...previewCache(),
-          [att.url]: { dataUri: `data:${res.mimeType};base64,${mergedB64}` },
-        });
-      })
-      .catch((e) => {
-        previewCache.set({
-          ...previewCache(),
-          [att.url]: { error: e instanceof Error ? e.message : String(e) },
-        });
-      });
-  };
+  });
+  function thumbnail(file: Attachment | Upload, id: string) {
+    loaded();
+    const src = imageSource(file);
+    if (!src) return <Icon icon={file.type === "image" ? ImageIcon : File} size={12} class={iconClassFor(colorScheme(), "muted")} />;
+    return (
+      <ThumbnailButton testID={id} accessibilityLabel={tr("Preview") + " " + file.name}
+        class="size-10 rounded-md overflow-hidden hover:opacity-80 focus-visible:border-ring focus-visible:border"
+        onPress={() => lightbox.set({ src, label: file.name })}>
+        <Image src={src} class="size-full object-cover" />
+      </ThumbnailButton>
+    );
+  }
 
   return (
     <View>
@@ -377,7 +374,6 @@ export function ComposerChipStrip(props: {
 
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
-        const activePreview = openPreviewUri();
 
         return (
           <View testID="composer.chipStrip" style={{ gap: 6 }}>
@@ -479,7 +475,6 @@ export function ComposerChipStrip(props: {
               ))}
 
               {files.map((file, idx) => {
-                const isImage = file.type === "image" || file.mimeType.startsWith("image/");
                 const isBroken = missingAttachments([file]).length > 0;
                 return (
                   <View
@@ -498,24 +493,10 @@ export function ComposerChipStrip(props: {
                       backgroundColor: palette.surface,
                     }}
                   >
-                    <Icon
-                      icon={isImage ? ImageIcon : File}
-                      size={12}
-                      class={iconClassFor(scheme, "muted")}
-                    />
+                    {thumbnail(file, "composer.attachment.preview." + idx)}
                     <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
                       {file.name}
                     </Text>
-                    {isImage && !isBroken && props.actions.onLoadImagePreview ? (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        testID={`composer.attachment.preview.${idx}`}
-                        onPress={() => toggleImagePreview(file)}
-                      >
-                        {activePreview === file.url ? tr("Hide") : tr("Preview")}
-                      </Button>
-                    ) : null}
                     <Button
                       variant="ghost"
                       size="xs"
@@ -530,16 +511,6 @@ export function ComposerChipStrip(props: {
               })}
 
               {uploads.map((up, idx) => {
-                const isImage = up.type === "image" || up.mimeType.startsWith("image/");
-                let dataUri: string | null = null;
-                if (isImage && up.chunks.length > 0) {
-                  try {
-                    const merged = decodeBase64Chunks(up.chunks);
-                    dataUri = `data:${up.mimeType};base64,${encodeBytesToBase64(merged)}`;
-                  } catch {
-                    dataUri = null;
-                  }
-                }
                 return (
                   <View
                     testID={`composer.upload.${idx}`}
@@ -557,18 +528,7 @@ export function ComposerChipStrip(props: {
                       backgroundColor: palette.surface,
                     }}
                   >
-                    {dataUri ? (
-                      <Image
-                        src={dataUri}
-                        style={{ width: 20, height: 20, borderRadius: 4 }}
-                      />
-                    ) : (
-                      <Icon
-                        icon={isImage ? ImageIcon : File}
-                        size={12}
-                        class={iconClassFor(scheme, "muted")}
-                      />
-                    )}
+                    {thumbnail(up, "composer.upload.preview." + idx)}
                     <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
                       {up.name}
                     </Text>
@@ -585,51 +545,12 @@ export function ComposerChipStrip(props: {
                 );
               })}
             </View>
-
-            {activePreview ? (
-              (() => {
-                const entry = previewCache()[activePreview];
-                if (!entry) return null;
-                return (
-                  <View
-                    testID="composer.attachment.previewPanel"
-                    style={{
-                      padding: tokens.spacing.xs,
-                      borderRadius: tokens.radius.sm,
-                      borderWidth: 1,
-                      borderColor: palette.border,
-                      backgroundColor: palette.surface,
-                      gap: 4,
-                    }}
-                  >
-                    {entry.loading ? (
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Spinner size="sm" />
-                        <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
-                          {tr("Loading image preview…")}
-                        </Text>
-                      </View>
-                    ) : entry.error ? (
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.micro,
-                          color: palette.warningText,
-                        }}
-                      >
-                        {statusText(entry.error)}
-                      </Text>
-                    ) : entry.dataUri ? (
-                      <Image
-                        src={entry.dataUri}
-                        style={{ width: 120, height: 80, borderRadius: tokens.radius.sm }}
-                      />
-                    ) : null}
-                  </View>
-                );
-              })()
-            ) : null}
           </View>
         );
+      }}
+      {() => {
+        const image = lightbox();
+        return image ? <ImageLightboxModal src={image.src} label={image.label} onClose={() => lightbox.set(undefined)} /> : null;
       }}
     </View>
   );
