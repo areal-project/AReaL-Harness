@@ -985,14 +985,17 @@ test("approval denial needs no detail token and retains the original UNKNOWN loc
       throw Error("UNKNOWN");
     });
     const controller = new DecisionController(() => actions);
+    controller.update([queue[1]], 1);
     controller.update([...queue].reverse(), 1);
     expect(controller.snapshot().queue[0].kind).toBe("approval");
     const reading = controller.refresh();
     if (!loading) { fail(); await reading; }
     expect(controller.snapshot().detail?.kind).toBe(loading ? "loading" : "error");
-    await rejects(() => controller.denyPending(queue[0]), "UNKNOWN");
+    controller.update(queue.map(item => ({ ...item })), 1);
+    await rejects(() => controller.denyPending(queue[0], 0), "TARGET_CHANGED");
+    await rejects(() => controller.denyPending(queue[0], 1), "UNKNOWN");
     if (loading) { fail(); await reading; }
-    await rejects(() => controller.denyPending(queue[0]), "TARGET_CHANGED");
+    await rejects(() => controller.denyPending(queue[0], 1), "TARGET_CHANGED");
     expect(writes).toEqual([{
       commandId: controller.snapshot().submission?.commandId, threadId: owner.threadId,
       turnId: "turn", interactionId: "a", argumentsDigest: digest, decision: "deny",

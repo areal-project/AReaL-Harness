@@ -406,6 +406,7 @@ test("question shortcuts select, collapse, resume and submit without consuming c
   await app.keyboard.press("escape");
   await app.waitFor("id:decision.question.expand");
   expect(app.count(option(2))).toBe(0);
+  expect(app.count("id:decision.queue")).toBe(0);
   await app.type("id:composer.input", "draft 1");
   await app.press("id:decision.question.expand");
   await app.keyboard.press("enter");

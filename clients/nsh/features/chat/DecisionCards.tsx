@@ -106,11 +106,7 @@ export function DecisionCards(props: DecisionCardsProps) {
     snap.set(decisions.snapshot());
   };
 
-  const activeKey = () => {
-    const cur = snap();
-    const item = cur.queue[cur.selected];
-    return item ? `${item.turnId}:${item.requestId}:${item.argumentsDigest ?? ""}` : "";
-  };
+  const deferredQuestion = signal<QuestionCard | undefined>(undefined);
 
   const runRefresh = async () => {
     submitError.set("");
@@ -246,7 +242,7 @@ export function DecisionCards(props: DecisionCardsProps) {
             {/* 多待办队列 1/N 切换栏 */}
             {() => {
               const cur = snap();
-              if (cur.count <= 1) return null;
+              if (cur.count <= 1 || (cur.detail?.kind === "ready" && cur.detail.value === deferredQuestion())) return null;
               const s = colorScheme();
               const p = surfacePalette(s);
               const line = hairlineTokens(s);
@@ -379,7 +375,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                 if (item?.kind !== "approval" || !item.argumentsDigest || !workflow.actions()?.denyPending) return null;
                 return (
                   <Button size="sm" variant="destructive" testID="decision.approval.deny"
-                    disabled={isLocked()} onPress={() => void runSubmit(decisions.denyPending(item))}>
+                    disabled={isLocked()} onPress={() => void runSubmit(decisions.denyPending(item, state.generation))}>
                     {DECISION_LABELS.deny}
                   </Button>
                 );
@@ -462,7 +458,8 @@ export function DecisionCards(props: DecisionCardsProps) {
                 const questionCard = cur.detail.value;
                 return (
                   <QuestionCardView
-                    keyId={untracked(() => activeKey())}
+                    collapsed={() => deferredQuestion() === questionCard}
+                    onCollapse={value => deferredQuestion.set(value ? questionCard : undefined)}
                     card={questionCard}
                     stepIndex={() => snap().step}
                     answers={() => snap().answers}
@@ -953,7 +950,8 @@ function BrowserApprovalPreview(props: {
 }
 
 function QuestionCardView(props: {
-  keyId: string;
+  collapsed: () => boolean;
+  onCollapse: (value: boolean) => void;
   card: QuestionCard;
   stepIndex: () => number;
   answers: () => Record<string, string>;
@@ -993,7 +991,7 @@ function QuestionCardView(props: {
 
   let customInput: InputRef | undefined;
   let root: ViewRef | undefined;
-  const collapsed = signal(false);
+  const collapsed = props.collapsed;
   const focused = signal(false);
   const composing = signal(false);
   const complete = (index: number) => {
@@ -1022,7 +1020,7 @@ function QuestionCardView(props: {
   const later = () => {
     if (props.locked() || composing()) return;
     focused.set(false);
-    collapsed.set(true);
+    props.onCollapse(true);
     props.restoreFocus?.();
   };
   effect(() => {
@@ -1039,7 +1037,7 @@ function QuestionCardView(props: {
   return (
     <View testID="decision.question" focusable ref={node => { root = node; }}>
       {() => collapsed() ? (
-        <Button size="sm" variant="ghost" testID="decision.question.expand" onPress={() => { collapsed.set(false); root?.focus(); }}>
+        <Button size="sm" variant="ghost" testID="decision.question.expand" onPress={() => { props.onCollapse(false); root?.focus(); }}>
           {tr("Question waiting · Expand")}
         </Button>
       ) : (

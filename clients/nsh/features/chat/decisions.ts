@@ -188,6 +188,7 @@ export class DecisionController {
   snapshot() {
     const draft = this.drafts.get(this.key);
     return {
+      generation: this.generation,
       queue: this.queue.slice(),
       selected: this.selected,
       count: this.queue.length,
@@ -200,9 +201,11 @@ export class DecisionController {
   update(interactions: readonly Interaction[], generation: number) {
     const previous = this.item,
       key = this.key;
+    const hadApproval = this.queue.some(i => i.kind === "approval");
     this.queue = interactions.filter((i) => i.status === "pending")
       .sort((a, b) => Number(b.kind === "approval") - Number(a.kind === "approval"));
-    this.selected = Math.max(
+    // 新审批先于已打开的问题。手动切回问题后，重复快照不能抢走焦点。
+    this.selected = !hadApproval && this.queue[0]?.kind === "approval" ? 0 : Math.max(
       0,
       this.queue.findIndex((i) => keyOf(i) === key),
     );
@@ -306,10 +309,12 @@ export class DecisionController {
     // 草稿保留当前输入，提交前统一校验选项，避免无效编辑后误交旧答案。
     draft.answers = setNullDict(draft.answers, q.id, text);
   }
-  async denyPending(item: Interaction) {
+  async denyPending(item: Interaction, generation: number | undefined) {
     const actions = this.actions();
     const digest = item.argumentsDigest;
-    if (!actions?.denyPending || item !== this.item || item.kind !== "approval" ||
+    if (!actions?.denyPending || generation !== this.generation || keyOf(item) !== this.key ||
+        item.kind !== "approval" || this.item?.kind !== "approval" || digest !== this.item.argumentsDigest ||
+        item.expiresAt !== this.item.expiresAt ||
         !digest || !/^[a-f0-9]{64}$/i.test(digest) || this.submissions.has(this.submissionKey()))
       throw Error("TARGET_CHANGED");
     this.invalidate();
