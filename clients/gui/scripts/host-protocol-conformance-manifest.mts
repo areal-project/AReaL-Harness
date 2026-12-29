@@ -181,21 +181,21 @@ export function assertLiveConformance(head: Schema, ex: SMap, env = process.env)
   const f = env.AREAL_CONFORMANCE_BASE_SCHEMA;
   const ref = env.AREAL_CONFORMANCE_BASE || env.AREAL_DESIGN_BASE || "origin/main";
   let base: Schema;
+  let paths: string[] = [];
   try {
     const opts = { encoding: "utf8" as const, maxBuffer: 32 * 1024 * 1024, env };
     const args = ["show", `${ref}:schemas/areal-host-protocol-v1.json`];
     base = JSON.parse(f ? readFileSync(f, "utf8") : execFileSync("git", args, opts)) as Schema;
     if (!base?.["x-current"]) throw new Error("missing x-current");
+    if (!f) {
+      // 与 git show 使用同一基准，比较提交树，避免把本地未提交文件计入探针要求。
+      const diff = ["diff", "--name-only", ref, "HEAD", "--", ":/core/host/src"];
+      paths = execFileSync("git", diff, opts).split("\n").filter(Boolean);
+    }
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
     throw new Error(`Unavailable conformance base schema (${f || ref}): ${why}`);
   }
-  const paths = execFileSync("git", ["diff", "--name-only", ref, "--", ":/core/host/src"], {
-    encoding: "utf8",
-    env,
-  })
-    .trim()
-    .split("\n");
   const r = verifyDiffMappedConformance(base, head, ex, undefined, paths);
   return (assert.equal(r.ok, true, r.message), r);
 }
