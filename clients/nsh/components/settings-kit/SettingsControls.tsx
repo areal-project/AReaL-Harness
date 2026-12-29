@@ -39,7 +39,7 @@ export function SettingsSearchInput(props: Omit<InputProps, "role">) {
 export function elevatedTabPillColors(scheme: "light" | "dark", active: boolean) {
   const p = surfacePalette(scheme);
   const h = hairlineTokens(scheme);
-  const bg = active ? (scheme === "dark" ? "#333336" : p.bg) : "transparent";
+  const bg = active ? p.tabSelected : "transparent";
   const fg = active ? p.text : p.muted;
   return {
     bg,

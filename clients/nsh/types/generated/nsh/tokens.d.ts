@@ -7,6 +7,8 @@ declare module "nsh" {
     "accent-foreground": string;
     "background": string;
     "border": string;
+    "bot-badge": string;
+    "bot-badge-foreground": string;
     "card": string;
     "card-foreground": string;
     "chart-1": string;
@@ -19,11 +21,18 @@ declare module "nsh" {
     "input": string;
     "muted": string;
     "muted-foreground": string;
+    "nav-hover": string;
+    "nav-selected": string;
+    "nav-selected-hover": string;
     "popover": string;
     "popover-foreground": string;
     "primary": string;
     "primary-foreground": string;
     "radius": number;
+    "radius-lg": number;
+    "radius-md": number;
+    "radius-nav": number;
+    "radius-sm": number;
     "ring": string;
     "secondary": string;
     "secondary-foreground": string;
@@ -35,5 +44,9 @@ declare module "nsh" {
     "sidebar-primary": string;
     "sidebar-primary-foreground": string;
     "sidebar-ring": string;
+    "success": string;
+    "surface": string;
+    "surface-elevated": string;
+    "warning": string;
   }
 }

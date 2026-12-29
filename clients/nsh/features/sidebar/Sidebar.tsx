@@ -40,7 +40,6 @@ import {
   EDGE_FADE,
   TITLE_BAR_HEIGHT,
   iconClassFor,
-  navSelectedFill,
   statusDotColors,
 } from "../../ui-kit/design";
 import { materialPalette } from "../../ui-kit/material";
@@ -257,8 +256,7 @@ export function Sidebar(props: {
         <BaseButton
           accessibilityLabel={g.name}
           onPress={() => collapse(id, !closed)}
-          class="flex-row items-center gap-1.5 rounded-md px-2 hover:bg-black/5 dark:hover:bg-white/10"
-          style={{ flex: 1, height: 28, minWidth: 0 }}
+          class="flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 hover:bg-nav-hover flex-1 h-7 min-w-0"
         >
           <Icon icon={Folder} size={14} class={iconClassFor(scheme, "muted")} />
           <Text
@@ -307,16 +305,8 @@ export function Sidebar(props: {
                 }
                 accessibilityLabel={row.title.replace(/\s+/g, " ") + marker}
                 onPress={() => props.select(row.target)}
-                class="flex-row items-center gap-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-                style={{
-                  height: 30,
-                  marginLeft: 10,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  borderRadius: tokens.radius.sm,
-                  borderCurve: "continuous",
-                  backgroundColor: selected ? navSelectedFill(scheme) : "transparent",
-                }}
+                class="flex-row items-center gap-2 h-[30px] ml-2.5 px-2 rounded-(--radius-sm) corner-squircle hover:bg-nav-hover"
+                classList={{ "bg-nav-selected hover:bg-nav-selected-hover": selected }}
               >
                 {dotColor ? (
                   <View
@@ -373,8 +363,7 @@ export function Sidebar(props: {
             testID={"sidebar.more/" + encodeURIComponent(id)}
             accessibilityLabel={tr("Show more")}
             onPress={() => expand(id, limit + batch)}
-            class="flex-row items-center rounded-md px-2 hover:bg-black/5 dark:hover:bg-white/10"
-            style={{ height: 26, marginLeft: 12 }}
+            class="flex-row items-center rounded-(--radius-nav) px-2 hover:bg-nav-hover h-[26px] ml-3"
           >
             <Text style={{ fontSize: 12, color: palette.muted }}>{tr("Show more")}</Text>
           </BaseButton>
@@ -640,12 +629,7 @@ export function Sidebar(props: {
           accessibilityLabel={tr("New conversation")}
           disabled={!!props.busy}
           onPress={props.newConversation ?? props.actions[1].onSelect}
-          class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
-          style={{
-            height: 32,
-            borderRadius: 8,
-            opacity: props.busy ? 0.5 : 1,
-          }}
+          class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-8 hover:bg-nav-hover disabled:opacity-50"
         >
           <Icon icon={SquarePen} size={15} class={iconClassFor(colorScheme(), "muted")} />
           <Text
@@ -666,13 +650,10 @@ export function Sidebar(props: {
             testID="surface.tasks"
             accessibilityLabel={tr("Tasks")}
             onPress={() => props.onOpenSurface?.("tasks")}
-            class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
-            style={{
-              height: 30,
-              borderRadius: 8,
-              opacity: props.tasksUnavailable ? 0.65 : 1,
-              backgroundColor:
-                props.activeSurface === "tasks" ? navSelectedFill(colorScheme()) : "transparent",
+            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover"
+            classList={{
+              "bg-nav-selected hover:bg-nav-selected-hover": props.activeSurface === "tasks",
+              "opacity-65": props.tasksUnavailable,
             }}
           >
             <Icon
@@ -702,11 +683,7 @@ export function Sidebar(props: {
             testID="surface.plugins"
             accessibilityLabel={tr("Plugins")}
             onPress={props.onOpenPlugins}
-            class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
-            style={{
-              height: 30,
-              borderRadius: 8,
-            }}
+            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover"
           >
             <Icon icon={Plug} size={15} class={iconClassFor(colorScheme(), "muted")} />
             <Text
@@ -728,13 +705,10 @@ export function Sidebar(props: {
             testID="surface.bots"
             accessibilityLabel="Bots"
             onPress={() => props.onOpenSurface?.("bots")}
-            class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
-            style={{
-              height: 30,
-              borderRadius: 8,
-              opacity: props.managementUnavailable ? 0.65 : 1,
-              backgroundColor:
-                props.activeSurface === "bots" ? navSelectedFill(colorScheme()) : "transparent",
+            class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover"
+            classList={{
+              "bg-nav-selected hover:bg-nav-selected-hover": props.activeSurface === "bots",
+              "opacity-65": props.managementUnavailable,
             }}
           >
             <Icon
@@ -831,12 +805,7 @@ export function Sidebar(props: {
                   accessibilityLabel={tr("Open a project (optional)")}
                   disabled={props.canAddProject === false || !!props.busy}
                   onPress={props.onAddProject}
-                  class="flex-row items-center gap-2 rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
-                  style={{
-                    height: 30,
-                    borderRadius: 8,
-                    opacity: props.canAddProject === false || props.busy ? 0.5 : 1,
-                  }}
+                  class="flex-row items-center gap-2 rounded-(--radius-nav) px-2.5 h-[30px] hover:bg-nav-hover disabled:opacity-50"
                 >
                   <Text
                     style={{
@@ -907,10 +876,9 @@ export function RestartNotice(props: {
       {props.retry ? (
         <BaseButton
           testID="host.upgrade.restart-when-idle"
-          style={{ height: 30, width: "100%", justifyContent: "center", backgroundColor: surfacePalette(colorScheme()).border }}
           disabled={props.busy}
           onPress={props.retry}
-          class="rounded-lg px-2.5 hover:bg-black/5 dark:hover:bg-white/10"
+          class="h-[30px] w-full justify-center rounded-(--radius-nav) px-2.5 bg-border hover:bg-nav-hover"
         >
           <Text style={{ fontSize: tokens.typography.micro, color: surfacePalette(colorScheme()).text }}>
             {props.busy ? tr("Checking…") : detail?.category === "globalStopPending" ? tr("Check stop status") : detail ? tr("Retry if idle") : tr("Restart Host if idle")}

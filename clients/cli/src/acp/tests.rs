@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -75,6 +75,7 @@ struct FakeCoreState {
     close_resources_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     close_resources_entered: Arc<tokio::sync::Notify>,
     approval_ttl: u64,
+    approval_arguments: Option<Value>,
     delay_start_ms: Arc<AtomicU64>,
     last_admitted_turn_id: Arc<Mutex<Option<String>>>,
     broadcast_tx: tokio::sync::broadcast::Sender<Value>,
@@ -82,6 +83,8 @@ struct FakeCoreState {
     recorded_interactions: Arc<Mutex<Vec<Value>>>,
     recorded_interrupts: Arc<Mutex<Vec<Value>>>,
     recorded_request_reads: Arc<Mutex<Vec<Value>>>,
+    registered_store: Option<PathBuf>,
+    recorded_routes: Arc<Mutex<Vec<Option<PathBuf>>>>,
     recorded_reattaches: Arc<Mutex<Vec<bool>>>,
     recorded_forks: Arc<Mutex<Vec<Value>>>,
     recorded_compacts: Arc<Mutex<Vec<Value>>>,
@@ -123,6 +126,7 @@ impl FakeCoreState {
             close_resources_gate: Arc::new(Mutex::new(None)),
             close_resources_entered: Arc::new(tokio::sync::Notify::new()),
             approval_ttl: 300,
+            approval_arguments: None,
             delay_start_ms: Arc::new(AtomicU64::new(0)),
             last_admitted_turn_id: Arc::new(Mutex::new(None)),
             broadcast_tx,
@@ -130,6 +134,8 @@ impl FakeCoreState {
             recorded_interactions: Arc::new(Mutex::new(Vec::new())),
             recorded_interrupts: Arc::new(Mutex::new(Vec::new())),
             recorded_request_reads: Arc::new(Mutex::new(Vec::new())),
+            registered_store: None,
+            recorded_routes: Arc::new(Mutex::new(Vec::new())),
             recorded_reattaches: Arc::new(Mutex::new(Vec::new())),
             recorded_forks: Arc::new(Mutex::new(Vec::new())),
             recorded_compacts: Arc::new(Mutex::new(Vec::new())),
@@ -207,10 +213,11 @@ impl WorkspaceConnector for LoopbackCoreConnector {
     ) -> BoxFuture<'a, Result<ConnectedCore>> {
         let state = self.state.clone();
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        let data_dir = route
-            .map(|r| r.data_dir.clone())
-            .unwrap_or_else(|| cwd.join(".state"));
+        let indexed = route.map(|r| r.data_dir.clone());
+        let candidate = indexed.clone().unwrap_or_else(|| cwd.join(".state"));
+        let data_dir = state.registered_store.clone().unwrap_or(candidate);
         Box::pin(async move {
+            state.recorded_routes.lock().await.push(indexed);
             state
                 .recorded_reattaches
                 .lock()
@@ -848,6 +855,9 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                             }
                                         }
                                         TurnBehavior::ApprovalThenComplete { tool, remember_allowed } => {
+                                            let args = server_state.approval_arguments.clone()
+                                                .unwrap_or_else(|| json!({"command": format!("cmd-{n}")}));
+                                            let digest = areal_local_service::storage::digest(args.to_string().as_bytes());
                                             let req_ev = json!({
                                                 "method": "areal/interaction/requested",
                                                 "params": {
@@ -861,8 +871,8 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                                         "status": "pending",
                                                         "expiresAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + server_state.approval_ttl,
                                                         "tool": tool,
-                                                        "effectiveArguments": {"command": format!("cmd-{n}")},
-                                                        "argumentsDigest": format!("sha256:digest-{n}"),
+                                                        "effectiveArguments": args,
+                                                        "argumentsDigest": format!("sha256:{digest}"),
                                                         "effectivePermissions": {"rememberAllowed": remember_allowed},
                                                         "questions": []
                                                     }
@@ -2993,6 +3003,13 @@ async fn r3_finding2_stale_warm_client_does_not_overwrite_newer_plan_effort_or_i
 
 #[tokio::test]
 async fn r3_finding3_resume_installs_ask_approvals_on_unconfigured_thread_when_lacking_presets() {
+    let defaults = serde_json::to_value(areal_protocol::desktop::ClientOptions::default()).unwrap();
+    for options in [defaults, json!({})] {
+        resume_unconfigured_thread(options).await;
+    }
+}
+
+async fn resume_unconfigured_thread(options: Value) {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -3002,7 +3019,6 @@ async fn r3_finding3_resume_installs_ask_approvals_on_unconfigured_thread_when_l
         permission_full_access: false,
     };
 
-    // Pre-populate an unconfigured thread (empty options={}, no permissionPreset, no approvalTools)
     let raw_tid = "thread-unconfigured-1".to_owned();
     state.threads.lock().await.insert(
         raw_tid.clone(),
@@ -3015,7 +3031,7 @@ async fn r3_finding3_resume_installs_ask_approvals_on_unconfigured_thread_when_l
                     "revision": 1,
                     "model": {"providerId": "local", "providerRevision": 1, "modelId": "model-a"},
                     "parameters": {},
-                    "options": {}
+                    "options": options
                 }
             }
         }),
@@ -3039,7 +3055,7 @@ async fn r3_finding3_resume_installs_ask_approvals_on_unconfigured_thread_when_l
             json!({"sessionId": raw_tid, "cwd": workspace}),
         )
         .await;
-    assert_eq!(resumed["result"]["sessionId"], raw_tid);
+    assert_eq!(resumed["result"]["sessionId"], raw_tid, "{resumed}");
     let _ = client.recv().await; // available_commands_update
 
     // Must have invoked areal/thread/configure with expectedRevision=1 installing approvalTools=["*"]!
@@ -3607,6 +3623,68 @@ async fn start_test_session(
 }
 
 #[tokio::test]
+async fn acp_route_resumes_registered_store_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let candidate = cwd.join(".state");
+    let registered = cwd.join("registered");
+    for path in [&candidate, &registered] {
+        std::fs::create_dir(path).unwrap();
+    }
+    let mut state = FakeCoreState::new(FakeCoreState::default_catalog());
+    state.registered_store = Some(registered.clone());
+    let options = Options {
+        data_dir: Some(cwd.clone()),
+        ..Default::default()
+    };
+    let (client, sid) = start_test_session(options.clone(), &state, &cwd).await;
+    client.close().await;
+    let path = cwd.join(format!("sessions/{sid}.json"));
+    let saved = std::fs::read(&path).unwrap();
+    let entry: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(entry["dataDir"], json!(registered));
+    assert_eq!(entry["threadId"], sid);
+
+    // 重启后不再替换候选目录，必须由磁盘索引传入原登记目录。
+    state.registered_store = None;
+    let mut client = AcpTestHarness::start(options, state.clone());
+    client
+        .call_collecting(1, "initialize", json!({"protocolVersion":1}))
+        .await;
+    let (wrong, _) = client
+        .call_collecting(
+            2,
+            "session/resume",
+            json!({"sessionId":sid,"cwd":candidate}),
+        )
+        .await;
+    assert_eq!(wrong["error"]["data"]["code"], "session_in_other_folder");
+    let params = json!({"sessionId":sid,"cwd":cwd});
+    std::fs::write(&path, "{").unwrap();
+    let (corrupt, _) = client
+        .call_collecting(3, "session/resume", params.clone())
+        .await;
+    assert!(
+        corrupt["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("corrupt ACP session index")
+    );
+    assert_eq!(*state.recorded_routes.lock().await, [None]);
+
+    std::fs::write(&path, saved).unwrap();
+    let (resumed, _) = client.call_collecting(4, "session/resume", params).await;
+    assert_eq!(resumed["result"]["sessionId"], sid, "{resumed}");
+    assert_eq!(
+        *state.recorded_routes.lock().await,
+        [None, Some(registered)]
+    );
+    assert_eq!(state.threads.lock().await.len(), 1);
+    assert_eq!(state.recorded_configures.lock().await.len(), 1);
+    client.close().await;
+}
+
+#[tokio::test]
 async fn acp_route_rejects_missing_corrupt_and_foreign_indices_before_open() {
     let dir = tempfile::tempdir().unwrap();
     let state = FakeCoreState::new(FakeCoreState::default_catalog());
@@ -3733,23 +3811,103 @@ async fn acp_approval_rejects_wrong_digest_and_malformed_grants_once() {
 }
 
 #[tokio::test]
+async fn acp_approval_allow_once_prompts_again_for_identical_call_in_same_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let args = json!({"command":"echo identical"});
+    state.approval_arguments = Some(args.clone());
+    *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+        tool: "run_command".into(),
+        remember_allowed: true,
+    };
+    let options = Options {
+        data_dir: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let (mut client, sid) = start_test_session(options, &state, dir.path()).await;
+    let mut first_grant: Option<Value> = None;
+    for (id, option) in [(3, "allow_once"), (4, "reject_once")] {
+        client
+            .send(json!({"jsonrpc":"2.0","method":"session/prompt","id":id,
+            "params":{"sessionId":sid,"prompt":[{"type":"text","text":"run"}]}}))
+            .await;
+        let req = client.recv().await;
+        assert_eq!(req["method"], "session/request_permission", "{req}");
+        assert_eq!(req["params"]["sessionId"], sid);
+        assert_eq!(req["params"]["toolCall"]["rawInput"], args);
+        assert!(
+            req["params"]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["optionId"] == "allow_always")
+        );
+        let response = json!({"jsonrpc":"2.0","id":req["id"],"result":{
+            "outcome":{"outcome":"selected","optionId":option}}});
+        if let Some(grant) = first_grant.take() {
+            assert_ne!(req["id"], grant["id"]);
+            client.send(grant).await;
+        } else {
+            first_grant = Some(response.clone());
+        }
+        client.send(response).await;
+        loop {
+            let frame = client.recv().await;
+            assert_ne!(frame["method"], "session/request_permission");
+            if frame["id"] == id {
+                assert_eq!(frame["result"]["stopReason"], "end_turn");
+                break;
+            }
+        }
+    }
+    let sent = state.recorded_interactions.lock().await.clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["decision"], "allowOnce");
+    assert_eq!(sent[1]["decision"], "deny");
+    assert_ne!(sent[0]["requestId"], sent[1]["requestId"]);
+    assert!(sent[0]["argumentsDigest"].is_string());
+    assert_eq!(sent[0]["argumentsDigest"], sent[1]["argumentsDigest"]);
+    assert_eq!(state.recorded_reattaches.lock().await.len(), 1);
+    client.close().await;
+}
+
+#[tokio::test]
 async fn acp_approval_static_modes_answer_once_without_client() {
     use super::ApprovalMode::{Allow, Reject};
-    for (approval_mode, decision) in [(Allow, "allowOnce"), (Reject, "deny")] {
+    for (approval_mode, scope, yolo, decision) in [
+        (Allow, None, false, "allowOnce"),
+        (Reject, None, false, "deny"),
+        (
+            Allow,
+            Some(json!({"readRoots":["/outside"],"writeRoots":["/outside"]})),
+            false,
+            "deny",
+        ),
+        (Allow, Some(json!({"network":true})), false, "deny"),
+        (Allow, Some(json!({"network":true})), true, "allowOnce"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
-        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        let mut state = FakeCoreState::new(FakeCoreState::default_catalog());
+        state.approval_arguments = scope
+            .as_ref()
+            .map(|request| json!({"command":"run","permissionRequest":request}));
         let options = Options {
             approval_mode,
+            permissions: yolo.then(|| "YOLO".into()),
             data_dir: Some(dir.path().into()),
             ..Default::default()
         };
         let (mut client, sid) = start_test_session(options, &state, dir.path()).await;
         let config = state.recorded_configures.lock().await[0].clone();
-        assert_eq!(config["options"]["permissionPreset"], "ask");
-        assert_eq!(config["options"]["approvalTools"], json!(["*"]));
+        if yolo {
+            assert_eq!(config["options"]["permissionPreset"], "fullAccess");
+        } else {
+            assert_eq!(config["options"]["permissionPreset"], "ask");
+            assert_eq!(config["options"]["approvalTools"], json!(["*"]));
+        }
         *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
             tool: "run_command".into(),
-            remember_allowed: true,
+            remember_allowed: scope.is_none(),
         };
         let (done, events) = client
             .call_collecting(
@@ -3766,7 +3924,10 @@ async fn acp_approval_static_modes_answer_once_without_client() {
         );
         let sent = state.recorded_interactions.lock().await.clone();
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["decision"], decision);
+        assert_eq!(
+            sent[0]["decision"], decision,
+            "scope={scope:?}, yolo={yolo}"
+        );
         client.close().await;
     }
 }

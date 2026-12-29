@@ -42,6 +42,8 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
     await app.press("id:swarm.collapse");
     await app.waitFor("id:swarm.quiet");
     expect(app.spanStyle("text:No open asks").color.slice(0,7)).toBe(surfacePalette("light").muted);
+    await app.hover("id:swarm.strip");
+    expect(app.viewStyle("id:swarm.strip")?.backgroundColor?.slice(0, 7)).toBe(surfacePalette("light").pillBg);
     await app.press("id:swarm.strip");
     await app.waitFor("id:swarm.patch");
 });

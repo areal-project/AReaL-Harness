@@ -315,4 +315,13 @@ if [[ "$#" == 2 && "$1" == test && "$2" == . ]]; then
   nsh test --target macos --headless tests/visual/*Visual.test.tsx
   exec bash verification/visual.sh
 fi
+if [[ "${1:-}" == build ]]; then
+  # NSH 对未识别的静态类只告警。保留完整输出，pipefail 同时传播原始构建失败。
+  NO_COLOR=1 nsh "$@" 2>&1 | awk '
+    { print }
+    /unknown class/ { unknown = 1 }
+    END { if (unknown) exit 1 }
+  '
+  exit
+fi
 exec nsh "$@"
