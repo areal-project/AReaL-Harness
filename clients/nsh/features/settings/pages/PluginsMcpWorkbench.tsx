@@ -1362,7 +1362,27 @@ export function PluginsMcpPage(props: {
 
   const liveGeneration = () => activeServiceGeneration(resolveProject());
   let pluginCtrl = new PluginController(props.ctx.host, resolveTarget(), liveGeneration());
-  let skillsCtrl = new SkillsController(props.ctx.host, resolveTarget());
+  // 复用 SkillsSection 发起的读取。切换项目或卸载后，旧请求的错误不可回到当前页签。
+  const skillReaders = {
+    user: new SettingsReader<void>(),
+    project: new SettingsReader<void>(),
+    managed: new SettingsReader<void>(),
+  };
+  function resetSkillReads() {
+    for (const reader of Object.values(skillReaders)) reader.invalidate();
+  }
+  function createSkillsController(target: SettingsTarget) {
+    resetSkillReads();
+    const controller = new SkillsController(props.ctx.host, target, (scope, read) => {
+      if (disposed || controller !== skillsCtrl) return;
+      void skillReaders[scope].load(async () => { await read; }).then(() => {
+        if (!disposed && controller === skillsCtrl) bump();
+      });
+      bump();
+    });
+    return controller;
+  }
+  let skillsCtrl = createSkillsController(resolveTarget());
   const catalogReader = new SettingsReader<WorkbenchManagedPluginsResult & { userOnly: boolean }>();
   const directReader = new SettingsReader<WorkbenchLocalMcpList>();
   const connectionsReader = new SettingsReader<WorkbenchManagedPluginMcpResult>();
@@ -1380,6 +1400,7 @@ export function PluginsMcpPage(props: {
 
   cleanup(() => {
     disposed = true;
+    resetSkillReads();
     catalogReader.invalidate();
     directReader.invalidate();
     connectionsReader.invalidate();
@@ -1398,7 +1419,7 @@ export function PluginsMcpPage(props: {
       unsubPlugin();
       unsubSkills();
       pluginCtrl = new PluginController(props.ctx.host, nextTarget, liveGeneration());
-      skillsCtrl = new SkillsController(props.ctx.host, nextTarget);
+      skillsCtrl = createSkillsController(nextTarget);
       unsubPlugin = pluginCtrl.subscribe(() => {
         if (!disposed) bump();
       });
@@ -1526,6 +1547,22 @@ export function PluginsMcpPage(props: {
     return hooksReader.state.kind === "ready" ? hooksReader.state.value : null;
   };
   const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
+  const dismissed = new WeakSet<object>();
+  const readNotice = (title: string, state: SettingsReader<unknown>["state"], catalog = false) => {
+    if (state.kind !== "error" || dismissed.has(state)) return null;
+    return (
+      <SettingsNotice testID={catalog ? "settings.plugins.loadError" : "settings.plugins.readError"}
+        tone="error" title={title} message={errMsg(state.error)}
+        action={
+          <View class="flex-row gap-1">
+            <Button testID="settings.plugins.retryRead" variant="outline" size="xs"
+              onPress={() => activeSegment() === "skills" ? refreshSkills?.() : void loadAll()}>{tr("Retry")}</Button>
+            <Button testID="settings.plugins.dismissRead" variant="ghost" size="xs"
+              onPress={() => { dismissed.add(state); bump(); }}>{tr("Dismiss")}</Button>
+          </View>
+        } />
+    );
+  };
   const canManage = () => props.ctx.caps().canWritePlugins && !props.ctx.caps().readOnly;
   const getCanWrite = () => canManage() && getCatalog()?.userOnly === false;
   const getActiveThreadId = () => {
@@ -1546,8 +1583,6 @@ export function PluginsMcpPage(props: {
         const palette = surfacePalette(scheme);
         const canWrite = canManage() && (activeSegment() !== "plugins" || !getCatalog()?.userOnly);
         const projects = props.projects();
-        const readFailure = [directReader.state, connectionsReader.state, hooksReader.state]
-          .find(state => state.kind === "error");
         const pPending = pluginCtrl.pending;
         const sPending = skillsCtrl.pending;
 
@@ -1603,9 +1638,6 @@ export function PluginsMcpPage(props: {
               />
             ) : null}
 
-            {readFailure?.kind === "error" ? (
-              <SettingsNotice testID="settings.plugins.readError" tone="error" message={errMsg(readFailure.error)} />
-            ) : null}
             {errorText() ? (
               <SettingsNotice testID="settings.plugins.error" tone="error" message={errorText()} />
             ) : null}
@@ -1668,6 +1700,23 @@ export function PluginsMcpPage(props: {
             );
           })}
         </View>
+
+        {() => {
+          void tick();
+          switch (activeSegment()) {
+            case "plugins": return readNotice(l("Plugin hooks", "插件钩子"), hooksReader.state);
+            case "mcp": return <View>
+              {readNotice(l("MCP servers", "MCP 服务"), directReader.state)}
+              {readNotice(l("MCP connections", "MCP 连接"), connectionsReader.state)}
+            </View>;
+            case "skills": return <View>
+              {readNotice(l("User skills", "用户技能"), skillReaders.user.state)}
+              {readNotice(l("Project skills", "项目技能"), skillReaders.project.state)}
+              {readNotice(l("Managed skills", "受管技能"), skillReaders.managed.state)}
+            </View>;
+            case "marketplaces": return readNotice(l("Marketplace sources", "市场来源"), catalogReader.state, true);
+          }
+        }}
 
         {/* 分段 1：Plugins 市场 & 详情 */}
         {() => activeSegment() === "plugins" ? (
@@ -1752,11 +1801,7 @@ export function PluginsMcpPage(props: {
                             </Text>
                           </View>
                         ) : catalogReader.state.kind === "error" ? (
-                          <SettingsNotice
-                            testID="settings.plugins.loadError"
-                            tone="error"
-                            message={errMsg(catalogReader.state.error) || tr("Could not load plugins. Try refreshing.")}
-                          />
+                          readNotice(l("Plugin catalog", "插件目录"), catalogReader.state, true)
                         ) : catalog ? (
                           (() => {
                             const rows = pluginRows(catalog, marketView(), pluginQuery());
@@ -1863,7 +1908,10 @@ export function PluginsMcpPage(props: {
             registerRefresh={reload => {
               refreshSkills = reload;
               return () => {
-                if (refreshSkills === reload) refreshSkills = undefined;
+                if (refreshSkills === reload) {
+                  refreshSkills = undefined;
+                  resetSkillReads();
+                }
               };
             }}
           />

@@ -157,6 +157,7 @@ test("terminal persists before dispatch and reconnect only checks original clean
         {},
         { confirmed: false, result: { closed: true } },
         { confirmed: true, result: { closed: false } },
+        { confirmed: true, result: { closed: true, cleanupConfirmed: false } },
     ]) {
         expect(await reconcile(store, "key", target, connect)).toBe(false);
         expect(await store.getItem()).toBe(original);
@@ -165,7 +166,7 @@ test("terminal persists before dispatch and reconnect only checks original clean
     expect(await reconcile(store, "key", target, connect)).toBe(true);
     expect(await store.getItem()).toBe(null);
     expect(calls.join()).toBe(
-        "processStart,processSubmission,processSubmission,processSubmission,processSubmission",
+        "processStart,processSubmission,processSubmission,processSubmission,processSubmission,processSubmission",
     );
 });
 
@@ -703,4 +704,65 @@ test("Check again after an exited terminal and unconfirmed cleanup allows explic
   await app.press("id:terminal.start");
   await app.waitFor("id:terminal.statusDot");
   expect(app.texts().join("")).toContain("confirmed,start2");
+});
+
+test("switching projects with the same thread ID isolates tabs and restores the original lock", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 580, storage: { unknown: "1" },
+  });
+  await app.waitFor("start1,unconfirmed");
+  await app.press("id:terminal.add");
+  await app.waitFor("start1,unconfirmed,start2");
+  await app.press("id:terminal.tab.1");
+  await app.press("Switch project");
+  expect(app.count("id:terminal.tab.2")).toBe(0);
+  await app.waitUntil(() => app.texts().some(t => t.includes("other3")));
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.count("id:terminal.failure")).toBe(0);
+  await app.press("Switch project");
+  await app.waitFor("id:terminal.check");
+  const events = app.texts().find(t => t.startsWith("start1"))!;
+  expect(events.split(",").filter(e => e === "unconfirmed").length).toBe(2);
+  expect(events.includes("start4")).toBe(false);
+});
+
+test("checking a pending start shows progress, Host refusal and only unlocks on closed proof", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 580, storage: { unknown: "1", holdCheck: "1" },
+  });
+  await app.waitFor("start1,unconfirmed");
+  await app.press("id:terminal.check");
+  await app.waitFor("start1,unconfirmed,checking");
+  expect(app.texts()).toContain("Checking terminal…");
+  await app.press("Deny check");
+  await app.waitUntil(() => app.texts().some(t => t.includes("Permission denied by Host.")));
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("Confirm cleanup");
+  await app.press("id:terminal.check");
+  await app.waitFor("Cleanup confirmed");
+  expect(app.texts()).toContain("start1,unconfirmed,checking,confirmed");
+  expect(app.count("id:terminal.start")).toBe(1);
+});
+
+test("AppShell returns to a persisted lock and a successful manual check does not replay start", async () => {
+  const key = JSON.stringify(["areal:nsh", "host-native-test", "local-desktop", "terminal", "proj-areal", "thread-main"]);
+  const app = await open("./StandaloneShellProbe.tsx", {
+    platform: "macos", width: 1120, height: 860, storage: { scene: "terminal", [key]: "prior" },
+  });
+  await app.waitFor("Loaded thread thread-main");
+  await app.press("id:terminal.toggle");
+  await app.waitFor("id:terminal.check");
+  await app.press("id:sidebar.thread/B/thread-beta");
+  const check = "check/prior/proj-areal/thread-main";
+  const switched = check + ",start/B/thread-beta";
+  await app.waitFor(switched);
+  expect(app.count("id:terminal.check")).toBe(0);
+  await app.press("id:sidebar.thread/proj-areal/thread-main");
+  await app.waitFor(switched + "," + check);
+  await app.press("id:release");
+  await app.press("id:terminal.check");
+  await app.waitFor("id:terminal.start");
+  expect(app.texts()).toContain(switched + "," + check + "," + check);
+  await app.press("id:terminal.start");
+  await app.waitUntil(() => app.texts().some(t => t.endsWith("start/proj-areal/thread-main")));
 });

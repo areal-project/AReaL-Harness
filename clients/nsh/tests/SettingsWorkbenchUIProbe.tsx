@@ -1,4 +1,4 @@
-import { Text, View, mount, signal } from "nsh";
+import { Storage, Text, View, mount, signal } from "nsh";
 import { Window } from "nsh/desktop";
 import { NativeSettingsView } from "../features/settings";
 import type { SettingsPageId } from "../features/settings/copy";
@@ -13,6 +13,14 @@ export function mountSettingsWorkbenchProbe(
   options: SettingsWorkbenchFixtureOptions = {},
 ) {
   const fx = createSettingsWorkbenchFixture(options);
+  const read = fx.host.workbenchRead!;
+  fx.host.workbenchRead = async (method, params, context) => {
+    if (params?.operation && params.operation === await Storage.getItem("failReadOnce")) {
+      await Storage.removeItem("failReadOnce");
+      throw Error("COMMAND_FAILED");
+    }
+    return read(method, params, context);
+  };
   const triedSkill = signal("");
   mount(() => (
     <Window

@@ -5,6 +5,8 @@ import { TerminalPane } from "../features/terminal/TerminalPane";
 import { WindowFocusGuard } from "../shared/focusGuard";
 
 mount(() => {
+  const project = signal("p");
+  let releaseCheck: () => void;
   const shown = signal(true);
   const events = signal<string[]>([]);
   const cleanupState = signal("running");
@@ -30,7 +32,12 @@ mount(() => {
     return {
       async call(operation: string, raw: string) {
         if (operation === "processSubmission") {
-          if (JSON.parse(raw).requestId !== firstRequest) throw Error("Foreign request");
+          if (await Storage.getItem("holdCheck") && checks++ === 1) {
+            record("checking");
+            await new Promise<void>(resolve => { releaseCheck = resolve; });
+            throw Error("FORBIDDEN");
+          }
+          if (JSON.parse(raw).projectId !== "p" || JSON.parse(raw).requestId !== firstRequest) throw Error("Foreign request");
           if (cleanupState() !== "settled") {
             record("forbidden");
             throw Error("FORBIDDEN");
@@ -49,7 +56,7 @@ mount(() => {
         if (operation === "processStart") {
           id = ++next;
           if (id === 1) firstRequest = JSON.parse(raw).requestId;
-          record("start" + id);
+          record((JSON.parse(raw).projectId === "p" ? "start" : "other") + id);
           if (id === 1 && await Storage.getItem("unknown")) return '{"startRejected":"SUBMISSION_UNKNOWN"}';
           if (id === 1 && await Storage.getItem("hold")) {
             await new Promise<void>(resolve => { firstReady = resolve; });
@@ -87,13 +94,17 @@ mount(() => {
       <View style={{ flex: 1 }}>
         <Text>{() => events().join(",")}</Text>
         <Text>{() => cleanupState()}</Text>
+        <View class="flex-row">
+          <Button onPress={() => project.set(project() === "p" ? "other" : "p")}>Switch project</Button>
+          <Button onPress={() => releaseCheck()}>Deny check</Button>
+        </View>
         <Button onPress={() => firstReady()}>Ready</Button>
         <Button onPress={() => void Storage.setItem("closed", "1")}>Confirm cleanup</Button>
         <Button onPress={() => releaseTerminate()}>Terminate</Button>
         <Button onPress={() => releaseSettle()}>Settle</Button>
         <Button onPress={() => shown.set(false)}>Unmount</Button>
         {() => shown() ? (
-          <TerminalPane hostId="h" principal="u" projectId="p" threadId="t"
+          <TerminalPane hostId="h" principal="u" projectId={project()} threadId="t"
             focusGuard={new WindowFocusGuard("main", { keyWindowId: () => "main", isAppActive: () => true })}
             connectChannel={connect} close={() => shown.set(false)} />
         ) : null}

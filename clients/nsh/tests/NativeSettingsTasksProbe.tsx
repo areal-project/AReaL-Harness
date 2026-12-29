@@ -226,7 +226,9 @@ export function createMockWorkbenchHost(options?: {
                 ],
               },
             },
-            ...(options?.workbench ? [{ projectId: "B", name: "Beta", serviceGeneration: "svc-2", summaries: { items: [] } }] : []),
+            ...(options?.workbench ? [{ projectId: "B", name: "Beta", serviceGeneration: "svc-2", summaries: {
+              items: scene === "terminal" ? [{ id: "thread-beta", name: "Other thread", updatedAt: 3000 }] : [],
+            } }] : []),
           ],
           navigation: [
             {

@@ -3727,7 +3727,9 @@ export function AppShell(props: AppShellProps) {
                 projectId={target.projectId}
                 threadId={target.threadId}
                 connectChannel={props.terminalChannelFactory ?? (() => windowChannel(host,
-                  groups().find(g => g.project.projectId === target.projectId)?.project.alias, error => notify(String(error))))}
+                  groups().find(g => g.project.projectId === target.projectId)?.project.alias, error => {
+                    if (active() === target && terminalOpen()) notify(String(error));
+                  }))}
                 initialPreview={props.terminalPreview}
                 close={() => terminalOpen.set(false)}
               />

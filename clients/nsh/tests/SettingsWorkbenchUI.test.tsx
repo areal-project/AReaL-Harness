@@ -1004,3 +1004,41 @@ test("R2 rejected default change leaves the provider draft unsaved", async () =>
   expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
   expect(app.texts()).toContain("prov-rev-12|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|-");
 });
+
+for (const [operation, tab, title] of [
+  ["pluginHooks", "plugins", "Plugin hooks"],
+  ["pluginMcp", "mcp", "MCP connections"],
+  ["mcp", "mcp", "MCP servers"],
+  ["skills", "skills", "Managed skills"],
+]) test(operation + " load failure stays in its own tab and clears on retry", async () => {
+  const app = await open("./visual/ProdSettingsPluginsApp.tsx", {
+    platform: "macos", width: 1160, height: 820, storage: { failReadOnce: operation },
+  });
+  await app.waitFor("id:settings.plugins.item.github-review@areal-official");
+  if (tab !== "plugins") await app.press("id:settings.plugins.tab." + tab);
+  await app.waitFor("Command failed on Host.");
+  expect(app.texts()).toContain(title);
+  if (tab === "skills") await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  await app.press("id:settings.plugins.retryRead");
+  await app.waitFor("Command failed on Host.", { state: "gone" });
+  if (tab === "skills") await app.waitFor("id:settings.skills.item.task.nightly-triage");
+  else await app.waitFor(tab === "plugins" ? "id:settings.plugins.item.github-review@areal-official" : "id:settings.mcp.item.filesystem@local-mcp");
+  expect(app.count("id:settings.plugins.readError")).toBe(0);
+});
+
+test("plugin hooks error leaves healthy MCP and Skills tabs usable and can be dismissed", async () => {
+  const app = await open("./visual/ProdSettingsPluginsApp.tsx", {
+    platform: "macos", width: 1160, height: 820, storage: { failReadOnce: "pluginHooks" },
+  });
+  await app.waitFor("Command failed on Host.");
+  await app.press("id:settings.plugins.tab.mcp");
+  await app.waitFor("id:settings.mcp.item.filesystem@local-mcp");
+  expect(app.texts().includes("Command failed on Host.")).toBe(false);
+  await app.press("id:settings.plugins.tab.skills");
+  await app.waitFor("id:settings.skills.item.user.tdd-guard");
+  expect(app.texts().includes("Command failed on Host.")).toBe(false);
+  await app.press("id:settings.plugins.tab.plugins");
+  await app.waitFor("Command failed on Host.");
+  await app.press("id:settings.plugins.dismissRead");
+  expect(app.texts().includes("Command failed on Host.")).toBe(false);
+});

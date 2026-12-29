@@ -139,6 +139,7 @@ export async function reconcile(
   connect: () => Channel,
   signal?: AbortSignal,
   terminated?: string,
+  onLive?: () => void,
 ) {
   const requestId = await update(key, () => store.getItem(key));
   if (signal?.aborted) return false;
@@ -164,7 +165,8 @@ export async function reconcile(
       const raw = await Promise.race([channel.call("processSubmission", params), cancelled]);
       if (raw === null || signal?.aborted) break;
       const receipt = JSON.parse(raw);
-      if (receipt.confirmed === true && receipt.result?.closed === true)
+      if (receipt.confirmed === true && receipt.result?.closed === false) onLive?.();
+      if (receipt.confirmed === true && receipt.result?.closed === true && receipt.result.cleanupConfirmed !== false)
         return await clearRequest(store, key, requestId);
     }
     return false;
