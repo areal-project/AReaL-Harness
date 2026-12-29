@@ -25,6 +25,7 @@ const explorerZhCN = {
   "Hide hidden dotfiles": "隐藏点文件（.*）",
   "Collapse all folders": "收起全部文件夹",
   "Searching…": "正在搜索…",
+  "Use at most 256 characters": "搜索内容最多 256 个字符",
   "No matching files": "没有匹配的文件",
   "No changed files": "暂无更改的文件",
   "Showing up to 500 matches": "最多显示 500 条匹配结果",

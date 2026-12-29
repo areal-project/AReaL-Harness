@@ -332,6 +332,7 @@ const TEXT_CONTENTS: Record<string, string> = {
 host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
   if (method === "desktop.command" && params?.command === "workspace") {
     const request = params.request as Record<string, unknown>;
+    if (request.operation === "status") return { available: false, entries: [] } as T;
     if (request.operation === "list") {
       const folder = String(request.path ?? "");
       if (delayNext && folder === "docs") await hold("list");

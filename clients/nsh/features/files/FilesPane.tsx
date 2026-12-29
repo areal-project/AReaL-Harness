@@ -82,6 +82,7 @@ import {
   readText,
   readWorkspaceStatus,
   searchWorkspace,
+  SearchQueryTooLong,
   type SearchEntry,
   type WorkspaceEntry,
 } from "./workspace";
@@ -107,7 +108,12 @@ type LoadedContent =
 
 export function FilesPane(props: FilesPaneProps) {
   const items = signal<TreeItem[]>([]);
-  const expanded = signal<string[]>([]);
+  const paneWidth = signal(620);
+  // 窄窗两栏平分可用宽度，空间足够时为预览和分隔线留出 321px。
+  const explorerMin = () => Math.min(180, Math.floor(paneWidth() / 2));
+  const explorerMax = () => Math.min(280, Math.max(explorerMin(), paneWidth() - 321));
+  const normalExpanded = signal<string[]>([]);
+  const changedExpanded = signal<string[]>([]);
   const selected = signal("");
   const path = signal("");
   const content = signal<LoadedContent | null>(null);
@@ -138,13 +144,15 @@ export function FilesPane(props: FilesPaneProps) {
   const dirSet = new Set<string>();
   const searchDirSet = new Set<string>();
   const sizes = new Map<string, number>();
-  const loading = new Set<string>();
+  const loading = new Map<string, Promise<void>>();
   let editorRef: EditorRef | undefined;
   let treeRef: TreeRef | undefined;
   let generation = 0;
   let searchSeq = 0;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const selection = props.externalFileOps?.selection ?? { id: 0 };
+  // 目录导航只取消揭示和滚动，已打开的预览仍需完成，直到下一份预览取代它。
+  let previewId = 0;
   let mediaRead: AbortController | undefined;
   let disposed = false;
   let lastTargetRequestId = -1;
@@ -161,6 +169,10 @@ export function FilesPane(props: FilesPaneProps) {
     typeof props.targetFile === "function" ? props.targetFile() : props.targetFile;
 
   const isSearching = () => searchQuery().trim().length > 0;
+
+  const expanded = () => changedOnly() && gitAvailable() ? changedExpanded() : normalExpanded();
+  const setExpanded = (ids: string[]) => (changedOnly() && gitAvailable() ? changedExpanded : normalExpanded).set(ids);
+  const ownsNavigation = (intent: number) => !disposed && selection.id === intent;
 
   function buildFolderChildren(parent: string, includeHidden: boolean): TreeItem[] {
     const sorted = sortAndFilterEntries(rawFolders.get(parent) ?? [], includeHidden);
@@ -182,7 +194,7 @@ export function FilesPane(props: FilesPaneProps) {
     if (onlyChanged) {
       const built = buildChangedTreeItems(gitStatus().entries, includeHidden);
       items.set(built.items);
-      if (autoExpandChanged) expanded.set(built.folderIds);
+      if (autoExpandChanged) changedExpanded.set(built.folderIds);
       return;
     }
     items.set(buildFolderChildren("", includeHidden));
@@ -215,11 +227,17 @@ export function FilesPane(props: FilesPaneProps) {
     }
   }
 
-  async function load(folder: string) {
-    if (loading.has(folder) || rawFolders.has(folder)) return;
-    const current = generation;
-    loading.add(folder);
+  function load(folder: string) {
+    if (rawFolders.has(folder)) return;
+    const existing = loading.get(folder);
+    if (existing) return existing;
+    const request = fetchFolder(folder, generation);
+    loading.set(folder, request);
     pending.set(loading.size);
+    return request;
+  }
+
+  async function fetchFolder(folder: string, current: number) {
     try {
       const result = await listFolder(props, folder);
       if (disposed || current !== generation) return;
@@ -252,7 +270,6 @@ export function FilesPane(props: FilesPaneProps) {
     try {
       const result = await searchWorkspace(props, trimmed);
       if (disposed || seq !== searchSeq || currentGen !== generation) return;
-      searchDirSet.clear();
       for (const entry of result.entries) {
         if (entry.dir) searchDirSet.add(entry.path);
       }
@@ -261,12 +278,12 @@ export function FilesPane(props: FilesPaneProps) {
       searchTruncated.set(result.truncated);
       searching.set(false);
       rebuildVisibleTree();
-    } catch {
+    } catch (error) {
       if (disposed || seq !== searchSeq || currentGen !== generation) return;
-      searchResults.set([]);
-      searchTruncated.set(false);
       searching.set(false);
-      searchError.set(filesTr("Could not search files. Try again."));
+      searchError.set(error instanceof SearchQueryTooLong
+        ? filesTr("Use at most 256 characters")
+        : filesTr("Could not search files. Try again."));
       items.set([]);
     }
   }
@@ -280,16 +297,17 @@ export function FilesPane(props: FilesPaneProps) {
     const seq = ++searchSeq;
     const currentGen = generation;
     const trimmed = nextValue.trim();
+    if (trimmed) selection.id++;
+    searchDirSet.clear();
+    searchResults.set([]);
+    searchTruncated.set(false);
+    searchError.set("");
     if (!trimmed) {
-      searchDirSet.clear();
-      searchResults.set([]);
-      searchTruncated.set(false);
-      searchError.set("");
       searching.set(false);
       rebuildVisibleTree();
       return;
     }
-    searchError.set("");
+    items.set([]);
     searching.set(true);
     if (immediate) {
       void executeSearch(trimmed, seq, currentGen);
@@ -313,11 +331,12 @@ export function FilesPane(props: FilesPaneProps) {
     allowUnknownSize = false,
     current = ++selection.id,
   ) {
-    if (disposed || current !== selection.id) return;
-    mediaRead?.abort();
+    if (!ownsNavigation(current)) return;
     selected.set(id);
     const size = sizes.get(id);
     if (size === undefined && !allowUnknownSize) return;
+    previewId = current;
+    mediaRead?.abort();
     path.set(id);
     copied.set("");
     actionStatus.set("");
@@ -349,7 +368,7 @@ export function FilesPane(props: FilesPaneProps) {
           path: id,
           operation: previewKind === "pdf" ? "readPdf" : "readImage",
         });
-        if (disposed || current !== selection.id) return;
+        if (disposed || current !== previewId) return;
         const dataUrl = previewToDataUrl(preview);
         if (previewKind === "pdf") {
           content.set({
@@ -367,7 +386,7 @@ export function FilesPane(props: FilesPaneProps) {
         }
         message.set("");
       } catch {
-        if (!disposed && current === selection.id) {
+        if (!disposed && current === previewId) {
           message.set(
             previewKind === "pdf"
               ? tr("Could not load PDF preview. Use Open or Reveal in Finder instead.")
@@ -382,7 +401,7 @@ export function FilesPane(props: FilesPaneProps) {
     message.set(tr("Loading…"));
     try {
       const text = await readText(props, id);
-      if (disposed || current !== selection.id) return;
+      if (disposed || current !== previewId) return;
       if (text.includes("\0")) {
         message.set("");
         content.set({ kind: "binary", reason: tr("Cannot display binary data") });
@@ -409,7 +428,7 @@ export function FilesPane(props: FilesPaneProps) {
       }
       message.set("");
     } catch {
-      if (!disposed && current === selection.id) {
+      if (!disposed && current === previewId) {
         message.set(
           tr("Could not read this file. Check that it is accessible UTF-8 text up to 2 MiB."),
         );
@@ -417,86 +436,59 @@ export function FilesPane(props: FilesPaneProps) {
     }
   }
 
-  async function expandFolderPath(folderPath: string) {
-    const currentGen = generation;
-    const parts = folderPath.split("/");
-    const chain: string[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      chain.push(parts.slice(0, i + 1).join("/"));
+  async function revealPath(id: string, intent: number, file?: StreamFileTarget) {
+    const parts = id.split("/");
+    if (file) parts.pop();
+    const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+    for (const folder of ["", ...folders]) {
+      await load(folder);
+      if (!ownsNavigation(intent)) return;
     }
-    await load("");
-    for (const dir of chain) {
-      if (disposed || currentGen !== generation) return;
-      await load(dir);
+    rebuildVisibleTree();
+    setExpanded(Array.from(new Set([...expanded(), ...folders])));
+    if (file) {
+      await openFile(id, file.line, true, intent);
+      if (!ownsNavigation(intent)) return;
+    } else {
+      selected.set(id);
     }
-    if (disposed || currentGen !== generation) return;
-    expanded.set(Array.from(new Set([...expanded(), ...chain])));
-    selected.set(folderPath);
-    treeRef?.revealItem(folderPath);
+    treeRef?.revealItem(id);
   }
 
   function handleTreeSelection(id: string) {
-    if (!id) return;
-    if (isSearching()) {
-      if (searchDirSet.has(id)) {
-        handleSearchChange("");
-        void expandFolderPath(id);
-        return;
-      }
-      void openFile(id, undefined, true);
+    if (!id || searching()) return;
+    if (isSearching() && searchDirSet.has(id)) {
+      const intent = ++selection.id;
+      handleSearchChange("");
+      void revealPath(id, intent);
       return;
     }
-    if (changedOnly() && gitAvailable()) {
-      if (gitStatus().folderStatus.has(id) && !gitStatus().fileStatus.has(id)) {
-        selected.set(id);
-        return;
-      }
-      void openFile(id, undefined, true);
-      return;
-    }
-    if (dirSet.has(id)) {
+    const changed = changedOnly() && gitAvailable();
+    const folder = changed
+      ? gitStatus().folderStatus.has(id) && !gitStatus().fileStatus.has(id)
+      : dirSet.has(id);
+    if (!isSearching() && folder) {
+      selection.id++;
       selected.set(id);
       return;
     }
-    void openFile(id);
+    void openFile(id, undefined, isSearching() || changed);
   }
 
-  async function revealAndOpenTarget(target: StreamFileTarget) {
-    const seq =
+  function revealAndOpenTarget(target: StreamFileTarget) {
+    const intent =
       props.externalFileOps?.selection && target.requestId ? target.requestId : ++selection.id;
-    if (disposed || seq !== selection.id) return;
-    mediaRead?.abort();
+    if (!ownsNavigation(intent)) return;
     const normalized = normalizeWorkspacePath(target.path, props.project.workspace);
     if (!normalized.ok) {
       message.set(tr("Blocked path: {0}", normalized.reason));
       return;
     }
     const relPath = normalized.path;
-    const currentGen = generation;
-
-    // 从对话流定位文件时，确保隐藏/过滤状态不会遮挡目标节点。
     if (isSearching()) handleSearchChange("");
     if (isHiddenPath(relPath) && !showHidden()) showHidden.set(true);
     if (changedOnly() && !gitStatus().fileStatus.has(relPath)) changedOnly.set(false);
-
-    const parts = relPath.split("/");
-    const ancestors: string[] = [];
-    for (let i = 0; i < parts.length - 1; i++) {
-      ancestors.push(parts.slice(0, i + 1).join("/"));
-    }
-
-    await load("");
-    for (const folder of ancestors) {
-      if (disposed || seq !== selection.id || currentGen !== generation) return;
-      await load(folder);
-    }
-    if (disposed || seq !== selection.id || currentGen !== generation) return;
-    rebuildVisibleTree();
-    if (ancestors.length > 0) {
-      expanded.set(Array.from(new Set([...expanded(), ...ancestors])));
-    }
-    await openFile(relPath, target.line, true, seq);
-    if (!disposed && seq === selection.id) treeRef?.revealItem(relPath);
+    void revealPath(relPath, intent, target);
   }
 
   async function handleRevealInFinder() {
@@ -532,19 +524,22 @@ export function FilesPane(props: FilesPaneProps) {
   }
 
   function toggleHidden() {
+    selection.id++;
     showHidden.set(!showHidden());
     rebuildVisibleTree(changedOnly());
   }
 
   function toggleChangedOnly() {
     if (!gitAvailable()) return;
+    selection.id++;
     const next = !changedOnly();
     changedOnly.set(next);
     rebuildVisibleTree(next);
   }
 
   function collapseAll() {
-    expanded.set([]);
+    selection.id++;
+    setExpanded([]);
   }
 
   function refresh() {
@@ -561,7 +556,9 @@ export function FilesPane(props: FilesPaneProps) {
     dirSet.clear();
     searchDirSet.clear();
     sizes.clear();
-    expanded.set([]);
+    normalExpanded.set([]);
+    changedExpanded.set([]);
+    previewId = 0;
     selected.set("");
     items.set([]);
     path.set("");
@@ -591,7 +588,7 @@ export function FilesPane(props: FilesPaneProps) {
     if (!target || target.requestId === lastTargetRequestId) return;
     lastTargetRequestId = target.requestId;
     untracked(() => {
-      void revealAndOpenTarget(target);
+      revealAndOpenTarget(target);
     });
   });
 
@@ -638,6 +635,7 @@ export function FilesPane(props: FilesPaneProps) {
 
       <ResizablePanelGroup
         testID="files.split"
+        onLayout={e => paneWidth.set(e.bounds.size.width)}
         axis="horizontal"
         class="flex-1 min-h-0 min-w-0"
         handleAccessibilityLabel={filesTr("Resize file explorer")}
@@ -646,9 +644,9 @@ export function FilesPane(props: FilesPaneProps) {
         <ResizablePanel
           testID="files.explorerPanel"
           size={230}
-          minSize={180}
-          maxSize={340}
-          class="min-w-0 min-h-0 bg-sidebar"
+          minSize={explorerMin()}
+          maxSize={explorerMax()}
+          class="min-h-0 bg-sidebar"
         >
           <View class="px-2 py-1.5 gap-1.5 border-b border-border">
             <View class="flex-row items-center gap-1">
@@ -730,7 +728,7 @@ export function FilesPane(props: FilesPaneProps) {
                   iconOnly
                   size="xs"
                   testID="files.collapseAll"
-                  disabled={expanded().length === 0 || isSearching()}
+                  disabled={(!expanded().length && !pending()) || isSearching()}
                   accessibilityLabel={filesTr("Collapse all folders")}
                   tooltip={<Tooltip>{filesTr("Collapse all folders")}</Tooltip>}
                   onPress={collapseAll}
@@ -768,7 +766,10 @@ export function FilesPane(props: FilesPaneProps) {
             items={items()}
             expanded={expanded()}
             selected={selected()}
-            onExpandedChange={(e) => expanded.set(e.expanded)}
+            onExpandedChange={(e) => {
+              selection.id++;
+              setExpanded(e.expanded);
+            }}
             onExpand={(e) => {
               if (!isSearching() && !(changedOnly() && gitAvailable())) void load(e.id);
             }}
@@ -907,8 +908,8 @@ export function FilesPane(props: FilesPaneProps) {
 
         <ResizablePanel
           testID="files.previewPanel"
-          minSize={240}
-          class="min-w-0 min-h-0 bg-background"
+          minSize={Math.min(320, Math.max(0, paneWidth() - explorerMin() - 1))}
+          class="min-h-0 bg-background"
         >
           {() => {
             const currentPath = path();

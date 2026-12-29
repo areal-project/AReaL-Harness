@@ -40,6 +40,7 @@ const record = (kind: string, target: Record<string, unknown>) =>
 host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
   if (params?.command === "workspace" && params.threadId === "thread-main") {
     const request = params.request as Record<string, unknown>;
+    if (request.operation === "status") return { available: false, entries: [] } as T;
     if (request.operation === "list" || request.operation === "read") {
       if (method !== "desktop.command" || request.threadId !== "thread-main" ||
           request.projectId !== "proj-areal" || request.showAll || typeof request.path !== "string")

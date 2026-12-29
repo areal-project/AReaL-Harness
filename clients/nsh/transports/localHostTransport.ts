@@ -204,8 +204,23 @@ type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "clos
 type OpenSocket = (...args: Parameters<typeof connect>) => Promise<Socket>;
 type Fields = Record<string, unknown>;
 
-function isFileQuery(request: Fields) {
-  const { operation, path } = request;
+function isFileQuery(request: Fields, fields: Fields, projectId: string) {
+  const { operation, path, query } = request;
+  if (operation === "status" || operation === "search") {
+    const { sourceId, serviceGeneration } = fields;
+    const keys = ["operation", "projectId", "threadId"];
+    if (operation === "search") keys.push("query");
+    if (
+      typeof request.projectId !== "string" || !request.projectId.trim() ||
+      (sourceId === undefined ? request.projectId !== projectId : typeof sourceId !== "string" || !sourceId.trim()) ||
+      (serviceGeneration !== undefined && (typeof serviceGeneration !== "string" || !serviceGeneration)) ||
+      Object.keys(fields).some(key => !["projectId", "serviceGeneration", "command", "request", "threadId", "sourceId"].includes(key)) ||
+      Object.keys(request).some(key => !keys.includes(key))
+    ) return false;
+    if (operation === "status") return true;
+    const trimmed = typeof query === "string" ? query.trim() : "";
+    return trimmed.length > 0 && Array.from(trimmed).length <= 256;
+  }
   if ((operation !== "list" && operation !== "read") || typeof path !== "string" ||
       Object.keys(request).some(key => !["operation", "path", "projectId", "threadId"].includes(key)))
     return false;
@@ -1205,9 +1220,12 @@ export function createOrdinaryHostWsAdapter(
         typeof request.operation !== "string" ||
         !(write
           ? ["gitStage", "gitUnstage", "gitCommit", "gitPush"].includes(request.operation)
-          : ["review", "turnReview", "gitState"].includes(request.operation) || isFileQuery(request))
+          : ["review", "turnReview", "gitState"].includes(request.operation) || isFileQuery(request, fields, target.projectId))
       )
         throw Error("Review target changed");
+      // Host 对收到的原串计数，两个分支都发送校验过的去空白查询。
+      if (request.operation === "search" && typeof request.query === "string")
+        params.request = { ...request, query: request.query.trim() };
       delete params.threadId;
     }
     if (library) params.projectId = projectId;

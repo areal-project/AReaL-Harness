@@ -62,9 +62,12 @@ export async function readText(scope: Scope, path: string) {
   return file.text;
 }
 
+export class SearchQueryTooLong extends Error {}
+
 export async function searchWorkspace(scope: Scope, rawQuery: string): Promise<SearchResult> {
   const trimmed = rawQuery.trim();
-  if (!trimmed || trimmed.length > 256) return { entries: [], truncated: false };
+  if (!trimmed) return { entries: [], truncated: false };
+  if (Array.from(trimmed).length > 256) throw new SearchQueryTooLong("Use at most 256 characters");
   const result = await query<SearchResult>(scope, { operation: "search", query: trimmed });
   if (
     !result ||
@@ -78,23 +81,16 @@ export async function searchWorkspace(scope: Scope, rawQuery: string): Promise<S
 }
 
 export async function readWorkspaceStatus(scope: Scope): Promise<WorkspaceStatus> {
-  const result = await query<Partial<WorkspaceStatus>>(scope, { operation: "status" });
-  if (!result || typeof result !== "object") throw Error("Invalid workspace status");
-  // 未实现 workspace status 的旧桩响应直接按非 Git 降级，真实传输异常则继续向上抛出。
-  if (!("available" in result)) return { available: false, entries: [] };
+  const result = await query<WorkspaceStatus>(scope, { operation: "status" });
   if (
-    typeof result.available !== "boolean" ||
+    typeof result?.available !== "boolean" ||
+    "error" in result ||
     !Array.isArray(result.entries) ||
+    (!result.available && result.entries.length !== 0) ||
     result.entries.some(
-      (e) =>
-        !isSafeRelPath(e?.path) ||
-        typeof e?.status !== "string" ||
-        !VALID_GIT_STATUSES.has(e.status),
+      (e) => !isSafeRelPath(e?.path) || !VALID_GIT_STATUSES.has(e.status),
     )
   )
     throw Error("Invalid workspace status");
-  return {
-    available: result.available,
-    entries: result.entries as GitStatusEntry[],
-  };
+  return result;
 }

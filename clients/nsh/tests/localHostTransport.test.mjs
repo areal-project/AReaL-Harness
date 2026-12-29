@@ -20,6 +20,8 @@ const hooks = registerHooks({
   },
 });
 const { createOrdinaryHostWsAdapter } = await import("../transports/localHostTransport");
+const { searchWorkspace, readWorkspaceStatus } = await import("../features/files/workspace");
+const { workspace } = await import("../features/diff/workspace");
 const { commands } = await import("../app-shell/commands");
 const { nativeGateway } = await import("../transports/nativeDesktop");
 const { terminalWindow } = await import("../transports/windowTerminal");
@@ -92,7 +94,10 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
         const error = replyError?.(frame);
         if (error) return deliver(JSON.stringify({ version: 1, id, error }));
         const custom = replyResult?.(frame);
-        if (custom !== undefined) return deliver(JSON.stringify({ version: 1, id, result: custom }));
+        if (custom !== undefined) {
+          const result = custom instanceof Promise ? await custom : custom;
+          return deliver(JSON.stringify({ version: 1, id, result }));
+        }
         const result =
           method === "project.activate" ? activation :
           method === "hello"
@@ -1006,3 +1011,68 @@ test("only explicit standalone restart reaches ifIdle and returns the busy recei
     assert.deepEqual(calls, standalone ? [[hello.hostId, hello.generation]] : []);
   }
 });
+
+for (const native of [false, true]) {
+  test(`scoped workspace status and search enforce read ownership on the ${native ? "native" : "ordinary"} wire`, async t => {
+    const method = native ? "workspace.command" : desktopMethod;
+    const ticket = native ? { principal: "local-desktop", nativeParent: "parent", localCapabilities: ["nativeDesktopV2"] } : {};
+    const handshake = { ...hello, methods: [...hello.methods, "workspace.command"],
+      writeMethods: [...hello.writeMethods, desktopMethod] };
+    const wire = [];
+    const nonGit = { available: false, entries: [] };
+    const matches = { entries: [{ path: "docs", dir: true }], truncated: false };
+    let deny = false;
+    let hold;
+    const { host } = await transport(t, ticket, undefined, handshake, frame => {
+      if (frame.method !== method) return;
+      wire.push(frame);
+      if (deny) return { code: "FORBIDDEN", submissionUnknown: false };
+    }, undefined, frame => {
+      if (frame.method !== method) return;
+      const request = native ? frame.params : frame.params.request;
+      return hold ?? (request.operation === "search" ? matches : nonGit);
+    });
+    const { projectId, serviceGeneration } = context;
+    const threadId = "thread";
+    const alias = { sourceId: "source", projectId: "alias" };
+    const scope = { host, project: { projectId, serviceGeneration, alias }, target: { projectId, threadId } };
+    await assert.rejects(readWorkspaceStatus(scope), /target changed/);
+    await host.openThread(projectId, threadId);
+    const query = "𠀀".repeat(256);
+    assert.deepEqual(await readWorkspaceStatus(scope), nonGit);
+    assert.deepEqual(await searchWorkspace(scope, " " + query + " "), matches);
+    assert.deepEqual(wire.map(f => [f.method, f.params, f.commandId, f.context]),
+      [{ operation: "status" }, { operation: "search", query }].map(fields => [method, native
+        ? { projectId, threadId, ...fields, expectedGeneration: hello.generation }
+        : { sourceId: alias.sourceId, command: "workspace", request: { projectId: alias.projectId, threadId, ...fields } },
+      undefined, undefined]));
+    const search = { operation: "search", query: "docs" };
+    for (const fields of [
+      { operation: "status", path: "" }, { operation: "status", query: "docs" },
+      { operation: "status", projectId: 5 }, { operation: "status", showAll: true },
+      { operation: "search" }, { ...search, query: 3 }, { ...search, query: " " },
+      { ...search, query: query + "x" }, { ...search, path: "docs" }, { ...search, threadId: "other" },
+      { ...search, commandId: "write" }, { operation: "gitStage" },
+    ]) await assert.rejects(host.request(desktopMethod, workspace(scope, fields)), /target changed/);
+    for (const stale of [{ projectId: "other" }, { threadId: "other" }, { serviceGeneration: "old" },
+      { sourceId: undefined }, { sourceId: true }, { extra: true }, { serviceGeneration: "" }, { commandId: "id" }])
+      await assert.rejects(host.request(desktopMethod, { ...workspace(scope, search), ...stale }));
+    assert.equal(wire.length, 2);
+    await host.request(desktopMethod, workspace(scope, { ...search, query: " " + query + " " }));
+    assert.deepEqual(wire.at(-1).params, wire[1].params);
+    deny = true;
+    await assert.rejects(readWorkspaceStatus(scope), { code: "FORBIDDEN" });
+    await assert.rejects(searchWorkspace(scope, "docs"), { code: "FORBIDDEN" });
+    assert.equal(wire.length, 5);
+    deny = false;
+    // 同一线程重开也会更换订阅，原目标迟到的响应不能交给新目标。
+    let release;
+    hold = new Promise(resolve => { release = resolve; });
+    const pending = searchWorkspace(scope, "docs");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(wire.length, 6);
+    await host.openThread(projectId, threadId);
+    release(matches);
+    await assert.rejects(pending, /Session changed/);
+  });
+}

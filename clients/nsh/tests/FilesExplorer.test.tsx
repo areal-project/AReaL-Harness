@@ -185,6 +185,7 @@ test("non-Git workspace degrades gracefully while real Git status transport erro
     storage: { gitMode: "nongit" },
   });
   await nonGit.waitFor("src");
+  await nonGit.waitUntil(() => nonGit.texts().some(t => t.includes("status:nongit")));
   expect(nonGit.count("id:files.filter.changed")).toBe(0);
   expect(nonGit.count("id:files.gitStatusError")).toBe(0);
 
@@ -234,4 +235,115 @@ test("rapid consecutive file switches stay race-free and stream click-to-right-p
   expect(app.texts()).toContain("L2");
   expect(app.texts()).toContain(".claude");
   expect(app.texts()).toContain("settings.json");
+});
+
+async function explorer(storage: Record<string, string> = {}) {
+  const app = await open("./FilesExplorerProbe.tsx", { platform: "macos", width: 1440, height: 900, storage });
+  await app.waitFor("src");
+  const saw = (event: string) => app.texts().some(text => text.includes(event));
+  const row = (name: string) => app.accessibility("id:files.tree >> label:" + name);
+  return { app, saw, row };
+}
+
+for (const gitMode of ["{}", "[]", '{"error":"denied"}', '{"available":false}',
+  '{"available":false,"entries":[],"error":"denied"}', '{"available":true,"entries":{}}',
+  '{"available":false,"entries":[{"path":"a","status":"M"}]}', "FORBIDDEN", "DISCONNECTED"]) {
+  test("Files shows Git status failure for " + gitMode, async () => {
+    const { app, saw } = await explorer({ gitMode });
+    await app.waitUntil(() => saw("status:" + gitMode));
+    expect(app.count("id:files.gitStatusError")).toBe(1);
+    expect(app.count("id:files.filter.changed")).toBe(0);
+  });
+}
+
+test("Files sends 256 Unicode scalars and distinguishes 257 from no matches", async () => {
+  const { app, saw } = await explorer();
+  const query = "𠀀".repeat(256);
+  await app.type("id:files.search", query);
+  await app.waitFor("No matching files");
+  expect(saw("search:" + query)).toBe(true);
+  await app.type("id:files.search", "x");
+  await app.waitFor("Use at most 256 characters");
+  expect(app.count("No matching files")).toBe(0);
+  expect(saw("search:" + query + "x")).toBe(false);
+});
+
+for (const stream of [true, false]) {
+  test("Collapse and newer selection cancel a delayed " + (stream ? "stream reveal" : "search directory"), async () => {
+    const { app, saw, row } = await explorer({ holdDocs: "yes" });
+    await app.press("src");
+    await app.waitFor("slow.ts");
+    if (stream) {
+      await app.press("slow.ts");
+      await app.waitFor("id:files.loading");
+      await app.press("id:probe.openStreamGuide");
+    } else {
+      await app.type("id:files.search", "docs");
+      await app.waitUntil(() => saw("search:docs"));
+      await app.waitFor("label:docs");
+      await app.press("label:docs");
+    }
+    await app.waitUntil(() => saw("list:docs"));
+    await app.press("id:files.collapseAll");
+    const winner = stream ? "src" : "package.json";
+    await app.press(winner);
+    if (stream) await app.press("id:probe.resumeSlow");
+    const before = app.layout("label:" + winner)!;
+    await app.press("id:probe.resumeList");
+    await app.waitUntil(() => saw("listed:docs"));
+    expect(row("docs")?.expanded).toBe(false);
+    expect(row(winner)?.selected).toBe(true);
+    expect(app.layout("label:" + winner)?.y).toBe(before.y);
+    expect(app.count("guide.md")).toBe(0);
+    expect(saw("read:start:docs/guide.md")).toBe(false);
+    await app.waitFor("id:files.editor");
+    expect(app.texts()).toContain(stream ? "src/slow.ts" : "package.json");
+    expect(app.count("id:files.loading")).toBe(0);
+  });
+}
+
+test("Collapse alone cancels a pending reveal and preserves the completed folder cache", async () => {
+  const { app, saw, row } = await explorer({ holdDocs: "yes" });
+  await app.press("id:probe.openStreamGuide");
+  await app.waitUntil(() => saw("list:docs"));
+  await app.press("id:files.collapseAll");
+  await app.press("id:probe.resumeList");
+  await app.waitUntil(() => saw("listed:docs"));
+  expect(row("docs")?.expanded).toBe(false);
+  expect(app.count("id:files.emptyPreview")).toBe(1);
+  expect(saw("read:start:docs/guide.md")).toBe(false);
+  await app.press("docs");
+  await app.waitFor("guide.md");
+});
+
+for (const first of [true, false]) {
+  test("Files clears stale rows while searching " + (first ? "from the tree" : "between queries"), async () => {
+    const query = first ? "guide" : "docs/";
+    const { app, saw } = await explorer({ holdSearch: query });
+    if (!first) {
+      await app.type("id:files.search", "docs");
+      await app.waitFor("guide.md");
+    }
+    await app.type("id:files.search", first ? query : "/");
+    if (app.count("label:docs")) await app.press("label:docs");
+    expect(saw("read:start:docs")).toBe(false);
+    expect(app.count("label:docs")).toBe(0);
+    await app.waitUntil(() => saw("search:" + query));
+    expect(app.count("guide.md")).toBe(0);
+    await app.press("id:probe.resumeSearch");
+    await app.waitFor("guide.md");
+  });
+}
+
+test("Changed ancestors do not expand unloaded folders in the normal tree", async () => {
+  const { app, row, saw } = await explorer();
+  await app.press("id:files.filter.changed");
+  await app.waitFor("guide.md");
+  await app.press("id:files.filter.changed");
+  await app.waitFor("README.md");
+  expect(row("docs")?.expanded).toBe(false);
+  expect(saw("list:docs")).toBe(false);
+  await app.press("docs");
+  await app.waitFor("guide.md");
+  expect(saw("list:docs")).toBe(true);
 });

@@ -59,8 +59,12 @@ test("desktop Explorer keeps the default and expanded widths", async () => {
   await app.press("id:workbench.toggle");
   await app.waitFor("id:files.pane");
   expect(app.layout("id:inspector.root")!.width).toBe(620);
+  await app.drag("label:Resize file explorer", { x: 250 });
+  expect(app.layout("id:files.explorerPanel")!.width).toBe(280);
+  expect(app.layout("id:files.previewPanel")!.width).toBeGreaterThanOrEqual(320);
   await app.setViewport(1440, 900);
   expect(app.layout("id:inspector.root")!.width).toBe(620);
   await app.press("id:workbench.expand");
   expect(app.layout("id:inspector.root")!.width).toBe(820);
+  expect(app.layout("id:files.previewPanel")!.width).toBeGreaterThanOrEqual(320);
 });

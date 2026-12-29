@@ -67,5 +67,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
 
     await app.screenshot(`.nsh/visual/files-explorer-option-a-${colorScheme}.png`);
+    await app.drag("label:Resize file explorer", { x: 250 });
+    const resized = app.layout("id:files.explorerPanel")!;
+    const resizedPreview = app.layout("id:files.previewPanel")!;
+    expect(resized.width).toBeGreaterThan(explorer.width);
+    expect(resized.width <= 280).toBe(true);
+    expect(resizedPreview.width).toBeGreaterThanOrEqual(320);
+    expect(app.layout("id:files.editor")!.width).toBeGreaterThanOrEqual(320);
+    expect(resizedPreview.x + resizedPreview.width <= workbench.x + workbench.width).toBe(true);
   });
 }

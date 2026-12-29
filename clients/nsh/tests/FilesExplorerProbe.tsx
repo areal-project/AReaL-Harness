@@ -72,6 +72,8 @@ const events = signal<string[]>([]);
 const targetFile = signal<StreamFileTarget | null>(null);
 const closed = signal(false);
 let releaseSlowRead: (() => void) | undefined;
+let releaseList: (() => void) | undefined;
+let releaseSearch: (() => void) | undefined;
 let reqSeq = 1;
 
 const pushEvent = (entry: string) => events.set([...events(), entry]);
@@ -95,6 +97,10 @@ const scope: Scope = {
       if (op === "list") {
         const folder = String(req.path ?? "");
         pushEvent(`list:${folder}`);
+        if (folder === "docs" && await Storage.getItem("holdDocs")) {
+          await new Promise<void>(resolve => { releaseList = resolve; });
+          pushEvent("listed:docs");
+        }
         const entries = TREE[folder] ?? [];
         return { path: folder, truncated: false, total: entries.length, entries } as T;
       }
@@ -114,6 +120,9 @@ const scope: Scope = {
       if (op === "search") {
         const query = String(req.query ?? "").toLowerCase();
         pushEvent(`search:${query}`);
+        if (query === await Storage.getItem("holdSearch")) {
+          await new Promise<void>(resolve => { releaseSearch = resolve; });
+        }
         const entries = ALL_SEARCH_ENTRIES.filter((item) =>
           item.path.toLowerCase().includes(query),
         );
@@ -122,7 +131,8 @@ const scope: Scope = {
       if (op === "status") {
         const mode = (await Storage.getItem("gitMode")) || "git";
         pushEvent(`status:${mode}`);
-        if (mode === "error") throw Error("UNAVAILABLE");
+        if (mode === "error" || mode === "FORBIDDEN" || mode === "DISCONNECTED") throw Error(mode);
+        if (mode.startsWith("{") || mode === "[]") return JSON.parse(mode) as T;
         if (mode === "nongit") return { available: false, entries: [] } as T;
         return { available: true, entries: GIT_STATUS } as T;
       }
@@ -161,6 +171,8 @@ mount(() => (
         >
           Open stream guide
         </Button>
+        <Button size="xs" testID="probe.resumeList" onPress={() => releaseList?.()}>List</Button>
+        <Button size="xs" testID="probe.resumeSearch" onPress={() => releaseSearch?.()}>Search</Button>
         <Text testID="probe.events" class="flex-1 text-xs text-muted-foreground truncate">
           {() => events().join(" | ")}
         </Text>
