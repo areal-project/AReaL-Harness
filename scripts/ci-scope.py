@@ -29,7 +29,12 @@ SCOPES = {
         "design/**",
         "services/remote-relay/**",
         "services/workbench/**",
-        "clients/**",
+        "clients/gui/**",
+        "clients/client-ts/**",
+        "clients/cli/**",
+        "clients/tui/**",
+        "clients/client-core/**",
+        "clients/client-transport/**",
         "packages/browser-automation/**",
         "packages/ui-tokens/**",
         "core/**",
@@ -55,10 +60,19 @@ SCOPES = {
         "examples/tool-profiles/**",
         ".dockerignore",
     ],
+    "nsh": [
+        "clients/nsh/**",
+    ],
     "release": [
         "design/tokens/**",
         "services/workbench/**",
-        "clients/**",
+        "clients/gui/**",
+        "clients/client-ts/**",
+        "clients/cli/**",
+        "clients/tui/**",
+        "clients/client-core/**",
+        "clients/client-transport/**",
+        "clients/nsh/**",
         "packages/browser-automation/**",
         "packages/ui-tokens/**",
         "core/**",
@@ -664,7 +678,11 @@ def impact(paths):
                 "design/tokens/",
             )
         )
-        or (path.endswith((".rs", "/Cargo.toml")) and not path.startswith("tests/"))
+        # NSH 的独立 Cargo workspace（clients/nsh/ext、clients/nsh/verification）不由根目录 verify/GUI 编译。
+        or (
+            path.endswith((".rs", "/Cargo.toml"))
+            and not path.startswith(("tests/", "clients/nsh/"))
+        )
         or path
         in (
             "Cargo.toml",

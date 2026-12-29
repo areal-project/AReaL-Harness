@@ -198,3 +198,94 @@ class JourneySelection(unittest.TestCase):
         self.assertEqual(
             (by_id["oracle-escalation"], by_id["gate-delta"][-1]), (cmd, "--no-oracle")
         )
+
+    def test_clients_scope_excludes_nsh_from_gui_and_keeps_shared_consumers(self):
+        checks_spec = importlib.util.spec_from_file_location(
+            "check_changed", ROOT / "scripts/check-changed.py"
+        )
+        checks = importlib.util.module_from_spec(checks_spec)
+        checks_spec.loader.exec_module(checks)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        # 纯 NSH 改动（含独立 Cargo workspace 下的 Rust/Cargo.toml）只触发 nsh-typecheck，不拉入 GUI 或根仓 verify。
+        for path, expect_audit in (
+            ("clients/nsh/App.tsx", False),
+            ("clients/nsh/ext/areal-nsh-native/src/lib.rs", False),
+            ("clients/nsh/ext/areal-nsh-native/Cargo.toml", True),
+        ):
+            with self.subTest(nsh_path=path):
+                imp = scope.impact([path])
+                self.assertTrue(imp["nsh_typecheck"])
+                self.assertFalse(imp["gui"])
+                self.assertFalse(imp["health"])
+                self.assertFalse(imp["relay"])
+                self.assertFalse(imp["verify"])
+                self.assertFalse(imp["shared"])
+                self.assertEqual(imp["audit"], expect_audit)
+                self.assertEqual(imp["unknown"], [])
+                self.assertFalse(scope.applicable("gui", [path]))
+                self.assertTrue(scope.applicable("nsh", [path]))
+                plan = scope.build_plan([path], {"baseRevision": "base"}, manifest, trusted_pr=True)
+                ids = {item["id"] for item in plan["items"]}
+                groups = {item["group"] for item in plan["items"]}
+                self.assertIn("nsh-typecheck", ids)
+                self.assertFalse(groups & scope.WORKFLOW_GROUPS["gui"])
+                self.assertFalse(
+                    {
+                        "gui-health",
+                        "portable:desktop",
+                        "portable:ui",
+                        "portable:renderer",
+                        "gui-check",
+                        "gui-types",
+                    }
+                    & ids
+                )
+                checks.prepare_push(ROOT, plan)
+                for phase in ("contracts", "commit", "push"):
+                    selected = {item["id"] for item in checks.select_checks(plan, phase, {})}
+                    self.assertIn("nsh-typecheck", selected)
+                    self.assertFalse(
+                        {"gui-health", "portable:desktop", "portable:ui", "gui-check", "gui-types"}
+                        & selected
+                    )
+                push_ids = {item["id"] for item in checks.select_checks(plan, "push", {})}
+                self.assertIn("push-smoke:nsh", push_ids)
+
+        # 纯 GUI 渲染器改动只触发 gui，不触发 nsh_typecheck。
+        gui_imp = scope.impact(["clients/gui/renderer/src/App.tsx"])
+        self.assertTrue(gui_imp["gui"])
+        self.assertFalse(gui_imp["nsh_typecheck"])
+        self.assertFalse(gui_imp["verify"])
+        self.assertEqual(gui_imp["unknown"], [])
+
+        # 共享纯 TS 层 clients/client-ts 同时触发 gui 与 nsh_typecheck。
+        shared_ts_imp = scope.impact(["clients/client-ts/src/index.ts"])
+        self.assertTrue(shared_ts_imp["gui"])
+        self.assertTrue(shared_ts_imp["nsh_typecheck"])
+        self.assertFalse(shared_ts_imp["verify"])
+        self.assertEqual(shared_ts_imp["unknown"], [])
+
+        # 构建/链接进 areal 二进制的 Rust 客户端 crate 保留 GUI 二进制消费方覆盖且不触发 nsh_typecheck。
+        for path in (
+            "clients/cli/src/main.rs",
+            "clients/tui/src/lib.rs",
+            "clients/client-core/src/lib.rs",
+            "clients/client-transport/src/lib.rs",
+        ):
+            with self.subTest(rust_client=path):
+                imp = scope.impact([path])
+                self.assertTrue(imp["shared"])
+                self.assertTrue(imp["verify"])
+                self.assertTrue(imp["gui"])
+                self.assertFalse(imp["nsh_typecheck"])
+                self.assertEqual(imp["unknown"], [])
+                self.assertTrue(scope.applicable("gui", [path]))
+
+        # 未登记的新 clients/* 目录必须 fail-closed 进入 unknown，避免静默漏检。
+        unknown_client = scope.impact(["clients/mobile/App.tsx"])
+        self.assertEqual(unknown_client["unknown"], ["clients/mobile/App.tsx"])
+        self.assertTrue(unknown_client["shared"])
+        self.assertTrue(unknown_client["verify"])
+        self.assertTrue(unknown_client["gui"])
+        self.assertTrue(unknown_client["nsh_typecheck"])
