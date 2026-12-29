@@ -339,8 +339,8 @@ export function ReviewPane(
           gap: 4,
         }}
       >
-        <Scroll horizontal fadingEdgeLength={EDGE_FADE} style={{ height: 28 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Scroll horizontal fadingEdgeLength={EDGE_FADE} class="h-7">
+          <View class="flex-row items-center gap-1">
             {(["unstaged", "staged", "uncommitted"] as const).map((value) => {
               const label =
                 value === "unstaged"
@@ -367,9 +367,9 @@ export function ReviewPane(
             })}
           </View>
         </Scroll>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View class="flex-row items-center gap-1">
           <Scroll horizontal fadingEdgeLength={EDGE_FADE} style={{ flex: 1, height: props.turns.length ? 28 : 0 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View class="flex-row items-center gap-1">
               {() =>
                 props.turns.map((id, i) => {
                   const activeTurn = data()?.turnId === id || activeTurnId() === id;
@@ -414,7 +414,7 @@ export function ReviewPane(
             return (
               <View
                 testID="review.stats"
-                style={{ flexDirection: "row", justifyContent: "flex-end", paddingRight: 6, alignItems: "center", gap: 6 }}
+                class="flex-row justify-end pr-1.5 items-center gap-1.5"
               >
                 <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
                   {files.length === 1 ? tr("1 file") : tr("{0} files", files.length)}

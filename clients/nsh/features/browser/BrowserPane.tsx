@@ -780,7 +780,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           {tr("Browser")}
         </Text>
         {() => state() ? (
-          <View testID="browser.controls" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          <View testID="browser.controls" class="flex-row items-center gap-0.5">
             <Button testID="browser.control.toggle" variant={human() ? "outline" : "default"} size="xs"
               disabled={busy() || hasPendingUnknown()}
               onPress={() => command(human() ? "browser.control.release" : "browser.control.take", { userIntent: true })}>

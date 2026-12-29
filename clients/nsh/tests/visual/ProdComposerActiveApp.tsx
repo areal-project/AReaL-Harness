@@ -23,7 +23,6 @@ mount(() => (
       projectId={COMPOSER_PROJECT.projectId}
       projectAlias={COMPOSER_PROJECT.alias}
       threadId="thread-visual-active"
-      initialComposerOverlay="model"
       projectThreads={[
         { threadId: "thread-visual-active", title: "Native Composer Migration" },
         { threadId: "thread-prev-1", title: "Chat Stream Parity Audit" },

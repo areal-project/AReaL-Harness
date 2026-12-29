@@ -187,7 +187,7 @@ export function ComposerEffortTrigger(props: {
             onPress={props.onToggle}
             labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "400", color: palette.muted }}
           >
-            {fast ? <Icon icon={Zap} size={14} class="text-blue-500" /> : null}
+            {fast ? <Icon icon={Zap} size={14} class="text-ring" /> : null}
             {label}
             <Icon icon={ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
           </Button>
@@ -256,8 +256,8 @@ export function ComposerEffortPopoverPanel(props: {
               gap: tokens.spacing.sm,
             }}
           >
-            <View style={{ alignItems: "center", paddingLeft: 28, paddingRight: 28, gap: 2 }}>
-              <Text style={{ fontSize: tokens.typography.body, fontWeight: "500", color: palette.focusBorder }}>
+            <View class="items-center px-7 gap-0.5">
+              <Text class="text-[14px] font-medium text-ring">
                 {() => preview() < 0 ? tr("Service default") : effortLabel(efforts[preview()])}
               </Text>
               {identity ? (
@@ -272,23 +272,21 @@ export function ComposerEffortPopoverPanel(props: {
                 variant={fast ? "secondary" : "ghost"}
                 size="sm"
                 iconOnly
-                style={{ position: "absolute", top: 8, left: 8, width: 28, height: 28 }}
+                class="absolute top-2 left-2 w-7 h-7"
                 accessibilityLabel={fastAction}
                 accessibilityState={{ selected: Boolean(fast) }}
                 tooltip={<Tooltip>{fastAction}</Tooltip>}
                 disabled={isPending}
                 onPress={() => props.onSelect(activeOption, currentEffort, fast ? "default" : "fast")}
               >
-                <Icon icon={Zap} size={16} class={fast ? "text-blue-500" : iconClassFor(scheme, "muted")} />
+                <Icon icon={Zap} size={16} class={fast ? "text-ring" : iconClassFor(scheme, "muted")} />
               </Button>
             ) : null}
             {efforts.length > 0 ? (
-              <View testID="composer.effortGroup" style={{ height: 28, justifyContent: "center" }}>
-                <View style={{ position: "absolute", left: 0, right: 0, top: 4, height: 20,
-                  borderRadius: tokens.radius.pill, backgroundColor: palette.borderStrong }} />
+              <View testID="composer.effortGroup" class="h-7 justify-center">
+                <View class="absolute left-0 right-0 top-1 h-5 rounded-full bg-input" />
                 {selected >= 0 && efforts.length > 1 ? (
-                  <View style={{ position: "absolute", left: 0, top: 4, height: 20, width: 14,
-                    borderTopLeftRadius: 10, borderBottomLeftRadius: 10, backgroundColor: palette.focusBorder }} />
+                  <View class="absolute left-0 top-1 h-5 w-3.5 rounded-l-full bg-ring" />
                 ) : null}
                 {/* 未指定强度时不伪造滑块位置。首次点选后再由原生滑块处理拖动和键盘。 */}
                 {selected >= 0 && efforts.length > 1 ? (
@@ -297,9 +295,9 @@ export function ComposerEffortPopoverPanel(props: {
                     accessibilityLabel={tr("Reasoning effort · {0}", effortLabel(currentEffort))}
                     min={0} max={efforts.length - 1} step={1} defaultValue={selected}
                     disabled={isPending}
-                    trackStyle={{ height: 28, paddingLeft: 14, paddingRight: 14, justifyContent: "center" }}
-                    indicatorStyle={{ height: 20, backgroundColor: "transparent" }}
-                    rangeStyle={{ backgroundColor: palette.focusBorder, borderRadius: 0 }}
+                    trackClass="h-7 px-3.5 justify-center"
+                    indicatorClass="h-5 bg-transparent"
+                    rangeClass="bg-ring"
                     thumbStyle={{ width: 26, height: 26, borderRadius: tokens.radius.pill,
                       backgroundColor: surfacePalette("light").bg, borderWidth: 1, borderColor: palette.border }}
                     onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
@@ -317,13 +315,13 @@ export function ComposerEffortPopoverPanel(props: {
                     const dot = () => <View style={{ width: 4, height: 4, borderRadius: 2,
                       backgroundColor: index === preview() ? palette.focusBorder : index < preview() ? surfacePalette("light").bg : palette.faint }} />;
                     return selected >= 0 && efforts.length > 1 ? (
-                      <View style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+                      <View class="w-7 h-7 items-center justify-center">
                         {() => index === preview() ? null : dot()}
                       </View>
                     ) : (
                       <Button
                         variant="ghost" size="sm" iconOnly
-                        style={{ width: 28, height: 28, borderRadius: tokens.radius.pill }}
+                        class="w-7 h-7 rounded-full"
                         testID={`composer.effortOption.${value}`}
                         accessibilityLabel={effortLabel(value)}
                         accessibilityState={{ selected: index === selected }}
@@ -428,14 +426,15 @@ export function ComposerModelPopoverPanel(props: {
           >
             <View style={{ padding: 6, gap: 4 }}>
               {groupEntries.length > 1 || query().trim().length > 0 ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 10 }}>
+                <View class="flex-row items-center gap-1.5 h-7 px-2.5">
                   <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} />
                   <Input
                     testID="composer.modelSearch"
                     variant="unstyled"
                     size="sm"
-                    style={{ flex: 1 }}
-                    inputStyle={{ fontSize: tokens.typography.meta, color: palette.text, placeholderColor: palette.muted }}
+                    class="flex-1"
+                    inputClass="text-[12px] text-foreground"
+                    inputStyle={{ placeholderColor: palette.muted }}
                     role="search"
                     accessibilityLabel={tr("Filter models or providers…")}
                     placeholder={tr("Search")}
@@ -512,7 +511,7 @@ export function ComposerModelPopoverPanel(props: {
 
               {state.kind === "ready" && totalCatalogModels > 0 ? (
                 <ScrollArea style={{ maxHeight: 320 }}>
-                  <View style={{ gap: tokens.spacing.sm }}>
+                  <View class="gap-2">
                     {groupEntries.length > 0 ? (
                       <View
                         testID="composer.modelColumnDivider"
@@ -537,7 +536,7 @@ export function ComposerModelPopoverPanel(props: {
                       groupEntries.map(([providerId, options]) => (
                         <View
                           testID={`composer.modelGroup.${providerId}`}
-                          style={{ flexDirection: "row", alignItems: "flex-start", gap: columnGap * 2 }}
+                          class="flex-row items-start gap-4"
                         >
                           <View testID={`composer.provider.${providerId}`} accessibilityState={{ selected: selected?.providerId === providerId }}
                             style={{ width: providerWidth, minHeight: 32, justifyContent: "center", paddingLeft: 10,
@@ -547,7 +546,7 @@ export function ComposerModelPopoverPanel(props: {
                               {providerDisplayName(providerId, options)}
                             </Text>
                           </View>
-                          <View style={{ flex: 1, minWidth: 0 }}>
+                          <View class="flex-1 min-w-0">
                             {options.map((opt) => {
                               const isSelected =
                                 selected?.providerId === opt.providerId &&
@@ -578,7 +577,7 @@ export function ComposerModelPopoverPanel(props: {
                                       : "transparent",
                                   }}
                                 >
-                                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                                  <View class="flex-1 min-w-0 gap-0.5">
                                     <Text
                                       style={{
                                         fontSize: tokens.typography.meta,
