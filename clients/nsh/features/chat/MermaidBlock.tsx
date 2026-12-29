@@ -1,4 +1,4 @@
-import { colorScheme, effect, Image, signal, Text, View } from "nsh";
+import { colorScheme, computed, effect, Image, linkedSignal, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 import { Button } from "nsh-longbridge";
 import { tr } from "../../shared/i18n";
@@ -10,34 +10,38 @@ import type { Raster } from "./mermaidPool";
 export function MermaidBlock(props: SourceProps & { streaming: boolean }) {
   const pool = MermaidContext();
   const code = signal(false);
-  const expanded = signal(false);
-  const image = signal<Raster | null | undefined>(undefined);
+  const settled = computed(() => props.streaming ? undefined : props.source);
+  const expanded = linkedSignal(() => { settled(); return false; });
+  const image = linkedSignal<Raster | null | undefined>(() => { settled(); return undefined; });
   const close = () => expanded.set(false);
   const showCode = () => code() || image() === null;
   effect(() => {
-    const source = props.source;
+    const source = settled();
+    if (source === undefined) return;
     const theme = colorScheme();
-    if (props.streaming) {
-      image.set(undefined);
-      close();
-      return;
-    }
-    if (!pool) return image.set(null);
-    return pool.request({ source, theme, scale: 2 }, result => {
-      image.set(result);
-      if (!result) close();
+    let cancelled = false;
+    let cancel: (() => void) | undefined;
+    // 缓存命中会同步回调。等本轮布局结束再更新图像，已回收的行不再进入队列。
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (!pool) return image.set(null);
+      cancel = pool.request({ source, theme, scale: 2 }, result => {
+        image.set(result);
+        if (!result) close();
+      });
     });
+    return () => { cancelled = true; cancel?.(); };
   });
   return (
     <View class="w-full rounded-md bg-card border border-border overflow-hidden">
       <View class="flex-row items-center gap-1 px-2 py-1">
-        <Button size="xs" variant={showCode() ? "ghost" : "secondary"} testID="mermaid.diagram"
+        <Button size="xs" variant="ghost" selected={!showCode()} testID="mermaid.diagram"
           disabled={image() === null} onPress={() => code.set(false)}>{tr("Diagram")}</Button>
-        <Button size="xs" variant={showCode() ? "secondary" : "ghost"} testID="mermaid.code"
+        <Button size="xs" variant="ghost" selected={showCode()} testID="mermaid.code"
           onPress={() => code.set(true)}>{tr("Code")}</Button>
         <View class="flex-1" />
         <CopySource id="mermaid.copy" source={props.source} writer={props.writer} />
-        <Button size="xs" variant="ghost" testID="mermaid.expand" disabled={!image()}
+        <Button size="xs" variant="ghost" testID="mermaid.expand" disabled={!image()} hasPopup expanded={expanded()}
           onPress={() => expanded.set(true)}>{tr("Expand")}</Button>
       </View>
       {() => {
