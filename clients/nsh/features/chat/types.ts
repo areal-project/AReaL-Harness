@@ -234,6 +234,7 @@ export type SurfaceBootstrapClient = {
 };
 
 export type ContentPart = {
+  contextParts?: unknown;
   type: string;
   text?: string;
   name?: string;
@@ -679,7 +680,13 @@ export type ThreadPersistenceStore = {
   ): Promise<ThreadDraftPayload>;
 };
 
-export type Attachment = { type: "image" | "file"; name: string; url: string; mimeType: string };
+export type Attachment = {
+  type: "image" | "file";
+  name: string;
+  url: string;
+  mimeType: string;
+  browserCitation?: { rect: string; source?: string };
+};
 export type Upload = Omit<Attachment, "url"> & { sizeBytes: number; chunks: string[] };
 export type Model = { providerId: string; modelId: string };
 export type Permission = "ask" | "autoReview" | "fullAccess";

@@ -1,4 +1,4 @@
-import { mount, Text, View, signal } from "nsh";
+import { mount, Text, View, signal, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { AppShell } from "../app-shell/AppShell";
@@ -118,6 +118,7 @@ export function mountBrowserR1FixesProbe() {
   // === Mode 1: Production AppShell Agent Auto-Open ===
   let agentOpenListener: ((target: BrowserTarget, state: BrowserState) => void) | undefined;
   let shellSubSeq = 0;
+  let rejectOpen = true;
   const vpAgentA: Viewport = new Viewport(
     targetA,
     async <T,>(method: string, params: Record<string, unknown>, commandId?: string) => {
@@ -142,6 +143,10 @@ export function mountBrowserR1FixesProbe() {
         return { ...receipt, selectionId, rect: { x: 0, y: 0, width: 1, height: 1 } } as T;
       if (method === "browser.runtime.status") return readyStatus as T;
       if (method === "browser.session.open") {
+        if (params.initialUrl === "https://busy.example/" && rejectOpen) {
+          rejectOpen = false;
+          throw Object.assign(Error("busy"), { code: "CONTROL_BUSY", rpcError: true });
+        }
         return {
           commandId,
           admissionState: "accepted",
@@ -151,6 +156,8 @@ export function mountBrowserR1FixesProbe() {
         } as T;
       }
       if (method === "browser.session.subscribe") {
+        const code = await Storage.getItem("probe.rejectSubscribe");
+        if (code) throw Object.assign(Error(code), { code, rpcError: true });
         return {
           subscriptionId: `sub-${++shellSubSeq}`,
           sequence: 0,
@@ -192,6 +199,7 @@ export function mountBrowserR1FixesProbe() {
     undefined,
     true,
     true,
+    { principal: "desktop", gatewayGeneration: "gw-1" },
   );
   const vpAgentB = new Viewport(
     targetB,
@@ -284,8 +292,8 @@ export function mountBrowserR1FixesProbe() {
         },
       };
     },
-    async sendTurn() {
-      pushLog("sent-turn");
+    async sendTurn(request) {
+      pushLog("sent-turn:" + request.text + ":" + request.attachments?.[0]?.url);
       return { outcome: "accepted", turnId: "t-1" };
     },
     async checkCommandReceipt() {
@@ -394,6 +402,9 @@ export function mountBrowserR1FixesProbe() {
         } as T;
       }
       if (method === "browser.page.command" && params.op === "input") {
+        const input = params.event as BrowserDesktopInput;
+        if (input.kind === "insertText") pushLog("typed:" + input.text);
+        if (input.kind === "key" && input.action === "char") pushLog("typed:" + input.key);
         ctrlInputInFlight = true;
         const ev = params.event as BrowserDesktopInput;
         if (ev.kind === "insertText" && ev.text === "busy") {
@@ -440,7 +451,10 @@ export function mountBrowserR1FixesProbe() {
       if (method === "subscription.close") return {} as T;
       return {} as T;
     },
-    undefined,
+    async (bytes, _, seq) => JSON.stringify({
+      codec: "png", width: 1, height: 1, payloadBytes: bytes.length, viewport: { width: 1, height: 1, scale: 1 },
+      subscriptionId: "ctrl-sub-1", streamId: "stream-ctrl", fence: stateHumanA.fence, seq: seq + 1,
+    }),
     { state: stateHumanA, pages: [pageA] },
     true,
     true,
@@ -578,6 +592,8 @@ export function mountBrowserR1FixesProbe() {
           testID="probe.mode.ctrl"
           onPress={() => {
             mode.set("control-release");
+            const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+            setTimeout(() => vpControlRelease.frame(Uint8Array.from(png, c => c.charCodeAt(0))), 0);
           }}
         >
           CtrlMode

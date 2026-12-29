@@ -693,6 +693,37 @@ async function main(mode = "desktop") {
                 );
         await eventually(() => first());
         const original = first().id;
+        // 使用实际菜单命令和资料库别名，在新的 shell 快照核对改名、归档和恢复。
+        const sidebarProject = () => client.view.projects.find((p) => p.projectId === projectId);
+        const summary = () => sidebarProject()?.summaries?.items?.find((item) => item.id === threadId);
+        await eventually(async () => {
+            await app.refreshShell();
+            return sidebarProject()?.alias && summary();
+        });
+        const alias = sidebarProject().alias;
+        const title = "Renamed fixture";
+        const key = alias.projectId + ":" + threadId;
+        for (const operation of ["renameThread", "archive", "unarchive"]) {
+            const rename = operation === "renameThread";
+            const method = rename ? "library.command" : "manage.command";
+            const commandId = uid();
+            const result = await app.command(method, {
+                ...alias, threadId, operation, commandId, serviceGeneration: sidebarProject().serviceGeneration,
+                ...(rename && { title }),
+            });
+            assert.equal(result.commandId, commandId);
+            assert.equal(result.method, method);
+            assert.equal(result.admissionState, "accepted");
+            assert.equal(result.submissionUnknown, false);
+            if (rename) assert.equal(result.receipt.threads[key].title, title);
+            await eventually(async () => {
+                await app.refreshShell();
+                const nav = client.view.navigation.find((n) => n.sourceId === alias.sourceId);
+                return nav?.threads?.[key]?.title === title && summary() &&
+                    Boolean(summary().desktop?.archived) === (operation === "archive");
+            });
+            console.log("PASS NSH thread", operation, "receipt and projection");
+        }
         const inspect = async () =>
             (
                 await request("desktop.command", {

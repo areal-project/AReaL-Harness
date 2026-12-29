@@ -2,6 +2,7 @@ import { test, expect, open } from "nsh/test";
 import { createThreadPersistenceStore, type DraftStorageBackend } from "../app-shell/AppShell";
 import { displayBrowserHost, normalizeBrowserAddress } from "../features/browser/address";
 import {
+  createBrowserTextBridge,
   R6B_INTERACTIVE_PARITY_VERIFIED,
   resolveBrowserLocationDisplay,
   resolveBrowserProviderSummary,
@@ -48,9 +49,11 @@ const humanState = {
   cleanupConfirmed: false,
 } as const;
 
-function fixture(options: { interactive?: boolean; owner?: "agent" | "human" } = {}) {
+function fixture(options: { interactive?: boolean; owner?: "agent" | "human"; threadId?: string } = {}) {
+  const target = { ...page.target, threadId: options.threadId ?? page.target.threadId };
   const interactive = options.interactive ?? false;
-  const initialState = options.owner === "human" ? humanState : agentState;
+  const base = options.owner === "human" ? humanState : agentState;
+  const initialState = { ...base, fence: { ...base.fence, page: { ...page, target } } };
   const calls: Array<{ method: string; params: Record<string, unknown>; commandId?: string }> = [];
   let id = 0;
   const rpc: Request = async <T,>(
@@ -64,7 +67,7 @@ function fixture(options: { interactive?: boolean; owner?: "agent" | "human" } =
         subscriptionId: String(++id),
         sequence: 0,
         state: initialState,
-        pages: [page],
+        pages: [initialState.fence.page],
         stream: {
           streamId: "stream",
           codec: params.codec ?? "jpeg",
@@ -1753,9 +1756,20 @@ test("interactive picker attaches only the selected element to the active draft 
   expect(app.count("id:composer.attachment.0")).toBe(0);
   await app.press("id:browser.cite");
   await app.waitFor("id:composer.attachment.0");
+  const label = app.texts("id:composer.attachment.0").join(" ");
+  expect(label).toContain("⌖ Untrusted element");
+  expect(label).toContain("0,0 1×1");
   expect(app.count("id:browser.cite")).toBe(0);
   expect(app.texts().some(t => t.includes("capture-element"))).toBe(true);
   expect(app.texts().some(t => t.includes("sent-turn"))).toBe(false);
+  await app.type("id:composer.input", "Inspect this");
+  await app.press("id:composer.send");
+  await app.waitUntil(() => app.texts().some(t => t.includes("sent-turn")));
+  const sent = app.texts("id:probe.log").join("");
+  expect(sent).toContain("Inspect this");
+  expect(sent).toContain("Untrusted");
+  expect(sent).toContain("0,0 1×1");
+  expect(sent).toContain("areal://blob/" + "b".repeat(64));
 });
 
 test("[R6-R1 P1-2/P1-3/P1-4] Real component integration: Agent auto-open from closed pane, worker crash recovery, older-Host zero write buttons, and cross-thread isolation", async () => {
@@ -1847,3 +1861,137 @@ test("[R6-R1 P1-2/P1-3/P1-4] Real component integration: Agent auto-open from cl
   await new Promise((r) => setTimeout(r, 30));
   expect(app.count("id:browser.error")).toBe(0);
 });
+
+test("viewport click keeps the text bridge focused across mouse receipts for ASCII and Unicode", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
+  await app.press("id:probe.mode.ctrl");
+  await app.waitFor("id:browser.frame");
+  await app.press("id:browser.viewport");
+  await app.keyboard.press("a");
+  await app.type("id:browser.input.bridge", "你好");
+  await app.type("id:browser.input.bridge", "好");
+  const log = app.texts("id:probe.log").join("");
+  console.log("Browser committed input", log);
+  expect(log.split(",").filter(t => t.startsWith("typed:"))).toEqual(["typed:a", "typed:你", "typed:好", "typed:好"]);
+});
+
+test("definite busy open offers a single explicit retry without a second automatic write", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860 });
+  await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await app.press("id:browser.toggle");
+  await app.waitFor("id:browser.empty");
+  await app.type("id:browser.url", "https://busy.example/");
+  await app.press("id:browser.go");
+  await app.waitFor("id:browser.error");
+  const opens = () => app.texts("id:probe.log").join("").split("shell:browser.session.open").length - 1;
+  expect(opens()).toBe(1);
+  await app.press("id:browser.retryOpen");
+  await app.waitFor("id:browser.viewport");
+  expect(opens()).toBe(2);
+  expect(app.count("id:browser.retryOpen")).toBe(0);
+});
+
+test("restart on the same Host reauthorizes the remembered page without replaying open", async () => {
+  const launch = (storage = {}) => open("./BrowserR1FixesProbe.tsx", {
+    platform: "macos", width: 1200, height: 860, storage,
+  });
+  const first = await launch();
+  await first.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await first.press("id:browser.toggle");
+  await first.press("id:probe.agent.triggerA");
+  await first.waitFor("id:browser.viewport");
+  const saved = first.storage();
+  expect(JSON.stringify(saved).includes("example.org")).toBe(false);
+  const rotated = await launch(Object.fromEntries(Object.entries(saved).map(([k, value]) =>
+    [k, value.replaceAll("gw-1", "gw-2")])));
+  await rotated.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await rotated.press("id:browser.toggle");
+  await rotated.waitFor("id:browser.empty");
+  expect(rotated.texts("id:probe.log").join("").includes("shell:browser.session.subscribe")).toBe(false);
+  const restarted = await launch(saved);
+  await restarted.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await restarted.press("id:browser.toggle");
+  await restarted.waitFor("id:browser.viewport");
+  const log = restarted.texts("id:probe.log").join("");
+  expect(log).toContain("shell:browser.session.subscribe");
+  expect(log.includes("shell:browser.session.open")).toBe(false);
+});
+
+test("native input emits only the suffix when AppKit drops a stale clear, then commits IME once", async () => {
+  const sent: BrowserDesktopInput[] = [];
+  const bridge = createBrowserTextBridge(new BrowserInputAdapter({
+    isEnabled: () => true,
+    getBoxSize: () => ({ width: 800, height: 600 }),
+    getPicture: () => undefined,
+    submit: (event) => { sent.push(event); return true; },
+    onClearQueue: () => {},
+    onClearNonReleaseQueue: () => {},
+    focusInput: () => {},
+  }));
+  bridge.onChange({ value: "a" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(bridge.value()).toBe("");
+  // 原生已输入第二个字符，拒收前一次清空。下一次通知仍带有已派发的前缀。
+  bridge.onChange({ value: "ab" });
+  bridge.onCompositionChange({ composing: true, text: "nihao" });
+  bridge.onChange({ value: "ab你好" });
+  bridge.onCompositionChange({ composing: false, text: "" });
+  bridge.reset();
+  expect(sent).toEqual(["a", "b", "你好"].map(text => ({ kind: "insertText", text })));
+});
+
+test("two threads resume independently and confirmed cleanup only removes its own page", async () => {
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: async (key: string) => entries.get(key) ?? null,
+    setItem: async (key: string, value: string) => { entries.set(key, value); },
+    removeItem: async (key: string) => { entries.delete(key); },
+    keys: async () => [...entries.keys()],
+  };
+  const launch = async (threadId: string, principal = "desktop", gatewayGeneration = "gw-1") => {
+    const { rpc } = fixture({ interactive: true, threadId });
+    const vp = new Viewport({ ...target, threadId }, rpc, undefined, undefined, true, true,
+      { principal, gatewayGeneration });
+    await vp.showExisting(storage);
+    return vp;
+  };
+  for (const id of ["A", "B"]) {
+    const vp = await launch(id);
+    await vp.open("");
+    await vp.hide();
+  }
+  const a = await launch("A");
+  const b = await launch("B");
+  expect([a.hasActiveSubscription, b.hasActiveSubscription]).toEqual([true, true]);
+  a.event({ event: "browser.updated", subscriptionId: "1", sequence: 1, cause: "closed",
+    state: { ...a.view.state!, revision: 2, owner: "closed", phase: "closed", cleanupConfirmed: true } });
+  expect((await launch("A")).hasActiveSubscription).toBe(false);
+  expect((await launch("B")).hasActiveSubscription).toBe(true);
+  expect((await launch("B", "other")).hasActiveSubscription).toBe(false);
+  expect(entries.size).toBe(1);
+  expect((await launch("B", "desktop", "gw-2")).hasActiveSubscription).toBe(false);
+  expect(entries.size).toBe(0);
+});
+
+for (const code of ["FORBIDDEN", "STALE_GENERATION", "NOT_FOUND", "HOST_TIMEOUT"]) {
+  test("restart handles stored page subscription rejection " + code, async () => {
+    const launch = async (storage: Record<string, string> = {}) => {
+      const app = await open("./BrowserR1FixesProbe.tsx", { platform: "macos", width: 1200, height: 860, storage });
+      await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+      await app.press("id:browser.toggle");
+      return app;
+    };
+    const first = await launch();
+    await first.press("id:probe.agent.triggerA");
+    await first.waitFor("id:browser.viewport");
+    const saved = first.storage();
+    const key = Object.keys(saved).find(k => saved[k].includes("sess-a"))!;
+    expect(key).toBeTruthy();
+    const app = await launch({ ...saved, "probe.rejectSubscribe": code });
+    await app.waitUntil(() => app.accessibility("id:browser.empty")?.value === "ready");
+    expect(app.texts("id:probe.log").join("")).toContain("shell:browser.session.subscribe");
+    const transient = code === "HOST_TIMEOUT";
+    expect([app.count("id:browser.error"), app.storage()[key] !== undefined]).toEqual(
+      transient ? [1, true] : [0, false]);
+  });
+}

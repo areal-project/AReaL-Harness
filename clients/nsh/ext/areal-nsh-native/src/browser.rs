@@ -185,6 +185,10 @@ fn decoder_worker() -> Option<&'static SyncSender<DecodeJob>> {
     static WORKER: OnceLock<Option<SyncSender<DecodeJob>>> = OnceLock::new();
     WORKER
         .get_or_init(|| {
+            // AppKit 按每个 blob URL 缓存解码图像。撤销 URL 只释放源数据，桌面默认
+            // 预算仍可留下 256 MiB 像素。仅收紧可回收缓存，显示中的图像由租约保护。
+            let budget = nsh_core::image::budget();
+            budget.set_limit(budget.limit().min(24 * 1024 * 1024));
             let (tx, rx) = sync_channel::<DecodeJob>(1);
             std::thread::Builder::new()
                 .name("areal-nsh-frame-decoder".into())
@@ -224,6 +228,26 @@ mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
     use serde_json::json;
+
+    #[test]
+    fn live_frames_evict_retired_retina_images() {
+        use nsh_core::image::{MemoryCache, budget};
+        let _worker = decoder_worker().unwrap();
+        let images = MemoryCache::new(budget());
+        let mut visible = None;
+        let bytes = 840 * 1456 * 4;
+        for seq in 0..120 {
+            visible = Some(images.insert(seq, seq, bytes));
+        }
+        assert!(images.contains(&119));
+        assert!(
+            !images.contains(&110),
+            "retired frame still cached: {} bytes",
+            images.cost()
+        );
+        assert!(images.cost() <= 24 * 1024 * 1024);
+        drop(visible);
+    }
 
     #[test]
     fn invalid_last_values_fail_closed() {

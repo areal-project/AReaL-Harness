@@ -1,10 +1,12 @@
 import { statusText, tr } from "../../shared/i18n";
 import {
   Image,
+  Storage,
   Text,
   View,
   cleanup,
   colorScheme,
+  computed,
   effect,
   signal,
   untracked,
@@ -318,9 +320,49 @@ export function resolveBrowserLocationDisplay(options: {
   };
 }
 
+export function createBrowserTextBridge(inputAdapter: BrowserInputAdapter) {
+  // AppKit 会丢弃落后于原生编辑的清空请求。仅在原生回报后推进差分基线。
+  const bridgeText = signal("");
+  let lastNativeText = "";
+  let clearTimer: ReturnType<typeof setTimeout> | undefined;
+  function requestClear() {
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => {
+      if (!inputAdapter.isComposing) bridgeText.set("");
+    }, 0);
+  }
+
+  return {
+    value: bridgeText,
+    reset() {
+      clearTimeout(clearTimer);
+      lastNativeText = "";
+      bridgeText.set("");
+    },
+    onCompositionChange(e: { composing: boolean; text: string }) {
+      inputAdapter.handleCompositionChange(e);
+      if (!e.composing) requestClear();
+    },
+    onSelectionChange({ start, end }: { start: number; end: number }) {
+      // 成功应用受控空串时 AppKit 只通知选区归零，不会再发 onChange。
+      if (!start && !end && !bridgeText() && !inputAdapter.isComposing) lastNativeText = "";
+    },
+    onChange(e: { value: string }) {
+      const prior = lastNativeText;
+      lastNativeText = e.value;
+      bridgeText.set(e.value);
+      if (!prior.startsWith(e.value)) {
+        inputAdapter.handleInputChange({ value: e.value.startsWith(prior)
+          ? e.value.slice(prior.length) : e.value });
+      }
+      if (!inputAdapter.isComposing) requestClear();
+    },
+  };
+}
+
 /**
  * 右侧 Host Chromium 浏览器面板（R6a / R6b）：
- * - 已依据 ADR-0017 修订彻底移除原生 `<WebView>`、模式切换菜单与 `Untrusted citation`；
+ * - 选区引用仅来自 Host 冻结帧，按不可信网页内容加入当前草稿；
  * - 严格按 Host 权威 `recoveryAction` 渲染四环境恢复卡片，并分离展示 5 维 `BrowserProvider` 状态；
  * - 协商 `browserInteractiveV1` 时接入 hybrid 60fps/4K 帧流与 View + 隐藏 `<Input>` 交互适配器，否则退化为 JPEG 预览与命令控制。
  */
@@ -333,7 +375,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   const address = signal("");
   const addressFocused = signal(false);
   const boxSize = signal({ width: 0, height: 0 });
-  const inputResetKey = signal(0);
+  const retryOpen = signal(false);
 
   let alive = true;
   let boundBrowser: Viewport | undefined;
@@ -347,6 +389,10 @@ export function BrowserPane(props: BrowserPaneProps) {
   let hiddenInputRef: InputRef | undefined;
 
   const state = () => view().state;
+  const frameLabel = () => {
+    const pic = view().picture;
+    return pic ? `browser.frame:${pic.width}x${pic.height}:${pic.codec ?? "png"}:${pic.seq ?? 0}` : "";
+  };
   const human = () => state()?.owner === "human";
   const unsettledPendingCommand = () => {
     const cmd = view().pendingCommand;
@@ -355,14 +401,17 @@ export function BrowserPane(props: BrowserPaneProps) {
   const hasPendingUnknown = () => Boolean(unsettledPendingCommand());
   const hostSupportsRecoveryAction = (vp?: Viewport) =>
     Boolean(vp?.supportsRecoveryAction || props.providerEffective);
-  const interactiveActive = () =>
+  // 帧和输入回执会更新整个预览。只在可交互性变化时重建输入，保留原生焦点和组合文本。
+  const hasPage = computed(() => Boolean(state()));
+  const hasPicture = computed(() => Boolean(view().picture));
+  const interactiveActive = computed(() =>
     Boolean(
       props.browser?.interactive &&
         state()?.phase === "ready" &&
         human() &&
         !hasPendingUnknown() &&
         !view().picture?.captureId,
-    );
+    ));
 
   const inputAdapter = new BrowserInputAdapter({
     isEnabled: interactiveActive,
@@ -386,11 +435,14 @@ export function BrowserPane(props: BrowserPaneProps) {
     }
   });
 
+  const bridge = createBrowserTextBridge(inputAdapter);
+
   async function run(action: () => Promise<unknown>, options?: { force?: boolean }) {
     const myGen = bindingGeneration;
     const myVp = boundBrowser;
     if (!options?.force && busy()) return;
     busy.set(true);
+    retryOpen.set(false);
     error.set("");
     try {
       await action();
@@ -433,7 +485,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           return;
         }
         if (next.phase === "ready") {
-          if (vp.hasSubscriptionTarget && !vp.hasActiveSubscription) await vp.show();
+          await vp.showExisting(Storage);
         } else if (next.operationId && resolvedCard.kind !== "olderHostReadOnly") {
           refreshTimer = setTimeout(() => {
             if (alive && bindingGeneration === myGen && boundBrowser === vp) {
@@ -462,6 +514,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         void boundBrowser.hide().catch(() => console.warn("Failed to close previous browser subscription"));
       }
       boundBrowser = vp;
+      retryOpen.set(false);
       runtime.set(undefined);
       error.set("");
       busy.set(false);
@@ -523,6 +576,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     bindingGeneration += 1;
     clearTimeout(refreshTimer);
     clearTimeout(resizeTimer);
+    bridge.reset();
     stopWindowFocus?.();
     inputAdapter.reset(false);
     if (boundBrowser) {
@@ -621,7 +675,19 @@ export function BrowserPane(props: BrowserPaneProps) {
     addressFocused.set(false);
     urlInputRef?.blur();
     if (mode === "open") {
-      void run(() => props.browser!.open(normalized.url));
+      const vp = props.browser!;
+      void run(async () => {
+        try {
+          await vp.open(normalized.url);
+        } catch (err) {
+          if (alive && vp === boundBrowser && !vp.view.pendingCommand && !vp.view.state &&
+              (err as { code?: string })?.code === "CONTROL_BUSY") {
+            retryOpen.set(true);
+            throw Error(tr("The browser is in use. Retry after the other session releases it."));
+          }
+          throw err;
+        }
+      });
     } else {
       page("navigate", { url: normalized.url });
     }
@@ -955,6 +1021,10 @@ export function BrowserPane(props: BrowserPaneProps) {
               >
                 {statusText(err.replace(/^Error: /, ""))}
               </Text>
+            ) : null}
+            {retryOpen() && !pendingCmd && !state() ? (
+              <SurfaceButton testID="browser.retryOpen" label={tr("Retry")} compact
+                disabled={!canOpenPage()} onPress={submitAddress} />
             ) : null}
             {pendingCmd ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.xs }}>
@@ -1306,7 +1376,7 @@ export function BrowserPane(props: BrowserPaneProps) {
 
       {/* 主视口：无页面时展示干净 Empty 态；有页面时渲染 Host Chromium 帧 + R6b 隐藏输入适配 */}
       {() => {
-        if (!state()) {
+        if (!hasPage()) {
           const palette = surfacePalette(colorScheme());
           const card = recovery();
           if (props.browser?.runtimeAvailable && card.kind !== "ready") {
@@ -1352,7 +1422,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         return (
           <View
             testID="browser.viewport"
-            focusable={interactiveActive()}
+            focusable={false}
             style={{ flex: 1, overflow: "hidden", position: "relative" }}
             onLayout={(e) => {
               boxSize.set(e.bounds.size);
@@ -1392,15 +1462,6 @@ export function BrowserPane(props: BrowserPaneProps) {
             onWheel={(e) => {
               inputAdapter.handleWheel(e);
             }}
-            onKeyDown={(e) => {
-              inputAdapter.handleKeyDown(e);
-            }}
-            onKeyUp={(e) => {
-              inputAdapter.handleKeyUp(e);
-            }}
-            onBlur={() => {
-              inputAdapter.reset(true);
-            }}
           >
             {() =>
               interactiveActive() ? (
@@ -1410,7 +1471,9 @@ export function BrowserPane(props: BrowserPaneProps) {
                   }}
                   testID="browser.input.bridge"
                   accessibilityLabel={tr("Browser keyboard input")}
-                  value={inputResetKey() >= 0 ? "" : ""}
+                  value={bridge.value()}
+                  autoCorrect={false}
+                  autoCapitalize="none"
                   multiline={false}
                   submitBehavior="submit"
                   pasteBehavior="report"
@@ -1420,19 +1483,11 @@ export function BrowserPane(props: BrowserPaneProps) {
                   }}
                   onBlur={() => {
                     inputAdapter.reset(true);
+                    bridge.reset();
                   }}
-                  onCompositionChange={(e) => {
-                    inputAdapter.handleCompositionChange(e);
-                    if (!e.composing) {
-                      inputResetKey.update((n) => n + 1);
-                    }
-                  }}
-                  onChange={(e) => {
-                    inputAdapter.handleInputChange(e);
-                    if (!inputAdapter.isComposing) {
-                      inputResetKey.update((n) => n + 1);
-                    }
-                  }}
+                  onCompositionChange={bridge.onCompositionChange}
+                  onSelectionChange={bridge.onSelectionChange}
+                  onChange={bridge.onChange}
                   onPaste={(e) => {
                     inputAdapter.handlePaste(e);
                   }}
@@ -1441,7 +1496,6 @@ export function BrowserPane(props: BrowserPaneProps) {
                   }}
                   onSubmit={() => {
                     inputAdapter.handleInputSubmit();
-                    inputResetKey.update((n) => n + 1);
                   }}
                   onKeyDown={(e) => {
                     inputAdapter.handleKeyDown(e);
@@ -1460,36 +1514,34 @@ export function BrowserPane(props: BrowserPaneProps) {
                 />
               ) : null
             }
+            {() => hasPicture() ? (
+              <Image
+                testID="browser.frame"
+                accessibilityLabel={frameLabel()}
+                src={view().picture?.src ?? ""}
+                fadeDuration={0}
+                style={{ flex: 1, objectFit: "contain" }}
+              />
+            ) : null}
             {() => {
               const pic = view().picture;
-              if (!pic) return null;
+              if (!pic?.rect) return null;
               const b = fit(boxSize(), pic);
               const r = pic.rect;
               const cssVp = pic.viewport ?? viewport;
-              return (
-                <View style={{ flex: 1 }}>
-                  <Image
-                    testID="browser.frame"
-                    accessibilityLabel={`browser.frame:${pic.width}x${pic.height}:${pic.codec ?? "png"}:${pic.seq ?? 0}`}
-                    src={pic.src}
-                    fadeDuration={0}
-                    style={{ flex: 1, objectFit: "contain" }}
-                  />
-                  {r && b.width > 0 && b.height > 0 ? (
-                    <View
-                      style={{
-                        position: "absolute",
-                        left: b.left + (r.x * b.width) / cssVp.width,
-                        top: b.top + (r.y * b.height) / cssVp.height,
-                        width: (r.width * b.width) / cssVp.width,
-                        height: (r.height * b.height) / cssVp.height,
-                        borderWidth: 2,
-                        borderColor: surfacePalette(colorScheme()).accent,
-                      }}
-                    />
-                  ) : null}
-                </View>
-              );
+              return b.width > 0 && b.height > 0 ? (
+                <View
+                  style={{
+                    position: "absolute",
+                    left: b.left + (r.x * b.width) / cssVp.width,
+                    top: b.top + (r.y * b.height) / cssVp.height,
+                    width: (r.width * b.width) / cssVp.width,
+                    height: (r.height * b.height) / cssVp.height,
+                    borderWidth: 2,
+                    borderColor: surfacePalette(colorScheme()).accent,
+                  }}
+                />
+              ) : null;
             }}
           </View>
         );

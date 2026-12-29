@@ -92,3 +92,22 @@ test("AppShell sends structured review comments once and waits for the original 
   expect(app.count("fix this")).toBe(0);
   expect(app.value("id:composer.input")).toBe("unrelated draft");
 });
+
+test("Changes can grow past the split threshold without losing a line draft at 1440 pt", async () => {
+  const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1440, height: 900 });
+  await app.waitFor("Loaded thread thread-main");
+  await app.press("id:sidebar.collapse");
+  await app.press("id:changes.toggle");
+  await app.waitFor("id:review.patch");
+  await app.press("after");
+  await app.type("id:review.comment.draft", "still editing");
+  await app.drag("label:Resize panel", { x: -850 });
+  const width = app.layout("id:inspector.root")!.width;
+  expect(width).toBeGreaterThan(680);
+  expect(1440 - width).toBeGreaterThan(379);
+  for (const mode of ["split", "unified"]) {
+    await app.press("id:review.layout." + mode);
+    await app.waitFor("id:review.layout.active." + mode);
+    expect(app.value("id:review.comment.draft")).toBe("still editing");
+  }
+});

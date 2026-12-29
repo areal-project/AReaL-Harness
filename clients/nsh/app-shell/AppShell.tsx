@@ -2680,6 +2680,7 @@ export function AppShell(props: AppShellProps) {
 
   const panelGroup = (
     <ResizablePanelGroup
+      handleAccessibilityLabel={tr("Resize panel")}
       axis="horizontal"
       handleStyle={{
         backgroundColor: props.demo
@@ -3782,7 +3783,12 @@ export function AppShell(props: AppShellProps) {
         testID="inspector.root"
         size={inspectorDefaultWidth()}
         minSize={260}
-        maxSize={640}
+        maxSize={inspectorOpen() && inspectorMode() === "changes"
+          ? Math.max(260, Math.min(960,
+              (windowState()?.contentBounds.size.width ?? 1120) -
+              (sidebarVisible() ? sidebarWidth() : 0) - BREAKPOINTS.minMainWidth,
+            ))
+          : 640}
         visible={inspectorOpen() && surfaceOwner() === "chat" && (inspectorMode() !== "changes" || !draftTarget())}
         style={
           props.demo
@@ -3800,7 +3806,7 @@ export function AppShell(props: AppShellProps) {
         {() => {
           if (!inspectorOpen() || (inspectorMode() === "changes" && draftTarget())) return null;
           if (props.slots?.diff) return props.slots.diff(slotProps());
-          // 右侧统一由 Host Chromium 承载浏览器预览与控制，已退场原生 <WebView> 与不可信引用。
+          // 仅从冻结选区取得引用位置，捕获后视口会清空选区。
           if (browserOpen())
             return (
               <BrowserPane
@@ -3809,8 +3815,20 @@ export function AppShell(props: AppShellProps) {
                   const owner = activeComposer;
                   if (!owner || owner.instance !== activeChatInstanceId || owner.key !== keyOf(vp.target) ||
                       activeRouteABrowser() !== vp) return;
+                  const rect = vp.view.picture?.rect;
+                  if (!rect) return;
+                  const location = vp.view.navigation?.url;
+                  let source: string | undefined;
+                  if (location) {
+                    try {
+                      const page = new URL(location);
+                      if (page.protocol === "http:" || page.protocol === "https:")
+                        source = (page.origin + page.pathname).slice(0, 2048);
+                    } catch { /* 无有效地址时仍可引用捕获的区域。 */ }
+                  }
+                  const citation = { source, rect: rect.x + "," + rect.y + " " + rect.width + "×" + rect.height };
                   return (uri) => activeComposer === owner && owner.instance === activeChatInstanceId &&
-                    activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri);
+                    activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri, citation);
                 }}
                 connecting={browserConnecting()}
                 onReconnect={() => void showBrowser()}

@@ -1,3 +1,4 @@
+import { reviewCommentsFromContextParts } from "../diff/reviewComments";
 import type {
   ContentPart,
   TimelineItem,
@@ -268,18 +269,23 @@ export function projectItem(item: TimelineItem, turnId: string) {
   }
   if (kind === "userMessage" || kind === "agentMedia") {
     const media = attachments(item, turnId);
-    const copyText =
-      messageParts(item)
-        ?.map((p) => p.text)
-        .filter(Boolean)
-        .join("\n") ?? text;
+    const parts = messageParts(item)?.map((part) => {
+      if (part.type !== "text") return part;
+      const comments = reviewCommentsFromContextParts(part.contextParts);
+      if (!comments.length) return part;
+      const blocks = comments.map((c) => {
+        const range = c.start === c.end ? String(c.start) : c.start + "–" + c.end;
+        return c.path + " · " + (c.side === "additions" ? "+" : "−") + range + "\n" + c.body;
+      });
+      return { ...part, text: [part.text, ...blocks].filter(Boolean).join("\n\n") };
+    });
+    const copyText = parts?.map((p) => p.text).filter(Boolean).join("\n") ?? text;
     return {
       kind,
       attachments: media,
       copyText,
       text:
-        messageParts(item)
-          ?.map((p) => p.text ?? p.name ?? p.type)
+        parts?.map((p) => p.text ?? p.name ?? p.type)
           .join("\n") ??
         (text || item.media?.name || item.modality || kind),
     } as const;

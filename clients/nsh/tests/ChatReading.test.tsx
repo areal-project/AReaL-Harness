@@ -161,3 +161,13 @@ test("completion, failure, abort and thread switch drain the active Markdown par
     expect(b.at(1).searchableText().trim()).toBe(text.trim());
   }
 });
+
+test("empty-text review messages show the file, line range and comment in the transcript", async () => {
+  const app = await openReading();
+  await app.press("id:review");
+  await app.waitFor("id:chat.turn/19/u");
+  const bubble = app.texts("id:chat.turn/19/u").join(" ");
+  expect(bubble).toContain("hello.ts");
+  expect(bubble).toContain("7–8");
+  expect(bubble).toContain("Check the greeting suffix");
+});

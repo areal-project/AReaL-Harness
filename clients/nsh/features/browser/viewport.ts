@@ -16,6 +16,8 @@ import type {
   RemoteAttachmentReadResult,
 } from "../../../gui/packages/client/generated/host-protocol";
 
+const pagePrefix = "areal:nsh:browser:page:";
+type PageStorage = Pick<typeof import("nsh").Storage, "getItem" | "setItem" | "removeItem" | "keys">;
 type Fields = Record<string, unknown>;
 export type Request = <T>(method: string, params: Fields, commandId?: string) => Promise<T>;
 type Ack = BrowserAck & {
@@ -286,6 +288,9 @@ type WriteExpectation = {
 };
 
 export class Viewport {
+  private resume?: { page: BrowserPage; fromStorage: boolean };
+  private pageStorage?: PageStorage;
+  private readonly pageKeys?: { owner: string; generation: string; target: string };
   private sub?: Subscription;
   private revision = 0;
   private seq = 0;
@@ -316,8 +321,14 @@ export class Viewport {
     readonly interactive = false,
     readonly identity?: BrowserViewportIdentity,
     readonly supportsRecoveryAction = false,
-    private resumePage?: BrowserPage,
+    resumePage?: BrowserPage,
   ) {
+    if (resumePage) this.resume = { page: resumePage, fromStorage: false };
+    if (interactive && identity?.principal && identity.gatewayGeneration) {
+      const owner = pagePrefix + JSON.stringify(identity.principal) + ":";
+      const generation = owner + JSON.stringify(identity.gatewayGeneration) + ":";
+      this.pageKeys = { owner, generation, target: generation + JSON.stringify([target.projectId, target.threadId]) };
+    }
     this.snapshot = {
       ...(resume ?? { pages: [] }),
       pages: resume?.pages ? [...resume.pages] : [],
@@ -328,7 +339,7 @@ export class Viewport {
   }
 
   get hasSubscriptionTarget(): boolean {
-    return Boolean(this.view.state || (this.resumePage && !isUnsettledUnknown(this.view.pendingCommand)));
+    return Boolean(this.view.state || (this.resume && !isUnsettledUnknown(this.view.pendingCommand)));
   }
 
   get hasActiveSubscription(): boolean {
@@ -444,7 +455,7 @@ export class Viewport {
 
   /** 断连时仅清运行时订阅与画布，绝不丢弃未决 UNKNOWN 原 commandId 以便重连后核对。 */
   disconnect() {
-    this.resumePage = undefined;
+    this.resume = undefined;
     this.visible = false;
     this.revision++;
     // 断连时保留释放事件和它们的回调，供恢复后的旧 fence 对账，避免控制权切换前丢失 keyUp/mouseReleased。
@@ -466,7 +477,7 @@ export class Viewport {
 
   /** Host 要求重启（recoveryAction=restartHost）时同时清画面、订阅与陈旧页面态，保留未决 UNKNOWN。 */
   async clearForHostRestart() {
-    this.resumePage = undefined;
+    this.resume = undefined;
     this.visible = false;
     this.revision++;
     this.clearInputQueue();
@@ -496,6 +507,7 @@ export class Viewport {
     if ((!frozen && state.phase !== "ready") || fenceChanged) this.clear();
     if (this.sub) this.sub.state = state;
     if (state.cleanupConfirmed) {
+      void this.forgetPage();
       this.sub = undefined;
       this.lastCssViewport = undefined;
       this.set({ state: undefined, pages: [], navigation: undefined });
@@ -569,6 +581,35 @@ export class Viewport {
     if (old) await this.unsubscribe(old.subscriptionId);
   }
 
+  private async forgetPage() {
+    if (this.pageKeys) await this.pageStorage?.removeItem(this.pageKeys.target).catch(() => {});
+  }
+
+  // 同一身份只保留当前 Host 代际的页面标识，不存 URL、帧或控制权。
+  async showExisting(storage: PageStorage) {
+    this.pageStorage = storage;
+    if (this.hasActiveSubscription || this.view.pendingCommand || this.changing) return;
+    if (this.hasSubscriptionTarget) return this.show();
+    if (!this.pageKeys) return;
+    const rev = this.revision;
+    const { owner, generation, target } = this.pageKeys;
+    const keys = await storage.keys().catch(() => []);
+    if (rev !== this.revision) return;
+    for (const key of keys) {
+      if (key.startsWith(owner) && !key.startsWith(generation)) void storage.removeItem(key).catch(() => {});
+    }
+    let hint: { identity: BrowserViewportIdentity; page: BrowserPage };
+    try {
+      hint = JSON.parse(await storage.getItem(target) ?? "null");
+    } catch {
+      return;
+    }
+    if (!hint?.page || !equal(hint.identity, this.identity) || !equal(hint.page.target, this.target) ||
+        this.revision !== rev || this.view.pendingCommand || this.view.state || this.changing) return;
+    this.resume = { page: hint.page, fromStorage: true };
+    await this.show();
+  }
+
   async show(maxFps?: number) {
     const hybrid = this.interactive;
     const requestedFps = maxFps ?? (hybrid ? HYBRID_MAX_FPS : JPEG_DEFAULT_FPS);
@@ -584,24 +625,32 @@ export class Viewport {
     // 先按原命令核对回执，避免新订阅的 revision 使旧回执失效。
     const resuming = !this.view.state;
     const page = this.view.state?.fence.page ??
-      (isUnsettledUnknown(this.view.pendingCommand) ? undefined : this.resumePage);
+      (isUnsettledUnknown(this.view.pendingCommand) ? undefined : this.resume?.page);
     if (!page || !equal(page.target, this.target)) return;
     const expectedCodec = hybrid ? "hybrid" : "jpeg";
     const expectedMaxBytes = hybrid ? HYBRID_MAX_PAYLOAD_BYTES : JPEG_MAX_PAYLOAD_BYTES;
-    const s = await this.request<Subscription>("browser.session.subscribe", {
-      page,
-      frames: true,
-      maxFps: requestedFps,
-      codec: expectedCodec,
-    }).catch((error: unknown) => {
+    let s: Subscription;
+    try {
+      s = await this.request<Subscription>("browser.session.subscribe", {
+        page,
+        frames: true,
+        maxFps: requestedFps,
+        codec: expectedCodec,
+      });
+    } catch (error) {
       const code = (error as { code?: string } | null)?.code ??
         (error instanceof Error ? error.message : error);
       if (resuming && rev === this.revision &&
           (code === "FORBIDDEN" || code === "STALE_GENERATION" || isDefinitePreDispatchOrRejectedError(error))) {
-        this.resumePage = undefined;
+        const fromStorage = this.resume?.fromStorage;
+        this.resume = undefined;
+        if (fromStorage) {
+          await this.forgetPage();
+          return;
+        }
       }
       throw error;
-    });
+    }
     if (
       rev !== this.revision ||
       !s?.stream?.streamId ||
@@ -614,16 +663,22 @@ export class Viewport {
       !Number.isSafeInteger(s.state.revision) ||
       s.state.revision < (this.view.state?.revision ?? 0)
     ) {
-      if (resuming && rev === this.revision) this.resumePage = undefined;
+      if (resuming && rev === this.revision) this.resume = undefined;
       if (s?.subscriptionId) await this.unsubscribe(s.subscriptionId);
       if (rev === this.revision) throw Error("Invalid browser subscription");
       return;
     }
-    this.resumePage = undefined;
+    this.resume = undefined;
     this.sub = s;
     this.seq = 0;
     if (!resuming) this.set({ error: undefined });
     this.publish(s.state, undefined, s.pages);
+    if (this.pageKeys && s.state.phase === "ready" && !s.state.cleanupConfirmed) {
+      const { target, sessionId, pageId, providerGeneration } = page;
+      void this.pageStorage?.setItem(this.pageKeys.target, JSON.stringify({
+        identity: this.identity, page: { target, sessionId, pageId, providerGeneration },
+      })).catch(() => {});
+    }
   }
 
   // 读循环只替换最后一帧。解码完成后重验当前订阅，禁止旧结果覆盖冻结画面。
@@ -818,7 +873,7 @@ export class Viewport {
         ...(nextPages ? { pages: nextPages } : {}),
       });
       // 受理回执已给出权威页面或确认清理，不能再退回断连前的页面。
-      this.resumePage = undefined;
+      this.resume = undefined;
       this.publish(ack.state, undefined, nextPages);
       const shouldSubscribe =
         !ack.state.cleanupConfirmed &&
@@ -841,7 +896,7 @@ export class Viewport {
         error: ack.error?.code ?? "Browser command rejected",
       });
       // 面板首次绑定时若有未决命令，会跳过 show，此时 visible 仍为 false。
-      if (this.resumePage && (this.visible || (this.revision === 0 && this.onChange))) {
+      if (this.resume && (this.visible || (this.revision === 0 && this.onChange))) {
         await this.show();
       }
       return ack;
@@ -940,7 +995,7 @@ export class Viewport {
       if (isRuntimeLossError(ack.error?.code)) {
         this.onRuntimeRefreshNeeded?.();
       }
-      throw Error(ack.error?.code ?? "Browser outcome unknown");
+      throw Object.assign(Error(ack.error?.code ?? "Browser outcome unknown"), { code: ack.error?.code });
     }
     if (this.snapshot.pendingCommand?.commandId === commandId) {
       this.set({ pendingCommand: undefined });
@@ -1125,9 +1180,9 @@ export class Viewport {
       throw Error("Previous browser command outcome unknown; check receipt first");
     }
     if (this.view.state || this.changing) throw Error("Browser already open");
-    if (this.resumePage) {
+    if (this.resume) {
       this.revision++;
-      this.resumePage = undefined;
+      this.resume = undefined;
     }
     this.changing = true;
     this.clearInputQueue();
