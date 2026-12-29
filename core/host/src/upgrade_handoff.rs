@@ -586,7 +586,8 @@ mod tests {
         )?;
         fs::write(base.join("resume"), [])?;
         let mut child = peer(&std::env::current_exe()?, base, case).spawn()?;
-        ensure!(child.wait()?.success(), "managed peer failed: {case}");
+        let status = child.wait()?;
+        ensure!(status.success(), "managed peer failed: {case}: {status}");
         assert_eq!(storage::read::<u32>(&base.join("after-exec"))?, child.id());
         Ok(())
     }
@@ -671,10 +672,10 @@ mod tests {
             if !matches!(case, "committed" | "error") {
                 let deadline = Instant::now() + Duration::from_secs(60);
                 while !base.join("after-exec").exists() {
-                    ensure!(
-                        child.try_wait()?.is_none() && Instant::now() < deadline,
-                        "failed before exec: {case}"
-                    );
+                    ensure!(Instant::now() < deadline, "timed out before exec: {case}");
+                    if let Some(status) = child.try_wait()? {
+                        anyhow::bail!("failed before exec: {case}: {status}");
+                    }
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 assert_eq!(storage::read::<u32>(&base.join("after-exec"))?, child.id());
@@ -697,7 +698,8 @@ mod tests {
                 }
                 fs::write(base.join("resume"), [])?;
             }
-            ensure!(child.wait()?.success(), "exec peer failed: {case}");
+            let status = child.wait()?;
+            ensure!(status.success(), "exec peer failed: {case}: {status}");
             if case == "revoked" {
                 fs::remove_file(&revoked)?;
             } else if case == "missing" {

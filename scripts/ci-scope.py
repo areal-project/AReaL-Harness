@@ -1098,6 +1098,14 @@ def integration_test_crates(root, paths):
     return packages if packages <= portable else set()
 
 
+# 只排除已核对不参与构建和夹具的配套说明。其他 Markdown 可能被 include_str! 嵌入。
+PR_COMPANION_DOCS = frozenset(
+    f"docs/{name}{suffix}.md"
+    for name in ("api/host", "design/backend-lifecycle", "guides/runtime")
+    for suffix in ("", ".en")
+)
+
+
 def rust_reverse_dependencies(root, paths):
     """只有所有输入都能归属已分片的工作区成员时，才缩小测试范围。"""
     if not paths or any(not p.startswith(("core/", "runtime/", "clients/")) for p in paths):
@@ -1286,9 +1294,6 @@ def repository_plan(
         queue_governance=governance if verified and merge_queue_all_macos else None,
         root=root,
         trusted_pr=trusted_pr,
-        rust_packages=rust_reverse_dependencies(root, safety_paths or paths)
-        if trusted_pr and selection_mode == "diff" and not impact(safety_paths or paths)["unknown"]
-        else None,
         require_native=local_macos
         and not routine_pr
         and (
@@ -1367,6 +1372,13 @@ def build_plan(
         p.startswith(GUI_WORKSPACE_PREFIXES) for p in selection
     ):
         affected.update(gui=True, health=True, relay=True)
+    test_inputs = selection
+    if trusted_pr and selection_mode == "diff" and not affected["unknown"]:
+        # 保留原始差异并集用于协议、旅程、文档和证据校验，仅缩小测试归属计算。
+        if not require_native:
+            test_inputs = [p for p in selection if p not in PR_COMPANION_DOCS]
+        if rust_packages is None:
+            rust_packages = rust_reverse_dependencies(root, test_inputs)
     relay_only = False
     if (
         trusted_pr
@@ -1388,8 +1400,8 @@ def build_plan(
             p.startswith(("core/", "clients/"))
             and not p.startswith(GUI_WORKSPACE_PREFIXES)
             and "/src/" not in p
-            for p in selection
-        ) and integration_test_crates(root, selection):
+            for p in test_inputs
+        ) and integration_test_crates(root, test_inputs):
             affected.update(gui=False, health=False, relay=False)
     journey_authorities = {
         journey["id"]: journey["authorities"]

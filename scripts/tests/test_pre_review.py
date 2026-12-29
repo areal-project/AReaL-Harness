@@ -141,6 +141,39 @@ class PreReviewRoutingTests(unittest.TestCase):
         vp_check = next(step for step in steps if step["id"] == "gui-vp-check")
         self.assertIn("renderer/src/Composer.tsx", vp_check["cmd"])
 
+    def test_review_only_delegates_exact_push_commands_on_clean_branch(self):
+        changed = ["core/host/src/updates.rs", "docs/api/host.md"]
+        checks = pre_review._load_check_changed(ROOT)
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan = checks.ci_scope.build_plan(changed, {"baseRevision": "HEAD"}, manifest)
+        checks.prepare_push(ROOT, plan)
+        duplicates = {
+            "rust-fmt",
+            "docs-check",
+            "rust-size",
+            "check-references",
+            "check-transitional",
+            "public-hygiene",
+        }
+        for status, altered in (([], False), ([" M file"], False), ([], True)):
+            with (
+                self.subTest(status=status, altered=altered),
+                patch.object(pre_review, "collect_changed_files", return_value=changed),
+                patch.object(pre_review, "resolve_design_base", return_value="base"),
+                patch.object(pre_review, "_git_lines", return_value=status),
+                patch.object(checks.ci_scope, "repository_plan", return_value=plan),
+                patch.object(checks, "prepare_push"),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                if altered:
+                    for item in plan["items"]:
+                        item["command"] = ["true"]
+                self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
+                ids = {item["id"] for item in json.loads(output.getvalue())["steps"]}
+                self.assertEqual(ids & duplicates, duplicates if status or altered else set())
+                self.assertIn("check-fault-isolation-gates", ids)
+                self.assertIn("check-changed-contracts" if status else "check-changed-push", ids)
+
     def test_rust_clippy_deduplicates_only_when_clean_push_plan_schedules_rust_lint(self):
         rust_path = ["core/host/src/updates.rs"]
         expected_clippy = [
@@ -160,7 +193,7 @@ class PreReviewRoutingTests(unittest.TestCase):
             patch.object(pre_review, "collect_changed_files", return_value=rust_path),
             patch.object(pre_review, "resolve_design_base", return_value="abc"),
             patch.object(pre_review, "_git_lines", return_value=[]),
-            patch.object(pre_review, "push_plan_schedules_rust_lint", return_value=True) as probe,
+            patch.object(pre_review, "push_covered_steps", return_value={"rust-clippy"}) as probe,
             redirect_stdout(io.StringIO()) as output,
         ):
             self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
@@ -178,7 +211,7 @@ class PreReviewRoutingTests(unittest.TestCase):
             patch.object(pre_review, "collect_changed_files", return_value=rust_path),
             patch.object(pre_review, "resolve_design_base", return_value="abc"),
             patch.object(pre_review, "_git_lines", return_value=[]),
-            patch.object(pre_review, "push_plan_schedules_rust_lint", return_value=False),
+            patch.object(pre_review, "push_covered_steps", return_value=set()),
             redirect_stdout(io.StringIO()) as output,
         ):
             self.assertEqual(pre_review.main(["--plan", "--base", "origin/main"]), 0)
@@ -228,14 +261,24 @@ class PreReviewRoutingTests(unittest.TestCase):
             patch.object(check_changed.ci_scope, "repository_plan", return_value=fake_plan),
             patch.object(check_changed, "prepare_push"),
         ):
-            self.assertTrue(pre_review.push_plan_schedules_rust_lint(ROOT, "origin/main"))
+            self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), {"rust-clippy"})
+
+        for invalid in (
+            {**fake_plan, "paths": ["Makefile"]},
+            {**fake_plan, "items": [{**fake_plan["items"][0], "platforms": []}]},
+        ):
+            with (
+                patch.object(check_changed.ci_scope, "repository_plan", return_value=invalid),
+                patch.object(check_changed, "prepare_push"),
+            ):
+                self.assertEqual(pre_review.push_covered_steps(ROOT, "origin/main"), set())
 
         no_lint_plan = {**fake_plan, "items": []}
         with (
             patch.object(check_changed.ci_scope, "repository_plan", return_value=no_lint_plan),
             patch.object(check_changed, "prepare_push"),
         ):
-            self.assertFalse(pre_review.push_plan_schedules_rust_lint(ROOT, "origin/main"))
+            self.assertFalse(pre_review.push_covered_steps(ROOT, "origin/main"))
 
         other_cmd_plan = {
             **fake_plan,
@@ -245,7 +288,7 @@ class PreReviewRoutingTests(unittest.TestCase):
             patch.object(check_changed.ci_scope, "repository_plan", return_value=other_cmd_plan),
             patch.object(check_changed, "prepare_push"),
         ):
-            self.assertFalse(pre_review.push_plan_schedules_rust_lint(ROOT, "origin/main"))
+            self.assertFalse(pre_review.push_covered_steps(ROOT, "origin/main"))
 
     def test_desktop_freeze_routes_health_baseline_and_checker_changes(self):
         for path in (
