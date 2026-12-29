@@ -55,6 +55,7 @@ import {
   type FilePreviewKind,
   type StreamFileTarget,
 } from "./fileRouting";
+import { buildHtmlPreview } from "./htmlPreview";
 import { fileLimit, listFolder, readText } from "./workspace";
 
 const MEDIA_LIMIT = 20 * 1024 * 1024;
@@ -663,7 +664,8 @@ export function FilesPane(props: FilesPaneProps) {
                   {...offlineWebView}
                   testID="files.html"
                   class="flex-1"
-                  html={loaded.text}
+                  javaScriptEnabled={false}
+                  html={buildHtmlPreview(loaded.text)}
                 />
               );
             }

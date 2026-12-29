@@ -223,6 +223,7 @@ const zhCN = {
   "Executable side-chat closed and cleanup confirmed.": "执行会话已关闭并清理。",
   "Executable side-chat close pending cleanupConfirmed; original requestId preserved.": "正在等待清理确认，已保留原请求。",
   "Recovered follow-up side submission.": "追问已恢复。",
+  "File unavailable in this review": "此审查中找不到该文件。",
   "Review unavailable": "审查暂不可用",
   "Stale review": "审查已过期",
   "Loading changes…": "正在加载更改…",
