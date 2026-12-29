@@ -97,6 +97,18 @@ impl ProjectBinding {
 }
 
 impl SessionIndexEntry {
+    fn matches_shared_deployment(&self, project: &areal_host::ProjectStatus) -> bool {
+        project.uses_shared_model_config
+            && self
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.shared_config_fingerprint.as_ref())
+                .zip(project.service.as_ref())
+                .is_some_and(|(fingerprint, service)| {
+                    fingerprint == &service.identity.config_fingerprint
+                })
+    }
+
     fn project<'a>(
         &self,
         home: &Path,
@@ -1029,6 +1041,7 @@ impl WorkspaceConnector for HostConnector {
             let input = build_launch_input(&mut ext_path_once, &mut protected_creds)?;
             let desired_binding = ext_path_once.as_ref().map(|(_, digest)| digest.clone());
             let identity = host.identity();
+            let mut save_fingerprint = plain;
             let opened = async {
                 if let Some(route) = route {
                     let status = host.status().await?;
@@ -1049,6 +1062,8 @@ impl WorkspaceConnector for HostConnector {
                             .as_ref()
                             .is_some_and(|s| s.state == areal_protocol::service::State::Ready)
                     {
+                        // 分叉复用连接时只继承原索引已确认的共享部署，不为其他部署新增信任。
+                        save_fingerprint &= route.matches_shared_deployment(project);
                         Ok(areal_host::OpenResult {
                             project: project.clone(),
                             service: project.service.clone(),
@@ -1058,16 +1073,7 @@ impl WorkspaceConnector for HostConnector {
                             .await?;
                         // Host 会补全共享项目的部署与 scratch。仅对原部署仍在运行的无覆盖恢复，
                         // 让 Host 复核其已保存的启动输入，避免用裸 CLI 参数覆盖已有部署。
-                        let reuse = plain
-                            && project.uses_shared_model_config
-                            && route
-                                .binding
-                                .as_ref()
-                                .and_then(|b| b.shared_config_fingerprint.as_ref())
-                                .zip(project.service.as_ref())
-                                .is_some_and(|(fingerprint, service)| {
-                                    fingerprint == &service.identity.config_fingerprint
-                                });
+                        let reuse = plain && route.matches_shared_deployment(project);
                         host.ensure_with_restart_policy(
                             &uuid::Uuid::new_v4().to_string(),
                             &project.registration.project_id,
@@ -1104,7 +1110,7 @@ impl WorkspaceConnector for HostConnector {
                 &identity.generation,
                 &canonical_cwd,
                 &opened,
-                plain && !reattach_existing,
+                save_fingerprint,
             )?;
             let service = opened.service()?;
             if !reattach_existing {
@@ -1650,7 +1656,17 @@ mod tests {
             .lookup_session("thread")
             .unwrap()
             .unwrap();
-        let project = opened.project.clone();
+        let mut project = opened.project.clone();
+        project.uses_shared_model_config = true;
+        project.service = opened.service.clone();
+        assert!(entry.matches_shared_deployment(&project));
+        project
+            .service
+            .as_mut()
+            .unwrap()
+            .identity
+            .config_fingerprint = "changed".into();
+        assert!(!entry.matches_shared_deployment(&project));
         let projects = std::slice::from_ref(&project);
         assert_eq!(
             entry
