@@ -39,9 +39,6 @@ def push_covered_steps(root: Path, base: str | None) -> set[str]:
     try:
         check_changed = _load_check_changed(root)
         plan = check_changed.ci_scope.repository_plan(root, base)
-        # Make 目标本身变动时，同名命令不能证明仍覆盖独立检查。
-        if "Makefile" in plan["paths"]:
-            return set()
         check_changed.prepare_push(root, plan)
         commands = {
             item["id"]: item["command"]
@@ -51,6 +48,14 @@ def push_covered_steps(root: Path, base: str | None) -> set[str]:
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
         return set()
     covered = set()
+    if any(
+        commands.get(key) == check_changed.nsh_push_command()
+        for key in ("push-smoke:nsh", "push-smoke:nsh-visual")
+    ):
+        covered.add("nsh-smoke")
+    # Make 目标本身变动时，同名命令不能证明仍覆盖独立检查。
+    if "Makefile" in plan["paths"]:
+        return covered
     if commands.get("rust-lint") == ["make", "lint"]:
         covered.add("rust-clippy")
     if commands.get("format") == ["make", "fmt-check"]:
@@ -571,6 +576,11 @@ def main(argv: list[str] | None = None) -> int:
             changed = sorted(raw_files)
         steps = build_steps(ROOT, changed, scoped_files=args.files is not None, base=base)
         if args.files is None:
+            # 分支快检与直接推送共用冒烟范围，--files 定向验收保留按文件判定的视觉覆盖。
+            if any(path.startswith("clients/nsh/") for path in changed):
+                for step in steps:
+                    if step["id"] == "nsh-smoke":
+                        step["cmd"] = _load_check_changed(ROOT).nsh_push_command()
             # 仅完整、干净的分支验收可签发推送回执。未提交的调试保留快速合同。
             phase = (
                 "contracts"
@@ -608,12 +618,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for step in steps:
         cmd = [str(part) for part in step["cmd"]]
-        extra_env = step.get("env")
-        env = (
-            {**os.environ, **{str(k): str(v) for k, v in extra_env.items()}}
-            if isinstance(extra_env, dict) and extra_env
-            else None
-        )
+        env = {**os.environ, **step.get("env", {}), "GIT_TRACE2_EVENT": "0"}
         print(f"[pre-review] {step['id']}: {' '.join(cmd)}", flush=True)
         result = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
         if result.returncode != 0:

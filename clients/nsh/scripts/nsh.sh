@@ -203,35 +203,14 @@ PY
 fi
 if [[ "$(uname)" == Darwin ]]; then
   unpack_crate() {
-    local name="$1" version="$2" sha256="$3" dest="$4" patch_file="${5:-}"
-    if [[ -d "$dest" ]]; then
-      return
-    fi
-    local crate="$name-$version"
-    mkdir -p .nsh
-    local work
-    work=$(mktemp -d "$PWD/.nsh/source-XXXXXXXX")
-    trap "rm -rf $(printf '%q' "$work")" RETURN
-    local archive="${CARGO_HOME:-$HOME/.cargo}/registry/cache/index.crates.io-1949cf8c6b5b557f/$crate.crate"
-    if [[ ! -f "$archive" ]]; then
-      archive="$work/archive"
-      curl -fsSL "https://static.crates.io/crates/$name/$crate.crate" -o "$archive"
-    fi
-    echo "$sha256  $archive" | shasum -a 256 -c - >/dev/null
-    tar -xzf "$archive" -C "$work"
-    if [[ -n "$patch_file" ]]; then
-      patch -s -d "$work/$crate" -p1 < "$patch_file"
-    fi
-    mv "$work/$crate" "$dest"
-    rm -rf "$work"
-    trap - RETURN
+    python3 scripts/nsh_patch.py "$@"
   }
 
   crate=nsh-platform-macos-0.11.1
-  patch="$PWD/patches/$crate.patch"
-  digest=$(shasum -a 256 "$patch" | cut -d' ' -f1)
-  export NSH_MACOS_SOURCE="$PWD/.nsh/$crate-$digest"
-  unpack_crate nsh-platform-macos 0.11.1 0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03 "$NSH_MACOS_SOURCE" "$patch"
+  NSH_MACOS_SOURCE=$(
+    unpack_crate nsh-platform-macos 0.11.1 0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03 "patches/$crate.patch"
+  )
+  export NSH_MACOS_SOURCE
 
   # NSH 辅助程序路径校验要求原生 target 布局；仅在当前 Cargo 为 huacnlee/cargo 或缺失/不可用时，
   # 经 clients/nsh 目录实测可用后再切回 stock rustup cargo，并延迟由 Cargo 按需创建隔离的 CARGO_TARGET_DIR。
