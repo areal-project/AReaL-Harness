@@ -341,6 +341,7 @@ impl Fixture {
             viewer: None,
             shell: None,
             gui_read: false,
+            swarm_feed: Default::default(),
             swarm_v1: false,
             gui_write: false,
             capabilities_v1: false,
@@ -4335,19 +4336,15 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
                         reply["error"]["code"],
                         if write {
                             "FORBIDDEN"
+                        } else if negotiated {
+                            "INVALID_PARAMS"
                         } else {
                             "CAPABILITY_UNAVAILABLE"
-                        }
+                        },
+                        "{method} {reply}"
                     );
-                    if !write {
-                        assert_eq!(
-                            reply["error"]["message"],
-                            if negotiated {
-                                "Swarm service unavailable"
-                            } else {
-                                "Swarm capability not negotiated"
-                            }
-                        );
+                    if !write && !negotiated {
+                        assert_eq!(reply["error"]["message"], "Swarm capability not negotiated");
                     }
                 }
                 assert!(matches!(

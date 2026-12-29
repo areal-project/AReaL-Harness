@@ -1199,6 +1199,7 @@ async fn connection(
         && !cookie
         && desktop.as_ref().is_some_and(|t| t.local_desktop(&host))
         && hello.capabilities.iter().any(|v| v == "sideCreateWatchV1");
+    let swarm_feed = swarm::Feed::default();
     let swarm_v1 = host
         .gateway
         .negotiate_swarm(negotiated && hello.capabilities.iter().any(|v| v == "swarmV1"));
@@ -1449,6 +1450,11 @@ async fn connection(
         let pending_commands =
             commands.len() + usize::from(command.is_some()) + usize::from(activation.is_some());
         tokio::select! {
+            mut event=swarm_feed.next(), if swarm_v1 => {
+                ensure!(alive(), "authentication failed");
+                event["version"]=json!(VERSION);
+                send(&mut socket,&event).await?;
+            }
             completed = async { activation.as_mut().unwrap().await }, if activation.is_some() => {
                 let (_, response) = completed.context("Host activation task failed")?;
                 activation = None;
@@ -1628,6 +1634,14 @@ async fn connection(
                                 send(&mut socket, &json!({"version":VERSION,"id":id,"error":error})).await?;
                                 continue;
                             }
+                            let result=Box::pin(host.swarm_request(&swarm_feed,method,&raw["params"])).await;
+                            ensure!(alive(), "authentication failed");
+                            let response=match result {
+                                Ok(result)=>json!({"version":VERSION,"id":id,"result":result}),
+                                Err(e)=>json!({"version":VERSION,"id":id,"error":read_error_for_host(Some(&host),&e,method,None)}),
+                            };
+                            send(&mut socket,&response).await?;
+                            continue;
                         }
                         if let Some(method)=raw["method"].as_str().filter(|m|super::NATIVE_METHODS.contains(m) && METHODS.contains(m) && !m.starts_with("web.") && (*m!="worktree.project.add" || raw["params"].get("expectedGeneration").is_some())) {
                             let result=async{

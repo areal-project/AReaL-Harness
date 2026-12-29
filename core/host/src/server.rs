@@ -1079,6 +1079,7 @@ async fn run_local_mode_inner(
     }
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
+    swarm::start(&host);
     host.resume_deferred(None);
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());
@@ -1617,6 +1618,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(3));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut previous = Value::Null;
+    let swarm_feed = swarm::Feed::default();
     let mut gateway_subscription: Option<(String, String, u64, Value)> = None;
     let mut frame_bytes = Vec::new();
     let (local_results, mut local_responses) = tokio::sync::mpsc::unbounded_channel::<Value>();
@@ -1641,6 +1643,10 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 if native_desktop::delivered(&host.home, &value).is_err() {
                     eprintln!("unable to persist recovery notice delivery");
                 }
+            }
+            mut event=swarm_feed.next(), if swarm_v1 => {
+                event["version"]=json!(VERSION);
+                write_local_frame(&mut writer,&event,frame_limit).await?;
             }
             Some(event)=native_rx.recv(), if native => {
                 if host.browsers().router.current_exec(&connection.id,&event) {
@@ -1799,6 +1805,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                     }.await
                 } else if let Some(error) = swarm::route(&request.method, swarm_v1, true) {
                     Err(error)
+                } else if swarm::registered(&request.method) {
+                    Box::pin(host.swarm_request(&swarm_feed,&request.method,&request.params)).await
                 } else {host.dispatch_connection(&request.method,request.params,&connection).await};
                 let result = if lifecycle {result.map(|v|host.lifecycle_response(&request.method,v))} else {result};
                 let result = activation_recovery::stop_projection(&request.method, stop_blockers, result);

@@ -407,6 +407,7 @@ pub(crate) struct Session {
     shell: Option<crate::server::shell_subscription::Subscription>,
     gui_read: bool,
     swarm_v1: bool,
+    swarm_feed: swarm::Feed,
     gui_write: bool,
     pub(super) capabilities_v1: bool,
     pub(super) catalog_v1: bool,
@@ -733,6 +734,7 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: offered("gui-read-v1"),
+            swarm_feed: Default::default(),
             swarm_v1: host_browser
                 .gateway
                 .negotiate_swarm(offered("gui-read-v1") && offered("swarmV1")),
@@ -791,6 +793,7 @@ impl Session {
             .insert(session.peer.clone(), gateway_owner::now_ms());
         session.host.changed();
         let mut updates = session.deferred_updates();
+        let swarm_feed = session.swarm_feed.clone();
         let ready = session.describe(true);
         wire::write_json(&mut writer, &serde_json::to_vec(&ready)?, limits).await?;
         let mut budget = RequestBudget::new(Instant::now());
@@ -808,6 +811,7 @@ impl Session {
             enum Incoming {
                 Request(Option<RequestMessage>),
                 Deferred(DeferredUpdate),
+                Swarm(Value),
                 Event(Result<observer::ViewerEvent>),
                 Browser,
                 Shell,
@@ -824,11 +828,17 @@ impl Session {
                 _=browser_tick.tick(), if browser.is_some()=>Incoming::Browser,
                 request = requests.recv() => Incoming::Request(request),
                 update = updates.recv() => Incoming::Deferred(update?),
+                event = swarm_feed.next(), if session.swarm_v1 => Incoming::Swarm(event),
                 event = session.next_event() => Incoming::Event(event),
                 _ = shell_tick.tick(), if session.shell.is_some() => Incoming::Shell,
                 opened = async { (&mut pending_open.as_mut().unwrap().2).await }, if pending_open.is_some() => Incoming::Opened(Box::new(opened)),
             };
             let bytes = match incoming {
+                Incoming::Swarm(event) => {
+                    session.authorize_swarm(&event["params"])?;
+                    wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits).await?;
+                    continue;
+                }
                 Incoming::Deferred(update) => {
                     if session.can_observe_deferred(&update.logical) {
                         wire::write_json(&mut writer, &serde_json::to_vec(&update.event)?, limits)
@@ -1316,6 +1326,7 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: true,
+            swarm_feed: Default::default(),
             swarm_v1: false,
             gui_write: true,
             capabilities_v1: false,
@@ -1672,6 +1683,17 @@ impl Session {
             .as_bytes(),
         )
     }
+    fn authorize_swarm(&self, p: &Value) -> Result<()> {
+        let project = self
+            .host
+            .swarm_project(p["swarmId"].as_str().context("INVALID_PARAMS")?)?;
+        let (_, alias) = self
+            .bindings()?
+            .into_iter()
+            .find(|(id, _)| *id == project)
+            .context("FORBIDDEN")?;
+        self.authorize(Some(&alias), "observe")
+    }
     async fn request(&mut self, request: &Value) -> Result<Value> {
         ensure!(
             exact(request, &["id", "method", "context", "params", "commandId"])
@@ -1686,6 +1708,16 @@ impl Session {
         self.authorize(None, "observe")?;
         if let Some(error) = swarm::route(method, self.swarm_v1, false) {
             return Err(error);
+        }
+        if swarm::registered(method) {
+            if method != "swarm.unsubscribe" {
+                self.authorize_swarm(params)?;
+            }
+            let value = Box::pin(self.host.swarm_request(&self.swarm_feed, method, params)).await?;
+            if method != "swarm.unsubscribe" {
+                self.authorize_swarm(params)?;
+            }
+            return Ok(value);
         }
         ensure!(
             self.deferred_send || !DEFERRED_METHODS.contains(&method),
