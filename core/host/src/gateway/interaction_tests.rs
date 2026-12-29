@@ -341,6 +341,7 @@ impl Fixture {
             viewer: None,
             shell: None,
             gui_read: false,
+            swarm_feed: Default::default(),
             swarm_v1: false,
             gui_write: false,
             capabilities_v1: false,
@@ -4335,19 +4336,15 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
                         reply["error"]["code"],
                         if write {
                             "FORBIDDEN"
+                        } else if negotiated {
+                            "INVALID_PARAMS"
                         } else {
                             "CAPABILITY_UNAVAILABLE"
-                        }
+                        },
+                        "{method} {reply}"
                     );
-                    if !write {
-                        assert_eq!(
-                            reply["error"]["message"],
-                            if negotiated {
-                                "Swarm service unavailable"
-                            } else {
-                                "Swarm capability not negotiated"
-                            }
-                        );
+                    if !write && !negotiated {
+                        assert_eq!(reply["error"]["message"], "Swarm capability not negotiated");
                     }
                 }
                 assert!(matches!(
@@ -4409,4 +4406,90 @@ async fn swarm_remote_validates_params_and_live_authority_before_routing() {
             assert!(failures.is_empty(), "{failures:?}");
         })
         .await;
+}
+
+#[path = "swarm_tests.rs"]
+mod swarm_tests;
+
+#[tokio::test]
+async fn swarm_remote_subscribe_writes_flat_schema_valid_events() {
+    tokio::task::LocalSet::new()
+        .run_until(check_swarm_frames())
+        .await;
+}
+async fn check_swarm_frames() {
+    let mut f = Fixture::new().await;
+    let (id, peer) = f.open_swarm(true).await;
+    let mut session = f.session("a");
+    session.gui_read = true;
+    session.swarm_v1 = true;
+    let unknown = json!({"id":"bad","method":"swarm.subscribe","params":{"swarmId":"absent"}});
+    let error = session.request(&unknown).await.unwrap_err();
+    assert_eq!(
+        session.format_error_response(&unknown, &error)["error"]["code"],
+        "FORBIDDEN"
+    );
+    let sub = session
+        .request(&json!({"id":"sub","method":"swarm.subscribe","params":{"swarmId":id}}))
+        .await
+        .unwrap();
+    let feed = swarm::Feed::default();
+    f.host
+        .swarm_request(
+            &feed,
+            "swarm.update",
+            &json!({"swarmId":id,"plan":"Read / write"}),
+        )
+        .await
+        .unwrap();
+    f.host.swarm_request(&feed,"swarm.board.post",&json!({"swarmId":id,"text":"Review","ask":{"targetMemberId":"coordinator","kind":"clarification","summary":"Ready?"}})).await.unwrap();
+    peer.send(CoreResponse::Message(
+        json!({"method":"areal/process/updated","params":{"threadId":"thread","liveChanged":true}}),
+    ))
+    .unwrap();
+    f.swarm_refresh(None, false).await;
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../../schemas/areal-host-protocol-v1.json"
+    ))
+    .unwrap();
+    // Swarm 事件仅引用同族定义。排除其他接口额外依赖的 Core 外部引用。
+    schema["$defs"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key.starts_with("Swarm"));
+    let limits = wire::WireLimits::authenticated();
+    for (index, kind) in [
+        "SwarmUpdated",
+        "SwarmBoardPosted",
+        "SwarmMemberStateChanged",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = tokio::time::timeout(Duration::from_secs(5), session.swarm_feed.next())
+            .await
+            .unwrap();
+        let mut stream = futures_util::io::Cursor::new(Vec::new());
+        session
+            .write_swarm(&mut stream, &event, limits)
+            .await
+            .unwrap();
+        stream.set_position(0);
+        let bytes = wire::read_json(&mut stream, limits).await.unwrap().unwrap();
+        let frame: Value = serde_json::from_slice(&bytes).unwrap();
+        let validator = jsonschema::validator_for(
+            &json!({"$defs":schema["$defs"],"$ref":format!("#/$defs/{kind}")}),
+        )
+        .unwrap();
+        validator.validate(&frame).unwrap();
+        assert_eq!(frame["subscriptionId"], sub["subscriptionId"]);
+        assert_eq!(
+            frame["eventSeq"],
+            sub["baselineEventSeq"].as_u64().unwrap() + index as u64 + 1
+        );
+        if index == 2 {
+            assert_eq!(sub["snapshot"]["members"][0]["state"], "working");
+            assert_eq!(frame["state"], "waiting");
+        }
+    }
 }

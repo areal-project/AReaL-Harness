@@ -36,6 +36,7 @@ _EXACT_SOURCE_INPUTS = frozenset(
         "scripts/verification.py",
         "scripts/core-cache.py",
         "core/host/src/schedule_store/schema.sql",
+        "skills/native-swarm/SKILL.md",
     }
 )
 

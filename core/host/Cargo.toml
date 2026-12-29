@@ -28,6 +28,8 @@ path = "tests/uuid_contract_vectors.rs"
 areal-http.workspace = true
 chrono-tz.workspace = true
 rusqlite.workspace = true
+jsonschema.workspace = true
+regex = "1.12.3"
 tempfile.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
@@ -86,3 +88,6 @@ axum = { version = "0.8.8", default-features = false, features = ["http1", "json
 
 [lints]
 workspace = true
+
+[build-dependencies]
+serde_json.workspace = true

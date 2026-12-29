@@ -1,0 +1,520 @@
+use super::super::{session_commands, worktree_catalog};
+use super::*;
+use tokio::time::timeout;
+
+#[async_trait::async_trait(?Send)]
+pub(super) trait MemberRuntimeAdapter {
+    async fn call(&self, host: &Host, method: &str, p: Value) -> Result<Value>;
+    async fn inspect(&self, host: &Host, thread: &str) -> Result<Value> {
+        self.call(host, "areal/thread/inspect", json!({"threadId":thread}))
+            .await
+    }
+    async fn configure(&self, host: &Host, s: &Value, ro: bool, model: &Value) -> Result<()> {
+        let mut options = s["configuration"]["options"].clone();
+        if ro {
+            options["readOnly"] = json!(true)
+        }
+        self.call(host,"areal/thread/configure",compact(json!({"threadId":s["threadId"],"requestId":uid(),"expectedRevision":s["configuration"]["revision"],"options":options,"model":model}))).await?;
+        Ok(())
+    }
+}
+#[async_trait::async_trait(?Send)]
+impl MemberRuntimeAdapter for CoreSession {
+    async fn call(&self, host: &Host, method: &str, p: Value) -> Result<Value> {
+        ensure!(self.shared_current(host), err(UNAVAILABLE));
+        let result = self.request(method, p).await?;
+        ensure!(self.shared_current(host), err(UNAVAILABLE));
+        Ok(result)
+    }
+}
+
+pub(super) fn read_only(s: &Value) -> bool {
+    s["configuration"]["readOnly"] == true || s["configuration"]["options"]["readOnly"] == true
+}
+
+impl Bus {
+    fn delivery_lock(&self, id: &str, name: &str) -> Rc<Mutex<()>> {
+        self.deliveries
+            .borrow_mut()
+            .entry((id.into(), name.into()))
+            .or_default()
+            .clone()
+    }
+    fn check_target(&self, host: &Host, id: &str, name: &str, project: &str) -> Result<()> {
+        let stored: String = self.store.0.query_row(
+            "SELECT store_binding FROM swarm_members WHERE swarm_id=? AND member_id=?",
+            [id, name],
+            |r| r.get(0),
+        )?;
+        ensure!(binding_key(host, project)? == stored, err("TARGET_CHANGED"));
+        Ok(())
+    }
+
+    pub fn connection(&self, host: &Host, project: &str) -> Result<Rc<CoreSession>> {
+        self.cores
+            .borrow()
+            .get(project)
+            .filter(|s| s.shared_current(host))
+            .cloned()
+            .ok_or_else(|| err(UNAVAILABLE))
+    }
+    pub async fn connect(&self, host: &Rc<Host>, project: &str) -> Result<Rc<CoreSession>> {
+        if let Ok(c) = self.connection(host, project) {
+            return Ok(c);
+        }
+        let _guard = self.connecting.lock().await;
+        if let Ok(c) = self.connection(host, project) {
+            return Ok(c);
+        }
+        session_commands::ensure_project(host, project).await?;
+        let c = CoreSession::for_swarm(host, project).await?;
+        ensure!(c.shared_current(host), err(UNAVAILABLE));
+        if let Some(old) = self.cores.borrow_mut().insert(project.into(), c.clone()) {
+            old.close();
+        }
+        Ok(c)
+    }
+    pub fn binding(&self, host: &Host, id: &str, name: &str) -> Result<(Rc<CoreSession>, String)> {
+        let m = self.store.active(id, name)?;
+        let t = &m["target"];
+        let project = text(t, "executionProjectId")?;
+        self.check_target(host, id, name, project)?;
+        let c = self.connection(host, project)?;
+        ensure!(
+            t["bound"] == true && t["serviceGeneration"] == c.swarm_identity().2,
+            err(UNAVAILABLE)
+        );
+        Ok((c, text(t, "threadId")?.into()))
+    }
+    pub async fn bind(&self, host: &Rc<Host>, id: &str, name: &str) -> Result<()> {
+        let lock = self.delivery_lock(id, name);
+        let _delivery = lock.lock().await;
+        self.store.require_open(id)?;
+        if self.binding(host, id, name).is_ok() {
+            return Ok(());
+        }
+        let m = self.store.active(id, name)?;
+        let t = &m["target"];
+        let project = text(t, "executionProjectId")?;
+        self.check_target(host, id, name, project)?;
+        let thread = text(t, "threadId")?;
+        let c = self.connect(host, project).await?;
+        let view = c
+            .call(
+                host,
+                "areal/thread/observe",
+                json!({"threadId":thread,"mode":"bounded"}),
+            )
+            .await?;
+        ensure!(view["thread"]["id"] == thread, err("THREAD_UNAVAILABLE"));
+        if view["thread"]["desktop"]["archived"] == true {
+            if name == COORD {
+                self.close(host, id, Some("parent archived"))?;
+            }
+            return Err(err("THREAD_UNAVAILABLE"));
+        }
+        if name == COORD {
+            let mut owner = self.parent_owner(id)?;
+            if !owner["taskId"].is_string() && view["ownership"]["taskId"].is_string() {
+                owner = view["ownership"].clone();
+                self.store.0.execute(
+                    "UPDATE swarm_members SET capabilities_json=? WHERE swarm_id=? AND member_id=?",
+                    params![owner.to_string(), id, name],
+                )?;
+            }
+            if let Some(task_id) = owner["taskId"].as_str() {
+                let task = c
+                    .call(host, "areal/task/subscribe", json!({"taskId": task_id}))
+                    .await?;
+                if lifecycle::parent_finished(&owner, &task) {
+                    self.close(host, id, Some("parent completed"))?;
+                    return Err(err("SWARM_CLOSING"));
+                }
+            }
+        }
+        self.store.require_open(id)?;
+        let s = c.inspect(host, thread).await?;
+        let ro = t["readOnly"] == true || read_only(&s);
+        // Core 只允许在两轮之间绑定。保留 observe 订阅，完成事件会从同一连接重新检查。
+        if let Some(turn) = s["activeTurnId"].as_str() {
+            self.store.0.execute("UPDATE swarm_members SET state='working',active_turn_id=?,service_generation=NULL,blocked_reason=NULL,read_only=? WHERE swarm_id=? AND member_id=? AND state!='retired'",params![turn,ro,id,name])?;
+            return self.member_changed(id, name);
+        }
+        if ro && s["configuration"]["options"]["readOnly"] != true {
+            c.configure(host, &s, true, &Value::Null).await?;
+        }
+        let manager = name == COORD && !ro;
+        let result = c
+            .call(
+                host,
+                "areal/thread/swarm/attach",
+                json!({"threadId":thread,"tools":payload::tools(manager)}),
+            )
+            .await?;
+        let (_, service, generation) = c.swarm_identity();
+        ensure!(self.store.0.execute("UPDATE swarm_members SET service_id=?,service_generation=?,capabilities_json=json_set(capabilities_json,'$.hostGeneration',?),read_only=?,state='working',blocked_reason=NULL WHERE swarm_id=? AND member_id=? AND state!='retired'",params![service,generation,text(&result,"hostGeneration")?,ro,id,name])?==1,err(UNAVAILABLE));
+        if name == COORD || m["state"] != "starting" {
+            self.refresh(host, id, name).await?;
+        }
+        self.member_changed(id, name)
+    }
+    pub async fn spawn(&self, host: &Rc<Host>, id: &str, p: &Value) -> Result<Value> {
+        let _guard = self.enter(id)?;
+        let name = text(p, "name")?;
+        let state = self.snapshot(id, false)?;
+        ensure!(
+            state["members"].as_array().unwrap().len() < 16 && name != "user",
+            err(INVALID)
+        );
+        let logical = text(&state, "logicalProjectId")?;
+        let worktree = p["workspaceMode"] == "worktree";
+        let request = uid();
+        let ro = p["readOnly"] == true;
+        let changed=self.store.0.execute("INSERT INTO swarm_members(swarm_id,member_id,role,brief_md,logical_project_id,execution_project_id,store_binding,workspace_mode,context_mode,worktree_request_id,read_only,state,desired_model_json,created_at_ms,updated_at_ms) SELECT swarm_id,?,?,?,logical_project_id,logical_project_id,store_binding,?,?,?,?,'starting',?,?,? FROM swarms WHERE swarm_id=? ON CONFLICT(swarm_id,member_id) DO NOTHING",params![name,text(p,"role")?,text(p,"brief")?,text(p,"workspaceMode")?,text(p,"contextMode")?,worktree.then_some(&request),ro,p.get("model").map(Value::to_string),now(),now(),id])?;
+        ensure!(changed == 1, err("MEMBER_EXISTS"));
+        self.member_changed(id, name)?;
+        let created = async {
+            let args = compact(json!({
+                "requestId":request, "options":{"readOnly":ro,"automaticSessionName":false},
+                "model":p["model"]
+            }));
+            let thread = if worktree {
+                let target = worktree_catalog::prepare_thread_target(
+                    host,"host",logical,json!({"requestId":request,"worktree":{"mode":"worktree"}})
+                ).await?;
+                let project = text(&target,"projectId")?;
+                ensure!(project!=logical,err("TARGET_CHANGED"));
+                self.store.0.execute(
+                    "UPDATE swarm_members SET execution_project_id=?,store_binding=? WHERE swarm_id=? AND member_id=?",
+                    params![project,binding_key(host,project)?,id,name],
+                )?;
+                self.store.require_open(id)?;
+                let result = worktree_catalog::bind_thread_target(host,"host",logical,&request,args).await?;
+                text(&result,"threadId")?.to_owned()
+            } else {
+                let c = self.connect(host,logical).await?;
+                self.store.require_open(id)?;
+                let result = if p["contextMode"]=="fork" {
+                    c.call(host,"areal/thread/fork",json!({
+                        "requestId":request,"sourceThreadId":state["parentThreadId"],
+                        "anchor":{"turnId":p["forkAnchorTurnId"],"boundary":"after"},
+                        "workspaceMode":"sharedCurrent","target":compact(json!({"model":p["model"]}))
+                    })).await.map_err(|e| {
+                        if e.is::<super::super::schedule_connection::RpcFailure>() {
+                            err("FORK_ANCHOR_UNAVAILABLE")
+                        } else { e }
+                    })?
+                } else {
+                    c.call(host,"areal/thread/start",args).await?
+                };
+                text(&result["thread"],"id")?.to_owned()
+            };
+            self.store.0.execute(
+                "UPDATE swarm_members SET thread_id=? WHERE swarm_id=? AND member_id=?",
+                params![thread,id,name],
+            )?;
+            self.store.require_open(id)?;
+            self.bind(host,id,name).await?;
+            let brief = format!("You are {name} ({}). {}",text(p,"role")?,text(p,"brief")?);
+            self.send(host,id,name,&brief,None).await?;
+            self.store.member(id,name)
+        }.await;
+        if created.is_err() {
+            self.block(id, name, "START_FAILED")?;
+        }
+        created
+    }
+    pub async fn send(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        name: &str,
+        body: &str,
+        bell: Option<&str>,
+    ) -> Result<Value> {
+        // 门铃在生成后台任务前就持有同一投递屏障。
+        let _guard = bell.is_none().then(|| self.enter(id)).transpose()?;
+        let lock = self.delivery_lock(id, name);
+        let _delivery = lock.lock().await;
+        self.store.require_open(id)?;
+        let (core, thread) = self.binding(host, id, name)?;
+        let request = uid();
+        for attempt in 0..2 {
+            let s = core.inspect(host, &thread).await?;
+            self.store.require_open(id)?;
+            self.store.active(id, name)?;
+            // 私聊或新回合可能已接管，甚至已完成。旧门铃不得覆盖后来登记的等待。
+            if let Some(wait_id) = bell
+                && (s["activeTurnId"].is_string()
+                    || self
+                        .pending
+                        .borrow()
+                        .get(&(id.into(), name.into()))
+                        .is_none_or(|w| w.wait_id != wait_id))
+            {
+                return Ok(json!({"memberId":name}));
+            }
+            // 先取消旧等待。新轮可能在提交回执到达之前就登记下一次等待。
+            if bell.is_none() && attempt == 0 {
+                self.cancel_wait(id, name)?;
+            }
+            let config = &s["configuration"];
+            let result=core.call(host,"areal/turn/submit",json!({"threadId":thread,"requestId":request,"expectedConfigRevision":config["revision"],"intent":{"type":"message","input":[areal_protocol::Input::text(body)]}})).await;
+            match result {
+                Ok(r) => {
+                    let mut turn = r["turn"]["id"].clone();
+                    if let Some(item) = r["queueItemId"].as_str() {
+                        self.queued
+                            .borrow_mut()
+                            .entry((id.into(), name.into()))
+                            .or_default()
+                            .insert(item.into());
+                        // 只移动刚受理的队列项。争用或响应丢失时保留原回执，不重复投递。
+                        if s["activeTurnId"].is_string() && self.store.require_open(id).is_ok()
+                            && let Ok(receipt)=core.call(host,"areal/queue/steer",json!({
+                                "threadId":thread,"requestId":uid(),"queueItemId":item,
+                                "expectedRevision":r["queueRevision"],"expectedTurnId":s["activeTurnId"]
+                            })).await {
+                            turn=receipt["turnId"].clone();
+                        }
+                    }
+                    if self.refresh(host, id, name).await.is_err() {
+                        self.block(id, name, UNAVAILABLE)?;
+                    }
+                    return Ok(compact(
+                        json!({"memberId":name,"turnId":turn,"queueItemId":r["queueItemId"]}),
+                    ));
+                }
+                Err(e)
+                    if attempt == 0
+                        && e.downcast_ref::<super::super::schedule_connection::RpcFailure>()
+                            .is_some_and(|f| f.0["message"] == "Conflict") =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(err(UNAVAILABLE))
+    }
+    pub async fn set_model(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        name: &str,
+        model: &Value,
+    ) -> Result<()> {
+        let _guard = self.enter(id)?;
+        let lock = self.delivery_lock(id, name);
+        let _delivery = lock.lock().await;
+        self.refresh_model(host, id, name, Some(model)).await
+    }
+    pub async fn refresh(&self, host: &Rc<Host>, id: &str, name: &str) -> Result<()> {
+        self.refresh_model(host, id, name, None).await
+    }
+    async fn refresh_model(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        name: &str,
+        requested: Option<&Value>,
+    ) -> Result<()> {
+        let key = (id.to_owned(), name.to_owned());
+        let lock = self
+            .refreshing
+            .borrow_mut()
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let _lock = lock.lock().await;
+        let (core, thread) = self.binding(host, id, name)?;
+        let q = json!({"threadId":thread});
+        let mut s = core.inspect(host, &thread).await?;
+        let interactions = core.call(host, "areal/interaction/list", q).await?;
+        let pending:Vec<_>=interactions["data"].as_array().into_iter().flatten().filter(|v|v["status"]=="pending").map(|v|json!({"source":"core_interaction","memberId":name,"interactionId":v["requestId"],"summary":"Permission or input required"})).collect();
+        let state = if !pending.is_empty() {
+            "blocked"
+        } else if s["activeTurnId"].is_string() || s["hasLiveManagedProcesses"] != false {
+            "working"
+        } else {
+            "waiting"
+        };
+        let old = self.store.active(id, name)?;
+        let desired = requested.unwrap_or(&old["desiredModel"]);
+        if desired.is_object() && *desired != s["configuration"]["model"] {
+            if state == "waiting" && self.store.require_open(id).is_ok() {
+                core.configure(host, &s, old["target"]["readOnly"] == true, desired)
+                    .await
+                    .map_err(|e| {
+                        if e.is::<super::super::schedule_connection::RpcFailure>() {
+                            err(INVALID)
+                        } else {
+                            e
+                        }
+                    })?;
+                s = core.inspect(host, &thread).await?;
+            } else if requested.is_some() {
+                // 活跃轮禁止 configure。先向同代 Core 校验可选模型，退轮后再应用。
+                let models = core.call(host, "areal/model/list", json!({})).await?;
+                ensure!(
+                    models["data"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row["available"] != false
+                            && row["providerId"] == desired["providerId"]
+                            && row["modelId"] == desired["modelId"])),
+                    err(INVALID)
+                );
+            }
+        }
+        if let Some(model) = requested {
+            self.store.require_open(id)?;
+            self.store.0.execute("UPDATE swarm_members SET desired_model_json=? WHERE swarm_id=? AND member_id=? AND state!='retired' AND service_generation=?",params![model.to_string(),id,name,core.swarm_identity().2])?;
+        }
+        let changed = self
+            .interactions
+            .borrow()
+            .get(&key)
+            .is_none_or(|items| *items != pending);
+        self.interactions.borrow_mut().insert(key, pending);
+        self.store.0.execute("UPDATE swarm_members SET state=?,blocked_reason=?,active_turn_id=?,effective_model_json=?,updated_at_ms=? WHERE swarm_id=? AND member_id=? AND state!='retired' AND service_generation=?",params![state,(state=="blocked").then_some("permission_pending"),s["activeTurnId"].as_str(),s["configuration"]["model"].as_object().map(|v|json!(v).to_string()),now(),id,name,core.swarm_identity().2])?;
+        if old != self.store.member(id, name)? {
+            self.member_changed(id, name)?;
+        }
+        if changed {
+            self.updated(id)?;
+        }
+        self.fire(host, id, None)
+    }
+    pub async fn stop_member(
+        &self,
+        host: &Rc<Host>,
+        id: &str,
+        name: &str,
+        retire: bool,
+    ) -> Result<()> {
+        let lock = self.delivery_lock(id, name);
+        let _delivery = lock.lock().await;
+        self.cancel_wait(id, name)?;
+        let member = self.store.active(id, name)?;
+        ensure!(
+            member["state"] != "starting" || self.store.require_open(id).is_err(),
+            err("MEMBER_STARTING")
+        );
+        let t = &member["target"];
+        if let Some(thread) = t["threadId"].as_str() {
+            let project = text(t, "executionProjectId")?;
+            self.check_target(host, id, name, project)?;
+            let c = self.connect(host, project).await?;
+            let q = json!({"threadId":thread});
+            let view = c
+                .call(
+                    host,
+                    "areal/thread/observe",
+                    json!({"threadId":thread,"mode":"bounded"}),
+                )
+                .await?;
+            ensure!(view["thread"]["id"] == thread, err("THREAD_UNAVAILABLE"));
+            let owned = self
+                .queued
+                .borrow()
+                .get(&(id.into(), name.into()))
+                .cloned()
+                .unwrap_or_default();
+            if name != COORD || !owned.is_empty() {
+                loop {
+                    let queue = c.call(host, "areal/queue/list", q.clone()).await?;
+                    let Some(item) = queue["items"].as_array().into_iter().flatten().find(|v| {
+                        v["status"] == "pending"
+                            && (name != COORD
+                                || v["id"].as_str().is_some_and(|k| owned.contains(k)))
+                    }) else {
+                        break;
+                    };
+                    c.call(host,"areal/queue/remove",json!({"threadId":thread,"requestId":uid(),"queueItemId":item["id"],"expectedRevision":queue["revision"]})).await?;
+                }
+            }
+            let s = c.inspect(host, thread).await?;
+            if let Some(turn) = s["activeTurnId"].as_str() {
+                c.call(
+                    host,
+                    "turn/interrupt",
+                    json!({"threadId":thread,"turnId":turn}),
+                )
+                .await?;
+                timeout(Duration::from_secs(15), async {
+                    loop {
+                        let changed = self.changed.notified();
+                        tokio::pin!(changed);
+                        changed.as_mut().enable();
+                        if c.inspect(host, thread).await?["activeTurnId"].is_null() {
+                            return Ok::<(), anyhow::Error>(());
+                        }
+                        tokio::select! { _=changed => {}, _=tokio::time::sleep(Duration::from_millis(250))=>{} }
+                    }
+                })
+                .await??;
+            }
+            if retire {
+                if name != COORD {
+                    c.call(host, "areal/thread/closeResources", q.clone())
+                        .await?;
+                    ensure!(
+                        c.inspect(host, thread).await?["hasLiveManagedProcesses"] == false,
+                        err("CLEANUP_PENDING")
+                    );
+                }
+                if t["serviceGeneration"] == c.swarm_identity().2 {
+                    c.call(host, "areal/thread/swarm/detach", q).await?;
+                }
+                if name == COORD
+                    && let Some(task) = self.parent_owner(id)?["taskId"].as_str()
+                {
+                    let shared = self.store.0.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members WHERE execution_project_id=? AND swarm_id!=? AND state!='retired' AND json_extract(capabilities_json,'$.taskId')=?)",[project,id,task],|r| r.get::<_,bool>(0))?;
+                    if !shared {
+                        c.call(host, "areal/task/unsubscribe", json!({"taskId":task}))
+                            .await?;
+                    }
+                }
+                c.call(
+                    host,
+                    "areal/subscription/remove",
+                    json!({"threadIds":[thread]}),
+                )
+                .await?;
+            }
+        }
+        if retire {
+            self.retire(id, name)?;
+            // 保留工作树和改动供审阅。仅停本成员独占且空闲的执行服务，绝不强制终止其他工作。
+            if t["worktreeRef"].is_string() && t["executionProjectId"] != t["logicalProjectId"] {
+                let project = text(t, "executionProjectId")?;
+                self.check_target(host, id, name, project)?;
+                if self.tasks(Some(project), None)?.is_empty()
+                    && let Some(generation) = host.ready_generation(project)
+                {
+                    if let Some(c) = self.cores.borrow_mut().remove(project) {
+                        c.close();
+                    }
+                    let receipt = host
+                        .stop_project(super::super::Stop {
+                            request_id: uid(),
+                            expected_generation: host.identity.generation.clone(),
+                            strategy: crate::StopStrategy::IfIdle,
+                            suppress_scheduling: false,
+                            project_id: Some(project.into()),
+                            service_generation: Some(generation),
+                        })
+                        .await?;
+                    ensure!(
+                        receipt["state"] == "completed" || receipt["state"] == "blocked",
+                        err("CLEANUP_PENDING")
+                    );
+                }
+            }
+            self.deliveries
+                .borrow_mut()
+                .remove(&(id.into(), name.into()));
+        }
+        Ok(())
+    }
+}

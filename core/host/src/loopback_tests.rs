@@ -5935,16 +5935,11 @@ async fn swarm_loopback_requires_submit_even_with_a_writable_browser_session() {
                     assert!(error.get("reason").is_none());
                     if mutation && !writable {
                         assert_eq!(error["code"], "FORBIDDEN", "{scope} {method}");
+                    } else if negotiated {
+                        assert_eq!(error["code"], "INVALID_PARAMS", "{method} {error}");
                     } else {
                         assert_eq!(error["code"], "CAPABILITY_UNAVAILABLE");
-                        assert_eq!(
-                            error["message"],
-                            if negotiated {
-                                "Swarm service unavailable"
-                            } else {
-                                "Swarm capability not negotiated"
-                            }
-                        );
+                        assert_eq!(error["message"], "Swarm capability not negotiated");
                     }
                 }
             }
@@ -5968,8 +5963,8 @@ async fn swarm_unix_requires_an_offer_and_routes_all_twelve_methods() {
                 wire::write(socket.get_mut(),&json!({"version":1,"id":method,"method":method,"params":{}})).await.unwrap();
                 let reply = wire::read(&mut socket).await.unwrap().unwrap();
                 assert_eq!(reply["id"],method);
-                assert_eq!(reply["error"]["code"],"CAPABILITY_UNAVAILABLE");
-                assert_eq!(reply["error"]["message"].as_str().unwrap().contains("Swarm service unavailable"),enabled && offered);
+                assert_eq!(reply["error"]["code"],if enabled && offered {"INVALID_PARAMS"} else {"CAPABILITY_UNAVAILABLE"});
+                assert_eq!(reply["error"]["message"].as_str().unwrap().contains("Swarm capability not negotiated"),!(enabled && offered));
             }
         }
     }).await;
@@ -6025,4 +6020,21 @@ async fn swarm_loopback_checks_closed_envelope_before_permissions() {
             }
         })
         .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn swarm_unix_unsubscribe_is_idempotent_after_negotiation() {
+    tokio::task::LocalSet::new().run_until(async {
+ let fixture=Fixture::start().await;
+ fixture.host.gateway.enable_swarm.set(true);
+ let stream=tokio::net::UnixStream::connect(&fixture.host.identity.socket_path).await.unwrap();
+ let mut socket=tokio::io::BufReader::new(stream);
+ wire::write(socket.get_mut(),&json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":["swarmV1"],"authToken":fixture.host.token}})).await.unwrap();
+ wire::read(&mut socket).await.unwrap().unwrap();
+ for id in ["first","second"] {
+ wire::write(socket.get_mut(),&json!({"version":1,"id":id,"method":"swarm.unsubscribe","params":{"subscriptionId":"gone"}})).await.unwrap();
+ let reply=wire::read(&mut socket).await.unwrap().unwrap();
+ assert_eq!(reply["result"]["closed"],true,"{reply}");
+ }
+ }).await;
 }

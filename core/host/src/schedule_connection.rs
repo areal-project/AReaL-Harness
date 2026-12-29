@@ -701,6 +701,7 @@ fn unavailable() -> anyhow::Error {
 }
 
 fn task_connection_ready(host: &Rc<Host>, session: &Rc<CoreSession>) {
+    super::swarm::rebind(host, &session.project_id);
     host.resume_deferred(Some(&session.project_id));
     host.schedules
         .connections
@@ -896,7 +897,8 @@ struct ObservedProgress {
     terminal_hinted: bool,
 }
 
-struct CoreSession {
+pub(super) struct CoreSession {
+    swarm: Cell<bool>,
     project_id: String,
     connection_id: String,
     service: Service,
@@ -995,7 +997,7 @@ impl CoreSession {
             && !host.schedules.suppressed(&self.project_id)
             && !host.schedules.import_blocked(&self.project_id)
     }
-    fn shared_current(&self, host: &Host) -> bool {
+    pub(super) fn shared_current(&self, host: &Host) -> bool {
         !self.closed.get()
             && host.admission().is_ok()
             && self.remote_revision.get().is_none_or(|revision| {
@@ -1046,7 +1048,7 @@ impl CoreSession {
         }
         self.refresh.notify_one();
     }
-    fn close(&self) {
+    pub(super) fn close(&self) {
         self.close_reason("owner_closed");
     }
     fn close_reason(&self, reason: &str) {
@@ -1177,7 +1179,7 @@ impl CoreSession {
         Ok(())
     }
 
-    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+    pub(super) async fn request(&self, method: &str, params: Value) -> Result<Value> {
         Ok(self.request_with_barrier(method, params).await?.value)
     }
     async fn request_with_barrier(&self, method: &str, params: Value) -> Result<CoreReply> {
@@ -1480,6 +1482,7 @@ async fn connect_authorized(
     };
     let (outgoing, mut messages) = mpsc::channel::<Value>(MAX_PENDING);
     let session = Rc::new(CoreSession {
+        swarm: Cell::new(false),
         project_id: id.into(),
         connection_id: uuid::Uuid::new_v4().to_string(),
         service,
@@ -1546,13 +1549,24 @@ async fn connect_authorized(
                         Message::Text(text) => {
                             let Ok(value) = serde_json::from_str::<Value>(&text) else { break "invalid_core_frame"; };
                             if let Some(method) = value["method"].as_str() {
-                                if value.get("id").is_none() { publish_event(&host, &connection, value); continue; }
+                                if value.get("id").is_none() {
+                                    if connection.swarm.get() {
+                                        super::swarm::invalidate(&host, &connection, &value);
+                                    } else {
+                                        publish_event(&host, &connection, value);
+                                    }
+                                    continue;
+                                }
                                 if callbacks.len() >= MAX_PENDING { break "callback_capacity"; }
                                 let host = host.clone();
                                 let connection = connection.clone();
                                 let method = method.to_owned();
                                 callbacks.spawn_local(async move {
-                                    let result = callback(&host, &connection, &method, &value["params"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else if !(method=="item/tool/call" && value["params"]["tool"]=="browser_v1") { connection.require_current(&host)?; } Ok(result) });
+                                    let result = if connection.swarm.get() {
+                                        super::swarm::callback(&host, &connection, &method, &value["params"]).await
+                                    } else {
+                                        callback(&host, &connection, &method, &value["params"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else if !(method=="item/tool/call" && value["params"]["tool"]=="browser_v1") { connection.require_current(&host)?; } Ok(result) })
+                                    };
                                     let response = match result {
                                         Ok(result) => json!({"id":value["id"],"result":result}),
                                         Err(e) => json!({"id":value["id"],"error":callback_error(&e)}),
@@ -1563,7 +1577,7 @@ async fn connect_authorized(
                                 && let Some(reply) = connection.pending.borrow_mut().remove(id) {
                                     let result = if let Some(error) = value.get("error") { Err(RpcFailure(error.clone()).into()) } else { value.get("result").cloned().map(|value| CoreReply { value, sequence: connection.event_sequence.get() }).ok_or_else(unavailable) };
                                     let result = result.and_then(|result| {
-                                        if let Some(thread) = reply.snapshot_thread.as_deref() {
+                                        if !connection.swarm.get() && let Some(thread) = reply.snapshot_thread.as_deref() {
                                             connection.accept_snapshot(&host, thread, &result.value, reply.snapshot_lease.as_deref(), reply.workbench_owned)?;
                                         }
                                         Ok(result)
@@ -1588,6 +1602,9 @@ async fn connect_authorized(
             }
         };
         connection.invalidate_reason(reason);
+        if connection.swarm.get() {
+            super::swarm::disconnected(&host, &connection);
+        }
     });
     *session.driver.borrow_mut() = Some(driver.abort_handle());
     // 驱动已启动但尚未完成握手移交：若调用方在 initialize 期间被取消（如切换会话或断连），
@@ -2317,3 +2334,24 @@ mod tests;
 #[cfg(test)]
 #[path = "schedule_connection_recovery_tests.rs"]
 mod recovery_tests;
+
+impl CoreSession {
+    pub(super) async fn for_swarm(host: &Rc<Host>, id: &str) -> Result<Rc<Self>> {
+        let service = host
+            .slots
+            .borrow()
+            .get(id)
+            .and_then(|s| s.service.clone())
+            .ok_or_else(unavailable)?;
+        let session = connect(host.clone(), id, service).await?;
+        session.swarm.set(true);
+        Ok(session)
+    }
+    pub(super) fn swarm_identity(&self) -> (&str, &str, &str) {
+        (
+            &self.project_id,
+            &self.service.identity.service_id,
+            &self.service.identity.generation,
+        )
+    }
+}

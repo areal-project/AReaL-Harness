@@ -1079,6 +1079,7 @@ async fn run_local_mode_inner(
     }
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
+    swarm::start(&host);
     host.resume_deferred(None);
     let scheduler = schedules::run(host.clone());
     let connections = schedule_connection::run(host.clone());
@@ -1617,6 +1618,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(3));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut previous = Value::Null;
+    let swarm_feed = swarm::Feed::default();
     let mut gateway_subscription: Option<(String, String, u64, Value)> = None;
     let mut frame_bytes = Vec::new();
     let (local_results, mut local_responses) = tokio::sync::mpsc::unbounded_channel::<Value>();
@@ -1641,6 +1643,10 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 if native_desktop::delivered(&host.home, &value).is_err() {
                     eprintln!("unable to persist recovery notice delivery");
                 }
+            }
+            mut event=swarm_feed.next(), if swarm_v1 => {
+                event["version"]=json!(VERSION);
+                write_local_frame(&mut writer,&event,frame_limit).await?;
             }
             Some(event)=native_rx.recv(), if native => {
                 if host.browsers().router.current_exec(&connection.id,&event) {
@@ -1799,6 +1805,8 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                     }.await
                 } else if let Some(error) = swarm::route(&request.method, swarm_v1, true) {
                     Err(error)
+                } else if swarm::registered(&request.method) {
+                    Box::pin(host.swarm_request(&swarm_feed,&request.method,&request.params)).await
                 } else {host.dispatch_connection(&request.method,request.params,&connection).await};
                 let result = if lifecycle {result.map(|v|host.lifecycle_response(&request.method,v))} else {result};
                 let result = activation_recovery::stop_projection(&request.method, stop_blockers, result);
@@ -4740,13 +4748,21 @@ impl Host {
             )
             .await?
             .is_none();
+        let swarm_busy =
+            matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_demand(Some(id))?;
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
         self.apply_scheduling_intent(&input.request_id)?;
-        if self
-            .journal
-            .deferred_blocks_stop(Some(id), input.strategy.cancel())
+        if swarm_busy
+            || self
+                .journal
+                .deferred_blocks_stop(Some(id), input.strategy.cancel())
         {
-            let receipt = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"blocked","message":"project has pending deferred sends"});
+            let message = if swarm_busy {
+                "project has active Swarm work"
+            } else {
+                "project has pending deferred sends"
+            };
+            let receipt = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":ReceiptState::Blocked,"message":message});
             self.save(&input.request_id, &digest, &receipt)?;
             return Ok(receipt);
         }
@@ -4870,6 +4886,8 @@ impl Host {
             }
         }
         // 查询失败必须留在准入之前，否则未结算的停机回执会阻断后续请求。
+        let swarm_busy =
+            matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_demand(None)?;
         let schedule_busy =
             matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()?;
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
@@ -4877,10 +4895,12 @@ impl Host {
         let deferred_busy = self
             .journal
             .deferred_blocks_stop(None, input.strategy.cancel());
-        if schedule_busy || deferred_busy {
+        if swarm_busy || schedule_busy || deferred_busy {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
-            receipt["message"] = json!(if deferred_busy {
+            receipt["message"] = json!(if swarm_busy {
+                "Host has active Swarm work"
+            } else if deferred_busy {
                 "Host has pending deferred sends"
             } else if self.schedules.store().is_err() {
                 "Host cannot verify idle state while schedules are unavailable"

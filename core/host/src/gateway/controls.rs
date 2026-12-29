@@ -550,6 +550,8 @@ impl Session {
                     native[key] = Value::Object(merged);
                 }
             }
+            self.host
+                .swarm_guard(&id, &params.thread_id, native.get("options"))?;
             native = serde_json::to_value(
                 serde_json::from_value::<areal_protocol::desktop::ConfigureThread>(native)
                     .context("INVALID_PARAMS")?,

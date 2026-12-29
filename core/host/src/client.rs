@@ -191,14 +191,14 @@ impl Client {
         Ok(self.handshake().await?.0)
     }
     pub(crate) async fn handshake(&self) -> Result<(BufReader<UnixStream>, Value)> {
-        self.hello(false).await
+        self.hello(false, false).await
     }
 
     pub(crate) async fn lifecycle_hello(&self) -> Result<Value> {
-        Ok(self.hello(true).await?.1)
+        Ok(self.hello(true, false).await?.1)
     }
 
-    async fn hello(&self, runtime: bool) -> Result<(BufReader<UnixStream>, Value)> {
+    async fn hello(&self, runtime: bool, swarm: bool) -> Result<(BufReader<UnixStream>, Value)> {
         let meta = std::fs::symlink_metadata(&self.identity.socket_path)?;
         ensure!(
             std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
@@ -233,6 +233,9 @@ impl Client {
             "browserRuntimeV1",
             "providerSetupV1",
         ];
+        if swarm {
+            capabilities.push("swarmV1");
+        }
         if runtime {
             capabilities.push("runtimeMetadataV1");
         }
@@ -636,6 +639,32 @@ impl Client {
     pub fn operation_offline(&self, request_id: &str) -> Result<Option<Value>> {
         crate::operation_offline(&self.home, request_id)
     }
+    pub async fn swarm(&self, method: &str, params: Value) -> Result<Subscription> {
+        ensure!(method.starts_with("swarm."), "expected Swarm method");
+        let (mut connection, hello) = self.hello(false, true).await?;
+        ensure!(
+            hello["capabilities"]
+                .as_array()
+                .is_some_and(|caps| caps.iter().any(|v| v == "swarmV1")),
+            "Swarm unavailable. Start an isolated Host with AREAL_SWARM_V1=1."
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        wire::write(
+            connection.get_mut(),
+            &json!({"version":VERSION,"id":id,"method":method,"params":params}),
+        )
+        .await?;
+        let initial = response_result(
+            wire::read(&mut connection)
+                .await?
+                .context("Host disconnected during Swarm request")?,
+            &id,
+        )?;
+        Ok(Subscription {
+            connection,
+            initial,
+        })
+    }
     pub async fn subscribe(&self) -> Result<Subscription> {
         let mut connection = self.connection().await?;
         wire::write(
@@ -747,6 +776,7 @@ fn host_spawn_environment(
         "AREAL_CORE_WORKGROUP_POLICY",
         "AREAL_CORE_WORKGROUP_TOOLCHAIN",
         "AREAL_HOST_WEBSOCKET",
+        "AREAL_SWARM_V1",
         "AREAL_STAGED_RUNTIME_CACHE",
         "AREAL_STAGED_RUNTIME_CHANNEL",
         "AREAL_STAGED_RUNTIME_SHA256",

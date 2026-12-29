@@ -440,6 +440,7 @@
         "core/host/src/local_relay/**",
         "core/host/src/loopback.rs",
         "core/host/src/swarm.rs",
+        "core/host/src/swarm/**",
         "core/host/src/network.rs",
         "core/host/src/publication.rs",
         "core/host/src/remote_state.rs",
