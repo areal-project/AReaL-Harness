@@ -835,8 +835,7 @@ impl Session {
             };
             let bytes = match incoming {
                 Incoming::Swarm(event) => {
-                    session.authorize_swarm(&event["params"])?;
-                    wire::write_json(&mut writer, &serde_json::to_vec(&event)?, limits).await?;
+                    session.write_swarm(&mut writer, &event, limits).await?;
                     continue;
                 }
                 Incoming::Deferred(update) => {
@@ -1683,10 +1682,20 @@ impl Session {
             .as_bytes(),
         )
     }
+    async fn write_swarm(
+        &self,
+        writer: &mut (impl futures_util::io::AsyncWrite + Unpin),
+        event: &Value,
+        limits: wire::WireLimits,
+    ) -> Result<()> {
+        self.authorize_swarm(&event["params"])?;
+        wire::write_json(writer, &serde_json::to_vec(&event["params"])?, limits).await
+    }
     fn authorize_swarm(&self, p: &Value) -> Result<()> {
         let project = self
             .host
-            .swarm_project(p["swarmId"].as_str().context("INVALID_PARAMS")?)?;
+            .swarm_project(p["swarmId"].as_str().context("INVALID_PARAMS")?)
+            .map_err(|_| anyhow::anyhow!("FORBIDDEN"))?;
         let (_, alias) = self
             .bindings()?
             .into_iter()
