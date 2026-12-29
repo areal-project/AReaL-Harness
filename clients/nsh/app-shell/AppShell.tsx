@@ -43,7 +43,6 @@ import {
   Settings,
   Terminal,
   WifiOff,
-  X,
 } from "nsh-icon-lucide";
 import {
   Accordion,
@@ -53,7 +52,6 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuShortcut,
   Empty,
   EmptyContent,
@@ -156,7 +154,6 @@ import {
   BREAKPOINTS,
   SIDEBAR_BACKDROP,
   TITLE_BAR_HEIGHT,
-  calmNoticeColors,
   iconClassFor,
   sidebarSurfaceTint,
   workspaceHeaderPaddingLeft,
@@ -543,7 +540,6 @@ export function AppShell(props: AppShellProps) {
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
   const missing = signal<readonly string[]>([]);
-  const showRecovery = signal(false);
   const diagnostic = signal<Partial<SessionCapabilities> | undefined>(undefined);
   const restartingHost = signal(false);
   const restartDetail = signal<StopDiagnostic | undefined>(undefined);
@@ -710,17 +706,43 @@ export function AppShell(props: AppShellProps) {
   let activateBrowser: (() => Promise<boolean>) | undefined;
   let browserActivation: Promise<boolean> | undefined;
   const browserConnecting = signal(false);
+  const browserActivationError = signal("");
+  let reopenForBrowser = 0;
   async function showBrowser() {
     inspectorMode.set("browser");
     inspectorOpen.set(true);
-    if (activeRouteABrowser() || !activateBrowser || browserActivation) return;
+    if (activeRouteABrowser() || browserActivation) return;
+    if (!activateBrowser) {
+      browserActivationError.set(tr("Could not open this conversation."));
+      return;
+    }
+    browserActivationError.set("");
+    if (reopenForBrowser === activeChatInstanceId) {
+      // 首次打开失败时没有可激活的会话。用户重试才重新挂载原会话。
+      const target = active();
+      reopenForBrowser = 0;
+      chatOpenNonce.update(n => n + 1);
+      await Promise.resolve();
+      if (target !== active() || !browserOpen() || !inspectorOpen() || !activateBrowser || browserActivation) return;
+    }
     const pending = activateBrowser();
     browserActivation = pending;
     browserConnecting.set(true);
     try {
-      await pending;
-    } catch {
-      // 保持右侧面板可关闭、可重试，迟到的激活结果不能重新打开面板。
+      const live = await pending;
+      if (browserActivation === pending && !activeRouteABrowser()) {
+        if (!live) reopenForBrowser = activeChatInstanceId;
+        browserActivationError.set(live ? tr("Browser unavailable") : tr("Could not open this conversation."));
+      }
+    } catch (error) {
+      if (browserActivation !== pending) return;
+      const reason = error instanceof Error ? error.message : "";
+      if (reason === "session.open/LIVE_UNAVAILABLE") {
+        reopenForBrowser = activeChatInstanceId;
+        browserActivationError.set(tr("The project service is unavailable."));
+      } else {
+        browserActivationError.set(reason.split("/").pop() || tr("Could not open this conversation."));
+      }
     } finally {
       if (browserActivation === pending) {
         browserActivation = undefined;
@@ -3320,55 +3342,11 @@ export function AppShell(props: AppShellProps) {
                 >
                   {tr("Find in thread")}<DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  testID="recovery.toggle"
-                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
-                  onSelect={() => showRecovery.set(!showRecovery())}
-                >
-                  {tr("Older GUI data")}</DropdownMenuItem>
               </DropdownMenu>
             </View>
           </TitleBar>
         ) : null}
         <View style={{ flex: 1, position: "relative" }}>
-        {() =>
-          !props.demo && showRecovery() ? (
-            <View
-              testID="recovery.guide"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: tokens.spacing.sm,
-                paddingLeft: tokens.spacing.lg,
-                paddingRight: tokens.spacing.md,
-                paddingTop: tokens.spacing.sm,
-                paddingBottom: tokens.spacing.sm,
-                borderBottomWidth: 1,
-                borderColor: calmNoticeColors(colorScheme()).border,
-                backgroundColor: calmNoticeColors(colorScheme()).bg,
-              }}
-            >
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: tokens.typography.meta,
-                  color: surfacePalette(colorScheme()).text,
-                }}
-              >
-                {tr("To recover older GUI data, open the Electron desktop app and review its recovery prompt if shown. A backup does not import conversations.")}</Text>
-              <Button
-                variant="ghost"
-                size="xs"
-                iconOnly
-                accessibilityLabel={tr("Dismiss recovery guide")}
-                onPress={() => showRecovery.set(false)}
-              >
-                <Icon icon={X} size={13} class={iconClassFor(colorScheme(), "muted")} />
-              </Button>
-            </View>
-          ) : null
-        }
         {() => threadVisible() && swarm.current() ? <Breadcrumb swarm={swarm} /> : null}
         {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
             配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
@@ -3552,6 +3530,7 @@ export function AppShell(props: AppShellProps) {
                   activeChatInstanceId = 0;
                   activateBrowser = undefined;
                   browserActivation = undefined;
+                  browserActivationError.set("");
                   browserConnecting.set(false);
                 }
               }}
@@ -3917,6 +3896,8 @@ export function AppShell(props: AppShellProps) {
                   return (uri) => activeComposer === owner && owner.instance === activeChatInstanceId &&
                     activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri, citation);
                 }}
+                conversationKey={active() ? keyOf(active()!) : ""}
+                activationError={browserActivationError()}
                 connecting={browserConnecting()}
                 onReconnect={() => void showBrowser()}
                 providerEffective={browserProviderEffective()}

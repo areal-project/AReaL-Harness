@@ -4,7 +4,7 @@ import type {
   LoopbackHelloResult,
 } from "../../gui/packages/client/generated/host-protocol";
 import type { connect } from "websocket";
-import { hostRpcError, preDispatchError } from "../shared/hostRpcError";
+import { hostRpcError, preDispatchError, settledReceiptError } from "../shared/hostRpcError";
 
 type Socket = Pick<Awaited<ReturnType<typeof connect>>, "write" | "read" | "close">;
 type Fields = Record<string, unknown>;
@@ -55,7 +55,8 @@ export function terminalWindow(
     const aborted = new Promise<never>((_, reject) => {
       abortExchange = () => reject(Error("Terminal disconnected"));
     });
-    const timer = setTimeout(() => abortExchange?.(), 15_000);
+    // 为 Host 的 20 秒项目启动期限留出回执传输时间。
+    const timer = setTimeout(() => abortExchange?.(), 25_000);
     try {
       await Promise.race([
         socket.write(JSON.stringify({ id, version: 1, method, params, commandId })),
@@ -168,6 +169,12 @@ export function terminalWindow(
             throw Error("Unknown terminal submission");
           return result.receipt;
         } catch (error) {
+          // 窗口通道仅凭显式 false 释放启动锁，不能把已拒绝的请求误作断线。
+          if (params.operation === "processStart" && error instanceof Error && "rpcError" in error) {
+            if ("commandId" in error && error.commandId !== undefined && error.commandId !== commandId)
+              throw Object.assign(error, { submissionUnknown: true });
+            if (settledReceiptError(error, commandId)) throw Object.assign(error, { submissionUnknown: false });
+          }
           if ((error as { rpcError?: boolean }).rpcError) throw error;
           disconnect();
           if (!closed && params.operation === "processStart") {

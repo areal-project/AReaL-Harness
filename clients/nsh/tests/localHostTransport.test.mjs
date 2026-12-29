@@ -341,7 +341,7 @@ test("Unix settings preserve request identity on definite errors and keep transp
   await assert.rejects(write(), e => e.submissionUnknown !== false);
 });
 
-function terminalFixture(stallWrite = false) {
+function terminalFixture(stallWrite = false, failure) {
   const sockets = [];
   const parent = {
     hostId: "host", generation: "gen", websocketUrl: "ws://fixture", current: () => true,
@@ -363,6 +363,7 @@ function terminalFixture(stallWrite = false) {
           started.resolve();
           return new Promise(() => {});
         }
+        if (method === "manage.command" && failure) return JSON.stringify({ id, version: 1, error: failure });
         const result = method === "hello"
           ? { ...parent, scopes: ["manage"], writeMethods: sockets.length === 1 ? [] : ["manage.command"] }
           : { commandId, admissionState: "accepted", submissionUnknown: false, receipt: { ok: true } };
@@ -374,6 +375,26 @@ function terminalFixture(stallWrite = false) {
   });
   return { terminal, sockets, started: started.promise, params: { projectId: "project", guiOwned: true, requestId: crypto.randomUUID() } };
 }
+
+test("terminal exchange gives Host more than 20 seconds to ensure the project", async t => {
+  const timer = t.mock.method(globalThis, "setTimeout");
+  const { terminal, params } = terminalFixture();
+  await assert.rejects(terminal.write(params), /denied/);
+  await terminal.write({ ...params, operation: "processStart" });
+  assert.ok(timer.mock.calls.at(-1).arguments[1] > 20_000);
+  await terminal.settle();
+});
+
+test("terminal forwards settled service rejections and preserves uncertain starts", async () => {
+  for (const failure of [{ code: "RESOURCE_UNAVAILABLE" }, { code: "COMMAND_FAILED", submissionUnknown: true },
+    { code: "COMMAND_FAILED", commandId: crypto.randomUUID(), submissionUnknown: false }]) {
+    const { terminal, params } = terminalFixture(false, failure);
+    await assert.rejects(terminal.write(params), /denied/);
+    await assert.rejects(terminal.write({ ...params, operation: "processStart" }), e =>
+      e.code === failure.code && (e.submissionUnknown === false) === (failure.code === "RESOURCE_UNAVAILABLE"));
+    await terminal.settle();
+  }
+});
 
 test("failed terminal ticket cannot leave a never-dispatched process waiting for cleanup", async () => {
   const terminal = terminalWindow("project", {

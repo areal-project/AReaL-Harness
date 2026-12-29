@@ -1,7 +1,7 @@
 import { tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
 import { Storage } from "nsh";
-import { isNotDispatchedError, preDispatchError } from "../../shared/hostRpcError";
+import { isNotDispatchedError, preDispatchError, settledReceiptError } from "../../shared/hostRpcError";
 import { resolveExecutableCreate, validateSideDesktopCommand } from "./command";
 import {
   awaitingCreation,
@@ -506,6 +506,7 @@ export type SidePaneSnapshot = {
   journalBlocked: boolean;
   recoveryPhase: SideRecoveryPhase;
   recoveryMessage: string;
+  dismissibleRequestId?: string;
   pendingEntry: SidePendingJournalEntry | null;
   pendingEntries: SidePendingJournalEntry[];
   error: string;
@@ -676,6 +677,7 @@ export class SideChatController {
     const hasActiveSide = Boolean(this.state.activeSideId);
     this.emit({
       sideExecutableV2: false,
+      dismissibleRequestId: undefined,
       ...(hasActiveSide
         ? {
             switching: true,
@@ -833,6 +835,9 @@ export class SideChatController {
     return {
       ...next,
       sending,
+      dismissibleRequestId: next.recoveryPhase === "unconfirmed" &&
+        next.dismissibleRequestId === primary?.requestId && primary?.draftTargetKey === next.activeSideId &&
+        !sending ? next.dismissibleRequestId : undefined,
       journalBlocked,
       pendingEntry: primary,
       pendingEntries: all,
@@ -1002,6 +1007,7 @@ export class SideChatController {
         this.bridge.onTransportLost("Host disconnected");
       }
       this.emit({
+        dismissibleRequestId: undefined,
         ...(this.activeCreate && this.pendingByLedger.has(SIDE_LEDGER_V2_CREATE)
           ? { recoveryPhase: "unconfirmed" as const, recoveryMessage: "Executable side-chat create unconfirmed; original requestId preserved." }
           : {}),
@@ -1527,7 +1533,7 @@ export class SideChatController {
 
     const opId = requestId;
     this.activeSendOps.set(opId, { targetKey: targetSideId });
-    this.emit({ error: "" });
+    this.emit({ error: "", recoveryPhase: "idle", recoveryMessage: "" });
 
     try {
       // 从共享持久化存储读取同一原子快照 (text, revision)，杜绝发出旧文本却绑定新版本！
@@ -1662,7 +1668,7 @@ export class SideChatController {
           await this.watchSideThreadForEpoch(result.threadId, nextEpoch);
           if (!this.disposed) await this.refreshDiscussions();
         } catch (error) {
-          if (isNotDispatchedError(error)) {
+          if (isNotDispatchedError(error) || settledReceiptError(error, requestId)) {
             await this.clearLedgerAfterSettle(ledgerKey, requestId);
             if (!this.disposed && sendEpoch === this.selectionEpoch) {
               this.emit({
@@ -1697,7 +1703,7 @@ export class SideChatController {
           });
         }
       } catch (error) {
-        if (isNotDispatchedError(error)) {
+        if (isNotDispatchedError(error) || settledReceiptError(error, requestId)) {
           await this.clearLedgerAfterSettle(ledgerKey, requestId);
           if (!this.disposed && sendEpoch === this.selectionEpoch) {
             this.emit({
@@ -1724,11 +1730,29 @@ export class SideChatController {
     }
   }
 
+  async dismissPending(requestId: string): Promise<void> {
+    const entry = this.state.pendingEntry;
+    if (this.disposed || !entry || entry.requestId !== requestId ||
+        this.state.dismissibleRequestId !== requestId) return;
+    const epoch = this.selectionEpoch;
+    this.emit({ recoveryPhase: "recovering" });
+    const cleared = await this.store.clearPendingIfMatches(
+      this.projectId, this.sourceThreadId, entry.ledgerKey, requestId,
+    ).catch(() => false);
+    if (this.disposed || this.pendingByLedger.get(entry.ledgerKey)?.requestId !== requestId) return;
+    if (!cleared) {
+      if (epoch === this.selectionEpoch) this.emit({ recoveryPhase: "failed", recoveryMessage: "STORAGE_FAILED" });
+      return;
+    }
+    this.pendingByLedger.delete(entry.ledgerKey);
+    this.emit(epoch === this.selectionEpoch ? { recoveryPhase: "idle", recoveryMessage: "", error: "" } : {});
+  }
+
   async recoverPending(targetLedgerKey?: string): Promise<void> {
     const entry = targetLedgerKey
       ? this.pendingByLedger.get(targetLedgerKey)
       : this.state.pendingEntry;
-    if (!entry || !this.host.sideCommand || this.disposed) return;
+    if (!entry || !this.host.sideCommand || this.disposed || this.activeSendOps.has(entry.requestId)) return;
     const { canSideRead } = this.getCapabilities();
     if (!canSideRead) {
       this.emit({
@@ -1770,7 +1794,7 @@ export class SideChatController {
         ),
       );
       const creating = entry.method === "areal/side/create";
-      if (creating && this.pendingByLedger.get(ledgerKey)?.requestId !== entry.requestId) return;
+      if (this.pendingByLedger.get(ledgerKey)?.requestId !== entry.requestId) return;
       const createOutcome = creating
         ? resolveExecutableCreate(this.createOwner, this.createSlot, result)
         : undefined;
@@ -1782,9 +1806,17 @@ export class SideChatController {
           });
         }
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
+          // 未查到回执不代表请求不会迟到。仅用户可放弃本次发送的跟踪，不重放或清空草稿。
+          const dismissible = result?.confirmed === false &&
+            (result.requestId === undefined || result.requestId === entry.requestId) &&
+            (entry.method === "areal/side/start" || entry.method === "areal/turn/start") &&
+            this.state.pendingEntry?.requestId === entry.requestId && entry.draftTargetKey === this.state.activeSideId;
           this.emit({
             recoveryPhase: "unconfirmed",
-            recoveryMessage: "Journal outcome still unconfirmed; will not resend.",
+            dismissibleRequestId: dismissible ? entry.requestId : undefined,
+            recoveryMessage: dismissible
+              ? "The original request may still succeed. Dismissing keeps your draft and does not resend it."
+              : "Journal outcome still unconfirmed; will not resend.",
           });
         }
         return;

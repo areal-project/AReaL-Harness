@@ -68,6 +68,8 @@ export type BrowserPaneProps = {
   browser?: Viewport;
   prepareCitation?: (browser: Viewport) => ((uri: string) => boolean) | undefined;
   connecting?: boolean;
+  conversationKey?: string;
+  activationError?: string;
   onReconnect?: () => void;
   providerEffective?: BrowserProviderEffective | null;
   onRestartHostWhenIdle?: () => void;
@@ -379,6 +381,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   const addressFocused = signal(false);
   const boxSize = signal({ width: 0, height: 0 });
   const retryOpen = signal(false);
+  const queuedAddress = signal<{ key?: string; url: string } | undefined>(undefined);
 
   let alive = true;
   let boundBrowser: Viewport | undefined;
@@ -523,7 +526,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       runtime.set(undefined);
       error.set("");
       busy.set(false);
-      address.set("");
+      address.set(queuedAddress()?.url ?? "");
       addressFocused.set(false);
       importOpen.set(false);
       archive = "";
@@ -533,7 +536,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         return;
       }
       view.set(vp.view);
-      if (vp.view.navigation?.url && vp.view.navigation.url !== "about:blank") {
+      if (!queuedAddress() && vp.view.navigation?.url && vp.view.navigation.url !== "about:blank") {
         address.set(vp.view.navigation.url);
       }
       vp.onRuntimeRefreshNeeded = () => {
@@ -554,7 +557,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           inputAdapter.reset(false);
         }
         view.set(next);
-        if (!addressFocused() && next.navigation?.url && next.navigation.url !== "about:blank") {
+        if (!queuedAddress() && !addressFocused() && next.navigation?.url && next.navigation.url !== "about:blank") {
           address.set(next.navigation.url);
         }
         // 面板已展开但此前无页面时，收到权威 Agent 建页通知后自动订阅帧流与事件。
@@ -667,6 +670,12 @@ export function BrowserPane(props: BrowserPaneProps) {
       error.set(normalized.reason);
       return;
     }
+    if (!props.browser && props.onReconnect) {
+      error.set("");
+      queuedAddress.set({ key: props.conversationKey, url: normalized.url });
+      if (!props.connecting) props.onReconnect();
+      return;
+    }
     if (mode === "open" && !canOpenPage()) {
       error.set("Host Chromium browser is not ready for this conversation");
       return;
@@ -697,6 +706,25 @@ export function BrowserPane(props: BrowserPaneProps) {
       page("navigate", { url: normalized.url });
     }
   };
+
+  // 连接后先完成运行时检查和原页面恢复。仅消费一次，仍由普通提交路径校验控制权。
+  effect(() => {
+    const queued = queuedAddress();
+    if (!queued) return;
+    if (queued.key !== props.conversationKey) {
+      queuedAddress.set(undefined);
+      address.set("");
+      return;
+    }
+    const vp = props.browser;
+    if (!vp || vp !== boundBrowser || busy() || props.connecting ||
+        (vp.runtimeAvailable && runtime()?.phase !== "ready")) return;
+    queuedAddress.set(undefined);
+    untracked(() => {
+      address.set(queued.url);
+      submitAddress();
+    });
+  });
 
   const committedUrl = () => {
     const navUrl = view().navigation?.url;
@@ -934,11 +962,13 @@ export function BrowserPane(props: BrowserPaneProps) {
             }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
+                queuedAddress.set(undefined);
                 address.set(committedUrl());
                 urlInputRef?.blur();
               }
             }}
             onChange={(event) => {
+              queuedAddress.set(undefined);
               error.set("");
               address.set(event.value);
             }}
@@ -1008,14 +1038,14 @@ export function BrowserPane(props: BrowserPaneProps) {
         <View style={{ padding: tokens.spacing.sm, alignItems: "center" }}>
           <Button testID="browser.reconnect" variant="ghost" size="sm"
             disabled={props.connecting} onPress={props.onReconnect}>
-            {props.connecting ? tr("Connecting to AReaL…") : tr("Reconnect")}
+            {props.connecting ? tr("Connecting…") : tr("Reconnect")}
           </Button>
         </View>
       ) : null}
 
       {/* 错误提示与未知回执只读对账栏（绝不重放） */}
       {() => {
-        const err = error() || view().error;
+        const err = error() || (!props.browser && props.activationError) || view().error;
         const pendingCmd = unsettledPendingCommand();
         const scheme = colorScheme();
         if (!err && !pendingCmd) return null;
