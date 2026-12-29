@@ -200,6 +200,7 @@ pub(crate) enum Backend {
     Core,
     Command(CommandTool),
     Client,
+    Swarm,
     Mcp(Box<areal_mcp::McpTool>),
     Plugin(super::plugins::PluginTool),
 }

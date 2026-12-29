@@ -322,7 +322,7 @@ impl Engine {
             return "allow";
         }
         let bindings = cell.bindings.read().await;
-        let Some(entry) = bindings.registry.get(tool).ok() else {
+        let Some(entry) = bindings.tool(tool).ok() else {
             return "ask";
         };
         match &entry.backend {
@@ -367,6 +367,7 @@ impl Engine {
             {
                 return "allow";
             }
+            tools::Backend::Swarm => return "allow",
             tools::Backend::Coordination if tool.starts_with("agent_") => return "allow",
             _ => {}
         }

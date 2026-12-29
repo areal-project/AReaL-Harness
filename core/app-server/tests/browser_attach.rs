@@ -1000,3 +1000,4 @@ async fn browser_attach_conflict_reports_typed_rejected_outcome() {
     stop.cancel();
     task.await.unwrap().unwrap();
 }
+mod swarm;

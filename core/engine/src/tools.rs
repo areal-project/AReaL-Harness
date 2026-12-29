@@ -533,9 +533,36 @@ pub(crate) struct Bindings {
     pub registry: Registry,
     pub host: Option<Arc<dyn DynamicToolHost>>,
     pub schedule_host: Option<Arc<dyn DynamicToolHost>>,
+    pub swarm_host: SwarmSlot,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SwarmSlot {
+    pub sequence: u64,
+    pub binding: Option<Arc<SwarmHost>>,
+}
+
+pub(crate) struct SwarmHost {
+    pub host: Arc<dyn DynamicToolHost>,
+    pub registry: Registry,
+    pub revoked: CancellationToken,
 }
 
 impl Bindings {
+    pub(crate) fn swarm(&self) -> Option<&Arc<SwarmHost>> {
+        self.swarm_host
+            .binding
+            .as_ref()
+            .filter(|b| !b.revoked.is_cancelled() && !b.host.is_closed())
+    }
+
+    pub(crate) fn tool(&self, name: &str) -> anyhow::Result<Arc<registry::RegisteredTool>> {
+        self.registry.get(name).or_else(|error| match self.swarm() {
+            Some(binding) => binding.registry.get(name),
+            None => Err(error),
+        })
+    }
+
     pub(crate) fn can_start_without_tool_host(&self) -> bool {
         self.schedule_host
             .as_ref()
@@ -1244,7 +1271,7 @@ impl Engine {
             self.goal_tool_guard(cell, &call.name).await?
         };
         let bindings = cell.bindings.read().await.clone();
-        let entry = bindings.registry.get(&call.name);
+        let entry = bindings.tool(&call.name);
         let skill_load = skill::is_core_skill_load(&bindings, &call.name);
         let native_metadata = entry
             .as_ref()
@@ -1287,9 +1314,12 @@ impl Engine {
         {
             anyhow::bail!("WORKSPACE_READ_UNAVAILABLE");
         }
-        let coordination = entry
-            .as_ref()
-            .is_ok_and(|e| matches!(e.backend, Backend::Coordination | Backend::Core));
+        let coordination = entry.as_ref().is_ok_and(|e| {
+            matches!(
+                e.backend,
+                Backend::Coordination | Backend::Core | Backend::Swarm
+            )
+        });
         // 协调/等待不持工作区锁；独占子作者的工具复用整个Turn的写租约。
         let exclusive = cell
             .state
@@ -1401,6 +1431,7 @@ impl Engine {
                             Backend::Core => "core",
                             Backend::Command(_) => "command",
                             Backend::Client => "client",
+                            Backend::Swarm => "swarm",
                             Backend::Mcp(_) => "mcp",
                             Backend::Plugin(_) => "plugin",
                         }
@@ -1495,6 +1526,7 @@ impl Engine {
                 item_id: &item_id,
                 thread_id: &thread_id,
                 turn_id: &turn_id,
+                swarm: bindings.swarm_host.binding,
                 host: bindings.host,
                 entry: entry.unwrap(),
                 remaining_output,

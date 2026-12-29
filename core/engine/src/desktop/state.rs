@@ -333,6 +333,7 @@ impl Engine {
                     registry: engine.registry.clone(),
                     host: None,
                     schedule_host: None,
+                    swarm_host: Default::default(),
                 },
                 None,
             );
@@ -1405,6 +1406,9 @@ impl Engine {
         let can_request =
             crate::permissions::can_request_permissions(Some(config), thread, cell.research);
         let mut definitions = bindings.registry.definitions(can_request);
+        if let Some(swarm) = bindings.swarm() {
+            definitions.extend(swarm.registry.definitions(false));
+        }
         let core_names: Vec<_> = crate::desktop::definitions()
             .into_iter()
             .map(|d| d.name)
@@ -1463,7 +1467,7 @@ impl Engine {
                     .as_ref()
                     .is_none_or(|a| a.iter().any(|n| n == name))
                 && (!config.read_only
-                    || bindings.registry.get(name).is_ok_and(|t| {
+                    || bindings.tool(name).is_ok_and(|t| {
                         crate::agents::read_only_tool(name, &t.backend)
                             || matches!(
                                 t.backend,

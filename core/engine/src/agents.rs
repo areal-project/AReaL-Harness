@@ -82,11 +82,13 @@ fn model_execution_view_inner(value: &mut Value, compact_batch: bool) {
 
 // 只读豁免绑定内置后端，关闭委派后注册的同名外部工具不能借此调用宿主。
 pub(crate) fn read_only_tool(name: &str, backend: &Backend) -> bool {
-    matches!(backend, Backend::Coordination)
-        && matches!(
-            name,
+    matches!(
+        (backend, name),
+        (
+            Backend::Coordination,
             "agent_read" | "agent_wait" | "agent_wait_any" | "agent_report" | "agent_artifact"
-        )
+        ) | (Backend::Swarm, "board_read" | "board_post" | "swarm_wait")
+    )
 }
 
 impl tools::Registry {

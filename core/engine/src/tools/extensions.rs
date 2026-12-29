@@ -15,6 +15,7 @@ pub(super) struct Invocation<'a> {
     pub thread_id: &'a str,
     pub turn_id: &'a str,
     pub host: Option<Arc<dyn DynamicToolHost>>,
+    pub swarm: Option<Arc<SwarmHost>>,
     pub entry: Arc<RegisteredTool>,
     pub remaining_output: usize,
     pub nested: bool,
@@ -185,7 +186,11 @@ impl Invocation<'_> {
                 .is_some_and(|c| c.read_only)
                 && matches!(
                     self.entry.backend,
-                    Backend::Client | Backend::Mcp(_) | Backend::Plugin(_) | Backend::Coordination
+                    Backend::Client
+                        | Backend::Mcp(_)
+                        | Backend::Plugin(_)
+                        | Backend::Coordination
+                        | Backend::Swarm
                 )
                 && !crate::agents::read_only_tool(&self.call.name, &self.entry.backend)
             {
@@ -245,7 +250,12 @@ impl Invocation<'_> {
             })
             .await?;
         }
-        if !container_hooks && matches!(self.entry.backend, Backend::Coordination | Backend::Core) {
+        if !container_hooks
+            && matches!(
+                self.entry.backend,
+                Backend::Coordination | Backend::Core | Backend::Swarm
+            )
+        {
             self.engine
                 .approval(
                     self.cell,
@@ -268,6 +278,24 @@ impl Invocation<'_> {
             // Core 编排负责收齐已准入叶子；取消不能在外层丢弃解释器与结算 future。
             let _owner = self.admit_execution(admission::Stage::Tool).await?;
             let (success, value) = self.invoke(&arguments, None, false).await?;
+            // 只认受信宿主的结构化回执，展示文本和后置 Hook 均不能伪造停泊。
+            if matches!(self.entry.backend, Backend::Swarm)
+                && self.call.name == "swarm_wait"
+                && success
+                && value["structuredContent"]["status"] == "armed"
+                && value["structuredContent"]["waitId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+            {
+                self.cell
+                    .state
+                    .lock()
+                    .await
+                    .active
+                    .as_mut()
+                    .unwrap()
+                    .swarm_wait_armed = true;
+            }
             return self
                 .codex_post(&arguments, success, value, post_hook_failure)
                 .await;
@@ -1174,6 +1202,18 @@ impl Invocation<'_> {
                 return Ok((response.success, value));
             }
             Backend::Plugin(tool) => self.plugin(tool, args).await?,
+            Backend::Swarm => {
+                let binding = self
+                    .swarm
+                    .as_ref()
+                    .ok_or_else(|| invalid("Swarm host unavailable"))?;
+                let host = &binding.host;
+                let request = json!({"threadId":self.thread_id,"turnId":self.turn_id,"itemId":self.item_id,"callId":self.call.id,"tool":self.call.name,"arguments":args,"hostGeneration":host.id()});
+                tokio::select! { biased;
+                    _ = binding.revoked.cancelled() => return Err(unknown("Swarm host revoked during dispatch")),
+                    result = host.call(request, self.cancel.clone()) => result.map_err(unknown)?,
+                }
+            }
             Backend::Client => {
                 let host = self
                     .host

@@ -313,6 +313,7 @@ struct Active {
     open_items: HashSet<String>,
     sealed: bool,
     final_answer_accepted: bool,
+    swarm_wait_armed: bool,
     // 仅供测试在真实的模型结果准入点精确交错控制请求。
     #[cfg(test)]
     model_admission_gate: Option<(
@@ -604,6 +605,7 @@ fn restore_sessions(
                 },
                 host: None,
                 schedule_host: None,
+                swarm_host: Default::default(),
             };
             let root_session = thread.parent_thread_id.is_none();
             let parent_scratch = thread

@@ -56,7 +56,7 @@ impl<'a> extensions::Invocation<'a> {
         let orchestration = stage == Stage::Tool
             && matches!(
                 self.entry.backend,
-                Backend::Core | Backend::Coordination | Backend::Agent
+                Backend::Core | Backend::Coordination | Backend::Agent | Backend::Swarm
             );
         let writable = stage == Stage::Hook
             || stage == Stage::Tool && !observation(&self.entry) && !orchestration;
@@ -152,8 +152,7 @@ impl<'a> extensions::Invocation<'a> {
         drop(state);
         let bindings = self.cell.bindings.read().await;
         if bindings
-            .registry
-            .get(&self.call.name)
+            .tool(&self.call.name)
             .ok()
             .is_none_or(|current| !Arc::ptr_eq(&self.entry, &current))
             || matches!(self.entry.backend, Backend::Client)

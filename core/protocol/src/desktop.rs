@@ -96,6 +96,8 @@ crate::method_catalog! {
     "areal/subscription/remove" => Subscription;
     "areal/thread/tools/attach" => Mutation, Thread;
     "areal/thread/tools/set" => Mutation;
+    "areal/thread/swarm/attach" => Mutation;
+    "areal/thread/swarm/detach" => Mutation;
     "areal/agent/spawn" => Mutation;
     "areal/agent/delegate" => Mutation;
     "areal/execution/list" => Read;

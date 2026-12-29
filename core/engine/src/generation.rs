@@ -1677,6 +1677,15 @@ impl Engine {
                                 response.settle(Some("completion_steered"));
                                 continue 'restart;
                             }
+                            let swarm_wait =
+                                call.name == "swarm_wait"
+                                    && cell.bindings.read().await.tool(&call.name).is_ok_and(
+                                        |tool| matches!(tool.backend, tools::Backend::Swarm),
+                                    );
+                            // 中途的等待不派发，否则同批后续操作可能在停泊之后执行。
+                            if swarm_wait && calls.peek().is_some() {
+                                continue;
+                            }
                             let mut batch = vec![call];
                             if width > 1 {
                                 let registry = cell.bindings.read().await.registry.clone();
@@ -1752,6 +1761,19 @@ impl Engine {
                                 result => result?,
                             };
                             text_output_bytes += tool.await??;
+                            if swarm_wait {
+                                // 先等工具结果持久结算，再与 stop/steer 共用准入锁封轮。
+                                let mut state = cell.state.lock().await;
+                                let active = state.active.as_mut().unwrap();
+                                if std::mem::take(&mut active.swarm_wait_armed)
+                                    && !cancel.is_cancelled()
+                                    && steer.is_empty()
+                                {
+                                    active.sealed = true;
+                                    active.final_answer_accepted = true;
+                                    return Ok(());
+                                }
+                            }
                         }
                         continue 'restart;
                     };

@@ -387,6 +387,7 @@ impl Engine {
             open_items: HashSet::new(),
             sealed: false,
             final_answer_accepted: false,
+            swarm_wait_armed: false,
             #[cfg(test)]
             model_admission_gate: None,
             scope: None,
