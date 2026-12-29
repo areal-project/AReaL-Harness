@@ -1,12 +1,15 @@
+import { creationNotice, type FirstMessagePreview } from "../../../client-ts/src/composer-session/index.ts";
+import { RichComposer, type ComposerRef } from "./RichComposer";
+import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
 import { composerSuggestions } from "./composer/suggestions";
 import { statusText, tr } from "../../shared/i18n";
 import { SessionBridge } from "areal-nsh-native";
-import { Text, View, cleanup, colorScheme, effect, signal, untracked, type InputRef, type ViewRef } from "nsh";
+import { Text, View, cleanup, colorScheme, effect, signal, untracked, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
-import { Button as BaseButton, Input } from "nsh/base";
+import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { ArrowUp, Folder, GitFork, Laptop, Settings } from "nsh-icon-lucide";
+import { ArrowUp, Folder, GitFork, Laptop } from "nsh-icon-lucide";
 import {
   Alert,
   AlertAction,
@@ -30,7 +33,6 @@ import {
   ComposerModeChips,
   ComposerModeMenuPanel,
   ComposerModeMenuTrigger,
-  composerSubmitKeys,
   ComposerModelPopoverPanel,
   ComposerModelTrigger,
   ComposerPermissionPanel,
@@ -45,7 +47,6 @@ import {
   loadCatalog,
   modelAvailable,
   modelGroups,
-  paste,
   permissionMenu,
   triggerAt,
   type Candidate,
@@ -54,17 +55,14 @@ import {
   type ModelOption,
   type Project,
 } from "./composer/catalog";
-import { enterAction, Preferences } from "./composer/controller";
+import { Preferences } from "./composer/controller";
 import { DraftComposer, type DraftHandoffPayload } from "./composer/draft";
 import {
   MAX_ATTACHMENTS,
   catalogSupportsGoals,
-  MAX_ATTACHMENT_BYTES,
-  pastedImageToUpload,
   composeFinalMessageText,
   computeModeRestrictions,
   createPastedBlockId,
-  detectMiddlePaste,
   replaceTriggerRange,
   worktreePhaseMeta,
   type PastedBlock,
@@ -102,6 +100,26 @@ export type DraftComposerViewProps = {
   initialWorktreeOpen?: boolean;
   observer?: DraftComposerObserver;
 };
+
+export function FirstMessageBubble(props: { preview: FirstMessagePreview }) {
+  return (
+    <View class="w-full gap-3 pt-5">
+      <View class="flex-row justify-end">
+        <View testID="draft.preview" style={{ maxWidth: "85%", borderRadius: tokens.radius.md,
+          backgroundColor: surfacePalette(colorScheme()).userBubble, padding: tokens.spacing.md }}>
+          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+          {props.preview.attachments.length ? (
+            <Text style={{ color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta, numberOfLines: 2 }}>{props.preview.attachments.join(" · ")}</Text>
+          ) : null}
+        </View>
+      </View>
+      <View class="flex-row items-center gap-2">
+        <Spinner size="xs" />
+        <Text class="text-xs text-muted-foreground">{tr("Starting")}</Text>
+      </View>
+    </View>
+  );
+}
 
 /**
  * 新建对话草稿页（1:1 对齐 Electron DraftComposer + WorktreeStarter）：
@@ -153,16 +171,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   const checking = signal(false);
 
   // `/` · `$` · `@` 触发与候选状态
-  const cursorPos = signal(ctrl.draft.text.length);
+  const cursorPos = signal(ctrl.editor.text.length);
   const dismissedTrigger = signal<string | null>(null);
-  const composerFocused = signal(false);
+  const fileDrop = composerFileDrop(event => void handlePickFiles(event));
   const chips = signal<SelectedReferenceChip[]>(initialChips);
-  const pastedBlocks = signal<PastedBlock[]>(ctrl.draft.pastedBlocks ?? []);
-  let inputRef: InputRef | undefined;
+  const pastedBlocks = signal<PastedBlock[]>(ctrl.editor.pastedBlocks ?? []);
+  let inputRef: ComposerRef | undefined;
   let disposed = false;
-  useLayerEntry({
+  const layer = useLayerEntry({
     kind: "popover",
-    open: () => openOverlay() !== "none" && openOverlay() !== "worktree",
+    open: () => openOverlay() !== "none",
     onDismiss: () => openOverlay.set("none"),
     restoreFocus: () => inputRef?.focus(),
   });
@@ -259,7 +277,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
 
   const unsubscribeCtrl = ctrl.subscribe(() => {
     if (disposed) return;
-    pastedBlocks.set(ctrl.draft.pastedBlocks ?? []);
+    if (ctrl.preview && ctrl.revision === ctrl.preview.draftRevision) cursorPos.set(0);
+    else if (!ctrl.preview && cursorPos() === 0 && ctrl.draft.text) cursorPos.set(ctrl.draft.text.length);
+    pastedBlocks.set(ctrl.editor.pastedBlocks ?? []);
     ensureWorktreeProgressPolling();
     bump();
     tryClaimCompletedSent();
@@ -371,6 +391,11 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
+  const toggleWorktree = () => {
+    openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
+    if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
+  };
+
   // 不重挂载输入框。未决创建结算后再次检查，以免错过锁定期间的换代。
   effect(() => {
     const generation = props.currentGeneration?.();
@@ -406,7 +431,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   const activeTrigger = () => {
     if (openOverlay() !== "none" || isComposing()) return;
     void tick();
-    const trig = triggerAt(ctrl.draft.text, cursorPos());
+    const trig = triggerAt(ctrl.editor.text, cursorPos());
     if (!trig) return undefined;
     const sig = `${trig.symbol}:${trig.start}:${trig.query}`;
     if (dismissedTrigger() === sig) return undefined;
@@ -422,7 +447,6 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     menuOpen: () => openOverlay() === "mode",
     target: () => ({ host: props.host, project: { ...props.project, serviceGeneration: props.currentGeneration?.() ?? props.project.serviceGeneration } }),
     threads: () => props.projectThreads ?? [],
-    focused: composerFocused,
     accept: item => handleSelectCandidate(item),
     dismiss: dismissSuggestions,
   });
@@ -435,32 +459,13 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
-  const updateDraftText = (next: string, nextCursor?: number) => {
-    const prev = ctrl.draft.text;
-    // 检测一次性长文本粘贴（>200 字或 >=5 行）并仅折叠粘贴段，保留前后文并同步至 ctrl.draft.pastedBlocks。
-    const detected = detectMiddlePaste(prev, next);
-    if (detected) {
-      const parsed = paste(detected.inserted);
-      if (parsed.kind === "pasted-text") {
-        const nextBlocks: PastedBlock[] = [
-          ...pastedBlocks(),
-          { kind: "pasted-text", text: parsed.text, id: createPastedBlockId() },
-        ];
-        pastedBlocks.set(nextBlocks);
-        ctrl.change({ text: detected.kept, pastedBlocks: nextBlocks });
-        cursorPos.set(detected.cursor);
-        bump();
-        return;
-      }
-    }
-    ctrl.change({ text: next });
-    const pos = nextCursor ?? next.length;
-    cursorPos.set(pos);
+  const updateDraftText = (text: string, cursor: number) => {
+    if (text === ctrl.editor.text) return;
+    ctrl.change({ text });
+    cursorPos.set(cursor);
     dismissedTrigger.set(null);
     suggestions.index.set(0);
     bump();
-
-
   };
 
   const handleSelectCandidate = (item: Candidate, insert = false) => {
@@ -508,15 +513,18 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     bump();
   };
 
-  const handlePickFiles = async () => {
-    if (picking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
+  const handlePickFiles = async (event?: ComposerFiles) => {
+    if (picking() || isComposing() || ctrl.phase === "creating" || ctrl.phase === "sending" || ctrl.phase === "unknown") return;
     picking.set(true);
     error.set("");
     try {
-      const raw = await SessionBridge.pickUploads();
-      if (!raw || disposed) return;
-      const files: Upload[] = JSON.parse(raw);
       const existingCount = (ctrl.draft.files?.length ?? 0) + (ctrl.draft.attachments?.length ?? 0);
+      const { files, warning } = event
+        ? await prepareFiles(event, existingCount)
+        : { files: JSON.parse(await SessionBridge.pickUploads() ?? "[]") as Upload[], warning: "" };
+      if (disposed) return;
+      if (warning) error.set(warning);
+      if (!files.length) return;
       if (existingCount + files.length > MAX_ATTACHMENTS) throw Error(tr("Select up to 16 files"));
       const next = [...(ctrl.draft.files ?? []), ...files];
       ctrl.change({ files: next });
@@ -528,26 +536,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
-  const handlePasteClipboardImage = async (img: File) => {
-    if (picking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
-    error.set("");
-    try {
-      const existingCount = (ctrl.draft.files?.length ?? 0) + (ctrl.draft.attachments?.length ?? 0);
-      if (existingCount >= MAX_ATTACHMENTS) {
-        error.set(tr("Select up to 16 files"));
-        return;
-      }
-      const upload = await pastedImageToUpload(img);
-      if (disposed) return;
-      ctrl.change({ files: [...(ctrl.draft.files ?? []), upload] });
-      bump();
-    } catch (e) {
-      if (!disposed) error.set(e instanceof Error ? e.message : String(e));
-    }
-  };
-
   const handleSubmit = async () => {
-    if (disposed || isComposing() || checking()) return;
+    if (disposed || picking() || isComposing() || checking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
     if (
       ctrl.phase === "unknown" ||
       ctrl.submissions.pending ||
@@ -661,19 +651,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
+  const preview = () => { tick(); return ctrl.preview; };
   const horizontalPadding = () =>
     transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
-
-  const submitKeys = composerSubmitKeys((modified) => {
-    if (suggestions.press("Enter")) return;
-    const action = enterAction(
-      { key: "Enter", metaKey: modified, isComposing: isComposing() },
-      sendShortcut(),
-    );
-    if (action === "send") {
-      void handleSubmit();
-    }
-  });
 
   return (
     <View
@@ -688,7 +668,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       <View
         style={{
           flex: 1,
-          justifyContent: "center",
+          justifyContent: preview() ? "flex-start" : "center",
           alignItems: "center",
           paddingLeft: horizontalPadding(),
           paddingRight: horizontalPadding(),
@@ -697,23 +677,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       >
         {() => {
           void tick();
-          const scheme = colorScheme();
-          const palette = surfacePalette(scheme);
+          if (ctrl.preview) return (
+            <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth }}>
+              <FirstMessageBubble preview={ctrl.preview} />
+            </View>
+          );
           return (
-            <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, gap: 6 }}>
-              <View style={{ alignItems: "center" }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text
-                    style={{
-                      fontSize: 26,
-                      fontWeight: "500",
-                      color: palette.text,
-                    }}
-                  >
-                    {tr("What should we build in {0}?", props.projectName)}
-                  </Text>
-                </View>
-              </View>
+            <View class="w-full items-center">
+              <Text class="text-[26px] font-medium text-foreground">
+                {tr("What should we build in {0}?", props.projectName)}
+              </Text>
             </View>
           );
         }}
@@ -737,18 +710,22 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           const err = error();
           const phase = ctrl.phase;
           const pending = ctrl.submissions.pending;
+          const notice = creationNotice({
+            phase, pending, hasPendingFirstSend: ctrl.hasPendingFirstSend,
+            hasPendingWorktreeCancel: ctrl.hasPendingWorktreeCancel,
+          }, err);
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
             !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
           const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
-            <View style={{ gap: tokens.spacing.xs }}>
+            <View class="gap-1">
               {blocked && !err && catalogState().kind === "error" ? (
                 <Text testID="draft.sendBlock" style={{ color: surfacePalette(scheme).muted, fontSize: tokens.typography.meta }}>
                   {blocked}
                 </Text>
               ) : null}
-              {err ? (
+              {notice === "error" ? (
                 <Alert variant="destructive" testID="draft.error">
                   <AlertTitle>{tr("Creation notice")}</AlertTitle>
                   <AlertDescription>{statusText(err)}</AlertDescription>
@@ -760,15 +737,11 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 </Alert>
               ) : null}
 
-              {phase !== "creating" &&
-              phase !== "sending" &&
-              (phase === "unknown" ||
-                Boolean(ctrl.submissions.pending && !ctrl.submissions.pending.sending) ||
-                ctrl.hasPendingFirstSend ||
-                ctrl.hasPendingWorktreeCancel) ? (
+              {notice === "unknown" ? (
                 <Alert variant="warning" testID="draft.phase.unknown">
                   <AlertTitle>{tr("Creation status unconfirmed")}</AlertTitle>
                   <AlertDescription>
+                    {err ? statusText(err) + " " : ""}
                     {dismissible ? tr("The original request may still succeed. Dismissing keeps your draft and does not resend it.") : tr("Your draft is preserved and will not be re-submitted automatically. Check the original request status first.")}
                   </AlertDescription>
                   <AlertAction>
@@ -846,7 +819,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 </Alert>
               ) : null}
 
-              {phase === "creating" || phase === "sending" ? (
+              {phase === "creating" && ctrl.tree.requestId && !ctrl.created ? (
                 <View
                   testID="draft.phase.busy"
                   style={{
@@ -864,23 +837,13 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <Spinner size="sm" />
                     <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(scheme).text }}>
-                      {phase === "creating"
-                        ? ctrl.tree.selection
-                          ? tr("Preparing worktree and creating conversation…")
-                          : tr("Creating conversation…")
-                        : tr("Uploading attachments and sending first message…")}
+                      {tr("Preparing worktree and creating conversation…")}
                     </Text>
                   </View>
-                  {ctrl.tree.requestId && !ctrl.created ? (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      testID="draft.busy.cancelWorktree"
-                      onPress={() => void handleCancelWorktree()}
-                    >
-                      {tr("Cancel")}
-                    </Button>
-                  ) : null}
+                  <Button variant="outline" size="xs" testID="draft.busy.cancelWorktree"
+                    onPress={() => void handleCancelWorktree()}>
+                    {tr("Cancel")}
+                  </Button>
                 </View>
               ) : null}
 
@@ -1046,6 +1009,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         />
 
         <WorktreeStarterPanel
+          anchor={cardAnchor}
+          onDismiss={reason => layer.dismiss(reason)}
           tree={ctrl.tree}
           tick={tick}
           state={() => {
@@ -1099,7 +1064,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             onCancelWorktree: () => void handleCancelWorktree(),
             onCheckCancel: () => void handleCheckWorktreeCancel(),
             onFallback: handleFallback,
-            onConfigureEnvironments: props.onOpenWorktreeSettings,
+            onConfigureEnvironments: props.onOpenWorktreeSettings ? () => {
+              openOverlay.set("none");
+              props.onOpenWorktreeSettings?.();
+            } : undefined,
             onClose: () => openOverlay.set("none"),
           }}
         />
@@ -1154,10 +1122,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                     size="xs"
                     testID="draft.worktreeTrigger"
                     accessibilityLabel={tr("Worktree settings · {0}", envLabel)}
-                    onPress={() => {
-                      openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
-                      if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
-                    }}
+                    onPress={toggleWorktree}
                     labelStyle={{ fontSize: tokens.typography.meta, color: sel ? palette.text : palette.muted }}
                   >
                     <Icon icon={sel ? GitFork : Laptop} size={13} class={iconClassFor(scheme, sel ? "default" : "muted")} />
@@ -1174,16 +1139,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   size="xs"
                   iconOnly
                   testID="draft.envSettings"
-                  accessibilityLabel={tr("Worktree settings")}
-                  onPress={() => {
-                    if (props.onOpenWorktreeSettings) props.onOpenWorktreeSettings();
-                    else {
-                      openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
-                      if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
-                    }
-                  }}
+                  accessibilityLabel={tr("Local Worktree")}
+                  onPress={toggleWorktree}
                 >
-                  <Icon icon={Settings} size={13} class={iconClassFor(scheme, "muted")} />
+                  <Icon icon={GitFork} size={13} class={iconClassFor(scheme, sel ? "default" : "muted")} />
                 </Button>
               </View>
             );
@@ -1192,6 +1151,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         {/* 圆角 20pt 草稿输入卡 */}
         <View
           testID="draft.composer.card"
+          onFileDragEnter={fileDrop.enter}
+          onFileDragLeave={fileDrop.leave}
+          onFileDrop={fileDrop.drop}
           ref={bindCard}
           onLayout={e => cardWidth.set(e.bounds.size.width)}
           style={{
@@ -1208,16 +1170,19 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             gap: 0,
           }}
         >
+          {() => fileDrop.highlighted() ? (
+            <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
+          ) : null}
           <ComposerChipStrip
-            chips={chips}
+            chips={() => { tick(); return ctrl.preview ? [] : chips(); }}
             pastedBlocks={pastedBlocks}
             attachments={() => {
               void tick();
-              return ctrl.draft.attachments ?? [];
+              return ctrl.editor.attachments ?? [];
             }}
             pendingUploads={() => {
               void tick();
-              return ctrl.draft.files ?? [];
+              return ctrl.editor.files ?? [];
             }}
             actions={{
               onRemoveChip: (key) => chips.set(chips().filter((c) => c.key !== key)),
@@ -1260,60 +1225,26 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             }}
           />
 
-          <Input
-            ref={(node) => {
-              inputRef = node;
-            }}
-            pasteMaxSize={MAX_ATTACHMENT_BYTES}
-              onPaste={event => {
-                if (event.tooLarge.length) error.set(tr("Clipboard image exceeds 16 MiB limit"));
-                const image = event.files.find(file => file.type.startsWith("image/"));
-                if (image) void handlePasteClipboardImage(image);
-              }}
-              testID="draft.composer.input"
-            role="textbox"
+          <RichComposer
+            ref={node => { inputRef = node; }}
+            testID="draft.composer.input"
             accessibilityLabel={tr("New conversation message")}
-            multiline
-            submitBehavior={sendShortcut() === "enter" ? "submit" : "newline"}
-            placeholder={tr("Describe the task, @ to reference files, / for commands")}
-            value={(() => {
-              void tick();
-              return ctrl.draft.text;
-            })()}
-            onSelectionChange={selectionChanged}
-            onChange={(event) => updateDraftText(event.value)}
-            onCompositionChange={(event) => isComposing.set(event.composing)}
-            onKeyDown={(event) => {
-              if (isComposing()) return;
-              if (suggestions.press(event.key)) return;
-              if (event.key === "Escape" && openOverlay() !== "none") {
-                openOverlay.set("none");
-                return;
-              }
-              const action = enterAction(
-                {
-                  key: event.key,
-                  isComposing: isComposing(),
-                  shiftKey: event.modifiers?.shift,
-                  metaKey: event.modifiers?.platform,
-                  ctrlKey: event.modifiers?.control,
-                },
-                sendShortcut(),
-              );
-              if (action === "send") {
-                void handleSubmit();
-              }
+            value={() => { tick(); return ctrl.editor.text; }}
+            change={updateDraftText}
+            composing={active => isComposing.set(active)}
+            onSelection={selectionChanged}
+            suggestions={{ open: () => Boolean(activeTrigger()), press: suggestions.press, cursor: cursorPos }}
+            onEscape={() => openOverlay.set("none")}
+            onFoldPaste={text => {
+              const next: PastedBlock[] = [...pastedBlocks(), { kind: "pasted-text", text, id: createPastedBlockId() }];
+              pastedBlocks.set(next);
+              ctrl.change({ pastedBlocks: next });
+              bump();
+              return true;
             }}
-            onFocus={() => { composerFocused.set(true); submitKeys.focus(); }}
-            onBlur={() => { composerFocused.set(false); submitKeys.blur(); }}
-            onSubmit={submitKeys.submit}
-            style={{
-              minHeight: 44,
-              paddingTop: 4,
-              paddingBottom: 4,
-              fontSize: tokens.typography.body,
-              color: surfacePalette(colorScheme()).text,
-            }}
+            onFiles={event => void handlePickFiles(event)}
+            sendShortcut={sendShortcut()}
+            submit={() => void handleSubmit()}
           />
 
           {/* 底部工具栏：左侧自适应折行控件组，右侧主发送按钮常驻右端不折行 */}

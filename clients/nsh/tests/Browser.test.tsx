@@ -1669,6 +1669,65 @@ test("Per-thread persistence store survives component unmount during delayed loa
   expect(saved.attachments.length).toBe(1);
 });
 
+test("pane recovery: browser retry reopens a conversation whose initial open failed", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", {
+    platform: "macos", width: 1120, height: 760, storage: { failOpen: "1" },
+  });
+  await app.waitFor("Could not open this conversation.");
+  await app.press("id:browser.toggle");
+  await app.waitFor("id:browser.error");
+  await app.type("id:browser.url", "google.com");
+  await app.submit("id:browser.url");
+  await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await app.waitFor("id:browser.viewport");
+});
+
+test("pane recovery: switching conversations drops the URL queued during activation", async () => {
+  const app = await open("./BrowserR1FixesProbe.tsx", {
+    platform: "macos", width: 1120, height: 760, storage: { failActivations: "0" },
+  });
+  await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+  await app.press("id:browser.toggle");
+  await app.waitFor("Connecting…");
+  await app.type("id:browser.url", "google.com");
+  await app.submit("id:browser.url");
+  await app.press("id:sidebar.thread/proj-a/thread-b");
+  await app.waitFor("id:chat.turn/turn-thread-b/item-thread-b");
+  await app.press("id:probe.activate");
+  await app.waitUntil(() => app.texts("id:probe.log").join("").includes("shellB:browser.runtime.status"));
+  expect(app.texts("id:probe.log").join("")).not.toContain("browser.session.open");
+  expect(app.value("id:browser.url")).toBe("");
+});
+
+for (const failures of [1, 2]) {
+  test("pane recovery: cold browser activation and queued URL after " + failures + " failures", async () => {
+    const app = await open("./BrowserR1FixesProbe.tsx", {
+      platform: "macos", width: 1120, height: 760, storage: { failActivations: String(failures) },
+    });
+    const log = () => app.texts("id:probe.log").join("");
+    await app.waitFor("id:chat.turn/turn-thread-a/item-thread-a");
+    await app.press("id:browser.toggle");
+    await app.waitUntil(() => log().includes("activate1"));
+    await app.waitFor("id:browser.reconnect");
+    if (failures === 2) expect(app.texts("id:browser.error").join("")).toContain("Could not start the project");
+    await app.type("id:browser.url", "google.com");
+    if (failures === 1) await app.submit("id:browser.url");
+    else {
+      await app.press("id:browser.go");
+      await app.waitUntil(() => log().includes("activate2"));
+      await app.waitFor("id:browser.error");
+      await app.press("id:browser.reconnect");
+    }
+    expect(app.count("id:browser.error")).toBe(0);
+    await app.waitFor("Connecting…");
+    expect(log()).not.toContain("shell:browser.session.open");
+    await app.press("id:probe.activate");
+    await app.waitFor("id:browser.viewport");
+    expect(log()).toContain("opened=https://google.com/");
+    expect(log().split("shell:browser.session.open").length).toBe(2);
+  });
+}
+
 test("[R6a] BrowserPane UI normalizes bare domains via Enter and Go, shows inline error on invalid URL, and has zero Native WebView or Untrusted citation", async () => {
   const app = await open("./visual/ProdChatApp.tsx", {
     platform: "macos",

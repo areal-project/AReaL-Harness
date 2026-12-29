@@ -457,3 +457,57 @@ test("transport rejection must match this method and id, requestId alone never s
   expect(c.snapshot().operations[0].state).toBe("unknown");
   c.dispose();
 });
+
+test("lost live history settles and resumes on the same seed without replaying a fork", async () => {
+  const { c, mock, calls, owner } = setup("history-flicker");
+  const transcript = { ...fixtureTranscript, turns: [], conversationKind: "fork" };
+  c.update(transcript);
+  let fail!: () => void;
+  mock.read = () => new Promise((_, reject) => { fail = () => reject(Error("lost")); });
+  const loading = c.readInherited("seed");
+  expect(c.snapshot().reads.history).toBe("loading");
+  mock.live = false;
+  fail();
+  await loading;
+  expect(c.snapshot().reads.history).toBe(undefined);
+  let retries = 0;
+  mock.read = async () => {
+    retries++;
+    return { ...owner.identity, view: "conversation", page: { snapshotId: "seed", complete: true, data: [] } };
+  };
+  mock.live = true;
+  c.update(transcript);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  c.update(transcript);
+  expect(c.snapshot().history?.snapshotId).toBe("seed");
+  expect(retries).toBe(1);
+  expect(calls.length).toBe(0);
+  c.dispose();
+});
+
+test("a late inherited page cannot replace the recovered subscription or start another page", async () => {
+  const { c, mock, owner, mount, calls } = setup("history-successor");
+  const transcript = { ...fixtureTranscript, turns: [], conversationKind: "fork" };
+  let finish!: (value: unknown) => void;
+  const old = { ...owner.identity };
+  mock.read = () => new Promise(resolve => { finish = resolve; });
+  c.update(transcript);
+  const pending = c.readInherited("seed");
+  owner.identity.subscriptionId = "successor";
+  const next = mount();
+  let reads = 0;
+  mock.read = async () => {
+    reads++;
+    return { ...owner.identity, view: "conversation", page: { snapshotId: "seed", complete: true, data: [] } };
+  };
+  next.update(transcript);
+  expect(await next.readInherited("seed")).toBe(true);
+  finish({ ...old, view: "conversation", page: { snapshotId: "seed", nextCursor: "late", complete: false, data: [] } });
+  expect(await pending).toBe(false);
+  expect(next.snapshot().history?.snapshotId).toBe("seed");
+  expect(next.snapshot().reads.history).toBe(undefined);
+  expect(reads).toBe(1);
+  expect(calls.length).toBe(0);
+  c.dispose();
+  next.dispose();
+});

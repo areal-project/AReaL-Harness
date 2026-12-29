@@ -1,4 +1,3 @@
-import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
   Button,
@@ -54,7 +53,7 @@ export function WorktreeStarter({
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ owner: string; options: Options }>();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const branchTrigger = useRef<HTMLButtonElement>(null);
@@ -67,15 +66,15 @@ export function WorktreeStarter({
     if (!open) return;
     let active = true;
     setLoading(true);
-    setError("");
+    setFailed(false);
     void request
       .current("workspace", { projectId: project.id, operation: "worktreeOptions", sourceRoot })
       .then(
         (options: Options) => {
           if (active) setResponse({ owner, options });
         },
-        (cause) => {
-          if (active) setError(currentErrorText(cause));
+        () => {
+          if (active) setFailed(true);
         },
       )
       .finally(() => {
@@ -103,15 +102,23 @@ export function WorktreeStarter({
     if (next.environmentRevision === undefined) delete next.environmentRevision;
     onChange(next);
   };
-  const busy = disabled || loading || !options || !!error;
+  const canSelect = !disabled && !!options?.worktrees.length;
+  const trigger = enabled
+    ? [t("worktree.trigger"), selected.ref].join(" · ")
+    : t("worktree.trigger");
   const allBranches = [...new Set(["HEAD", ...(options?.branches ?? [])])];
   const branches = allBranches.filter((branch) =>
     branch.toLowerCase().includes(query.toLowerCase()),
   );
   const environments = options?.environments ?? [];
   const selectedEnvironment = environments.find((item) => item.id === selected.environmentId);
-  const staleEnvironment = !!selected.environmentId && !selectedEnvironment;
-  const sourceBranch = options?.worktrees?.find(
+  const staleEnvironment = !!options && !!selected.environmentId && !selectedEnvironment;
+  const environmentLabel = !options
+    ? "—"
+    : staleEnvironment
+      ? t("worktree.selectedUnavailable")
+      : (selectedEnvironment?.name ?? t("worktree.noEnvironment"));
+  const sourceBranch = options?.worktrees.find(
     (item) => sourceRoot === item.root || sourceRoot.startsWith(item.root + "/"),
   )?.branch;
   const back = () => {
@@ -137,14 +144,18 @@ export function WorktreeStarter({
         render={
           <Button
             variant="ghost"
-            size="icon"
-            disabled={disabled || !project.state?.connected}
+            size="sm"
+            className="max-w-[45%]"
+            active={enabled}
+            aria-description={trigger}
+            disabled={disabled}
             aria-label={t("worktree.configure")}
-            title={t("worktree.configure")}
+            title={enabled ? trigger : t("worktree.configure")}
           />
         }
       >
-        <Settings className="size-4" aria-hidden="true" />
+        <GitFork className="size-3.5" aria-hidden="true" />
+        <span className="max-w-36 truncate">{trigger}</span>
       </PopoverTrigger>
       <PopoverContent
         side="top"
@@ -181,7 +192,7 @@ export function WorktreeStarter({
                       className="worktree-picker-toggle"
                       aria-label={t("worktree.workInNew")}
                       checked={enabled}
-                      disabled={busy}
+                      disabled={disabled || (!enabled && !canSelect)}
                       onCheckedChange={(checked) =>
                         change({
                           mode: checked ? "worktree" : "source",
@@ -206,7 +217,7 @@ export function WorktreeStarter({
                       </span>
                     </TitleTooltip>
                   }
-                  disabled={busy}
+                  disabled={!canSelect}
                   aria-label={`${t("worktree.startBranch")} ${t("worktree.branchLabel")} ${selected.ref === "HEAD" ? (sourceBranch ?? selected.ref) : selected.ref}`}
                   onClick={() => setPage("branch")}
                 />
@@ -214,13 +225,9 @@ export function WorktreeStarter({
                   ref={environmentTrigger}
                   icon={<Settings aria-hidden="true" />}
                   label={t("worktree.environments")}
-                  value={
-                    staleEnvironment
-                      ? t("worktree.selectedUnavailable")
-                      : (selectedEnvironment?.name ?? t("worktree.noEnvironment"))
-                  }
-                  disabled={busy || !enabled}
-                  aria-label={`${t("worktree.environment")} ${t("worktree.environments")} ${staleEnvironment ? t("worktree.selectedUnavailable") : (selectedEnvironment?.name ?? t("worktree.noEnvironment"))}`}
+                  value={environmentLabel}
+                  disabled={disabled || (!onConfigureEnvironments && (!enabled || !canSelect))}
+                  aria-label={`${t("worktree.environment")} ${t("worktree.environments")} ${environmentLabel}`}
                   onClick={() => setPage("environment")}
                 />
                 {staleEnvironment && enabled && (
@@ -254,7 +261,7 @@ export function WorktreeStarter({
                       <p className="worktree-picker-note">{t("worktree.commitOnly")}</p>
                       <WorktreePicker.Options
                         label={t("worktree.startBranch")}
-                        disabled={busy}
+                        disabled={!canSelect}
                         heading={t("worktree.branches")}
                         empty={t("worktree.noBranches")}
                         items={branches.map((branch) => ({
@@ -268,35 +275,37 @@ export function WorktreeStarter({
                           selected: selected.ref === branch,
                         }))}
                         onSelect={(ref) => {
-                          change({ ref });
+                          change({ ref, mode: "worktree" });
                           back();
                         }}
                       />
                     </>
                   ) : (
                     <>
-                      <WorktreePicker.Options
-                        label={t("worktree.environment")}
-                        disabled={busy}
-                        items={[
-                          { id: "none", name: t("worktree.noEnvironment") },
-                          ...environments,
-                        ].map((item) => ({
-                          id: item.id,
-                          label: item.name,
-                          icon: <Settings aria-hidden="true" />,
-                          selected: item.id === (selected.environmentId ?? "none"),
-                        }))}
-                        onSelect={(id) => {
-                          change({
-                            environmentId: id === "none" ? undefined : id,
-                            environmentRevision:
-                              id === "none" ? undefined : options?.environmentRevision,
-                          });
-                          back();
-                        }}
-                      />
-                      {!environments.length && (
+                      {options && enabled && (
+                        <WorktreePicker.Options
+                          label={t("worktree.environment")}
+                          disabled={!canSelect}
+                          items={[
+                            { id: "none", name: t("worktree.noEnvironment") },
+                            ...environments,
+                          ].map((item) => ({
+                            id: item.id,
+                            label: item.name,
+                            icon: <Settings aria-hidden="true" />,
+                            selected: item.id === (selected.environmentId ?? "none"),
+                          }))}
+                          onSelect={(id) => {
+                            change({
+                              environmentId: id === "none" ? undefined : id,
+                              environmentRevision:
+                                id === "none" ? undefined : options.environmentRevision,
+                            });
+                            back();
+                          }}
+                        />
+                      )}
+                      {options && enabled && !environments.length && (
                         <p className="worktree-picker-note">{t("worktree.noEnvironment")}</p>
                       )}
                       {onConfigureEnvironments && (
@@ -304,6 +313,7 @@ export function WorktreeStarter({
                           variant="ghost"
                           align="start"
                           className="mt-(--spacing-inline) w-full gap-(--spacing-inline)"
+                          disabled={disabled}
                           onClick={() => {
                             setOpen(false);
                             setPage("main");
@@ -324,9 +334,12 @@ export function WorktreeStarter({
                 {t("worktree.loading")}
               </p>
             </DelayedVisible>
-            {error && (
+            {options?.worktrees.length === 0 && (
+              <p className="worktree-picker-feedback">{t("worktree.noProjects")}</p>
+            )}
+            {failed && (
               <div className="worktree-picker-feedback">
-                <p role="alert">{error}</p>
+                <p role="alert">{t("worktree.optionsFailed")}</p>
                 <Button variant="ghost" size="sm" onClick={() => setRetry((value) => value + 1)}>
                   {t("worktree.retryOptions")}
                 </Button>

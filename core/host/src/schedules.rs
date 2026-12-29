@@ -357,9 +357,6 @@ impl Schedules {
 }
 async fn activate(host: &Host, id: &str) -> Result<()> {
     host.admission()?;
-    if super::schedule_connection::activation_pending(host, id).await? {
-        return Ok(());
-    }
     if host.registry.unpublished_reserved(id)? {
         return Err(error("migrationBlocked", "unpublished schedule owner"));
     }

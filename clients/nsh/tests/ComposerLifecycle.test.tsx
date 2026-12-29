@@ -39,6 +39,26 @@ test("new model revision supersedes an outstanding context read and closes lost 
   expect(app.texts()).toContain("reads:3");
 });
 
+test("a Fast usage refresh between pointer down and up preserves the context press", async () => {
+  const app = await probe();
+  await app.waitFor("id:composer.effortMenu");
+  await app.press("id:hold");
+  await app.press("id:composer.effortMenu");
+  await app.press("id:composer.fastSwitch");
+  await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
+  expect(app.texts()).toContain("reads:2");
+  expect(app.accessibility(meter)?.name).toContain("…");
+  // 用键盘放行回执，避免第二次指针操作干扰正在按下的用量按钮。
+  await app.dragAndHold(meter, { x: 0, y: 0 });
+  await app.keyboard.press("mod+3");
+  await app.waitUntil(() => app.accessibility(meter)?.name.includes("42%") === true);
+  await app.drop();
+  await app.waitFor(panel);
+  expect(app.count("id:composer.effortPopover")).toBe(0);
+  expect(app.texts()).toContain("reads:3");
+  await app.waitFor("id:composer.context.ready");
+});
+
 test("sequence gap rebinds owner, closes menus and ignores previous subscription usage", async () => {
   const app = await probe();
   await app.waitFor("id:composer.effortMenu");

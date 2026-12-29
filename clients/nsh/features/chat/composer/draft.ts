@@ -1,4 +1,5 @@
-import { isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
+import { rememberImage } from "./thumbnails";
+import { firstMessagePreview, previewEditor, selectWorktree, nonGitFolder, type FirstMessagePreview, isConfirmedDefiniteRejection } from "../../../../client-ts/src/composer-session/index.ts";
 import { finishUpload } from "../drafts";
 import type {
   RemoteCommandResult,
@@ -60,6 +61,7 @@ export class WorktreeStarter {
     if (!Array.isArray(result.branches) || !result.settings)
       throw Error("Invalid worktree options");
     this.options = result;
+    if (nonGitFolder(result) && !this.requestId) this.selection = undefined;
     return result;
   }
   branches(query: string) {
@@ -68,26 +70,9 @@ export class WorktreeStarter {
     );
   }
   choose(ref = "HEAD", environmentId?: string, branch = "") {
-    const options = this.options;
-    if (
-      this.requestId ||
-      this.cancelCommandId ||
-      !options ||
-      (ref !== "HEAD" && !options.branches?.includes(ref)) ||
-      (environmentId &&
-        (!options.environments?.some((e) => e.id === environmentId) ||
-          !Number.isSafeInteger(options.environmentRevision)))
-    )
-      throw Error("Selection unavailable");
-    this.selection = {
-      mode: "worktree",
-      sourceRoot: this.sourceRoot,
-      ref,
-      branch,
-      branchPrefix: options.settings.branchPrefix,
-      worktreeRoot: options.settings.worktreeRoot,
-      ...(environmentId && { environmentId, environmentRevision: options.environmentRevision }),
-    };
+    const selection = this.options && selectWorktree(this.options, this.sourceRoot, ref, environmentId, branch);
+    if (this.requestId || this.cancelCommandId || !selection) throw Error("Selection unavailable");
+    this.selection = selection;
   }
   fallback() {
     if (
@@ -298,6 +283,7 @@ type SharedDraftSession = {
   draft: Draft;
   revision: number;
   phase: DraftPhase;
+  preview?: FirstMessagePreview;
   created?: { projectId: string; threadId: string };
   first?: Composer;
   submitting: boolean;
@@ -311,6 +297,16 @@ type SharedDraftSession = {
 
 // 进程会话级按主体+项目保留新会话创建、首发未决与草稿修订直至移交完成，防重挂载重建第二线程。
 const draftSessions = new Map<string, SharedDraftSession>();
+// 工作台切换到目标线程可能晚于草稿卸载，按同一授权主体和目标保留首发预览。
+const sentPreviews = new Map<string, FirstMessagePreview>();
+export function sentPreview(host: ShellHostAdapter, projectId: string, threadId: string) {
+  const key = scopeKey(host, { projectId }, threadId);
+  const preview = sentPreviews.get(key);
+  if (!preview) return;
+  return { preview, clear() {
+    if (sentPreviews.get(key) === preview) sentPreviews.delete(key);
+  } };
+}
 const draftListeners = new Map<string, Set<() => void>>();
 
 function notifyDraftKey(key: string) {
@@ -323,6 +319,7 @@ function notifyDraftKey(key: string) {
 
 export function clearSharedDraftSessions() {
   draftSessions.clear();
+  sentPreviews.clear();
   draftListeners.clear();
 }
 
@@ -367,6 +364,12 @@ export class DraftComposer {
     }
   }
 
+  get preview() {
+    return this.shared.preview;
+  }
+  get editor() {
+    return previewEditor(this.shared.draft, this.revision, this.preview);
+  }
   get draft(): Draft {
     return this.shared.draft;
   }
@@ -502,7 +505,8 @@ export class DraftComposer {
   }
 
   change(next: Partial<Draft>) {
-    this.shared.draft = { ...this.shared.draft, ...next };
+    const contentChanged = "text" in next || "pastedBlocks" in next || "files" in next || "attachments" in next;
+    this.shared.draft = { ...(contentChanged ? this.editor : this.draft), ...next };
     this.shared.revision++;
     if (draftSessions.get(this.stateKey) === this.shared) {
       this.persistShared();
@@ -518,13 +522,17 @@ export class DraftComposer {
       threadId: result.threadId,
       projectId: receipt?.executionProjectId || this.project.projectId,
     };
-    this.shared.phase = "created";
+    if (!this.shared.submitting) this.shared.phase = "created";
     this.persistShared();
     return this.shared.created;
   }
 
   // 订阅者可同步认领并释放共享态，故仅修改数据，由调用方在解锁后一次性发布。
   private settleFirstSend(revision?: number) {
+    const { preview, created } = this.shared;
+    if (preview && created && preview.draftRevision === revision && !this.shared.draft.goal) {
+      sentPreviews.set(scopeKey(this.host, created, created.threadId), preview);
+    }
     if (this.shared.revision !== revision) {
       this.shared.phase = "created";
       return;
@@ -684,11 +692,12 @@ export class DraftComposer {
       const result = await this.submissions.dispatch(
         { method: "session.create", draftRevision: revision, worktree: !!params.worktree },
         (commandId) => {
+          this.shared.preview = firstMessagePreview(commandId, revision, submitText, draft);
           if (params.worktree) {
             trackedWorktreeId = commandId;
             this.tree.track(commandId);
-            this.persistShared();
           }
+          this.persistShared();
           return this.host.command!<RemoteCommandResult>("session.create", {
             projectId: this.project.projectId,
             serviceGeneration: this.project.serviceGeneration,
@@ -718,6 +727,7 @@ export class DraftComposer {
       for (const file of draft.files ?? []) {
         if (this.disposed || this.shared.stopped || this.shared.revision !== revision) return;
         const uploaded = await this.host.actions!(identity).upload(file);
+        rememberImage(file, uploaded);
         this.shared.draft = finishUpload(this.shared.draft, file, uploaded);
         this.persistShared();
       }
@@ -757,6 +767,10 @@ export class DraftComposer {
       this.persistShared();
       throw error;
     } finally {
+      if (this.phase !== "sent") {
+        this.shared.preview = undefined;
+        if (this.shared.created && this.phase === "creating") this.shared.phase = "created";
+      }
       this.shared.submitting = false;
       this.persistShared();
     }

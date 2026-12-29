@@ -1014,6 +1014,62 @@ test("(e) SideChatController persists requestId before start, never resends on l
 // (b) & (d) Full AppShell + ChatFeature + SidePane UI coexistence, Find focus & sideExecutableV2 gating
 // =============================================================================
 
+async function sendInSidePane(storage: Record<string, string>) {
+  const app = await open("./SideChatProbe.tsx", { platform: "macos", width: 1180, height: 760, storage });
+  await app.waitFor("Main baseline loaded");
+  await app.press("id:side.toggle");
+  await app.waitFor("id:side.composer.input");
+  await app.type("id:side.composer.input", "Question");
+  await app.press("id:side.composer.send");
+  return app;
+}
+
+test("pane recovery: in-flight start only shows sending", async () => {
+  const app = await sendInSidePane({ startFailure: "hold" });
+  await app.waitFor("start pending");
+  expect(app.texts()).toContain("Sending…");
+  expect(app.count("id:side.recovery.banner")).toBe(0);
+});
+
+for (const startFailure of ["RESOURCE_UNAVAILABLE", "COMMAND_FAILED"]) {
+  test("pane recovery: editable draft after " + startFailure, async () => {
+    const app = await sendInSidePane({ startFailure, rejectFollowUp: "yes" });
+    await app.waitFor("id:side.error");
+    expect(app.count("id:side.recovery.banner")).toBe(0);
+    expect(app.count("id:side.retry")).toBe(0);
+    expect(app.texts()).toContain(startFailure === "RESOURCE_UNAVAILABLE"
+      ? "The requested resource is unavailable." : "Command failed on Host.");
+    expect(app.value("id:side.composer.input")).toBe("Question");
+    await app.type("id:side.composer.input", " revised");
+    await app.press("id:side.composer.send");
+    await app.waitFor("Side answer baseline");
+    await app.type("id:side.composer.input", "Follow-up");
+    await app.press("id:side.composer.send");
+    await app.waitFor("Command failed on Host.");
+    expect(app.count("id:side.recovery.banner")).toBe(0);
+    expect(app.value("id:side.composer.input")).toBe("Follow-up");
+    await app.press("id:side.composer.send");
+    await app.waitUntil(() => app.value("id:side.composer.input") === "");
+  });
+}
+
+test("pane recovery: dismiss only after a negative lookup and keep the edited draft without resending", async () => {
+  const app = await sendInSidePane({ startFailure: "lost" });
+  await app.waitFor("id:side.recovery.check");
+  expect(app.count("id:side.recovery.dismiss")).toBe(0);
+  await app.press("id:side.recovery.check");
+  await app.waitFor("The original request may still succeed. Dismissing keeps your draft and does not resend it.");
+  expect(app.count("id:side.recovery.dismiss")).toBe(1);
+  await app.type("id:side.composer.input", " revised");
+  await app.press("id:side.recovery.dismiss");
+  await app.waitUntil(() => !app.count("id:side.recovery.banner"));
+  expect(app.value("id:side.composer.input")).toBe("Question revised");
+  await app.press("id:probe.report.counts");
+  expect(app.texts("id:probe.status").join("")).toContain("start=1 recover=1");
+  await app.press("id:side.composer.send");
+  await app.waitFor("Side answer baseline");
+});
+
 test("(b)(d) AppShell SidePane preserves main streaming/draft/Find focus, enforces read-only label when sideExecutableV2=false, and recovers journal in UI", async () => {
   const app = await open("./SideChatProbe.tsx", {
     platform: "macos",

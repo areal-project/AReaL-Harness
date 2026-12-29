@@ -869,6 +869,67 @@ await new Promise((resolve) => setTimeout(resolve, (index % 4) * 5));
   assert.deepEqual(await readdir(dirname(reportPath)), ["report.json"]);
 });
 
+test("production build and packaging entrypoints have registered closure checks", async () => {
+  const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
+  const { readTestManifest } = await import("./test-manifest.mjs");
+  const { scripts } = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  const registered = new Set((await readTestManifest()).map(({ script }) => script));
+  const cold = {
+    build: "build-suite",
+    "build:desktop": "desktop-build",
+    "design:build": "design-build",
+  };
+  const desktop = [
+    "scripts/package.mjs",
+    "packaging-dependencies.test.cjs",
+    "relay-package.test.cjs",
+  ];
+  const packaging = {
+    package: desktop,
+    dist: desktop,
+    "dist:local": desktop,
+    "dist:browser-runtime": ["scripts/browser-runtime.mts", "browser-runtime.test.mjs"],
+    "sign:mac": ["scripts/notarize-macos.mjs", "macos-signing-paths.test.mjs"],
+  };
+  const entries = Object.keys(scripts).filter(
+    (name) => !name.startsWith("test:") && /(^|:)(build|dist|package|sign)(:|$)/.test(name),
+  );
+  assert.deepEqual(
+    entries.sort(),
+    Object.keys({ ...cold, ...packaging }).sort(),
+    "Unclassified production entrypoint",
+  );
+
+  // 从实际入口遍历，防止独立构建任务只在暖工作树中碰巧有产物。
+  const reached = new Set();
+  function visit(name) {
+    assert.ok(buildTasks[name], "Missing build task: " + name);
+    if (reached.has(name)) return;
+    reached.add(name);
+    for (const dep of buildTasks[name].dependsOn ?? []) visit(dep);
+  }
+  for (const [name, task] of Object.entries(cold)) {
+    assert.equal(scripts[name], "vp run " + task, name);
+    visit(task);
+  }
+  for (const id of Object.keys(buildTasks).filter((id) => id.endsWith("-build")))
+    assert.ok(reached.has(id), "Unrouted build task: " + id);
+  checkBuildGraph();
+
+  for (const [name, [entry, ...checks]] of Object.entries(packaging)) {
+    assert.deepEqual(scripts[name].split(/\s+/).slice(0, 2), ["node", entry], name);
+    assert.ok(existsSync(new URL("../" + entry, import.meta.url)), entry);
+    for (const file of checks) {
+      assert.ok(
+        [...registered].some((key) => scripts[key].split(/\s+/).includes("scripts/" + file)),
+        name + " needs registered validator " + file,
+      );
+    }
+  }
+});
+
 test("cold snapshot builds require workbench in their own dependency closure", async () => {
   const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
   checkBuildGraph();

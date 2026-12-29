@@ -20,6 +20,7 @@ import {useAppearance,setApplicationPreferences} from '/src/settings/application
 import {WorktreeStarter} from '/src/WorktreeStarter.tsx';
 import {WorktreeStatus,WorktreeActions} from '/src/WorktreeStatus.tsx';
 import {Messages} from '/src/Messages.tsx';
+import {attachmentDrafts} from '/src/Composer.tsx';
 import {DraftComposer} from '/src/DraftComposer.tsx';
 import {MemoTaskItem} from '/src/TaskListItem.tsx';
 import {WorktreesSettings} from '/src/settings/WorktreesSettings.tsx';
@@ -27,7 +28,7 @@ import {SettingsPage} from '/src/settings/SettingsWorkspace.tsx';
 import {UnsavedChangesProvider} from '/src/settings/UnsavedChanges.tsx';
 import '/src/styles.css';
 const params=new URLSearchParams(location.search);
-const project={id:'logical',name:'AReaL Harness long project title with production components',root:'/fixture/source',models:[],profiles:[],pending:[],outcomes:{},state:{connected:true},mcpServers:[]};
+const project={id:'logical',name:'AReaL Harness long project title with production components',root:'/fixture/source',models:[],profiles:[],pending:[],outcomes:{},state:{connected:!params.has('cold')},mcpServers:[],core:{features:{permissionPresets:true,ordinaryTurnSubmit:true}}};
 const scripts={default:'echo default setup',macos:'echo mac setup',linux:'echo linux setup'};
 const actions=['Build','Test','Preview'].map((name,index)=>({id:'action-'+index,name,script:{default:'echo '+name,linux:'echo linux '+name}}));
 const environments=[{id:'dev',name:'Development',setup:scripts,cleanup:{default:'echo cleanup'},actions:[]},{id:'quality',name:'Quality',setup:scripts,cleanup:{default:'echo cleanup'},actions}];
@@ -36,6 +37,8 @@ if(params.get('actions')==='full')listing.worktrees[0].environment=environments[
 window.fixtureCalls=[];
 window.fixtureRecovery=params.has('recovery');
 if(params.has('unrelated-pending')){
+ // 附件让草稿走分步创建和发送，保留两条独立调用的断言。
+ attachmentDrafts.set('fixture-draft',[{kind:'pasted-text',text:'clip'}]);
  project.models=[{providerId:'fixture',modelId:'fixture-model',name:'Fixture model',available:true,isDefault:true,parameters:{}}];
  project.pending=[{method:params.get('unrelated-pending')==='side'?'areal/side/create':'areal/thread/start',params:{requestId:params.get('unrelated-pending')==='invalid'?'invalid-request':'00000000-0000-4000-a000-000000000111',...(params.get('unrelated-pending')==='side'?{sourceThreadId:'existing-source'}:{})},awaitingResponse:false}];
  window.fixturePending=project.pending;
@@ -54,6 +57,7 @@ const action=async(name,params={})=>{
  if(window.fixtureRecovery)throw Object.assign(new Error('Original request still uncertain'),{submissionUnknown:true,requestId:params.requestId});
  if(window.fixtureFail)throw new Error('Fixture directory unavailable');
  if(params.operation==='worktreeOptions'&&window.fixtureHoldOptions)await new Promise(resolve=>{window.fixtureResolveOptions=resolve;});
+ if(params.operation==='worktreeOptions'&&window.fixtureFailOptions)throw new Error('fixture git failure');
  if(params.operation==='worktreeOptions')return {worktrees:[{root:'/fixture/source',branch:'main',head:'a'.repeat(40),dirty:true},{root:'/fixture/existing',branch:'feature/source',head:'b'.repeat(40)}],branches:['main','release','feature/a-very-long-branch-name-that-must-remain-readable-when-focused',...Array.from({length:30},(_,index)=>'feature/local-'+index),'origin/main','origin/release'],settings:listing.settings,environments,environmentRevision:1};
  if(params.operation==='worktreeList')return structuredClone(listing);
  if(params.operation==='worktreeDelete')return {deleted:false,deletion:{blockers:['Fixture blocker: uncommitted changes remain in this directory']}};
@@ -206,7 +210,9 @@ try {
     "true",
     "unrelated project submission must not lock a restored draft",
   );
-  await page.getByTestId("chat-input").press("End");
+  await page
+    .getByTestId("chat-input")
+    .press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
   await page.keyboard.type(" 编辑草稿");
   assert.match(await page.getByTestId("chat-input").textContent(), /编辑草稿$/);
   assert.deepEqual(
@@ -284,6 +290,101 @@ try {
     assert.deepEqual(errors, []);
     passed = true;
   } else {
+    for (const [size, width] of [
+      [12, 640],
+      [14, 640],
+      [11, 640],
+      [18, 240],
+    ]) {
+      await page.setViewportSize({ width, height: 640 });
+      await page.goto(base);
+      await trigger().waitFor();
+      await page.evaluate((size) => {
+        const style = document.documentElement.style;
+        style.setProperty("--ui-font-size", size + "px");
+        style.fontSize = "calc(var(--ui-font-size) + 2px)";
+      }, size);
+      await trigger().click();
+      await branch().click();
+      await page.getByRole("option", { name: /^feature\/a-very-long/ }).click();
+      await branch().waitFor();
+      await capture("picker-" + size + "-" + width);
+      const geometry = await page.getByRole("dialog").evaluate((dialog) => {
+        const bounds = dialog.getBoundingClientRect();
+        const rows = Array.from(dialog.querySelectorAll(".worktree-picker-row"));
+        const controls = Array.from(
+          dialog.querySelectorAll('[role="switch"], .lucide-chevron-right'),
+          (el) => el.getBoundingClientRect(),
+        );
+        const value = dialog.querySelector(".worktree-picker-value");
+        return {
+          rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+          overflow: Math.max(
+            ...[dialog, dialog.firstElementChild, ...rows].map(
+              (node) => node.scrollWidth - node.clientWidth,
+            ),
+          ),
+          inside:
+            controls.length === 3 &&
+            controls.every(
+              (rect) => rect.width > 0 && rect.left > bounds.left && rect.right < bounds.right,
+            ),
+          ellipsis:
+            value.scrollWidth > value.clientWidth &&
+            getComputedStyle(value).textOverflow === "ellipsis",
+        };
+      });
+      assert.deepEqual(geometry, { rem: size + 2, overflow: 0, inside: true, ellipsis: true });
+      assert.equal(await page.evaluate(() => window.fixtureSelection.mode), "worktree");
+      assert.match(await trigger().innerText(), /^工作树 · feature\//);
+      assert.equal(await trigger().locator("svg.lucide-git-fork").count(), 1);
+      assert.equal(await trigger().getAttribute("data-active"), "true");
+    }
+    checks.push(
+      "branch selection enables the GitFork chip, long refs truncate and all three controls fit at 11–18px and narrow widths",
+    );
+    await page.setViewportSize({ width: 1100, height: 850 });
+    await page.goto(base + "?cold");
+    await trigger().waitFor();
+    assert.equal(await trigger().isEnabled(), true);
+    await page.evaluate(() => {
+      window.fixtureFailOptions = true;
+    });
+    await trigger().click();
+    await page.getByRole("alert").waitFor();
+    await environment().click();
+    await page.getByRole("button", { name: "配置环境", exact: true }).click();
+    assert.ok(
+      await page.evaluate(() =>
+        window.fixtureCalls.some((call) => call.name === "configureEnvironments"),
+      ),
+    );
+    await trigger().click();
+    await page.getByRole("alert").waitFor();
+    await page.evaluate(() => {
+      window.fixtureFailOptions = false;
+    });
+    await page.getByRole("button", { name: "重新读取" }).click();
+    await page.getByRole("switch").click();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      window.fixtureHoldOptions = true;
+    });
+    await trigger().click();
+    await page.waitForFunction(() => !!window.fixtureResolveOptions);
+    await page.getByRole("switch").click();
+    assert.equal(await page.evaluate(() => window.fixtureSelection.mode), "source");
+    await environment().click();
+    await page.getByRole("button", { name: "配置环境", exact: true }).click();
+    assert.equal(
+      await page.evaluate(
+        () => window.fixtureCalls.filter((call) => call.name === "configureEnvironments").length,
+      ),
+      2,
+    );
+    checks.push(
+      "cold project can configure environments, retry a failure and turn off during refresh",
+    );
     await page.goto(base);
     await trigger().waitFor();
     await capture("picker-closed");
@@ -293,7 +394,7 @@ try {
       });
       await trigger().click();
       await page.getByRole("status").filter({ hasText: "正在读取工作树与分支…" }).waitFor();
-      assert.equal(await branch().isDisabled(), true);
+      assert.equal(await branch().isDisabled(), phase === "initial");
       await capture("picker-loading-" + phase);
       const loadingBox = await page.getByRole("dialog").boundingBox();
       await page.evaluate(() => {
@@ -312,15 +413,15 @@ try {
       await page.keyboard.press("Escape");
     }
     checks.push(
-      "initial and refreshed worktree options preserve popup geometry while loading and keep controls disabled until ready",
+      "initial and refreshed worktree options preserve popup geometry while loading and keep previous branches interactive during refresh",
     );
     await trigger().click();
     await branch().waitFor();
     await environment().waitFor();
     assert.equal(
       await environment().isDisabled(),
-      true,
-      "environment is disabled while worktree is off",
+      false,
+      "environment configuration stays reachable while worktree is off",
     );
     await capture("picker-off");
     await page.getByRole("switch", { name: "在新工作树中工作", exact: true }).click();
@@ -369,7 +470,7 @@ try {
     assert.equal(
       await trigger().evaluate((element) => element === document.activeElement),
       true,
-      "closing returns focus to gear",
+      "closing returns focus to Worktree",
     );
     const selection = await page.evaluate(() => window.fixtureSelection);
     assert.equal(selection.ref, "release");
@@ -469,7 +570,14 @@ try {
       window.fixtureFail = true;
     });
     await trigger().click();
-    await page.getByRole("alert").getByText("Fixture directory unavailable").waitFor();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: "工作树选项读取失败，已保留当前选择。请重试。" })
+      .waitFor();
+    assert.equal(await branch().isEnabled(), true);
+    assert.match(await environment().innerText(), /Development/);
+    await page.getByRole("switch").click();
+    assert.equal(await page.evaluate(() => window.fixtureSelection.mode), "source");
     await capture("picker-read-failed");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -484,7 +592,7 @@ try {
     await badge.waitFor();
     assert.match(
       await badge.getAttribute("aria-label"),
-      /Worktree.*areal\/a-very-long-branch-name/,
+      /工作树分支 areal\/a-very-long-branch-name/,
     );
     assert.equal(
       (await badge.innerText()).trim(),
@@ -512,7 +620,7 @@ try {
     page.once("dialog", (dialog) => dialog.accept());
     await deleteButton.click();
     await settings
-      .getByText("Fixture blocker: uncommitted changes remain in this directory", { exact: true })
+      .getByText("工作树未删除，请检查占用状态和未提交改动。", { exact: true })
       .waitFor();
     await deleteButton.waitFor();
     await capture("settings-delete-blocked");
@@ -735,7 +843,7 @@ try {
       if (result !== "succeeded") {
         await page
           .getByText(
-            result === "unknown" ? "Fixture action result needs checking" : "Fixture action failed",
+            result === "unknown" ? "工作树创建结果待确认，请勿重复创建" : "Fixture action failed",
             { exact: true },
           )
           .waitFor();

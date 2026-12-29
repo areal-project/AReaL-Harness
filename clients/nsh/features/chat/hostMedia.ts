@@ -9,11 +9,13 @@ export type HostMediaRequest = {
   threadId?: string;
   path: string;
   operation: HostMediaOperation;
+  signal?: AbortSignal;
 };
 
 export type HostMediaTicket = {
   origin: string;
   ticket: string;
+  nativeParent?: string;
 };
 
 const NSH_MEDIA_ORIGIN = "areal-nsh://app";
@@ -42,23 +44,31 @@ export async function fetchHostWorkspaceMedia(
   deps?: {
     issueTicket?: () => Promise<HostMediaTicket>;
     fetchImpl?: typeof fetch;
+    bridge?: Pick<typeof SessionBridge, "connectHost" | "releaseNativeParent">;
   },
 ): Promise<Preview> {
-  const issueTicket =
-    deps?.issueTicket ??
-    (async () => {
-      const raw = process.env.AREAL_NSH_TICKET_FILE
-        ? new SessionBridge().readLocalHostTicket()
-        : await SessionBridge.connectHost();
-      const parsed = JSON.parse(raw) as { origin?: string; ticket?: string };
-      if (!parsed.origin || !parsed.ticket) {
-        throw Error("HOST_MEDIA_TICKET_UNAVAILABLE");
-      }
-      return { origin: parsed.origin, ticket: parsed.ticket };
-    });
-  const fetchImpl = deps?.fetchImpl ?? fetch;
+  const bridge = deps?.bridge ?? SessionBridge;
+  let ownedParent: string | undefined;
+  try {
+    let issued: HostMediaTicket;
+    if (deps?.issueTicket) {
+      issued = await deps.issueTicket();
+    } else if (!deps?.bridge && process.env.AREAL_NSH_TICKET_FILE) {
+      issued = JSON.parse(new SessionBridge().readLocalHostTicket());
+    } else {
+      issued = JSON.parse(await bridge.connectHost());
+      ownedParent = issued.nativeParent;
+    }
+    if (!issued.origin || !issued.ticket) throw Error("HOST_MEDIA_TICKET_UNAVAILABLE");
+    if (request.signal?.aborted) throw Error("Aborted");
+    return await readMedia(request, issued, deps?.fetchImpl ?? fetch);
+  } finally {
+    // 仅 connectHost 新建的父连接属于本次读取，外部票据可能与主会话共享。
+    if (ownedParent) bridge.releaseNativeParent(ownedParent);
+  }
+}
 
-  const { origin, ticket } = await issueTicket();
+async function readMedia(request: HostMediaRequest, { origin, ticket }: HostMediaTicket, fetchImpl: typeof fetch) {
   const payload: Record<string, string> = {
     projectId: request.projectId,
     operation: request.operation,
@@ -68,6 +78,7 @@ export async function fetchHostWorkspaceMedia(
 
   const res = await fetchImpl(`${origin}/host/media`, {
     method: "POST",
+    signal: request.signal,
     headers: {
       origin: NSH_MEDIA_ORIGIN,
       authorization: `Bearer ${ticket}`,
@@ -86,6 +97,8 @@ export async function fetchHostWorkspaceMedia(
     res.headers.get("content-type")?.split(";")[0]?.trim() ||
     (request.operation === "readPdf" ? "application/pdf" : "image/png");
   const bytes = new Uint8Array(await res.arrayBuffer());
+  if (request.signal?.aborted) throw Error("Aborted");
+  if (bytes.length > 20 * 1024 * 1024) throw Error("MEDIA_TOO_LARGE");
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
     chunks.push(encodeBytesToBase64(bytes.subarray(offset, offset + CHUNK_SIZE)));

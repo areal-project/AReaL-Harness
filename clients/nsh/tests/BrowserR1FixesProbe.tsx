@@ -116,6 +116,10 @@ export function mountBrowserR1FixesProbe() {
   const pushLog = (entry: string) => log.update((items) => [...items, entry]);
 
   // === Mode 1: Production AppShell Agent Auto-Open ===
+  let cold = false;
+  let activated = false;
+  let attempts = 0;
+  let releaseActivation: (() => void) | undefined;
   let agentOpenListener: ((target: BrowserTarget, state: BrowserState) => void) | undefined;
   let shellSubSeq = 0;
   let rejectOpen = true;
@@ -188,6 +192,7 @@ export function mountBrowserR1FixesProbe() {
         return { ...receipt, selectionId, rect: { x: 0, y: 0, width: 1, height: 1 } } as T;
       if (method === "browser.runtime.status") return readyStatus as T;
       if (method === "browser.session.open") {
+        if (activated) pushLog("opened=" + params.initialUrl);
         if (params.initialUrl === "https://busy.example/" && rejectOpen) {
           rejectOpen = false;
           throw Object.assign(Error("busy"), { code: "CONTROL_BUSY", rpcError: true });
@@ -268,6 +273,13 @@ export function mountBrowserR1FixesProbe() {
     true,
   );
   const shellHost: WorkbenchHost = {
+    async activateProject() {
+      pushLog("activate" + ++attempts);
+      if (attempts <= Number(await Storage.getItem("failActivations"))) throw Error("offline");
+      await new Promise<void>(resolve => { releaseActivation = resolve; });
+      activated = true;
+      return { connectionId: "conn-1", serviceGeneration: "svc-1" };
+    },
     authority: () => ({
       hostId: "probe-host",
       principal: "local-desktop",
@@ -318,17 +330,22 @@ export function mountBrowserR1FixesProbe() {
     },
     close() {},
     async openThread(projectId, threadId) {
+      if (await Storage.getItem("failOpen")) {
+        await Storage.removeItem("failOpen");
+        throw Error("CORE_UNAVAILABLE");
+      }
+      cold = threadId === "thread-a" && !activated && !!await Storage.getItem("failActivations");
       return {
         identity: {
           connectionId: "conn-1",
           gatewayGeneration: "gw-1",
-          subscriptionId: `sess-sub-${threadId}`,
+          subscriptionId: cold ? "archive-sub" : `sess-sub-${threadId}`,
           projectId,
           serviceGeneration: "svc-1",
           threadId,
           sequence: 1,
         },
-        access: { kind: "live" },
+        access: cold ? { kind: "persisted", snapshotId: "archive" } : { kind: "live" },
         snapshot: {
           thread: {
             id: threadId,
@@ -356,6 +373,7 @@ export function mountBrowserR1FixesProbe() {
       return () => {};
     },
     browser(project, thread) {
+      if (cold) return undefined;
       if (project === "proj-a" && thread === "thread-a") return vpAgentA;
       if (project === "proj-a" && thread === "thread-b") return vpAgentB;
       return undefined;
@@ -743,6 +761,7 @@ export function mountBrowserR1FixesProbe() {
           FailA
         </Button>
       </View>
+      <Button testID="probe.activate" onPress={() => releaseActivation?.()}>Connect</Button>
       <Text testID="probe.dynamic">{() => counter() ? "DOM revision " + counter() : ""}</Text>
       <Text testID="probe.log">{() => log().join(",")}</Text>
       <Text testID="probe.statusBCount">{() => `statusB:${statusBCount()}`}</Text>

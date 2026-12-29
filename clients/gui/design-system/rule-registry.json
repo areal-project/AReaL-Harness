@@ -1547,25 +1547,25 @@
     },
     {
       "id": "R-WORKTREEPICKER-004",
-      "title": "真实开关命名并禁用",
+      "title": "开关有可访问名称，选项有 aria-selected 与单个 Tab 入口",
       "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#可访问性",
       "strength": "must",
-      "textSha256": "c5a190b4b26343156ac778ba6ea8859e5a62ae406ba21d6ce52a5e428f05e557",
+      "textSha256": "a7cfd08b9f665a63d04308d0d5a1be92565a064146c4bbeed51299cdbb55da5a",
       "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "WT-PICKER-01",
-      "title": "（WT-R09）：入口在 Composer 上方的上下文条最右侧",
+      "title": "WT-PICKER-01（WT-R09）：入口在 Composer 上方的上下文条最右侧",
       "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "default",
-      "textSha256": "02a455ce6666b255d50026254d7f2546f8828b78ab4e7d01f3f1c1551bc82637"
+      "textSha256": "59b4b549071dc2dbfa88d93181d590fac179730a644d098c8c685901ec92c95f"
     },
     {
       "id": "R-WORKTREEPICKER-008",
       "title": "| 合法 Git 项目，新 Worktree 关闭 | 每个新会话默认关闭，不继承旧偏好",
       "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "must",
-      "textSha256": "cd2e123e4b5beba0f6988b7b306169a7aa19b22b21e580a8c123c0f5b15ff08b",
+      "textSha256": "90f0a644814228a83adc115ed2893b3a7399bba76dcb9796c72ceecc94360458",
       "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
@@ -1581,15 +1581,15 @@
       "title": "| 读取选项中 / 失败 | 原值保留",
       "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "must",
-      "textSha256": "95b7156fd5dc1340288d8c791c4406d1ff9e2e93b08add8d3d55c9ab0703e090",
+      "textSha256": "e88cc58dc68ba7e9e03c1b66edb803a2503a1bd1db5969f62d0e7070d6ef12d5",
       "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "WT-PICKER-02",
-      "title": "（WT-R08）：进入分支选择时替换同一浮层的内容，齿轮锚点不变，不在第一层旁边再堆一个弹窗",
+      "title": "WT-PICKER-02（WT-R08）：进入分支选择时替换同一浮层的内容，按钮锚点不变，不在第一层旁边再堆一个弹窗",
       "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
       "strength": "default",
-      "textSha256": "b5eed973b8d92622e9d4a0d8a8494a9a2a9d6449fb8ffb4656d0e800c108400e"
+      "textSha256": "34e4a51577db9e839481977d5f6cfbc4beb090d2594e001580e55daf8aaeb0f4"
     },
     {
       "id": "R-WORKTREEPICKER-012",
@@ -1604,7 +1604,7 @@
       "title": "环境子页沿相同的返回、选择、选中标记与滚动结构",
       "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
       "strength": "default",
-      "textSha256": "3ff7848adcb0920221a7438801264de20dd95231904799e357b6cf25434503e1"
+      "textSha256": "3cc210fcef00211f2da3285007984f97d48e11247d13ae6f193f76bfe73b1d48"
     },
     {
       "id": "R-WORKTREEPICKER-015",

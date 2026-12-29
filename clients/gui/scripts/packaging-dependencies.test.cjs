@@ -376,6 +376,8 @@ test("staged desktop runtime closure declares every @areal/* and bare import wit
     "packages/workbench/dist/desktop-contract.js",
     "packages/workbench/dist/desktop-contract/shared.js",
     "packages/client/dist/node/host-client.cjs",
+    "../../packages/browser-automation/dist/host-tool.cjs",
+    "../../packages/browser-automation/dist/index.cjs",
     "app/src/core/generated/native-parent.cjs",
     "app/src/core/generated/shell-prefs.cjs",
     "app/src/core/snapshots/build/DesktopSnapShots.cjs",
@@ -449,10 +451,12 @@ test("isolated staged desktop workspace resolves every @areal/* runtime export w
 
   const appDir = await realpath(join(guiRoot, "app"));
   const sourcePkg = JSON.parse(await readFile(join(appDir, "package.json"), "utf8"));
+  assert.equal(sourcePkg.main, "src/main.cjs");
+  assert.ok(existsSync(join(appDir, sourcePkg.main)), sourcePkg.main);
   const stagedAppPkg = {
     name: sourcePkg.name,
     version: sourcePkg.version,
-    main: "src/main.cjs",
+    main: sourcePkg.main,
     dependencies: {},
   };
 
@@ -490,6 +494,13 @@ test("isolated staged desktop workspace resolves every @areal/* runtime export w
     delete staged.optionalDependencies;
     delete staged.scripts;
     if (validation) {
+      for (const file of validation.files) {
+        const path = join(target, file);
+        assert.ok(
+          existsSync(path) && (await stat(path)).isFile(),
+          `${name} missing staged file ${file}`,
+        );
+      }
       delete staged.desktopValidation;
       delete staged.files;
       staged.exports = {
@@ -525,9 +536,6 @@ test("isolated staged desktop workspace resolves every @areal/* runtime export w
   assert.ok(workbenchExports.includes("@areal/workbench/desktop-contract"));
   assert.ok(workbenchExports.includes("@areal/workbench/desktop-contract/shared"));
 
-  const hasBrowserHostTool = existsSync(
-    join(stagedApp, "node_modules/@areal/browser-automation/dist/host-tool.cjs"),
-  );
   // 确认未声明的 sibling workspace 包（例如 @areal/runtime-client）未被意外带入暂存目录。
   const stagedArealDir = join(stagedApp, "node_modules/@areal");
   const stagedArealNames = (await readdir(stagedArealDir)).sort();
@@ -546,7 +554,6 @@ test("isolated staged desktop workspace resolves every @areal/* runtime export w
 const assert = require("node:assert/strict");
 const stagedRequire = createRequire(process.argv[1]);
 const exportsList = JSON.parse(process.argv[2]);
-const hasBrowserHostTool = process.argv[3] === "1";
 for (const specifier of exportsList) {
   const mod = stagedRequire(specifier);
   assert.ok(mod && typeof mod === "object", "Failed to load " + specifier);
@@ -555,12 +562,9 @@ assert.equal(typeof stagedRequire("@areal/workbench/desktop-contract").desktopEr
 assert.equal(typeof stagedRequire("@areal/client/node").HostClient, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").DesktopHostOwner, "function");
 assert.throws(()=>stagedRequire("@areal/client/desktop-source"));
-if (hasBrowserHostTool) {
-  assert.equal(typeof stagedRequire("@areal/browser-automation/host-tool").validToolInput, "function");
-}`,
+assert.equal(typeof stagedRequire("@areal/browser-automation/host-tool").validToolInput, "function");`,
       join(stagedApp, "package.json"),
       JSON.stringify(workbenchExports),
-      hasBrowserHostTool ? "1" : "0",
     ],
     { stdio: "pipe", timeout: 30000 },
   );
@@ -623,6 +627,39 @@ async function listAllFiles(dir, result = []) {
   return result;
 }
 
+test("staged resources match the release and local packaging entrypoints", async () => {
+  // 与 relay-package 的隔离夹具一致，只展开资源声明，不启动打包器。
+  const source = await readFile(join(__dirname, "package.mjs"), "utf8");
+  const resources = source.match(/^( +)extraResources: (\[[\s\S]*?\n\1\]),/m);
+  assert.ok(resources, "Missing extraResources");
+  const inputs = {
+    join,
+    gui: guiRoot,
+    bundle: "core",
+    relayBundle: { bundleDir: "relay" },
+    updateConfig: "update",
+    nativeUpdateConfig: "native",
+  };
+  for (const release of [false, true]) {
+    const entries = require("node:vm").runInNewContext("(" + resources[2] + ")", {
+      ...inputs,
+      release,
+    });
+    const expected = [
+      ["areal-core", inputs.bundle],
+      ["areal-relay", inputs.relayBundle.bundleDir],
+      ["areal-relay/node_modules", join(inputs.relayBundle.bundleDir, "node_modules")],
+      ["areal-gui", join(guiRoot, "renderer/dist")],
+    ];
+    if (release)
+      expected.push(
+        ["areal-update.json", inputs.updateConfig],
+        ["app-update.yml", inputs.nativeUpdateConfig],
+      );
+    assert.deepEqual(Array.from(entries, ({ to, from }) => [to, from]).sort(), expected.sort());
+  }
+});
+
 test("asarUnpack worker scripts resolve every import inside isolated app.asar.unpacked and execute without MODULE_NOT_FOUND", async (t) => {
   const { DESKTOP_ASAR_UNPACK } = await import("./stage-app.mjs");
   // 确保 package.mjs 与权威 DESKTOP_ASAR_UNPACK 保持单源一致，防止配置漂移。
@@ -664,14 +701,22 @@ test("asarUnpack worker scripts resolve every import inside isolated app.asar.un
   // 使用 electron-builder 同款 minimatch 规则，把 DESKTOP_ASAR_UNPACK 匹配的文件投影到独立隔离的 app.asar.unpacked 目录。
   const { Minimatch } = builderRequire("minimatch");
   const matchers = DESKTOP_ASAR_UNPACK.map((pattern) => new Minimatch(pattern, { dot: true }));
+  const unmatched = new Set(matchers);
   for (const full of await listAllFiles(stagedApp)) {
     const relPosix = relative(stagedApp, full).split(sep).join("/");
-    if (!matchers.some((matcher) => matcher.match(relPosix))) continue;
+    const matches = matchers.filter((matcher) => matcher.match(relPosix));
+    if (!matches.length) continue;
+    for (const matcher of matches) unmatched.delete(matcher);
     const dest = join(unpackedRoot, relative(stagedApp, full));
     await mkdir(dirname(dest), { recursive: true });
     await cp(full, dest, { dereference: true });
   }
 
+  assert.deepEqual(
+    [...unmatched].map((matcher) => matcher.pattern),
+    [],
+    "Unmatched asarUnpack entries",
+  );
   assert.equal(
     existsSync(join(unpackedRoot, "node_modules/@areal")),
     false,

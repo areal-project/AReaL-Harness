@@ -1014,6 +1014,8 @@ test("[Track B / R1 P2-5] all 4 management surfaces stay strictly in-app with ac
 
     await app.press("id:workspace.more");
     await app.waitFor("id:surface.trajectory");
+    expect(app.count("id:recovery.toggle")).toBe(0);
+    expect(app.count("id:recovery.guide")).toBe(0);
     await app.press("id:surface.trajectory");
     await assertInAppUnavailable("Trajectory unavailable");
 

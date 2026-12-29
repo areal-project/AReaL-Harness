@@ -388,7 +388,15 @@ const READ_OPERATIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   ]),
   providers: new Set(["list"]),
   manage: new Set(["inspect", "list", "context"]),
-  workspace: new Set(["list", "read", "info", "status", "worktreeList", "worktreeStatus"]),
+  workspace: new Set([
+    "list",
+    "read",
+    "info",
+    "status",
+    "worktreeList",
+    "worktreeOptions",
+    "worktreeStatus",
+  ]),
 };
 type ServiceReadGuard = {
   inFlightExact: Map<string, Promise<unknown>>;

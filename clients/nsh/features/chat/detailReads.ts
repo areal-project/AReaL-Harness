@@ -1,3 +1,4 @@
+import { downloadAttachment } from "../../shared/attachmentDownloads";
 import type {
   OpenSessionResult,
   SessionActions,
@@ -68,6 +69,98 @@ export function detailReads(
   fragment: SessionActions["fragment"],
 ): Pick<SessionActions, "body" | "files" | "preview" | "decisionReceipt"> {
   const { threadId, serviceGeneration, subscriptionId } = owner;
+  const readPreview: SessionActions["preview"] = async ({ uri, artifact }) => {
+    if (!/^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri)) throw Error("Invalid blob URI");
+    const chunks: string[] = [],
+      length = artifact ? 65536 : 262144;
+    let offset = 0,
+      total: number | undefined,
+      mime: string | undefined;
+    for (;;) {
+      const r = await query<
+        Owner & {
+          itemId: string;
+          turnId: string;
+          view: string;
+          sourceThreadId: string;
+          uri: string;
+          offset: number;
+          nextOffset: number | null;
+          totalBytes: number;
+          mimeType: string;
+          raster?: { mime?: unknown; width?: unknown; height?: unknown };
+          base64: string;
+        }
+      >(artifact ? "artifact.read" : "attachment.read", {
+        threadId,
+        uri,
+        offset,
+        ...(artifact && {
+          view: "conversation",
+          subscriptionId,
+          serviceGeneration,
+          turnId: artifact.turnId,
+          itemId: artifact.itemId,
+          sourceThreadId: artifact.sourceThreadId,
+          length,
+        }),
+      });
+      if (artifact) {
+        checkOwner(owner, r, true);
+        if (
+          r.view !== "conversation" ||
+          !Number.isSafeInteger(r.sequence) ||
+          r.sequence < owner.sequence ||
+          r.itemId !== artifact.itemId ||
+          r.turnId !== artifact.turnId ||
+          r.sourceThreadId !== (artifact.sourceThreadId ?? threadId)
+        )
+          throw Error("TARGET_CHANGED");
+      }
+      total ??= r.totalBytes;
+      mime ??= r.mimeType;
+      if (
+        r.projectId !== owner.projectId ||
+        r.serviceGeneration !== serviceGeneration ||
+        r.threadId !== threadId ||
+        r.uri !== uri ||
+        r.offset !== offset ||
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        total > 16777216 ||
+        r.totalBytes !== total ||
+        typeof r.mimeType !== "string" ||
+        !mime ||
+        mime.length > 256 ||
+        /[\r\n\0]/.test(mime) ||
+        mime !== r.mimeType ||
+        (r.raster !== undefined &&
+          (!r.raster ||
+            typeof r.raster !== "object" ||
+            Array.isArray(r.raster) ||
+            r.raster.mime !== mime ||
+            !Number.isSafeInteger(r.raster.width) ||
+            Number(r.raster.width) <= 0 ||
+            !Number.isSafeInteger(r.raster.height) ||
+            Number(r.raster.height) <= 0))
+      )
+        throw Error("Invalid preview target");
+      const count = Math.min(length, total - offset),
+        s = r.base64;
+      if (
+        typeof s !== "string" ||
+        s.length !== 4 * Math.ceil(count / 3) ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(s) ||
+        (s.length / 4) * 3 - (s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0) !== count
+      )
+        throw Error("Invalid preview bytes");
+      chunks.push(s);
+      offset += count;
+      if (r.nextOffset !== (offset === total ? null : offset))
+        throw Error("Invalid preview range");
+      if (offset === total) return { mimeType: mime, totalBytes: total, chunks };
+    }
+  };
   return {
     async body(turnId, item) {
       if (item.type !== "historyDeferred") throw Error("History cursor required");
@@ -166,97 +259,10 @@ export function detailReads(
         }),
       };
     },
-    async preview({ uri, artifact }) {
-      if (!/^areal:\/\/blob\/[a-f0-9]{64}$/.test(uri)) throw Error("Invalid blob URI");
-      const chunks: string[] = [],
-        length = artifact ? 65536 : 262144;
-      let offset = 0,
-        total: number | undefined,
-        mime: string | undefined;
-      for (;;) {
-        const r = await query<
-          Owner & {
-            itemId: string;
-            turnId: string;
-            view: string;
-            sourceThreadId: string;
-            uri: string;
-            offset: number;
-            nextOffset: number | null;
-            totalBytes: number;
-            mimeType: string;
-            raster?: { mime?: unknown; width?: unknown; height?: unknown };
-            base64: string;
-          }
-        >(artifact ? "artifact.read" : "attachment.read", {
-          threadId,
-          uri,
-          offset,
-          ...(artifact && {
-            view: "conversation",
-            subscriptionId,
-            serviceGeneration,
-            turnId: artifact.turnId,
-            itemId: artifact.itemId,
-            sourceThreadId: artifact.sourceThreadId,
-            length,
-          }),
-        });
-        if (artifact) {
-          checkOwner(owner, r, true);
-          if (
-            r.view !== "conversation" ||
-            !Number.isSafeInteger(r.sequence) ||
-            r.sequence < owner.sequence ||
-            r.itemId !== artifact.itemId ||
-            r.turnId !== artifact.turnId ||
-            r.sourceThreadId !== (artifact.sourceThreadId ?? threadId)
-          )
-            throw Error("TARGET_CHANGED");
-        }
-        total ??= r.totalBytes;
-        mime ??= r.mimeType;
-        if (
-          r.projectId !== owner.projectId ||
-          r.serviceGeneration !== serviceGeneration ||
-          r.threadId !== threadId ||
-          r.uri !== uri ||
-          r.offset !== offset ||
-          !Number.isSafeInteger(total) ||
-          total < 0 ||
-          total > 16777216 ||
-          r.totalBytes !== total ||
-          typeof r.mimeType !== "string" ||
-          !mime ||
-          mime.length > 256 ||
-          /[\r\n\0]/.test(mime) ||
-          mime !== r.mimeType ||
-          (r.raster !== undefined &&
-            (!r.raster ||
-              typeof r.raster !== "object" ||
-              Array.isArray(r.raster) ||
-              r.raster.mime !== mime ||
-              !Number.isSafeInteger(r.raster.width) ||
-              Number(r.raster.width) <= 0 ||
-              !Number.isSafeInteger(r.raster.height) ||
-              Number(r.raster.height) <= 0))
-        )
-          throw Error("Invalid preview target");
-        const count = Math.min(length, total - offset),
-          s = r.base64;
-        if (
-          typeof s !== "string" ||
-          s.length !== 4 * Math.ceil(count / 3) ||
-          !/^[A-Za-z0-9+/]*={0,2}$/.test(s) ||
-          (s.length / 4) * 3 - (s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0) !== count
-        )
-          throw Error("Invalid preview bytes");
-        chunks.push(s);
-        offset += count;
-        if (r.nextOffset !== (offset === total ? null : offset))
-          throw Error("Invalid preview range");
-        if (offset === total) return { mimeType: mime, totalBytes: total, chunks };
-      }
+    preview(target) {
+      return target.artifact
+        ? readPreview(target)
+        : downloadAttachment(owner.connectionId, () => readPreview(target));
     },
     async decisionReceipt(commandId, target) {
       const r = await query<{

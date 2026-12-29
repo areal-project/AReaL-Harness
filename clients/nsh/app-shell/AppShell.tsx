@@ -43,7 +43,6 @@ import {
   Settings,
   Terminal,
   WifiOff,
-  X,
 } from "nsh-icon-lucide";
 import {
   Accordion,
@@ -53,7 +52,6 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuShortcut,
   Empty,
   EmptyContent,
@@ -82,6 +80,12 @@ import { windowChannel } from "../features/terminal/windowChannel";
 import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
 import { ReviewPane } from "../features/diff/Review";
 import { FilesPane } from "../features/files/FilesPane";
+import type {
+  ExternalFileOps,
+  StreamFileTarget,
+  StreamReviewTarget,
+} from "../features/files/fileRouting";
+import type { fetchHostWorkspaceMedia } from "../features/chat/hostMedia";
 import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
@@ -150,7 +154,6 @@ import {
   BREAKPOINTS,
   SIDEBAR_BACKDROP,
   TITLE_BAR_HEIGHT,
-  calmNoticeColors,
   iconClassFor,
   sidebarSurfaceTint,
   workspaceHeaderPaddingLeft,
@@ -236,6 +239,8 @@ export type AppShellProps = {
   demo: boolean;
   pickUploads?: () => Promise<string>;
   pickProjectlessDirectory?: () => Promise<string | null>;
+  hostMediaLoader?: typeof fetchHostWorkspaceMedia;
+  externalFileOps?: ExternalFileOps;
   manageObserver?: AppShellManageObserver;
   browserObserver?: AppShellBrowserObserver;
   sideObserver?: AppShellSideObserver;
@@ -514,11 +519,27 @@ export function AppShell(props: AppShellProps) {
   );
   const sidebarCollapsed = signal(false);
   const inspectorMode = signal<"changes" | "browser" | "side" | "files" | "swarm">("changes");
+  const filesTarget = signal<StreamFileTarget | null>(null);
+  const reviewTarget = signal<StreamReviewTarget | null>(null);
+  let targetRequestSeq = 0;
+  const fileSelection = { id: 0 };
+  function threadFileOps(target: Target): ExternalFileOps {
+    const key = keyOf(target);
+    return {
+      ...props.externalFileOps,
+      selection: fileSelection,
+      current: () => !!active() && keyOf(active()!) === key && !draftTarget(),
+      resolveRoot: async () => {
+        if (!host.resolveWorkspace) throw Error("Workspace unavailable");
+        return host.resolveWorkspace(target.projectId, target.threadId);
+      },
+    };
+  }
+  let lastTargetThreadKey = "";
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
   const terminalOpen = signal(false);
   const missing = signal<readonly string[]>([]);
-  const showRecovery = signal(false);
   const diagnostic = signal<Partial<SessionCapabilities> | undefined>(undefined);
   const restartingHost = signal(false);
   const restartDetail = signal<StopDiagnostic | undefined>(undefined);
@@ -680,22 +701,49 @@ export function AppShell(props: AppShellProps) {
     result?: boolean;
   };
   let pendingCoreJump: PendingCoreThreadJump | null = null;
+  let confirmedFork: { target: Target; nav: number; serviceGeneration: string } | undefined;
   let nextChatInstanceId = 0;
   let activeChatInstanceId = 0;
   let activateBrowser: (() => Promise<boolean>) | undefined;
   let browserActivation: Promise<boolean> | undefined;
   const browserConnecting = signal(false);
+  const browserActivationError = signal("");
+  let reopenForBrowser = 0;
   async function showBrowser() {
     inspectorMode.set("browser");
     inspectorOpen.set(true);
-    if (activeRouteABrowser() || !activateBrowser || browserActivation) return;
+    if (activeRouteABrowser() || browserActivation) return;
+    if (!activateBrowser) {
+      browserActivationError.set(tr("Could not open this conversation."));
+      return;
+    }
+    browserActivationError.set("");
+    if (reopenForBrowser === activeChatInstanceId) {
+      // 首次打开失败时没有可激活的会话。用户重试才重新挂载原会话。
+      const target = active();
+      reopenForBrowser = 0;
+      chatOpenNonce.update(n => n + 1);
+      await Promise.resolve();
+      if (target !== active() || !browserOpen() || !inspectorOpen() || !activateBrowser || browserActivation) return;
+    }
     const pending = activateBrowser();
     browserActivation = pending;
     browserConnecting.set(true);
     try {
-      await pending;
-    } catch {
-      // 保持右侧面板可关闭、可重试，迟到的激活结果不能重新打开面板。
+      const live = await pending;
+      if (browserActivation === pending && !activeRouteABrowser()) {
+        if (!live) reopenForBrowser = activeChatInstanceId;
+        browserActivationError.set(live ? tr("Browser unavailable") : tr("Could not open this conversation."));
+      }
+    } catch (error) {
+      if (browserActivation !== pending) return;
+      const reason = error instanceof Error ? error.message : "";
+      if (reason === "session.open/LIVE_UNAVAILABLE") {
+        reopenForBrowser = activeChatInstanceId;
+        browserActivationError.set(tr("The project service is unavailable."));
+      } else {
+        browserActivationError.set(reason.split("/").pop() || tr("Could not open this conversation."));
+      }
     } finally {
       if (browserActivation === pending) {
         browserActivation = undefined;
@@ -805,9 +853,23 @@ export function AppShell(props: AppShellProps) {
     initialSkillBinding?: SkillDraftBinding;
   } | null>(null);
   const threadVisible = () => surfaceOwner() === "chat" && !draftTarget() && !!active();
+  effect(() => {
+    const current = active();
+    const nextKey = current ? keyOf(current) : "";
+    if (nextKey !== lastTargetThreadKey) {
+      lastTargetThreadKey = nextKey;
+      fileSelection.id++;
+      untracked(() => {
+        filesTarget.set(null);
+        reviewTarget.set(null);
+      });
+    }
+  });
   function enterDraft(draft: NonNullable<ReturnType<typeof draftTarget>>) {
     // 草稿首发前 active 仍指向原线程，不能继续展示旧文件或保留另一项目的终端。
     batch(() => {
+      filesTarget.set(null);
+      reviewTarget.set(null);
       if (inspectorMode() === "files") inspectorOpen.set(false);
       if (active()?.projectId !== draft.project.projectId) terminalOpen.set(false);
       draftTarget.set(draft);
@@ -2242,7 +2304,11 @@ export function AppShell(props: AppShellProps) {
           (p) => p.projectId === currentTarget?.projectId,
         )?.serviceGeneration;
         const nextGroups = projectIndex(rows, nextNav);
-        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget) && !swarm.member(currentTarget));
+        // 已确认的分叉可能早于侧栏摘要到达。仅保护原导航和代际，摘要追上后恢复常规移除逻辑。
+        if (confirmedFork && (confirmedFork.nav !== navEpoch || locate(nextGroups, confirmedFork.target) ||
+            getLiveServiceGeneration(confirmedFork.target.projectId) !== confirmedFork.serviceGeneration)) confirmedFork = undefined;
+        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget) && !swarm.member(currentTarget) &&
+          (!confirmedFork || keyOf(currentTarget) !== keyOf(confirmedFork.target)));
         const shouldReopenChat =
           Boolean(currentTarget) &&
           !targetLost &&
@@ -3281,55 +3347,11 @@ export function AppShell(props: AppShellProps) {
                 >
                   {tr("Find in thread")}<DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  testID="recovery.toggle"
-                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
-                  onSelect={() => showRecovery.set(!showRecovery())}
-                >
-                  {tr("Older GUI data")}</DropdownMenuItem>
               </DropdownMenu>
             </View>
           </TitleBar>
         ) : null}
         <View style={{ flex: 1, position: "relative" }}>
-        {() =>
-          !props.demo && showRecovery() ? (
-            <View
-              testID="recovery.guide"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: tokens.spacing.sm,
-                paddingLeft: tokens.spacing.lg,
-                paddingRight: tokens.spacing.md,
-                paddingTop: tokens.spacing.sm,
-                paddingBottom: tokens.spacing.sm,
-                borderBottomWidth: 1,
-                borderColor: calmNoticeColors(colorScheme()).border,
-                backgroundColor: calmNoticeColors(colorScheme()).bg,
-              }}
-            >
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: tokens.typography.meta,
-                  color: surfacePalette(colorScheme()).text,
-                }}
-              >
-                {tr("To recover older GUI data, open the Electron desktop app and review its recovery prompt if shown. A backup does not import conversations.")}</Text>
-              <Button
-                variant="ghost"
-                size="xs"
-                iconOnly
-                accessibilityLabel={tr("Dismiss recovery guide")}
-                onPress={() => showRecovery.set(false)}
-              >
-                <Icon icon={X} size={13} class={iconClassFor(colorScheme(), "muted")} />
-              </Button>
-            </View>
-          ) : null
-        }
         {() => threadVisible() && swarm.current() ? <Breadcrumb swarm={swarm} /> : null}
         {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
             配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
@@ -3435,12 +3457,21 @@ export function AppShell(props: AppShellProps) {
               }))}
               modelsCatalogRevision={() => modelsCatalogRevision()}
               onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-              onOpenForkThread={({ projectId, threadId }) => {
+              onOpenForkThread={async ({ projectId, threadId, sourceThreadId }) => {
                 const serviceGeneration = getLiveServiceGeneration(projectId);
-                if (serviceGeneration && activeChatInstanceId === chatInstanceId)
-                  void openResolvedThreadFromNativeTasks({
-                    projectId, threadId, serviceGeneration, expectedNavEpoch: ++navEpoch,
-                  });
+                if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
+                const nav = ++navEpoch;
+                const child = { projectId, threadId };
+                confirmedFork = { target: child, nav, serviceGeneration };
+                const opened = await openResolvedThreadFromNativeTasks({
+                  ...child, serviceGeneration, expectedNavEpoch: nav,
+                }).catch(() => false);
+                if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
+                  confirmedFork = undefined;
+                  active.set(target);
+                  syncActiveThreadGuard(keyOf(target));
+                }
+                return opened;
               }}
               onOpenSideThread={({ threadId }) => {
                 sideSelections.set(keyOf(target), {
@@ -3448,6 +3479,20 @@ export function AppShell(props: AppShellProps) {
                   sideId: threadId,
                 });
                 inspectorMode.set("side");
+                inspectorOpen.set(true);
+              }}
+              workspaceRoot={activeGroup()?.project.workspace}
+              hostMediaLoader={props.hostMediaLoader}
+              externalFileOps={threadFileOps(target)}
+              onOpenFile={(filePath, line) => {
+                filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
+                inspectorMode.set("files");
+                inspectorOpen.set(true);
+              }}
+              onOpenReview={(turnId, filePath) => {
+                fileSelection.id++;
+                reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
+                inspectorMode.set("changes");
                 inspectorOpen.set(true);
               }}
               findOpen={findOpen()}
@@ -3499,6 +3544,7 @@ export function AppShell(props: AppShellProps) {
                   activeChatInstanceId = 0;
                   activateBrowser = undefined;
                   browserActivation = undefined;
+                  browserActivationError.set("");
                   browserConnecting.set(false);
                 }
               }}
@@ -3864,6 +3910,8 @@ export function AppShell(props: AppShellProps) {
                   return (uri) => activeComposer === owner && owner.instance === activeChatInstanceId &&
                     activeRouteABrowser() === vp && owner.handle.attachBrowserElement(uri, citation);
                 }}
+                conversationKey={active() ? keyOf(active()!) : ""}
+                activationError={browserActivationError()}
                 connecting={browserConnecting()}
                 onReconnect={() => void showBrowser()}
                 providerEffective={browserProviderEffective()}
@@ -3890,7 +3938,17 @@ export function AppShell(props: AppShellProps) {
           );
           if (inspectorMode() === "files") {
             return target && project
-              ? <FilesPane host={host} target={target} project={project} close={() => inspectorOpen.set(false)} />
+              ? (
+                  <FilesPane
+                    host={host}
+                    target={target}
+                    project={project}
+                    targetFile={filesTarget}
+                    hostMediaLoader={props.hostMediaLoader}
+                    externalFileOps={threadFileOps(target)}
+                    close={() => inspectorOpen.set(false)}
+                  />
+                )
               : <SurfaceButton label={tr("Close files")} onPress={() => inspectorOpen.set(false)} />;
           }
           if (sideOpen()) {
@@ -3936,6 +3994,7 @@ export function AppShell(props: AppShellProps) {
                 target={target}
                 project={project}
                 turns={turns()}
+                targetReview={reviewTarget}
                 close={() => inspectorOpen.set(false)}
                 onSendComments={(batch) =>
                   activeComposer?.instance === activeChatInstanceId &&

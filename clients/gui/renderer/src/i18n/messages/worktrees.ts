@@ -8,6 +8,11 @@ export const worktreeMessages = {
     "zh-CN": "所选环境已不可用，请重新选择",
     en: "Selected environment is unavailable. Choose again.",
   },
+  "worktree.trigger": { "zh-CN": "工作树", en: "Worktree" },
+  "worktree.optionsFailed": {
+    "zh-CN": "工作树选项读取失败，已保留当前选择。请重试。",
+    en: "Couldn't load worktree options. Your selection is unchanged. Try again.",
+  },
   "worktree.retryOptions": { "zh-CN": "重新读取", en: "Reload options" },
   "worktree.clearSearch": { "zh-CN": "清除分支搜索", en: "Clear branch search" },
   "worktree.waitSetup": { "zh-CN": "正在等待工作树准备…", en: "Waiting for worktree setup…" },

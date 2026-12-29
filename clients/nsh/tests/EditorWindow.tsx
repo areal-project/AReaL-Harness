@@ -17,7 +17,7 @@ mount(() => (
     <AppShell
       demo={!live}
       adapter={adapter}
-      slots={{ chat: (props) => <ChatFeature {...props} initialDraft="" richEditorProbe /> }}
+      slots={{ chat: (props) => <ChatFeature {...props} initialDraft="" /> }}
     />
   </Window>
 ));

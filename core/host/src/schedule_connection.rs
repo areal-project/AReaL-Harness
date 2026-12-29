@@ -247,7 +247,7 @@ impl Connections {
         Ok(Box::new(move || session.close()))
     }
 
-    /// 原会话只请求更新，项目连接任务拥有持久化排空、停止、重启和插件恢复。
+    /// 原会话只请求更新，项目连接任务负责排空和换代，停止与启动由 Host 各自记录回执。
     pub(super) async fn refresh_gui(&self, host: &Rc<Host>, id: &str) -> Result<()> {
         let registration = host
             .slots
@@ -1884,34 +1884,15 @@ fn unbound_schedule_model(models: &Value) -> Result<&Value> {
     Ok(model)
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Refresh {
+// 只在当前连接任务内交接排空结果。Host 重启后由原 stop/ensure 回执结算，候选输入按需重算。
+struct DrainedRefresh {
     request_id: String,
     stop_request_id: String,
     previous_generation: String,
-    drained: bool,
-    submitted: std::collections::BTreeSet<String>,
     inputs: LaunchInputs,
-    plugins: Vec<Value>,
-}
-pub(super) fn refresh_path(host: &Host, id: &str) -> PathBuf {
-    host.home
-        .join("host/launch")
-        .join(storage::digest(id.as_bytes()))
-        .join("schedule-refresh.json")
-}
-pub(super) async fn activation_pending(host: &Host, id: &str) -> Result<bool> {
-    let Some(refresh): Option<Refresh> = storage::read_optional(&refresh_path(host, id))? else {
-        return Ok(false);
-    };
-    Ok(host
-        .reconcile(&refresh.request_id)
-        .await?
-        .is_none_or(|receipt| receipt["state"] != "completed"))
 }
 
-async fn capture_refresh(host: &Host, session: &CoreSession) -> Result<Refresh> {
+async fn drain_refresh(host: &Host, session: &CoreSession) -> Result<DrainedRefresh> {
     session.require_current(host)?;
     let mut inputs = session
         .refresh_inputs
@@ -1929,28 +1910,7 @@ async fn capture_refresh(host: &Host, session: &CoreSession) -> Result<Refresh> 
         session.request("areal/server/status", json!({})).await?["restartSafe"] == true,
         unavailable()
     );
-    let plugins = session.request("areal/plugin/mcp/list", json!({})).await?;
     session.require_current(host)?;
-    inputs.deployment_path = Some(deployment_path);
-    let refresh = Refresh {
-        request_id: uuid::Uuid::new_v4().to_string(),
-        stop_request_id: uuid::Uuid::new_v4().to_string(),
-        previous_generation: session.service.identity.generation.clone(),
-        drained: false,
-        submitted: Default::default(),
-        inputs,
-        plugins: plugins["data"]
-            .as_array()
-            .context("invalid plugin snapshot")?
-            .iter()
-            .filter(|row| {
-                row["trusted"] == true
-                    && matches!(row["state"].as_str(), Some("connected" | "partial"))
-            })
-            .map(|row| json!({"pluginId":row["pluginId"],"installedDigest":row["installedDigest"]}))
-            .collect(),
-    };
-    storage::write(&refresh_path(host, &session.project_id), &refresh)?;
     ensure!(
         session
             .request(
@@ -1962,68 +1922,31 @@ async fn capture_refresh(host: &Host, session: &CoreSession) -> Result<Refresh> 
         unavailable()
     );
     session.require_current(host)?;
-    let mut refresh = refresh;
-    refresh.drained = true;
-    storage::write(&refresh_path(host, &session.project_id), &refresh)?;
-    Ok(refresh)
+    inputs.deployment_path = Some(deployment_path);
+    Ok(DrainedRefresh {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        stop_request_id: uuid::Uuid::new_v4().to_string(),
+        previous_generation: session.service.identity.generation.clone(),
+        inputs,
+    })
 }
-async fn restart(host: &Host, id: &str, refresh: &mut Refresh) -> Result<()> {
-    if let Some(receipt) = host.reconcile(&refresh.request_id).await? {
-        ensure!(
-            receipt["state"] == "completed",
-            error(
-                "scheduleAdmissionUnknown",
-                "reconcile original schedule resource activation"
-            )
-        );
-        ensure!(
-            host.project_status(id).await.service.is_some(),
-            unavailable()
-        );
-        return Ok(());
-    }
-    if !refresh.drained {
-        host.admission()?;
-        ensure!(!host.schedules.suppressed(id), unavailable());
-        let instance = Host::service_id(&host.slots.borrow()[id].registration);
-        let service = areal_local_service::status(&host.home, &instance).await?;
-        ensure!(
-            service.identity.generation == refresh.previous_generation,
-            unavailable()
-        );
-        match service.state {
-            State::Ready => {
-                ensure!(
-                    areal_local_service::rpc(
-                        &service,
-                        "areal/server/drain",
-                        json!({"strategy":"wait","timeoutMs":5000})
-                    )
-                    .await?["restartSafe"]
-                        == true,
-                    unavailable()
-                );
-            }
-            State::Stopped => (),
-            _ => return Err(unavailable()),
-        }
-        refresh.drained = true;
-        storage::write(&refresh_path(host, id), refresh)?;
-    }
-    let stopped = match host.reconcile(&refresh.stop_request_id).await? {
-        Some(receipt) => receipt,
-        None => {
-            host.stop_project(Stop {
-                request_id: refresh.stop_request_id.clone(),
-                expected_generation: host.identity.generation.clone(),
-                strategy: StopStrategy::Cancel,
-                suppress_scheduling: false,
-                project_id: Some(id.into()),
-                service_generation: Some(refresh.previous_generation.clone()),
-            })
-            .await?
-        }
-    };
+
+async fn restart(host: &Host, id: &str, refresh: DrainedRefresh) -> Result<()> {
+    host.admission()?;
+    ensure!(
+        !host.schedules.suppressed(id) && !host.schedules.import_blocked(id),
+        unavailable()
+    );
+    let stopped = host
+        .stop_project(Stop {
+            request_id: refresh.stop_request_id,
+            expected_generation: host.identity.generation.clone(),
+            strategy: StopStrategy::Cancel,
+            suppress_scheduling: false,
+            project_id: Some(id.into()),
+            service_generation: Some(refresh.previous_generation.clone()),
+        })
+        .await?;
     ensure!(
         stopped["state"] == "completed",
         error(
@@ -2033,96 +1956,18 @@ async fn restart(host: &Host, id: &str, refresh: &mut Refresh) -> Result<()> {
     );
     host.ensure_generation(
         Ensure {
-            request_id: refresh.request_id.clone(),
+            request_id: refresh.request_id,
             expected_generation: host.identity.generation.clone(),
             project_id: id.into(),
             no_auto_restart: false,
             resume_scheduling: false,
-            launch_inputs: Some(refresh.inputs.clone()),
+            launch_inputs: Some(refresh.inputs),
             credentials: BTreeMap::new(),
         },
         true,
         Some(&refresh.previous_generation),
     )
     .await?;
-    Ok(())
-}
-async fn restore_mutation(
-    host: &Host,
-    session: &CoreSession,
-    refresh: &mut Refresh,
-    method: &str,
-    params: Value,
-) -> Result<Value> {
-    let request_id = params["requestId"]
-        .as_str()
-        .context("restore request identity missing")?;
-    let receipts = session
-        .request("areal/request/read", json!({"requestId":request_id}))
-        .await?;
-    let records = receipts["data"]
-        .as_array()
-        .context("restore receipt coverage unavailable")?;
-    if let Some(receipt) = records
-        .iter()
-        .find(|receipt| receipt["operation"]["method"] == method)
-    {
-        ensure!(
-            receipt["status"] == "completed",
-            error(
-                "scheduleRestoreUnknown",
-                "original resource restore must be reconciled"
-            )
-        );
-        return receipt
-            .get("result")
-            .cloned()
-            .context("restore result unavailable");
-    }
-    ensure!(
-        !refresh.submitted.contains(request_id),
-        error(
-            "scheduleRestoreUnknown",
-            "original resource restore has no conclusive receipt"
-        )
-    );
-    refresh.submitted.insert(request_id.to_owned());
-    storage::write(&refresh_path(host, &session.project_id), refresh)?;
-    session.request(method, params).await
-}
-
-async fn restore(host: &Host, session: &CoreSession, refresh: &mut Refresh) -> Result<()> {
-    for request_id in &refresh.submitted {
-        let receipts = session
-            .request("areal/request/read", json!({"requestId":request_id}))
-            .await?;
-        ensure!(
-            receipts["data"]
-                .as_array()
-                .is_some_and(|rows| rows.len() == 1 && rows[0]["status"] == "completed"),
-            error(
-                "scheduleRestoreUnknown",
-                "original resource restore must be reconciled before reconnecting"
-            )
-        );
-        session.require_current(host)?;
-    }
-    for (index, plugin) in refresh.plugins.clone().iter().enumerate() {
-        restore_mutation(host, session, refresh, "areal/plugin/connection", json!({"requestId":format!("{}-{}-plugin-{index}", refresh.request_id, session.service.identity.generation),"id":plugin["pluginId"],"expectedDigest":plugin["installedDigest"],"connect":true})).await?;
-        let restored = session.request("areal/plugin/mcp/list", json!({})).await?;
-        session.require_current(host)?;
-        ensure!(
-            restored["data"]
-                .as_array()
-                .is_some_and(
-                    |rows| rows.iter().any(|row| row["pluginId"] == plugin["pluginId"]
-                        && row["installedDigest"] == plugin["installedDigest"]
-                        && row["trusted"] == true
-                        && matches!(row["state"].as_str(), Some("connected" | "partial")))
-                ),
-            error("scheduleRestoreFailed", "plugin connection did not restore")
-        );
-    }
     Ok(())
 }
 
@@ -2142,10 +1987,8 @@ fn is_expected_retirement(
     id: &str,
     preparation: bool,
     generation: Option<&str>,
+    refreshing: bool,
 ) -> bool {
-    if refresh_path(host, id).exists() {
-        return false;
-    }
     if host.admission().is_err() {
         return true;
     }
@@ -2157,7 +2000,7 @@ fn is_expected_retirement(
     let Some(slot) = slots.get(id) else {
         return true;
     };
-    if matches!(slot.state.as_str(), "stopped" | "stopping") {
+    if !refreshing && matches!(slot.state.as_str(), "stopped" | "stopping") {
         return true;
     }
     if let Some(generation) = generation
@@ -2180,10 +2023,25 @@ async fn project(host: Rc<Host>, id: String) -> WorkerExit {
         .get(&id)
         .and_then(|slot| slot.service.as_ref())
         .map(|service| service.identity.generation.clone());
-    match project_inner(host.clone(), &id, preparation, &mut current_generation).await {
+    let mut refreshing = false;
+    match project_inner(
+        host.clone(),
+        &id,
+        preparation,
+        &mut current_generation,
+        &mut refreshing,
+    )
+    .await
+    {
         Ok(()) => WorkerExit::Retired,
         Err(error) => {
-            if is_expected_retirement(&host, &id, preparation, current_generation.as_deref()) {
+            if is_expected_retirement(
+                &host,
+                &id,
+                preparation,
+                current_generation.as_deref(),
+                refreshing,
+            ) {
                 WorkerExit::Retired
             } else {
                 WorkerExit::Failed {
@@ -2201,6 +2059,7 @@ async fn project_inner(
     id: &str,
     preparation: bool,
     current_generation: &mut Option<String>,
+    refreshing: &mut bool,
 ) -> Result<()> {
     let registration = host
         .slots
@@ -2218,15 +2077,7 @@ async fn project_inner(
             "GUI schedule preparation inputs are missing"
         )
     );
-    let mut refresh: Option<Refresh> = if preparation {
-        storage::read_optional(&refresh_path(&host, id))?
-    } else {
-        None
-    };
     loop {
-        if preparation && let Some(refresh) = &mut refresh {
-            restart(&host, id, refresh).await?;
-        }
         host.admission()?;
         ensure!(
             preparation == (!host.schedules.suppressed(id) && !host.schedules.import_blocked(id)),
@@ -2237,7 +2088,7 @@ async fn project_inner(
         let service = status.service.context("scheduled Core unavailable")?;
         *current_generation = Some(service.identity.generation.clone());
         let session = connect(host.clone(), id, service).await?;
-        let _guard = SessionGuard {
+        let guard = SessionGuard {
             host: host.clone(),
             session: session.clone(),
         };
@@ -2264,11 +2115,7 @@ async fn project_inner(
                 }
             }
         }
-        if let Some(refresh) = &mut refresh {
-            restore(&host, &session, refresh).await?;
-            session.require_current(&host)?;
-            std::fs::remove_file(refresh_path(&host, id))?;
-        }
+        // Core 在回合准备时按当前信任和摘要尝试重连 MCP。显式连接会改写信任，不能按旧快照重放。
         session.require_current(&host)?;
         let capabilities = session.request("areal/capabilities", json!({})).await?;
         session.require_current(&host)?;
@@ -2300,7 +2147,13 @@ async fn project_inner(
         let mut changes = host.changes.subscribe();
         loop {
             if !session.current(&host) {
-                if is_expected_retirement(&host, id, preparation, current_generation.as_deref()) {
+                if is_expected_retirement(
+                    &host,
+                    id,
+                    preparation,
+                    current_generation.as_deref(),
+                    *refreshing,
+                ) {
                     session.close_reason("project_retired_or_mode_changed");
                     return Ok(());
                 }
@@ -2309,7 +2162,12 @@ async fn project_inner(
             }
             if session.refresh_requested.replace(false) {
                 // 回调等待旧连接关闭，重启由项目连接任务完成，不随旧 socket 取消。
-                refresh = Some(capture_refresh(&host, &session).await?);
+                let refresh = drain_refresh(&host, &session).await?;
+                drop(guard);
+                // 换代本身会停止旧代，重启失败时不能据此判定为正常退役。
+                *refreshing = true;
+                restart(&host, id, refresh).await?;
+                *refreshing = false;
                 break;
             }
             tokio::select! {
@@ -2319,7 +2177,6 @@ async fn project_inner(
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {},
             }
         }
-        session.close();
     }
 }
 

@@ -17,6 +17,7 @@ const { values } = parseArgs({
   options: {
     repeat: { type: "string", default: "1" },
     out: { type: "string", default: join(cwd, ".nsh/l1-results") },
+    "fork-only": { type: "boolean" },
     "check-open-baselines": { type: "boolean" },
   },
 });
@@ -539,6 +540,35 @@ spool_dir="${root}/spool"
     );
     assert(seed.session_id);
     await record();
+
+    if (values["fork-only"]) {
+      const parent = await project(cold);
+      const projectId = parent.registration.projectId;
+      const serviceGeneration = parent.service.generation;
+      const runnerEnv = { ...process.env, ...env, HOME: process.env.HOME };
+      delete runnerEnv.AREAL_NSH_TICKET_FILE;
+      await execute("scripts/nsh.sh", ["test", "verification/L1Fork.test.tsx"], {
+        cwd, env: runnerEnv, maxBuffer: 4 * 1024 * 1024,
+      });
+      await rpc(async (call) => {
+        const shell = await call("shell.subscribe", {});
+        const items = shell.snapshot.projects.find((p) => p.projectId === projectId).summaries.items;
+        assert.equal(items.length, 2);
+        const child = items.find((item) => item.id !== seed.session_id);
+        assert(child);
+        const { snapshot } = await call(
+          "session.open",
+          { threadId: child.id, view: "conversation", mode: "live" },
+          { projectId, serviceGeneration },
+        );
+        assert.equal(snapshot.thread.turns.length, 0);
+        assert.equal(snapshot.thread.conversation.kind, "fork");
+        assert(snapshot.thread.conversation.historySeed.snapshotId);
+        report.steps.push({ name: "fork", threadId: child.id, serviceGeneration });
+      });
+      assert.deepEqual(calls.map((c) => c.id), ["seed"]);
+      return report;
+    }
 
     await cli("host", "ensure", ...args(active), "--json");
     const dormant = await project(cold),
