@@ -923,7 +923,7 @@ export function Transcript(props: {
           list = node;
         }}
         each={source()}
-        estimatedItemSize={96}
+        estimatedItemSize={64}
         keyExtractor={Rows.renderKey}
         {...(props.advanced ? { header: inheritedHeader } : {})}
         initialScrollAtEnd

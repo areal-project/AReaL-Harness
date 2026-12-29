@@ -11,6 +11,7 @@ test("G4 stream mount work", async () => {
     await app.press("id:append");
     await app.waitUntil(appended);
     const after = app.workCounts();
+    if (after.commits <= before.commits) throw Error("G4 missing stream commit");
     console.log(
         "L1_EVENT " +
             JSON.stringify({
@@ -20,6 +21,11 @@ test("G4 stream mount work", async () => {
                 mountItems: after.mountItems - before.mountItems,
             }),
     );
+    if (after.mountItems - before.mountItems > 20) {
+        const error = "G4 excess mounts " + (after.mountItems - before.mountItems);
+        console.log("L1_EVENT " + JSON.stringify({ killer: "G4.mounts", error }));
+        throw Error(error);
+    }
 });
 
 // 原生 AppKit 不提供 workCounts。另用同一 ChatFeature、足够滚动的长会话和真实的增量补丁。

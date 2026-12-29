@@ -718,7 +718,7 @@ spool_dir="${root}/spool"
     await suite(["verification/L1Mounts.test.tsx"]);
     assert(report.steps.some((s) => s.name === "G6.scroll"));
     const mounts = report.steps.find((e) => e.name === "G4.mounts");
-    assert(mounts && mounts.after.commits > mounts.before.commits, "missing stream commit");
+    assert(mounts?.mountItems > 0 && mounts.after.commits > mounts.before.commits, "missing stream commit");
     if (mounts.mountItems > 20) {
       report.killer = "G4.mounts";
       throw Error("G4 excess mounts " + mounts.mountItems);
