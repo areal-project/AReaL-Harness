@@ -155,6 +155,7 @@ export function Sidebar(props: {
       },
       {
         label: row.archived ? tr("Unarchive") : tr("Archive"),
+        disabled: !row.archived && (row.running || row.attention),
         onSelect: () => props.change({ row, operation: row.archived ? "unarchive" : "archive" }),
       },
       item("up"),

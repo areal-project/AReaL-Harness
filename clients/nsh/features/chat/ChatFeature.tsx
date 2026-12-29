@@ -1865,7 +1865,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                         value: {
                           id: `${turnId}-u`,
                           type: "userMessage",
-                          text,
+                          text: messageText,
                         },
                       },
                       {

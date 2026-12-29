@@ -320,6 +320,46 @@ export function resolveBrowserLocationDisplay(options: {
   };
 }
 
+export function createBrowserTextBridge(inputAdapter: BrowserInputAdapter) {
+  // AppKit 会丢弃落后于原生编辑的清空请求。仅在原生回报后推进差分基线。
+  const bridgeText = signal("");
+  let lastNativeText = "";
+  let clearTimer: ReturnType<typeof setTimeout> | undefined;
+  function requestClear() {
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => {
+      if (!inputAdapter.isComposing) bridgeText.set("");
+    }, 0);
+  }
+
+  return {
+    value: bridgeText,
+    reset() {
+      clearTimeout(clearTimer);
+      lastNativeText = "";
+      bridgeText.set("");
+    },
+    onCompositionChange(e: { composing: boolean; text: string }) {
+      inputAdapter.handleCompositionChange(e);
+      if (!e.composing) requestClear();
+    },
+    onSelectionChange({ start, end }: { start: number; end: number }) {
+      // 成功应用受控空串时 AppKit 只通知选区归零，不会再发 onChange。
+      if (!start && !end && !bridgeText() && !inputAdapter.isComposing) lastNativeText = "";
+    },
+    onChange(e: { value: string }) {
+      const prior = lastNativeText;
+      lastNativeText = e.value;
+      bridgeText.set(e.value);
+      if (!prior.startsWith(e.value)) {
+        inputAdapter.handleInputChange({ value: e.value.startsWith(prior)
+          ? e.value.slice(prior.length) : e.value });
+      }
+      if (!inputAdapter.isComposing) requestClear();
+    },
+  };
+}
+
 /**
  * 右侧 Host Chromium 浏览器面板（R6a / R6b）：
  * - 选区引用仅来自 Host 冻结帧，按不可信网页内容加入当前草稿；
@@ -395,15 +435,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     }
   });
 
-  // 同一帧内可能连续收到多次完整文本。仅向网页转发新增内容，并在原生提交后清空缓冲。
-  const bridgeText = signal("");
-  let clearTimer: ReturnType<typeof setTimeout> | undefined;
-  function resetBridge() {
-    clearTimeout(clearTimer);
-    clearTimer = setTimeout(() => {
-      if (alive && !inputAdapter.isComposing) bridgeText.set("");
-    }, 0);
-  }
+  const bridge = createBrowserTextBridge(inputAdapter);
 
   async function run(action: () => Promise<unknown>, options?: { force?: boolean }) {
     const myGen = bindingGeneration;
@@ -544,7 +576,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     bindingGeneration += 1;
     clearTimeout(refreshTimer);
     clearTimeout(resizeTimer);
-    clearTimeout(clearTimer);
+    bridge.reset();
     stopWindowFocus?.();
     inputAdapter.reset(false);
     if (boundBrowser) {
@@ -1439,7 +1471,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   }}
                   testID="browser.input.bridge"
                   accessibilityLabel={tr("Browser keyboard input")}
-                  value={bridgeText()}
+                  value={bridge.value()}
                   autoCorrect={false}
                   autoCapitalize="none"
                   multiline={false}
@@ -1451,21 +1483,11 @@ export function BrowserPane(props: BrowserPaneProps) {
                   }}
                   onBlur={() => {
                     inputAdapter.reset(true);
-                    bridgeText.set("");
+                    bridge.reset();
                   }}
-                  onCompositionChange={(e) => {
-                    inputAdapter.handleCompositionChange(e);
-                    if (!e.composing) resetBridge();
-                  }}
-                  onChange={(e) => {
-                    const prior = bridgeText();
-                    bridgeText.set(e.value);
-                    if (!prior.startsWith(e.value)) {
-                      inputAdapter.handleInputChange({ value: e.value.startsWith(prior)
-                        ? e.value.slice(prior.length) : e.value });
-                    }
-                    if (!inputAdapter.isComposing) resetBridge();
-                  }}
+                  onCompositionChange={bridge.onCompositionChange}
+                  onSelectionChange={bridge.onSelectionChange}
+                  onChange={bridge.onChange}
                   onPaste={(e) => {
                     inputAdapter.handlePaste(e);
                   }}

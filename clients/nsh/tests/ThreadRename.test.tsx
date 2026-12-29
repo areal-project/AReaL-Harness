@@ -90,3 +90,12 @@ test("right click Rename gives the editor focus without clicking the input", asy
   await app.keyboard.press("escape");
   await app.waitFor("id:sidebar.rename.input", { state: "gone" });
 });
+
+for (const id of ["running", "attention"]) {
+  test("Archive is disabled for a thread marked " + id, async () => {
+    const app = await open("./ThreadRenameProbe.tsx", { platform: "macos", width: 460, height: 600 });
+    await app.rightClick("id:sidebar.thread/p/" + id);
+    await app.waitFor("Archive");
+    expect(app.enabled("Archive")).toBe(false);
+  });
+}

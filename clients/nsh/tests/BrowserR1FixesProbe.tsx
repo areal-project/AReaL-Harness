@@ -1,4 +1,4 @@
-import { mount, Text, View, signal } from "nsh";
+import { mount, Text, View, signal, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { AppShell } from "../app-shell/AppShell";
@@ -156,6 +156,8 @@ export function mountBrowserR1FixesProbe() {
         } as T;
       }
       if (method === "browser.session.subscribe") {
+        const code = await Storage.getItem("probe.rejectSubscribe");
+        if (code) throw Object.assign(Error(code), { code, rpcError: true });
         return {
           subscriptionId: `sub-${++shellSubSeq}`,
           sequence: 0,

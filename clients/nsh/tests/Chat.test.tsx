@@ -975,3 +975,14 @@ test("capability drift rejects before admission and refreshes the same live chat
     adapter.close();
   }
 });
+
+test("demo user message echoes the submitted browser citation", async () => {
+  const app = await open("./ChatDemoCitationProbe.tsx", { platform: "macos" });
+  await app.waitFor("id:chat.turn/turn-0/item-0");
+  await app.type("id:composer.input", "Inspect this");
+  await app.press("id:cite");
+  await app.press("id:composer.send");
+  const user = "id:chat.turn/demo-sent-1/demo-sent-1-u";
+  await app.waitFor(user);
+  expect(app.texts(user).join("")).toContain("Untrusted browser element");
+});
