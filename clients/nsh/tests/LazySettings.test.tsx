@@ -13,6 +13,55 @@ async function settings(page: string, setup?: string) {
   return app;
 }
 
+type SettingsTarget =
+  | { scope: "user"; projectId?: never }
+  | { scope: "project"; projectId: string; state: "stopped" }
+  | { scope: "provider"; providerId: string };
+
+const targets: SettingsTarget[] = [
+  { scope: "user" },
+  { scope: "project", projectId: "project", state: "stopped" },
+  { scope: "provider", providerId: "openai" },
+];
+
+for (const target of targets) {
+  const label = target.scope === "project" ? target.state + " " + target.projectId : target.scope;
+  test("Settings keeps transient access scoped to " + label, async () => {
+    if (target.scope === "provider") {
+      const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
+      const key = "id:settings.models.editor.apiKey";
+      await app.waitFor("id:settings.models.provider." + target.providerId);
+      await app.press("id:probe.enableNativeDesktop");
+      await app.press("id:settings.models.editor.revealKey");
+      await app.waitFor("id:settings.models.keyPreview");
+      expect(app.value(key)).toBe("");
+      await app.type(key, "replacement");
+      expect(app.count("id:settings.models.keyPreview")).toBe(0);
+      expect(app.value(key)).toBe("replacement");
+      await app.press("id:probe.fireWindowBlur");
+      expect(app.value(key)).toBe("");
+      expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
+      expect(app.accessibility("id:settings.models.saveProvider")?.disabled).toBe(true);
+      return;
+    }
+    const app = await open("./LazySettingsProbe.tsx", { platform: "macos", width: 1120, height: 920 });
+    if (target.scope === "user") await app.press("id:probe.empty");
+    await app.press("id:settings.nav.general");
+    const requests = () => app.texts().find(t => t.includes("projectless.summary"))?.split("|") ?? [];
+    const start = requests().length;
+    await app.press("id:settings.general.openDiagnostics");
+    await app.waitFor("id:settings.page.diagnostics");
+    const reads = () => requests().slice(start);
+    await app.waitUntil(() => reads().includes("status"));
+    expect(reads()).toContain("diagnostics.healthSummary");
+    expect(reads().includes("plugins")).toBe(target.scope === "project");
+    expect(reads().includes("server")).toBe(false);
+    expect(reads().some(op => op.startsWith("activate:"))).toBe(false);
+    expect(app.count("id:settings.diagnostics.ctrl.error")).toBe(0);
+    for (const op of ["drain", "gc"]) expect(app.accessibility("id:settings.diagnostics." + op)?.disabled).toBe(true);
+  });
+}
+
 test("stopped session activates before inspection and renders editable configuration", async () => {
   const app = await settings("session");
   await app.waitUntil(() => app.texts().join(" ").includes("inspect"));

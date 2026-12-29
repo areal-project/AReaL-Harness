@@ -7,7 +7,9 @@ test("Swarm is absent without negotiation", async () => {
         width: 1440,
         height: 900,
     });
-    await app.waitFor("id:changes.toggle");
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    expect(app.count("id:workbench.tab.swarm")).toBe(0);
     for (const id of ["toggle", "strip", "breadcrumb", "sidecar"])
         expect(app.count("id:swarm." + id)).toBe(0);
 });
@@ -17,8 +19,10 @@ test("Swarm sidecar, explicit reply through live member Composer and diff", asyn
         width: 1440,
         height: 900,
     });
-    await app.waitFor("id:swarm.toggle");
-    await app.press("id:swarm.toggle");
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.swarm");
+    await app.press("id:workbench.tab.swarm");
     await app.press("id:swarm.start");
     await app.waitFor("id:swarm.overview");
     await app.waitFor("id:swarm.needsUser");
@@ -63,8 +67,10 @@ async function sidecar(scene: string, start = true) {
     const app = await open("./visual/SwarmApp.tsx", {
         platform: "macos", width: 1440, height: 900, storage: { scene },
     });
-    await app.waitFor("id:swarm.toggle");
-    await app.press("id:swarm.toggle");
+    await app.waitFor("id:workbench.toggle");
+    await app.press("id:workbench.toggle");
+    await app.waitFor("id:workbench.tab.swarm");
+    await app.press("id:workbench.tab.swarm");
     if (start) {
         await app.press("id:swarm.start");
         await app.waitFor("id:swarm.overview");
@@ -179,4 +185,21 @@ test("Direct send displays the message without an Error prefix and keeps the dra
     await app.waitFor("id:chat.error");
     expect(app.texts()).toContain("Member send failed");
     expect(app.value("id:composer.input")).toBe("keep this");
+});
+
+test("Swarm patch owns its width without changing the next tab's expand state", async () => {
+    const app = await sidecar("worktree");
+    await app.press("id:swarm.tab.Members");
+    await app.press("id:swarm.changes.reader");
+    await app.waitFor("id:swarm.patch");
+    expect(app.count("id:workbench.expand")).toBe(0);
+    await app.press("id:workbench.tab.files");
+    expect(app.layout("id:inspector.root")!.width).toBe(620);
+    await app.press("id:workbench.expand");
+    expect(app.layout("id:inspector.root")!.width).toBe(820);
+    await app.press("id:workbench.tab.swarm");
+    expect(app.count("id:workbench.expand")).toBe(0);
+    await app.press("id:workbench.tab.files");
+    await app.press("id:workbench.expand");
+    expect(app.layout("id:inspector.root")!.width).toBe(620);
 });

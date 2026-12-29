@@ -241,6 +241,7 @@ export function mountBrowserR1FixesProbe() {
         } as T;
       }
       if (method === "browser.page.command" && params.op === "input") {
+        if ((params.event as { kind?: string }).kind === "resize") pushLog("resize");
         return {
           commandId,
           method,
@@ -771,7 +772,7 @@ export function mountBrowserR1FixesProbe() {
         {() => {
           const m = mode();
           if (m === "agent-shell") {
-            return <AppShell adapter={shellHost} demo={false} />;
+            return <AppShell adapter={shellHost} demo={false} browserObserver={{ onPaneReady: () => pushLog("pane.mount") }} />;
           }
           if (m === "crash-older") {
             return (

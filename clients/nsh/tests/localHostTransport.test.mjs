@@ -223,6 +223,20 @@ test("shell create carries the supplied generation before opening a thread", asy
   assert.equal(frames.length, 1);
 });
 
+test("create cannot borrow an open thread's generation for another project", async (t) => {
+  const { host, frames } = await transport(t);
+  await host.openThread(context.projectId, "thread");
+  const projectId = "other-project";
+  await assert.rejects(host.command("session.create", { projectId }), { submissionUnknown: false });
+  assert.equal(frames.length, 0);
+
+  const serviceGeneration = "other-generation";
+  await host.command("session.create", { projectId, serviceGeneration });
+  assert.equal(frames.length, 1);
+  checkFrame(frames[0], "session.create");
+  assert.deepEqual(frames[0].context, { ...context, projectId, serviceGeneration });
+});
+
 test("live session mutations inherit the selected project generation", async (t) => {
   const { host, frames } = await transport(t);
   const { projectId } = context;

@@ -5,8 +5,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("Swarm inspector, wide patch and 34pt summary · " + colorScheme, async () => {
         const app = await open("./SwarmApp.tsx", { width: 1440, height: 900, colorScheme });
         const path = ".nsh/visual/swarm-" + colorScheme;
-        await app.waitFor("id:swarm.toggle");
-        await app.press("id:swarm.toggle");
+        await app.waitFor("id:workbench.toggle");
+        await app.press("id:workbench.toggle");
+        await app.waitFor("id:workbench.tab.swarm");
+        await app.press("id:workbench.tab.swarm");
         await app.waitFor("id:swarm.start");
         await app.press("id:swarm.start");
         await app.waitFor("id:swarm.needsUser");
@@ -14,9 +16,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(app.spanStyle("text:Needs you · 1").color.slice(0, 7)).toBe(
             surfacePalette(colorScheme).warningText,
         );
-        expect(app.viewStyle("id:swarm.toggle")?.backgroundColor?.slice(0, 7)).toBe(
-            surfacePalette(colorScheme).surfaceElevated,
-        );
+        expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
+        expect(app.texts("id:workbench.tab.swarm.badge")).toEqual(["1"]);
         await app.screenshot(path + "-overview.png");
         await app.press("id:swarm.tab.Board");
         await app.waitUntil(() => app.texts().includes("Checked both routes."));

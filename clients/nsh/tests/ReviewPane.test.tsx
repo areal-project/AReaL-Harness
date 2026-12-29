@@ -71,7 +71,8 @@ test("AppShell sends structured review comments once and waits for the original 
   const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1440, height: 960 });
   await app.waitFor("Loaded thread thread-main");
   await app.type("id:composer.input", "unrelated draft");
-  await app.press("id:changes.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.changes");
   await app.waitFor("id:review.patch");
   await app.press("after");
   await app.type("id:review.comment.draft", "fix this");
@@ -97,7 +98,8 @@ test("Changes can grow past the split threshold without losing a line draft at 1
   const app = await open("./StandaloneShellProbe.tsx", { platform: "macos", width: 1440, height: 900 });
   await app.waitFor("Loaded thread thread-main");
   await app.press("id:sidebar.collapse");
-  await app.press("id:changes.toggle");
+  await app.press("id:workbench.toggle");
+  await app.press("id:workbench.tab.changes");
   await app.waitFor("id:review.patch");
   await app.press("after");
   await app.type("id:review.comment.draft", "still editing");
