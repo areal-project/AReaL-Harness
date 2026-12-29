@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "areal-client-core"
-version = "0.1.42"
+version = "0.1.43"
 dependencies = [
  "areal-protocol",
  "serde",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "areal-client-transport"
-version = "0.1.42"
+version = "0.1.43"
 dependencies = [
  "areal-protocol",
  "libc",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "areal-host-protocol"
-version = "0.1.42"
+version = "0.1.43"
 dependencies = [
  "serde",
  "serde_json",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "areal-protocol"
-version = "0.1.42"
+version = "0.1.43"
 dependencies = [
  "areal-host-protocol",
  "serde",
