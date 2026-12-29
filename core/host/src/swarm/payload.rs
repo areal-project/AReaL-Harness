@@ -123,6 +123,12 @@ fn sensitive(s: &str) -> bool {
         || name.ends_with(".pem")
 }
 pub(super) fn file(root: &Path, path: &str) -> Result<()> {
+    check_path(root, path, false)
+}
+pub(super) fn diff_path(root: &Path, path: &str) -> Result<()> {
+    check_path(root, path, true)
+}
+fn check_path(root: &Path, path: &str, allow_deleted: bool) -> Result<()> {
     ensure!(
         !path.starts_with('~')
             && !path.contains([':', '\\', '\0'])
@@ -132,74 +138,80 @@ pub(super) fn file(root: &Path, path: &str) -> Result<()> {
         err(INVALID)
     );
     let base = root.canonicalize().map_err(|_| err(INVALID))?;
-    let real = base.join(path).canonicalize().map_err(|_| err(INVALID))?;
-    ensure!(
-        real.is_file()
-            && real
-                .strip_prefix(&base)
-                .is_ok_and(|r| r.iter().all(|s| !sensitive(&s.to_string_lossy()))),
-        err(INVALID)
-    );
+    // 删除文件可能连父目录也已消失。逐层检查，不能把断链或逃逸的链接当作已删除。
+    let mut real = base.clone();
+    for segment in path.split('/') {
+        real.push(segment);
+        match real.symlink_metadata() {
+            Err(e) if allow_deleted && e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Ok(metadata) if metadata.is_symlink() => {
+                real = real.canonicalize().map_err(|_| err(INVALID))?;
+                ensure!(
+                    real.strip_prefix(&base)
+                        .is_ok_and(|r| r.iter().all(|s| !sensitive(&s.to_string_lossy()))),
+                    err(INVALID)
+                );
+            }
+            Ok(_) => (),
+            Err(_) => return Err(err(INVALID)),
+        }
+    }
+    ensure!(real.is_file(), err(INVALID));
     Ok(())
 }
-fn private_text(s: &str) -> bool {
-    let lower = s.to_ascii_lowercase();
-    [
-        "bearer ",
-        "authorization:",
-        "api_key=",
-        "apikey=",
-        "password=",
-        "token=",
-        "private key-----",
-        "ghp_",
-        "github_pat_",
-    ]
-    .iter()
-    .any(|k| lower.contains(k))
-        || s.split([' ', '\n', '\t', '"', '\'', '=', '(', ':'])
-            .any(|w| {
-                w.starts_with('/')
-                    || w.starts_with("~/")
-                    || w.starts_with("sk-")
-                    || w.starts_with('\\')
-            })
+
+fn redact(text: &str) -> std::borrow::Cow<'_, str> {
+    static PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+        r#"(?i)(?:authorization:\s*(?:bearer\s+|basic\s+)?|bearer\s+|(?:api_?key|password|token)\s*=\s*)"#,
+        r#"(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&]+)"#,
+        r#"|(?:ghp_|github_pat_|sk-(?:live-|test-|proj-|[\w-]{16}))[\w-]*"#,
+        r#"|-----[^\n]*private key-----"#,
+        r#"|(?P<prefix>^|[\s"'=(\[,:+\-])(?:/(?:Users|home|private|var|tmp|etc)/|~/|[a-z]:\\)[^\s"'<>),;]*"#,
+    )).unwrap()
+    });
+    PRIVATE.replace_all(text, "$prefix[redacted]")
 }
 
-// 先按文件剥离敏感段、按整行脱敏，再分页，避免凭据跨页后绕过检查。
+fn visible_header(paths: &str) -> bool {
+    let pair = if let Some(quoted) = paths.strip_prefix("\"a/").and_then(|s| s.strip_suffix('"')) {
+        quoted.split_once("\" \"b/")
+    } else {
+        paths.strip_prefix("a/").and_then(|s| s.split_once(" b/"))
+    };
+    pair.is_some_and(|(a, b)| a == b && !a.split('/').any(sensitive))
+}
+
+// 先按文件剥离敏感段、按内容脱敏，再分页，避免凭据跨页泄露或改写游标。
 pub(super) fn safe_diff(raw: &str) -> String {
     let mut result = String::new();
     let mut visible = false;
     for line in raw.split_inclusive('\n') {
-        if line.starts_with("diff --git ") {
-            visible = line
-                .trim_end_matches('\n')
-                .strip_prefix("diff --git a/")
-                .is_some_and(|paths| {
-                    paths.split_once(" b/").is_some_and(|(a, b)| {
-                        a == b && !a.contains('\\') && !a.split('/').any(sensitive)
-                    })
-                });
+        if let Some(paths) = line.strip_prefix("diff --git ") {
+            visible = visible_header(paths.trim_end_matches('\n'));
         }
         if visible {
-            if private_text(line.trim_start_matches(['+', '-', ' '])) {
-                result.push_str("[redacted]\n");
-            } else {
-                result.push_str(line);
-            }
+            result.push_str(&redact(line));
         }
     }
     result
 }
 fn scrub(value: &mut Value) {
     match value {
-        Value::String(s) => {
-            if private_text(s) {
-                *s = "[redacted]".into();
+        Value::Array(a) => a.iter_mut().for_each(scrub),
+        Value::Object(o) => {
+            for (key, child) in o {
+                if matches!(
+                    key.as_str(),
+                    "text" | "title" | "plan" | "brief" | "summary" | "role" | "topic" | "reason"
+                ) && let Value::String(s) = child
+                {
+                    *s = redact(s).into_owned();
+                } else {
+                    scrub(child);
+                }
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(scrub),
-        Value::Object(o) => o.values_mut().for_each(scrub),
         _ => {}
     }
 }

@@ -329,6 +329,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "rcgen",
+ "regex",
  "reqwest",
  "ring",
  "rusqlite",

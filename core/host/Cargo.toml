@@ -29,6 +29,7 @@ areal-http.workspace = true
 chrono-tz.workspace = true
 rusqlite.workspace = true
 jsonschema.workspace = true
+regex = "1.12.3"
 tempfile.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
