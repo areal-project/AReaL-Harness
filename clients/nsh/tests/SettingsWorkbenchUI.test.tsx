@@ -288,6 +288,9 @@ test("[R1 P1-2 & P1-3] Reveal disabled without nativeDesktop, in-flight reveal i
   await app.waitUntil(() =>
     app.texts().some((t) => t.includes("opens=1") && t.includes("auth.openai.com")),
   );
+  await app.waitFor("id:settings.models.chatgpt.authConfirm", { state: "gone" });
+  expect(app.count("id:settings.models.chatgpt.error")).toBe(0);
+  expect(app.count("id:settings.models.chatgpt.notice")).toBe(1);
 });
 
 test("[R1 P1-1, P1-3, P1-4, P2-1, P2-2, P2-5] Plugin cred invalidation, Plugin OAuth states, Skills scope generation isolation, multibyte UTF-8 + Markdown preview, and Try-in-Draft structured chip", async () => {
