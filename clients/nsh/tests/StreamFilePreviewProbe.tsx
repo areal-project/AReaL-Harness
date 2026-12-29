@@ -1,4 +1,5 @@
 import { mount, signal, Text, View } from "nsh";
+import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import { sessionActions } from "../features/chat/actions";
@@ -22,6 +23,15 @@ const BLOB_TOOL_IMG = "areal://blob/" + "c".repeat(64);
 
 const events = signal<string[]>([]);
 const pushEvent = (entry: string) => events.set([...events(), entry]);
+
+let delayNext = false;
+let resume: (() => void) | undefined;
+async function hold(kind: string) {
+  delayNext = false;
+  pushEvent("waiting:" + kind);
+  await new Promise<void>((resolve) => { resume = resolve; });
+  pushEvent("finished:" + kind);
+}
 
 onExternalUrlAttempt((url) => pushEvent(`externalUrl:${url}`));
 
@@ -286,6 +296,7 @@ host.actions = (identity) =>
 
 const TREE_FILES: Record<string, Array<{ name: string; dir: boolean; size: number; hidden: boolean }>> = {
   "": [
+    { name: "user-shot.png", dir: false, size: 12, hidden: false },
     { name: "src", dir: true, size: 0, hidden: false },
     { name: "docs", dir: true, size: 0, hidden: false },
     { name: "assets", dir: true, size: 0, hidden: false },
@@ -323,6 +334,7 @@ host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
     const request = params.request as Record<string, unknown>;
     if (request.operation === "list") {
       const folder = String(request.path ?? "");
+      if (delayNext && folder === "docs") await hold("list");
       const entries = TREE_FILES[folder] ?? [];
       return { path: folder, truncated: false, total: entries.length, entries } as T;
     }
@@ -341,7 +353,7 @@ host.request = async <T,>(method: string, params?: Record<string, unknown>) => {
         token: `tok-${turnId}`,
         turnId,
         git: false,
-        files: TURN_FILES.files,
+        files: [{...TURN_FILES.files[1], path: "nested/src/utils.ts"}, ...TURN_FILES.files],
       } as T;
     }
     if (request.operation === "review") {
@@ -382,6 +394,10 @@ const externalFileOps = {
     return { mode: 0o644, isFile: () => path.includes("."), isDirectory: () => !path.includes("."), isSymbolicLink: () => false };
   },
   async openPath(absPath: string) {
+    if (delayNext) {
+      await hold("external");
+      throw Error("No handler");
+    }
     pushEvent(`openPath:${absPath}`);
   },
   async revealPath(absPath: string) {
@@ -392,6 +408,10 @@ const externalFileOps = {
 mount(() => (
   <Window id="main" title="StreamFilePreviewProbe" defaultSize={{ width: 1320, height: 880 }}>
     <View class="flex-1">
+      <View class="flex-row">
+        <Button testID="probe.delay" onPress={() => { delayNext = true; }}>Delay</Button>
+        <Button testID="probe.resume" onPress={() => resume?.()}>Resume</Button>
+      </View>
       <Text testID="probe.events" class="text-xs text-muted-foreground">
         {() => events().join(" | ")}
       </Text>

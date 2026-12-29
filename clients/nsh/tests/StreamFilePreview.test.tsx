@@ -135,6 +135,15 @@ test("Stage 3: stream Markdown links, workspace images, tool cards, file summary
   await app.keyboard.press("escape");
   await app.waitUntil(() => app.count("id:stream.image.modal") === 0);
 
+  const reads = () => eventsText().split("blob:artifact.read:aaaa").length - 1;
+  const beforeCollapse = reads();
+  await app.press("id:attachment.preview.toggle.chat.turn/turn-1/u-1.0");
+  await app.waitUntil(() => app.count("id:attachment.image.open.chat.turn/turn-1/u-1.0") === 0);
+  await app.press("id:attachment.preview.toggle.chat.turn/turn-1/u-1.0");
+  await app.waitFor("id:attachment.image.open.chat.turn/turn-1/u-1.0");
+  expect(reads() > beforeCollapse).toBe(true);
+  expect(eventsText()).not.toContain("hostMedia:readImage:user-shot.png");
+
   // 3. Markdown links in Transcript:
   //    (a) Code link with :42 opens right-side FilesPane on src/app.ts + L42 badge
   await app.press("Link app.ts:42");
@@ -296,5 +305,27 @@ test("restored projects recover once on denial only with the exact current folde
     expect(grants).toBe(1);
     expect(opened).toBe(pick === "/repo" ? 1 : 0);
     if (pick === null) expect(!result.ok && result.cancelled).toBe(true);
+  }
+});
+
+test("newer tree selection wins over a delayed ancestor and a late failed native open", async () => {
+  const app = await open("./StreamFilePreviewProbe.tsx", {platform:"macos", width:1320, height:960});
+  const logged = (event: string) => app.texts().some((text) => text.includes(event));
+  await app.waitFor("Link app.ts:42");
+  await app.press("Link app.ts:42");
+  await app.waitFor("id:files.editor");
+  for (const [kind, link, name] of [["list", "Link guide.md", "utils.ts"], ["external", "Link deck.pptx", "app.ts"]]) {
+    await app.press("id:probe.delay");
+    await app.press(link);
+    await app.waitUntil(() => logged("waiting:" + kind));
+    await app.press(name);
+    await app.waitUntil(() => app.texts().includes("src/" + name));
+    await app.waitFor("id:files.editor");
+    await app.press("id:probe.resume");
+    await app.waitUntil(() => logged("finished:" + kind));
+    await app.waitFor("id:files.editor");
+    expect(app.texts()).toContain("src/" + name);
+    expect(logged("workspace.read:docs/guide.md")).toBe(false);
+    expect(app.count("id:files.binary")).toBe(0);
   }
 });
