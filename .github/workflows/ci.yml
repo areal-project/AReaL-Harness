@@ -47,6 +47,7 @@ jobs:
       verify_build: ${{ steps.plan.outputs.verify_build }}
       verify_native_schema: ${{ steps.plan.outputs.verify_native_schema }}
       verify_tests: ${{ steps.plan.outputs.verify_tests }}
+      verify_doc_tests: ${{ steps.plan.outputs.verify_doc_tests }}
       verify_integration: ${{ steps.plan.outputs.verify_integration }}
       native: ${{ steps.plan.outputs.native }}
       rust_test_matrix: ${{ steps.plan.outputs.rust_test_matrix }}
@@ -445,9 +446,9 @@ jobs:
   # 唯一 Linux sccache 发布者 & 并行 nextest 归档生产者：统一以 --workspace 一次编译全部可移植测试，
   # 通过 -E 按包过滤拆出 3 份 <350 MB 归档（engine / host / runtime），避免重复特性编译与大归档传输瓶颈。
   linux-nextest-build:
-    name: Linux nextest test archives
+    name: Linux nextest archives and doc-tests
     needs: plan
-    if: ${{ needs.plan.outputs.verify_tests == 'true' }}
+    if: ${{ needs.plan.outputs.verify_tests == 'true' || needs.plan.outputs.verify_doc_tests == 'true' }}
     outputs:
       nextest_ready: ${{ steps.nextest-engine-artifact.outputs.artifact-id != '' && steps.nextest-host-artifact.outputs.artifact-id != '' && steps.nextest-runtime-artifact.outputs.artifact-id != '' && steps.nextest-archive.outputs.engine_archive_sha256 != '' && steps.nextest-archive.outputs.host_archive_sha256 != '' && steps.nextest-archive.outputs.runtime_archive_sha256 != '' }}
       nextest_engine_sha256: ${{ steps.nextest-archive.outputs.engine_archive_sha256 }}
@@ -495,6 +496,7 @@ jobs:
             sccache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Build single-compile binary-filtered cargo-nextest archives and verify exact parity
         id: nextest-archive
+        if: ${{ needs.plan.outputs.verify_tests == 'true' }}
         run: |
           mkdir -p target/ci/nextest-parity
           HOST_FILTER='package(areal-host) | package(areal-app-server) | package(areal-server) | package(areal-cli) | package(areal-tui)'
@@ -591,6 +593,27 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      # 文档测试与归档使用相同的工作区、特性和 test profile。让 Cargo 在原目录校验并复用依赖。
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ always() && !cancelled() && needs.plan.outputs.verify_doc_tests == 'true' }}
+        with:
+          name: ci-plan-${{ github.run_id }}
+          path: target/ci
+      - name: Run workspace doc-tests with nextest build artifacts
+        if: ${{ always() && !cancelled() && needs.plan.outputs.verify_doc_tests == 'true' }}
+        env:
+          NO_PROXY: 127.0.0.1,localhost
+        run: |
+          t0=$(date +%s)
+          python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-doc-tests --item rust-doc-tests --output target/ci/checks/linux-nextest-build
+          echo "canary: workspace-doc-tests elapsed=$(( $(date +%s) - t0 ))s"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() && !cancelled() && needs.plan.outputs.verify_doc_tests == 'true' }}
+        with:
+          name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-linux-nextest-build
+          path: target/ci/checks/linux-nextest-build/
+          if-no-files-found: error
+          retention-days: 7
       - name: Save Linux sccache on main
         id: sccache-save
         if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
@@ -602,10 +625,10 @@ jobs:
         if: always()
         run: sccache --show-stats
 
-  # 并行次级 Linux Rust 生产者（只读 sccache + mold）：并行执行预编译 Schema 校验、doc-test 与
+  # 并行次级 Linux Rust 生产者（只读 sccache + mold）：执行预编译 Schema 校验与
   # 原生/容器测试二进制封包，消除对 linux-rust-build 与 rust-tests 的关键路径阻塞。
   linux-native-schema-build:
-    name: Linux schema, doc-tests and native test binaries
+    name: Linux schema and native test binaries
     needs: plan
     if: ${{ needs.plan.outputs.verify_native_schema == 'true' }}
     outputs:
@@ -655,7 +678,7 @@ jobs:
         with:
           name: ci-plan-${{ github.run_id }}
           path: target/ci
-      - name: Build prebuilt schema examples and execute schema + doc-test checks
+      - name: Build prebuilt schema examples and execute schema checks
         env:
           NO_PROXY: 127.0.0.1,localhost
         run: |
@@ -664,7 +687,7 @@ jobs:
           t1=$(date +%s)
           echo "canary: schema-examples-build elapsed=$(( t1 - t0 ))s"
           AREAL_SCHEMA_BIN_DIR="$PWD/target/debug/examples" python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" --groups verify-native-schema --output target/ci/checks/linux-native-schema-build 2>&1 | tee target/ci/linux-native-schema-build.log
-          echo "canary: schema-and-doctests elapsed=$(( $(date +%s) - t1 ))s"
+          echo "canary: schema-checks elapsed=$(( $(date +%s) - t1 ))s"
       - name: Build and stage native integration and container test binaries
         id: stage-native-tests
         if: ${{ always() && !cancelled() }}
