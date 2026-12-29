@@ -130,6 +130,12 @@ export class Row {
   /** 返回与 `<TextView searchMatches>` UTF-16 偏移完全对齐的可搜索纯文本。 */
   searchableText(): string {
     if (this.cachedSearchable !== undefined) return this.cachedSearchable;
+    if (this.view.kind === "userMessage" && this.view.attachments.length) {
+      // 正文从零开始与 TextView 对齐，附件名仍可独立命中。
+      const { copyText, attachments } = this.view;
+      this.cachedSearchable = [copyText, ...attachments.map(item => item.name ?? item.type)].filter(Boolean).join("\n");
+      return this.cachedSearchable;
+    }
     if (this.type !== "agentMessage") {
       this.cachedSearchable = this.text;
       return this.cachedSearchable;

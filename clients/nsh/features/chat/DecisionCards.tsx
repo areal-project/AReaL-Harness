@@ -1,3 +1,4 @@
+import { layerStack } from "../../ui-kit/layerStack";
 import { statusText, tr } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, computed, effect, keymap, signal, untracked, type InputRef, type ViewRef } from "nsh";
 import { windowState } from "nsh/desktop";
@@ -405,6 +406,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                           variant="outline"
                           size="xs"
                           testID="decision.load"
+                          disabled={isLocked()}
                           onPress={() => void runRefresh()}
                         >
                           {tr("Load")}
@@ -427,6 +429,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                           variant="outline"
                           size="xs"
                           testID="decision.retry"
+                          disabled={isLocked()}
                           onPress={() => void runRefresh()}
                         >
                           <Icon icon={RefreshCw} size={12} class={iconClassFor(s, "default")} />
@@ -458,6 +461,7 @@ export function DecisionCards(props: DecisionCardsProps) {
                 const questionCard = cur.detail.value;
                 return (
                   <QuestionCardView
+                    pendingCount={() => snap().count}
                     collapsed={() => deferredQuestion() === questionCard}
                     onCollapse={value => deferredQuestion.set(value ? questionCard : undefined)}
                     card={questionCard}
@@ -950,6 +954,7 @@ function BrowserApprovalPreview(props: {
 }
 
 function QuestionCardView(props: {
+  pendingCount: () => number;
   collapsed: () => boolean;
   onCollapse: (value: boolean) => void;
   card: QuestionCard;
@@ -1024,7 +1029,7 @@ function QuestionCardView(props: {
     props.restoreFocus?.();
   };
   effect(() => {
-    if (collapsed() || props.locked() || composing()) return;
+    if (collapsed() || props.locked() || composing() || layerStack.top()) return;
     if (focused()) return keymap.bind({ "mod+enter": advance, escape: later }, { when: "always", forFocus: true });
     const bindings: Record<string, () => void> = {
       up: () => cycle(-1), down: () => cycle(1), escape: later, "mod+enter": advance,
@@ -1038,7 +1043,9 @@ function QuestionCardView(props: {
     <View testID="decision.question" focusable ref={node => { root = node; }}>
       {() => collapsed() ? (
         <Button size="sm" variant="ghost" testID="decision.question.expand" onPress={() => { props.onCollapse(false); root?.focus(); }}>
-          {tr("Question waiting · Expand")}
+          {props.pendingCount() > 1
+            ? tr("Question waiting · {0} pending · Expand", props.pendingCount())
+            : tr("Question waiting · Expand")}
         </Button>
       ) : (
         <View class="px-3 py-2 gap-2">

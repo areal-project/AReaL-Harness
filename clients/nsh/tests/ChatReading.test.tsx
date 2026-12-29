@@ -187,3 +187,23 @@ test("user bubble copies only the dragged selection, while Copy keeps the litera
   await app.waitUntil(() => app.clipboard() === prompt);
   await app.waitFor("Copied");
 });
+
+test("user prompt search offsets follow rendered UTF-16 text before attachment names", () => {
+  const snapshot = live("a", "reply");
+  snapshot.turns[0].items[0] = { id: "u", type: "userMessage", text: "", content: [
+    { type: "file", name: "outline.pdf" }, { type: "text", text: "📄 first" },
+    { type: "file", name: "notes.txt" }, { type: "text", text: "second" },
+  ] };
+  const row = new Rows(snapshot).at(0);
+  expect(row.searchableText().indexOf("second")).toBe("📄 first\n".length);
+  expect(row.searchableText()).toContain("outline.pdf");
+});
+
+test("find marks an attachment-only user bubble as the active match", async () => {
+  const app = await openReading();
+  await app.press("id:attachment");
+  await app.waitFor("id:chat.find");
+  await app.type("id:chat.find", "outline");
+  await app.waitFor("id:chat.match");
+  expect(app.count("id:chat.match")).toBe(1);
+});

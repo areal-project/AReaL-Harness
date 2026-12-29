@@ -1478,6 +1478,8 @@ export function Transcript(props: {
                   const isThis = feedback?.key === r.key;
                   const copied = isThis && feedback.ok;
                   const hasText = view.copyText.trim().length > 0;
+                  const attachmentMatch = currentIndex !== null && (!hasText || matches[currentIndex].end > view.copyText.length);
+                  const textMatches = matches.filter(match => match.end <= view.copyText.length);
                   const adv = props.advanced;
                   const advSnap = adv?.snapshot();
                   const isEditingThis = Boolean(
@@ -1507,6 +1509,7 @@ export function Transcript(props: {
                   return (
                     <View style={{ alignItems: "flex-end", width: "100%", gap: 4 }}>
                       <View
+                        testID={attachmentMatch ? "chat.match" : undefined}
                         style={{
                           maxWidth: "76%",
                           borderRadius: 18,
@@ -1514,11 +1517,11 @@ export function Transcript(props: {
                           paddingRight: 14,
                           paddingTop: 10,
                           paddingBottom: 10,
-                          backgroundColor: palette.userBubble,
+                          backgroundColor: attachmentMatch ? palette.accent : palette.userBubble,
                           gap: 8,
                         }}
                       >
-                        {hasText ? promptText(view.copyText, matches, currentIndex) : null}
+                        {hasText ? promptText(view.copyText, textMatches, attachmentMatch ? null : currentIndex) : null}
 
                         {view.attachments.length > 0 ? (
                           <AttachmentPreviewList

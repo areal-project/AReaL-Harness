@@ -886,6 +886,7 @@ const zhCN = {
   "Document: {0}": "文档：{0}",
   "Previous question": "上一个问题",
   "Next question": "下一个问题",
+  "Question waiting · {0} pending · Expand": "有问题待回答 · 共 {0} 项待处理 · 展开",
   "Question waiting · Expand": "有问题待回答 · 展开",
   "Answer later": "稍后回答",
   "Clear the draft to approve this plan.": "清空草稿后即可批准此计划。",

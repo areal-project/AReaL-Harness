@@ -407,6 +407,7 @@ test("question shortcuts select, collapse, resume and submit without consuming c
   await app.waitFor("id:decision.question.expand");
   expect(app.count(option(2))).toBe(0);
   expect(app.count("id:decision.queue")).toBe(0);
+  expect(app.texts()).toContain("Question waiting · 2 pending · Expand");
   await app.type("id:composer.input", "draft 1");
   await app.press("id:decision.question.expand");
   await app.keyboard.press("enter");
@@ -418,4 +419,23 @@ test("question shortcuts select, collapse, resume and submit without consuming c
   await app.keyboard.press("mod+enter");
   await app.waitFor("id:decision.accepted");
   expect(app.value("id:composer.input")).toBe("draft 1");
+});
+
+test("composer popover suspends question selection and submission shortcuts", async () => {
+  const app = await open("./visual/ProdDecisionCardsApp.tsx", { platform: "macos", width: 960, height: 720 });
+  await app.waitFor("id:decision.approval");
+  await app.press("id:decision.queue.next");
+  await app.waitFor("id:decision.question.options");
+  await app.press("id:decision.question.option.0");
+  await app.press("id:decision.question.next");
+  await app.waitFor("id:decision.question.submit");
+  const chosen = "id:decision.question.option.1";
+  await app.press(chosen);
+  await app.press("id:composer.permissionMenu");
+  for (const key of ["1", "down", "enter"]) {
+    await app.waitFor("id:composer.permissionPopover");
+    await app.keyboard.press(key);
+    expect(app.accessibility(chosen)?.selected).toBe(true);
+    expect(app.count("id:decision.accepted")).toBe(0);
+  }
 });

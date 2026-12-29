@@ -20,7 +20,10 @@ mount(() => {
     const turns = s.turns.slice();
     const turn = turns.at(-1)!;
     const suffix = action === "burst" ? "\n\nStreaming a long line of Markdown".repeat(15) + "\n\nBurst complete" : " hello";
-    if (action === "review") {
+    if (action === "attachment") {
+      turns.push({ id: "20", status: "completed", items: [{ id: "u", type: "userMessage", text: "",
+        content: [{ type: "file", name: "outline.pdf" }] }] });
+    } else if (action === "review") {
       const content = [{ type: "text", text: "", contextParts: [{ type: "reviewComment", comment: {
         id: "c", path: "hello.ts", side: "additions", start: 7, end: 8, body: "Check the greeting suffix",
         root: "root", scope: "unstaged", ref: "", token: "patch", head: "", base: "", snippet: "hello",
@@ -34,11 +37,11 @@ mount(() => {
     <Window id="main" title="Reading">
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: "row" }}>
-          {["append", "burst", "send", "switch", "review"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
+          {["append", "burst", "send", "switch", "review", "attachment"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
         </View>
         <Transcript snapshot={snapshot} publish={snapshot.set} fail={(s) => { throw Error(s); }}
           workflow={new ExistingThreadWorkflow(adapter, "p", "thread")}
-          chat={{ adapter, projectId: "p", threadId: "thread",
+          chat={{ get findOpen() { return snapshot().turns.at(-1)?.id === "20"; }, adapter, projectId: "p", threadId: "thread",
             // 无头剪贴板只返回 requested，断言仍读取实际写入的内容。
             clipboardWriter: async text => {
               const result = await Clipboard.writeText(text);
