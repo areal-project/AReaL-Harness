@@ -1,7 +1,12 @@
 import { createLocalTlsFixture } from "./desktop-network-smoke.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
-import { createFixtureThread, readDesktopSnapshot, until } from "./support/desktop-fixture.mjs";
+import {
+  createFixtureThread,
+  libraryCommand,
+  readDesktopSnapshot,
+  until,
+} from "./support/desktop-fixture.mjs";
 import { selectCreatedConversation } from "./smoke-navigation.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -56,6 +61,8 @@ async function launch(executable, name, reopen = false) {
   ])
     delete env[key];
   if (executable) delete env.AREAL_CORE_BIN;
+  else if (name === "active")
+    env.AREAL_UPDATE_FEED_URL = read("./src/update/config.cjs").githubFeedUrl;
   let executablePath = executable || read("electron");
   if (name === "native" && !reopen) {
     // 直接作为测试进程的子进程启动时，macOS 可能拒绝应用写入自身包。按正常桌面入口
@@ -105,10 +112,117 @@ async function openUpdate(page) {
   await trigger.waitFor();
   if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
 }
+// 只在候选端运行，旧基线仍按原配置走签名升级。模拟下载，真实走 Main 安装准备，
+// 在包检查完成后主动撤销，既不提交 Squirrel，也能核实取消时重新拉起了工作进程。
+async function activeFeatureProfile({ app, page }) {
+  await page.getByTestId("areal-workbench").waitFor();
+  await until(
+    async () =>
+      (await readDesktopSnapshot(page)).projects.some((project) => project.state?.connected),
+    "active profile project connected",
+  );
+  const version = "99.0.0";
+  await app.evaluate(({ app }, version) => {
+    const read = process
+      .getBuiltinModule("module")
+      .createRequire(app.getAppPath() + "/package.json");
+    const { autoUpdater } = read("electron-updater");
+    const { githubReleaseUrl } = read("./src/update/config.cjs");
+    const gate = read("./src/update/package-users.cjs");
+    const probe = (globalThis.activeUpdate = { workers: [] });
+    read("node:diagnostics_channel").subscribe("child_process", ({ process: child }) => {
+      child.once("spawn", () => {
+        if (
+          child.spawnfile !== process.execPath ||
+          !child.spawnargs.some((arg) => arg.endsWith("/SnapShotAccessibilityWorker.cjs"))
+        )
+          return;
+        const record = { pid: child.pid, ready: false, exited: false };
+        probe.workers.push(record);
+        child.on("message", (message) => {
+          if (message === "ready") record.ready = true;
+        });
+        child.once("exit", () => {
+          record.exited = true;
+        });
+      });
+    });
+    autoUpdater.checkForUpdates = async () => ({
+      updateInfo: {
+        version,
+        files: [
+          {
+            url: `${githubReleaseUrl}/gui-v${version}/AReaLHarness-${version}-macos-arm64.zip`,
+            size: 123,
+            sha512: Buffer.alloc(64).toString("base64"),
+          },
+        ],
+      },
+    });
+    autoUpdater.downloadUpdate = async () => {};
+    const release = gate.releasePackageForInstall;
+    gate.releasePackageForInstall = async (options) => {
+      probe.atScan = structuredClone(probe.workers);
+      await release(options);
+      probe.released = true;
+      throw Object.assign(new Error("Smoke cancellation"), { code: "LIFECYCLE_BLOCKED" });
+    };
+  }, version);
+  const settings = await page.evaluate(async () => {
+    window.arealDesktop.onUpdate((state) => {
+      window.activeUpdateState = state;
+    });
+    await window.arealDesktop.setSnapShotShortcutSuppressed(true);
+    return (await window.arealDesktop.getSnapShotState()).settings;
+  });
+  await libraryCommand(page, {
+    operation: "settings",
+    key: "snapShot",
+    value: { ...settings, snapShotEnabled: true, snapShotIncludeAccessibility: true },
+  });
+  const observe = () => app.evaluate(() => globalThis.activeUpdate);
+  const ready = (worker) => worker?.ready && !worker.exited;
+  const before = await until(observe, "SnapShot standby ready", {
+    accept: (p) => ready(p.workers[0]),
+  });
+  for (const [action, expected] of [
+    ["check", "available"],
+    ["download", "ready"],
+    ["install", "deferred"],
+  ]) {
+    await page.evaluate(
+      ([action, version]) => window.arealDesktop.downloadUpdate(action, version),
+      [action, action === "check" ? undefined : version],
+    );
+    await page.waitForFunction((status) => window.activeUpdateState?.status === status, expected);
+  }
+  const scanned = await observe();
+  assert.equal(
+    await page.evaluate(() => window.activeUpdateState.diagnosticCode),
+    "LIFECYCLE_BLOCKED",
+  );
+  assert.deepEqual(scanned.atScan, [{ ...before.workers[0], exited: true }]);
+  assert.equal(scanned.released, true);
+  const result = await until(observe, "SnapShot standby resumed", {
+    accept: (p) => ready(p.workers[1]),
+  });
+  assert.notEqual(result.workers[1].pid, before.workers[0].pid);
+  await writeFile(join(scratch, "active-feature.json"), JSON.stringify(result, null, 2));
+  checks.push(
+    "candidate SnapShot accessibility standby ready, exited before package scan, resumed after canceled install",
+  );
+}
+
 let instance;
 let candidateServer;
 let stopWorker;
 try {
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "active");
+    await activeFeatureProfile(instance);
+    await close(instance);
+    instance = null;
+  }
   instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "feedback");
   const { app, page } = instance;
   await page.getByTestId("areal-workbench").waitFor();

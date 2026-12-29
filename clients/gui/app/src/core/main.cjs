@@ -198,6 +198,8 @@ function startDesktop() {
     revealWindow: (opts) => windowController.revealWindow(opts),
     announceWindowOpened: () => windowController.announceWindowOpened(),
     settleWindow: windowController.settleWindow,
+    beforePackageRelease: () => snapShots?.suspendForInstall(),
+    afterPackageReleaseCanceled: () => snapShots?.resumeAfterInstall(),
     getBackend: () => backend,
   });
 
@@ -593,7 +595,7 @@ function startDesktop() {
               await networkRefresh;
             },
             hasWork: () => installBlocked() || serviceBackend.hasUpdateWork(),
-            onState: (state) => {
+            onState: (state, blockers) => {
               const blocked = state?.diagnosticCode === "LIFECYCLE_BLOCKED";
               if (state?.status === "error" || blocked) {
                 diagnostics.record({
@@ -601,6 +603,7 @@ function startDesktop() {
                   name: "updater",
                   outcome: "failed",
                   code: blocked ? "LIFECYCLE_BLOCKED" : "UPDATER_ERROR",
+                  blockers,
                 });
               }
               const window = windowController.getWindow();

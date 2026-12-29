@@ -200,8 +200,24 @@ test("operations isolate concurrent events and export only projected fields", as
     { mode: 0o600 },
   );
 
+  diagnostics.record({
+    type: "operation",
+    name: "updater",
+    outcome: "failed",
+    code: "LIFECYCLE_BLOCKED",
+    blockers: [
+      { pid: 32, parent: 1, uid: 0, name: "ShipIt", path: secret },
+      { pid: 44, name: secret, uid: secret, parent: -1 },
+      { pid: -1, name: "areal" },
+    ],
+  });
   const merged = await diagnostics.collect({ mainRoot, hostRoot });
+  assert.deepEqual(merged.runs[0].events.find((e) => e.name === "updater").blockers, [
+    { pid: 32, name: "ShipIt", parent: 1, uid: 0 },
+    { pid: 44, name: "other" },
+  ]);
   const mergedJson = JSON.stringify(merged);
+  assert.ok(!mergedJson.includes(secret));
   assert.ok(!mergedJson.includes("private-secret"));
   assert.ok(!mergedJson.includes("etc/passwd"));
   const rendererErrEvent = merged.runs[0].events.find((e) => e.type === "renderer-error");

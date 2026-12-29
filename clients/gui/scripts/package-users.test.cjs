@@ -81,6 +81,7 @@ async function fixture(t, scenario = "main") {
   if (scenario === "missing") command = helper + " --monitor-self";
   const lookups = [];
   const holder = {};
+  const delays = [];
   const holderRow = (time) => row(holder.executable, time, holder.uid, holder.parent);
   let scans = 0;
   const original = childProcess.execFile;
@@ -115,7 +116,7 @@ async function fixture(t, scenario = "main") {
     }
     if (args[1] === "executable-paths" || _file === "/usr/bin/osascript") {
       lookups.push(_file);
-      if (holder.uid === 0) delete holder.uid;
+      if (holder.uid === 0 && --holder.rootScans === 0) delete holder.uid;
       if (holder.executable) return { stdout: JSON.stringify({ [pid]: holder.kernel }) };
       if (scenario === "broken binary" && _file === cli)
         throw Object.assign(new Error(), { code: "ENOENT" });
@@ -191,6 +192,9 @@ async function fixture(t, scenario = "main") {
       releasePackageForInstall({
         backend,
         offline: true,
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
         repair,
         packaged: true,
         executable,
@@ -198,6 +202,7 @@ async function fixture(t, scenario = "main") {
         home,
       }),
     lookups,
+    delays,
     holder,
     bundle,
     executable,
@@ -210,6 +215,11 @@ async function fixture(t, scenario = "main") {
 for (const scenario of [
   "own",
   "launchd",
+  "persistent root",
+  "gone before kernel",
+  "live without kernel",
+  "replaced before kernel",
+  "denied without kernel",
   "early",
   "foreign",
   "misplaced",
@@ -227,6 +237,7 @@ for (const scenario of [
   "alias",
 ]) {
   test("native package recheck with ShipIt: " + scenario, async (t) => {
+    if (process.getuid() === 0) t.mock.method(process, "getuid", () => 501);
     const f = await fixture(t);
     const framework = "Contents/Frameworks/Squirrel.framework";
     const local = join(f.bundle, framework);
@@ -248,7 +259,12 @@ for (const scenario of [
     f.holder.executable = occupant;
     f.holder.kernel =
       scenario === "unknown" ? null : scenario === "spoof" ? foreign : await realpath(occupant);
-    if (scenario === "reused") f.holder.started = "Fri Oct 30 12:00:01 2026";
+    if (scenario.includes("kernel")) f.holder.kernel = undefined;
+    if (scenario === "gone before kernel") f.holder.psError = { code: 1, stderr: "" };
+    if (scenario === "denied without kernel")
+      f.holder.psError = { code: 1, stderr: "permission denied" };
+    if (scenario === "reused" || scenario === "replaced before kernel")
+      f.holder.started = "Fri Oct 30 12:00:01 2026";
     if (scenario === "uid") f.holder.uid = process.getuid() + 1;
     if (scenario === "parent") f.holder.parent = process.pid;
     if (scenario === "exited") f.holder.psError = { code: 1, stderr: "" };
@@ -266,7 +282,10 @@ for (const scenario of [
     const files = [{ url, size: 123, sha512: Buffer.alloc(64).toString("base64") }];
     const native = t.mock.fn(async () => {
       f.holder.executable = occupant;
-      if (scenario === "launchd") f.holder.uid = 0;
+      if (scenario === "launchd" || scenario === "persistent root") {
+        f.holder.uid = 0;
+        f.holder.rootScans = scenario === "launchd" ? 3 : Infinity;
+      }
     });
     const updater = Object.assign(new (require("node:events").EventEmitter)(), {
       setFeedURL() {},
@@ -275,6 +294,7 @@ for (const scenario of [
       quitAndInstall: t.mock.fn(),
     });
     let blocked;
+    const onState = t.mock.fn();
     const controller = createUpdater({
       updater,
       config: { feedUrl: githubFeedUrl },
@@ -284,7 +304,7 @@ for (const scenario of [
         scenario === "alias"
           ? join(dirname(f.bundle), "bundle alias.app/Contents/MacOS/AReaL Harness GUI")
           : f.executable,
-      onState() {},
+      onState,
       hasWork: async () => false,
       prepareInstall: async () => ({
         clientQuitPrepared: true,
@@ -305,7 +325,23 @@ for (const scenario of [
     await controller.check();
     assert.equal((await controller.download()).status, "ready");
     const result = await controller.install();
-    const allowed = ["own", "launchd", "foreign", "exited", "alias"].includes(scenario);
+    const allowed = [
+      "own",
+      "launchd",
+      "foreign",
+      "exited",
+      "alias",
+      "gone before kernel",
+      "replaced before kernel",
+    ].includes(scenario);
+    if (scenario === "launchd") assert.deepEqual(f.delays, [100, 100, 100]);
+    if (scenario === "persistent root") assert.deepEqual(f.delays, [100, 100, 100, 100]);
+    if (scenario === "cli") {
+      const [state, blockers] = onState.mock.calls.at(-1).arguments;
+      assert.equal(state.diagnosticCode, "LIFECYCLE_BLOCKED");
+      assert.equal("blockers" in state, false);
+      assert.deepEqual(blockers, [{ pid: f.pid, name: "areal", parent: 1, uid: process.getuid() }]);
+    }
     assert.equal(result.status, allowed ? "installing" : "error");
     if (!allowed) assert.equal(blocked?.code, "LIFECYCLE_BLOCKED");
     assert.equal(native.mock.callCount(), scenario === "early" ? 0 : 1);
@@ -494,3 +530,37 @@ for (const scenario of ["symlink", "directory", "foreign owner", "file sync", "p
     admitPackageLaunch(executable);
   });
 }
+
+test("Electron main child process inventory requires install cleanup for every bundle user", async () => {
+  const { readdir, readFile } = require("node:fs/promises");
+  const root = join(__dirname, "../app/src");
+  const ts = require("typescript");
+  const inventory = {};
+  const marker = /^(?:fork|spawn|ELECTRON_RUN_AS_NODE)$/;
+  for (const file of await readdir(root, { recursive: true })) {
+    if (!/\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)(?:generated|build)\/|\.test\./.test(file))
+      continue;
+    const source = await readFile(join(root, file), "utf8");
+    if (!/\b(?:fork|spawn|ELECTRON_RUN_AS_NODE)\b/.test(source)) continue;
+    const sites = [];
+    const visit = (node) => {
+      if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && marker.test(node.text))
+        sites.push(node.text);
+      ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+    if (sites.length) inventory[file] = sites;
+  }
+  // 无障碍工作进程由安装钩子等待退出。快捷键监听器执行系统程序，不占用应用包。
+  assert.deepEqual(inventory, {
+    "core/snapshots/SnapShotAccessibilityProcess.ts": ["fork", "ELECTRON_RUN_AS_NODE"],
+    "core/snapshots/MacModifierPairShortcutProcess.ts": ["spawn"],
+  });
+  assert.match(
+    await readFile(join(root, "core/snapshots/MacModifierPairShortcutProcess.ts"), "utf8"),
+    /\.spawn\(\s*"\/usr\/bin\/osascript"/,
+  );
+  const main = await readFile(join(root, "core/main.cjs"), "utf8");
+  assert.match(main, /beforePackageRelease:\s*\(\) => snapShots\?\.suspendForInstall\(\)/);
+  assert.match(main, /afterPackageReleaseCanceled:\s*\(\) => snapShots\?\.resumeAfterInstall\(\)/);
+});

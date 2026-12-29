@@ -17,7 +17,7 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备和包占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string,diagnosticCode?:string}} UpdateState */
-/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:(quitConfirmed?:boolean)=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
+/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:(quitConfirmed?:boolean)=>Promise<unknown>,onState?:(state:UpdateState,blockers?:unknown)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {bundleExecutable?:string,updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
@@ -92,13 +92,15 @@ function createUpdater({
     detail,
     diagnosticCode,
   });
-  const publish = () => onState?.(state());
-  /** @param {UpdateStatus} next @param {string} [code] */
-  const set = (next, nextDetail = "", code) => {
+  // 进程身份只交给主进程诊断，不能进入渲染端的更新状态。
+  /** @param {unknown} [blockers] */
+  const publish = (blockers) => onState?.(state(), blockers);
+  /** @param {UpdateStatus} next @param {string} [code] @param {unknown} [blockers] */
+  const set = (next, nextDetail = "", code, blockers) => {
     diagnosticCode = code;
     status = next;
     detail = nextDetail;
-    publish();
+    publish(blockers);
   };
   // 更新器异常可能包含下载地址、票据或本机路径。只传递已知类别，不透传原文。
   /** @param {unknown} cause @param {string} fallback */
@@ -167,10 +169,12 @@ function createUpdater({
     installUnconfirmed = true;
     // 超时不能取消 Squirrel，磁盘版本也不能证明没有迟到安装。保留退出门闩，不重放安装。
     nativeFailure = true;
+    const code = diagnose(error, "UPDATE_INSTALL");
     set(
       "error",
       nativeText(hostStopped ? "update.stageFailed" : "update.stageUnconfirmed"),
-      diagnose(error, "UPDATE_INSTALL"),
+      code,
+      code === "LIFECYCLE_BLOCKED" && "blockers" in error ? error.blockers : undefined,
     );
     await showNativeRecovery();
   }

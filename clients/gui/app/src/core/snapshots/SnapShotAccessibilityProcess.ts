@@ -17,12 +17,15 @@ export type AccessibilityRead = {
 
 export type AccessibilityProcess = {
   readonly alive: boolean;
+  readonly exited: Promise<void>;
   readonly read: (request: SnapShotAccessibilityRequest) => AccessibilityRead;
   readonly close: () => void;
 };
 
 export type AccessibilityProcessPool = {
   readonly warm: () => void;
+  readonly suspendForInstall: () => Promise<void>;
+  readonly resumeAfterInstall: () => void;
   readonly cool: () => void;
   readonly read: (request: SnapShotAccessibilityRequest) => AccessibilityRead;
   readonly close: () => void;
@@ -40,6 +43,7 @@ const completedRead = (context?: CapturedWindowAccessibilityContext): Accessibil
 
 const unavailableProcess = (): AccessibilityProcess => ({
   alive: false,
+  exited: Promise.resolve(),
   read: () => completedRead(),
   close: () => undefined,
 });
@@ -61,6 +65,8 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
     return unavailableProcess();
   }
 
+  const exited = promiseResolvers<void>();
+  let escalation: NodeJS.Timeout | undefined;
   let ready = false;
   let request: SnapShotAccessibilityRequest | undefined;
   let startedResolve: (() => void) | undefined;
@@ -81,7 +87,11 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
     clearTimers();
     startedResolve?.();
     resultResolve?.(context);
-    worker.kill();
+    if (worker.pid && worker.exitCode === null && worker.signalCode === null) {
+      worker.kill("SIGTERM");
+      escalation = setTimeout(() => worker.kill("SIGKILL"), 1_000);
+      escalation.unref();
+    }
   };
   const sendRequest = () => {
     if (!ready || !request || settled) return;
@@ -108,10 +118,18 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
       finish(message.context);
     }
   });
-  worker.once("error", () => finish());
-  worker.once("exit", () => finish());
+  // 返回读取结果或发出信号都不能证明子进程已经释放安装包。启动失败可能只有 close。
+  const onExit = () => {
+    finish();
+    clearTimeout(escalation);
+    exited.resolve();
+  };
+  worker.on("error", () => finish());
+  worker.once("exit", onExit);
+  worker.once("close", onExit);
 
   return {
+    exited: exited.promise,
     get alive() {
       return !settled;
     },
@@ -133,42 +151,51 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
 
 export function makeSnapShotAccessibilityProcessPool(workerPath: string): AccessibilityProcessPool {
   let standby: AccessibilityProcess | undefined;
-  const active = new Set<AccessibilityProcess>();
+  const workers = new Set<AccessibilityProcess>();
   let closed = false;
+  let suspended = false;
 
+  const start = () => {
+    const worker = startSnapShotAccessibilityProcess(workerPath);
+    workers.add(worker);
+    void worker.exited.then(() => workers.delete(worker));
+    return worker;
+  };
   const warm = () => {
-    if (closed || standby?.alive) return;
-    standby = startSnapShotAccessibilityProcess(workerPath);
+    if (closed || suspended || standby?.alive) return;
+    standby = start();
   };
   const cool = () => {
     standby?.close();
     standby = undefined;
   };
 
+  const stopAll = () => {
+    standby = undefined;
+    for (const worker of workers) worker.close();
+  };
+
   return {
     warm,
     cool,
+    suspendForInstall: async () => {
+      suspended = true;
+      stopAll();
+      await Promise.all(Array.from(workers, (worker) => worker.exited));
+    },
+    resumeAfterInstall: () => {
+      suspended = false;
+    },
     read: (request) => {
-      if (closed) return completedRead();
-      const workerProcess = standby?.alive
-        ? standby
-        : startSnapShotAccessibilityProcess(workerPath);
+      if (closed || suspended) return completedRead();
+      const worker = standby?.alive ? standby : start();
       standby = undefined;
       warm();
-      active.add(workerProcess);
-      const read = workerProcess.read(request);
-      void read.result.then(
-        () => active.delete(workerProcess),
-        () => active.delete(workerProcess),
-      );
-      return read;
+      return worker.read(request);
     },
     close: () => {
-      if (closed) return;
       closed = true;
-      cool();
-      for (const workerProcess of active) workerProcess.close();
-      active.clear();
+      stopAll();
     },
   };
 }

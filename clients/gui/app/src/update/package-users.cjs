@@ -2,6 +2,7 @@
 "use strict";
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const { setTimeout: delay } = require("node:timers/promises");
 const { realpath } = require("node:fs/promises");
 const { join, dirname, basename } = require("node:path");
 const execute = promisify(execFile);
@@ -15,7 +16,12 @@ const canonical = (path) => realpath(path).catch(() => null);
 const blocked = (message, children = []) =>
   Object.assign(new Error(message), {
     code: "LIFECYCLE_BLOCKED",
-    blockers: children.map(({ pid, executable }) => ({ pid, name: basename(executable) })),
+    blockers: children.map(({ pid, executable, parent, uid }) => ({
+      pid,
+      name: basename(executable),
+      parent,
+      uid,
+    })),
   });
 /** @param {string[]} args */
 const processList = (args) =>
@@ -75,6 +81,23 @@ function processes(stdout) {
 /** @param {ReturnType<typeof processes>[number]|undefined} a @param {ReturnType<typeof processes>[number]} b */
 const sameProcess = (a, b) =>
   !!a && a.pid === b.pid && a.uid === b.uid && a.started === b.started && a.parent === b.parent;
+/** @param {ReturnType<typeof processes>[number]} child @param {string} shipIt @param {unknown} actual */
+async function verifiedOrExitedShipIt(child, shipIt, actual) {
+  if (child.uid === 0 || child.uid !== process.getuid?.()) return false;
+  const missing = typeof actual !== "string";
+  if (!missing && (!actual.startsWith("/") || (await canonical(actual)) !== shipIt)) return false;
+  try {
+    const after = processes(
+      await processList(["-p", String(child.pid), "-o", "pid=,ppid=,uid=,lstart=,comm="]),
+    )[0];
+    if (!after || after.pid !== child.pid) return false;
+    // 内核路径缺失时只接受原进程已退出的证据，仍存活或无法解析均阻止安装。
+    if (missing) return !sameProcess(after, child);
+    return sameProcess(after, child) && after.executable === child.executable;
+  } catch (error) {
+    return processExited(error);
+  }
+}
 /** @param {{pid:number,parent:number,uid:number,started:string,executable:string}} child @param {string} database */
 async function ownsReporter(child, database) {
   if (child.uid !== process.getuid?.()) return false;
@@ -246,9 +269,9 @@ async function isProvablyUnrelatedPsLine(
   if (!actual) return deletedExecutableOutside(pid, comm, bundle);
   return actual !== bundle && !actual.startsWith(bundle + "/");
 }
-/** @typedef {{packaged?:boolean,repair?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
+/** @typedef {{packaged?:boolean,repair?:boolean,sleep?:(ms:number)=>Promise<void>,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
 /** @param {PackageOptions} [options] @returns {Promise<void>} */
-async function assertPackageUsersReleased(options = {}, retry = true) {
+async function assertPackageUsersReleased(options = {}, retries = 4) {
   const { packaged, executable = process.execPath, profile, home } = options;
   if (!packaged || process.platform !== "darwin") return;
   const actual = await realpath(executable);
@@ -369,28 +392,19 @@ async function assertPackageUsersReleased(options = {}, retry = true) {
     )
       continue;
     if (basename(child.executable) === "ShipIt" || (path && basename(path) === "ShipIt")) {
-      // launchd 刚拉起的 ShipIt 可能尚未降权。重新全量核对一次，绝不放行 root。
-      if (retry && shipIt && path === shipIt && child.parent === 1 && child.uid === 0)
-        return assertPackageUsersReleased(options, false);
-      const actual = kernel[child.pid];
       if (
         shipIt &&
         shipIt.startsWith(framework + "/") &&
         shipIt.endsWith("/Resources/ShipIt") &&
         path === shipIt &&
-        child.parent === 1 &&
-        child.uid === process.getuid?.() &&
-        typeof actual === "string" &&
-        actual.startsWith("/") &&
-        (await canonical(actual)) === shipIt
+        child.parent === 1
       ) {
-        const args = ["-p", String(child.pid), "-o", "pid=,ppid=,uid=,lstart=,comm="];
-        try {
-          const after = processes(await processList(args))[0];
-          if (sameProcess(after, child) && after?.executable === child.executable) continue;
-        } catch (error) {
-          if (processExited(error)) continue;
+        // launchd 拉起到降权之间短暂显示为 root，每次等待后重新核查整个安装包。
+        if (child.uid === 0 && retries > 0) {
+          await (options.sleep ?? delay)(100);
+          return assertPackageUsersReleased(options, retries - 1);
         }
+        if (await verifiedOrExitedShipIt(child, shipIt, kernel[child.pid])) continue;
       }
       blockers.push(child);
       continue;
