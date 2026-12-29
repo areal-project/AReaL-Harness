@@ -68692,7 +68692,7 @@
           "fileRef": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^(?![/~]|[a-zA-Z][a-zA-Z0-9+.\\-]*:)(?!.*(?:^|/)(?:\\.{1,2}|\\.env(?:\\.[^/]*)?|credentials(?:\\.[^/]*)?|id_rsa|id_ed25519)(?:/|$))[^/\\\\\\u0000]+(?:/[^/\\\\\\u0000]+)*$"
+            "pattern": "^(?![/~]|[a-zA-Z][a-zA-Z0-9+.\\-]*:)(?!.*(?:^|/)(?:\\.{1,2}|\\.[eE][nN][vV](?:\\.[^/]*)?|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS](?:\\.(?:[jJ][sS][oO][nN]|[yY][mM][lL]|[yY][aA][mM][lL]|[tT][oO][mM][lL]|[iI][nN][iI]|[tT][xX][tT]|[xX][mM][lL]|[pP][lL][iI][sS][tT]|[pP][eE][mM]|[kK][eE][yY]|[eE][nN][vV]))?|[iI][dD]_(?:[rR][sS][aA]|[eE][dD]25519)(?:\\.[^/]*)?)(?:/|$))[^/\\\\\\u0000]+(?:/[^/\\\\\\u0000]+)*$"
           }
         },
         "required": [
@@ -68770,6 +68770,29 @@
         "summary",
         "status"
       ],
+      "additionalProperties": false
+    },
+    "SwarmOpenAsksDelta": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "$ref": "#/$defs/SwarmOpenAsks"
+        },
+        "removedAskIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "removedInteractionIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
       "additionalProperties": false
     },
     "SwarmOpenAsks": {
@@ -70402,7 +70425,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "pattern": "^(?![/~]|[a-zA-Z][a-zA-Z0-9+.\\-]*:)(?!.*(?:^|/)(?:\\.{1,2}|\\.env(?:\\.[^/]*)?|credentials(?:\\.[^/]*)?|id_rsa|id_ed25519)(?:/|$))[^/\\\\\\u0000]+(?:/[^/\\\\\\u0000]+)*$"
+          "pattern": "^(?![/~]|[a-zA-Z][a-zA-Z0-9+.\\-]*:)(?!.*(?:^|/)(?:\\.{1,2}|\\.[eE][nN][vV](?:\\.[^/]*)?|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS](?:\\.(?:[jJ][sS][oO][nN]|[yY][mM][lL]|[yY][aA][mM][lL]|[tT][oO][mM][lL]|[iI][nN][iI]|[tT][xX][tT]|[xX][mM][lL]|[pP][lL][iI][sS][tT]|[pP][eE][mM]|[kK][eE][yY]|[eE][nN][vV]))?|[iI][dD]_(?:[rR][sS][aA]|[eE][dD]25519)(?:\\.[^/]*)?)(?:/|$))[^/\\\\\\u0000]+(?:/[^/\\\\\\u0000]+)*$"
         },
         "byteOffset": {
           "type": "integer",
@@ -70976,7 +70999,7 @@
               "$ref": "#/$defs/SwarmMessage"
             },
             "openAsksDelta": {
-              "$ref": "#/$defs/SwarmOpenAsks"
+              "$ref": "#/$defs/SwarmOpenAsksDelta"
             },
             "resyncRequired": {
               "type": "boolean"
@@ -71055,6 +71078,20 @@
             "topic": "main",
             "text": "Review",
             "createdAtMs": 123
+          },
+          "openAsksDelta": {
+            "added": [
+              {
+                "source": "board_ask",
+                "askId": "next",
+                "kind": "clarification",
+                "targetMemberId": "reviewer",
+                "summary": "Which file?"
+              }
+            ],
+            "removedAskIds": [
+              "previous"
+            ]
           }
         },
         {
@@ -71107,6 +71144,20 @@
               "topic": "main",
               "text": "Review",
               "createdAtMs": 123
+            },
+            "openAsksDelta": {
+              "added": [
+                {
+                  "source": "board_ask",
+                  "askId": "next",
+                  "kind": "clarification",
+                  "targetMemberId": "reviewer",
+                  "summary": "Which file?"
+                }
+              ],
+              "removedAskIds": [
+                "previous"
+              ]
             }
           }
         },

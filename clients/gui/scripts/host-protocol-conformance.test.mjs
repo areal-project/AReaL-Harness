@@ -319,6 +319,55 @@ test("Swarm enforces byte limits and explicit fork and Ask semantics on both ent
   for (const tool of schema.$defs.SwarmToolsV1.examples) conforms("#/$defs/SwarmToolsV1", tool);
 });
 
+test("Swarm file references and diff paths allow source and reject credential names", () => {
+  for (const [path, allowed] of [
+    ["core/host/src/workbench_owner/credentials.rs", true],
+    ["src/credentials.ts", true],
+    ["dir/.ENV", false],
+    ["dir/.Env.production", false],
+    ["Credentials.json", false],
+    ["config/CREDENTIALS.YmL", false],
+    ["credentials", false],
+    ["ID_RSA", false],
+    ["ssh/Id_Ed25519.pem", false],
+    ["src/../file", false],
+  ]) {
+    conforms("#/$defs/SwarmAttachments", [{ fileRef: path }], allowed);
+    conforms("#/$defs/SwarmMemberDiffParams", { swarmId: "s", memberId: "m", path }, allowed);
+  }
+});
+
+test("Swarm board events add and remove asks without replacing the snapshot", () => {
+  const event = example("#/$defs/SwarmBoardPosted");
+  const delta = {
+    added: [
+      {
+        source: "board_ask",
+        askId: "next",
+        kind: "clarification",
+        targetMemberId: "reviewer",
+        summary: "Which file?",
+      },
+    ],
+    removedAskIds: ["previous"],
+  };
+  const frame = { ...event, openAsksDelta: delta };
+  conforms("#/$defs/SwarmBoardPosted", JSON.parse(JSON.stringify(frame)));
+  assert.deepEqual(event.openAsksDelta, delta);
+  conforms("#/$defs/SwarmBoardPosted", {
+    ...event,
+    openAsksDelta: { removedInteractionIds: ["i"] },
+  });
+  for (const invalid of [
+    delta.added,
+    { ...delta, extra: true },
+    { removedAskIds: [""] },
+    { removedInteractionIds: [42] },
+  ]) {
+    conforms("#/$defs/SwarmBoardPosted", { ...event, openAsksDelta: invalid }, false);
+  }
+});
+
 test("Swarm ordinary and resync notifications keep all five identity fields", () => {
   for (const event of ["swarm.updated", "swarm.board.posted", "swarm.member.stateChanged"]) {
     const ref = schema["x-current"].loopback.events[event];

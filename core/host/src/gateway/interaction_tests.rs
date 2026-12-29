@@ -4297,12 +4297,17 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut fixture = Fixture::new().await;
+            fixture.grant("a", |grant| {
+                grant["capabilities"] = json!(["observe", "answer", "submit", "manage"]);
+            });
             let mut session = fixture.session("a");
+            session.authorize(None, "manage").unwrap();
             session.gui_read = true;
             session.gui_write = true;
-            for enabled in [false, true] {
+            for (enabled, offered) in [(false, true), (true, false), (true, true)] {
+                let negotiated = enabled && offered;
                 fixture.host.gateway.enable_swarm.set(enabled);
-                session.swarm_v1 = fixture.host.gateway.negotiate_swarm(true);
+                session.swarm_v1 = fixture.host.gateway.negotiate_swarm(offered);
                 let ready = session.describe(true);
                 assert_eq!(ready["methods"].as_array().unwrap().len(), 26);
                 assert_eq!(
@@ -4310,7 +4315,7 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
                         .as_array()
                         .unwrap()
                         .contains(&json!("swarmV1")),
-                    enabled
+                    negotiated
                 );
                 let advertised: Vec<_> = ready["readMethods"]
                     .as_array()
@@ -4319,10 +4324,10 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
                     .filter_map(Value::as_str)
                     .filter(|name| name.starts_with("swarm."))
                     .collect();
-                assert_eq!(advertised.len(), if enabled { 5 } else { 0 });
+                assert_eq!(advertised.len(), if negotiated { 5 } else { 0 });
                 for method in swarm::WRITES.iter().copied().chain(swarm::reads()) {
                     let write = swarm::WRITES.contains(&method);
-                    assert_eq!(advertised.contains(&method), enabled && !write);
+                    assert_eq!(advertised.contains(&method), negotiated && !write);
                     let request = json!({"id":"r", "method":method, "params":{}});
                     let error = session.request(&request).await.unwrap_err();
                     let reply = session.format_error_response(&request, &error);
@@ -4334,8 +4339,15 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
                             "CAPABILITY_UNAVAILABLE"
                         }
                     );
-                    if enabled && !write {
-                        assert_eq!(reply["error"]["message"], "Swarm service unavailable");
+                    if !write {
+                        assert_eq!(
+                            reply["error"]["message"],
+                            if negotiated {
+                                "Swarm service unavailable"
+                            } else {
+                                "Swarm capability not negotiated"
+                            }
+                        );
                     }
                 }
                 assert!(matches!(
@@ -4343,6 +4355,58 @@ async fn swarm_remote_advertises_only_reads_and_rejects_writes_before_core() {
                     Err(mpsc::error::TryRecvError::Empty)
                 ));
             }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn swarm_remote_validates_params_and_live_authority_before_routing() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.host.gateway.enable_swarm.set(true);
+            let mut session = f.session("a");
+            session.gui_read = true;
+            session.swarm_v1 = f.host.gateway.negotiate_swarm(true);
+            let mut failures = Vec::new();
+            for (case, expected) in [
+                ("params", "INVALID_PARAMS"),
+                ("generation", "RESYNC_REQUIRED"),
+                ("revision", "GRANT_CHANGED"),
+                ("revoked", "GRANT_CHANGED"),
+            ] {
+                match case {
+                    "generation" => *f.host.gateway.generation.borrow_mut() = "next".into(),
+                    "revision" => {
+                        *f.host.gateway.generation.borrow_mut() = session.generation.clone();
+                        f.grant("a", |grant| grant["revision"] = json!(2));
+                    }
+                    "revoked" => f.grant("a", |grant| {
+                        grant["revision"] = json!(1);
+                        grant["status"] = json!("revoked");
+                    }),
+                    _ => {}
+                }
+                for method in swarm::reads() {
+                    let params = if case == "params" {
+                        Value::Null
+                    } else {
+                        json!({})
+                    };
+                    let request = json!({"id":"r", "method":method, "params":params});
+                    let error = session.request(&request).await.unwrap_err();
+                    let response = session.format_error_response(&request, &error);
+                    let code = &response["error"]["code"];
+                    if code != expected {
+                        failures.push(format!("{case} {method}: {code} != {expected}"));
+                    }
+                }
+            }
+            assert!(matches!(
+                f.calls.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+            assert!(failures.is_empty(), "{failures:?}");
         })
         .await;
 }

@@ -47,6 +47,12 @@ class HostProtocolTypeScriptTests(unittest.TestCase):
             "  if (JSON.stringify(JSON.parse(encoded)) !== encoded) throw Error(encoded);",
             "}",
         ]
+        consumer.append(
+            "check<Desktop.SwarmOpenAsksDelta & Client.SwarmOpenAsksDelta>({ "
+            'added: [{ source: "board_ask", askId: "next", kind: "clarification", '
+            'targetMemberId: "reviewer", summary: "Which file?" }], '
+            'removedAskIds: ["previous"], removedInteractionIds: ["i"] });'
+        )
         for alias, value in cases:
             consumer.append(f"check<Desktop.{alias} & Client.{alias}>({json.dumps(value)});")
         for method, entry in schema["x-current"]["remote"]["methods"].items():

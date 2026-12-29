@@ -1682,12 +1682,12 @@ impl Session {
             "INVALID_PARAMS"
         );
         let method = text(request, "method")?;
-        if let Some(error) = swarm::route(method, self.swarm_v1, false) {
-            return Err(error);
-        }
         let params = &request["params"];
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
+        if let Some(error) = swarm::route(method, self.swarm_v1, false) {
+            return Err(error);
+        }
         ensure!(
             self.deferred_send || !DEFERRED_METHODS.contains(&method),
             "CAPABILITY_UNAVAILABLE"

@@ -1612,12 +1612,16 @@ async fn connection(
                     Message::Text(bytes) => {
                         ensure!(alive(), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
-                        if let Some(method) = raw["method"].as_str()
-                            && let Some(error) = swarm::route(method, swarm_v1, writable && permits("submit"))
-                        {
-                            let error = read_error_for_host(Some(&host), &error, method, None);
-                            send(&mut socket, &json!({"version":VERSION,"id":raw["id"],"error":error})).await?;
-                            continue;
+                        if let Some(method) = raw["method"].as_str().filter(|m| swarm::registered(m)) {
+                            // 无法关联的请求直接断开，避免回写协议不允许的 id。
+                            let id = raw["id"].as_str().filter(|id| (1..=64).contains(&id.len())).context("invalid request")?;
+                            if let Some(error) = validate_swarm_envelope(&raw).err()
+                                .or_else(|| swarm::route(method, swarm_v1, writable && permits("submit")))
+                            {
+                                let error = read_error_for_host(Some(&host), &error, method, None);
+                                send(&mut socket, &json!({"version":VERSION,"id":id,"error":error})).await?;
+                                continue;
+                            }
                         }
                         if let Some(method)=raw["method"].as_str().filter(|m|super::NATIVE_METHODS.contains(m) && METHODS.contains(m) && !m.starts_with("web.") && (*m!="worktree.project.add" || raw["params"].get("expectedGeneration").is_some())) {
                             let result=async{
@@ -2047,6 +2051,21 @@ async fn connection(
             }
         }
     }
+    Ok(())
+}
+
+fn validate_swarm_envelope(raw: &Value) -> Result<()> {
+    ensure!(
+        raw["version"] == VERSION,
+        wire::error("unsupportedVersion", "Host requires version 1")
+    );
+    ensure!(
+        raw["params"].is_object()
+            && raw.as_object().is_some_and(|frame| frame
+                .keys()
+                .all(|key| matches!(key.as_str(), "version" | "id" | "method" | "params"))),
+        "INVALID_PARAMS"
+    );
     Ok(())
 }
 

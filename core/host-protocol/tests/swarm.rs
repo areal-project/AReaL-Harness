@@ -86,6 +86,15 @@ fn swarm_push_identity_survives_resync_and_tools_keep_fork_anchor() {
             assert!(serde_json::from_value::<LoopbackNotification>(bad).is_err());
         }
     }
+    let mut posted = schema["$defs"]["SwarmBoardPosted"]["examples"][0].clone();
+    posted["openAsksDelta"] = json!({
+        "added":[{"source":"board_ask","askId":"next","kind":"clarification",
+                  "targetMemberId":"reviewer","summary":"Which file?"}],
+        "removedAskIds":["previous"], "removedInteractionIds":["i"]
+    });
+    round_trip::<SwarmBoardPosted>(&posted);
+    posted["openAsksDelta"]["extra"] = json!(true);
+    assert!(serde_json::from_value::<SwarmBoardPosted>(posted).is_err());
     let tools = schema["$defs"]["SwarmToolsV1"]["examples"]
         .as_array()
         .unwrap();
