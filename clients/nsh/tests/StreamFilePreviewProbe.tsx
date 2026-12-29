@@ -383,7 +383,14 @@ async function mockHostMediaLoader(request: HostMediaRequest): Promise<Preview> 
   };
 }
 
+host.resolveWorkspace = async (projectId, threadId) => {
+  if (projectId !== "proj-areal" || !threadId) throw Error("Missing thread scope");
+  return "/repo";
+};
 const externalFileOps = {
+  async inspect(path: string) {
+    return { mode: 0o644, isFile: () => path.includes("."), isDirectory: () => !path.includes("."), isSymbolicLink: () => false };
+  },
   async openPath(absPath: string) {
     pushEvent(`openPath:${absPath}`);
   },

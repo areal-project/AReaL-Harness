@@ -1,4 +1,5 @@
-import { openPath, revealPath } from "nsh/desktop";
+import { lstat, type Stats } from "fs/promises";
+import { FileDialog, openPath, revealPath } from "nsh/desktop";
 import { validateHttpUrl } from "../surfaces/launch";
 
 export type StreamFileTarget = {
@@ -29,6 +30,10 @@ export type ResolvedStreamLink =
   | { kind: "blocked"; reason: string };
 
 export type ExternalFileOps = {
+  resolveRoot?: () => Promise<string>;
+  current?: () => boolean;
+  inspect?: (path: string) => Promise<Pick<Stats, "mode" | "isSymbolicLink" | "isFile" | "isDirectory">>;
+  pickRoot?: (root: string) => Promise<string | null>;
   openPath?: (absPath: string) => Promise<void>;
   revealPath?: (absPath: string) => Promise<void>;
 };
@@ -271,44 +276,69 @@ export function resolveAbsoluteWorkspacePath(
   return `${cleanRoot}/${normalized.path}`;
 }
 
-export async function openWorkspaceFileExternal(
-  relPath: string,
-  workspaceRoot?: string,
-  ops?: ExternalFileOps,
-): Promise<{ ok: true; absPath: string } | { ok: false; reason: string }> {
-  const absPath = resolveAbsoluteWorkspacePath(relPath, workspaceRoot);
-  if (!absPath) {
+const documents = new Set([
+  "pdf", "txt", "md", "rtf", "csv", "docx", "xlsx", "pptx", "pages", "numbers", "key",
+  "png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "mp3", "wav", "m4a",
+]);
+
+type FileResult =
+  | { ok: true; absPath: string; revealed?: boolean }
+  | { ok: false; reason: string; cancelled?: boolean };
+
+async function dispatchFile(relPath: string, ops: ExternalFileOps | undefined, reveal: boolean): Promise<FileResult> {
+  const cancelled = { ok: false, reason: "Cancelled", cancelled: true } as const;
+  if (!ops?.resolveRoot || !relPath || relPath.startsWith("/") || relPath.includes("\\")) {
     return { ok: false, reason: "Workspace path unavailable" };
   }
+  const current = ops.current ?? (() => true);
   try {
-    await (ops?.openPath ?? openPath)(absPath);
-    return { ok: true, absPath };
+    const root = await ops.resolveRoot();
+    const absPath = resolveAbsoluteWorkspacePath(relPath, root);
+    if (!absPath || absPath !== root + "/" + relPath || !current()) return cancelled;
+    const inspect = ops.inspect ?? lstat;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // NSH 的授权覆盖所有选过的根。逐段拒绝链接，确保系统解析后仍在本线程根下。
+        let path = root;
+        for (const part of relPath.split("/")) {
+          path += "/" + part;
+          const entry = await inspect(path);
+          if (!current()) return cancelled;
+          if (entry.isSymbolicLink() || (path !== absPath && !entry.isDirectory())) {
+            return { ok: false, reason: "Path is outside the workspace" };
+          }
+          if (path !== absPath) continue;
+          const safe = entry.isFile() && Number.isSafeInteger(entry.mode) &&
+            (entry.mode & 0o111) === 0 && documents.has(fileExtension(path));
+          if (reveal || !safe) {
+            await (ops.revealPath ?? revealPath)(path);
+            return reveal ? { ok: true, absPath } : { ok: true, absPath, revealed: true };
+          }
+          await (ops.openPath ?? openPath)(path);
+          return { ok: true, absPath };
+        }
+      } catch (error) {
+        if (attempt || (error as { code?: string })?.code !== "ERR_ACCESS_DENIED") throw error;
+        if (!current()) return cancelled;
+        const picked = await (ops.pickRoot ?? ((directory) => FileDialog.openFolder({ directory })))(root);
+        if (!picked || !current()) return cancelled;
+        if (picked !== root || await ops.resolveRoot() !== root || !current()) {
+          return { ok: false, reason: "Workspace changed" };
+        }
+      }
+    }
+    return { ok: false, reason: "Workspace path unavailable" };
   } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
 }
 
-export async function revealWorkspaceFileInFinder(
-  relPath: string,
-  workspaceRoot?: string,
-  ops?: ExternalFileOps,
-): Promise<{ ok: true; absPath: string } | { ok: false; reason: string }> {
-  const absPath = resolveAbsoluteWorkspacePath(relPath, workspaceRoot);
-  if (!absPath) {
-    return { ok: false, reason: "Workspace path unavailable" };
-  }
-  try {
-    await (ops?.revealPath ?? revealPath)(absPath);
-    return { ok: true, absPath };
-  } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : String(error),
-    };
-  }
+export function openWorkspaceFileExternal(relPath: string, _workspaceRoot?: string, ops?: ExternalFileOps) {
+  return dispatchFile(relPath, ops, false);
+}
+
+export function revealWorkspaceFileInFinder(relPath: string, _workspaceRoot?: string, ops?: ExternalFileOps) {
+  return dispatchFile(relPath, ops, true);
 }
 
 function escapeHtml(text: string): string {

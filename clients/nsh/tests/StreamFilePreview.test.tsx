@@ -81,6 +81,8 @@ test("fileRouting classifies formats, parses line anchors, and blocks traversal/
   const opened: string[] = [];
   const revealed: string[] = [];
   const ops = {
+    resolveRoot: async () => "/repo",
+    inspect: async (path: string) => ({ mode: 0o644, isFile: () => path.includes("."), isDirectory: () => !path.includes("."), isSymbolicLink: () => false }),
     openPath: async (p: string) => {
       opened.push(p);
     },
@@ -186,7 +188,8 @@ test("Stage 3: stream Markdown links, workspace images, tool cards, file summary
   await app.press("id:files.reveal");
   await app.waitUntil(() => eventsText().includes("revealPath:/repo/src/archive.bin"));
   await app.press("id:files.openExternal");
-  await app.waitUntil(() => eventsText().includes("openPath:/repo/src/archive.bin"));
+  await app.waitUntil(() => eventsText().split("revealPath:/repo/src/archive.bin").length === 3);
+  expect(eventsText()).not.toContain("openPath:/repo/src/archive.bin");
 
   // 5. TurnFileSummaryCard: click file row -> opens FilesPane; click Review -> opens ReviewPane on turn-1 & file
   await app.waitFor("id:turn.files.available.turn-1");
@@ -242,4 +245,53 @@ test("review prefers a normalized exact path and never guesses ambiguous or abse
     expect(matchReviewFile(files, "missing.ts")).toBe(undefined);
   }
   expect(matchReviewFile([other], "src/index.ts")).toBe(other);
+});
+
+test("native actions reject links across grants and only launch regular non-executable documents", async () => {
+  const log: string[] = [];
+  const ops = {
+    resolveRoot: async () => "/worktree",
+    inspect: async (path: string) => ({
+      mode: path.endsWith("run.pdf") ? 0o755 : 0o644,
+      isDirectory: () => path.endsWith(".app") || path.endsWith("alias") || path.endsWith("bundle.pdf"),
+      isFile: () => !path.endsWith(".app") && !path.endsWith("bundle.pdf"),
+      isSymbolicLink: () => path === "/worktree/alias" || path === "/worktree/link.pdf",
+    }),
+    openPath: async (path: string) => { log.push("open " + path); },
+    revealPath: async (path: string) => { log.push("show " + path); },
+  };
+  for (const file of ["alias/b.pdf", "link.pdf", "../other/b.pdf", "/other/b.pdf"]) {
+    expect((await openWorkspaceFileExternal(file, "/other", ops)).ok).toBe(false);
+    expect((await revealWorkspaceFileInFinder(file, "/other", ops)).ok).toBe(false);
+  }
+  expect(log).toEqual([]);
+  for (const file of ["run.pdf", "bundle.pdf", "fake.app", "run.command", "install.pkg", "thing.bin"]) {
+    await openWorkspaceFileExternal(file, "/other", ops);
+    expect(log.pop()).toBe("show /worktree/" + file);
+  }
+  await openWorkspaceFileExternal("doc.pdf", "/other", ops);
+  expect(log).toEqual(["open /worktree/doc.pdf"]);
+});
+
+test("restored projects recover once on denial only with the exact current folder and preserve cancellation", async () => {
+  for (const pick of [null, "/", "/other", "/repo", "changed"]) {
+    let grants = 0, opened = 0, root = "/repo";
+    const result = await openWorkspaceFileExternal("doc.pdf", "/repo", {
+      resolveRoot: async () => root,
+      inspect: async () => {
+        if (!grants) throw Object.assign(Error("Not granted"), {code:"ERR_ACCESS_DENIED"});
+        return {mode:0o644, isDirectory:() => false, isFile:() => true, isSymbolicLink:() => false};
+      },
+      pickRoot: async (folder) => {
+        expect(folder).toBe("/repo");
+        grants++;
+        if (pick === "changed") { root = "/other"; return "/repo"; }
+        return pick;
+      },
+      openPath: async () => { opened++; },
+    });
+    expect(grants).toBe(1);
+    expect(opened).toBe(pick === "/repo" ? 1 : 0);
+    if (pick === null) expect(!result.ok && result.cancelled).toBe(true);
+  }
 });

@@ -525,6 +525,17 @@ export function AppShell(props: AppShellProps) {
   const filesTarget = signal<StreamFileTarget | null>(null);
   const reviewTarget = signal<StreamReviewTarget | null>(null);
   let targetRequestSeq = 0;
+  function threadFileOps(target: Target): ExternalFileOps {
+    const key = keyOf(target);
+    return {
+      ...props.externalFileOps,
+      current: () => !!active() && keyOf(active()!) === key && !draftTarget(),
+      resolveRoot: async () => {
+        if (!host.resolveWorkspace) throw Error("Workspace unavailable");
+        return host.resolveWorkspace(target.projectId, target.threadId);
+      },
+    };
+  }
   let lastTargetThreadKey = "";
   const browserOpen = () => inspectorMode() === "browser";
   const sideOpen = () => inspectorMode() === "side";
@@ -3477,7 +3488,7 @@ export function AppShell(props: AppShellProps) {
               }}
               workspaceRoot={activeGroup()?.project.workspace}
               hostMediaLoader={props.hostMediaLoader}
-              externalFileOps={props.externalFileOps}
+              externalFileOps={threadFileOps(target)}
               onOpenFile={(filePath, line) => {
                 filesTarget.set({ path: filePath, line, requestId: ++targetRequestSeq });
                 inspectorMode.set("files");
@@ -3935,7 +3946,7 @@ export function AppShell(props: AppShellProps) {
                     project={project}
                     targetFile={filesTarget}
                     hostMediaLoader={props.hostMediaLoader}
-                    externalFileOps={props.externalFileOps}
+                    externalFileOps={threadFileOps(target)}
                     close={() => inspectorOpen.set(false)}
                   />
                 )
