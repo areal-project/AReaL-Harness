@@ -4748,13 +4748,21 @@ impl Host {
             )
             .await?
             .is_none();
+        let swarm_busy =
+            matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_demand(Some(id))?;
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
         self.apply_scheduling_intent(&input.request_id)?;
-        if self
-            .journal
-            .deferred_blocks_stop(Some(id), input.strategy.cancel())
+        if swarm_busy
+            || self
+                .journal
+                .deferred_blocks_stop(Some(id), input.strategy.cancel())
         {
-            let receipt = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"blocked","message":"project has pending deferred sends"});
+            let message = if swarm_busy {
+                "project has active Swarm work"
+            } else {
+                "project has pending deferred sends"
+            };
+            let receipt = json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":ReceiptState::Blocked,"message":message});
             self.save(&input.request_id, &digest, &receipt)?;
             return Ok(receipt);
         }
@@ -4878,6 +4886,8 @@ impl Host {
             }
         }
         // 查询失败必须留在准入之前，否则未结算的停机回执会阻断后续请求。
+        let swarm_busy =
+            matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_demand(None)?;
         let schedule_busy =
             matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()?;
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;
@@ -4885,10 +4895,12 @@ impl Host {
         let deferred_busy = self
             .journal
             .deferred_blocks_stop(None, input.strategy.cancel());
-        if schedule_busy || deferred_busy {
+        if swarm_busy || schedule_busy || deferred_busy {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
-            receipt["message"] = json!(if deferred_busy {
+            receipt["message"] = json!(if swarm_busy {
+                "Host has active Swarm work"
+            } else if deferred_busy {
                 "Host has pending deferred sends"
             } else if self.schedules.store().is_err() {
                 "Host cannot verify idle state while schedules are unavailable"

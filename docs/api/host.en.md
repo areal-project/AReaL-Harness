@@ -95,6 +95,10 @@ Remote exposes the new reads and native session format only after hello negotiat
 
 Pass a JSON object containing `logicalProjectId` and `parentThreadId` to `areal swarm open` on stdin or via `--params`. The other subcommands are `update`, `close`, `read`, `spawn`, `send`, `control`, `diff`, `post`, `list`, `subscribe` and `unsubscribe`. Subscriptions print a snapshot followed by one event per line on that connection. Resubscribe on generation changes or sequence gaps. Host persists the task board and armed waits. Answer a board question explicitly with `resolveAskId`. Approvals still require `interaction.respond`. After `close` returns `closing`, observe until `closed`. Worktrees remain available for review.
 
+All three Remote subscription events carry `event`, `subscriptionId` and `eventSeq` at the top level. Local and loopback clients read these fields from notification `params`. Remote returns `FORBIDDEN` for both unknown and unauthorized swarms. A business rejection of an authenticated Core tool call returns `success: false` with the reason in `structuredContent.error.code`.
+
+An `ifIdle` stop of the Host or an affected execution project returns `blocked` while a swarm is closing, a member is working, a timed wait is armed, or a member is waiting for active work in another worktree.
+
 Host resolves `desktop.command` `connect` to the execution workspace from the logical project and Thread. Explicit `resumeScheduling:true` clears scheduling suppression through the existing `project.ensure` admission receipt. An unsettled activation only reconciles its original receipt and returns the original `activationId` without replaying startup. The result uses native activation state; clients refresh the shared projection and verify the Core generation.
 
 Under the startup lock Host inventories the previous installation and commits the native workbench under `workbench/native/`. Ambiguous sources block automatic selection. Later starts use the committed state without reimporting the old profile.

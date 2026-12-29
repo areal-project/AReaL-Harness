@@ -28,6 +28,52 @@ const cli = async (...args) => JSON.parse((await promisify(execFile)(bin, args, 
 const swarm = (action, params) => cli("swarm", action, "--params", JSON.stringify(params));
 let calls = 0,
   modelFailure;
+const releaseWorker = Promise.withResolvers();
+const activeAnchor = Promise.withResolvers();
+let anchor,
+  managerCalls = 0,
+  forkSeen = false;
+const fork = (name, forkAnchorTurnId) => [
+  "swarm_manage",
+  {
+    action: "spawn",
+    name,
+    role: "review",
+    brief: "Read only fork",
+    readOnly: true,
+    workspaceMode: "inherit",
+    contextMode: "fork",
+    forkAnchorTurnId,
+  },
+];
+async function manager(body) {
+  const last = JSON.stringify(body.messages.at(-1));
+  switch (++managerCalls) {
+    case 1:
+      return;
+    case 2:
+      return fork("uncommitted", await activeAnchor.promise);
+    case 3:
+      assert.match(last, /FORK_ANCHOR_UNAVAILABLE/);
+      return fork("forked", anchor);
+    case 4:
+      return ["swarm_manage", { action: "update_plan", plan: "Check timer" }];
+    case 5:
+      return ["swarm_wait", { condition: "all_done", targets: ["isolated"] }];
+    case 6:
+      assert.match(last, /Swarm all_done/);
+      return ["swarm_wait", { condition: "window_ms", timeoutMs: 3000 }];
+    case 7:
+      assert.match(last, /Swarm timeout/);
+      return ["swarm_manage", { action: "close" }];
+    case 8:
+      // 关闭在后台排空，父轮可能先收到工具的 closing 回执。
+      assert.match(last, /closing/);
+      return;
+    default:
+      assert.fail("Unexpected coordinator request");
+  }
+}
 const model = createServer(async (req, res) => {
   try {
     let input = "";
@@ -37,22 +83,37 @@ const model = createServer(async (req, res) => {
     const names = body.tools.map((t) => t.function.name);
     for (const name of ["board_post", "board_read", "swarm_wait"])
       assert(names.includes(name), name);
-    assert(!names.includes("swarm_manage"));
-    const tool = [
-      [
-        "board_post",
-        {
-          text: "Review complete",
-          ask: {
-            kind: "clarification",
-            summary: "Approve this finding?",
-            targetMemberId: "reviewer",
-          },
-        },
-      ],
-      ["swarm_wait", { condition: "mentions" }],
-      ["board_read", { sinceSeq: 0 }],
-    ][calls++];
+    const isManager = names.includes("swarm_manage");
+    const last = JSON.stringify(body.messages.at(-1));
+    if (last.includes("You are isolated")) {
+      assert(!isManager);
+      await releaseWorker.promise;
+    }
+    if (last.includes("You are forked")) {
+      assert(!isManager);
+      assert.match(JSON.stringify(body.messages), /Committed anchor/);
+      assert.doesNotMatch(JSON.stringify(body.messages), /Current uncommitted turn/);
+      forkSeen = true;
+    }
+    if (calls < 5) assert(!isManager);
+    const tool = isManager
+      ? await manager(body)
+      : [
+          [
+            "board_post",
+            {
+              text: "Review complete",
+              ask: {
+                kind: "clarification",
+                summary: "Approve this finding?",
+                targetMemberId: "reviewer",
+              },
+            },
+          ],
+          ["swarm_wait", { condition: "mentions" }],
+          ["board_read", { sinceSeq: 0 }],
+        ][calls];
+    calls++;
     const delta = tool
       ? {
           tool_calls: [
@@ -74,7 +135,8 @@ const model = createServer(async (req, res) => {
       res.write("data: " + JSON.stringify(frame) + "\n\n");
     res.end("data: [DONE]\n\n");
   } catch (e) {
-    modelFailure = e;
+    modelFailure ??= e;
+    console.error(e.message);
     res.destroy();
   }
 });
@@ -185,7 +247,33 @@ try {
   );
   assert.equal(shutdown.stopped, true);
   if (watch.exitCode === null) await once(watch, "exit");
-  await cli("host", "ensure", "--workspace", workspace, "--config", config, "--json");
+  const restarted = await cli(
+    "host",
+    "ensure",
+    "--workspace",
+    workspace,
+    "--config",
+    config,
+    "--json",
+  );
+  core = await connect(restarted.service.endpoint, restarted.service.authFile);
+  const expectProjectBlocked = async () => {
+    const identity = restarted.service;
+    const receipt = await cli(
+      "service",
+      "stop",
+      "--maintenance",
+      "--instance",
+      identity.serviceId,
+      "--expected-generation",
+      identity.generation,
+      "--request-id",
+      randomUUID(),
+      "--json",
+    );
+    assert.equal(receipt.state, "blocked");
+    assert.match(receipt.message, /Swarm/);
+  };
   baseline = await subscribe();
   seq = baseline.baselineEventSeq;
   assert.notEqual(baseline.hostGeneration, oldGeneration);
@@ -221,6 +309,10 @@ try {
     size += diff.diff.length;
   }
   assert(size > 1024 * 1024);
+  await rm(join(workspace, "note.txt"));
+  const deleted = await swarm("diff", { swarmId, memberId: "reviewer", path: "note.txt" });
+  assert.match(deleted.diff, /\+\+\+ \/dev\/null/);
+  assert.match(deleted.diff, /-start/);
   await swarm("send", { swarmId, memberId: "reviewer", text: "Check the summary" });
   await until((e) => e.memberId === "reviewer" && e.state === "working");
   await until(waiting);
@@ -241,8 +333,51 @@ try {
       worker.target.executionProjectId !== logicalProjectId,
   );
   await until((e) => e.memberId === "isolated" && e.state === "working");
+  const coordinate = (text) => swarm("send", { swarmId, memberId: "coordinator", text });
+  const parked = (e) => e.memberId === "coordinator" && e.state === "waiting";
+  anchor = (await coordinate("Committed anchor")).turnId;
+  assert(anchor);
+  await until(parked);
+  const current = (await coordinate("Current uncommitted turn")).turnId;
+  assert(current && current !== anchor);
+  activeAnchor.resolve(current);
+  await until((e) => e.plan === "Check timer");
+  await until(parked);
+  assert.equal(managerCalls, 5);
+  const snapshot = await swarm("read", { swarmId });
+  assert.equal(snapshot.members.find((m) => m.memberId === "isolated").state, "working");
+  const child = snapshot.members.find((m) => m.memberId === "forked");
+  assert(child.target.readOnly && child.target.bound);
+  if (child.state !== "waiting")
+    await until((e) => e.memberId === "forked" && e.state === "waiting");
+  assert(forkSeen);
+  const observed = await core.call("areal/thread/observe", {
+    threadId: parent.thread.id,
+    mode: "bounded",
+  });
+  const tools = observed.thread.turns.flatMap((t) => t.items).filter((i) => i.tool);
+  const rejection = tools.find(
+    (i) => i.tool === "swarm_manage" && i.arguments.name === "uncommitted",
+  );
+  assert(rejection);
+  assert.equal(rejection.success, false);
+  assert.equal(rejection.execution.outcome, "failed");
+  assert.equal(JSON.parse(rejection.contentItems[0].text).error.code, "FORK_ANCHOR_UNAVAILABLE");
+  assert(!tools.some((i) => i.execution.outcome === "unknown"));
+  const status = await core.call("areal/server/status", {});
+  assert.equal(status.lifecycle.executionOutcomes.uninspectedUnknown, 0);
+  assert.equal(status.activeTurns.length, 0);
+  await expectProjectBlocked();
+  releaseWorker.resolve();
   await until((e) => e.memberId === "isolated" && e.state === "waiting");
-  await swarm("close", { swarmId });
+  await until(parked);
+  assert.equal(managerCalls, 6);
+  await expectProjectBlocked();
+  const receipt = await cli("host", "stop", "--request-id", randomUUID(), "--json");
+  assert.equal(receipt.state, "blocked");
+  assert.match(receipt.message, /Swarm/);
+  await until((e) => e.status === "closing");
+  assert([7, 8].includes(managerCalls));
   await until((e) => e.status === "closed");
   const projects = (await cli("host", "status", "--json")).projects;
   assert.equal(
@@ -254,6 +389,10 @@ try {
   console.log(
     JSON.stringify({
       recoveredWait: true,
+      forkSeen,
+      managerCalls,
+      rejected: rejection.execution.outcome,
+      uninspectedUnknown: status.lifecycle.executionOutcomes.uninspectedUnknown,
       worktreeStopped: true,
       parkedAfterCalls: 2,
       calls,
@@ -263,6 +402,8 @@ try {
     }),
   );
 } finally {
+  releaseWorker.resolve();
+  activeAnchor.resolve("cleanup");
   if (watch?.exitCode === null) {
     watch.kill();
     await once(watch, "exit");

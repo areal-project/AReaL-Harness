@@ -95,6 +95,10 @@ Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后
 
 使用 `areal swarm open` 从标准输入或 `--params` 传入含 `logicalProjectId` 和 `parentThreadId` 的 JSON 对象。其余子命令为 `update`、`close`、`read`、`spawn`、`send`、`control`、`diff`、`post`、`list`、`subscribe` 和 `unsubscribe`。订阅先返回快照，再逐行输出当前连接的事件。换代或事件序号跳跃时重新订阅。Host 持久化任务黑板与等待，只有显式的 `resolveAskId` 才能回答黑板问题。审批仍走 `interaction.respond`。关群返回 `closing` 后继续观察，直到 `closed`。工作树保留供审阅。
 
+Remote 的三种订阅事件都在顶层携带 `event`、`subscriptionId` 和 `eventSeq`。本机和回环连接从通知的 `params` 读取这些字段。Remote 对不存在和未授权的群统一返回 `FORBIDDEN`。已认证的 Core 工具调用遇到业务拒绝时返回 `success: false`，具体原因见 `structuredContent.error.code`。
+
+当群正在关闭、成员仍在工作、定时等待尚未到期，或成员在等待其他工作树上的活跃成员时，Host 与相关执行项目的 `ifIdle` 停机请求返回 `blocked`。
+
 `desktop.command` 的 `connect` 由 Host 按逻辑项目和 Thread 解析执行工作区。显式 `resumeScheduling:true` 复用原 `project.ensure` 受理记录清除调度停止意图；遇到未决启动时只核对原回执，返回原 `activationId`，不会重发启动。结果使用原生激活状态，客户端重读共享投影并校验 Core 代际。
 
 Host 在启动锁内清点旧安装并提交 `workbench/native/` 原生工作台。多个候选来源会阻止自动选择。后续启动使用已提交的状态，删除旧目录不会触发再次导入。
