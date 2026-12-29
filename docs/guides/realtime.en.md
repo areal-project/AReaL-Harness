@@ -17,6 +17,8 @@ A trusted parent supplies the child with `AREAL_REALTIME_TOKEN` for the WSS Bear
 
 Both pipes carry newline-delimited JSON, with a 2 MiB limit including the newline. The examples use placeholder addresses. Wait for matching `ready` before streaming mono PCM16LE in standard Base64, with consecutive `seq` starting at 0. Drain stdout concurrently. Invalid input and handshake, I/O or receipt timeouts fail the session. Treat a fixed `error.code` or nonzero exit as a failure. Require `closed` and a successful exit. On failure discard the connection and resume from the local consumption cursor without replaying accepted input.
 
+For gateways requiring a second Live credential in addition to Bearer, a trusted launcher may set `AREAL_LIVE_AUTH_COOKIE` (one short-lived authorization pair) and `AREAL_LIVE_AUTH_URL` (the exact canonical WSS endpoint, including path and without a query) in that child only. Set both or neither. Only that Live handshake uses the pair. IPC cannot supply it, redirects are disabled, and turn and loopback modes ignore it. Do not reuse browser sessions or log credentials.
+
 ### Turn detection
 
 ```json

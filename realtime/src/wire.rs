@@ -109,6 +109,32 @@ fn endpoint(raw: &str, local: bool) -> Result<Url> {
     Ok(url)
 }
 
+// Optional gateway authentication for Live only. Never take this from IPC.
+fn live_cookie(url: &Url, target: &str, cookie: &str) -> Result<HeaderValue> {
+    if url.scheme() != "wss"
+        || url.query().is_some()
+        || target != url.as_str()
+        || cookie.len() > 8192
+    {
+        return Err("BAD_AUTH");
+    }
+    let (name, value) = cookie.split_once('=').ok_or("BAD_AUTH")?;
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        || value.is_empty()
+        || !value
+            .bytes()
+            .all(|b| matches!(b, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+    {
+        return Err("BAD_AUTH");
+    }
+    let mut header = HeaderValue::from_str(cookie).map_err(|_| "BAD_AUTH")?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
 pub async fn open(start: &Start, local: bool) -> Result<Socket> {
     let url = endpoint(&start.url, local)?;
     let mut request = url
@@ -124,6 +150,23 @@ pub async fn open(start: &Start, local: bool) -> Result<Socket> {
             HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| "BAD_AUTH")?;
         value.set_sensitive(true);
         request.headers_mut().insert(header::AUTHORIZATION, value);
+        if matches!(start.mode, Mode::Live) {
+            match (
+                std::env::var_os("AREAL_LIVE_AUTH_URL"),
+                std::env::var_os("AREAL_LIVE_AUTH_COOKIE"),
+            ) {
+                (None, None) => {}
+                (Some(target), Some(cookie)) => {
+                    let auth = live_cookie(
+                        &url,
+                        target.to_str().ok_or("BAD_AUTH")?,
+                        cookie.to_str().ok_or("BAD_AUTH")?,
+                    )?;
+                    request.headers_mut().insert(header::COOKIE, auth);
+                }
+                _ => return Err("BAD_AUTH"),
+            }
+        }
     }
     if let Some(protocol) = start.subprotocol.as_ref() {
         if protocol.is_empty()
@@ -255,6 +298,35 @@ pub async fn emit(event: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_gateway_auth_is_sensitive_single_and_bound_to_one_wss_endpoint() {
+        let address = "wss://voice.example.org/a";
+        let url = endpoint(address, false).unwrap();
+        let auth = live_cookie(&url, address, "Gateway=test==").unwrap();
+        assert!(auth.is_sensitive());
+        assert!(!format!("{auth:?}").contains("test"));
+        for other in ["wss://voice.example.org/b", "wss://other.example.org/a", ""] {
+            assert!(live_cookie(&url, other, "Gateway=test").is_err());
+        }
+        for bad in [
+            "a=",
+            "=x",
+            "x",
+            "a=v;",
+            "a=v,b=b",
+            "a=v b",
+            "a=v\r\nb: y",
+            "a=\"v\"",
+            "a=v\\",
+        ] {
+            assert!(live_cookie(&url, address, bad).is_err());
+        }
+        for raw in ["ws://127.0.0.1/a", "wss://voice.example.org/a?other=1"] {
+            assert!(live_cookie(&Url::parse(raw).unwrap(), raw, "Gateway=x").is_err());
+        }
+        assert!(live_cookie(&url, address, &format!("a={}", "x".repeat(8191))).is_err());
+    }
+
     #[test]
     fn wrapped_tls_failures_do_not_masquerade_as_transport_loss() {
         use std::io::{Error as IoError, ErrorKind};

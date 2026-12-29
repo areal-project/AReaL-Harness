@@ -17,6 +17,8 @@ target/release/areal-realtime --version
 
 stdin 和 stdout 使用逐行 JSON，每行含换行最多 2 MiB。首行示例中的地址仅作占位。仅在收到匹配的 `ready` 后发送采样。单声道 PCM16LE 按标准 Base64 编码，`seq` 从 0 连续递增。须同时读取下行。握手、收发、回执超时或非法输入会导致失败。以固定的 `error.code` 或非零退出处理失败。成功须收到 `closed` 并核对退出状态。异常时丢弃当前连接，按消费位置接管保留的音频，不重放已交付输入。
 
+Live 服务在 Bearer 之外要求额外网关身份时，受信启动器可只向该子进程注入 `AREAL_LIVE_AUTH_COOKIE` 和 `AREAL_LIVE_AUTH_URL`。前者仅允许一对临时授权值，后者必须是精确匹配的规范 WSS 地址，包含路径且无查询串。两项应同时设置或同时省略。只对该 Live 握手发送，不从 IPC 读取，不跟随重定向，话权与回环测试不使用。不要复用浏览器会话或记录授权值。
+
 ### 话权
 
 ```json
