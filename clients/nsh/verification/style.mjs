@@ -5,10 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
-const gui = createRequire(join(root, "../gui/package.json"));
-const ts = gui("typescript");
-const vp = createRequire(gui.resolve("vite-plus/package.json"));
-const oxlint = join(dirname(vp.resolve("oxlint/package.json")), "bin/oxlint");
+// 与 nsh-typecheck 共用锁定的开发工具，只解析第三方依赖，不加载 GUI 模块。
+const require = createRequire(import.meta.url);
+const ts = require("typescript");
+const vp = dirname(require.resolve("vite-plus/package.json"));
+const oxlint = join(dirname(require.resolve("oxlint/package.json", { paths: [vp] })), "bin/oxlint");
 
 export function lint(files, cwd = root) {
   const result = spawnSync(
