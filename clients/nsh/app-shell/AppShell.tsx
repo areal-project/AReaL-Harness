@@ -2680,6 +2680,7 @@ export function AppShell(props: AppShellProps) {
 
   const panelGroup = (
     <ResizablePanelGroup
+      handleAccessibilityLabel={tr("Resize panel")}
       axis="horizontal"
       handleStyle={{
         backgroundColor: props.demo
@@ -3782,7 +3783,12 @@ export function AppShell(props: AppShellProps) {
         testID="inspector.root"
         size={inspectorDefaultWidth()}
         minSize={260}
-        maxSize={640}
+        maxSize={inspectorMode() === "changes"
+          ? Math.max(260, Math.min(960,
+              (windowState()?.contentBounds.size.width ?? 1120) -
+              (sidebarVisible() ? sidebarWidth() : 0) - BREAKPOINTS.minMainWidth,
+            ))
+          : 640}
         visible={inspectorOpen() && surfaceOwner() === "chat" && (inspectorMode() !== "changes" || !draftTarget())}
         style={
           props.demo
