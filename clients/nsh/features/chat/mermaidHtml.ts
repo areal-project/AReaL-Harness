@@ -8,6 +8,7 @@ function documentHtml(script: string, body = "") {
 }
 
 export function rendererHtml(gzip: string) {
+  if (!/^[A-Za-z0-9+/=]*$/.test(gzip)) throw new Error("Invalid Mermaid bundle encoding");
   return documentHtml(String.raw`
 const nonce = document.currentScript.nonce;
 const post = value => window.nsh.postMessage(value);
@@ -62,8 +63,12 @@ boot().catch(() => post("failed"));`);
 
 // 放大时仅将 SVG 作为图片查看，避免在文档中插入图表的标记或链接。
 export function modalHtml(vector: string, background: string) {
+  const safeBackground = JSON.stringify(background)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
   return documentHtml(String.raw`
-document.body.style.background = ${JSON.stringify(background)};
+document.body.style.background = ${safeBackground};
 const image = document.querySelector("img");
 let x = 0, y = 0, zoom = 1;
 function draw() { image.style.transform = "translate(" + x + "px," + y + "px) scale(" + zoom + ")"; }

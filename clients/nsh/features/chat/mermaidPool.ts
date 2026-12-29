@@ -27,8 +27,8 @@ function decode(data: string, id: number): Raster | null | undefined {
     const reply = JSON.parse(data);
     if (reply?.id !== id) return undefined;
     const { png, vector } = reply;
-    if (typeof png === "string" && png.startsWith("data:image/png;base64,iVBORw0KGgo") &&
-        typeof vector === "string" && vector.startsWith("data:image/svg+xml;base64,")) {
+    if (typeof png === "string" && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/=]*$/.test(png) &&
+        typeof vector === "string" && /^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(vector)) {
       return { png, vector };
     }
   } catch { /* 非法回执只影响当前图。 */ }

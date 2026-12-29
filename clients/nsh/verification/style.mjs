@@ -5,8 +5,9 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
-// 优先使用本地锁定工具，保留 NODE_PATH 与 PATH 的独立安装入口。
+// 优先使用 clients/nsh 本地、NODE_PATH 或 PATH 中的开发工具；无本地安装时再回退工作区锁定依赖（只解析第三方工具，不加载 GUI 模块）。
 const require = createRequire(import.meta.url);
+const fallbackRequire = () => createRequire(new URL("../../gui/package.json", import.meta.url));
 
 function findExecutableOnPath(name) {
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
@@ -26,8 +27,13 @@ function loadTypeScript() {
     return require("typescript");
   } catch (error) {
     if (error?.code !== "MODULE_NOT_FOUND") throw error;
+  }
+  try {
+    return fallbackRequire()("typescript");
+  } catch (error) {
+    if (error?.code !== "MODULE_NOT_FOUND") throw error;
     throw new Error(
-      "NSH lint needs TypeScript. Run npm ci in clients/nsh or set NODE_PATH.",
+      "NSH lint needs TypeScript (install in clients/nsh/node_modules, set NODE_PATH, or run pnpm --dir clients/gui install --frozen-lockfile).",
       { cause: error },
     );
   }
@@ -46,7 +52,18 @@ function resolveOxlintCommand() {
   }
   const onPath = findExecutableOnPath("oxlint");
   if (onPath) return { command: onPath, prefixArgs: [] };
-  throw new Error("NSH lint needs oxlint. Run npm ci in clients/nsh or put oxlint on PATH.");
+  for (const req of [require, fallbackRequire()]) {
+    try {
+      const vp = dirname(req.resolve("vite-plus/package.json"));
+      const nestedPkg = req.resolve("oxlint/package.json", { paths: [vp] });
+      return { command: process.execPath, prefixArgs: [join(dirname(nestedPkg), "bin/oxlint")] };
+    } catch (error) {
+      if (error?.code !== "MODULE_NOT_FOUND") throw error;
+    }
+  }
+  throw new Error(
+    "NSH lint needs oxlint (install oxlint in clients/nsh/node_modules, put oxlint on PATH, or run pnpm --dir clients/gui install --frozen-lockfile).",
+  );
 }
 
 const oxlintCommand = resolveOxlintCommand();

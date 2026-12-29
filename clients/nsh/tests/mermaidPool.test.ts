@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { modalHtml, rendererHtml } from "../features/chat/mermaidHtml";
 import { MermaidPool, type Diagram, type Raster, type Renderer, type RenderRequest } from "../features/chat/mermaidPool";
 
 const diagram = (source: string): Diagram => ({ source, theme: "light", scale: 2 });
@@ -90,4 +91,30 @@ test("Mermaid rejects excess work and oversized sources, and disposal invalidate
   expect(results).toEqual([null, null]);
   pool.dispose(); reply();
   expect(results.length).toBe(2);
+});
+
+test("Mermaid rejects non-base64 renderer input before embedding it in a script", () => {
+  expect(() => rendererHtml('AA");</script>')).toThrow();
+  expect(rendererHtml("AA+/=")).toContain('atob("AA+/=")');
+});
+
+test("Mermaid escapes script boundaries and Unicode separators in the modal background", () => {
+  const html = modalHtml(image.vector, "</script>\u2028\u2029");
+  expect(html).toContain('"\\u003c/script>\\u2028\\u2029"');
+});
+
+test("Mermaid rejects malformed PNG and SVG payloads without caching them", () => {
+  const { request, reply, results, pool } = harness();
+  for (const invalid of [
+    { png: image.png + "!" },
+    { vector: image.vector + "<" },
+    { vector: "data:image/svg+xml;base64," },
+  ]) {
+    request("retry");
+    reply({ ...image, ...invalid });
+  }
+  request("retry");
+  reply();
+  pool.dispose();
+  expect(results).toEqual([null, null, null, image]);
 });
