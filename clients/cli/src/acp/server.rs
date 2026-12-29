@@ -2,11 +2,10 @@
 use crate::{
     acp::{
         Options,
-        backend::{Backend, ThreadConfigPatch, configure_thread},
+        backend::{Backend, ThreadConfigPatch, configure_thread, confirmed_mode},
         protocol::{self, CorePermissionCapabilities, ModelChoice, TurnResolution},
         session_ops::{
             self, RpcFailure, SessionOpOutcome, WarmForkContext, format_effective_model,
-            infer_mode_from_config,
         },
     },
     rpc::{EventReceiver, RpcClient},
@@ -83,6 +82,9 @@ struct SessionState {
     rpc: RpcClient,
     event_pump: JoinHandle<()>,
     perm_caps: CorePermissionCapabilities,
+    mode_caps: CorePermissionCapabilities,
+    approval_mode: super::ApprovalMode,
+    policy_blocked: bool,
     bounded_retry_enforced: bool,
     models: Vec<ModelChoice>,
     current_model: Option<String>,
@@ -112,7 +114,7 @@ impl SessionState {
             self.current_model.as_deref(),
             &self.current_effort,
             &self.current_mode,
-            self.perm_caps,
+            self.mode_caps,
         )
     }
 
@@ -132,6 +134,61 @@ struct PendingReverseRequest {
     conn_gen: u64,
     turn_id: String,
     interaction: Value,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl PendingReverseRequest {
+    fn approval_deadline(interaction: &Value) -> tokio::time::Instant {
+        let expiry = interaction["expiresAt"].as_u64().unwrap_or_default();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        // 给 Core 的持久化应答留出余量。客户端静默最多等两分钟。
+        let remaining = Duration::from_secs(expiry)
+            .saturating_sub(now)
+            .saturating_sub(Duration::from_millis(500));
+        tokio::time::Instant::now() + remaining.min(Duration::from_secs(120))
+    }
+
+    fn respond(
+        self,
+        rpc: RpcClient,
+        decision: &'static str,
+        tx: mpsc::UnboundedSender<InternalEvent>,
+    ) {
+        let Self {
+            session_id,
+            conn_gen,
+            turn_id,
+            interaction,
+            ..
+        } = self;
+        // Core 在同一次提交中校验活跃轮次、待决交互与摘要，绝不接受客户端替换的请求身份。
+        let payload = json!({"threadId":session_id,"turnId":turn_id,"requestId":interaction["requestId"],"argumentsDigest":interaction["argumentsDigest"],"decision":decision});
+        tokio::spawn(async move {
+            if let Err(error) = rpc.call("areal/interaction/respond", payload).await {
+                let _ = tx.send(InternalEvent::ReverseRespondFailed {
+                    session_id,
+                    conn_gen,
+                    turn_id,
+                    error: format!("{error:#}"),
+                });
+            }
+        });
+    }
+}
+
+fn cancel_approvals(
+    pending: &mut HashMap<String, PendingReverseRequest>,
+    id: &str,
+    state: &SessionState,
+    tx: &mpsc::UnboundedSender<InternalEvent>,
+) {
+    for (_, req) in pending.extract_if(|_, r| {
+        r.session_id == id && r.conn_gen == state.conn_gen && r.deadline.is_some()
+    }) {
+        req.respond(state.rpc.clone(), "deny", tx.clone());
+    }
 }
 
 enum InternalEvent {
@@ -367,8 +424,17 @@ where
         if stdin_closed && in_flight_auth == 0 {
             break;
         }
+        let deadline = pending_reverse
+            .values()
+            .filter_map(|req| req.deadline)
+            .min();
         tokio::select! {
             biased;
+            _ = async { if let Some(at) = deadline { tokio::time::sleep_until(at).await; } }, if deadline.is_some() => {
+                for (_,req) in pending_reverse.extract_if(|_,req| req.deadline.is_some_and(|at| at <= tokio::time::Instant::now())) {
+                    handle_reverse_response(&sessions,req,&Value::Null,&internal_tx);
+                }
+            }
             _ = async {
                 match &mut sigterm {
                     Some(sig) => sig.recv().await,
@@ -534,12 +600,7 @@ where
                                 .map(|s| WarmForkContext {
                                     cwd: s.cwd.clone(),
                                     data_dir: s.data_dir.clone(),
-                                    rpc: s.rpc.clone(),
                                     current_model: s.current_model.clone(),
-                                    current_effort: s.current_effort.clone(),
-                                    current_mode: s.current_mode.clone(),
-                                    config_options: s.config_options.clone(),
-                                    append_instructions: s.append_instructions.clone(),
                                     last_completed_turn_id: s.last_completed_turn_id.clone(),
                                 });
                             session_ops::spawn_session_fork(
@@ -577,7 +638,8 @@ where
                                     ));
                                     continue;
                                 }
-                                // 若仍有活动 Turn 或压缩任务，进入 closing 状态：保留原连接与待决反向请求直到中断确认与原 Prompt 唯一结算。
+                                cancel_approvals(&mut pending_reverse, &session_id, state, &internal_tx);
+                                // 保留原连接直到中断确认与原 Prompt 唯一结算。
                                 if let Some(active) = state.active_prompt.as_mut() {
                                     state.closing = Some(ClosingState {
                                         rpc_id: id,
@@ -699,6 +761,7 @@ where
                     "session/cancel" => {
                         if let Some(session_id) = params["sessionId"].as_str() {
                             if let Some(state) = sessions.get_mut(session_id) {
+                                cancel_approvals(&mut pending_reverse, session_id, state, &internal_tx);
                                 if let Some(active) = state.active_prompt.as_mut() {
                                     active.cancel_requested = true;
                                     if let Some(turn_id) = active.turn_id.clone()
@@ -727,7 +790,7 @@ where
                                 let backend_clone = backend.clone();
                                 tokio::spawn(async move {
                                     if let Ok(reconn) = backend_clone
-                                        .reattach_workspace(&item.cwd, Some(item.data_dir.clone()))
+                                        .reattach_workspace(&item.session_id, &item.cwd, &item.data_dir)
                                         .await
                                     {
                                         if let Err(err) = interrupt_admitted_turn(
@@ -773,6 +836,7 @@ where
                             Ok(payload) => {
                                 let session_id = payload.session_id.clone();
                                 if sessions.get(&session_id).is_some_and(SessionState::is_busy) {
+                                    backend.release_workspace_binding(&payload.data_dir).await;
                                     let _ = out_tx.send(protocol::jsonrpc_error(
                                         rpc_id,
                                         protocol::ERR_INVALID_REQUEST,
@@ -796,6 +860,9 @@ where
                                     rpc: payload.rpc,
                                     event_pump,
                                     perm_caps: payload.perm_caps,
+                                    mode_caps: backend.mode_caps(payload.perm_caps),
+                                    approval_mode: backend.options.approval_mode,
+                                    policy_blocked: false,
                                     bounded_retry_enforced: payload.bounded_retry_enforced,
                                     models: payload.models,
                                     current_model: payload.current_model,
@@ -999,6 +1066,11 @@ where
                             if let Some(state) = sessions.get_mut(&session_id)
                                 && state.conn_gen == conn_gen
                             {
+                                if payload.config_revision < state.config_revision || state.policy_blocked && payload.config_revision == state.config_revision {
+                                    let _ = out_tx.send(protocol::jsonrpc_error(rpc_id, protocol::ERR_SESSION_ERROR, "Configuration superseded", None));
+                                    continue;
+                                }
+                                state.policy_blocked = false;
                                 state.current_model = payload.current_model;
                                 state.current_effort = payload.current_effort;
                                 state.current_mode = payload.current_mode;
@@ -1462,8 +1534,7 @@ where
                                             let outcome = match tokio::time::timeout(
                                                 Duration::from_secs(3),
                                                 backend_clone.reattach_workspace(
-                                                    &cwd,
-                                                    Some(data_dir.clone()),
+                                                    &sid, &cwd, &data_dir,
                                                 ),
                                             )
                                             .await
@@ -1567,6 +1638,7 @@ where
         .collect();
 
     for (session_id, state) in sessions.drain() {
+        cancel_approvals(&mut pending_reverse, &session_id, &state, &internal_tx);
         if let Some(mut active) = state.active_prompt {
             let mut interrupt_target: Option<(String, RpcClient, Option<PathBuf>)> = active
                 .turn_id
@@ -1633,7 +1705,7 @@ where
     for item in unresolved_turns {
         match tokio::time::timeout(
             Duration::from_secs(3),
-            backend.reattach_workspace(&item.cwd, Some(item.data_dir.clone())),
+            backend.reattach_workspace(&item.session_id, &item.cwd, &item.data_dir),
         )
         .await
         {
@@ -1761,7 +1833,7 @@ async fn reconcile_turn_admission(
         }
         _ => match tokio::time::timeout(
             Duration::from_secs(3),
-            backend.reattach_workspace(cwd, Some(data_dir.to_path_buf())),
+            backend.reattach_workspace(session_id, cwd, data_dir),
         )
         .await
         {
@@ -2000,6 +2072,15 @@ fn handle_set_config_option(
         return;
     };
 
+    if state.policy_blocked {
+        let _ = out_tx.send(protocol::jsonrpc_error(
+            rpc_id,
+            protocol::ERR_SESSION_ERROR,
+            "Thread permissions exceed ACP policy",
+            None,
+        ));
+        return;
+    }
     let mut next_model = state.current_model.clone();
     let mut next_effort = state.current_effort.clone();
     let mut next_mode = state.current_mode.clone();
@@ -2076,11 +2157,13 @@ fn handle_set_config_option(
                 ));
                 return;
             }
-            if !state.perm_caps.supports_mode(&value) {
+            if !state.mode_caps.supports_mode(&value) {
                 let _ = out_tx.send(protocol::jsonrpc_error(
                     rpc_id,
                     protocol::ERR_INVALID_PARAMS,
-                    format!("Permission mode '{value}' is not supported by this Core/Runtime"),
+                    format!(
+                        "Permission mode '{value}' is not allowed by local policy or Core/Runtime"
+                    ),
                     Some(json!({"code": "unsupported_option"})),
                 ));
                 return;
@@ -2133,11 +2216,10 @@ fn handle_set_config_option(
                         "default".into()
                     }
                 });
-            let eff_mode = infer_mode_from_config(&effective, &next_mode, perm_caps);
             ConfigUpdatePayload {
                 current_model: next_model,
                 current_effort: eff_effort,
-                current_mode: eff_mode,
+                current_mode: next_mode,
                 config_revision: effective["revision"]
                     .as_u64()
                     .unwrap_or(expected_revision + 1),
@@ -2188,6 +2270,15 @@ fn handle_session_prompt(
         ));
         return;
     };
+    if state.policy_blocked {
+        let _ = out_tx.send(protocol::jsonrpc_error(
+            rpc_id,
+            protocol::ERR_SESSION_ERROR,
+            "Thread permissions exceed ACP policy",
+            None,
+        ));
+        return;
+    }
     if state.is_busy() {
         let _ = out_tx.send(protocol::jsonrpc_error(
             rpc_id,
@@ -2358,9 +2449,21 @@ fn handle_core_event(
             "areal/thread/configured" => {
                 let cfg = &params["configuration"];
                 if cfg.is_object() {
-                    if let Some(rev) = cfg["revision"].as_u64() {
-                        state.config_revision = rev;
+                    let Some(rev) = cfg["revision"].as_u64() else {
+                        state.policy_blocked = true;
+                        return;
+                    };
+                    if rev < state.config_revision {
+                        return;
                     }
+                    state.config_revision = rev;
+                    let Some(mode) = confirmed_mode(cfg, state.perm_caps)
+                        .filter(|mode| state.mode_caps.supports_mode(mode))
+                    else {
+                        state.policy_blocked = true;
+                        return;
+                    };
+                    state.policy_blocked = false;
                     if let Some(opts) = cfg.get("options").filter(|v| v.is_object()) {
                         state.config_options = opts.clone();
                         state.append_instructions =
@@ -2373,8 +2476,7 @@ fn handle_core_event(
                         .as_str()
                         .unwrap_or("default")
                         .to_owned();
-                    state.current_mode =
-                        infer_mode_from_config(cfg, &state.current_mode, state.perm_caps);
+                    state.current_mode = mode.to_owned();
                     let cfg_opts = state.config_options_json();
                     let _ = out_tx.send(protocol::session_update(
                         session_id,
@@ -2438,6 +2540,18 @@ fn handle_core_event(
         }
     }
 
+    if method == "areal/interaction/resolved" {
+        let resolved = &params["interaction"];
+        pending_reverse.retain(|_, req| {
+            !(req.session_id == session_id
+                && req.conn_gen == conn_gen
+                && resolved["threadId"] == session_id
+                && resolved["turnId"] == req.turn_id
+                && resolved["requestId"] == req.interaction["requestId"])
+        });
+        return;
+    }
+
     // 仅处理属于本连接已准入活跃 Prompt 的事件；空闲观察者绝不拦截或中断其他客户端的交互与轮次。
     let Some(active) = state.active_prompt.as_mut() else {
         return;
@@ -2482,21 +2596,39 @@ fn handle_core_event(
             return;
         }
         if interaction["kind"] == "approval" {
-            let seq = reverse_seq.fetch_add(1, Ordering::Relaxed);
-            let req_id_val = json!(format!("areal-req-{seq}"));
-            if let Some(key) = id_to_key(&req_id_val) {
-                pending_reverse.insert(
-                    key,
-                    PendingReverseRequest {
-                        session_id: session_id.to_owned(),
-                        conn_gen,
-                        turn_id: admitted_turn_id,
-                        interaction: interaction.clone(),
-                    },
-                );
+            let deadline = PendingReverseRequest::approval_deadline(interaction);
+            let request = PendingReverseRequest {
+                session_id: session_id.into(),
+                conn_gen,
+                turn_id: admitted_turn_id,
+                interaction: interaction.clone(),
+                deadline: Some(deadline),
+            };
+            let valid = !active.cancel_requested
+                && !state.policy_blocked
+                && interaction["status"] == "pending"
+                && !request_id.is_empty()
+                && interaction["argumentsDigest"]
+                    .as_str()
+                    .is_some_and(|digest| !digest.is_empty())
+                && deadline > tokio::time::Instant::now();
+            if !valid || state.approval_mode != super::ApprovalMode::Ask {
+                let decision = if valid
+                    && state.approval_mode == super::ApprovalMode::Allow
+                    && state.current_mode != "plan"
+                {
+                    "allowOnce"
+                } else {
+                    "deny"
+                };
+                request.respond(state.rpc.clone(), decision, internal_tx.clone());
+                return;
             }
+            // ID 跨重连和进程重启不复用，标准客户端无需实现私有回显字段。
+            let id = json!(format!("areal-req-{}", uuid::Uuid::new_v4()));
+            pending_reverse.insert(id_to_key(&id).expect("string ID"), request);
             let _ = out_tx.send(protocol::jsonrpc_request(
-                req_id_val,
+                id,
                 "session/request_permission",
                 protocol::permission_request_params(session_id, interaction),
             ));
@@ -2512,6 +2644,7 @@ fn handle_core_event(
                             conn_gen,
                             turn_id: admitted_turn_id,
                             interaction: interaction.clone(),
+                            deadline: None,
                         },
                     );
                 }
@@ -2675,6 +2808,23 @@ fn handle_reverse_response(
     if state.conn_gen != pending.conn_gen {
         return;
     }
+    let Some(active) = state.active_prompt.as_ref().filter(|active| {
+        active.turn_id.as_ref() == Some(&pending.turn_id) && active.pending_settlement.is_none()
+    }) else {
+        return;
+    };
+    if let Some(deadline) = pending.deadline {
+        let decision = if deadline <= tokio::time::Instant::now()
+            || active.cancel_requested
+            || state.policy_blocked
+        {
+            "deny"
+        } else {
+            protocol::permission_decision(frame, &pending.interaction, pending.conn_gen)
+        };
+        pending.respond(state.rpc.clone(), decision, internal_tx.clone());
+        return;
+    }
     let rpc = state.rpc.clone();
     let session_id = pending.session_id;
     let conn_gen = pending.conn_gen;
@@ -2683,36 +2833,7 @@ fn handle_reverse_response(
     let request_id = interaction["requestId"].as_str().unwrap_or("").to_owned();
     let tx = internal_tx.clone();
 
-    if interaction["kind"] == "approval" {
-        let outcome = frame.pointer("/result/outcome");
-        let remember_allowed = interaction["effectivePermissions"]["rememberAllowed"] == true;
-        // 绝不在本地缓存宽泛工具授权；allow_always 仅在 Core 明确允许记住时转发 allowSession。
-        let decision = match outcome.and_then(|o| o["outcome"].as_str()) {
-            Some("selected") => match outcome.and_then(|o| o["optionId"].as_str()) {
-                Some("allow_once") => "allowOnce",
-                Some("allow_always") if remember_allowed => "allowSession",
-                _ => "deny",
-            },
-            _ => "deny",
-        };
-        let payload = json!({
-            "threadId": session_id,
-            "turnId": turn_id,
-            "requestId": request_id,
-            "decision": decision,
-            "argumentsDigest": interaction["argumentsDigest"],
-        });
-        tokio::spawn(async move {
-            if let Err(error) = rpc.call("areal/interaction/respond", payload).await {
-                let _ = tx.send(InternalEvent::ReverseRespondFailed {
-                    session_id,
-                    conn_gen,
-                    turn_id,
-                    error: format!("{error:#}"),
-                });
-            }
-        });
-    } else if interaction["kind"] == "question" {
+    if interaction["kind"] == "question" {
         let questions = interaction["questions"]
             .as_array()
             .cloned()

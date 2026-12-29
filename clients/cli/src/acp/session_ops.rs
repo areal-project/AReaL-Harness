@@ -1,7 +1,10 @@
 //! ACP 会话生命周期操作：创建、恢复、冷/热分叉（含继承锚点解析）与索引归档删除。
 use crate::{
     acp::{
-        backend::{Backend, ThreadConfigPatch, configure_thread},
+        backend::{
+            Backend, ConnectedCore, SessionIndexEntry, ThreadConfigPatch, configure_thread,
+            confirmed_mode,
+        },
         protocol::{self, CorePermissionCapabilities, ModelChoice},
     },
     rpc::{EventReceiver, RpcClient},
@@ -66,12 +69,7 @@ impl RpcFailure {
 pub(super) struct WarmForkContext {
     pub cwd: PathBuf,
     pub data_dir: PathBuf,
-    pub rpc: RpcClient,
     pub current_model: Option<String>,
-    pub current_effort: String,
-    pub current_mode: String,
-    pub config_options: Value,
-    pub append_instructions: Option<String>,
     pub last_completed_turn_id: Option<String>,
 }
 
@@ -89,6 +87,61 @@ pub(super) enum SessionOpOutcome {
     },
 }
 
+fn indexed_route(
+    backend: &Backend,
+    id: &str,
+    cwd: Option<&str>,
+) -> Result<SessionIndexEntry, RpcFailure> {
+    let entry = backend
+        .lookup_session(id)
+        .map_err(RpcFailure::from_core)?
+        .ok_or_else(|| RpcFailure {
+            code: protocol::ERR_SESSION_ERROR,
+            message: format!("Session not found: {id}"),
+            data: Some(json!({"code":"session_not_found","sessionId":id})),
+        })?;
+    if let Some(cwd) = cwd
+        && PathBuf::from(cwd).canonicalize().ok().as_ref() != Some(&entry.cwd)
+    {
+        return Err(RpcFailure {
+            code: protocol::ERR_SESSION_ERROR,
+            message: "Session belongs to another workspace".into(),
+            data: Some(
+                json!({"code":"session_in_other_folder","sessionId":id,"expectedCwd":entry.cwd,"requestedCwd":cwd}),
+            ),
+        });
+    }
+    Ok(entry)
+}
+
+fn verify_thread(thread: &Value, id: &str, core: &ConnectedCore) -> Result<(), RpcFailure> {
+    if thread["id"] != id
+        || thread["cwd"]
+            .as_str()
+            .and_then(|cwd| PathBuf::from(cwd).canonicalize().ok())
+            .as_ref()
+            != Some(&core.cwd)
+        || thread["desktop"]["archived"] == true
+    {
+        return Err(RpcFailure {
+            code: protocol::ERR_SESSION_ERROR,
+            message: format!("Session not found in registered workspace: {id}"),
+            data: Some(json!({"code":"session_not_found","sessionId":id})),
+        });
+    }
+    Ok(())
+}
+
+fn record(backend: &Backend, id: &str, core: &ConnectedCore) -> Result<(), RpcFailure> {
+    backend
+        .record_session(id, &core.cwd, &core.data_dir, &core.binding)
+        .map_err(|error| RpcFailure {
+            code: protocol::ERR_INTERNAL,
+            message: format!("Could not persist ACP session index for thread {id}: {error:#}"),
+            data: Some(json!({"sessionId":id,"dataDir":core.data_dir})),
+        })
+}
+
 pub(super) fn spawn_session_new(
     backend: Arc<Backend>,
     rpc_id: Value,
@@ -96,6 +149,7 @@ pub(super) fn spawn_session_new(
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
 ) {
     tokio::spawn(async move {
+        let mut acquired = None;
         let result = async {
             let cwd_str = params["cwd"].as_str().ok_or_else(|| RpcFailure {
                 code: protocol::ERR_INVALID_PARAMS,
@@ -112,9 +166,10 @@ pub(super) fn spawn_session_new(
                 })?;
 
             let connected = backend
-                .connect_workspace(PathBuf::from(cwd_str).as_path(), &mcp_servers, None)
+                .connect_workspace(PathBuf::from(cwd_str).as_path(), &mcp_servers, None, false)
                 .await
                 .map_err(RpcFailure::from_core)?;
+            acquired = Some(connected.data_dir.clone());
 
             let catalog = connected
                 .rpc
@@ -132,7 +187,6 @@ pub(super) fn spawn_session_new(
                 .filter(|s| !s.is_empty())
                 && protocol::find_model(&models, requested, env_provider.as_deref()).is_none()
             {
-                backend.release_workspace_binding(&connected.data_dir).await;
                 return Err(RpcFailure {
                     code: protocol::ERR_INVALID_PARAMS,
                     message: "Requested model is not in the configured model catalog".into(),
@@ -140,7 +194,6 @@ pub(super) fn spawn_session_new(
                 });
             }
             if models.is_empty() {
-                backend.release_workspace_binding(&connected.data_dir).await;
                 return Err(RpcFailure {
                     code: protocol::ERR_AUTH_REQUIRED,
                     message: protocol::AUTH_GUIDANCE.into(),
@@ -171,8 +224,11 @@ pub(super) fn spawn_session_new(
                 .as_str()
                 .ok_or_else(|| RpcFailure::internal("Core did not return a thread id"))?
                 .to_owned();
+            verify_thread(&thread["thread"], &session_id, &connected)?;
             let config = &thread["thread"]["desktop"]["configuration"];
-            let revision = config["revision"].as_u64().unwrap_or(1);
+            let revision = config["revision"]
+                .as_u64()
+                .ok_or_else(|| RpcFailure::internal("Missing Core configuration revision"))?;
             let mode = backend.default_mode(connected.perm_caps).to_owned();
             let effective = configure_thread(
                 &connected.rpc,
@@ -191,7 +247,7 @@ pub(super) fn spawn_session_new(
             .await
             .map_err(RpcFailure::from_core)?;
 
-            let _ = backend.record_session(&session_id, &connected.cwd, &connected.data_dir);
+            record(&backend, &session_id, &connected)?;
             let current_model = picked
                 .as_ref()
                 .map(|m| m.id.clone())
@@ -200,7 +256,6 @@ pub(super) fn spawn_session_new(
                 .as_str()
                 .unwrap_or("default")
                 .to_owned();
-            let effective_mode = infer_mode_from_config(&effective, &mode, connected.perm_caps);
 
             Ok(Box::new(SessionCreatedPayload {
                 session_id,
@@ -213,7 +268,7 @@ pub(super) fn spawn_session_new(
                 models,
                 current_model,
                 current_effort,
-                current_mode: effective_mode,
+                current_mode: mode,
                 config_revision: effective["revision"].as_u64().unwrap_or(revision + 1),
                 config_options: effective
                     .get("options")
@@ -226,6 +281,11 @@ pub(super) fn spawn_session_new(
             }))
         }
         .await;
+        if result.is_err()
+            && let Some(dir) = acquired
+        {
+            backend.release_workspace_binding(&dir).await;
+        }
         let _ = tx.send(SessionOpOutcome::Created {
             rpc_id,
             key_hint: None,
@@ -243,19 +303,13 @@ pub(super) fn spawn_session_resume(
 ) {
     tokio::spawn(async move {
         let key_hint = Some(session_id.clone());
+        let mut acquired = None;
         let result = async {
             let cwd_str = params["cwd"].as_str().ok_or_else(|| RpcFailure {
                 code: protocol::ERR_INVALID_PARAMS,
                 message: "cwd is required".into(),
                 data: None,
             })?;
-            let requested_cwd = PathBuf::from(cwd_str)
-                .canonicalize()
-                .map_err(|e| RpcFailure {
-                    code: protocol::ERR_INVALID_PARAMS,
-                    message: format!("workspace directory not accessible: {e}"),
-                    data: None,
-                })?;
             // 无论新建还是恢复，启动指令文件的读取/超限/编码错误都必须直接报错，不能静默回落。
             let append_instructions = backend
                 .load_append_instructions(params.get("_meta"))
@@ -266,35 +320,12 @@ pub(super) fn spawn_session_resume(
                 })?;
             let mcp_servers = params["mcpServers"].as_array().cloned().unwrap_or_default();
 
-            let indexed = backend.lookup_session(&session_id).ok().flatten();
-            if let Some(entry) = &indexed {
-                let recorded = PathBuf::from(&entry.cwd);
-                if recorded != requested_cwd {
-                    return Err(RpcFailure {
-                        code: protocol::ERR_SESSION_ERROR,
-                        message: format!(
-                            "Session belongs to another workspace: expected {}, got {}",
-                            recorded.display(),
-                            requested_cwd.display()
-                        ),
-                        data: Some(json!({
-                            "code": "session_in_other_folder",
-                            "sessionId": session_id,
-                            "expectedCwd": recorded,
-                            "requestedCwd": requested_cwd,
-                        })),
-                    });
-                }
-            }
-            let explicit_data_dir = indexed
-                .as_ref()
-                .and_then(|e| e.data_dir.as_deref())
-                .map(PathBuf::from);
-
+            let entry = indexed_route(&backend, &session_id, Some(cwd_str))?;
             let connected = backend
-                .connect_workspace(&requested_cwd, &mcp_servers, explicit_data_dir)
+                .connect_workspace(&entry.cwd, &mcp_servers, Some(&entry), false)
                 .await
                 .map_err(RpcFailure::from_core)?;
+            acquired = Some(connected.data_dir.clone());
 
             let observed = match connected
                 .rpc
@@ -340,38 +371,7 @@ pub(super) fn spawn_session_resume(
             })?;
 
             let thread = &thread_envelope["thread"];
-            if thread.pointer("/desktop/archived").and_then(Value::as_bool) == Some(true) {
-                return Err(RpcFailure {
-                    code: protocol::ERR_SESSION_ERROR,
-                    message: format!("Session not found: {session_id}"),
-                    data: Some(json!({
-                        "code": "session_not_found",
-                        "sessionId": session_id,
-                    })),
-                });
-            }
-            if let Some(thread_cwd) = thread["cwd"].as_str() {
-                let thread_path = PathBuf::from(thread_cwd)
-                    .canonicalize()
-                    .unwrap_or_else(|_| PathBuf::from(thread_cwd));
-                if thread_path != requested_cwd {
-                    return Err(RpcFailure {
-                        code: protocol::ERR_SESSION_ERROR,
-                        message: format!(
-                            "Session belongs to another workspace: expected {}, got {}",
-                            thread_path.display(),
-                            requested_cwd.display()
-                        ),
-                        data: Some(json!({
-                            "code": "session_in_other_folder",
-                            "sessionId": session_id,
-                            "expectedCwd": thread_path,
-                            "requestedCwd": requested_cwd,
-                        })),
-                    });
-                }
-            }
-
+            verify_thread(thread, &session_id, &connected)?;
             let catalog = connected
                 .rpc
                 .call("areal/model/list", json!({}))
@@ -380,13 +380,19 @@ pub(super) fn spawn_session_resume(
             let models = protocol::parse_model_catalog(&catalog);
             let auth_missing = !models.iter().any(|m| m.available);
             let config = &thread["desktop"]["configuration"];
-            let revision = config["revision"].as_u64().unwrap_or(1);
+            let revision = config["revision"]
+                .as_u64()
+                .ok_or_else(|| RpcFailure::internal("Missing Core configuration revision"))?;
             let options_val = config.get("options").cloned().unwrap_or_else(|| json!({}));
-            let current_mode = infer_mode_from_config(
-                config,
-                backend.default_mode(connected.perm_caps),
-                connected.perm_caps,
-            );
+            // 旧版无预设部署的未配置线程，只有在验证本地旧索引后才可 CAS 安装审批规则。
+            let needs_ask_install = entry.version == 1
+                && !connected.perm_caps.permission_presets
+                && options_val == json!({});
+            let current_mode = if needs_ask_install {
+                "ask".to_owned()
+            } else {
+                stored_mode(&backend, config, connected.perm_caps)?
+            };
             let current_effort = config["parameters"]["reasoningEffort"]
                 .as_str()
                 .unwrap_or("default")
@@ -397,10 +403,6 @@ pub(super) fn spawn_session_resume(
             });
             let last_completed_turn_id = last_terminal_turn_id(thread);
 
-            // 若待恢复线程在受限部署（无 restrictedScopeIsolation）上被推断为 Ask，但 Core 持久配置仍是默认无审批（YOLO），
-            // 必须先按版本 CAS 写入 Ask 审批规则（approvalTools: ["*"]），失败则显式报错，绝不空头宣称 Ask。
-            let needs_ask_install =
-                current_mode == "ask" && !config_enforces_ask(config, connected.perm_caps);
             let (final_revision, final_options, final_mode) = if append_instructions.is_some()
                 || backend.options.no_session_name
                 || needs_ask_install
@@ -421,23 +423,16 @@ pub(super) fn spawn_session_resume(
                 )
                 .await
                 .map_err(RpcFailure::from_core)?;
-                let eff_mode =
-                    infer_mode_from_config(&effective, &current_mode, connected.perm_caps);
-                if eff_mode == "ask" && !config_enforces_ask(&effective, connected.perm_caps) {
-                    return Err(RpcFailure::internal(
-                        "Core did not confirm Ask approval policy during session resume",
-                    ));
-                }
                 (
                     effective["revision"].as_u64().unwrap_or(revision),
                     effective.get("options").cloned().unwrap_or(options_val),
-                    eff_mode,
+                    current_mode,
                 )
             } else {
                 (revision, options_val, current_mode)
             };
 
-            let _ = backend.record_session(&session_id, &connected.cwd, &connected.data_dir);
+            record(&backend, &session_id, &connected)?;
             Ok(Box::new(SessionCreatedPayload {
                 session_id,
                 cwd: connected.cwd,
@@ -459,6 +454,11 @@ pub(super) fn spawn_session_resume(
             }))
         }
         .await;
+        if result.is_err()
+            && let Some(dir) = acquired
+        {
+            backend.release_workspace_binding(&dir).await;
+        }
         let _ = tx.send(SessionOpOutcome::Created {
             rpc_id,
             key_hint,
@@ -475,6 +475,7 @@ pub(super) fn spawn_session_fork(
     tx: mpsc::UnboundedSender<SessionOpOutcome>,
 ) {
     tokio::spawn(async move {
+        let mut acquired = None;
         let result = async {
             let source_id = params["sessionId"]
                 .as_str()
@@ -496,36 +497,24 @@ pub(super) fn spawn_session_fork(
 
             let mcp_servers = params["mcpServers"].as_array().cloned().unwrap_or_default();
 
-            let (cwd, explicit_data_dir) = if let Some(w) = &warm {
-                (w.cwd.clone(), Some(w.data_dir.clone()))
-            } else {
-                let indexed = backend.lookup_session(&source_id).ok().flatten();
-                let cwd_path = if let Some(cwd_str) = params["cwd"].as_str() {
-                    PathBuf::from(cwd_str)
-                } else if let Some(entry) = &indexed {
-                    PathBuf::from(&entry.cwd)
-                } else {
-                    return Err(RpcFailure {
-                        code: protocol::ERR_SESSION_ERROR,
-                        message: format!("Session not found: {source_id}"),
-                        data: Some(json!({"code": "session_not_found", "sessionId": source_id})),
-                    });
-                };
-                let data_dir = indexed.and_then(|e| e.data_dir).map(PathBuf::from);
-                (cwd_path, data_dir)
-            };
-
-            // 为分叉会话建立独立 WebSocket 连接：当 mcpServers 为空（如 Orca 分叉）时附着原服务身份，避免 MCP 部署冲突。
-            let connected = if mcp_servers.is_empty() {
-                backend.reattach_workspace(&cwd, explicit_data_dir).await
-            } else {
-                backend
-                    .connect_workspace(&cwd, &mcp_servers, explicit_data_dir)
-                    .await
+            let entry = indexed_route(&backend, &source_id, params["cwd"].as_str())?;
+            if warm
+                .as_ref()
+                .is_some_and(|w| w.cwd != entry.cwd || w.data_dir != entry.data_dir)
+            {
+                return Err(RpcFailure::internal("ACP session route changed"));
             }
-            .map_err(RpcFailure::from_core)?;
-
-            let read_rpc = warm.as_ref().map(|w| &w.rpc).unwrap_or(&connected.rpc);
+            let connected = backend
+                .connect_workspace(
+                    &entry.cwd,
+                    &mcp_servers,
+                    Some(&entry),
+                    mcp_servers.is_empty(),
+                )
+                .await
+                .map_err(RpcFailure::from_core)?;
+            acquired = Some(connected.data_dir.clone());
+            let read_rpc = &connected.rpc;
             let read = read_rpc
                 .call(
                     "thread/read",
@@ -534,6 +523,7 @@ pub(super) fn spawn_session_fork(
                 .await
                 .map_err(RpcFailure::from_core)?;
             let source_thread = &read["thread"];
+            verify_thread(source_thread, &source_id, &connected)?;
             // 先找本地已完成轮次；若本地为空但有继承历史，则精确解析锚点（绝不静默截断，无法解析时显式失败）。
             let anchor_turn = resolve_fork_anchor_turn(read_rpc, &source_id, source_thread)
                 .await?
@@ -550,35 +540,12 @@ pub(super) fn spawn_session_fork(
             // 始终以 Core 刚读取到的最新源线程配置为准（除非显式传入分叉指令覆盖），
             // 防止陈旧的热连接缓存把其他客户端刚切成的 Plan/effort/指令回滚成 Full Access。
             let source_config = &source_thread["desktop"]["configuration"];
-            let has_fresh_source_config = source_config.is_object();
-            let source_options = source_config
-                .get("options")
-                .filter(|v| v.is_object())
-                .cloned()
-                .or_else(|| {
-                    warm.as_ref()
-                        .map(|w| w.config_options.clone())
-                        .filter(Value::is_object)
-                })
-                .unwrap_or_else(|| json!({}));
-            let default_mode = backend.default_mode(connected.perm_caps);
-            let intended_mode = if has_fresh_source_config {
-                infer_mode_from_config(source_config, default_mode, connected.perm_caps)
-            } else {
-                warm.as_ref()
-                    .map(|w| w.current_mode.clone())
-                    .unwrap_or_else(|| default_mode.to_owned())
-            };
-            let intended_effort = if has_fresh_source_config {
-                source_config["parameters"]["reasoningEffort"]
-                    .as_str()
-                    .unwrap_or("default")
-                    .to_owned()
-            } else {
-                warm.as_ref()
-                    .map(|w| w.current_effort.clone())
-                    .unwrap_or_else(|| "default".to_owned())
-            };
+            let intended_mode = stored_mode(&backend, source_config, connected.perm_caps)?;
+            let source_options = source_config["options"].clone();
+            let intended_effort = source_config["parameters"]["reasoningEffort"]
+                .as_str()
+                .unwrap_or("default")
+                .to_owned();
             let intended_model = format_effective_model(source_config)
                 .or_else(|| warm.as_ref().and_then(|w| w.current_model.clone()))
                 .or_else(|| {
@@ -590,13 +557,9 @@ pub(super) fn spawn_session_fork(
                     )
                     .map(|m| m.id)
                 });
-            let source_append = if has_fresh_source_config {
-                source_options["appendInstructions"]
-                    .as_str()
-                    .map(str::to_owned)
-            } else {
-                warm.as_ref().and_then(|w| w.append_instructions.clone())
-            };
+            let source_append = source_options["appendInstructions"]
+                .as_str()
+                .map(str::to_owned);
             let intended_append = explicit_append.clone().or(source_append);
 
             let is_empty_clone = anchor_turn.is_none();
@@ -644,15 +607,17 @@ pub(super) fn spawn_session_fork(
                 .as_str()
                 .ok_or_else(|| RpcFailure::internal("Core fork did not return a thread id"))?
                 .to_owned();
+            verify_thread(&forked_thread["thread"], &new_session_id, &connected)?;
             let forked_config = &forked_thread["thread"]["desktop"]["configuration"];
-            let forked_revision = forked_config["revision"].as_u64().unwrap_or(1);
+            let forked_revision = forked_config["revision"]
+                .as_u64()
+                .ok_or_else(|| RpcFailure::internal("Missing fork configuration revision"))?;
             let forked_options = forked_config
                 .get("options")
                 .filter(|v| v.is_object())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let forked_mode =
-                infer_mode_from_config(forked_config, default_mode, connected.perm_caps);
+
             let forked_effort = forked_config["parameters"]["reasoningEffort"]
                 .as_str()
                 .unwrap_or("default")
@@ -671,8 +636,9 @@ pub(super) fn spawn_session_fork(
                 (None, _) => false,
             };
             let needs_configure = is_empty_clone
+                || confirmed_mode(forked_config, connected.perm_caps)
+                    != Some(intended_mode.as_str())
                 || explicit_append.is_some()
-                || forked_mode != intended_mode
                 || forked_effort != intended_effort
                 || (intended_model.is_some() && forked_model != intended_model)
                 || append_differs
@@ -713,7 +679,7 @@ pub(super) fn spawn_session_fork(
                             .get("options")
                             .cloned()
                             .unwrap_or_else(|| base_for_child.clone()),
-                        infer_mode_from_config(&effective, default_mode, connected.perm_caps),
+                        intended_mode,
                         effective["parameters"]["reasoningEffort"]
                             .as_str()
                             .unwrap_or("default")
@@ -724,13 +690,13 @@ pub(super) fn spawn_session_fork(
                     (
                         forked_revision,
                         forked_options,
-                        forked_mode,
+                        intended_mode,
                         forked_effort,
                         forked_model.or(intended_model),
                     )
                 };
 
-            let _ = backend.record_session(&new_session_id, &connected.cwd, &connected.data_dir);
+            record(&backend, &new_session_id, &connected)?;
             let last_turn =
                 resolve_fork_anchor_turn(&connected.rpc, &new_session_id, &forked_thread["thread"])
                     .await
@@ -758,6 +724,11 @@ pub(super) fn spawn_session_fork(
             }))
         }
         .await;
+        if result.is_err()
+            && let Some(dir) = acquired
+        {
+            backend.release_workspace_binding(&dir).await;
+        }
         let _ = tx.send(SessionOpOutcome::Created {
             rpc_id,
             key_hint: None,
@@ -779,7 +750,9 @@ pub(super) fn spawn_close_or_delete_open(
         let result = async {
             close_and_maybe_archive(&rpc, &session_id, is_delete).await?;
             if is_delete {
-                backend.remove_session(&session_id);
+                backend
+                    .remove_session(&session_id)
+                    .map_err(RpcFailure::from_core)?;
             }
             Ok(())
         }
@@ -803,28 +776,29 @@ pub(super) fn spawn_delete_indexed(
 ) {
     tokio::spawn(async move {
         let result = async {
-            let entry = backend
-                .lookup_session(&session_id)
-                .map_err(RpcFailure::from_core)?
-                .ok_or_else(|| RpcFailure {
-                    code: protocol::ERR_SESSION_ERROR,
-                    message: format!("Session not found: {session_id}"),
-                    data: Some(json!({
-                        "code": "session_not_found",
-                        "sessionId": session_id,
-                    })),
-                })?;
+            let entry = indexed_route(&backend, &session_id, None)?;
             let connected = backend
-                .reattach_workspace(
-                    PathBuf::from(&entry.cwd).as_path(),
-                    entry.data_dir.map(PathBuf::from),
-                )
+                .connect_workspace(&entry.cwd, &[], Some(&entry), true)
                 .await
                 .map_err(RpcFailure::from_core)?;
-            let archive_res = close_and_maybe_archive(&connected.rpc, &session_id, true).await;
+            let archive_res = async {
+                let read = connected
+                    .rpc
+                    .call(
+                        "thread/read",
+                        json!({"threadId":session_id,"includeTurns":false}),
+                    )
+                    .await
+                    .map_err(RpcFailure::from_core)?;
+                verify_thread(&read["thread"], &session_id, &connected)?;
+                close_and_maybe_archive(&connected.rpc, &session_id, true).await
+            }
+            .await;
             backend.release_workspace_binding(&connected.data_dir).await;
             archive_res?;
-            backend.remove_session(&session_id);
+            backend
+                .remove_session(&session_id)
+                .map_err(RpcFailure::from_core)?;
             Ok(())
         }
         .await;
@@ -972,45 +946,17 @@ pub(super) fn format_effective_model(config: &Value) -> Option<String> {
     Some(format!("{provider_id}:{model_id}"))
 }
 
-/// 校验 Core 持久配置是否真正启用了 Ask 审批策略（避免在缺少受限隔离的部署上对默认 YOLO 线程虚报 Ask）。
-pub(super) fn config_enforces_ask(config: &Value, perm_caps: CorePermissionCapabilities) -> bool {
-    let options = &config["options"];
-    if perm_caps.permission_presets && options["permissionPreset"].as_str() == Some("ask") {
-        return true;
-    }
-    options["approvalTools"]
-        .as_array()
-        .is_some_and(|tools| tools.iter().any(|v| v.as_str() == Some("*")))
-}
-
-pub(super) fn infer_mode_from_config(
+fn stored_mode(
+    backend: &Backend,
     config: &Value,
-    default_mode: &str,
-    perm_caps: CorePermissionCapabilities,
-) -> String {
-    let options = &config["options"];
-    if config["readOnly"] == true || options["readOnly"] == true {
-        return "plan".into();
-    }
-    match options["permissionPreset"].as_str() {
-        Some("ask") => return "ask".into(),
-        Some("autoReview") if perm_caps.supports_mode("auto") => return "auto".into(),
-        Some("fullAccess") if perm_caps.supports_mode("full-access") => {
-            return "full-access".into();
-        }
-        _ => {}
-    }
-    if options["approvalTools"]
-        .as_array()
-        .is_some_and(|tools| !tools.is_empty())
-    {
-        return "ask".into();
-    }
-    if perm_caps.supports_mode(default_mode) {
-        default_mode.to_owned()
-    } else {
-        "ask".into()
-    }
+    caps: CorePermissionCapabilities,
+) -> Result<String, RpcFailure> {
+    confirmed_mode(config, caps)
+        .filter(|mode| backend.mode_caps(caps).supports_mode(mode))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            RpcFailure::internal("Stored permissions exceed ACP policy or cannot be verified")
+        })
 }
 
 pub(super) fn last_terminal_turn_id(thread: &Value) -> Option<String> {
