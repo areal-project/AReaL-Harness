@@ -2127,6 +2127,7 @@ export function createOrdinaryHostWsAdapter(
           submissionUnknown?: boolean;
           notDispatched?: boolean;
           code?: string;
+          reason?: string;
           rpcMessage?: string;
           message?: string;
         };
@@ -2134,6 +2135,7 @@ export function createOrdinaryHostWsAdapter(
         if (failure?.rpcError === true && failure.submissionUnknown === false) {
           throw Object.assign(new Error(failure.rpcMessage || failure.code || "Command rejected"), {
             code: failure.code,
+            ...(failure.reason !== undefined && { reason: failure.reason }),
             submissionUnknown: false,
             commandId,
             method,

@@ -25,6 +25,9 @@ const { workspace } = await import("../features/diff/workspace");
 const { commands } = await import("../app-shell/commands");
 const { nativeGateway } = await import("../transports/nativeDesktop");
 const { terminalWindow } = await import("../transports/windowTerminal");
+const { windowChannel } = await import("../features/terminal/windowChannel");
+const { Session } = await import("../features/terminal/session");
+const { localizedStatus } = await import("../shared/i18n");
 const { SessionBridge } = await import("areal-nsh-native");
 hooks.deregister();
 
@@ -469,6 +472,47 @@ test("terminal forwards settled service rejections and preserves uncertain start
       e.code === failure.code && (e.submissionUnknown === false) === (failure.code === "RESOURCE_UNAVAILABLE"));
     await terminal.settle();
   }
+});
+
+for (const native of [false, true]) {
+  test(`terminal profile denial and unknown start via ${native ? "nativeDesktop" : "workbenchWrite"}`, async t => {
+    for (const submissionUnknown of [true, false]) {
+      const failure = { code: "COMMAND_FAILED", reason: "connectionProcessesDisabled", submissionUnknown };
+      const ticket = {
+        principal: "local-desktop", localCapabilities: ["nativeDesktopV2"], ...(native && { nativeParent: "parent" }),
+      };
+      const handshake = { ...hello, writeMethods: [...hello.writeMethods, "manage.read"] };
+      const { host, frames } = await transport(t, ticket, undefined, handshake,
+        frame => frame.method === "manage.command" && { ...failure, commandId: frame.commandId });
+      assert.equal(host.authority().capabilities.canTerminal, true);
+      assert.equal(host.authority().nativeDesktop, native);
+      if (native) {
+        const { terminal, params } = terminalFixture(false, failure);
+        await assert.rejects(terminal.write(params), /denied/);
+        t.mock.method(host, "openTerminalWindow", () => terminal);
+      }
+      let pending = null;
+      const store = {
+        async getItem() { return pending; },
+        async setItem(_, id) { pending = id; },
+        async removeItem() { pending = null; },
+      };
+      const session = new Session(store, "terminal", { projectId: "project", threadId: "t" },
+        () => windowChannel(host), () => {}, () => {});
+      t.after(() => session.stop());
+      await assert.rejects(session.start(), submissionUnknown
+        ? { code: "SUBMISSION_UNKNOWN" }
+        : { code: "COMMAND_FAILED", hostSubcode: "CONNECTION_PROCESSES_DISABLED",
+            message: /This conversation’s profile does not allow terminal sessions[.]/ });
+      assert.equal(pending, submissionUnknown ? session.requestId : null);
+      assert.equal(frames.length, native ? 0 : 1);
+    }
+  });
+}
+
+test("terminal profile denial has a Chinese diagnosis", () => {
+  assert.equal(localizedStatus("This conversation’s profile does not allow terminal sessions.", "zh-CN"),
+    "当前会话的配置不允许启动终端。");
 });
 
 test("failed terminal ticket cannot leave a never-dispatched process waiting for cleanup", async () => {

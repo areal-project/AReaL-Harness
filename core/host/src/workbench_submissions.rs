@@ -745,6 +745,54 @@ pub(super) async fn submit_desktop_turn(
     Ok(result)
 }
 
+#[derive(Debug)]
+pub(super) struct CoreRejection {
+    pub request_id: String,
+    pub reason: Option<&'static str>,
+    display: String,
+}
+
+impl std::fmt::Display for CoreRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.display)
+    }
+}
+
+fn public_rejection_reason(reason: &str, message: &str) -> Option<&'static str> {
+    // Core 对已归档线程只返回通用拒绝。仅识别完整标识，冒号后的细节不公开。
+    let reason = if reason == "REQUEST_REJECTED" {
+        message.split(':').next()?
+    } else {
+        reason
+    };
+    [
+        "THREAD_ARCHIVED",
+        "MODEL_CONTEXT_INCOMPATIBLE",
+        "MODEL_MODALITY_INCOMPATIBLE",
+        "SOURCE_KIND_UNSUPPORTED",
+        "ANCHOR_NOT_FOUND",
+        "TURN_NOT_TERMINAL",
+        "HISTORY_UNRESOLVED",
+        "HISTORY_INTEGRITY",
+        "PROFILE_NOT_SUPPORTED",
+        "WORKSPACE_READ_UNAVAILABLE",
+        "STALE_SELECTION",
+        "SELECTION_TOO_LARGE",
+        "SIDE_POLICY_VIOLATION",
+        "MODEL_REASONING_EFFORT_UNSUPPORTED",
+        "INPUT_LIMIT_EXCEEDED",
+        "EXECUTION_CONFIGURATION_UNAVAILABLE",
+        "CREDENTIAL_UNAVAILABLE",
+        "MODEL_CREDENTIAL_UNAVAILABLE",
+        "UNSUPPORTED_PROFILE",
+        "TOOL_HOST_UNAVAILABLE",
+        "SERVICE_BUSY",
+        "PERMISSION_DENIED",
+    ]
+    .into_iter()
+    .find(|public| *public == reason)
+}
+
 async fn submit_result(
     host: &Rc<Host>,
     project: &str,
@@ -778,22 +826,37 @@ async fn submit_result(
         let kind = error["data"]["outcome"]["kind"].as_str();
         if matches!(kind, Some("rejected" | "noMutation")) {
             let message = error["message"].as_str().unwrap_or("Core request rejected");
-            if error["code"] == -32010
+            let code = if error["code"] == -32010
                 && (error["data"]["reason"] == "PROFILE_NOT_SUPPORTED"
                     || message.contains("UNSUPPORTED_PROFILE:"))
             {
-                anyhow::bail!("PROFILE_NOT_SUPPORTED");
+                "PROFILE_NOT_SUPPORTED"
+            } else if error["code"] == -32009 {
+                "TARGET_CHANGED"
+            } else if error["code"] == -32004 {
+                "RESOURCE_UNAVAILABLE"
+            } else {
+                "COMMAND_FAILED"
+            };
+            let failure = if code == "COMMAND_FAILED" {
+                crate::wire::error(code, message.chars().take(512).collect::<String>())
+            } else {
+                anyhow::anyhow!(code)
+            };
+            // 同键重提被 Host 拒绝不能证明原操作未执行。仅传递与本次 RPC 绑定的 Core 拒绝。
+            let data = &error["data"];
+            if let Some(reason) = data["reason"].as_str()
+                && reason != "REQUEST_CONFLICT"
+                && data["recovery"]["kind"] == "none"
+            {
+                let rejection = CoreRejection {
+                    request_id: id,
+                    reason: public_rejection_reason(reason, message),
+                    display: failure.to_string(),
+                };
+                return Err(failure.context(rejection));
             }
-            if error["code"] == -32009 {
-                anyhow::bail!("TARGET_CHANGED");
-            }
-            if error["code"] == -32004 {
-                anyhow::bail!("RESOURCE_UNAVAILABLE");
-            }
-            return Err(crate::wire::error(
-                "COMMAND_FAILED",
-                message.chars().take(512).collect::<String>(),
-            ));
+            return Err(failure);
         }
         anyhow::bail!("SUBMISSION_UNKNOWN");
     }
@@ -898,6 +961,10 @@ fn project_outcome(value: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+fn unconfirmed_submission(entry: &Value, id: &str) -> Value {
+    json!({"error":{"code":-32011,"message":"原提交结果未知，不会重放","data":{"outcome":{"kind":"unconfirmed","operation":entry["operation"]},"recovery":{"kind":"queryOriginal"},"requestId":id}}})
+}
+
 async fn submit_channel(
     host: &Rc<Host>,
     project: &str,
@@ -930,9 +997,7 @@ async fn submit_channel(
         );
         let result = reconcile_channel(host, project, channel, method, params).await?;
         if result["confirmed"] != true {
-            return Ok(
-                json!({"error":{"code":-32011,"message":"原提交结果未知，不会重放","data":{"outcome":{"kind":"unconfirmed","operation":entry["operation"]},"recovery":{"kind":"queryOriginal"},"requestId":id}}}),
-            );
+            return Ok(unconfirmed_submission(&entry, &id));
         }
         if reject_known {
             return Ok(
@@ -1015,6 +1080,13 @@ async fn submit_channel(
             error["data"]["outcome"]["kind"].as_str(),
             Some("rejected" | "noMutation")
         ) {
+            // RPC 由连接按序号配对，若 Core 另附的操作标识冲突，保留原日志等待核对。
+            if error["data"]
+                .get("requestId")
+                .is_some_and(|value| value != &id)
+            {
+                return Ok(unconfirmed_submission(&entry, &id));
+            }
             host.journal.native_finish(project, &entry, None).await?;
         }
         return Ok(response);

@@ -1830,6 +1830,7 @@ const zhCN = {
   "The terminal settings are invalid": "终端设置无效",
   "No executable login shell is available": "未找到可执行的登录 Shell",
   "Core declined the start without creating a process": "项目服务拒绝了启动请求，未创建进程",
+  "This conversation’s profile does not allow terminal sessions.": "当前会话的配置不允许启动终端。",
   "This thread is read-only": "当前会话为只读",
   "The active workspace changed": "当前工作区已切换",
   "The connection closed before the result was confirmed": "确认结果前连接已断开",

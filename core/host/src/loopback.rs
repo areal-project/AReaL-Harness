@@ -2295,12 +2295,16 @@ fn loopback_error(request: &Value, error: &anyhow::Error) -> Value {
     loopback_error_with_host(None, request, error)
 }
 
+fn mark_rejected(result: &mut Value, command: Option<&Value>) {
+    result["submissionUnknown"] = json!(false);
+    if let Some(command) = command {
+        result["commandId"] = command.clone();
+    }
+}
+
 fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow::Error) -> Value {
     if let Some(mut result) = super::task_catalog::task_rejection_response(error) {
-        result["submissionUnknown"] = json!(false);
-        if let Some(command) = request.get("commandId") {
-            result["commandId"] = command.clone();
-        }
+        mark_rejected(&mut result, request.get("commandId"));
         return result;
     }
     let message = error.to_string();
@@ -2335,6 +2339,27 @@ fn loopback_error_with_host(host: Option<&Host>, request: &Value, error: &anyhow
         if let Some(native) = error.downcast_ref::<super::schedule_connection::RpcFailure>() {
             value["coreError"] = native.0.clone();
         }
+    }
+    if request["method"] == "desktop.command"
+        && let Some(rejection) = error.downcast_ref::<super::workbench_submissions::CoreRejection>()
+        && request["params"]["request"]["requestId"] == rejection.request_id
+    {
+        mark_rejected(&mut value, request["params"]["request"].get("requestId"));
+        value["admissionState"] = json!("rejected");
+        if let Some(reason) = rejection.reason {
+            value["reason"] = json!(reason);
+            value["message"] = json!(reason);
+        } else {
+            // 未识别的 Core 拒绝可能含私有细节，不能把原文当成公开原因。
+            value["message"] = json!(code);
+        }
+    }
+    if request["method"] == "manage.command"
+        && request["params"]["operation"] == "processStart"
+        && code == "COMMAND_FAILED"
+        && value["message"] == super::manage_service::CONNECTION_PROCESSES_DISABLED
+    {
+        value["reason"] = json!("connectionProcessesDisabled");
     }
     let log_cause = loopback_log_cause(error, wire_err, code, &message);
     let log_method = request["method"]

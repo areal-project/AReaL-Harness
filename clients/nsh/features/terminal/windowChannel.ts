@@ -119,8 +119,16 @@ export function windowChannel(
             notDispatched?: boolean;
             submissionUnknown?: boolean;
             code?: string;
+            reason?: string;
           };
           if (failure.notDispatched) return JSON.stringify({ startRejected: "NOT_SENT" });
+          if (failure.submissionUnknown === false && failure.code === "COMMAND_FAILED" &&
+              failure.reason === "connectionProcessesDisabled") {
+            return JSON.stringify({
+              startRejected: failure.code, code: failure.code, stage: "processStart",
+              hostSubcode: "CONNECTION_PROCESSES_DISABLED", enteredPossibleDispatchZone: true,
+            });
+          }
           if (failure.submissionUnknown === false)
             return JSON.stringify({ startRejected: failure.code ?? "COMMAND_FAILED" });
           throw err;
