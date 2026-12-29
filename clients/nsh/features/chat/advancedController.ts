@@ -1,3 +1,4 @@
+import { inheritedRead } from "../../../client-ts/src/history-projection/inherited.ts";
 import { createScopedOperationLedger } from "../../shared/scopedOperationLedger";
 import { createScopedReadGuard } from "../../shared/scopedAsync";
 import {
@@ -116,18 +117,18 @@ type Draft = {
   expectedConfigRevision: number;
 };
 type Feedback = FeedbackTarget & { rating: Rating; reason: string; draft?: WorkbenchFeedbackDraft };
-type ReadKind = "history" | "usage" | "trajectory" | "feedback" | "availability";
+type ReadKind = "usage" | "trajectory" | "feedback" | "availability";
 type LocalState = {
   edit?: Draft;
   editedTurnId?: string;
   handoff?: { projectId: string; sourceThreadId: string; threadId: string; requestId: string };
+  handoffAttempted?: boolean;
   feedback: Map<string, Feedback>;
   availability?: WorkbenchFeedbackStatus;
   session?: ReturnType<typeof sessionUsage>;
   revision?: number;
   records?: { turnId: string; data: WorkbenchTrajectoryRecord[] };
   references: Reference[];
-  history?: { snapshotId: string; turns: ChatTurn[] };
   active?: string;
   quote?: ReturnType<typeof selectionQuote>;
 };
@@ -180,7 +181,6 @@ export function createAdvancedChat(
   mounts.set(session, mount);
   const listeners = new Set<() => void>();
   const guards = {
-    history: createScopedReadGuard(),
     usage: createScopedReadGuard(),
     trajectory: createScopedReadGuard(),
     feedback: createScopedReadGuard(),
@@ -230,20 +230,42 @@ export function createAdvancedChat(
       if (guard.isCurrent(token) && live()) notify();
     }
   }
+  const history = inheritedRead<ChatTurn[]>();
+  let requestedSeed = "";
+  let openingFork = false;
+  async function readInherited(snapshotId: string, retry = false) {
+    if (!active() || transcript.conversationKind !== "fork") return false;
+    requestedSeed = snapshotId;
+    const token = history.begin(snapshotId, live(), retry);
+    if (!token) return false;
+    notify();
+    let turns: ChatTurn[] | undefined;
+    try {
+      const entries = await rpc.inherited(snapshotId, () => history.current(token) && live());
+      turns = inheritedTurns(entries);
+    } catch {
+      // 当前订阅读失败才显示重试；失去订阅时等待下一次可读更新。
+    }
+    const readable = live();
+    if (!history.settle(token, readable, turns)) return false;
+    if (active()) notify();
+    return readable && !!turns;
+  }
   function accept(write: ChatWrite, result: Extract<Result, { status: "confirmed" }>, id: string) {
     if (write.kind === "editMessage") {
       delete state.edit;
       state.editedTurnId = result.turnId;
       delete state.session;
       invalidate("usage");
-    } else if (write.kind === "fork")
+    } else if (write.kind === "fork") {
+      state.handoffAttempted = false;
       state.handoff = {
         projectId: owner.identity.projectId,
         sourceThreadId: owner.identity.threadId,
         threadId: result.threadId,
         requestId: id,
       };
-    else if (result.feedback) {
+    } else if (result.feedback) {
       invalidate("feedback");
       state.feedback.set(feedbackKey(write), {
         turnId: write.turnId,
@@ -343,6 +365,8 @@ export function createAdvancedChat(
   const rail = () => turnIndex(transcript.turns, transcript.rows);
   function snapshot() {
     const candidate = prompt(transcript);
+    const inherited = history.result();
+    const historyStatus = history.status();
     const edit = state.edit;
     return {
       editableItemId: candidate?.item.id,
@@ -364,13 +388,14 @@ export function createAdvancedChat(
       }),
       forkable: live() ? transcript.turns.filter(canFork).map((t) => t.id) : [],
       handoff: state.handoff,
+      ...(state.handoffAttempted && !openingFork && state.handoff && { reopen: state.handoff }),
       feedback: [...state.feedback.values()],
       availability: state.availability,
-      reads: { ...reads },
+      reads: { ...reads, ...(historyStatus && { history: historyStatus }) },
       session: state.revision === transcript.configuration.revision ? state.session : undefined,
       usage: transcript.turns.map((t) => ({ turnId: t.id, usage: turnUsage(t) })),
       references: state.references,
-      history: state.history,
+      history: inherited && { snapshotId: inherited.snapshotId, turns: inherited.value },
       trajectory: state.records,
       trajectoryTurns,
       rail: rail(),
@@ -387,7 +412,7 @@ export function createAdvancedChat(
         listeners.delete(f);
       };
     },
-    update(next: AdvancedTranscript) {
+    update(next: AdvancedTranscript, seed = requestedSeed) {
       if (!active()) return;
       if (
         next.configuration.revision !== transcript.configuration.revision ||
@@ -397,6 +422,9 @@ export function createAdvancedChat(
         delete state.session;
       }
       transcript = next;
+      requestedSeed = next.conversationKind === "fork" ? seed : "";
+      if (requestedSeed) void readInherited(requestedSeed);
+      else history.reset();
       notify();
     },
     beginEdit() {
@@ -444,6 +472,21 @@ export function createAdvancedChat(
       const turn = transcript.turns.find((t) => t.id === turnId);
       return !!turn && canFork(turn) && send({ kind: "fork", anchor: { turnId, boundary } });
     },
+    async openFork(open: (target: NonNullable<LocalState["handoff"]>) => Promise<boolean>, retry = false) {
+      const target = state.handoff;
+      if (!target || !live() || openingFork || (state.handoffAttempted && !retry)) return;
+      state.handoffAttempted = true;
+      openingFork = true;
+      notify();
+      try {
+        if (await open(target) && state.handoff === target) delete state.handoff;
+      } catch {
+        // 分叉已确认。打开失败保留原目标，只允许重试导航。
+      } finally {
+        openingFork = false;
+        if (active()) notify();
+      }
+    },
     takeHandoff() {
       if (!live()) return;
       const value = state.handoff;
@@ -451,16 +494,7 @@ export function createAdvancedChat(
       notify();
       return value;
     },
-    readInherited(snapshotId: string) {
-      if (!snapshotId || transcript.conversationKind !== "fork") return Promise.resolve(false);
-      return read(
-        "history",
-        (current) => rpc.inherited(snapshotId, current),
-        (entries) => {
-          state.history = { snapshotId, turns: inheritedTurns(entries) };
-        },
-      );
-    },
+    readInherited: (snapshotId: string) => readInherited(snapshotId, true),
     readUsage() {
       const revision = transcript.configuration.revision;
       return read("usage", rpc.usage, (r) => {
@@ -615,6 +649,7 @@ export function createAdvancedChat(
     dispose() {
       if (active()) mounts.delete(session);
       disposed = true;
+      history.reset();
       unsubscribe();
       listeners.clear();
       Object.values(guards).forEach((g) => g.invalidate());

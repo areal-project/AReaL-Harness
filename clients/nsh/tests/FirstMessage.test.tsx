@@ -1,0 +1,115 @@
+import { expect, open, test } from "nsh/test";
+
+const probe = (mode: string) => open("./FirstMessageProbe.tsx", {
+  platform: "macos", width: 1120, height: 860, host: { params: { mode } },
+});
+type App = Awaited<ReturnType<typeof probe>>;
+const counts = (app: App) => JSON.parse(app.texts().find(t => t.startsWith('{"creates"'))!);
+async function send(app: App) {
+  await app.type("id:draft.composer.input", "First question");
+  await app.waitUntil(() => app.accessibility("id:draft.composer.send")?.disabled === false);
+  await app.press("id:draft.composer.send");
+  expect(counts(app).creates).toBe(1);
+}
+
+test("first frame and delayed thread open keep a single optimistic question until the authoritative turn", async () => {
+  const app = await probe("success");
+  await send(app);
+  expect(app.count("id:draft.preview")).toBe(1);
+  const bubble = app.layout("id:draft.preview")!;
+  expect(bubble.x > 560 && bubble.y < 180).toBe(true);
+  expect(app.texts().some(text => text.includes("What should we build") || text.includes("Creating conversation"))).toBe(false);
+  expect(app.value("id:draft.composer.input")).toBe("");
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  expect(app.count("id:draft.preview")).toBe(1);
+  await app.press("id:release");
+  await app.waitUntil(() => app.count("id:draft.preview") === 0);
+  expect(app.texts().filter(t => t === "First question").length).toBe(1);
+  expect([counts(app).creates, counts(app).sends]).toEqual([1, 1]);
+});
+for (const mode of ["reject", "missing", "unknown", "wrong", "edited"]) {
+  test("delayed create preserves the draft and shows one actionable notice: " + mode, async () => {
+    const app = await probe(mode);
+    await send(app);
+    if (mode === "edited") await app.type("id:draft.composer.input", "New draft");
+    await app.press("id:release");
+    const rejected = mode === "reject" || mode === "edited";
+    await app.waitFor(rejected ? "id:draft.error" : "id:draft.phase.unknown");
+    expect(app.count("id:draft.error") + app.count("id:draft.phase.unknown")).toBe(1);
+    expect(app.texts().join(" ")).toContain("The project service is unavailable.");
+    expect(app.count("id:draft.preview")).toBe(0);
+    expect(app.value("id:draft.composer.input")).toBe(mode === "edited" ? "New draft" : "First question");
+    if (mode === "wrong") await app.press("id:draft.dismissCreate");
+    else if (!rejected) {
+      await app.press("id:draft.checkStatus");
+      await app.waitFor("id:draft.phase.created");
+      expect(counts(app).checks).toBe(1);
+    }
+    expect([counts(app).creates, counts(app).sends]).toEqual([1, 0]);
+  });
+}
+
+test("right worktree trigger loads lazily, dismisses on Escape and outside, and opens settings only from Configure", async () => {
+  const app = await probe("tree");
+  expect(counts(app).options).toBe(0);
+  await app.press("id:draft.envSettings");
+  expect(counts(app).settings).toBe(0);
+  await app.waitFor("id:draft.worktreeBranch.main");
+  await app.keyboard.press("escape");
+  expect(app.count("id:draft.worktreePopover")).toBe(0);
+  await app.press("id:draft.envSettings");
+  await app.press("id:release");
+  expect(app.count("id:draft.worktreePopover")).toBe(0);
+  await app.press("id:draft.envSettings");
+  await app.press("id:draft.worktreeBranch.main");
+  await app.press("id:draft.worktreeEnv.env-ci");
+  expect(app.texts()).toContain("Worktree · main");
+  await app.press("id:draft.worktreeConfigureEnv");
+  expect([counts(app).options, counts(app).settings]).toEqual([1, 1]);
+  await send(app);
+  expect(app.texts()).toContain("main/env-ci");
+  expect(app.count("id:draft.busy.cancelWorktree")).toBe(1);
+});
+
+test("empty worktree options show a non-Git notice without synthetic HEAD", async () => {
+  const app = await probe("plain");
+  await app.press("id:draft.worktreeTrigger");
+  expect(app.count("id:draft.worktreeNonGit")).toBe(1);
+  expect(app.count("id:draft.worktreeBranch.HEAD")).toBe(0);
+});
+for (const mode of ["fork", "retry"]) {
+  test("zero own turns show inherited question and answer on " + mode, async () => {
+    const app = await probe(mode);
+    if (mode === "retry") {
+      await app.waitFor("id:chat.inherited.retry");
+      await app.press("id:chat.inherited.retry");
+    }
+    await app.waitFor("id:chat.inherited.header");
+    expect(app.texts()).toContain("Inherited question");
+    expect(app.texts()).toContain("Inherited answer");
+    expect(counts(app).reads).toBe(mode === "fork" ? 1 : 2);
+    expect(counts(app).creates).toBe(0);
+  });
+}
+
+test("failed jump reopens the confirmed child without a second fork", async () => {
+  const app = await probe("reopen");
+  await app.press("id:chat.fork.trigger.own");
+  expect(counts(app).opens).toBe(1);
+  expect(app.count("id:chat.fork.reopen")).toBe(1);
+  expect(app.count("id:chat.fork.trigger.own")).toBe(0);
+  await app.press("id:chat.fork.reopen");
+  expect([counts(app).forks, counts(app).opens]).toEqual([1, 2]);
+  expect(app.count("id:chat.fork.reopen")).toBe(0);
+});
+
+test("a lagging shell summary does not evict the confirmed child", async () => {
+  const app = await open("./ForkHandoffProbe.tsx", { platform: "macos", width: 1120, height: 860 });
+  await app.waitFor("Stage 0 Host history loaded");
+  await app.press("id:handoff");
+  await app.waitFor("new-child");
+  await app.press("id:lateSummary");
+  expect(app.texts()).toContain("new-child");
+  expect(app.count("id:chat.opening")).toBe(0);
+});

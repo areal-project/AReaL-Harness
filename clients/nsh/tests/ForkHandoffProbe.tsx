@@ -1,4 +1,4 @@
-import { mount, View } from "nsh";
+import { mount, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { AppShell } from "../app-shell/AppShell";
@@ -8,6 +8,7 @@ import { createDeterministicTestAdapter } from "../transports/localHostTransport
 const adapter = createDeterministicTestAdapter();
 adapter.liveServiceGeneration = () => "svc-1";
 const subscribe = adapter.subscribeShell;
+let refreshSummary: () => void;
 adapter.subscribeShell = (listener) =>
   subscribe((frame) => {
     const projects = frame.snapshot?.projects as { summaries: { items: unknown[] } }[];
@@ -15,6 +16,7 @@ adapter.subscribeShell = (listener) =>
       { id: "child", parentThreadId: "thread-stage0" },
       { id: "side", conversation: { kind: "side" } },
     );
+    refreshSummary = () => listener({ ...frame, sequence: frame.sequence + 1 });
     listener(frame);
   });
 const open = adapter.openThread;
@@ -41,6 +43,8 @@ mount(() => (
       slots={{
         chat: (props) => (
           <View style={{ flex: 1 }}>
+            <Text>{props.threadId}</Text>
+            <Button testID="lateSummary" onPress={() => refreshSummary()}>Refresh summary</Button>
             {["child", "side", "thread-stage0-alt"].map((threadId) => (
               <Button
                 testID={"open-" + threadId}

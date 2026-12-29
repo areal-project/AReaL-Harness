@@ -1,7 +1,9 @@
+import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
 import { statusText, tr } from "../../shared/i18n";
 import {
   Image,
   List,
+  Scroll,
   Text,
   View,
   cleanup,
@@ -816,6 +818,9 @@ export function Transcript(props: {
   };
 
   // List 即使收到 undefined 也会为 header 分配布局节点，无高级会话时须省略该属性。
+  // 空列表不挂载 header，零自有轮次时由独立滚动区承载同一只读前缀。
+  const inheritedOnly = computed(() => expandInherited(props.snapshot().turns.length) &&
+    Boolean(props.advanced?.snapshot()?.history?.turns.length || props.advanced?.snapshot()?.reads.history));
   const inheritedHeader = () => {
     const adv = props.advanced;
     const snap = adv?.snapshot();
@@ -831,6 +836,7 @@ export function Transcript(props: {
         }}
       >
         <InheritedTurnsHeader
+          defaultExpanded={expandInherited(props.snapshot().turns.length)}
           turns={() => adv.snapshot()?.history?.turns ?? []}
           readState={() => adv.snapshot()?.reads.history}
           onRetry={adv.onRetryInherited}
@@ -1109,6 +1115,9 @@ export function Transcript(props: {
           }
         </>
       )}
+      {() => inheritedOnly() ? (
+        <Scroll class="flex-1">{inheritedHeader}</Scroll>
+      ) : null}
       <List
         testID="chat.list"
         role="list"
@@ -1120,7 +1129,7 @@ export function Transcript(props: {
         each={source()}
         estimatedItemSize={64}
         keyExtractor={Rows.renderKey}
-        {...(props.advanced ? { header: inheritedHeader } : {})}
+        {...(props.advanced ? { header: () => props.snapshot().turns.length ? inheritedHeader() : null } : {})}
         initialScrollAtEnd
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0 }}
         fadingEdgeLength={{ start: EDGE_FADE.start, end: 0 }}
@@ -1166,7 +1175,7 @@ export function Transcript(props: {
           }
         }}
         style={{
-          flex: 1,
+          flex: inheritedOnly() ? 0 : 1,
           paddingTop: tokens.spacing.md,
           // 在视口外留出末条消息的净空，避免虚拟列表额外挂载占位行。
           marginBottom: tokens.spacing.xl,

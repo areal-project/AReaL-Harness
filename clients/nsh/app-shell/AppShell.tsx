@@ -701,6 +701,7 @@ export function AppShell(props: AppShellProps) {
     result?: boolean;
   };
   let pendingCoreJump: PendingCoreThreadJump | null = null;
+  let confirmedFork: { target: Target; nav: number; serviceGeneration: string } | undefined;
   let nextChatInstanceId = 0;
   let activeChatInstanceId = 0;
   let activateBrowser: (() => Promise<boolean>) | undefined;
@@ -2303,7 +2304,11 @@ export function AppShell(props: AppShellProps) {
           (p) => p.projectId === currentTarget?.projectId,
         )?.serviceGeneration;
         const nextGroups = projectIndex(rows, nextNav);
-        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget) && !swarm.member(currentTarget));
+        // 已确认的分叉可能早于侧栏摘要到达。仅保护原导航和代际，摘要追上后恢复常规移除逻辑。
+        if (confirmedFork && (confirmedFork.nav !== navEpoch || locate(nextGroups, confirmedFork.target) ||
+            getLiveServiceGeneration(confirmedFork.target.projectId) !== confirmedFork.serviceGeneration)) confirmedFork = undefined;
+        const targetLost = Boolean(currentTarget && !locate(nextGroups, currentTarget) && !swarm.member(currentTarget) &&
+          (!confirmedFork || keyOf(currentTarget) !== keyOf(confirmedFork.target)));
         const shouldReopenChat =
           Boolean(currentTarget) &&
           !targetLost &&
@@ -3452,12 +3457,21 @@ export function AppShell(props: AppShellProps) {
               }))}
               modelsCatalogRevision={() => modelsCatalogRevision()}
               onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-              onOpenForkThread={({ projectId, threadId }) => {
+              onOpenForkThread={async ({ projectId, threadId, sourceThreadId }) => {
                 const serviceGeneration = getLiveServiceGeneration(projectId);
-                if (serviceGeneration && activeChatInstanceId === chatInstanceId)
-                  void openResolvedThreadFromNativeTasks({
-                    projectId, threadId, serviceGeneration, expectedNavEpoch: ++navEpoch,
-                  });
+                if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
+                const nav = ++navEpoch;
+                const child = { projectId, threadId };
+                confirmedFork = { target: child, nav, serviceGeneration };
+                const opened = await openResolvedThreadFromNativeTasks({
+                  ...child, serviceGeneration, expectedNavEpoch: nav,
+                }).catch(() => false);
+                if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
+                  confirmedFork = undefined;
+                  active.set(target);
+                  syncActiveThreadGuard(keyOf(target));
+                }
+                return opened;
               }}
               onOpenSideThread={({ threadId }) => {
                 sideSelections.set(keyOf(target), {

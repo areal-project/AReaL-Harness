@@ -3,7 +3,7 @@ import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { AppShell } from "../app-shell/AppShell";
 import { createMockWorkbenchHost } from "./NativeSettingsTasksProbe";
-import { makeComposerCatalog } from "./visual/composerFixtures";
+import { createDraftWorktreeFixture, makeComposerCatalog } from "./visual/composerFixtures";
 
 const host = Object.assign(createMockWorkbenchHost({ workbench: Storage.getItem("scene") }), { settingsRequest: async () => ({}) });
 const authority = host.authority!()!;
@@ -21,6 +21,15 @@ host.subscribeShell = listener => subscribe(frame => {
   publish = () => listener({ ...frame, sequence: 2 });
 });
 const sent = signal<string[]>([]);
+const read = host.workbenchRead!.bind(host);
+const tree = createDraftWorktreeFixture().host;
+host.workbenchRead = (method, params, context) => {
+  if (method === "worktree.read" && params?.operation === "worktreeOptions") {
+    sent.set(["worktree-options"]);
+    return tree.workbenchRead!(method, params, context);
+  }
+  return read(method, params, context);
+};
 let firstListing = true;
 host.composerControl = async (_, id, params) => {
   if (params.operation === "steer") sent.set(["steer/" + params.values.expectedTurnId]);
@@ -78,7 +87,8 @@ host.command = async <T,>(method: string, params?: Record<string, unknown>) => {
   if (method !== "session.create") throw Error(method);
   // Host 可能先推送侧栏快照，再交付新建回执。
   publish();
-  await new Promise(resolve => setTimeout(resolve, 50));
+  if (await Storage.getItem("holdCreation")) await new Promise<void>(resolve => { release = resolve; });
+  else await new Promise(resolve => setTimeout(resolve, 50));
   return { method, commandId: params?.commandId, admissionState: "accepted",
     submissionUnknown: false, threadId: "thread-new", target: { requestId: params?.commandId, projectId: params?.projectId } } as T;
 };

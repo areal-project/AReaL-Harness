@@ -1,3 +1,4 @@
+import { creationNotice, type FirstMessagePreview } from "../../../client-ts/src/composer-session/index.ts";
 import { RichComposer, type ComposerRef } from "./RichComposer";
 import { composerFileDrop, prepareFiles, type ComposerFiles } from "./composer/fileInput";
 import { useLayerEntry } from "../../ui-kit/layerStack";
@@ -8,7 +9,7 @@ import { Text, View, cleanup, colorScheme, effect, signal, untracked, type ViewR
 import { windowState } from "nsh/desktop";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { ArrowUp, Folder, GitFork, Laptop, Settings } from "nsh-icon-lucide";
+import { ArrowUp, Folder, GitFork, Laptop } from "nsh-icon-lucide";
 import {
   Alert,
   AlertAction,
@@ -100,6 +101,26 @@ export type DraftComposerViewProps = {
   observer?: DraftComposerObserver;
 };
 
+export function FirstMessageBubble(props: { preview: FirstMessagePreview }) {
+  return (
+    <View class="w-full gap-3 pt-5">
+      <View class="flex-row justify-end">
+        <View testID="draft.preview" style={{ maxWidth: "85%", borderRadius: tokens.radius.md,
+          backgroundColor: surfacePalette(colorScheme()).userBubble, padding: tokens.spacing.md }}>
+          {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, numberOfLines: 6 }}>{props.preview.text}</Text> : null}
+          {props.preview.attachments.length ? (
+            <Text style={{ color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta, numberOfLines: 2 }}>{props.preview.attachments.join(" · ")}</Text>
+          ) : null}
+        </View>
+      </View>
+      <View class="flex-row items-center gap-2">
+        <Spinner size="xs" />
+        <Text class="text-xs text-muted-foreground">{tr("Starting")}</Text>
+      </View>
+    </View>
+  );
+}
+
 /**
  * 新建对话草稿页（1:1 对齐 Electron DraftComposer + WorktreeStarter）：
  * - 接入 Stage A `DraftComposer` / `WorktreeStarter`，卸载/切换时自动 `dispose()`；
@@ -150,16 +171,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   const checking = signal(false);
 
   // `/` · `$` · `@` 触发与候选状态
-  const cursorPos = signal(ctrl.draft.text.length);
+  const cursorPos = signal(ctrl.editor.text.length);
   const dismissedTrigger = signal<string | null>(null);
   const fileDrop = composerFileDrop(event => void handlePickFiles(event));
   const chips = signal<SelectedReferenceChip[]>(initialChips);
-  const pastedBlocks = signal<PastedBlock[]>(ctrl.draft.pastedBlocks ?? []);
+  const pastedBlocks = signal<PastedBlock[]>(ctrl.editor.pastedBlocks ?? []);
   let inputRef: ComposerRef | undefined;
   let disposed = false;
-  useLayerEntry({
+  const layer = useLayerEntry({
     kind: "popover",
-    open: () => openOverlay() !== "none" && openOverlay() !== "worktree",
+    open: () => openOverlay() !== "none",
     onDismiss: () => openOverlay.set("none"),
     restoreFocus: () => inputRef?.focus(),
   });
@@ -256,7 +277,9 @@ export function DraftComposerView(props: DraftComposerViewProps) {
 
   const unsubscribeCtrl = ctrl.subscribe(() => {
     if (disposed) return;
-    pastedBlocks.set(ctrl.draft.pastedBlocks ?? []);
+    if (ctrl.preview && ctrl.revision === ctrl.preview.draftRevision) cursorPos.set(0);
+    else if (!ctrl.preview && cursorPos() === 0 && ctrl.draft.text) cursorPos.set(ctrl.draft.text.length);
+    pastedBlocks.set(ctrl.editor.pastedBlocks ?? []);
     ensureWorktreeProgressPolling();
     bump();
     tryClaimCompletedSent();
@@ -368,6 +391,11 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
+  const toggleWorktree = () => {
+    openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
+    if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
+  };
+
   // 不重挂载输入框。未决创建结算后再次检查，以免错过锁定期间的换代。
   effect(() => {
     const generation = props.currentGeneration?.();
@@ -403,7 +431,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   const activeTrigger = () => {
     if (openOverlay() !== "none" || isComposing()) return;
     void tick();
-    const trig = triggerAt(ctrl.draft.text, cursorPos());
+    const trig = triggerAt(ctrl.editor.text, cursorPos());
     if (!trig) return undefined;
     const sig = `${trig.symbol}:${trig.start}:${trig.query}`;
     if (dismissedTrigger() === sig) return undefined;
@@ -432,7 +460,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   };
 
   const updateDraftText = (text: string, cursor: number) => {
-    if (text === ctrl.draft.text) return;
+    if (text === ctrl.editor.text) return;
     ctrl.change({ text });
     cursorPos.set(cursor);
     dismissedTrigger.set(null);
@@ -509,7 +537,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
   };
 
   const handleSubmit = async () => {
-    if (disposed || picking() || isComposing() || checking()) return;
+    if (disposed || picking() || isComposing() || checking() || ctrl.phase === "creating" || ctrl.phase === "sending") return;
     if (
       ctrl.phase === "unknown" ||
       ctrl.submissions.pending ||
@@ -623,6 +651,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     }
   };
 
+  const preview = () => { tick(); return ctrl.preview; };
   const horizontalPadding = () =>
     transcriptHorizontalPadding(windowState()?.contentBounds.size.width ?? 1120);
 
@@ -639,7 +668,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       <View
         style={{
           flex: 1,
-          justifyContent: "center",
+          justifyContent: preview() ? "flex-start" : "center",
           alignItems: "center",
           paddingLeft: horizontalPadding(),
           paddingRight: horizontalPadding(),
@@ -648,23 +677,16 @@ export function DraftComposerView(props: DraftComposerViewProps) {
       >
         {() => {
           void tick();
-          const scheme = colorScheme();
-          const palette = surfacePalette(scheme);
+          if (ctrl.preview) return (
+            <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth }}>
+              <FirstMessageBubble preview={ctrl.preview} />
+            </View>
+          );
           return (
-            <View style={{ width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, gap: 6 }}>
-              <View style={{ alignItems: "center" }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text
-                    style={{
-                      fontSize: 26,
-                      fontWeight: "500",
-                      color: palette.text,
-                    }}
-                  >
-                    {tr("What should we build in {0}?", props.projectName)}
-                  </Text>
-                </View>
-              </View>
+            <View class="w-full items-center">
+              <Text class="text-[26px] font-medium text-foreground">
+                {tr("What should we build in {0}?", props.projectName)}
+              </Text>
             </View>
           );
         }}
@@ -688,18 +710,22 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           const err = error();
           const phase = ctrl.phase;
           const pending = ctrl.submissions.pending;
+          const notice = creationNotice({
+            phase, pending, hasPendingFirstSend: ctrl.hasPendingFirstSend,
+            hasPendingWorktreeCancel: ctrl.hasPendingWorktreeCancel,
+          }, err);
           const dismissible = phase === "unknown" && pending?.method === "session.create" &&
             !pending.worktree && !pending.sending && !ctrl.created && !ctrl.hasPendingWorktreeCancel;
           const blocked = phase === "editing" || phase === "failed" ? sendBlock() : "";
           const scheme = colorScheme();
           return (
-            <View style={{ gap: tokens.spacing.xs }}>
+            <View class="gap-1">
               {blocked && !err && catalogState().kind === "error" ? (
                 <Text testID="draft.sendBlock" style={{ color: surfacePalette(scheme).muted, fontSize: tokens.typography.meta }}>
                   {blocked}
                 </Text>
               ) : null}
-              {err ? (
+              {notice === "error" ? (
                 <Alert variant="destructive" testID="draft.error">
                   <AlertTitle>{tr("Creation notice")}</AlertTitle>
                   <AlertDescription>{statusText(err)}</AlertDescription>
@@ -711,15 +737,11 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 </Alert>
               ) : null}
 
-              {phase !== "creating" &&
-              phase !== "sending" &&
-              (phase === "unknown" ||
-                Boolean(ctrl.submissions.pending && !ctrl.submissions.pending.sending) ||
-                ctrl.hasPendingFirstSend ||
-                ctrl.hasPendingWorktreeCancel) ? (
+              {notice === "unknown" ? (
                 <Alert variant="warning" testID="draft.phase.unknown">
                   <AlertTitle>{tr("Creation status unconfirmed")}</AlertTitle>
                   <AlertDescription>
+                    {err ? statusText(err) + " " : ""}
                     {dismissible ? tr("The original request may still succeed. Dismissing keeps your draft and does not resend it.") : tr("Your draft is preserved and will not be re-submitted automatically. Check the original request status first.")}
                   </AlertDescription>
                   <AlertAction>
@@ -797,7 +819,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 </Alert>
               ) : null}
 
-              {phase === "creating" || phase === "sending" ? (
+              {phase === "creating" && ctrl.tree.requestId && !ctrl.created ? (
                 <View
                   testID="draft.phase.busy"
                   style={{
@@ -815,23 +837,13 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <Spinner size="sm" />
                     <Text style={{ fontSize: tokens.typography.meta, color: surfacePalette(scheme).text }}>
-                      {phase === "creating"
-                        ? ctrl.tree.selection
-                          ? tr("Preparing worktree and creating conversation…")
-                          : tr("Creating conversation…")
-                        : tr("Uploading attachments and sending first message…")}
+                      {tr("Preparing worktree and creating conversation…")}
                     </Text>
                   </View>
-                  {ctrl.tree.requestId && !ctrl.created ? (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      testID="draft.busy.cancelWorktree"
-                      onPress={() => void handleCancelWorktree()}
-                    >
-                      {tr("Cancel")}
-                    </Button>
-                  ) : null}
+                  <Button variant="outline" size="xs" testID="draft.busy.cancelWorktree"
+                    onPress={() => void handleCancelWorktree()}>
+                    {tr("Cancel")}
+                  </Button>
                 </View>
               ) : null}
 
@@ -997,6 +1009,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
         />
 
         <WorktreeStarterPanel
+          anchor={cardAnchor}
+          onDismiss={reason => layer.dismiss(reason)}
           tree={ctrl.tree}
           tick={tick}
           state={() => {
@@ -1050,7 +1064,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             onCancelWorktree: () => void handleCancelWorktree(),
             onCheckCancel: () => void handleCheckWorktreeCancel(),
             onFallback: handleFallback,
-            onConfigureEnvironments: props.onOpenWorktreeSettings,
+            onConfigureEnvironments: props.onOpenWorktreeSettings ? () => {
+              openOverlay.set("none");
+              props.onOpenWorktreeSettings?.();
+            } : undefined,
             onClose: () => openOverlay.set("none"),
           }}
         />
@@ -1105,10 +1122,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                     size="xs"
                     testID="draft.worktreeTrigger"
                     accessibilityLabel={tr("Worktree settings · {0}", envLabel)}
-                    onPress={() => {
-                      openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
-                      if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
-                    }}
+                    onPress={toggleWorktree}
                     labelStyle={{ fontSize: tokens.typography.meta, color: sel ? palette.text : palette.muted }}
                   >
                     <Icon icon={sel ? GitFork : Laptop} size={13} class={iconClassFor(scheme, sel ? "default" : "muted")} />
@@ -1125,16 +1139,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                   size="xs"
                   iconOnly
                   testID="draft.envSettings"
-                  accessibilityLabel={tr("Worktree settings")}
-                  onPress={() => {
-                    if (props.onOpenWorktreeSettings) props.onOpenWorktreeSettings();
-                    else {
-                      openOverlay.set(openOverlay() === "worktree" ? "none" : "worktree");
-                      if (openOverlay() === "worktree" && !ctrl.tree.options) void loadWorktreeOptions();
-                    }
-                  }}
+                  accessibilityLabel={tr("Local Worktree")}
+                  onPress={toggleWorktree}
                 >
-                  <Icon icon={Settings} size={13} class={iconClassFor(scheme, "muted")} />
+                  <Icon icon={GitFork} size={13} class={iconClassFor(scheme, sel ? "default" : "muted")} />
                 </Button>
               </View>
             );
@@ -1166,15 +1174,15 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             <View testID="composer.dropHighlight" class="pointer-events-none absolute inset-0 rounded-[20px] border-2 border-primary" />
           ) : null}
           <ComposerChipStrip
-            chips={chips}
+            chips={() => { tick(); return ctrl.preview ? [] : chips(); }}
             pastedBlocks={pastedBlocks}
             attachments={() => {
               void tick();
-              return ctrl.draft.attachments ?? [];
+              return ctrl.editor.attachments ?? [];
             }}
             pendingUploads={() => {
               void tick();
-              return ctrl.draft.files ?? [];
+              return ctrl.editor.files ?? [];
             }}
             actions={{
               onRemoveChip: (key) => chips.set(chips().filter((c) => c.key !== key)),
@@ -1221,7 +1229,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
             ref={node => { inputRef = node; }}
             testID="draft.composer.input"
             accessibilityLabel={tr("New conversation message")}
-            value={() => { tick(); return ctrl.draft.text; }}
+            value={() => { tick(); return ctrl.editor.text; }}
             change={updateDraftText}
             composing={active => isComposing.set(active)}
             onSelection={selectionChanged}

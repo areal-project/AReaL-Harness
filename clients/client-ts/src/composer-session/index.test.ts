@@ -1,5 +1,6 @@
 import { transportError } from "../host-errors/transport.ts";
 import {
+  creationNotice, firstMessagePreview, previewEditor, previewMatches, nonGitFolder, selectWorktree,
   activeDraftStop, specificStopTarget, composerReceipt, isConfirmedDefiniteRejection,
   nextDraft, nextUnknownRequest, pendingDraftStop, recoveredComposerOutcome,
   retryFailedDraft, unprojectedStopTarget, recoverableSendId, type OutgoingDraft,
@@ -72,4 +73,50 @@ test("only a matching terminal receipt can settle a send", () => {
   equal(recoveredComposerOutcome(null, project, "A", "t"), outcome);
   equal(recoveredComposerOutcome(null, project, "A", "other"), undefined);
   equal(recoveredComposerOutcome(JSON.stringify({ ...operation, requestId: "B" }), project, "A", "t"), undefined);
+});
+
+test("a frozen preview clears only its own editor and restores it after rejection", () => {
+  const original = { text: "question", files: [{ name: "a.txt" }], attachments: [{ name: "b.png" }] };
+  const preview = firstMessagePreview("request", 7, original.text, original);
+  equal(preview.requestId, "request");
+  equal(preview.draftRevision, 7);
+  equal(previewEditor(original, 7, preview).text, "");
+  equal(previewEditor(original, 7, preview).files?.length, 0);
+  original.files[0].name = "changed";
+  equal(preview.attachments.join(","), "a.txt,b.png");
+  equal(previewEditor(original, 7, undefined).text, "question");
+  const next = { text: "next" };
+  equal(previewEditor(next, 8, preview), next);
+  equal(previewEditor(next, 8, undefined), next);
+  equal(previewMatches(preview, "other"), false);
+  equal(previewMatches(preview, "question"), true);
+});
+
+test("missing, unknown and mismatched create confirmation use a single unknown card", () => {
+  for (const fields of [{}, { submissionUnknown: true }, { submissionUnknown: false, commandId: "other" }]) {
+    const error = { rpcError: true, commandId: "request", ...fields };
+    const phase = isConfirmedDefiniteRejection(error, "request") ? "failed" : "unknown";
+    equal(creationNotice({ phase }, "reason"), "unknown");
+  }
+  equal(creationNotice({ phase: "failed" }, "reason"), "error");
+  equal(creationNotice({ phase: "editing" }, ""), undefined);
+  equal(creationNotice({ phase: "creating", pending: { sending: true } }, ""), undefined);
+  equal(creationNotice({ phase: "created", hasPendingFirstSend: true }, "reason"), "unknown");
+});
+
+test("non-Git options exclude HEAD, valid options preserve ref, environment and its revision", () => {
+  const options = { branches: ["main"], worktrees: [], settings: { branchPrefix: "feat", worktreeRoot: "/trees" },
+    environments: [{ id: "ci" }], environmentRevision: 4 };
+  equal(nonGitFolder(options), false);
+  equal(nonGitFolder({ branches: [], worktrees: [{}] }), false);
+  const empty = { ...options, branches: [] };
+  equal(nonGitFolder(empty), true);
+  equal(selectWorktree(empty, "/root", "HEAD"), undefined);
+  equal(selectWorktree(options, "/root", "missing"), undefined);
+  equal(selectWorktree(options, "/root", "main", "missing"), undefined);
+  const selected = selectWorktree(options, "/root", "main", "ci", "feature");
+  equal(selected?.ref, "main");
+  equal(selected?.environmentId, "ci");
+  equal(selected?.environmentRevision, 4);
+  equal(selected?.branch, "feature");
 });

@@ -274,6 +274,9 @@ test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> creat
   // 追踪进度 -> 取消确认 -> 终态 cancelled -> fallback 回原目录
   await app.press("id:probe.trackWorktree");
   await app.waitUntil(() => app.texts().some((t) => t.includes("wt-state:settingUp")));
+  // 探针在弹层外，跟踪操作关闭弹层后重新打开，仍能取消原请求。
+  expect(app.count("id:draft.worktreePopover")).toBe(0);
+  await app.press("id:draft.worktreeTrigger");
   await app.press("id:draft.worktreeCancel");
   await app.waitFor("id:draft.worktreeCancel.confirm");
   await app.press("id:draft.worktreeCancel.confirm");

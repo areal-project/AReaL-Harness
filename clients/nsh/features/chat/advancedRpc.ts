@@ -17,7 +17,7 @@ export type ChatOwner = {
   identity: OpenSessionResult["identity"];
   hostId: string;
   principal: string;
-  alias: { sourceId: string; projectId: string };
+  alias: { sourceId?: string; projectId: string };
 };
 export type Rating = "up" | "down";
 export type FeedbackTarget = { turnId: string; itemId: string };
