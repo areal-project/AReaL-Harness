@@ -111,7 +111,7 @@ pub(super) struct Live {
     closing: RefCell<BTreeSet<String>>,
     queued: RefCell<BTreeMap<Key, BTreeSet<String>>>,
     interactions: RefCell<BTreeMap<Key, Vec<Value>>>,
-    pending: RefCell<BTreeMap<Key, String>>,
+    pending: RefCell<BTreeMap<Key, waits::Wake>>,
     timer: Notify,
     changed: Notify,
     subscriptions: events::Subscriptions,
@@ -119,7 +119,7 @@ pub(super) struct Live {
 pub(super) struct Bus {
     store: Store,
     generation: String,
-    live: Live,
+    live: Rc<Live>,
 }
 impl std::ops::Deref for Bus {
     type Target = Live;
@@ -144,7 +144,7 @@ impl Host {
         Ok(self.gateway.swarm.get_or_init(|| Bus {
             store,
             generation: self.identity.generation.clone(),
-            live: Live::default(),
+            live: Rc::default(),
         }))
     }
     pub(super) fn swarm_project(&self, id: &str) -> Result<String> {
@@ -181,14 +181,41 @@ impl Host {
             })?;
         payload::sanitize_and_bound_swarm_payload(result, false)
     }
+    fn enabled_swarm(&self) -> Result<Option<&Bus>> {
+        if self.gateway.negotiate_swarm(true) {
+            self.swarm_bus().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
     pub(super) fn swarm_demand(&self, project: Option<&str>) -> Result<bool> {
-        let Some(b) = self.gateway.swarm.get() else {
+        let Some(b) = self.enabled_swarm()? else {
             return Ok(false);
         };
-        if !b.active.borrow().is_empty() || !b.pending.borrow().is_empty() {
-            return Ok(true);
+        let active = b.active.borrow();
+        let pending = b.pending.borrow();
+        if !active.is_empty() || !pending.is_empty() {
+            // 退休后的独占工作树仍可停机，不能因其他项目有在途操作而拦截。
+            if project.is_none()
+                || b.tasks(project, None)?.into_iter().any(|(id, name, _)| {
+                    active.contains_key(&id) || pending.contains_key(&(id, name))
+                })
+            {
+                return Ok(true);
+            }
         }
-        Ok(b.store.0.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members m JOIN swarms s USING(swarm_id) WHERE (?1 IS NULL OR m.execution_project_id=?1) AND m.state!='retired' AND (m.state IN ('working','starting') OR s.status='closing' OR EXISTS(SELECT 1 FROM swarm_waits w WHERE w.swarm_id=m.swarm_id AND w.waiter_member_id=m.member_id AND status='armed' AND deadline_at_ms IS NOT NULL)))",[project],|r|r.get(0))?)
+        Ok(b.store.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM swarms s LEFT JOIN swarm_members m USING(swarm_id)
+              WHERE (?1 IS NULL OR (m.execution_project_id=?1 AND m.state!='retired'))
+              AND (s.status='closing' OR m.state IN ('working','starting') OR EXISTS(
+                SELECT 1 FROM swarm_waits w WHERE w.swarm_id=m.swarm_id
+                AND w.waiter_member_id=m.member_id AND w.status='armed'
+                AND (w.deadline_at_ms IS NOT NULL OR EXISTS(
+                  SELECT 1 FROM swarm_members other WHERE other.swarm_id=m.swarm_id
+                  AND other.member_id!=m.member_id AND other.state IN ('starting','working'))))))",
+            [project],
+            |r| r.get(0),
+        )?)
     }
     pub(super) fn swarm_guard(
         &self,
@@ -196,7 +223,7 @@ impl Host {
         thread: &str,
         options: Option<&Value>,
     ) -> Result<()> {
-        let Some(b) = self.gateway.swarm.get() else {
+        let Some(b) = self.enabled_swarm()? else {
             return Ok(());
         };
         if let Some(o) = options
@@ -208,7 +235,7 @@ impl Host {
         Ok(())
     }
     pub(super) fn swarm_protects(&self, request: &str) -> Result<bool> {
-        let Some(b) = self.gateway.swarm.get() else {
+        let Some(b) = self.enabled_swarm()? else {
             return Ok(false);
         };
         Ok(b.store.0.query_row("SELECT EXISTS(SELECT 1 FROM swarm_members JOIN swarms USING(swarm_id) WHERE worktree_request_id=? AND status!='closed')",[request],|r|r.get(0))?)
@@ -236,12 +263,9 @@ impl Bus {
             let binding = binding_key(host, project)?;
             let c = self.connect(host, project).await?;
             let s = c.inspect(host, text(p, "parentThreadId")?).await?;
-            let id = self.store.create(
-                p,
-                &binding,
-                &self.generation,
-                s["configuration"]["options"]["readOnly"] == true,
-            )?;
+            let id = self
+                .store
+                .create(p, &binding, &self.generation, native::read_only(&s))?;
             if self.store.require_open(&id).is_ok() && self.binding(host, &id, COORD).is_err() {
                 let _guard = self.enter(&id)?;
                 self.bind(host, &id, COORD).await?;
@@ -296,7 +320,7 @@ impl Bus {
                     msg.push('\n');
                     msg.push_str(text(f, "fileRef")?);
                 }
-                let reply = self.send(host, id, name, &msg, false).await?;
+                let reply = self.send(host, id, name, &msg, None).await?;
                 if self.store.resolve(id, p, "user")? {
                     self.updated(id)?;
                     self.fire(host, id, Some(name))?;
@@ -314,14 +338,12 @@ impl Bus {
                             p["reason"]
                                 .as_str()
                                 .unwrap_or("Read the Swarm board for updates."),
-                            false,
+                            None,
                         )
                         .await?;
                     }
                     "setModel" => {
-                        self.store.0.execute("UPDATE swarm_members SET desired_model_json=? WHERE swarm_id=? AND member_id=?",params![p["model"].to_string(),id,name])?;
-                        self.member_changed(id, name)?;
-                        self.refresh(host, id, name).await?;
+                        self.set_model(host, id, name, &p["model"]).await?;
                     }
                     action => {
                         ensure!(name != COORD || action != "retire", err("FORBIDDEN"));
@@ -363,7 +385,7 @@ impl Bus {
             "--",
         ];
         if let Some(path) = p["path"].as_str() {
-            payload::file(&root, path)?;
+            payload::diff_path(&root, path)?;
             args.push(path);
         }
         let (raw, cut) = super::workspace_ops::run_git_diff_bounded(
@@ -419,12 +441,43 @@ pub(super) async fn callback(
         err("FORBIDDEN")
     );
     let (id,name,ro)=b.store.0.query_row("SELECT swarm_id,member_id,read_only FROM swarm_members WHERE execution_project_id=? AND service_id=? AND service_generation=? AND thread_id=? AND state NOT IN ('starting','retired') AND json_extract(capabilities_json,'$.hostGeneration')=?",params![project,service,generation,text(p,"threadId")?,p["hostGeneration"].as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?))).optional()?.ok_or_else(||err("FORBIDDEN"))?;
+    // 已验证身份。业务拒绝必须作为工具回执交还 Core，断线等不确定结果仍走传输错误。
+    let result = run_tool(host, b, &id, &name, ro, p).await;
+    ensure!(
+        c.shared_current(host) && Rc::ptr_eq(c, &b.connection(host, project)?),
+        err(UNAVAILABLE)
+    );
+    let (success, content) = match result {
+        Ok(content) => (true, content),
+        Err(e) => {
+            let Some(error) = e
+                .downcast_ref::<wire::Error>()
+                .filter(|e| e.code != UNAVAILABLE)
+            else {
+                return Err(e);
+            };
+            (false, json!({"error":{"code":error.code}}))
+        }
+    };
+    Ok(
+        json!({"success":success,"contentItems":[{"type":"inputText","text":content.to_string()}],"structuredContent":content}),
+    )
+}
+
+async fn run_tool(
+    host: &Rc<Host>,
+    b: &Bus,
+    id: &str,
+    name: &str,
+    ro: bool,
+    p: &Value,
+) -> Result<Value> {
     let tool = text(p, "tool")?;
     let mut args = p["arguments"].clone();
     payload::validate(tool, &args)?;
-    b.store.require_open(&id)?;
+    b.store.require_open(id)?;
     let result = if tool == "swarm_wait" {
-        b.arm(&id, &name, &args)?
+        b.arm(id, name, &args)?
     } else {
         let rpc = match tool {
             "board_read" => "swarm.board.list",
@@ -452,12 +505,9 @@ pub(super) async fn callback(
             _ => return Err(err("FORBIDDEN")),
         };
         args["swarmId"] = json!(id);
-        Box::pin(b.dispatch(host, &Feed::default(), rpc, &args, Some(&name))).await?
+        Box::pin(b.dispatch(host, &Feed::default(), rpc, &args, Some(name))).await?
     };
-    let result = payload::sanitize_and_bound_swarm_payload(result, false)?;
-    Ok(
-        json!({"success":true,"contentItems":[{"type":"inputText","text":result.to_string()}],"structuredContent":result}),
-    )
+    payload::sanitize_and_bound_swarm_payload(result, false)
 }
 
 #[cfg(test)]

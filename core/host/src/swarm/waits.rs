@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) struct Wake {
+    pub wait_id: String,
+    reason: String,
+    scheduled: bool,
+}
+
 impl Bus {
     fn matches(&self, id: &str, who: &str, condition: &str, targets: &Value) -> Result<bool> {
         if condition == "window_ms" {
@@ -94,7 +100,7 @@ impl Bus {
                 continue;
             };
             if self.store.0.execute("UPDATE swarm_waits SET status='fired',fired_reason=?,updated_at_ms=? WHERE wait_id=? AND status='armed'",params![reason,now(),wait])?==1 {
-                self.pending.borrow_mut().insert((id.into(),name.clone()),reason.into());
+                self.pending.borrow_mut().insert((id.into(),name.clone()),Wake { wait_id:wait,reason:reason.into(),scheduled:false });
             }
         }
         let ready = self
@@ -106,46 +112,77 @@ impl Bus {
             .collect::<Vec<_>>();
         for key in ready {
             let member = self.store.active(id, &key.1)?;
-            if member["state"] != "waiting" {
+            // 截止时间服务与恢复并行。上一代的 waiting 必须等本代重新绑定后才能投递。
+            if member["state"] != "waiting" || member["target"]["bound"] != true {
                 continue;
             }
-            let Some(reason) = self.pending.borrow_mut().remove(&key) else {
-                continue;
+            let guard = self.enter(id)?;
+            let (wait_id, reason) = {
+                let mut pending = self.pending.borrow_mut();
+                let Some(wake) = pending.get_mut(&key).filter(|w| !w.scheduled) else {
+                    continue;
+                };
+                wake.scheduled = true;
+                (wake.wait_id.clone(), wake.reason.clone())
             };
             let host = host.clone();
             tokio::task::spawn_local(async move {
-                let (id, name) = key;
-                if let Ok(bus) = host.swarm_bus()
-                    && let Ok(s) = bus.snapshot(&id, false)
-                {
+                let _guard = guard;
+                let bus = host.gateway.swarm.get().unwrap();
+                let (id, name) = &key;
+                let result = async {
+                    let s = bus.snapshot(id, false)?;
                     let msg = format!(
                         "Swarm {reason}. Read board through sequence {} and check the team state.",
                         s["boardSeq"]
                     );
-                    if bus.send(&host, &id, &name, &msg, true).await.is_err() {
-                        let _ = bus.block(&id, &name, "WAKE_UNCONFIRMED");
+                    bus.send(&host, id, name, &msg, Some(&wait_id)).await
+                }
+                .await;
+                let mut pending = bus.pending.borrow_mut();
+                if pending.get(&key).is_some_and(|w| w.wait_id == wait_id) {
+                    pending.remove(&key);
+                    if result.is_err()
+                        && bus.store.require_open(id).is_ok()
+                        && bus.store.active(id, name).is_ok()
+                    {
+                        let _ = bus.block(id, name, "WAKE_UNCONFIRMED");
                     }
                 }
             });
         }
         Ok(())
     }
-    pub async fn deadlines(&self, host: &Rc<Host>) -> Result<()> {
+    pub async fn deadlines(&self, host: &Rc<Host>) {
         loop {
-            let next = self.store.0.query_row(
-                "SELECT min(deadline_at_ms) FROM swarm_waits WHERE status='armed'",
-                [],
-                |r| r.get::<_, Option<i64>>(0),
-            )?;
-            if let Some(at) = next {
-                tokio::select! {_ = self.timer.notified()=>continue, _=tokio::time::sleep(Duration::from_millis((at-now()).max(0) as u64))=>{}}
-                let ids=self.store.0.prepare("SELECT DISTINCT swarm_id FROM swarm_waits WHERE status='armed' AND deadline_at_ms<=?")?.query_map([now()],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                for id in ids {
-                    self.fire(host, &id, None)?;
-                }
-            } else {
-                self.timer.notified().await;
+            if self.next_deadline(host).await.is_err() {
+                eprintln!("Swarm wait service unavailable");
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
+    }
+    async fn next_deadline(&self, host: &Rc<Host>) -> Result<()> {
+        let next = self.store.0.query_row(
+            "SELECT min(deadline_at_ms) FROM swarm_waits WHERE status='armed'",
+            [],
+            |r| r.get::<_, Option<i64>>(0),
+        )?;
+        let Some(at) = next else {
+            self.timer.notified().await;
+            return Ok(());
+        };
+        tokio::select! {_ = self.timer.notified()=>return Ok(()), _=tokio::time::sleep(Duration::from_millis((at-now()).max(0) as u64))=>{}}
+        let ids=self.store.0.prepare("SELECT DISTINCT swarm_id FROM swarm_waits WHERE status='armed' AND deadline_at_ms<=?")?.query_map([now()],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut failed = false;
+        for id in ids {
+            if self.fire(host, &id, None).is_err() {
+                eprintln!("Swarm deadline delivery failed for {id}");
+                failed = true;
+            }
+        }
+        if failed {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(())
     }
 }

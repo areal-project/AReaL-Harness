@@ -1,7 +1,7 @@
 use super::*;
 
-pub(super) struct Delivery<'a>(&'a Bus, String);
-impl Drop for Delivery<'_> {
+pub(super) struct Delivery(Rc<Live>, String);
+impl Drop for Delivery {
     fn drop(&mut self) {
         let mut active = self.0.active.borrow_mut();
         if let Some(n) = active.get_mut(&self.1) {
@@ -34,10 +34,10 @@ impl Bus {
         )?;
         Ok(serde_json::from_str(&raw)?)
     }
-    pub(super) fn enter(&self, id: &str) -> Result<Delivery<'_>> {
+    pub(super) fn enter(&self, id: &str) -> Result<Delivery> {
         self.store.require_open(id)?;
         *self.active.borrow_mut().entry(id.into()).or_default() += 1;
-        Ok(Delivery(self, id.into()))
+        Ok(Delivery(self.live.clone(), id.into()))
     }
     pub fn block(&self, id: &str, name: &str, reason: &str) -> Result<()> {
         if self.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason=? WHERE swarm_id=? AND member_id=? AND state!='retired'",[reason,id,name])?==1{self.member_changed(id,name)?;}
@@ -74,8 +74,25 @@ impl Bus {
             tokio::task::spawn_local(async move {
                 tokio::task::yield_now().await;
                 if let Ok(bus) = host.swarm_bus() {
-                    if bus.drain(&host, &id).await.is_err() {
+                    for attempt in 0..3 {
+                        if bus.drain(&host, &id).await.is_ok() {
+                            break;
+                        }
                         eprintln!("Swarm cleanup pending");
+                        if attempt == 2
+                            || !bus
+                                .store
+                                .0
+                                .query_row(
+                                    "SELECT status='closing' FROM swarms WHERE swarm_id=?",
+                                    [&id],
+                                    |r| r.get(0),
+                                )
+                                .unwrap_or(false)
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
                     }
                     bus.closing.borrow_mut().remove(&id);
                 }
@@ -88,10 +105,14 @@ impl Bus {
             self.changed.notified().await;
         }
         let members = self.snapshot(id, false)?;
+        let mut pending = false;
         for m in members["members"].as_array().unwrap().iter().rev() {
-            self.stop_member(host, id, text(m, "memberId")?, true)
-                .await?;
+            pending |= self
+                .stop_member(host, id, text(m, "memberId")?, true)
+                .await
+                .is_err();
         }
+        ensure!(!pending, err("CLEANUP_PENDING"));
         self.store.0.execute("UPDATE swarms SET status='closed',closed_at_ms=? WHERE swarm_id=? AND status='closing'",params![now(),id])?;
         self.updated(id)?;
         let used = self
@@ -154,16 +175,27 @@ pub(super) fn start(host: &Rc<Host>) {
     if !host.gateway.negotiate_swarm(true) {
         return;
     }
+    if let Err(error) = host.swarm_bus() {
+        eprintln!("Swarm database unavailable: {error}");
+        return;
+    }
+    let recovery = host.clone();
+    tokio::task::spawn_local(async move {
+        if recovery
+            .gateway
+            .swarm
+            .get()
+            .unwrap()
+            .recover(&recovery, None)
+            .await
+            .is_err()
+        {
+            eprintln!("Swarm recovery incomplete");
+        }
+    });
     let host = host.clone();
     tokio::task::spawn_local(async move {
-        if let Ok(bus) = host.swarm_bus() {
-            if bus.recover(&host, None).await.is_err() {
-                eprintln!("Swarm recovery incomplete");
-            }
-            if bus.deadlines(&host).await.is_err() {
-                eprintln!("Swarm wait service unavailable");
-            }
-        }
+        host.gateway.swarm.get().unwrap().deadlines(&host).await;
     });
 }
 pub(in crate::server) fn disconnected(host: &Rc<Host>, c: &Rc<CoreSession>) {
@@ -180,7 +212,11 @@ pub(in crate::server) fn disconnected(host: &Rc<Host>, c: &Rc<CoreSession>) {
         return;
     }
     bus.cores.borrow_mut().remove(project);
-    let _=bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired'",[project]);
+    if bus.store.0.execute("UPDATE swarm_members SET state='blocked',blocked_reason='CORE_UNAVAILABLE',service_generation=NULL WHERE execution_project_id=? AND state!='retired'",[project]).is_ok() {
+        for (id,name,_) in bus.tasks(Some(project),None).unwrap_or_default() {
+            let _=bus.member_changed(&id,&name);
+        }
+    }
     bus.changed.notify_waiters();
     if host.admission().is_ok() && host.ready_generation(project).is_some() {
         rebind(host, project);
@@ -258,15 +294,35 @@ pub(in crate::server) fn invalidate(host: &Rc<Host>, c: &Rc<CoreSession>, event:
         if method == "turn/started" {
             let _ = bus.cancel_wait(&id, &name);
         }
+        let retry_binding = method == "turn/completed"
+            || method == "areal/subscription/lagged"
+            || p["code"] == "SUBSCRIPTION_LAGGED";
         let host = host.clone();
         let c = c.clone();
         tokio::task::spawn_local(async move {
-            if let Ok(bus) = host.swarm_bus()
-                && c.shared_current(&host)
-                && bus.binding(&host, &id, &name).is_ok()
-                && bus.refresh(&host, &id, &name).await.is_err()
-                && c.shared_current(&host)
+            let Ok(bus) = host.swarm_bus() else { return };
+            let project = c.swarm_identity().0;
+            let current = || {
+                bus.connection(&host, project)
+                    .is_ok_and(|live| Rc::ptr_eq(&live, &c))
+            };
+            if !current() || bus.store.require_open(&id).is_err() {
+                return;
+            }
+            let result = if bus.binding(&host, &id, &name).is_ok() {
+                bus.refresh(&host, &id, &name).await
+            } else if retry_binding
+                && bus
+                    .store
+                    .active(&id, &name)
+                    .is_ok_and(|m| m["state"] != "starting")
             {
+                let Ok(_guard) = bus.enter(&id) else { return };
+                bus.bind(&host, &id, &name).await
+            } else {
+                return;
+            };
+            if result.is_err() && current() && bus.store.require_open(&id).is_ok() {
                 let _ = bus.block(&id, &name, UNAVAILABLE);
             }
         });
