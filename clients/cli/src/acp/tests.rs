@@ -4190,6 +4190,51 @@ async fn acp_index_write_error_reports_created_thread() {
 }
 
 #[tokio::test]
+async fn load_preserves_order_within_and_across_own_history_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let (mut client, sid) = start_test_session(
+        Options {
+            data_dir: Some(dir.path().into()),
+            ..Default::default()
+        },
+        &state,
+        dir.path(),
+    )
+    .await;
+    let expected = ["A", "中", "🦀Z"];
+    let rows: Vec<_> = expected.iter().enumerate().map(|(i, text)| {
+        let id = format!("msg-{i}");
+        json!({"sourceThreadId":sid,"sourceTurnId":"t","sourceTurnStatus":"completed","sourceItemId":id,
+               "turn":{"id":"t","status":"completed"},"item":{"id":id,"type":"agentMessage","text":text}})
+    }).collect();
+    for cuts in [&[][..], &[1], &[2], &[1, 2]] {
+        let mut pages = HashMap::new();
+        let mut end = rows.len();
+        let mut key = "own:".to_owned();
+        for &start in cuts.iter().rev().chain([0].iter()) {
+            let next = (start != 0).then(|| format!("before-{start}"));
+            pages.insert(key, json!({"snapshotId":"stable","complete":next.is_none(),"nextCursor":next,"data":&rows[start..end]}));
+            key = format!("own:before-{start}");
+            end = start;
+        }
+        *state.history_pages.lock().await = pages;
+        let (reply, updates) = client
+            .call_collecting(3, "session/load", json!({"sessionId":sid,"cwd":dir.path()}))
+            .await;
+        assert_eq!(reply["result"]["sessionId"], sid, "{reply}");
+        let texts: Vec<_> = updates
+            .iter()
+            .filter_map(|frame| frame["params"]["update"]["content"]["text"].as_str())
+            .collect();
+        assert_eq!(texts, expected, "{cuts:?}");
+        client.recv().await;
+    }
+    assert_eq!(state.turn_start_calls.load(Ordering::Relaxed), 0);
+    client.close().await;
+}
+
+#[tokio::test]
 async fn load_orders_fork_and_own_pages_before_reply_and_rejects_snapshot_drift() {
     let dir = tempfile::tempdir().unwrap();
     let state = FakeCoreState::new(FakeCoreState::default_catalog());

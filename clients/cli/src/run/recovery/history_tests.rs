@@ -34,6 +34,28 @@ fn deferred(source: &Value) -> (Value, Vec<(Option<String>, Value)>) {
     (placeholder, fragments)
 }
 
+async fn serve_history(
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    cursor: Option<String>,
+    response: Option<Value>,
+) {
+    let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    let req: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(req["method"], "areal/conversation/history");
+    assert_eq!(
+        req["params"],
+        json!({"threadId":"thread","view":"own","maxBytes":areal_protocol::desktop::MAX_HISTORY_PAGE_BYTES,"cursor":cursor})
+    );
+    let Some(response) = response else {
+        return;
+    };
+    ws.send(Message::Text(
+        json!({"id":req["id"],"result":response}).to_string().into(),
+    ))
+    .await
+    .unwrap();
+}
+
 async fn rpc(expect: Vec<(Option<String>, Value)>) -> (Rpc, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -43,18 +65,7 @@ async fn rpc(expect: Vec<(Option<String>, Value)>) -> (Rpc, tokio::task::JoinHan
         let (socket, _) = listener.accept().await.unwrap();
         let mut ws = accept_async(socket).await.unwrap();
         for (cursor, response) in expect {
-            let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
-            let req: Value = serde_json::from_str(&text).unwrap();
-            assert_eq!(req["method"], "areal/conversation/history");
-            assert_eq!(
-                req["params"],
-                json!({"threadId":"thread","view":"own","maxBytes":areal_protocol::desktop::MAX_HISTORY_PAGE_BYTES,"cursor":cursor})
-            );
-            ws.send(Message::Text(
-                json!({"id":req["id"],"result":response}).to_string().into(),
-            ))
-            .await
-            .unwrap();
+            serve_history(&mut ws, cursor, Some(response)).await;
         }
     });
     (
@@ -213,6 +224,52 @@ fn only_structured_size_error_allows_metadata_fallback_before_submission() {
 
 #[tokio::test]
 async fn completed_turn_recovers_via_rotated_endpoint_when_first_history_socket_drops() {
+    let t = turn("turn-vpp", "completed");
+    let entries = [
+        row(&t, json!({"type": "userMessage", "id": "user-anchor-vpp"})),
+        row(&t, message("msg-mid", "A中")),
+        row(&t, message("msg-final", "🦀Z")),
+    ];
+    let anchors = BTreeMap::from([("turn-vpp".into(), "user-anchor-vpp".into())]);
+    let (reader, server) = rpc(vec![(None, page(entries.to_vec(), None))]).await;
+    let whole = completed_turn(&reader, "thread", "turn-vpp", &anchors, true, true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(turn_result_text(&whole), "A中\n🦀Z");
+    // 页从新到旧读取，页内按时间正序。枚举两个间隙的所有切法。
+    for cuts in [&[][..], &[1], &[2], &[1, 2]] {
+        let mut pages = Vec::new();
+        let mut end = entries.len();
+        let mut cursor = None;
+        for &start in cuts.iter().rev().chain([0].iter()) {
+            let next = (start != 0).then(|| format!("before-{start}"));
+            pages.push((cursor, page(entries[start..end].to_vec(), next.as_deref())));
+            cursor = next;
+            end = start;
+        }
+        for drop_at in 0..pages.len() {
+            let recovered = rotate_after_pages(pages.clone(), drop_at, &anchors).await;
+            assert_eq!(recovered, whole, "cuts={cuts:?} drop_at={drop_at}");
+            if drop_at > 0 {
+                let mut drift = pages[..=drop_at].to_vec();
+                drift[drop_at].1["snapshotId"] = json!("drift");
+                let (reader, server) = rpc(drift).await;
+                let err = completed_turn(&reader, "thread", "turn-vpp", &anchors, true, true)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.to_string(), "history snapshot changed");
+                server.await.unwrap();
+            }
+        }
+    }
+}
+
+async fn rotate_after_pages(
+    pages: Vec<(Option<String>, Value)>,
+    drop_at: usize,
+    anchors: &BTreeMap<String, String>,
+) -> Value {
     let old_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -228,30 +285,18 @@ async fn completed_turn_recovers_via_rotated_endpoint_when_first_history_socket_
     )));
     let slot_for_old = endpoint_slot.clone();
 
-    // 模拟旧 Core 在发出 turn/completed 后触发空闲 runtimeRotation：
-    // 收到第一页 areal/conversation/history 时无 Close 帧直接关闭连接，并将服务注册表切到新 Core 端口。
+    // 旧端点在指定页回包前断开。新端点从第一页重读，已返回的前缀不能重复投影。
+    let prefix = pages[..=drop_at].to_vec();
     let old_server = tokio::spawn(async move {
         let (socket, _) = old_listener.accept().await.unwrap();
         let mut ws = accept_async(socket).await.unwrap();
-        let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
-        let req: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(req["method"], "areal/conversation/history");
+        for (i, (cursor, response)) in prefix.into_iter().enumerate() {
+            serve_history(&mut ws, cursor, (i != drop_at).then_some(response)).await;
+        }
         *slot_for_old.lock().unwrap() = (format!("ws://{new_addr}"), "token-new".to_owned());
         drop(ws);
     });
 
-    let t = turn("turn-vpp", "completed");
-    let entries = vec![
-        row(&t, json!({"type": "userMessage", "id": "user-anchor-vpp"})),
-        row(&t, message("msg-mid", "intermediate check")),
-        row(
-            &t,
-            message(
-                "msg-final",
-                "Fixed evaluation_loop.py training mode restoration.",
-            ),
-        ),
-    ];
     let new_server = tokio::spawn(async move {
         let (socket, _) = new_listener.accept().await.unwrap();
         let mut ws = accept_async(socket).await.unwrap();
@@ -287,27 +332,21 @@ async fn completed_turn_recovers_via_rotated_endpoint_when_first_history_socket_
         ))
         .await
         .unwrap();
-        // 4. areal/conversation/history on rotated Core
-        let hist_txt = ws.next().await.unwrap().unwrap().into_text().unwrap();
-        let hist_req: Value = serde_json::from_str(&hist_txt).unwrap();
-        assert_eq!(hist_req["method"], "areal/conversation/history");
-        ws.send(Message::Text(
-            json!({
-                "id": hist_req["id"],
-                "result": page(entries, None)
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
+        for (cursor, response) in pages {
+            serve_history(&mut ws, cursor, Some(response)).await;
+        }
+        while let Some(Ok(frame)) = ws.next().await {
+            assert!(
+                !frame.is_text(),
+                "unexpected request after receipt: {frame}"
+            );
+        }
     });
 
     let local = local::Local::for_test_rotatable(endpoint_slot);
     let mut client_rpc = Rpc::connect(&format!("ws://{old_addr}"), "token-old")
         .await
         .unwrap();
-    let anchors = BTreeMap::from([("turn-vpp".into(), "user-anchor-vpp".into())]);
     let mut total_reconnects = 0u8;
 
     let recovered = completed_turn_with_reobserve(
@@ -315,7 +354,7 @@ async fn completed_turn_recovers_via_rotated_endpoint_when_first_history_socket_
         &local,
         "thread",
         "turn-vpp",
-        &anchors,
+        anchors,
         true,
         true,
         &mut total_reconnects,
@@ -323,18 +362,12 @@ async fn completed_turn_recovers_via_rotated_endpoint_when_first_history_socket_
     .await
     .expect("completed_turn_with_reobserve must recover across runtime rotation");
 
+    client_rpc.close().await;
     old_server.await.unwrap();
     new_server.await.unwrap();
     assert_eq!(total_reconnects, 1);
     assert_eq!(recovered["id"], "turn-vpp");
     assert_eq!(recovered["status"], "completed");
-    assert_eq!(
-        recovered["items"].as_array().unwrap().len(),
-        2,
-        "both agent messages must be preserved for accurate num_turns count"
-    );
-    assert_eq!(
-        turn_result_text(&recovered),
-        "intermediate check\nFixed evaluation_loop.py training mode restoration."
-    );
+    assert_eq!(recovered["items"].as_array().unwrap().len(), 2);
+    recovered
 }

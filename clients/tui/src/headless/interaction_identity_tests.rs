@@ -125,14 +125,24 @@ fn failed_turn_reports_classified_cause_without_projecting_turn_contents() {
     );
 }
 
-#[tokio::test]
+const STREAM: &str = "A中🦀Z";
+
+#[tokio::test(start_paused = true)]
 async fn headless_recovers_from_lagged_disconnect_without_replaying_turn_start() {
-    let (tx1, mut req1) = mpsc::channel(16);
-    let (ev1, rx1) = mpsc::channel(16);
+    for capacity in [1, 2, 16] {
+        for cut in (0..=STREAM.len()).filter(|&i| STREAM.is_char_boundary(i)) {
+            lagged_disconnect(capacity, cut).await;
+        }
+    }
+}
+
+async fn lagged_disconnect(capacity: usize, cut: usize) {
+    let (tx1, mut req1) = mpsc::channel(capacity);
+    let (ev1, rx1) = mpsc::channel(capacity);
     let mut client = Client::for_test(tx1, rx1);
 
-    let (tx2, mut req2) = mpsc::channel(16);
-    let (ev2, rx2) = mpsc::channel(16);
+    let (tx2, mut req2) = mpsc::channel(capacity);
+    let (ev2, rx2) = mpsc::channel(capacity);
     let mut next_client = Some(Client::for_test(tx2, rx2));
     let mut reconnect = || -> ReconnectFuture<'_> {
         let taken = next_client.take().context("exhausted mock reconnects");
@@ -150,12 +160,12 @@ async fn headless_recovers_from_lagged_disconnect_without_replaying_turn_start()
         ev1.send(json!({"id":start_turn["id"],"result":{"turn":{"id":"turn-1"}}}))
             .await
             .unwrap();
-        ev1.send(json!({
-            "method":"item/agentMessage/delta",
-            "params":{"threadId":"t-lag","turnId":"turn-1","itemId":"msg-1","delta":"part1 "}
-        }))
-        .await
-        .unwrap();
+        for ch in STREAM[..cut].chars() {
+            ev1.send(json!({
+                "method":"item/agentMessage/delta",
+                "params":{"threadId":"t-lag","turnId":"turn-1","itemId":"msg-1","delta":ch.to_string()}
+            })).await.unwrap();
+        }
         // 模拟 1013 SUBSCRIPTION_LAGGED 导致首条连接断开。
         drop(ev1);
         assert!(req1.recv().await.is_none());
@@ -173,7 +183,7 @@ async fn headless_recovers_from_lagged_disconnect_without_replaying_turn_start()
                     "turns": [{
                         "id": "turn-1",
                         "status": "inProgress",
-                        "items": [{"id": "msg-1", "type": "agentMessage", "text": "part1 part2 "}]
+                        "items": [{"id": "msg-1", "type": "agentMessage", "text": &STREAM[..cut]}]
                     }]
                 }
             }
@@ -182,7 +192,7 @@ async fn headless_recovers_from_lagged_disconnect_without_replaying_turn_start()
         .unwrap();
         ev2.send(json!({
             "method":"item/agentMessage/delta",
-            "params":{"threadId":"t-lag","turnId":"turn-1","itemId":"msg-1","delta":"part3"}
+            "params":{"threadId":"t-lag","turnId":"turn-1","itemId":"msg-1","delta":&STREAM[cut..]}
         }))
         .await
         .unwrap();
@@ -365,6 +375,32 @@ async fn headless_goal_recovers_from_disconnect_via_observe_and_goal_get() {
     .unwrap();
     drop(client);
     peer.await.unwrap();
+}
+
+#[test]
+fn reconnect_shorter_duplicate_prefix_never_rewinds_printed_bytes() {
+    let whole = collect_agent_delta(Some("msg"), STREAM, &mut HashMap::new());
+    let snapshot =
+        |end| json!({"items":[{"id":"msg","type":"agentMessage","text":&STREAM[..end]}]});
+    let cuts: Vec<_> = (0..=STREAM.len())
+        .filter(|&i| STREAM.is_char_boundary(i))
+        .collect();
+    for &cut in &cuts {
+        for &prefix in cuts.iter().take_while(|&&i| i <= cut) {
+            for &resume in cuts.iter().filter(|&&i| i >= cut) {
+                let mut printed = HashMap::new();
+                let mut output = collect_agent_delta(Some("msg"), &STREAM[..cut], &mut printed);
+                output += &collect_snapshot_turn_messages(&snapshot(prefix), &mut printed);
+                output += &collect_snapshot_turn_messages(&snapshot(resume), &mut printed);
+                output += &collect_agent_delta(Some("msg"), &STREAM[resume..], &mut printed);
+                assert_eq!(output, whole, "{cut} {prefix} {resume}");
+                assert_eq!(
+                    collect_snapshot_turn_messages(&snapshot(STREAM.len()), &mut printed),
+                    ""
+                );
+            }
+        }
+    }
 }
 
 #[test]
