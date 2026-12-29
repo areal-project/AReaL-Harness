@@ -95,7 +95,7 @@ test("compact anchored model & effort popovers float without shifting transcript
   // 独立推理强度触发器位于模型触发器右侧
   expect(effortBtn.x).toBeGreaterThanOrEqual(modelBtn.x + modelBtn.width - 1);
 
-  // 打开模型弹层：紧凑宽度、紧贴模型选择按钮上方，不挤压聊天流或输入框、清晰显示选中勾选态
+  // 打开模型弹层：紧凑宽度、紧贴输入卡上方，不挤压聊天流或输入框、清晰显示选中勾选态
   await app.press("id:composer.modelMenu");
   await app.waitFor("id:composer.modelPopover");
   await app.waitFor("id:composer.modelSelected.openai.gpt-5.4");
@@ -107,8 +107,9 @@ test("compact anchored model & effort popovers float without shifting transcript
   expect(popover.width).toBeGreaterThanOrEqual(300);
   expect(popover.width).toBeLessThanOrEqual(380);
   expect(popover.width).toBeLessThan(cardBefore.width);
-  expect(Math.abs(modelBtn.y - (popover.y + popover.height) - 8)).toBeLessThanOrEqual(1);
-  expect(Math.abs(popover.x + popover.width - (modelBtn.x + modelBtn.width))).toBeLessThanOrEqual(1);
+  expect(popover.y + popover.height).toBeLessThanOrEqual(cardBefore.y);
+  expect(Math.abs(cardBefore.y - (popover.y + popover.height) - 8)).toBeLessThanOrEqual(1);
+  expect(Math.abs(popover.x + popover.width - (cardBefore.x + cardBefore.width))).toBeLessThanOrEqual(1);
   expect(app.accessibility("id:composer.provider.openai")?.selected).toBe(true);
   expect(app.accessibility("id:composer.provider.anthropic")?.selected).toBe(false);
   const first = app.layout("id:composer.modelGroup.openai")!;

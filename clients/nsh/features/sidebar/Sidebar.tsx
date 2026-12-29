@@ -1,5 +1,5 @@
 import { restartMessage } from "../../shared/stopDiagnostic";
-import { tr, statusText } from "../../shared/i18n";
+import { tr, statusText, uiLocale } from "../../shared/i18n";
 import { Scroll, Text, View, colorScheme, signal } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import { windowState } from "nsh/desktop";
@@ -849,6 +849,8 @@ export function Sidebar(props: {
 }
 
 export function RestartNotice(props: {
+  upgrade?: boolean;
+  owner?: import("../chat/types").SessionCapabilities["hostOwner"];
   demo: boolean;
   message: string;
   projectName?: string;
@@ -856,6 +858,27 @@ export function RestartNotice(props: {
   busy: boolean;
   retry?: () => void;
 }) {
+  if (props.upgrade && !props.detail) {
+    const label = () => {
+      const zh = uiLocale() === "zh-CN";
+      if (props.owner === "external_desktop_owner") return zh ? "请在原桌面应用中更新服务" : "Update Host in the desktop app";
+      if (props.owner === "managed_service") return zh ? "请通过系统服务管理器更新服务" : "Update Host via service manager";
+      return zh ? "空闲时更新后台服务" : "Update Host when idle";
+    };
+    return (
+      <View testID="host.upgrade" class="shrink-0 px-3 py-1">
+        {props.retry ? (
+          <BaseButton testID="host.upgrade.restart-when-idle" disabled={props.busy}
+            class="h-7 justify-center px-2 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:bg-nav-hover"
+            onPress={props.retry}>
+            <Text testID="host.upgrade.message" class="text-xs text-muted-foreground">
+              {props.busy ? tr("Checking…") : label()}
+            </Text>
+          </BaseButton>
+        ) : <Text testID="host.upgrade.message" class="text-xs text-muted-foreground">{label()}</Text>}
+      </View>
+    );
+  }
   const detail = props.detail;
   const hint = props.projectName || detail?.projectLabel?.trim();
   const project = hint && !/[a-f0-9]{8}|[\r\n/\\]/i.test(hint) ? hint.slice(0, 24) : "";

@@ -240,28 +240,33 @@ export function ProjectlessEmptyComposer(props: {
                 : phase === "empty"
                   ? tr("No models configured.")
                   : tr("No models available.");
+          const retryFirst = phase === "error" || !props.onOpenModelsSettings;
           return (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: tokens.spacing.sm }}>
-              <Text
-                testID={"projectless.catalog." + phase}
-                style={{ fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}
-              >
+            <View testID="projectless.catalog.notice" class="flex-row flex-wrap items-center gap-2 px-3 pb-3">
+              <Text testID={"projectless.catalog." + phase} class="text-xs text-muted-foreground whitespace-normal">
                 {label}
               </Text>
               {phase !== "loading" ? (
-                <Button
-                  testID="projectless.catalog.retry"
-                  variant="ghost"
-                  size="xs"
-                  onPress={() => void loadModels()}
-                >
-                  {tr("Retry")}
-                </Button>
-              ) : null}
-              {props.onOpenModelsSettings && phase !== "loading" ? (
-                <Button variant="ghost" size="xs" onPress={props.onOpenModelsSettings}>
-                  {tr("Open Models settings")}
-                </Button>
+                <View class="flex-row flex-wrap items-center gap-2">
+                  {props.onOpenModelsSettings ? (
+                    <Button
+                      testID="projectless.catalog.settings"
+                      variant={retryFirst ? "ghost" : "default"}
+                      size="xs"
+                      onPress={props.onOpenModelsSettings}
+                    >
+                      {tr("Open Models settings")}
+                    </Button>
+                  ) : null}
+                  <Button
+                    testID="projectless.catalog.retry"
+                    variant={retryFirst ? "default" : "ghost"}
+                    size="xs"
+                    onPress={() => void loadModels()}
+                  >
+                    {tr("Retry")}
+                  </Button>
+                </View>
               ) : null}
             </View>
           );

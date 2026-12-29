@@ -1787,7 +1787,7 @@ export function PluginsMcpPage(props: {
                                     onPress={() => openPluginId.set(item.id)}
                                     style={{ flex: 1, justifyContent: "flex-start", paddingLeft: 0, paddingRight: 0, height: "auto" }}>
                                     <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: tokens.spacing.md }}>
-                                      <View style={{ width: 28, height: 28, borderRadius: tokens.radius.sm, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" }}>
+                                      <View class="w-7 h-7 rounded-(--radius-sm) bg-background items-center justify-center">
                                         <Icon icon={item.id.endsWith("@local-mcp") ? Plug : Package} size={15} class={iconClassFor(scheme, "default")} />
                                       </View>
                                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>

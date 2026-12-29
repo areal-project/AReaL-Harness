@@ -660,3 +660,23 @@ test("closing a queued tab never dispatches its start", async () => {
   await app.waitFor("id:terminal.statusDot");
   expect(app.texts()).toContain("start1,ready1");
 });
+
+test("Check again after an exited terminal and unconfirmed cleanup allows explicit restart", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos", width: 680, height: 480, storage: { exit: "1" },
+  });
+  await app.waitFor("start1,stop1");
+  await app.press("Terminate");
+  await app.waitFor("settling");
+  await app.press("Settle");
+  await app.waitFor("Check again");
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("Confirm cleanup");
+  await app.press("id:terminal.check");
+  await app.waitFor("id:terminal.exit.label");
+  expect(app.count("id:terminal.start")).toBe(1);
+  expect(app.texts().join("").includes("start2")).toBe(false);
+  await app.press("id:terminal.start");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.texts().join("")).toContain("confirmed,start2");
+});

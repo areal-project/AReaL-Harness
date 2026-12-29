@@ -1,6 +1,6 @@
 ---
 name: verify-areal-harness
-description: "Drive and prove real user-facing behavior of AReaL-Harness across its shared Web/Desktop Workbench UI, real Host/Core/Runtime, Electron shell, and CLI/TUI in an isolated disposable environment. Use whenever verifying UI, Host/Core protocol, conversation, side-chat, settings, worktree, schedule, or CLI changes with durable evidence."
+description: "Drive and prove real user-facing behavior of AReaL-Harness across its shared Web/Desktop Workbench UI, real Host/Core/Runtime, Electron shell, and CLI/TUI in an isolated disposable environment. Use when a live journey is required to verify UI, Host/Core protocol, conversation, side-chat, settings, worktree, schedule, or CLI changes with durable evidence."
 ---
 
 # Verify AReaL-Harness
