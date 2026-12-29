@@ -607,8 +607,10 @@ export function FilesPane(props: FilesPaneProps) {
   });
 
   void Promise.resolve().then(() => {
-    if (!generation && lastTargetRequestId < 0) void load("");
-    if (!disposed) void loadGitStatus(generation);
+    if (disposed) return;
+    // 过期或非法目标不会揭示路径，有效目标则由 load 复用根目录请求。
+    if (generation === 0) void load("");
+    void loadGitStatus(generation);
   });
 
   const hasToggleMode = () => {

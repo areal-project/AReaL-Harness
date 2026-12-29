@@ -245,6 +245,17 @@ async function explorer(storage: Record<string, string> = {}) {
   return { app, saw, row };
 }
 
+test("the first stream target reveals its file without listing the root twice", async () => {
+  const { app } = await explorer();
+  await app.press("id:probe.openStreamDotfile");
+  await app.waitFor("id:files.targetLine");
+  expect(app.texts()).toContain(".claude/settings.json");
+  expect(app.texts()).toContain("settings.json");
+  const events = app.texts("id:probe.events").join().split(" | ");
+  expect(events.filter((event) => event === "list:").length).toBe(1);
+  expect(events.filter((event) => event === "list:.claude").length).toBe(1);
+});
+
 for (const gitMode of ["{}", "[]", '{"error":"denied"}', '{"available":false}',
   '{"available":false,"entries":[],"error":"denied"}', '{"available":true,"entries":{}}',
   '{"available":false,"entries":[{"path":"a","status":"M"}]}', "FORBIDDEN", "DISCONNECTED"]) {
