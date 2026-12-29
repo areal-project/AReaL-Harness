@@ -227,3 +227,15 @@ fn read_only_identity_and_wire_limits() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn whole_diff_excludes_sensitive_paths_and_scrubs_before_pagination() {
+    let filtered = payload::safe_diff(concat!(
+        "diff --git a/config/.env.prod b/config/.env.prod\n+hidden\n",
+        "diff --git a/ok b/ok\n+public\n+Bearer hidden\n+/private/hidden\n",
+        "diff --git a/id_rsa b/id_rsa\n+hidden\n",
+    ));
+    assert!(filtered.contains("+public"));
+    assert!(!filtered.contains("hidden"));
+    assert!(!filtered.contains(".env"));
+}

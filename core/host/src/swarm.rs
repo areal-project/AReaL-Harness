@@ -172,7 +172,12 @@ impl Host {
             self.admission()?;
         }
         let bus = self.swarm_bus()?;
-        let result = Box::pin(bus.dispatch(self, feed, method, p, None)).await?;
+        let result = Box::pin(bus.dispatch(self, feed, method, p, None))
+            .await
+            .map_err(|e| {
+                e.downcast_ref::<wire::Error>()
+                    .map_or_else(|| err(UNAVAILABLE), |error| err(error.code))
+            })?;
         payload::sanitize_and_bound_swarm_payload(result, false)
     }
     pub(super) fn swarm_demand(&self, project: Option<&str>) -> Result<bool> {
@@ -349,6 +354,10 @@ impl Bus {
             "diff",
             "--no-ext-diff",
             "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "HEAD",
             "--",
         ];
@@ -364,6 +373,7 @@ impl Bus {
             Duration::from_secs(10),
         )
         .await?;
+        let raw = payload::safe_diff(&raw);
         let token = areal_local_service::storage::digest(
             format!("{id}:{name}:{}:{raw}", p["path"]).as_bytes(),
         );

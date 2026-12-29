@@ -71,6 +71,10 @@ pub(super) fn validate(method: &str, p: &Value) -> Result<()> {
         VALIDATORS["SwarmToolsV1"].is_valid(&json!({"name":method,"arguments":p}))
     };
     ensure!(valid, err(INVALID));
+    ensure!(
+        p.get("expectedMetaRevision").is_none_or(Value::is_i64),
+        err(INVALID)
+    );
     for (key, limit) in [
         ("text", 8192),
         ("topic", 64),
@@ -138,31 +142,59 @@ pub(super) fn file(root: &Path, path: &str) -> Result<()> {
     );
     Ok(())
 }
+fn private_text(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    [
+        "bearer ",
+        "authorization:",
+        "api_key=",
+        "apikey=",
+        "password=",
+        "token=",
+        "private key-----",
+        "ghp_",
+        "github_pat_",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+        || s.split([' ', '\n', '\t', '"', '\'', '=', '(', ':'])
+            .any(|w| {
+                w.starts_with('/')
+                    || w.starts_with("~/")
+                    || w.starts_with("sk-")
+                    || w.starts_with('\\')
+            })
+}
+
+// 先按文件剥离敏感段、按整行脱敏，再分页，避免凭据跨页后绕过检查。
+pub(super) fn safe_diff(raw: &str) -> String {
+    let mut result = String::new();
+    let mut visible = false;
+    for line in raw.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            visible = line
+                .trim_end_matches('\n')
+                .strip_prefix("diff --git a/")
+                .is_some_and(|paths| {
+                    paths.split_once(" b/").is_some_and(|(a, b)| {
+                        a == b && !a.contains('\\') && !a.split('/').any(sensitive)
+                    })
+                });
+        }
+        if visible {
+            if private_text(line.trim_start_matches(['+', '-', ' '])) {
+                result.push_str("[redacted]\n");
+            } else {
+                result.push_str(line);
+            }
+        }
+    }
+    result
+}
 fn scrub(value: &mut Value) {
     match value {
         Value::String(s) => {
-            let lower = s.to_ascii_lowercase();
-            if [
-                "bearer ",
-                "authorization:",
-                "api_key=",
-                "apikey=",
-                "password=",
-                "token=",
-                "private key-----",
-                "ghp_",
-                "github_pat_",
-            ]
-            .iter()
-            .any(|k| lower.contains(k))
-                || s.split([' ', '\n', '\t', '"', '\'', '=', '(', ':'])
-                    .any(|w| {
-                        w.starts_with('/')
-                            || w.starts_with("~/")
-                            || w.starts_with("sk-")
-                            || w.contains(":\\")
-                    })
-            {
+            if private_text(s) {
                 *s = "[redacted]".into();
             }
         }

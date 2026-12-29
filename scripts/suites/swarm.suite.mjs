@@ -87,7 +87,8 @@ try {
   const git = (...args) => promisify(execFile)("git", ["-C", workspace, ...args], options);
   await git("init", "-q");
   await writeFile(join(workspace, "note.txt"), "start");
-  await git("add", "note.txt");
+  await writeFile(join(workspace, ".env"), "fixture");
+  await git("add", "note.txt", ".env");
   await git(
     "-c",
     "user.name=Test",
@@ -175,6 +176,9 @@ try {
   await swarm("post", { swarmId, resolveAskId: ask.askId });
   assert.equal((await swarm("read", { swarmId })).openAsks.length, 0);
   assert.equal((await swarm("list", { swarmId })).messages.length, 2);
+  await writeFile(join(workspace, ".env"), "must stay hidden");
+  const overview = await swarm("diff", { swarmId, memberId: "reviewer" });
+  assert.equal(overview.diff, "");
   await writeFile(join(workspace, "note.txt"), "safe line\n".repeat(130000));
   let diff = await swarm("diff", { swarmId, memberId: "reviewer", path: "note.txt" });
   const token = diff.token;
