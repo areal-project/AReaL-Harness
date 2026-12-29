@@ -6,8 +6,9 @@ import { resolveExecutableCreate, validateSideDesktopCommand } from "./command";
 import {
   awaitingCreation,
   beginSideSubmit,
+  settleSideClose,
   type SideSlot,
-} from "../../../client-ts/src/side-chat-session/side-chat-session.ts";
+} from "../../../client-ts/src/side-chat-session/index.ts";
 import type {
   OpenSessionResult,
   ShellHostAdapter,
@@ -1771,6 +1772,16 @@ export class SideChatController {
       });
       return;
     }
+    const genEpoch = this.generationEpoch;
+    if (entry.method === "areal/side/close") {
+      if (!entry.threadId || entry.sourceThreadId !== this.sourceThreadId ||
+          entry.ledgerKey !== sideLedgerKeyForClose(entry.threadId)) return;
+      const owner = this.closeOwner(entry.threadId);
+      if (owner?.closeRequestId && owner.closeRequestId !== entry.requestId) return;
+      if (owner && !owner.closeRequestId) {
+        this.owner.updateExecutableThread(entry.threadId, { closeRequestId: entry.requestId });
+      }
+    }
     const recoverEpoch = this.selectionEpoch;
     const pinnedGeneration = this.serviceGeneration;
     const ledgerKey = entry.ledgerKey;
@@ -1793,18 +1804,15 @@ export class SideChatController {
           pinnedGeneration,
         ),
       );
+      if (entry.method === "areal/side/close") {
+        return this.settleExecutableClose(entry, genEpoch, recoverEpoch, result);
+      }
       const creating = entry.method === "areal/side/create";
       if (this.pendingByLedger.get(ledgerKey)?.requestId !== entry.requestId) return;
       const createOutcome = creating
         ? resolveExecutableCreate(this.createOwner, this.createSlot, result)
         : undefined;
       if (!result?.confirmed || (creating && !createOutcome)) {
-        if (entry.method === "areal/side/close" && entry.threadId) {
-          this.owner.updateExecutableThread(entry.threadId, {
-            closing: false,
-            closeRequestId: entry.requestId,
-          });
-        }
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
           // 未查到回执不代表请求不会迟到。仅用户可放弃本次发送的跟踪，不重放或清空草稿。
           const dismissible = result?.confirmed === false &&
@@ -1827,52 +1835,11 @@ export class SideChatController {
         : result.status === "failed" || result.accepted === false;
       if (failed) {
         await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
-        if (entry.method === "areal/side/close" && entry.threadId) {
-          this.owner.updateExecutableThread(entry.threadId, {
-            closing: false,
-            closeRequestId: undefined,
-          });
-        }
         if (!this.disposed && recoverEpoch === this.selectionEpoch) {
           this.emit({
             recoveryPhase: "failed",
             recoveryMessage: result.message || "Previous side-chat request failed; draft preserved.",
           });
-        }
-        return;
-      }
-
-      if (entry.method === "areal/side/close") {
-        const closedThreadId = result.threadId ?? entry.threadId ?? "";
-        if (result.cleanupConfirmed === true) {
-          // 仅在 Host 明确返回 cleanupConfirmed === true 时才清账并移除可管理条目！
-          await this.clearLedgerAfterSettle(ledgerKey, entry.requestId);
-          this.owner.removeExecutableThread(closedThreadId);
-          if (!this.disposed && recoverEpoch === this.selectionEpoch) {
-            this.emit({
-              recoveryPhase: "recovered",
-              recoveryMessage: "Executable side-chat closed and cleanup confirmed.",
-            });
-            if (this.state.activeSideId === closedThreadId) {
-              await this.startNewDraft();
-            }
-          }
-        } else {
-          // cleanupConfirmed !== true 时保留原 close requestId 在账本与 owner 中，后续继续走 recover 轮询！
-          if (closedThreadId) {
-            this.owner.updateExecutableThread(closedThreadId, {
-              closing: false,
-              closeRequestId: entry.requestId,
-              cleanupConfirmed: false,
-            });
-          }
-          if (!this.disposed && recoverEpoch === this.selectionEpoch) {
-            this.emit({
-              recoveryPhase: "unconfirmed",
-              recoveryMessage:
-                "Executable side-chat close pending cleanupConfirmed; original requestId preserved.",
-            });
-          }
         }
         return;
       }
@@ -1948,11 +1915,8 @@ export class SideChatController {
         }
       }
     } catch (error) {
-      if (entry.method === "areal/side/close" && entry.threadId) {
-        this.owner.updateExecutableThread(entry.threadId, {
-          closing: false,
-          closeRequestId: entry.requestId,
-        });
+      if (entry.method === "areal/side/close") {
+        return this.settleExecutableClose(entry, genEpoch, recoverEpoch, undefined, error);
       }
       if (!this.disposed && recoverEpoch === this.selectionEpoch) {
         this.emit({
@@ -2157,6 +2121,79 @@ export class SideChatController {
     }
   }
 
+  private closeOwner(threadId: string) {
+    return this.owner.getExecutableThreads().find(item => item.threadId === threadId);
+  }
+
+  private async settleExecutableClose(
+    entry: SidePendingJournalEntry,
+    genEpoch: number,
+    recoverEpoch: number | undefined,
+    result?: Partial<SideRecoverResult>,
+    error?: unknown,
+  ): Promise<void> {
+    const { threadId, ledgerKey, requestId } = entry;
+    if (!threadId || ledgerKey !== sideLedgerKeyForClose(threadId)) return;
+    const current = () => {
+      const owner = this.closeOwner(threadId);
+      return genEpoch === this.generationEpoch &&
+        this.pendingByLedger.get(ledgerKey)?.requestId === requestId &&
+        (!owner || owner.closeRequestId === requestId);
+    };
+    if (!current()) return;
+    const recovering = recoverEpoch !== undefined;
+    // 查询失败只能说明本次查询未完成，不能当作原关闭请求被拒绝。
+    const confirmed = recovering
+      ? result?.confirmed === true && result.requestId === requestId
+      : result?.confirmed !== false;
+    const decision = settleSideClose({
+      originalRequest: requestId,
+      parentTarget: this.sourceThreadId,
+      childTarget: threadId,
+      currentRecord: this.pendingByLedger.get(ledgerKey),
+      receipt: result,
+      definiteRejection: (!recovering && isNotDispatchedError(error)) ||
+        (confirmed && (result?.status === "failed" || result?.accepted === false)),
+      cleanupConfirmed: confirmed && result?.cleanupConfirmed,
+    });
+    const visible = () => !this.disposed && (!recovering || recoverEpoch === this.selectionEpoch);
+    const keep = (cause: unknown) => {
+      if (!current()) return;
+      this.owner.updateExecutableThread(threadId, { closing: false, closeRequestId: requestId, cleanupConfirmed: false });
+      if (visible()) this.emit({
+        recoveryPhase: "unconfirmed",
+        recoveryMessage: "Executable side-chat close unconfirmed; use Check Recovery with original requestId.",
+        error: cause instanceof Error ? cause.message : cause === undefined ? "" : String(cause),
+      });
+    };
+    if (decision === "keep") return keep(error);
+    try {
+      const cleared = await this.store.clearPendingIfMatches(this.projectId, this.sourceThreadId, ledgerKey, requestId);
+      // 另一个面板可能在清账期间接管同一子线程，不能用旧回执更新新 owner。
+      if (!cleared || !current()) return;
+    } catch (cause) {
+      return keep(cause);
+    }
+    this.pendingByLedger.delete(ledgerKey);
+    if (decision === "fail") {
+      this.owner.updateExecutableThread(threadId, { closing: false, closeRequestId: undefined });
+      if (visible()) this.emit({
+        recoveryPhase: "failed",
+        recoveryMessage: result?.message || "Previous side-chat request failed; draft preserved.",
+        error: error instanceof Error ? error.message : error === undefined ? "" : String(error),
+      });
+      return;
+    }
+    this.owner.removeExecutableThread(threadId);
+    if (visible()) {
+      this.emit({
+        recoveryPhase: recovering ? "recovered" : "idle",
+        recoveryMessage: recovering ? "Executable side-chat closed and cleanup confirmed." : "",
+      });
+      if (this.state.activeSideId === threadId) await this.startNewDraft();
+    }
+  }
+
   /**
    * 显式关闭可执行 V2 旁聊：
    * - 使用独立账本键 `close:<threadId>`（绝不覆盖 `send:<threadId>`）；
@@ -2175,6 +2212,8 @@ export class SideChatController {
     const pinnedGeneration = this.serviceGeneration;
     const genEpoch = this.generationEpoch;
     const ledgerKey = sideLedgerKeyForClose(threadId);
+    const ownerEntry = this.closeOwner(threadId);
+    if (!ownerEntry) return;
     let existingClose: SidePendingJournalEntry | null = null;
     try {
       existingClose = await this.store.loadPending(this.projectId, this.sourceThreadId, ledgerKey);
@@ -2193,22 +2232,21 @@ export class SideChatController {
     }
 
     // 已有 close 账本时必须走 recover 查询原 requestId，绝不重复提交 close 变更！
-    const knownPending = existingClose ?? this.pendingByLedger.get(ledgerKey) ?? null;
+    const afterRead = this.closeOwner(threadId);
+    if (!afterRead || afterRead.closeRequestId !== ownerEntry.closeRequestId) return;
+    const inMemory = this.pendingByLedger.get(ledgerKey);
+    if (existingClose && inMemory && existingClose.requestId !== inMemory.requestId) return;
+    const knownPending = existingClose ?? inMemory;
     if (knownPending) {
+      if (knownPending.method !== "areal/side/close" || knownPending.threadId !== threadId ||
+          knownPending.ledgerKey !== ledgerKey || knownPending.sourceThreadId !== this.sourceThreadId ||
+          (ownerEntry.closeRequestId && ownerEntry.closeRequestId !== knownPending.requestId)) return;
       this.pendingByLedger.set(ledgerKey, knownPending);
-      this.owner.updateExecutableThread(threadId, {
-        closing: true,
-        closeRequestId: knownPending.requestId,
-      });
-      this.emit({ error: "" });
       await this.recoverPending(ledgerKey);
       return;
     }
 
-    const ownerEntry = this.owner
-      .getExecutableThreads()
-      .find((item) => item.threadId === threadId);
-    const requestId = ownerEntry?.closeRequestId ?? crypto.randomUUID().toLowerCase();
+    const requestId = ownerEntry.closeRequestId ?? crypto.randomUUID().toLowerCase();
     const closeRequest = {
       operation: "close" as const,
       projectId: this.commandProjectId,
@@ -2248,8 +2286,10 @@ export class SideChatController {
       }
       return;
     }
-    if (this.disposed || genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration) {
-      await this.clearLedgerAfterSettle(ledgerKey, requestId);
+    const latest = this.closeOwner(threadId);
+    if (!latest || latest.closeRequestId !== ownerEntry.closeRequestId || this.disposed ||
+        genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration) {
+      if (!ownerEntry.closeRequestId) await this.clearLedgerAfterSettle(ledgerKey, requestId);
       if (!this.disposed && (genEpoch !== this.generationEpoch || this.serviceGeneration !== pinnedGeneration)) {
         this.emit({ error: "Project service generation changed; close aborted" });
       }
@@ -2257,67 +2297,18 @@ export class SideChatController {
     }
 
     this.pendingByLedger.set(ledgerKey, journalEntry);
+    // 跨面板 owner 仍记得未决请求时，只补回原记录并查询，不能再次发送关闭命令。
+    if (ownerEntry.closeRequestId) return this.recoverPending(ledgerKey);
     this.owner.updateExecutableThread(threadId, { closing: true, closeRequestId: requestId });
     this.emit({ error: "" });
 
     try {
-      const result = await this.host.sideCommand<{
-        accepted?: boolean;
-        cleanupConfirmed?: boolean;
-      }>(this.sideParams(closeRequest, pinnedGeneration));
-      if (result?.cleanupConfirmed === true) {
-        await this.clearLedgerAfterSettle(ledgerKey, requestId);
-        this.owner.removeExecutableThread(threadId);
-        if (!this.disposed) {
-          this.emit({
-            recoveryPhase: "idle",
-            recoveryMessage: "",
-          });
-          if (this.state.activeSideId === threadId) {
-            await this.startNewDraft();
-          }
-        }
-      } else {
-        // cleanupConfirmed !== true：保留 close:<threadId> 账本与原 requestId，后续重试走 recover 查询！
-        this.owner.updateExecutableThread(threadId, {
-          closing: false,
-          closeRequestId: requestId,
-          cleanupConfirmed: false,
-        });
-        if (!this.disposed) {
-          this.emit({
-            recoveryPhase: "unconfirmed",
-            recoveryMessage:
-              "Executable side-chat close did not confirm cleanup; original requestId preserved for recovery.",
-          });
-        }
-      }
+      const result = await this.host.sideCommand<Partial<SideRecoverResult>>(
+        this.sideParams(closeRequest, pinnedGeneration),
+      );
+      return this.settleExecutableClose(journalEntry, genEpoch, undefined, result);
     } catch (error) {
-      if (isNotDispatchedError(error)) {
-        await this.clearLedgerAfterSettle(ledgerKey, requestId);
-        this.owner.updateExecutableThread(threadId, {
-          closing: false,
-          closeRequestId: undefined,
-        });
-        if (!this.disposed) {
-          this.emit({
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return;
-      }
-      this.owner.updateExecutableThread(threadId, {
-        closing: false,
-        closeRequestId: requestId,
-      });
-      if (!this.disposed) {
-        this.emit({
-          recoveryPhase: "unconfirmed",
-          recoveryMessage:
-            "Executable side-chat close unconfirmed; use Check Recovery with original requestId.",
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      return this.settleExecutableClose(journalEntry, genEpoch, undefined, undefined, error);
     }
   }
 

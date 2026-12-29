@@ -4060,3 +4060,107 @@ test("Swarm drill-in uses session.open and keeps identity with four occupied wat
     expect(fake.sent.filter(f=>f.method==="session.open").length).toBe(2);
   } finally {host.close();}
 });
+
+async function closeFixture(reply: (operation: "close" | "recover", requestId: string) => unknown) {
+  const owner = createSideParentOwner({ executableThreads: [{ threadId: "child" }, { threadId: "other" }] });
+  const store = createSideChatStore("close-settlement", createMemorySideStorage());
+  const key = sideLedgerKeyForClose("child");
+  const pending = () => store.loadPending("proj", "parent", key);
+  const host: ShellHostAdapter = {
+    async subscribeShell() {},
+    async openThread() { throw Error("unused"); },
+    async sendTurn() { throw Error("unused"); },
+    async checkCommandReceipt() { return { outcome: "stillUnknown" }; },
+    onSessionEvent: () => () => {},
+    close() {},
+    async sideCapabilities() { return { sideExecutableV2: true }; },
+    async sideCommand<T>({ request }: SideCommandParams): Promise<T> {
+      if (request.operation === "list") return { data: [], nextCursor: null } as T;
+      if (request.operation === "close" || request.operation === "recover") {
+        return await reply(request.operation, request.requestId) as T;
+      }
+      throw Error("unexpected operation");
+    },
+  };
+  const ctrl = new SideChatController({
+    host, owner, store, projectId: "proj", sourceThreadId: "parent", serviceGeneration: "svc", onChange() {},
+  });
+  await ctrl.init();
+  return { ctrl, owner, store, pending, key };
+}
+
+test("close keeps the original request through lost and mismatched replies until a confirmed rejection", async () => {
+  const calls: string[][] = [];
+  const { ctrl, owner, pending, key } = await closeFixture((op, requestId) => {
+    calls.push([op, requestId]);
+    if (op === "close") throw Error("response lost");
+    if (calls.length === 2) return { confirmed: true, requestId, threadId: "other", cleanupConfirmed: true };
+    if (calls.length === 3) return { confirmed: true, requestId: UUID_2, accepted: false };
+    return { confirmed: true, requestId, status: "failed" };
+  });
+  await ctrl.closeExecutableSide("child");
+  const id = calls[0][1];
+  for (let i = 0; i < 2; i++) {
+    await ctrl.recoverPending(key);
+    expect((await pending())?.requestId).toBe(id);
+    expect(owner.getExecutableThreads().map(t => t.threadId)).toEqual(["child", "other"]);
+    expect(owner.getExecutableThreads()[0].closeRequestId).toBe(id);
+  }
+  await ctrl.closeExecutableSide("child");
+  expect(calls).toEqual([["close", id], ["recover", id], ["recover", id], ["recover", id]]);
+  expect(await pending()).toBe(null);
+  expect(ctrl.snapshot().recoveryPhase).toBe("failed");
+  expect(owner.getExecutableThreads()[0].threadId).toBe("child");
+  expect(owner.getExecutableThreads()[0].closeRequestId).toBe(undefined);
+  await ctrl.dispose();
+});
+
+test("a close receipt from the old service generation cannot clear the pending close", async () => {
+  const { ctrl, owner, pending } = await closeFixture(() => {
+    ctrl.setServiceGeneration("next");
+    return { cleanupConfirmed: true };
+  });
+  await ctrl.closeExecutableSide("child");
+  expect(Boolean((await pending())?.requestId)).toBe(true);
+  expect(owner.getExecutableThreads()[0].threadId).toBe("child");
+  await ctrl.dispose();
+});
+
+test("close rechecks the shared owner after conditional journal cleanup", async () => {
+  const { ctrl, store, owner } = await closeFixture(() => ({ cleanupConfirmed: true }));
+  const clear = store.clearPendingIfMatches;
+  store.clearPendingIfMatches = async (...args) => {
+    const cleared = await clear(...args);
+    owner.updateExecutableThread("child", { closeRequestId: UUID_2, closing: true });
+    return cleared;
+  };
+  await ctrl.closeExecutableSide("child");
+  expect(owner.getExecutableThreads()[0]).toEqual({ threadId: "child", closeRequestId: UUID_2, closing: true });
+  await ctrl.dispose();
+});
+
+test("an owner-only close is recovered by original ID even when the recovery query cannot dispatch", async () => {
+  const calls: string[][] = [];
+  const { ctrl, owner, pending } = await closeFixture((op, id) => {
+    calls.push([op, id]);
+    throw preDispatchError("offline");
+  });
+  owner.updateExecutableThread("child", { closeRequestId: UUID_1 });
+  await ctrl.closeExecutableSide("child");
+  expect(calls).toEqual([["recover", UUID_1]]);
+  expect((await pending())?.requestId).toBe(UUID_1);
+  expect(owner.getExecutableThreads()[0].closeRequestId).toBe(UUID_1);
+  expect(ctrl.snapshot().error).toBe("offline");
+  await ctrl.dispose();
+});
+
+test("a replacement close in storage prevents removal by an earlier cleanup receipt", async () => {
+  const { ctrl, owner, store, pending, key } = await closeFixture(async () => {
+    await store.savePending("proj", "parent", { ...(await pending())!, requestId: UUID_2 }, key);
+    return { cleanupConfirmed: true };
+  });
+  await ctrl.closeExecutableSide("child");
+  expect((await pending())?.requestId).toBe(UUID_2);
+  expect(owner.getExecutableThreads()[0].threadId).toBe("child");
+  await ctrl.dispose();
+});
