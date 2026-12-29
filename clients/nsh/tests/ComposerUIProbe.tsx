@@ -242,6 +242,8 @@ mount(() => (
           onPress={() => {
             const activeMethods = activeFix.calls.map((c) => c.method).join(",");
             const busyMethods = busyFix.calls.map((c) => c.method).join(",");
+            const queued = busyFix.calls.filter(c => c.method === "session.send" && (c.params as { enqueue?: boolean } | undefined)?.enqueue === true);
+            if (queued.length) pushLog("queued-" + queued.length);
             pushLog(JSON.stringify(draftWorktreeFix.calls.find(c => c.method === "session.create")?.params));
             const draftMethods = draftWorktreeFix.calls.map((c) => c.method).join(",");
             pushLog(`calls:active=[${activeMethods}] busy=[${busyMethods}] draft=[${draftMethods}]`);
