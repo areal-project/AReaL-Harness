@@ -414,6 +414,7 @@ export function createProductionAdapter(scenario: ProdScenario): WorkbenchHost {
     onWatchedSessionEvent: () => () => {},
     request: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
       if (method === "desktop.command" && params?.command === "workspace") {
+        if ((params.request as { operation?: string })?.operation === "status") return { available: false, entries: [] } as T;
         if (scenario === "changes-diff") {
           return {
             token: "rev-diff-1",

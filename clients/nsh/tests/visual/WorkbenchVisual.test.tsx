@@ -13,7 +13,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("id:files.editor");
     const tree = app.layout("id:files.tree")!;
     const editor = app.layout("id:files.editor")!;
-    expect(tree.height > 60 && editor.height > 100 && tree.y + tree.height <= editor.y).toBe(true);
+    expect(tree.width >= 100 && editor.width >= 100 && tree.x + tree.width <= editor.x + 1).toBe(true);
     await app.screenshot(".nsh/visual/files-" + colorScheme + ".png");
 
     const terminal = await open("./ProdTerminalRunningApp.tsx", { width: 1000, height: 740, colorScheme });
@@ -59,8 +59,12 @@ test("desktop Explorer keeps the default and expanded widths", async () => {
   await app.press("id:workbench.toggle");
   await app.waitFor("id:files.pane");
   expect(app.layout("id:inspector.root")!.width).toBe(620);
+  await app.drag("label:Resize file explorer", { x: 250 });
+  expect(app.layout("id:files.explorerPanel")!.width).toBe(280);
+  expect(app.layout("id:files.previewPanel")!.width).toBeGreaterThanOrEqual(320);
   await app.setViewport(1440, 900);
   expect(app.layout("id:inspector.root")!.width).toBe(620);
   await app.press("id:workbench.expand");
   expect(app.layout("id:inspector.root")!.width).toBe(820);
+  expect(app.layout("id:files.previewPanel")!.width).toBeGreaterThanOrEqual(320);
 });
