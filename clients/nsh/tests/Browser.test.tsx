@@ -2209,6 +2209,95 @@ test("failed stream detaches immediately and next Go settles only the failed lea
 
 const failedTakeover = { ...humanState, revision: 3, phase: "failed", owner: "closed" } as const;
 
+const released = { ...agentState, revision: 3, fence: { ...fence, controlEpoch: 3 } } as const;
+for (const [reason, invalid] of [
+  ["older controlEpoch", { ...released, fence }],
+  ["wrong owner", { ...released, owner: "human" }],
+  ["older revision", { ...released, revision: 1 }],
+  ["foreign provider", { ...released, fence: { ...released.fence, page: { ...page, providerGeneration: "other" } } }],
+  ["uncleaned close", { ...released, owner: "closed", phase: "closing" }],
+] as const) {
+  test("Browser keeps the original receipt through direct and recovered " + reason, async () => {
+    const { rpc } = fixture({ owner: "human" });
+    const method = reason === "uncleaned close" ? "browser.close" : "browser.control.release";
+    const valid = method === "browser.close"
+      ? { ...released, owner: "closed", phase: "closed", cleanupConfirmed: true } : released;
+    const writes: string[] = [];
+    const reads: unknown[] = [];
+    const vp = new Viewport(target, async <T,>(name: string, params: Record<string, unknown>, id?: string) => {
+      const ack = { commandId: id, admissionState: "accepted", submissionUnknown: false, state: invalid };
+      if (name === method) {
+        writes.push(id!);
+        return ack as T;
+      }
+      if (name === "command.read") {
+        reads.push(params.commandId);
+        return { commandId: writes[0], method, browserResult: {
+          ...ack, commandId: writes[0], state: reads.length === 1 ? invalid : valid,
+        } } as T;
+      }
+      return rpc<T>(name, params, id);
+    });
+    await vp.open("");
+    await expect(vp.command(method)).rejects.toThrow("Browser changed");
+    expect(vp.view.pendingCommand?.commandId).toBe(writes[0]);
+    expect(vp.view.pendingCommand?.state).toBe("unknown");
+    await expect(vp.checkPendingCommand()).rejects.toThrow("Browser outcome unknown");
+    expect(vp.view.state).toEqual(humanState);
+    if (method === "browser.close") {
+      vp.event({ event: "browser.invalidated", subscriptionId: "1", sequence: 1, reason: "crash" });
+      expect(vp.view.pendingCommand?.commandId).toBe(writes[0]);
+    }
+    await expect(vp.command(method)).rejects.toThrow("Previous browser command");
+    await vp.checkPendingCommand();
+    expect(vp.view.pendingCommand).toBe(undefined);
+    expect(vp.view.state).toEqual(valid.cleanupConfirmed ? undefined : valid);
+    expect(writes.length).toBe(1);
+    expect(reads).toEqual([writes[0], writes[0]]);
+  });
+}
+
+test("Browser ignores a direct success across disconnect and a late read after the next write", async () => {
+  const { rpc } = fixture({ owner: "human" });
+  const writes: string[] = [];
+  let finish!: () => void;
+  let reads = 0;
+  const vp = new Viewport(target, async <T,>(method: string, params: Record<string, unknown>, id?: string) => {
+    const ack = { commandId: id, state: released, admissionState: "accepted", submissionUnknown: false };
+    if (method === "browser.control.release") {
+      writes.push(id!);
+      vp.disconnect();
+      return ack as T;
+    }
+    if (method === "command.read") {
+      expect(params.commandId).toBe(writes[0]);
+      const late = ++reads === 1;
+      if (late) await new Promise<void>(resolve => { finish = resolve; });
+      return { commandId: writes[0], method: "browser.control.release", browserResult: {
+        ...ack, commandId: writes[0], state: late ? humanState : released,
+      } } as T;
+    }
+    if (method === "browser.session.open" && writes.length) {
+      writes.push(id!);
+      throw Error("Disconnected");
+    }
+    return rpc<T>(method, params, id);
+  });
+  await vp.open("");
+  await expect(vp.command("browser.control.release")).rejects.toThrow("Browser changed");
+  expect(vp.view.pendingCommand?.commandId).toBe(writes[0]);
+  const late = vp.checkPendingCommand();
+  await vp.checkPendingCommand();
+  expect(vp.view.state).toEqual(released);
+  vp.disconnect();
+  await expect(vp.open("")).rejects.toThrow("Disconnected");
+  expect(writes.length).toBe(2);
+  finish();
+  expect(await late).toBe(null);
+  expect(vp.view.pendingCommand?.commandId).toBe(writes[1]);
+  expect(vp.view.state).toBe(undefined);
+});
+
 for (const outcome of ["ack", "receipt", "crash"]) {
   test("only the failed page releases the pending takeover via " + outcome, async () => {
     const { rpc } = fixture();
